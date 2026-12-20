@@ -102,7 +102,7 @@ if (process.env.AQUILLA_REQUIRE_INSTALLER_INDEX === "on") {
 
 // 3. This OS's build installs and starts.
 async function staysUp(cmd: string, args: string[], what: string): Promise<void> {
-  const home = mkdtempSync(path.join(tmpdir(), "aquilla-verify-home-"))
+  const home = process.env.AQUILLA_UPGRADE_HOME || mkdtempSync(path.join(tmpdir(), "aquilla-verify-home-"))
   // A fresh HOME keeps the run away from any real profile on a developer's machine.
   const child = spawn(cmd, args, { env: { ...process.env, HOME: home }, stdio: "ignore" })
   let exit: number | null | undefined
@@ -147,6 +147,33 @@ function macApp(key: string): string | null {
   return app
 }
 
+function checkWindowsSignature(file: string): boolean {
+  const required = process.env.AQUILLA_REQUIRE_AUTHENTICODE === "1" || dirFlag >= 0
+  const expected = process.env.WINDOWS_SIGNING_THUMBPRINT ?? ""
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$s = Get-AuthenticodeSignature -LiteralPath $env:AQUILLA_VERIFY_FILE",
+    "Write-Output $s.Status.ToString()",
+    "Write-Output $s.SignerCertificate.Thumbprint",
+    "Write-Output $s.TimeStamperCertificate.Thumbprint",
+  ].join("\n")
+  const result = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    encoding: "utf8", env: { ...process.env, AQUILLA_VERIFY_FILE: file },
+  })
+  const [status, signer, timestamp] = (result.stdout ?? "").trim().split(/\r?\n/)
+  if (result.status === 0 && status === "Valid" && (!required ||
+      (/^[a-f0-9]{40}$/i.test(expected) && signer?.toUpperCase() === expected.toUpperCase() && !!timestamp))) {
+    ok("windows-x86_64: verified Authenticode for " + path.basename(file))
+    return true
+  }
+  if (!required && result.status === 0 && status === "NotSigned") {
+    warn("windows-x86_64: previously published file has no Authenticode signature")
+    return true
+  }
+  fail("windows-x86_64: invalid signature, missing timestamp or unexpected publisher on " + path.basename(file))
+  return false
+}
+
 async function launchThisOs(): Promise<void> {
   if (process.platform === "darwin") {
     const mine = process.arch === "arm64" ? "darwin-aarch64" : "darwin-x86_64"
@@ -159,16 +186,13 @@ async function launchThisOs(): Promise<void> {
   } else if (process.platform === "win32") {
     const setup = fileFor("windows-x86_64")
     if (!setup || !existsSync(setup)) return
-    const sig = run("powershell", ["-NoProfile", "-Command", `(Get-AuthenticodeSignature '${setup}').Status`]).out.trim()
-    // The Windows build is not Authenticode-signed today (no WINDOWS_CERTIFICATE
-    // secret), so this reports the state and does not fail on it.
-    if (sig === "Valid") ok("windows-x86_64: installer has a valid Authenticode signature")
-    else warn(`windows-x86_64: installer Authenticode status is ${sig}; Windows will show a SmartScreen warning`)
+    if (!checkWindowsSignature(setup)) return
     const install = run(setup, ["/S"])
     if (install.status !== 0) { fail(`windows-x86_64: silent install exited ${install.status}`); return }
     const base = path.join(process.env.LOCALAPPDATA ?? "", "Aquilla")
     const exe = existsSync(base) ? find(base, (n) => n.endsWith(".exe") && !/uninstall/i.test(n)) : null
     if (!exe) { fail(`windows-x86_64: nothing was installed under ${base}`); return }
+    if (!checkWindowsSignature(exe)) return
     ok(`windows-x86_64: installed ${exe}`)
     await staysUp(exe, [], "windows-x86_64: the installed app")
   } else {

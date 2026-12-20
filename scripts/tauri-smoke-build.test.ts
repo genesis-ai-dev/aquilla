@@ -11,6 +11,9 @@ const read = (file: string) => readFileSync(path.join(root, file), "utf8")
 describe("native smoke build isolation (AQU-2640)", () => {
   it.each(["tauri-build.yml", "tauri-release.yml"])("%s preserves local smoke config and hosted installers", name => {
     const workflow = parse(read(`.github/workflows/${name}`))
+    expect(workflow.jobs.build.strategy.matrix.include).toContainEqual({
+      os: "macos-15-intel", target: "x86_64-apple-darwin",
+    })
     const steps = Object.values(workflow.jobs).flatMap(job => (job as { steps?: Step[] }).steps ?? [])
     const hosted = steps.findIndex(step => step.run === "pnpm run build:hosted")
     const rehearsal = steps.findIndex(step => step.run === "pnpm exec tsx scripts/rehearse-desktop-index.ts dist")
@@ -22,6 +25,7 @@ describe("native smoke build isolation (AQU-2640)", () => {
     expect(steps[rehearsal].env).toBeUndefined()
     expect(steps[rehearsal].if).toContain("src-tauri/src/hot_bundle/incremental.rs")
     const build = steps.find(step => step.name === "Build e2e binary")!
+    expect(build.if ?? "").not.toContain("x86_64-apple-darwin")
     // Tauri merges configuration left-to-right. The former final unsigned
     // override erased the local build command and embedded production assets.
     const configs = [...build.run!.matchAll(/--config\s+(\S+)/g)].map(match => JSON.parse(read(match[1])))
@@ -38,6 +42,15 @@ describe("native smoke build isolation (AQU-2640)", () => {
       const smoke = steps.findIndex(step => step.name === "Run Tauri e2e smoke suite")
       const restore = steps.findIndex(step => step.name === "Restore hosted frontend after native smoke")
       const publish = steps.findIndex(step => step.uses?.startsWith("tauri-apps/tauri-action@"))
+      const signer = steps.findIndex(step => step.run === "./scripts/windows-release-signing.ps1")
+      expect(signer).toBeGreaterThan(restore)
+      expect(signer).toBeLessThan(publish)
+      expect(steps[signer].if).toBe("runner.os == 'Windows'")
+      const verify = parse(read(".github/workflows/desktop-release-verify.yml")).jobs.verify
+      expect(verify.strategy.matrix.os).toContain("macos-15-intel")
+      const gate = verify.steps.find((step: Step) => step.name === "Verify").run
+      expect(gate).toContain('desktop-release-verify.ts "$baseline" --launch')
+      expect(gate).toContain("AQUILLA_REQUIRE_AUTHENTICODE=1")
       expect(restore).toBeGreaterThan(smoke)
       expect(publish).toBeGreaterThan(restore)
       expect(steps[restore].if).toBe(build.if)

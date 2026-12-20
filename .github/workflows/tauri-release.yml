@@ -62,8 +62,7 @@ jobs:
         include:
           - os: macos-15
             target: aarch64-apple-darwin
-          # Cross-compiled on the arm64 runner (GitHub retires macOS images ~yearly; Intel ones first).
-          - os: macos-15
+          - os: macos-15-intel
             target: x86_64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -153,6 +152,10 @@ jobs:
             exit 1
           fi
 
+      - name: Confirm the Intel runner architecture
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: test "$(uname -m)" = x86_64 && test "$(node -p process.arch)" = x64
+
       - run: cargo test
         working-directory: src-tauri
         env:
@@ -174,7 +177,7 @@ jobs:
       # The actual hosted tree, temporary keys and a loopback-only feed.
       # Exercise each host before any smoke rebuild or installer signing.
       - name: Rehearse a signed desktop asset update
-        if: matrix.target != 'x86_64-apple-darwin' && hashFiles('src-tauri/src/hot_bundle/incremental.rs') != ''
+        if: hashFiles('src-tauri/src/hot_bundle/incremental.rs') != ''
         run: pnpm exec tsx scripts/rehearse-desktop-index.ts dist
 
       # e2e/tauri/smoke.spec.ts ("Plan 3") — native-shell smoke suite, release-gate only (not
@@ -183,16 +186,12 @@ jobs:
       # src-tauri/tauri.e2e.conf.json capability grant merged in — neither is ever part of
       # the real signed build below. A failure here blocks that OS's signed build/publish.
       # The e2e config is last so its isolated local frontend build wins.
-      # The cross-compiled Intel build can't run on this arm64 runner, and its
-      # code is identical to the arm64 build that does run the suite.
       - name: Build e2e binary
-        if: matrix.target != 'x86_64-apple-darwin'
         run: pnpm tauri build --debug --no-bundle --features e2e-webdriver --config src-tauri/tauri.unsigned.conf.json --config src-tauri/tauri.e2e.conf.json
         env:
           NODE_OPTIONS: --max-old-space-size=6144
 
       - name: Run Tauri e2e smoke suite
-        if: matrix.target != 'x86_64-apple-darwin'
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
@@ -204,7 +203,6 @@ jobs:
       # Smoke builds use local endpoints. Restore the hosted assets before
       # the signed release build reuses dist/.
       - name: Restore hosted frontend after native smoke
-        if: matrix.target != 'x86_64-apple-darwin'
         run: pnpm run build:hosted
         env:
           NODE_OPTIONS: --max-old-space-size=6144
@@ -222,6 +220,15 @@ jobs:
             echo "::error file=src-tauri/tauri.conf.json::plugins.updater.pubkey still carries the scaffolded placeholder — a tagged release would ship with an unverifiable auto-updater. The endpoint is already set (genesis-ai-dev/aquilla releases); run 'npx tauri signer generate' and paste the public key into plugins.updater.pubkey (the private key goes in TAURI_SIGNING_PRIVATE_KEY), or set plugins.updater.active to false."
             exit 1
           fi
+
+      - name: Configure Windows Authenticode on the isolated runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          EXPECTED_SIGNER: ${{ vars.WINDOWS_SIGNING_THUMBPRINT }}
+        run: ./scripts/windows-release-signing.ps1
 
       # The release stays a DRAFT here: installed apps read the latest
       # published release, and until every platform has built and the
@@ -246,9 +253,6 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          # Windows code signing (injected via env, not stored in conf)
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
           # Tauri updater signing
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -284,9 +288,6 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          # Windows code signing (injected via env, not stored in conf)
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
           # Tauri updater signing
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}

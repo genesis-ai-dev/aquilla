@@ -51,9 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-15 is Apple Silicon: it starts the arm64 build and checks the
-        # Intel build's signatures.
-        os: [macos-15, windows-latest, ubuntu-22.04]
+        os: [macos-15, macos-15-intel, windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -101,11 +99,17 @@ jobs:
         shell: bash
         env:
           TAG: ${{ steps.pick.outputs.tag }}
+          WINDOWS_SIGNING_THUMBPRINT: ${{ vars.WINDOWS_SIGNING_THUMBPRINT }}
           INDEX_SETTING: ${{ vars.AQUILLA_INSTALLER_INDEX }}
           STAGED_RUN: ${{ inputs.staged_run }}
         run: |
           if [ -n "$STAGED_RUN" ]; then
-            AQUILLA_REQUIRE_INSTALLER_INDEX="$INDEX_SETTING" pnpm exec tsx scripts/desktop-release-verify.ts "$TAG" --launch --dir "$RUNNER_TEMP/release"
+            baseline="$(gh release view --json tagName -q .tagName)"
+            [[ "$baseline" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$baseline" != "$TAG" ]]
+            export AQUILLA_UPGRADE_HOME="$RUNNER_TEMP/upgrade-home"
+            mkdir -p "$AQUILLA_UPGRADE_HOME"
+            pnpm exec tsx scripts/desktop-release-verify.ts "$baseline" --launch
+            AQUILLA_REQUIRE_AUTHENTICODE=1 AQUILLA_REQUIRE_INSTALLER_INDEX="$INDEX_SETTING" pnpm exec tsx scripts/desktop-release-verify.ts "$TAG" --launch --dir "$RUNNER_TEMP/release"
           else
             pnpm exec tsx scripts/desktop-release-verify.ts "$TAG" --launch
           fi

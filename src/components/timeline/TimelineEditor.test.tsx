@@ -4958,11 +4958,16 @@ describe("TimelineEditor — the track gutter collapses and expands", () => {
     expect(names()).toEqual(["", "", ""])
   })
 
-  it("stores nothing for a file left expanded", () => {
+  it("stores nothing for a file nobody toggled, so it keeps following the window's width (q331)", () => {
+    render(editor())
+    expect(localStorage.getItem("aquilla:tlGutterCollapsed:f1")).toBeNull()
+  })
+
+  it("remembers an expand the person chose, so a narrow window does not collapse it again (q331)", () => {
     render(editor())
     fireEvent.click(toggle())
     fireEvent.click(toggle())
-    expect(localStorage.getItem("aquilla:tlGutterCollapsed:f1")).toBeNull()
+    expect(localStorage.getItem("aquilla:tlGutterCollapsed:f1")).toBe("0")
   })
 })
 

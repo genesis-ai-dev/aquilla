@@ -896,7 +896,7 @@ export function TakesStrip({
                   size="icon-xs"
                   onClick={() => void play(att, windows, rowKey)}
                   aria-label={isPlaying ? t("common.stop") : t("audio.takesStrip.playTakeTooltip")}
-                  className="rounded-md hover:bg-background"
+                  className="rounded-md pointer-coarse:size-8 hover:bg-background"
                 >
                   {isLoading ? <Spinner className="size-3.5" />
                     : isPlaying ? <Pause className="h-3.5 w-3.5" />
@@ -1145,7 +1145,7 @@ export function TakesStrip({
                         }}
                         aria-label={t("audio.takesStrip.renameTooltip")}
                         disabled={readOnly}
-                        className={"rounded-md text-muted-foreground/40 hover:bg-background hover:text-foreground"}
+                        className={"rounded-md pointer-coarse:size-8 text-muted-foreground/40 hover:bg-background hover:text-foreground"}
                       >
                         <Pencil className="h-3 w-3" />
                       </Button>
@@ -1162,7 +1162,7 @@ export function TakesStrip({
                     onClick={() => void denoise(att, pieces)}
                     disabled={readOnly || !session?.jwt || denoisingId !== null}
                     aria-label={t("audio.takesStrip.removeNoiseTooltip")}
-                    className={"rounded-md text-muted-foreground/60 hover:bg-background"}
+                    className={"rounded-md pointer-coarse:size-8 text-muted-foreground/60 hover:bg-background"}
                   >
                     {isDenoising ? <Spinner className="size-3.5" /> : <Bird className="h-3.5 w-3.5" />}
                   </Button>
@@ -1177,7 +1177,7 @@ export function TakesStrip({
                     onClick={() => void circle(revertTo)}
                     disabled={readOnly || isSelectInFlight}
                     aria-label={t("audio.takesStrip.revertTooltip")}
-                    className={"rounded-md text-muted-foreground/60 hover:bg-background"}
+                    className={"rounded-md pointer-coarse:size-8 text-muted-foreground/60 hover:bg-background"}
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                   </Button>
@@ -1229,7 +1229,7 @@ export function TakesStrip({
                   disabled={readOnly || isSelectInFlight || isCircled}
                   aria-label={isCircled ? t("audio.takesStrip.activeTakeTooltip") : t("audio.takesStrip.useTakeTooltip")}
                   className={cn(
-                    "rounded-md hover:bg-background",
+                    "rounded-md hover:bg-background pointer-coarse:size-8",
                     isCircled
                       ? isGenerated
                         ? "text-violet-600 dark:text-violet-400"
@@ -1248,7 +1248,7 @@ export function TakesStrip({
                   onClick={() => void (isSplit ? removeWhole(pieces) : remove(att.audioId))}
                   disabled={readOnly || isBusy}
                   aria-label={t("audio.takesStrip.deleteTakeTooltip")}
-                  className={"rounded-md text-muted-foreground/50 hover:bg-destructive/10 hover:text-destructive"}
+                  className={"rounded-md pointer-coarse:size-8 text-muted-foreground/50 hover:bg-destructive/10 hover:text-destructive"}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>

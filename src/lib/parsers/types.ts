@@ -1398,6 +1398,9 @@ export interface CellHistoryEntry {
   source: "human" | "llm"
   author: string
   validated: boolean
+  /** AQU-2997: `validated` because the import that wrote this text validated
+   *  it as it landed, and nobody has changed that decision since. */
+  validatedOnImport?: boolean
   /**
    * Example cells used at generation time. Legacy entries store `string[]`
    * (cell IDs, unweighted); new entries store `WeightedExample[]`. The

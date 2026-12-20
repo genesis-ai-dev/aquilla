@@ -781,6 +781,7 @@ export const editor = defineNamespace({
     }),
     "editor.history.author": "by {author}",
     "editor.history.currentBadge": "Current",
+    "editor.history.validatedOnImport": "Validated on import",
     "editor.history.justNow": "Just now",
     "editor.history.yesterday": "Yesterday",
     "editor.history.currentMarker": "· current",
@@ -7713,6 +7714,10 @@ export const editor = defineNamespace({
         },
       },
       "editor.history.currentBadge": { description: "Badge on the revision used by the cell." },
+      "editor.history.validatedOnImport": {
+        description:
+          "Badge on a revision in a cell's history. The text was brought in by an import that marked it validated as it arrived, so no person validated it by hand. Shown in place of the plain \"Validated\" badge. Two or three words.",
+      },
       "editor.history.justNow": { description: "Edit made within the last minute today." },
       "editor.history.yesterday": { description: "Edit made on the previous local calendar day." },
       "editor.history.currentMarker": {

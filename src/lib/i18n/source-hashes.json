@@ -197121,6 +197121,9 @@
     "editor.batchAudio.skip.alreadyMine": "835aeb1a895d2474",
     "editor.batchAudio.skip.ownRecording": "55e707ceaa11e351",
     "editor.batchAudio.skip.outOfScope": "aa1538bf3385b9c8",
-    "editor.batchAudio.skip.notAllowed": "cd522ef149b38456"
+    "editor.batchAudio.skip.notAllowed": "cd522ef149b38456",
+    "onboarding.apiTokens.canCreateProjectsLabel": "3b1c151c1042c8eb",
+    "onboarding.apiTokens.canCreateProjectsDescription": "7d25ee717e24bb87",
+    "onboarding.apiTokens.canCreateProjectsRequiresOrgOwnerAct": "ed0082b26cdf932b"
   }
 }

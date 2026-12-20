@@ -34,6 +34,9 @@
 import { brand } from "@/branding/current-brand"
 import { t } from "@/lib/i18n/standalone"
 import posthog from "@/lib/posthog"
+import { hasUpdateBlocker, updateRevision } from "@/lib/offline/update-work"
+import { hasRecoveryJournal } from "@/lib/sync/outbox-recovery"
+import { deviceOutboxIdle } from "@/lib/sync/outbox"
 
 const CHUNK_LOAD_PATTERNS = [
   "Failed to fetch dynamically imported module",
@@ -162,6 +165,7 @@ const reportedChunks = new Set<string>()
 /** Test-only: forget which failures have been reported. */
 export function __resetChunkFailureReportsForTests(): void {
   reportedChunks.clear()
+  deferredChunks.clear()
 }
 
 function defaultCapture({ chunk, recovered }: { chunk: string; recovered: boolean }): void {
@@ -255,12 +259,35 @@ export function probeChunkHost(): Promise<boolean> {
   return hostProbe
 }
 
+// A failed import can surface again after React unmounts the editor and
+// releases its hold. Keep the original refusal for this document only.
+const deferredChunks = new Set<string>()
+
+function busy() {
+  return hasUpdateBlocker() || hasRecoveryJournal() || document.body.inert ||
+    document.activeElement?.matches("input,textarea,select,[contenteditable=true]") ||
+    !!document.querySelector('dialog[open],[role="dialog"],[data-update-blocked]')
+}
+
 /** Keep a false-positive online signal from reloading into an offline blank page. */
 export async function recoverFromChunkErrorWhenReachable(err: unknown): Promise<boolean> {
   if (!isChunkLoadError(err) || typeof window === "undefined" || isKnownOffline()) return false
+  const key = chunkLoadKey(err)
+  const revision = updateRevision()
+  const defer = () => {
+    deferredChunks.add(key)
+    reportChunkFailure(key, false)
+    return false
+  }
+  try {
+    if (deferredChunks.has(key) || busy()) return defer()
+  } catch { return defer() }
   if (!await probeChunkHost()) {
     window.dispatchEvent(new CustomEvent(CHUNK_HOST_UNREACHABLE_EVENT, { detail: chunkLoadKey(err) }))
     return false
   }
+  try {
+    if (!await deviceOutboxIdle() || deferredChunks.has(key) || busy() || revision !== updateRevision()) return defer()
+  } catch { return defer() }
   return recoverFromChunkError(err)
 }

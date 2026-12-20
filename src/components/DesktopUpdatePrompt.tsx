@@ -19,7 +19,7 @@ import { deviceReadyForUpdate } from "@/lib/offline/device-update-gate"
 import { offerDesktopRefresh, watchRefreshEligibility } from "@/lib/offline/desktop-refresh"
 import { OFFLINE_DATA_GENERATION, tables } from "@/lib/offline/schema"
 import { hasRecoveryJournal } from "@/lib/sync/outbox-recovery"
-import { getActiveOutboxOwnerVersion, subscribeToOutbox } from "@/lib/sync/outbox"
+import { getActiveOutboxOwnerVersion, retryRecoveryJournal, subscribeToOutbox } from "@/lib/sync/outbox"
 import { subscribeRescuedFromOfflineQueue } from "@/lib/sync/offline-stall-rescue"
 import {
   addQueues,
@@ -231,9 +231,7 @@ export function DesktopUpdatePrompt({
 
   const gate = storeLoading || outbox === undefined ? null : evaluateUpdateGate(total, graceOver)
   const gateKind = gate?.kind ?? "sending"
-  useEffect(() => {
-    if (isTauriRuntime()) return trackUpdateInput()
-  }, [])
+  useEffect(trackUpdateInput, [])
 
   useEffect(() => {
     if (update?.kind !== "bundle" || !commands.refresh) return
@@ -272,6 +270,17 @@ export function DesktopUpdatePrompt({
     return () => { stopped = true; clearTimeout(timer); clearTimeout(notice) }
   }, [store, update, gateKind, graceMs])
   const journalWait = gateKind === "clear" && paused === update
+  const retryJournal = useCallback(() => {
+    void retryRecoveryJournal().catch(() => {
+      // Leave the original records and the paused notice in place.
+    })
+  }, [])
+  useEffect(() => {
+    if (!journalWait) return
+    const delays = [0, 30_000, 120_000, 600_000]
+    const timers = delays.map(delay => setTimeout(retryJournal, delay))
+    return () => timers.forEach(clearTimeout)
+  }, [journalWait, retryJournal])
   const ready = checked === update && !journalWait
   const count = gate?.kind === "sending" || gate?.kind === "stuck" ? gate.count : 0
   const heldProjectId = gateKind === "stuck" ? outbox?.verificationHold?.projectId : undefined
@@ -341,7 +350,7 @@ export function DesktopUpdatePrompt({
         ? [detail, t("workspace.update.verificationDetail")].join(" ")
         : detail,
       data: {
-        secondaryAction: heldProjectId ? {
+        secondaryAction: journalWait ? { label: t("common.retry"), onClick: retryJournal } : heldProjectId ? {
           label: t("nav.outbox.verifyToSync"),
           onClick: () => notifyElevationRequired({ kind: "sync-token", projectId: heldProjectId }),
         } : undefined,
@@ -351,7 +360,7 @@ export function DesktopUpdatePrompt({
         onClick: () => { void apply() },
       } : undefined,
     })
-  }, [commands, update, hasSpace, checkSpace, gateKind, count, refused, heldProjectId, t, ready, journalWait, store, refreshable])
+  }, [commands, update, hasSpace, checkSpace, gateKind, count, refused, heldProjectId, t, ready, journalWait, retryJournal, store, refreshable])
 
   return null
 }

@@ -59,6 +59,7 @@ async function run(engine, profile, origin, scripts, action, input) {
       return route.fulfill({ contentType: "text/javascript", body: scripts.get(url.pathname) })
     })
     const page = await context.newPage()
+    await page.clock.setFixedTime(new Date(action === seed ? "2025-01-01T00:00:00Z" : "2025-09-01T00:00:00Z"))
     await page.goto(origin)
     return await page.evaluate(action, input)
   } finally {
@@ -77,14 +78,17 @@ async function seed() {
     payload: { value: "九 — café", valueHtml: "<p>九 — café</p>" },
   }
   api.setActiveOutboxOwner(owner)
+  await api.enqueueOutboxEvents(Array.from({ length: 2001 }, (_, i) => ({
+    ...event, id: "000-" + i, fileId: "older-file", cellId: "row-" + i,
+  })))
   await api.enqueueOutboxEvent(event)
   await api.enqueueOutboxEvent({ ...event, id: "held", parentId: event.id })
   await api.quarantineOutboxEvents(["held"], { status: 403, reason: "permission" })
   const second = "second@example.test"
   api.setActiveOutboxOwner(second)
   await api.enqueueOutboxEvent({ ...event, author: second, id: "other", projectId: "proj2" })
-  const records = await api.peekOutboxBatch(10, { ownerKey: owner })
-  const other = await api.peekOutboxBatch(10, { ownerKey: second })
+  const records = await api.peekOutboxBatch(3000, { ownerKey: owner })
+  const other = await api.peekOutboxBatch(3000, { ownerKey: second })
   const pending = records.find(row => row.id === "edit")
   // Simulate exit after journaling but before IndexedDB committed. A second
   // stale journal entry for an already held row must never reset its refusal.
@@ -103,11 +107,12 @@ async function read(retry) {
   const api = await import("/sync/outbox")
   api.setActiveOutboxOwner("first@example.test")
   if (retry) await api.enqueueOutboxEvent(retry)
-  const records = await api.peekOutboxBatch(500)
-  const pending = (await api.peekPendingOutboxBatch(500)).map(row => row.id).sort()
+  const records = await api.peekOutboxBatch(3000)
+  const pending = (await api.peekPendingOutboxBatch(3000)).map(row => row.id).sort()
+  const scoped = await api.readFileOutbox("proj1", "file1")
   api.setActiveOutboxOwner("second@example.test")
-  const other = await api.peekOutboxBatch(500)
-  return { records, pending, other, total: await api.outboxRecordCountAllOwners(), keys: localStorage.length }
+  const other = await api.peekOutboxBatch(3000)
+  return { scoped, records, pending, other, now: Date.now(), total: await api.outboxRecordCountAllOwners(), keys: localStorage.length }
 }
 
 const current = modules("current")
@@ -125,13 +130,15 @@ for (const version of Object.keys(writers)) {
       assert.deepEqual(before.records.find(row => row.id === "edit").event, before.event)
       for (const retry of [null, before.event, null]) {
         const after = await run(engine, profile, origin, current, read, retry)
-        assert.equal(after.total, version === "0.2.0" ? 4 : 204)
+        assert.equal(after.total, version === "0.2.0" ? 2005 : 2205)
+        assert.ok(after.now - before.records[0].enqueuedAt >= 240 * 86400000)
+        assert.deepEqual(after.scoped.sort(byId), before.records.filter(row => row.event.fileId === "file1").sort(byId))
         assert.deepEqual(after.records.sort(byId), before.records.sort(byId))
         assert.deepEqual(after.other, before.other)
         assert.deepEqual(after.pending, before.records.filter(row => row.id !== "held").map(row => row.id).sort())
         assert.equal(after.keys, 0)
       }
-      console.log(engine.name(), version, "passed reopen, recovery, owner isolation, held edit and duplicate retry")
+      console.log(engine.name(), version, "passed eight-month reopen with 2001 older rows, recovery, owner isolation, held edit and duplicate retry")
     } finally {
       rmSync(profile, { recursive: true, force: true })
     }

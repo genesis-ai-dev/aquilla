@@ -5,6 +5,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import type { ReactNode } from "react"
 import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import "fake-indexeddb/auto"
+import { holdDesktopUpdate } from "@/lib/offline/update-work"
 import { ErrorBoundary } from "./ErrorBoundary"
 import {
   CHUNK_FAILURE_EVENT,
@@ -288,6 +290,43 @@ describe("vite:preloadError", () => {
 
   afterEach(() => {
     document.getElementById(CHUNK_NOTICE_ID)?.remove()
+  })
+
+  it("does not reload a 26-hour tab when an import fails during editing or after the editor unmounts", async () => {
+    const reload = stubReload()
+    const release = holdDesktopUpdate()
+    try { dispatchPreloadError(new Error("Loading chunk " + CHUNK)) }
+    finally { release() }
+    dispatchPreloadError(new Error("Loading chunk " + CHUNK))
+    expect(posthog.capture).toHaveBeenCalledWith(CHUNK_FAILURE_EVENT, { chunk: CHUNK, recovered: false }, expect.anything())
+    expect(sessionStorage.getItem("aq:chunk-reload-attempted")).toBeNull()
+    expect(reload).not.toHaveBeenCalled()
+  })
+
+  it("refuses a reload if input starts and finishes during the host check", async () => {
+    const reload = stubReload()
+    const { trackUpdateInput } = await import("@/lib/offline/update-blockers")
+    const stop = trackUpdateInput()
+    try {
+      dispatchPreloadError(new Error("Loading chunk " + CHUNK))
+      fireEvent.input(document.body)
+      await waitFor(() => expect(posthog.capture).toHaveBeenCalledWith(
+        CHUNK_FAILURE_EVENT, { chunk: CHUNK, recovered: false }, expect.anything(),
+      ))
+      expect(reload).not.toHaveBeenCalled()
+    } finally { stop() }
+  })
+
+  it("retains a pending recovery journal when a stale asset fails", () => {
+    const key = "aquilla:outbox-recovery:v1:pending"
+    localStorage.setItem(key, "unverified")
+    try {
+      const reload = stubReload()
+      dispatchPreloadError(new Error("Loading chunk " + CHUNK))
+      expect(posthog.capture).toHaveBeenCalledWith(CHUNK_FAILURE_EVENT, { chunk: CHUNK, recovered: false }, expect.anything())
+      expect(reload).not.toHaveBeenCalled()
+      expect(localStorage.getItem(key)).toBe("unverified")
+    } finally { localStorage.removeItem(key) }
   })
 
   it("recovers a stale chunk even though the caller swallowed the rejection", async () => {

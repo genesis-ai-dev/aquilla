@@ -1,11 +1,12 @@
-import { createHash, generateKeyPairSync } from "node:crypto"
+import { createHash, createPublicKey, generateKeyPairSync } from "node:crypto"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 import { bundleUrl, signManifest, type BundleManifest } from "./desktop-bundle"
 import { publishRelease } from "./desktop-bundle-publication"
-import { desktopStorage, type ReleaseStorage, type StoredObject } from "./desktop-bundle-storage"
+import { inventory, retainDesktop } from "./desktop-retention"
+import { desktopStorage, probeStorage, type ReleaseStorage, type StoredObject } from "./desktop-bundle-storage"
 
 const { privateKey: key } = generateKeyPairSync("ed25519")
 const dirs: string[] = []
@@ -161,4 +162,88 @@ it("sends conditional writes to the bucket and treats only a missing key as abse
   expect(requests[4].headers.get("if-match")).toBe('"v1"')
   expect(requests[4].headers.get("cache-control")).toBe("no-store")
   expect(requests[4].redirect).toBe("error")
+})
+
+async function retentionFixture() {
+  const { input, objects } = fixture()
+  for (const version of [first, next, "2026.12.19.03", "2026.12.19.04"]) {
+    writeFileSync(join(input.directory, "app.js"), version)
+    await publishRelease({ ...input, candidate: candidate(version) })
+  }
+  const remove = vi.fn(async (name: string) => { objects.delete(name) })
+  const store = { ...input.storage, remove }
+  const list = async () => new Map([...objects].map(([name, obj]) => [
+    name, { size: obj.data.length, modified: 1, etag: obj.etag },
+  ]))
+  const run = (apply = true, scan = list) => retainDesktop(store, scan, createPublicKey(key), apply)
+  return { objects, remove, list, run }
+}
+
+it("starts the grace period after supersession and preserves reusable hashes, receipts and legacy archives", async () => {
+  const { objects, run, list } = await retentionFixture()
+  const legacy = "production/2020.12.01.01/bundle.tar.gz"
+  objects.set(legacy, { data: archive, etag: "legacy" })
+  const prefix = "production/" + first + "/"
+  const [old, shared] = JSON.parse(objects.get(prefix + "assets.json")!.data.toString()).files
+  expect((await run(false)).retirements).toBe(3)
+  expect((await run()).batch).toEqual([])
+  const now = Date.now()
+  expect((await run(true, async () => {
+    const snapshot = await list()
+    snapshot.get("production/retired/" + first)!.modified = now
+    return snapshot
+  })).batch).toEqual([])
+  const report = await run(false)
+  expect(report.batch).toEqual([prefix + "assets.json", prefix + "assets.sig", prefix + "bundle.tar.gz",
+    "production/objects/" + old.object])
+  expect(objects.has(prefix + "bundle.tar.gz")).toBe(true)
+  await run()
+  expect(objects.has(prefix + "publication.json")).toBe(true)
+  expect(objects.has("production/objects/" + shared.object)).toBe(true)
+  expect(objects.has(legacy)).toBe(true)
+  expect((await run()).batch).toEqual([])
+})
+
+it("stops before deleting on incomplete, changed, corrupt or in-flight releases", async () => {
+  const { objects, remove, run, list } = await retentionFixture()
+  await run()
+  const scan = vi.fn(list).mockResolvedValueOnce(await list()).mockResolvedValueOnce(new Map())
+  await expect(run(true, scan)).rejects.toThrow("changed")
+  const pending = "production/2026.12.19.05/publication.json"
+  objects.set(pending, objects.get(latest)!)
+  await expect(run()).rejects.toThrow("in progress")
+  objects.delete(pending)
+  const sig = "production/" + next + "/assets.sig"
+  objects.get(sig)!.data[0] ^= 1
+  await expect(run()).rejects.toThrow("Invalid asset index")
+  objects.delete(sig)
+  await expect(run()).rejects.toThrow("Invalid asset index")
+  expect(remove).not.toHaveBeenCalled()
+})
+
+it("refuses partial inventories and repeated cursors", async () => {
+  const page = { Contents: [{ Key: latest, Size: 2, ETag: "x", LastModified: new Date().toISOString() }],
+    KeyCount: 1, IsTruncated: true, NextContinuationToken: "more" }
+  await expect(inventory(async () => ({ ...page, KeyCount: 2 }))).rejects.toThrow("Incomplete")
+  await expect(inventory(async token => token ? { ...page,
+    Contents: [{ ...page.Contents[0], Key: "production/other" }] } : page)).rejects.toThrow("cursor")
+  expect((await inventory(async () => ({ ...page, IsTruncated: false, NextContinuationToken: undefined }))).size).toBe(1)
+})
+
+it("uses only a disposable bucket for conditional probes and refuses unmanaged deletions", async () => {
+  const requests: Request[] = []
+  const missing = () => new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 })
+  const responses = [missing(), new Response(), new Response('{"value":1}', { headers: { etag: '"a"' } }),
+    new Response(null, { status: 412 }), new Response(), new Response(null, { status: 412 }),
+    new Response('{"value":2}', { headers: { etag: '"b"' } }), new Response(null, { status: 204 }), missing()]
+  vi.stubGlobal("fetch", async (request: Request) => { requests.push(request); return responses.shift()! })
+  const account = "a".repeat(32)
+  await expect(desktopStorage(account, "id", "secret").remove(latest)).rejects.toThrow("unmanaged")
+  await expect(probeStorage(account, "id", "secret", "production")).rejects.toThrow("disposable")
+  expect(requests).toHaveLength(0)
+  await probeStorage(account, "id", "secret", "aquilla-test")
+  expect(requests[7].method).toBe("DELETE")
+  expect(new Set(requests.map(request => request.url)).size).toBe(1)
+  expect(requests[0].url).toContain("/aquilla-test/probe/")
+  expect(requests[5].headers.get("if-match")).toBe('"a"')
 })

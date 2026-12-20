@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { AwsClient } from "aws4fetch"
 import { DESKTOP_BUNDLE_BUCKET } from "./desktop-bundle"
 
@@ -13,14 +13,31 @@ export interface ReleaseStorage {
   put(key: string, data: Buffer, match: string | null): Promise<boolean>
 }
 
-export function desktopStorage(account: string, accessKeyId: string, secretAccessKey: string): ReleaseStorage {
+export function desktopStorage(account: string, accessKeyId: string, secretAccessKey: string) {
+  return connect(account, accessKeyId, secretAccessKey, DESKTOP_BUNDLE_BUCKET)
+}
+
+interface MaintenanceStorage extends ReleaseStorage {
+  remove(key: string): Promise<void>
+}
+
+function connect(account: string, accessKeyId: string, secretAccessKey: string, bucket: string): MaintenanceStorage {
   if (!/^[a-f0-9]{32}$/.test(account) || !accessKeyId || !secretAccessKey) throw new Error("Missing desktop bucket credentials")
   const client = new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: "auto", retries: 0 })
-  const base = `https://${account}.r2.cloudflarestorage.com/${DESKTOP_BUNDLE_BUCKET}/`
+  const base = `https://${account}.r2.cloudflarestorage.com/${bucket}/`
   const request = (key: string, init: RequestInit) => client.fetch(base + key, {
     ...init, redirect: "error", signal: AbortSignal.timeout(120_000),
   })
   return {
+    async remove(key) {
+      const allowed = bucket === DESKTOP_BUNDLE_BUCKET
+        ? /^production\/(objects\/[a-f0-9]{64}|20\d{2}\.\d{2}\.\d{2}\.\d{2}\/(bundle\.tar\.gz|assets\.(json|sig)))$/
+        : /^probe\/[a-f0-9-]{36}\/latest\.json$/
+      if (!allowed.test(key)) throw new Error("Refusing unmanaged deletion")
+      const response = await request(key, { method: "DELETE" })
+      await response.body?.cancel()
+      if (response.status !== 204) throw new Error(`Cannot remove ${key} (HTTP ${response.status})`)
+    },
     async read(key, limit) {
       const response = await request(key, { method: "GET" })
       if (response.status === 404) {
@@ -60,4 +77,25 @@ export function desktopStorage(account: string, accessKeyId: string, secretAcces
       return true
     },
   }
+}
+
+// Never probe a release bucket. Only remove a unique key we created ourselves.
+export async function probeStorage(account: string, id: string, secret: string, bucket: string) {
+  if (!/^[a-z0-9][a-z0-9-]{0,56}-test$/.test(bucket) || bucket === DESKTOP_BUNDLE_BUCKET) {
+    throw new Error("Use a disposable bucket ending in -test")
+  }
+  const storage = connect(account, id, secret, bucket)
+  const key = `probe/${randomUUID()}/latest.json`
+  const a = Buffer.from('{"value":1}'), b = Buffer.from('{"value":2}')
+  if (await storage.read(key, 128) || !await storage.put(key, a, null)) throw new Error("Probe key unavailable")
+  try {
+    const first = await storage.read(key, 128)
+    if (!first?.data.equals(a) || await storage.put(key, b, null)) throw new Error("Create-only check failed")
+    if (!await storage.put(key, b, first.etag) || await storage.put(key, a, first.etag)) throw new Error("ETag check failed")
+    const last = await storage.read(key, 128)
+    if (!last?.data.equals(b) || last.etag === first.etag) throw new Error("Unexpected final bytes")
+  } finally {
+    await storage.remove(key)
+  }
+  if (await storage.read(key, 128)) throw new Error("Probe cleanup failed")
 }

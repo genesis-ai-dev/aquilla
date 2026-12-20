@@ -19,6 +19,8 @@ import {
   outboxFailedCount,
   readOutboxCounts,
   readUpdateOutboxCounts,
+  retryRecoveryJournal,
+  deviceOutboxIdle,
   peekPendingOutboxBatch,
   getOutboxRecordsForCell,
   quarantineOutboxEvents,
@@ -123,6 +125,31 @@ describe("cqrs outbox", () => {
     expect(peek[0].lastError).toBe(null)
     await removeOutboxEvents(["e1"])
     expect(await outboxPendingCount()).toBe(0)
+  })
+
+  it("retries after startup without touching damaged or conflicting records", async () => {
+    setActiveOutboxOwner("alice")
+    expect(await deviceOutboxIdle()).toBe(true)
+    const prefix = "aquilla:outbox-recovery:v1:"
+    const row = { id: sample.id, event: sample, enqueuedAt: 1, status: "pending", ownerKey: "alice" }
+    const held = { ...row, id: "held", event: { ...sample, id: "held" } }
+    const marker = "aquilla:outbox-recovery:conflict:v1:" + prefix + "held"
+    localStorage.setItem(marker, "1")
+    localStorage.setItem(prefix + "held", JSON.stringify(held))
+    localStorage.setItem(prefix + "broken", "{")
+    const truncated = JSON.stringify({ ...row, id: "truncated", event: { ...sample, id: "truncated", payload: {} } })
+    localStorage.setItem(prefix + "truncated", truncated)
+    localStorage.setItem(prefix + sample.id, JSON.stringify(row))
+    await Promise.all([retryRecoveryJournal(), retryRecoveryJournal()])
+    expect(await peekOutboxBatch(10)).toEqual([row])
+    expect(localStorage.getItem(prefix + sample.id)).toBeNull()
+    await removeOutboxEvents([sample.id])
+    await retryRecoveryJournal()
+    expect(await deviceOutboxIdle()).toBe(false)
+    expect(localStorage.getItem(prefix + "broken")).toBe("{")
+    expect(localStorage.getItem(prefix + "truncated")).toBe(truncated)
+    expect(localStorage.getItem(prefix + "held")).toBe(JSON.stringify(held))
+    expect(localStorage.getItem(marker)).toBe("1")
   })
 
   it.each(["owner", "payload", "batch"])("preserves conflicting %s through recovery even after the original drains", async conflict => {

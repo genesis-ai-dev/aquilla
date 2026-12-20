@@ -28,15 +28,13 @@ import {
   chunkLoadKey,
   isChunkLoadError,
   probeChunkHost,
-  recoverFromChunkError,
   recoverFromChunkErrorWhenReachable,
 } from "@/lib/chunk-reload"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 
 function recoverChunk(error: unknown) {
-  // Desktop assets are local; probing the web version endpoint is not useful.
-  if (isTauriRuntime()) recoverFromChunkError(error)
-  else void recoverFromChunkErrorWhenReachable(error)
+  // Local desktop assets do not expire. A bare reload would bypass store shutdown.
+  if (!isTauriRuntime()) void recoverFromChunkErrorWhenReachable(error)
 }
 
 // ---------------------------------------------------------------------------
@@ -166,7 +164,7 @@ function ErrorFallback({
           {offlineChunk
             ? t(online ? "workspace.errorBoundary.reconnectedDescription" : "workspace.errorBoundary.offlineDescription")
             : isChunkError
-            ? "A new version of the app was deployed. Your work is saved locally — reload to pick it up."
+            ? "This part of the app could not load. Save any open edits before reloading."
             : "An unexpected error occurred. Your work is saved locally — reload to continue."}
         </p>
         <div className="mt-2">

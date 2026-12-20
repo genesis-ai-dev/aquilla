@@ -388,6 +388,20 @@ jobs:
             exit 0
           fi
           pnpm exec tsx scripts/desktop-bundle-publish.ts production
+      # Run once on the first daily tag, inside release-deploy's publisher lock.
+      - name: Check desktop retention after healthy promotion
+        if: success() && steps.watch.outputs.action == 'none' && vars.HOLD_DESKTOP_UPDATES != 'on' && (vars.DESKTOP_RETENTION_MODE == 'report' || vars.DESKTOP_RETENTION_MODE == 'apply')
+        continue-on-error: true
+        timeout-minutes: 12
+        env:
+          DESKTOP_RETENTION_MODE: ${{ vars.DESKTOP_RETENTION_MODE }}
+          DESKTOP_R2_ACCESS_KEY_ID: ${{ secrets.DESKTOP_R2_ACCESS_KEY_ID }}
+          DESKTOP_R2_SECRET_ACCESS_KEY: ${{ secrets.DESKTOP_R2_SECRET_ACCESS_KEY }}
+          AQUILLA_BUNDLE_PUBKEY: ${{ secrets.AQUILLA_BUNDLE_PUBKEY }}
+        run: |
+          if git tag --points-at HEAD --list '20??.??.??.01' | grep -q .; then
+            pnpm exec tsx scripts/desktop-retention.ts
+          fi
       - name: Report held desktop release
         if: success() && (steps.watch.outputs.action != 'none' || vars.HOLD_DESKTOP_UPDATES == 'on')
         run: echo "::warning::Desktop promotion held. The existing desktop feed is unchanged."

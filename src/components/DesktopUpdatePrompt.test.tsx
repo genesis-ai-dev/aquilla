@@ -43,6 +43,7 @@ vi.mock("@/context/OfflineStoreContext", () => ({
   OfflineStoreProvider: ({ children }: { children: ReactNode }) => children,
 }))
 vi.mock("@/lib/sync/outbox", () => ({
+  retryRecoveryJournal: vi.fn(async () => {}),
   getActiveOutboxOwnerVersion: () => ownerVersion,
   readUpdateOutboxCounts: async () => {
     reads++
@@ -395,6 +396,11 @@ describe("DesktopUpdatePrompt", () => {
       expect(screen.getByText(/couldn’t verify all local changes/)).toBeInTheDocument()
       expect(screen.queryByRole("button", { name: "Restart to update" })).toBeNull()
       expect(document.body.textContent).not.toMatch(/private-owner|private-project/)
+      const { retryRecoveryJournal } = await import("@/lib/sync/outbox")
+      await waitFor(() => expect(retryRecoveryJournal).toHaveBeenCalled())
+      vi.mocked(retryRecoveryJournal).mockClear()
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }))
+      expect(retryRecoveryJournal).toHaveBeenCalledOnce()
       expect(localStorage.getItem(key)).toBe("private-owner")
       expect(commands.install).not.toHaveBeenCalled()
     } finally { localStorage.removeItem(key) }

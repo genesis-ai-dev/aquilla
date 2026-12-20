@@ -87,7 +87,7 @@ it("keeps damaged entries through normal startup while recovering valid neighbor
   const batch = "aquilla:outbox-recovery:batch:v1:"
   const row = {
     id: "ok", ownerKey: "A", status: "pending", enqueuedAt: 1,
-    event: { id: "ok", kind: "target.cell.commit", payload: { value: "saved" } },
+    event: { id: "ok", clientTs: 1, kind: "target.cell.commit", payload: { value: "saved" } },
   }
   const held = {
     [prefix + "cut"]: '{"id":',
@@ -123,7 +123,8 @@ it("keeps damaged entries through normal startup while recovering valid neighbor
 it("retains a journal rewritten while earlier records were being recovered", async () => {
   const key = "aquilla:outbox-recovery:v1:edit"
   localStorage.setItem(key, JSON.stringify({
-    id: "edit", status: "pending", ownerKey: "A", event: { id: "edit", kind: "target.cell.commit" },
+    id: "edit", status: "pending", ownerKey: "A", enqueuedAt: 1,
+    event: { id: "edit", kind: "target.cell.commit", clientTs: 1, payload: { value: "saved" } },
   }))
   const journal = await readJournal()
   expect(journal.records).toHaveLength(1)

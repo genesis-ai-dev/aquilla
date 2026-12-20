@@ -185,7 +185,11 @@ function clearJournalKey(key: string): void {
 
 function isReplayable(record: OutboxRecord | null | undefined): record is OutboxRecord {
   return typeof record?.event?.kind === "string"
-    && typeof record.id === "string" && record.id === record.event.id
+    && typeof record.id === "string" && record.id.length > 0 && record.id === record.event.id
+    && Number.isFinite(record.enqueuedAt) && Number.isFinite(record.event.clientTs)
+    && !!record.event.payload && typeof record.event.payload === "object" && !Array.isArray(record.event.payload)
+    && (record.event.kind !== "target.cell.commit" ||
+      ("value" in record.event.payload && typeof record.event.payload.value === "string"))
     && (typeof record.ownerKey === "string" || record.ownerKey === null)
     && record.status === "pending"
 }

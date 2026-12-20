@@ -1495,6 +1495,35 @@ export async function deviceOutboxIdle(): Promise<boolean> {
   return empty && !busy()
 }
 
+// A startup attempt may lose a Web Lock or run out of space. A later
+// safe point can reclaim valid entries without rebooting. Never clear a
+// conflict, an unparseable record or a journal another window still owns.
+let journalRetry: Promise<void> | undefined
+export function retryRecoveryJournal(): Promise<void> {
+  if (journalRetry) return journalRetry
+  journalRetry = (async () => {
+    if (!hasRecoveryJournal() || activeOwnerKey === undefined || writeDestinations.size || notifyHolds) return
+    const owner = activeOwnerVersion
+    const db = await openDb()
+    if (owner !== activeOwnerVersion) return
+    const journal = await recoverableJournal(db, STORE)
+    if (owner !== activeOwnerVersion || writeDestinations.size || notifyHolds || !journal.records.length) {
+      releaseJournal(journal.keys)
+      return
+    }
+    if (isTauriRuntime()) return recoverIntoQueues(db, journal)
+    try {
+      await addOutboxRecords(db, STORE, journal.records)
+      clearJournal(journal.keys)
+      notifyOutboxChanged()
+    } catch (error) {
+      releaseJournal(journal.keys)
+      throw error
+    }
+  })().finally(() => { journalRetry = undefined })
+  return journalRetry
+}
+
 /** Device health only. Never expose another account's rows or treat a failed scan as empty. */
 export async function verifyDeviceOutbox(): Promise<void> {
   const db = await openDb()

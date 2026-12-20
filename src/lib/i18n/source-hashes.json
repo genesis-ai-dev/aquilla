@@ -129608,7 +129608,12 @@
     "parallels.section.project": "4ca06a005d299af6",
     "parallels.reference.title": "adc36375d2044a4a",
     "parallels.reference.none": "a70f81c04d17bf3f",
-    "parallels.reference.noVerse": "5433c050d7942a7a"
+    "parallels.reference.noVerse": "5433c050d7942a7a",
+    "editor.history.validatedOnImport": "29dd179545878cc6",
+    "importExport.validateOnImport.label": "f0b2bc1386c0acee",
+    "importExport.validateOnImport.hint": "e1bf07fc0cc76dfd",
+    "importExport.validateOnImport.blockedRole": "2be7a1d68809292d",
+    "importExport.validateOnImport.blockedAllowlist": "400c42925bfbe3ec"
   },
   "hi": {
     "common.save": "1509f561f2416598",

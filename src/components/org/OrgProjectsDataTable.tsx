@@ -59,6 +59,7 @@ import { assignLaneOptionsForPortfolio, displayLanes, resolveDefaultLaneLabel } 
 import { isManagedBy } from "./project-pm-filter"
 import { UsernameWithAvatar } from "@/components/UsernameWithAvatar"
 import { cn } from "@/lib/utils"
+import { useMediaQuery } from "@/hooks/useIsLgUp"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { canOpenAssignUi } from "@/lib/sync/role-policy"
 import { progressPercent, progressPercentOfFraction } from "@/lib/progress/progress-percent"
@@ -232,6 +233,14 @@ function OfflineRowMenuItems({ projectId, jwt }: { projectId: string; jwt: strin
  * - `page`: standalone card shell (org Projects list).
  * - `embedded`: in-card borderless table for Section panels (all-orgs overview).
  */
+/** q328: a tablet-sized screen (short side 600px or more) under 900px wide. */
+const NARROW_TABLE_QUERY = "(max-width: 899.98px) and (min-device-width: 600px) and (min-device-height: 600px)"
+const NARROW_HIDDEN = new Set(["pm", "units"])
+const NARROW_HIDDEN_EMBEDDED = new Set(["org", "units"])
+/** Narrow tablets: Updated and the row ⋯ pinned together at the end (the md+ pair, from any width). */
+const NARROW_UPDATED_CLASS = "sticky end-10 z-[1] w-[6.75rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent"
+const NARROW_ACTIONS_CLASS = "w-10 sticky end-0 z-[1] bg-card group-has-aria-expanded/row:bg-transparent"
+
 export function OrgProjectsDataTable({
   projects,
   now,
@@ -354,6 +363,13 @@ export function OrgProjectsDataTable({
       ),
     [jwt, author, embedded, archivedProjectIds, roleByProjectId, allowSelfAssignment, assignmentMinRole],
   )
+
+  // q328 (Sam, Dec 20): a tablet narrower than about 900px (an iPad upright,
+  // an iPad mini) hides the least-needed columns so the rest fit uncut and a
+  // row's ⋯ stays on screen: Org and Done on All organizations, PM and Done on
+  // an organization's Projects. Phones keep the table that swipes sideways
+  // (their short side is under 600px), and so do wider windows.
+  const narrowTable = useMediaQuery(NARROW_TABLE_QUERY, false)
 
   const columns = useMemo<ColumnDef<OrgProjectRow>[]>(
     () => {
@@ -715,9 +731,23 @@ export function OrgProjectsDataTable({
         })
       }
 
+      if (narrowTable) {
+        const hide = embedded ? NARROW_HIDDEN_EMBEDDED : NARROW_HIDDEN
+        for (const c of cols) {
+          if (c.id && hide.has(c.id)) c.meta = { ...(c.meta ?? {}), hidden: true }
+        }
+        // With those gone the table fits, so Updated and the ⋯ are pinned
+        // together at every narrow width (below md, Updated alone was pinned,
+        // over the ⋯ and part of Status, on an iPad mini).
+        for (const c of cols) {
+          if (c.id === "edited") c.meta = { ...(c.meta ?? {}), className: NARROW_UPDATED_CLASS }
+          if (c.id === "actions") c.meta = { ...(c.meta ?? {}), className: NARROW_ACTIONS_CLASS }
+        }
+      }
       return cols
     },
     [
+      narrowTable,
       showOrg,
       tableNow,
       locale,
@@ -738,7 +768,8 @@ export function OrgProjectsDataTable({
   return (
     <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col">
       <DataTable
-        key={`${layout}:${initialSort ? `${initialSort.column}:${initialSort.desc}` : "saved"}`}
+        // The table reads its hidden columns once, so a turn across 900px (q328) remounts it.
+        key={`${layout}:${narrowTable ? "narrow" : "full"}:${initialSort ? `${initialSort.column}:${initialSort.desc}` : "saved"}`}
         columns={columns}
         data={tableData}
         getRowId={(p) => p.id}

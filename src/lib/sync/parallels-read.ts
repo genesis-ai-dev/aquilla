@@ -4,7 +4,8 @@
 //     { fileId, cellIds, targetLang }
 //
 // For each named cell of the file: the other cells in the project whose source
-// says nearly the same thing, with the project's translation of each.
+// is closest to it, with the project's translation of each. Near-copies come
+// first; after them, the verses that share the most distinctive wording.
 
 import { syncWorkerHttpOrigin } from "./sync-worker-url"
 
@@ -16,8 +17,13 @@ export interface ParallelMatch {
   validated: boolean
   /** Verse address of the match (`2SA 22:7`), when its source row has one. */
   canonicalRef: string | null
-  /** 1 − normalized edit distance of the two sources. (0, 1]. */
+  /** 1 − normalized edit distance of the two sources. [0, 1]. */
   similarity: number
+  /** How much of the verse's distinctive wording the match shares. [0, 1].
+   *  Absent from a server that predates the ranking. */
+  relevance?: number
+  /** The words the two sources share, most distinctive first. */
+  sharedTerms?: string[]
 }
 
 export interface ParallelsResponse {

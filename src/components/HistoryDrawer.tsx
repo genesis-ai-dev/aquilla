@@ -493,7 +493,9 @@ function GroupItem({
         </span>
         <span className={cn("flex items-center gap-0.5 rounded px-1.5 py-0.5 font-medium", validatedColor)}>
           {terminal.validated ? <Check className="h-3 w-3" /> : null}
-          {terminal.validated ? t("editor.state.validated") : t("editor.state.unvalidated")}
+          {terminal.validated
+            ? t(terminal.validatedOnImport ? "editor.history.validatedOnImport" : "editor.state.validated")
+            : t("editor.state.unvalidated")}
         </span>
         {/* What each mark means opens on a click of it, never a hover
             (AQU-2260). */}

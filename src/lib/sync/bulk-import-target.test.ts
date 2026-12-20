@@ -56,6 +56,38 @@ describe("enqueueTargetCommits", () => {
     expect(first.status ?? "pending").toBe("pending")
   })
 
+  // AQU-2997: the validation rides on the commit itself, so an import queues
+  // exactly as many events as before and none of them is a `cell.validate`.
+  it("marks each translated commit validatedOnImport and queues no validate events", async () => {
+    await enqueueTargetCommits({
+      projectId: "proj-1",
+      fileId: "file-1",
+      author: "dev",
+      validateOnImport: true,
+      commits: [...commits, { id: "ev-t3", cellId: "cell-3", parentId: "ev-s3", value: "   " }],
+      getToken: async () => "tok",
+    })
+    const rows = await peekOutboxBatch(100)
+    expect(rows.map((r) => r.event.kind)).toEqual([
+      "target.cell.commit", "target.cell.commit", "target.cell.commit",
+    ])
+    const flagOf = (id: string) =>
+      (rows.find((r) => r.id === id)!.event.payload as { validatedOnImport?: true }).validatedOnImport
+    expect(flagOf("ev-t1")).toBe(true)
+    expect(flagOf("ev-t2")).toBe(true)
+    // An empty translation is never validated.
+    expect(flagOf("ev-t3")).toBeUndefined()
+  })
+
+  it("leaves commits unflagged when the import does not validate", async () => {
+    await enqueueTargetCommits({
+      projectId: "proj-1", fileId: "file-1", author: "dev", commits,
+      getToken: async () => "tok",
+    })
+    const rows = await peekOutboxBatch(100)
+    expect(rows.every((r) => !("validatedOnImport" in (r.event.payload as object)))).toBe(true)
+  })
+
   it("enqueues a large commit set in one batch (no chunking)", async () => {
     const many: TargetCommit[] = Array.from({ length: 450 }, (_, i) => ({
       id: `t${i}`, cellId: `c${i}`, parentId: `s${i}`, value: `v${i}`,

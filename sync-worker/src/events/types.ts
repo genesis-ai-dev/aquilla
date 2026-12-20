@@ -449,6 +449,13 @@ export interface EventPayloads {
      */
     sourceContentHash?: string | null
     /**
+     * AQU-2997: set by an import of an existing translation. The projection
+     * records one validation by the importer on this commit, in the same
+     * transaction (events/import-validation.ts). The perimeter strips it when
+     * the importer may not validate on this project.
+     */
+    validatedOnImport?: true
+    /**
      * AQU-292 / AI provenance: when true, tags this commit as machine-drafted
      * (the `cell.commit.llm-accept` variant per AD-2). Set by the AI completion
      * path (useCompletion → commitCompletedCell). Human edits omit this field

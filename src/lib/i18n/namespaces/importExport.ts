@@ -1813,6 +1813,13 @@ export const importExport = defineNamespace({
     "importExport.translation.tryAgain": "Try again",
     "importExport.translation.fileGone": "That file is no longer in this project.",
     "importExport.translation.backToChooser": "Back to choosing a file",
+    "importExport.validateOnImport.label": "Mark imported translations as validated",
+    "importExport.validateOnImport.hint":
+      "Translated text in this import arrives validated by you, so AI drafts can use it as examples right away.",
+    "importExport.validateOnImport.blockedRole":
+      "Your role cannot validate in this project, so imported translations will arrive unvalidated.",
+    "importExport.validateOnImport.blockedAllowlist":
+      "You are not one of this project's validators, so imported translations will arrive unvalidated.",
     "importExport.translation.otherWays": "Other ways to bring in a translation",
     "importExport.translation.chooseFileFirst": "Choose the file first.",
     "importExport.translation.fileHasNoLines": "{fileName} has no lines yet, so there is nothing for a translation to fill.",
@@ -5374,6 +5381,22 @@ export const importExport = defineNamespace({
       "importExport.translation.fileGone": {
         description:
           "Shown on the Import dialog's translation screen when the file chosen as the destination was deleted while it was being opened. Short sentence.",
+      },
+      "importExport.validateOnImport.label": {
+        description:
+          "Checkbox label at the bottom of the Import dialog, ticked by default. When ticked, any already-translated text the import brings in is marked validated once, by the person importing. \"Validated\" is the app's term for a reviewed, approved translation. Sentence case.",
+      },
+      "importExport.validateOnImport.hint": {
+        description:
+          "Helper sentence under the \"Mark imported translations as validated\" checkbox in the Import dialog. Says what ticking it does: the imported translation counts as validated by the reader, and AI drafting uses validated text as its examples.",
+      },
+      "importExport.validateOnImport.blockedRole": {
+        description:
+          "Shown under the \"Mark imported translations as validated\" checkbox in the Import dialog when it is disabled because the project requires a higher role to validate. The import still works; the text comes in unvalidated.",
+      },
+      "importExport.validateOnImport.blockedAllowlist": {
+        description:
+          "Shown under the \"Mark imported translations as validated\" checkbox in the Import dialog when it is disabled because the project names specific people who may validate and the reader is not one of them. The import still works; the text comes in unvalidated.",
       },
       "importExport.translation.backToChooser": {
         description:

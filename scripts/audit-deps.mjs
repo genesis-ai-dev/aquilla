@@ -25,13 +25,13 @@
 // Usage:
 //   node scripts/audit-deps.mjs            # exits 1 on un-allowlisted advisories
 //   node scripts/audit-deps.mjs --report   # never exits non-zero; prints only
-//   node scripts/audit-deps.mjs --dry-run  # also prints the Linear tickets the weekly
+//   node scripts/audit-deps.mjs --dry-run  # also prints the Leisure tickets the weekly
 //                                          # workflow would file; files nothing
 //
 // Set AUDIT_REPORT_FILE to also write the markdown report to that path, and
 // AUDIT_REPORT_JSON to write the machine-readable findings (every finding with
 // its package, advisories, path and allowlisted flag). scripts/audit-tickets.ts
-// reads that JSON and files or updates one Linear ticket per package.
+// reads that JSON and files or updates one Leisure ticket per package.
 
 import { execFileSync } from "node:child_process"
 import { readFileSync, existsSync, appendFileSync, writeFileSync } from "node:fs"

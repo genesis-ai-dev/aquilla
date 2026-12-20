@@ -32,6 +32,8 @@ const RESPONSE: ParallelsResponse = {
         validated: false,
         canonicalRef: "PSA 120:1",
         similarity: 0.62,
+        relevance: 0.4,
+        sharedTerms: ["distress"],
       },
     ],
   },
@@ -96,11 +98,16 @@ describe("parallel passages in the editor", () => {
     expect(onInsert).toHaveBeenLastCalledWith("En mi angustia invoqué al SEÑOR")
 
     // The chip opens the panel on this verse: the parallel as a card, the
-    // looser match listed under it without a button.
+    // verse that only shares wording listed under it, its shared word marked
+    // and no reuse button.
     fireEvent.click(chip)
     expect(opened).toHaveBeenCalledTimes(1)
     expect(await screen.findByTestId("parallel-card-target")).toHaveTextContent("En mi angustia invoqué al SEÑOR")
-    expect(screen.getByTestId("parallel-similar")).toHaveTextContent("PSA 120:1")
+    const related = screen.getByTestId("parallel-related")
+    expect(related).toHaveTextContent("PSA 120:1")
+    expect(related).toHaveTextContent("Shares wording")
+    expect([...related.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual(["distress"])
+    expect(screen.getAllByTestId("parallel-card-use")).toHaveLength(1)
     fireEvent.click(screen.getByTestId("parallel-card-use"))
     expect(onInsert).toHaveBeenCalledTimes(2)
   })

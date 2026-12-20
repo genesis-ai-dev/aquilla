@@ -35,21 +35,21 @@ Five **state** roles:
 
 Every triaged issue should carry exactly one category role and one state role. If state roles conflict, flag it and ask the maintainer before doing anything else.
 
-**Live mapping for this repo (Linear, team `Aquilla` / key `AQU`).** The state roles are **native Linear statuses**, not labels — the pickup path reads status, so triage must move the *status*, not just tag. The category roles are the existing labels.
+**Live mapping for this repo (Leisure, key `AQU`, `https://dash.aquilla.app`).** **Never create or update tickets in Linear.** The state roles are **native Leisure statuses**, not labels — the pickup path reads status, so triage must move the *status*, not just tag. The category roles are unified tags/labels.
 
-| Role | Kind | Linear value | id |
-| --- | --- | --- | --- |
-| `bug` | category label | `Bug` | `e1218564-173a-497f-8a10-b2760e49b23f` |
-| `enhancement` | category label | `Feature` (or `Improvement`) | `c322eb84-…` / `37bac6c3-…` |
-| `needs-triage` | status | **Triage** | `086173c5-e3e4-4f37-93d5-ae2f069ab6a6` |
-| `needs-info` | status | **Triage** (stays; post triage-notes) | `086173c5-…` |
-| `ready-for-agent` | status | **Todo** (+ agent-brief comment) | `a3c6383f-3893-4691-a75a-b4add1ff1ce1` |
-| `ready-for-human` | status | **Triage** (human owns it; keep it out of the agent queue) | `086173c5-…` |
-| `wontfix` | status | **Canceled** (then close) | `f2f40b74-fc7b-4f79-89ef-05a6e210656f` |
+| Role | Kind | Leisure value |
+| --- | --- | --- |
+| `bug` | category label | `Bug` |
+| `enhancement` | category label | `Feature` (or `Improvement`) |
+| `needs-triage` | status | **Triage** |
+| `needs-info` | status | **Triage** (stays; post triage-notes) |
+| `ready-for-agent` | status | **Todo** (+ agent-brief comment) |
+| `ready-for-human` | status | **Triage** (human owns it; keep it out of the agent queue) |
+| `wontfix` | status | **Canceled** |
 
 The consequence that matters: **`ready-for-agent` = `Todo` is the only thing `/issue next` and `/swarm` pick up. Everything a human must touch stays in `Triage`.** HITL / `ready-for-human` work is safe from agents by construction — it never leaves `Triage` until you promote it to `Todo`.
 
-**Creating a new issue during triage:** create it **from the team's issue template** — pass `template` to `save_issue`: `Bug Report` (bug), `Feature Request` (new user-facing capability), or `Task` (everything else; it carries the `Improvement` label). The template applies the category label itself. Author the description using the template's exact section headings — a passed `description` replaces the template body, so fill its sections rather than inventing your own. ⚠️ All three templates embed status `Todo`: pass `state: Triage` explicitly (it overrides the template's) and confirm the create response says `Triage`. Leave the issue **unassigned** — don't pass `assignee`; the team's Triage Responsibility is **No action** in Linear, so nothing auto-assigns at create time (if the response does show an assignee, the setting has drifted — clear it with a follow-up `assignee: null` save and say so). Set an **`Area` label** on it (pass it in `labels` on `save_issue`): the team's `Area` label group holds the codebase areas — `list_issue_labels` for the live list; every issue carries exactly one. Put it in the right **project**: the area's `<Area> V1` project (under the **Road to V1** initiative) if the work gates V1, otherwise `Prototype Debugging` (the maintenance bucket). Default to `Prototype Debugging` when unsure.
+**Creating a new issue during triage:** create it in **Leisure** via `save_issue` (Leisure MCP) or `aq create`, passing the matching category label (`Bug`, `Feature`, or `Improvement`) plus exactly one `Area` label in `labels` (`list_issue_labels` or `aq tags` for the live list). Author the description using the standard section headings from `AGENTS.md` (`Bug Report` / `Feature Request` / `Task`). ⚠️ Leisure defaults to status `Todo`: pass `status: "Triage"` explicitly and confirm the create response says `Triage`. Leave the issue **unassigned** — don't pass `assignee`. Put it in the right **project**: the area's `<Area> V1` project if the work gates V1, otherwise `Prototype Debugging` (the maintenance bucket). Default to `Prototype Debugging` when unsure.
 
 State transitions: an un-triaged issue lands in **`Triage`** (`needs-triage`); from there it moves to `needs-info` (stays in Triage), `ready-for-agent` (→ `Todo`), `ready-for-human` (stays in Triage), or `wontfix` (→ `Canceled`). `needs-info` returns to active-Triage attention once the reporter replies. The maintainer can override at any time — flag transitions that look unusual and ask before proceeding.
 

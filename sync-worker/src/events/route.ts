@@ -91,6 +91,12 @@ import {
 import { effectiveMediaSettings } from './media-settings'
 import { makeRequestCache } from './request-cache'
 import type { WritePathSettings } from './write-path-settings'
+import {
+  buildImportValidationStmts,
+  importValidationRefusal,
+  isValidatedOnImport,
+  withoutImportValidation,
+} from './import-validation'
 import { dbFailureInfo, reportServerRejections } from './rejection-telemetry'
 import { reportStaleSiblings } from './stale-sibling-telemetry'
 import { loadOrgValidationDefaults, type OrgValidationDefaults } from '../../../db/shared/validation-threshold'
@@ -2122,6 +2128,21 @@ export async function handleEventsWriteRequest(
     }
 
     if (rawEvent.kind === 'target.cell.commit' && candidate.fileId && candidate.cellId) {
+      // AQU-2997: an import's commit may ask to be validated as it lands. The
+      // validation role floor and the named-validator list decide that here;
+      // a refused flag is removed before the event is stored, so the commit
+      // still saves and simply arrives unvalidated. Self-validation is not
+      // consulted (see events/import-validation.ts for why).
+      let importValidated = isValidatedOnImport(candidate.payload)
+      if (importValidated) {
+        const settings = await readProjectSettings(rawEvent.projectId)
+        if (importValidationRefusal(settings, callerRole, callerUsername) !== null) {
+          importValidated = false
+          const stripped = withoutImportValidation(authResult.event.event.payload)
+          candidate.payload = stripped
+          authResult.event.event.payload = stripped
+        }
+      }
       const targetEvent = candidate as PersistedEvent<'target.cell.commit'>
       const laneTag = laneOfEvent(targetEvent.kind, targetEvent.payload)
       const chainSlot =
@@ -2152,7 +2173,13 @@ export async function handleEventsWriteRequest(
         dirtyEntry: {
           project: targetEvent.projectId,
           file: targetEvent.fileId!,
-          tables: new Set<ProjectionTable>(updateProjection ? ['events', 'cells', 'files'] : ['events']),
+          tables: new Set<ProjectionTable>(
+            !updateProjection
+              ? ['events']
+              : importValidated
+                ? ['events', 'cells', 'files', 'cell_validators']
+                : ['events', 'cells', 'files'],
+          ),
         },
         author: authResult.event.claims.username,
         viaExternal: authResult.event.claims.src === 'external',
@@ -2531,6 +2558,11 @@ export async function handleEventsWriteRequest(
             db,
             projected.map((g) => g.bulkTargetCommit!.event),
           ),
+        )
+        // AQU-2997: validate the import's commits in this same transaction.
+        // Appended last so `bulkMeta`'s statement indexes above stay true.
+        bulkStmts.push(
+          ...buildImportValidationStmts(db, projected.map((g) => g.bulkTargetCommit!.event)),
         )
       }
 

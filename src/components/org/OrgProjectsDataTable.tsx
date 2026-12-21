@@ -462,7 +462,10 @@ export function OrgProjectsDataTable({
                   projectId={p.id}
                   lanes={displayLanes(p)}
                   defaultLaneLabel={resolveDefaultLaneLabel(p)}
-                  maxVisible={2}
+                  // q328: a narrow tablet shows the first language and "+N",
+                  // without the chip's bar so the name has room.
+                  maxVisible={narrowTable ? 1 : 2}
+                  compact={narrowTable && displayLanes(p).length > 1}
                   className="w-full flex-nowrap"
                 />
               </div>

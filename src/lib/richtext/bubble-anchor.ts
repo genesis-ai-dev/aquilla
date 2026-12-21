@@ -23,9 +23,12 @@ export interface BubbleAnchor {
 }
 
 export function bubbleAnchorElement(
-  editor: { view?: { dom?: HTMLElement | null } | null } | null,
+  editor: { isDestroyed?: boolean; view?: { dom?: HTMLElement | null } | null } | null,
 ): BubbleAnchor | null {
-  const dom = editor?.view?.dom
+  // A deferred measurement can race teardown. TipTap's unmounted view
+  // throws on access to dom, even with optional chaining.
+  if (!editor || editor.isDestroyed) return null
+  const dom = editor.view?.dom
   if (!dom || !dom.isConnected) return null
   // Read the rect on every call: the row scrolls, grows as the translator
   // types, and re-lays-out when the Back-translation column opens.

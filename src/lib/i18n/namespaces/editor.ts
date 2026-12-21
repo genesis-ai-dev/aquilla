@@ -3137,7 +3137,7 @@ export const editor = defineNamespace({
     "editor.bt.competingEvidence": "Competing readings",
     "editor.bt.fragileLead": "Top reading may change",
     "editor.bt.sharedEvidence": "Shared examples",
-    "editor.bt.translatedWord": "Translation",
+    "editor.bt.translatedWord": "Translated text",
     "editor.bt.computedGloss": "Computed gloss",
     "editor.bt.wordAlternatives": "Alternatives",
     "editor.bt.glossDisclaimer":

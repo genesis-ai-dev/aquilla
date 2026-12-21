@@ -150,7 +150,7 @@
     "seed:extract:dev": "tsx scripts/neon-target.ts dev seed-extract",
     "seed:extract:prod": "tsx scripts/neon-target.ts production seed-extract",
     "seed:fetch": "tsx scripts/seed-fetch.ts",
-    "seed:load": "tsx scripts/seed-load.ts",
+    "seed:load": "node --max-old-space-size=8192 ./node_modules/tsx/dist/cli.mjs scripts/seed-load.ts",
     "seed:dev": "tsx scripts/seed-load.ts --local",
     "perf:seed": "tsx scripts/perf/seed-big-bible.ts",
     "perf:measure": "tsx scripts/perf/measure.ts",

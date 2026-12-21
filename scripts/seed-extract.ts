@@ -15,9 +15,10 @@
 // writes db/seed/seed.meta.json (the only committed artifact).
 import { Client } from "pg"
 import { createHash } from "node:crypto"
-import { zstdCompressSync } from "node:zlib"
+import { createZstdCompress } from "node:zlib"
 import { execFileSync } from "node:child_process"
-import fs from "node:fs"
+import fs, { createReadStream, createWriteStream } from "node:fs"
+import { pipeline } from "node:stream/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { neonConfig } from "./pg"
@@ -209,16 +210,26 @@ async function main() {
     }
 
     // ── 4. compress + checksum ─────────────────────────────────────────────
-    const raw = fs.readFileSync(tmp)
-    const compressed = zstdCompressSync(raw)
-    const sha256 = createHash("sha256").update(compressed).digest("hex")
+    // Streamed zstd: large extracts (TTS + long event logs) exceed Node's 2 GiB
+    // readFileSync cap on the raw JSONL alone.
+    const rawBytes = fs.statSync(tmp).size
+    const bundlePathTmp = `${tmp}.zst`
+    await pipeline(createReadStream(tmp), createZstdCompress(), createWriteStream(bundlePathTmp))
+    const sha256 = await new Promise<string>((resolve, reject) => {
+      const hash = createHash("sha256")
+      const input = createReadStream(bundlePathTmp)
+      input.on("data", (chunk) => hash.update(chunk))
+      input.on("end", () => resolve(hash.digest("hex")))
+      input.on("error", reject)
+    })
+    const compressedBytes = fs.statSync(bundlePathTmp).size
     // Content-addressed object name: every extract is a FRESH key, so we never
     // overwrite an existing R2 object (overwrites can briefly read back empty).
     const bundleFileName = `dev-seed-${sha256.slice(0, 12)}.jsonl.zst`
     const bundlePath = path.join(CACHE_DIR, bundleFileName)
-    fs.writeFileSync(bundlePath, compressed)
+    fs.renameSync(bundlePathTmp, bundlePath)
     const schemaHash = createHash("sha256").update(fs.readFileSync(path.join(ROOT, "db", "postgres", "schema.sql"))).digest("hex")
-    console.log(`\nBundle: ${(raw.length / 1e6).toFixed(1)} MB raw → ${(compressed.length / 1e6).toFixed(1)} MB zstd → ${bundleFileName}`)
+    console.log(`\nBundle: ${(rawBytes / 1e6).toFixed(1)} MB raw → ${(compressedBytes / 1e6).toFixed(1)} MB zstd → ${bundleFileName}`)
 
     // ── 5. upload to R2 (with verified read-back) ──────────────────────────
     const r2Key = `${manifest.r2.prefix}${bundleFileName}`
@@ -233,7 +244,7 @@ async function main() {
       // NEON_PG_* and cannot tell, so it says so rather than guess.
       source: process.env.AQUILLA_NEON_TARGET ? `neon ${process.env.AQUILLA_NEON_TARGET}` : "unspecified (raw NEON_PG_* credentials)",
       r2: { accountId: manifest.r2.accountId, bucket: manifest.r2.bucket, key: r2Key },
-      bundleBytes: compressed.length,
+      bundleBytes: compressedBytes,
       sha256,
       schemaHash,
       projectIds,

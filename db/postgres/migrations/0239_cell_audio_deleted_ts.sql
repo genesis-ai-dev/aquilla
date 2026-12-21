@@ -1,4 +1,4 @@
--- 0234_cell_audio_deleted_ts.sql — Library step 2, slice 0: a removed take
+-- 0239_cell_audio_deleted_ts.sql — Library step 2, slice 0: a removed take
 -- keeps its audio for a while after its REMOVAL, not after its upload.
 --
 --   cell_audio.deleted_ts   when the row was removed (ms, the removing event's

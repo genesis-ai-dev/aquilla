@@ -293,22 +293,23 @@ export async function requestAccountPasswordReset(jwt: string): Promise<void> {
  * Returns normally on success; throws FrontierAuthError on invalid/expired.
  *
  * Server contract: POST /api/v2/auth/password-reset/verify { token, username }
- *   200 → { message: "Token is valid" }
+ *   200 → { message: "Token is valid", setup: boolean }
  *   400 → { error: "Invalid token" | "Token expired" }
  */
-export async function verifyResetToken(token: string, username: string): Promise<void> {
+export async function verifyResetToken(token: string, username: string): Promise<{ setup: boolean }> {
   const res = await recoveryFetch(`${AUTH_BASE}/api/v2/auth/password-reset/verify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token, username }),
   });
   if (!res.ok) {
-    // AQU-820: the caller (ResetPassword.tsx) only ever branches on
-    // success/failure here, never reads .message — but drop the raw
+    // AQU-820: drop the raw
     // { error: "Invalid token" | "Token expired" } body anyway so this
     // never becomes a second, inconsistent source of unlocalized text.
     throw new FrontierAuthError(t("auth.resetPassword.tokenNoLongerValid"), res.status);
   }
+  const result = await res.json() as { setup?: boolean };
+  return { setup: result.setup === true };
 }
 
 /**

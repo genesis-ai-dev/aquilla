@@ -225,3 +225,34 @@ it("requests an authenticator or recovery code only when the reset requires it",
  await waitFor(()=>expect(mockResetPassword).toHaveBeenLastCalledWith("tok123","alice","ValidPass123!","saved-recovery-code",true))
  await waitFor(()=>expect(mockLogin).toHaveBeenCalled())
 })
+
+it("keeps the revocation warning on a normal reset even with a setup query flag", async () => {
+  mockVerifyResetToken.mockResolvedValueOnce({ setup: false })
+  renderReset("?token=tok123&username=alice&setup=1")
+  await screen.findByLabelText("New password")
+  expect(screen.getByText(/revokes all your API tokens/)).toBeInTheDocument()
+})
+
+it("uses verified first-password setup even without a query flag", async () => {
+  mockVerifyResetToken.mockResolvedValueOnce({ setup: true })
+  renderReset()
+  await screen.findByLabelText("New password")
+  expect(screen.getByText("Choose your password")).toBeInTheDocument()
+  expect(screen.queryByText(/revokes all your API tokens/)).toBeNull()
+})
+
+it("keeps reset success and the revocation notice when automatic login fails", async () => {
+  const { FrontierAuthError } = await import("@/lib/frontier/auth")
+  mockVerifyResetToken.mockResolvedValueOnce({ setup: false })
+  mockResetPassword.mockResolvedValueOnce(undefined)
+  mockLogin.mockRejectedValueOnce(new FrontierAuthError("Login unavailable", 403))
+  renderReset("?token=tok123&username=alice&returnTo=%2Fpreferences%2Flogin-methods")
+  fireEvent.change(await screen.findByLabelText("New password"), { target: { value: "NewSecret99!" } })
+  fireEvent.submit(document.getElementById("reset-password-form")!)
+  const link = await screen.findByRole("link", { name: "Log in" })
+  expect(link).toHaveAttribute("href", "/login?reauth=1&next=%2Fpreferences%2Flogin-methods")
+  expect(screen.getByText(/API tokens revoked/)).toBeInTheDocument()
+  expect(screen.queryByLabelText("Authenticator code")).toBeNull()
+  expect(screen.queryByLabelText("New password")).toBeNull()
+  expect(mockResetPassword).toHaveBeenCalledOnce()
+})

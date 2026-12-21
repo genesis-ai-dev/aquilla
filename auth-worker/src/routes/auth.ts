@@ -1483,7 +1483,9 @@ auth.post(
       // rollover arm was dropped on 2026-09-07 (OPS-31) once the 24-hour
       // window had long elapsed; migration 0081 dropped the column it read.
       const resetToken = await c.env.AQUILLA_PG.prepare(
-        `SELECT expires_at FROM password_reset_tokens
+        // Older databases without the origin column default to a normal reset.
+        `SELECT expires_at, to_jsonb(password_reset_tokens)->>'origin' AS origin
+         FROM password_reset_tokens
          WHERE user_id = ?
            AND token_hash = ? AND EXISTS (
              SELECT 1 FROM users u WHERE u.id=password_reset_tokens.user_id AND NOT u.password_login_disabled
@@ -1492,7 +1494,7 @@ auth.post(
            )`,
       )
         .bind(user.id, await sha256Hex(token))
-        .first<ResetTokenRow>()
+        .first<ResetTokenRow & { origin: string | null }>()
       if (!resetToken) return refuseResetAttempt(c, identifier, locked, "Invalid token")
 
       const expiresAt = new Date(resetToken.expires_at)
@@ -1505,7 +1507,7 @@ auth.post(
         return refuseResetAttempt(c, identifier, locked, "Token expired")
       }
       await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, true)
-      return c.json({ message: "Token is valid" })
+      return c.json({ message: "Token is valid", setup: resetToken.origin === "account_setup" })
     } catch (error) {
       console.error("Token verification error:", error)
       return c.json({ error: "Verification temporarily unavailable" }, 503)

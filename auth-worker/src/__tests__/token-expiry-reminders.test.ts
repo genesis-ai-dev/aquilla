@@ -81,6 +81,8 @@ it("retries a failed OAuth reminder after the lease without sending missed miles
   await run()
   await run()
   expect(send).toHaveBeenCalledOnce()
+  expect(await db.prepare("SELECT retry_at BETWEEN now() AND now() + interval '1 hour' AS retry FROM token_reminder_state").first())
+    .toEqual({ retry: true })
   await db.prepare("UPDATE token_reminder_state SET retry_at = now() - interval '1 minute'").run()
   await run()
   await run()
@@ -157,4 +159,46 @@ it("does not record delivery when the mail binding drops a suppressed recipient"
   await db.prepare("UPDATE token_reminder_state SET retry_at = now() - interval '1 minute'").run()
   await run()
   expect(send).toHaveBeenCalledTimes(2)
+})
+
+it("retries recording a successful send without delivering the same digest again", async () => {
+  const prepare = db.prepare.bind(db)
+  let interrupted = false
+  const spy = vi.spyOn(db, "prepare").mockImplementation(sql => {
+    if (!interrupted && sql.includes("UPDATE token_reminder_state SET sent_on")) {
+      interrupted = true
+      throw new Error("temporary database outage")
+    }
+    return prepare(sql)
+  })
+  try {
+    await run()
+  } finally {
+    spy.mockRestore()
+  }
+  expect(interrupted).toBe(true)
+  await db.prepare("UPDATE token_reminder_state SET retry_at = now() - interval '1 minute'").run()
+  await run()
+  expect(send).toHaveBeenCalledOnce()
+  expect(await db.prepare("SELECT reminder_days FROM api_credentials").first()).toEqual({ reminder_days: 7 })
+})
+
+it("protects the rest of the UTC day when delivery succeeds but recording it keeps failing", async () => {
+  const prepare = db.prepare.bind(db)
+  const spy = vi.spyOn(db, "prepare").mockImplementation(sql => {
+    if (sql.includes("UPDATE token_reminder_state SET sent_on")) throw new Error("database unavailable")
+    return prepare(sql)
+  })
+  try {
+    await run()
+  } finally {
+    spy.mockRestore()
+  }
+  const state = await db.prepare(`
+    SELECT (retry_at AT TIME ZONE 'UTC')::date > (now() AT TIME ZONE 'UTC')::date AS protected
+    FROM token_reminder_state WHERE user_id = 1
+  `).first()
+  expect(state).toEqual({ protected: true })
+  await run()
+  expect(send).toHaveBeenCalledOnce()
 })

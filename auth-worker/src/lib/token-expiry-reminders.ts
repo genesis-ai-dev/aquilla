@@ -57,20 +57,49 @@ export async function sendTokenExpiryReminders(env: Env): Promise<void> {
     // Leave the lease in place for an invalid address. A corrected address
     // can still receive this milestone without recording a phantom delivery.
     if (!isReplyableEmail(email) || isReservedEmailDomain(email) || !z.string().email().safeParse(email).success) continue
+    // Reserve the full reminder window before handing mail to the provider.
+    // If the worker dies after handoff, an hourly retry could duplicate it.
+    const reserved = await env.AQUILLA_PG.prepare(`
+      UPDATE token_reminder_state SET retry_at = now() + interval '24 hours'
+      WHERE user_id = ? AND retry_at > now()
+        AND sent_on IS DISTINCT FROM (now() AT TIME ZONE 'UTC')::date
+      RETURNING user_id
+    `).bind(owner_id).first()
+    if (!reserved) continue
+    let accepted = false
     try {
-      if (!await sendTokenExpiryEmail(env, email, items)) continue
+      accepted = await sendTokenExpiryEmail(env, email, items)
     } catch {
       console.warn("[token-reminders] delivery failed, will retry")
+    }
+    if (!accepted) {
+      await env.AQUILLA_PG.prepare(`
+        UPDATE token_reminder_state SET retry_at = now() + interval '1 hour'
+        WHERE user_id = ? AND retry_at IS NOT NULL
+      `).bind(owner_id).run()
       continue
     }
-    await env.AQUILLA_PG.prepare(`
+    // A successful send cannot be rolled back. Retry only the idempotent
+    // database write, keeping the delivery day stable across UTC midnight.
+    const sentOn = new Date().toISOString().slice(0, 10)
+    const delivered = JSON.stringify(items.map(({ id, days }) => ({ id, days })))
+    const recordDelivery = () => env.AQUILLA_PG.prepare(`
       WITH completed AS (
-        UPDATE token_reminder_state SET sent_on = (now() AT TIME ZONE 'UTC')::date, retry_at = NULL
-        WHERE user_id = ? RETURNING user_id
+        UPDATE token_reminder_state SET sent_on = ?::date, retry_at = NULL
+        WHERE user_id = ? AND retry_at IS NOT NULL RETURNING user_id
       )
       UPDATE api_credentials c SET reminder_days = item.days
       FROM completed, jsonb_to_recordset(?::jsonb) AS item(id uuid, days smallint)
       WHERE c.user_id = completed.user_id::text AND c.id = item.id
-    `).bind(owner_id, JSON.stringify(items.map(({ id, days }) => ({ id, days })))).run()
+    `).bind(sentOn, owner_id, delivered).run()
+    try {
+      await recordDelivery()
+    } catch {
+      try {
+        await recordDelivery()
+      } catch {
+        console.error("[token-reminders] could not record delivery after retry")
+      }
+    }
   }
 }

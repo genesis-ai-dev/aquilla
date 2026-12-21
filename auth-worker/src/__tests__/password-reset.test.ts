@@ -289,7 +289,7 @@ describe("password reset — verify", () => {
     await seedToken(credentials.username, credentials.token, soon())
     const prepare = env.AQUILLA_PG.prepare.bind(env.AQUILLA_PG)
     const spy = vi.spyOn(env.AQUILLA_PG, "prepare").mockImplementation(sql => {
-      if (sql.includes("SELECT expires_at FROM password_reset_tokens")) throw new Error("simulated database outage")
+      if (sql.includes("FROM password_reset_tokens") && sql.includes("SELECT expires_at")) throw new Error("simulated database outage")
       return prepare(sql)
     })
     try {
@@ -546,4 +546,15 @@ it("confirms a successful reset once and accepts only credentials minted afterwa
   }))
   expect(await validateApiCredential(env.AQUILLA_PG, old)).toBeNull()
   expect(await validateApiCredential(env.AQUILLA_PG, await issueToken())).not.toBeNull()
+})
+
+it("reports first-password setup only for verified account setup links", async () => {
+  await register("origincheck", "origincheck@example.com", "old-password-1")
+  await seedToken("origincheck", "validtoken1234567890", soon())
+  const verify = async () => (await reqJson("/api/v2/auth/password-reset/verify", {
+    token: "validtoken1234567890", username: "origincheck",
+  })).json()
+  expect(await verify()).toMatchObject({ setup: false })
+  await env.AQUILLA_PG.prepare("UPDATE password_reset_tokens SET origin = 'account_setup'").run()
+  expect(await verify()).toMatchObject({ setup: true })
 })

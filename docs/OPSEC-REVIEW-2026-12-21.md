@@ -238,6 +238,37 @@ accident and call it a fix.
    `auth-worker-tests`, nine of them failing pre-fix) and Residual 6 gives the
    manual path.
 
+   **This pass's own PR is now the recorded instance, not a prediction.**
+   [FACT] The walk of PR #2460 at `a8307ae4` came back **`NOT CHECKED` ·
+   claim walks 0/6** — all six of them platform-admin authorization claims —
+   and the `qa-walk` commit status then settled to:
+
+   ```
+   success    qa-walk :: No UI claim to walk
+   ```
+
+   So the gate on a change whose entire content is cross-tenant authorization
+   is **green**, with a description asserting there was nothing to check. 12-14
+   argued this was "indistinguishable from a docs-only diff that genuinely had
+   no UI claim"; it no longer has to be argued.
+
+   **And the reason the walker gave is wrong, which is what makes it look
+   benign.** [FACT] It reported "Backend-only auth-worker change … no
+   user-visible SPA or named screen effect to walk", and marked claim 4
+   ("saved-rules `canKeep` mirrors the gate") as *"documentation and test-only
+   changes; no screen effect"*. `canKeep` is precisely a screen effect: it
+   decides whether the recording-names preview renders "Forget this naming for
+   the team". That claim **did** have a walkable surface. The walker could not
+   have walked it either way — it still needs the platform-admin fixture — so
+   the verdict stands, but the stated reason does not. **[JUDGMENT** that this
+   sharpens 12-14's framing rather than repeating it: the failure is not only
+   that "cannot check" reports as "nothing to check", but that the walker
+   *reaches for a reason* and supplies a plausible wrong one. A walker that
+   said BLOCKED — the way `docs/security/preview-access.md` says a sign-in hard
+   stop does — would have been correct; one that explains away a claim it
+   cannot reach is worse than one that stays silent, because the explanation is
+   what a reviewer reads.**]**
+
 ---
 
 ## Verification

@@ -29,8 +29,8 @@
  * voice to many lines) is ONE step: `withGroup` collects the steps recorded
  * inside it. Undoing a group undoes its parts newest first; parts someone
  * changed since are skipped and the rest still go — except a group that
- * goes WHOLE (a Station Save, AQU-2541): every part is asked first, and if
- * one would be skipped, none is done.
+ * goes WHOLE (a Station Save over a piece of a take, AQU-2541): every part
+ * is asked first, and if one would be skipped, none is done.
  *
  * SCOPE AND PERSISTENCE. One stack per (project, user), whatever language is
  * open (decision 11; it replaces Sam's Oct 14 one-per-language ruling). Steps
@@ -982,10 +982,14 @@ async function runGroup(record: StepRecord<{ steps: StepRecord[]; whole?: boolea
   return skipped > 0 ? { kind: "done", partial: { skipped } } : { kind: "done" }
 }
 
-/** A group marked whole, or a Station Save over a piece recorded before
- *  groups were marked (its delete names the piece that replaced it). */
+/** A group marked whole, or a Station Save over a PIECE recorded before
+ *  groups were marked (its delete names the piece that replaced it and the
+ *  stretch it played; a Save over a whole take notes no stretch). */
 function goesWhole(data: { steps: StepRecord[]; whole?: boolean }): boolean {
-  return data.whole === true || data.steps.some((p) => p.kind === "take.remove" && (p.data as { replacedBy?: string } | null)?.replacedBy != null)
+  return data.whole === true || data.steps.some((p) => {
+    const d = p.data as { replacedBy?: string; stretches?: object } | null
+    return p.kind === "take.remove" && d?.replacedBy != null && d.stretches != null
+  })
 }
 
 export interface HistoryResult {

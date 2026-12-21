@@ -501,9 +501,9 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
   const secondHalf = (c: CutRecord, first: CodexCellAttachment) => new Map([[c.newAudioId, halves(c, first).second]])
   const firstOf = (c: CutRecord) => ctx.readTake(c.cellId, c.audioId) as CodexCellAttachment
 
-  // AQU-2541: each step's guard on its own, so a Station Save's Undo can ask
-  // every part before it writes anything (`check`, history.ts `whole`) and
-  // goes as a whole or not at all.
+  // AQU-2541: each step's guard on its own, so the Undo of a Station Save
+  // over a piece can ask every part before it writes anything (`check`,
+  // history.ts `whole`) and goes as a whole or not at all.
   const addUndoGuard = (d: TakeAddData): StepOutcome | null => {
     const ids = [d.audioId, ...(d.pieces ?? [])]
     const live = ids.filter((id) => ctx.readTake(d.cellId, id))
@@ -552,6 +552,8 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
     // too would leave two pieces playing the same audio.
     // Only for a piece: a whole take saved over comes back beside the new
     // one, which keeps the slot (finding 4), and nothing plays twice.
+    // That Save's group is not marked whole either (save.ts), so this half
+    // goes even when the new take's half is held by an approval.
     if (d.replacedBy && d.stretches?.[d.audioId] && ctx.readTake(d.cellId, d.replacedBy)) {
       const by = ctx.approvedByOthers?.(d.cellId, d.replacedBy)
       if (by) return { kind: "skipped", reason: "approved", by }

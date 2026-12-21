@@ -242,8 +242,11 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
           }
         }
       },
-      // AQU-2541: its Undo and Redo do the whole Save or none of it.
-      { alwaysGroup: over || args.placements.length > 1 || args.placements.some((p) => p.pieceOf), whole: true },
+      // AQU-2541: a Save over a piece of a take is undone and redone whole
+      // or not at all (half of it would leave two pieces playing the same
+      // audio). A Save over a whole take is not: its Undo brings the old
+      // take back beside a new one someone approved (finding 4).
+      { alwaysGroup: over || args.placements.length > 1 || args.placements.some((p) => p.pieceOf), whole: args.placements.some((p) => p.pieceOf) },
     )
   } catch (err) {
     // Nothing reached the outbox: the upload goes too. Once one line has it,

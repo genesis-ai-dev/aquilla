@@ -12,6 +12,7 @@ import {
   registerStepKinds,
   resetHistoryForTests,
   setHistoryScope,
+  redoLast,
   undoLast,
   withGroup,
   type StepHandler,
@@ -491,6 +492,56 @@ describe("pieces the Station saved (AQU-2492, review round 2)", () => {
       expect(takes.P2.isDeleted).toBe(false)
       expect(takes.S2.isDeleted).toBe(true)
       expect(ctx.remove).toHaveBeenCalledWith("c1", "S2")
+    })
+
+    it("its Redo goes whole too: someone approved the old piece after the Undo, so neither half is redone", async () => {
+      const { takes, ctx, h } = sequence({ T: { url: ORIG, trimEndMs: 1000, durationMs: 4000 }, P2: { url: ORIG, trimStartMs: 1000, durationMs: 4000, pieceOf: "T", isDeleted: true }, S2 })
+      ctx.approvedByOthers = (_c, id, except) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob" && !except?.includes(v)) ?? null
+      const off = registerStepKinds(h as Record<string, StepHandler<never>>)
+      await withGroup({ labelKey: "editor.history.stepStationSaveOver", fileId: "f1" }, async () => {
+        recordStep({ kind: "take.add", data: { ...savedAdd, replacesApprovedBy: [] }, labelKey: "editor.history.stepStationVersion", fileId: "f1" })
+        recordStep({ kind: "take.remove", data: { ...stationRemove, approvedBy: { P2: [] } }, labelKey: "editor.history.stepDeleteTake", fileId: "f1" })
+      }, { alwaysGroup: true, whole: true })
+      expect((await undoLast())?.outcome).toEqual(DONE)
+      takes.P2 = { ...takes.P2, validators: ["carol"] }
+      vi.mocked(ctx.select).mockClear()
+      vi.mocked(ctx.remove).mockClear()
+      const r = await redoLast()
+      off()
+      expect(r?.outcome).toEqual({ kind: "skipped", reason: "approved", by: "carol" })
+      expect(takes.P2.isDeleted).toBe(false)
+      expect(takes.S2.isDeleted).toBe(true)
+      expect(ctx.select).not.toHaveBeenCalled()
+      expect(ctx.remove).not.toHaveBeenCalled()
+    })
+
+    // Finding 4 stays: a Save over a WHOLE take is not held whole. Carol
+    // approved the new take V; bob's Undo brings the old take W back beside
+    // it, and V keeps the slot. Nothing plays twice.
+    it("a Save over a whole take, through the group: the old take comes back beside the approved new one", async () => {
+      const { takes, ctx, h } = sequence({ W: { url: ORIG, isDeleted: true }, V: { url: STN, validators: ["carol"] } })
+      ctx.approvedByOthers = (_c, id) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob") ?? null
+      const off = registerStepKinds(h as Record<string, StepHandler<never>>)
+      const overAdd: TakeAddData = { cellId: "c1", audioId: "V", slot: "recording", selectedBefore: "W" }
+      const overRemove: TakeRemoveData = { cellId: "c1", audioId: "W", slot: "recording", wasSelected: true, selectedBefore: "W", approvedBy: { W: [] }, replacedBy: "V" }
+      // As save.ts records it (not whole), and as an older Save was recorded.
+      await withGroup({ labelKey: "editor.history.stepStationSaveOver", fileId: "f1" }, async () => {
+        recordStep({ kind: "take.add", data: overAdd, labelKey: "editor.history.stepStationVersion", fileId: "f1" })
+        recordStep({ kind: "take.remove", data: overRemove, labelKey: "editor.history.stepDeleteTake", fileId: "f1" })
+      }, { alwaysGroup: true, whole: false })
+      const r = await undoLast()
+      expect(r?.outcome).toEqual({ kind: "done", partial: { skipped: 1 } })
+      expect(takes.W.isDeleted).toBe(false)
+      expect(takes.V.isDeleted).toBeFalsy()
+      takes.W = { ...takes.W, isDeleted: true }
+      recordGroup({ labelKey: "editor.history.stepStationSaveOver", fileId: "f1" }, [
+        { kind: "take.add", data: overAdd, labelKey: "editor.history.stepStationVersion", fileId: "f1" },
+        { kind: "take.remove", data: overRemove, labelKey: "editor.history.stepDeleteTake", fileId: "f1" },
+      ])
+      const older = await undoLast()
+      off()
+      expect(older?.outcome).toEqual({ kind: "done", partial: { skipped: 1 } })
+      expect(takes.W.isDeleted).toBe(false)
     })
   })
 

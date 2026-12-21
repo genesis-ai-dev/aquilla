@@ -8,7 +8,7 @@
 //     or demoted creator's links stop working, as do archived projects' links;
 //   - only target text is served (see bible-api.ts).
 // The token sits in the path because Seed Bible drops query strings.
-import { reviewKey, sharedNotes } from "./annotations"
+import { reviewInput, reviewKey, sharedNotes } from "./annotations"
 import { manifest, scriptureFile, type Scope, type Passage } from "./manifest"
 import { parseUnitRef } from "../../../src/lib/bible-document/unit-ref"
 import { z } from "zod"
@@ -31,7 +31,6 @@ export interface PublishedEnv {
   SYNC_SECRET_KEY?: string
   SNAPSHOTS?: ManifestR2Bucket
   PUBLISHED_BIBLES_ENABLED?: string
-  SEED_BIBLE_SESSION_KEY?: string
 }
 
 interface PublishedRow extends Scope {
@@ -200,7 +199,7 @@ async function manage(request: Request, url: URL, env: PublishedEnv, db: Aquilla
     const { results: files } = await db.prepare(`SELECT f.id AS "fileId", f.name
       FROM files f WHERE f.project_id = ? AND ${scriptureFile} ORDER BY f.name, f.id`)
       .bind(projectId).all()
-    return Response.json({ published: results, files, languages, reviewAvailable: !!env.SEED_BIBLE_SESSION_KEY })
+    return Response.json({ published: results, files, languages })
   }
   if (!await isEnabled(db, projectId)) {
     return jsonError("Turn on Public Bible links in this project's settings first.", 403)
@@ -273,15 +272,15 @@ export async function handlePublishedRequest(
         .bind(row.token).run()
       return Response.json({ upgraded: true })
     }
-    const session = env.SEED_BIBLE_SESSION_KEY
-    if (!session) return gone()
     try {
       if (route[2] === "review") {
-        const key = row.annotation_key ?? await reviewKey(db, row.token, session)
+        const input = reviewInput.safeParse(await readBody(request))
+        if (!row.annotation_key && !input.success) return jsonError("Connect Seed Bible first.", 400)
+        const key = row.annotation_key ?? await reviewKey(db, row.token, input.data!.key)
         return Response.json({ key }, { headers: { "Cache-Control": "no-store" } })
       }
       if (route[2] === "notes" && row.annotation_key) {
-        const notes = await sharedNotes(session, row.annotation_key, meta.id,
+        const notes = await sharedNotes(row.annotation_key, meta.id,
           passage => publication(db, env, row, passage))
         return Response.json(notes, { headers: { "Cache-Control": "no-store" } })
       }

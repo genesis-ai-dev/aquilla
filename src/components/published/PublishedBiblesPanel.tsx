@@ -1,3 +1,4 @@
+import { ReviewSetup } from "./ReviewSetup"
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -79,7 +80,7 @@ export function PublishedBiblesPanel({ projectId }: { projectId: string }) {
   const [languages, setLanguages] = useState<Array<{ laneId: string; name: string }>>([])
   const [laneId, setLaneId] = useState("")
   const [selection, setSelection] = useState<string[] | null>(null)
-  const [reviewAvailable, setReviewAvailable] = useState(false)
+  const [connecting, setConnecting] = useState<string>()
   const [review, setReview] = useState<{ token: string; link: string }>()
   const [stats, setStats] = useState<{ token: string; data: Awaited<ReturnType<typeof fetchLoads>> }>()
   const [limit, setLimit] = useState(20)
@@ -95,7 +96,6 @@ export function PublishedBiblesPanel({ projectId }: { projectId: string }) {
       const listed = await listPublished(jwt, projectId)
       if (!current) return
       setPublished(listed.published)
-      setReviewAvailable(listed.reviewAvailable)
       setLanguages(listed.languages)
       // One language needs no choice; with several, nothing is picked for them.
       if (listed.languages.length === 1) setLaneId(listed.languages[0].laneId)
@@ -200,13 +200,23 @@ export function PublishedBiblesPanel({ projectId }: { projectId: string }) {
               setLimit(20)
               setStats({ token: bible.token, data })
             })}>{t("projectSettings.published.loads")}</Button>
-            {reviewAvailable && <Button variant="outline" disabled={busy} onClick={() => void run(async auth => {
-              setReview({ token: bible.token, link: await reviewUrl(auth, projectId, bible) })
-            })}>{t("projectSettings.published.review")}</Button>}
+            <Button variant="outline" disabled={busy || !!connecting} onClick={() => {
+              if (!bible.reviewEnabled) setConnecting(bible.token)
+              else void run(async auth => {
+                setReview({ token: bible.token, link: await reviewUrl(auth, projectId, bible) })
+              })
+            }}>{t("projectSettings.published.review")}</Button>
             <Button variant="ghost" disabled={busy} onClick={() => void stop(bible)}>
               {t("projectSettings.published.stop")}
             </Button>
           </div>
+          {connecting === bible.token && jwt && <ReviewSetup cancel={() => setConnecting(undefined)}
+            save={async key => {
+              const link = await reviewUrl(jwt, projectId, bible, key)
+              setPublished(rows => rows.map(row => row.token === bible.token ? { ...row, reviewEnabled: true } : row))
+              setConnecting(undefined)
+              setReview({ token: bible.token, link })
+            }} />}
           {review?.token === bible.token && <div className="space-y-2 text-sm">
             <p>{t("projectSettings.published.shared")}</p>
             <Input readOnly aria-label={t("projectSettings.published.reviewLink")} value={review.link}

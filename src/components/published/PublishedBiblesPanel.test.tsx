@@ -13,14 +13,14 @@ vi.mock("@/lib/sync/comments-read", () => ({ fetchCommentsForProject: async () =
 vi.mock("@/lib/published/api", () => ({
   listPublished: async () => ({
     files: [{ fileId: "mark", name: "Mark" }, { fileId: "luke", name: "Luke" }],
-    languages: [{ laneId: "en", name: "English" }], published: [], reviewAvailable: true,
+    languages: [{ laneId: "en", name: "English" }], published: [],
   }),
   reviewUrl: async () => "https://seedbible.org/?annotationRecordKey=team",
   fetchNotes: async () => [{
     id: "id", fileId: "mark", cellId: "v1", ref: "MRK 1:1", html: "<p>Check</p>", replyTo: null,
   }],
   seedBibleUrl: () => "https://seedbible.org",
-  publishFile: vi.fn(async () => ({ name: "Test", selection: ["mark"], token: "abc" })),
+  publishFile: vi.fn(async () => ({ name: "Test", selection: ["mark"], token: "abc", reviewEnabled: true })),
 }))
 
 beforeEach(() => {

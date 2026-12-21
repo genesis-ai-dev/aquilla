@@ -19,21 +19,22 @@ const note = z.object({
   }),
 })
 
-async function procedure(session: string, name: string, input: object) {
+async function listData(input: object) {
   const response = await fetch("https://api.ao.bot/api/v3/callProcedure", {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(10000),
-    headers: { Authorization: "Bearer " + session, "Content-Type": "application/json" },
-    body: JSON.stringify({ procedure: name, input }),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ procedure: "listData", input }),
   })
   if (!response.ok) throw new Error("Records unavailable")
   return response.json()
 }
 
-export async function reviewKey(db: AquillaDb, token: string, session: string) {
-  const { recordKey } = z.object({ success: z.literal(true), recordKey: z.string().min(1) })
-    .parse(await procedure(session, "createRecordKey", {
-      recordName: crypto.randomUUID(), policy: "subjectless",
-    }))
+// Only accept the shareable key format, never a publisher session key.
+export const reviewInput = z.object({
+  key: z.string().max(1024).regex(/^vRK2[.][A-Za-z0-9+/]+=*[.][A-Za-z0-9+/]+=*[.]subjectless$/),
+}).strict()
+
+export async function reviewKey(db: AquillaDb, token: string, recordKey: string) {
   // Concurrent requests must both return the key that won.
   const saved = await db.prepare(`UPDATE published_bibles
     SET annotation_key = COALESCE(annotation_key, ?)
@@ -46,7 +47,7 @@ export async function reviewKey(db: AquillaDb, token: string, session: string) {
 type Source = { fileId?: string; lines: PublishedLine[] }
 
 export async function sharedNotes(
-  session: string, key: string, translation: string,
+  key: string, translation: string,
   resolve: (passage: Passage) => Promise<Source>,
 ) {
   const sources = new Map<string, Source>()
@@ -56,7 +57,7 @@ export async function sharedNotes(
     const { items } = z.object({
       success: z.literal(true),
       items: z.array(z.object({ address: z.string(), data: z.unknown() })),
-    }).parse(await procedure(session, "listData", { recordName: key, address }))
+    }).parse(await listData({ recordName: key, address }))
     if (!items.length) return notes
     for (const item of items) {
       const parsed = note.safeParse(item.data)

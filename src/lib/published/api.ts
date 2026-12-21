@@ -23,7 +23,7 @@ async function publishedRequest<T>(jwt: string, projectId: string, path: string,
 }
 
 export const listPublished = (jwt: string, projectId: string) =>
-  publishedRequest<{ files: Array<{ fileId: string; name: string }>; reviewAvailable: boolean; published: PublishedBible[]; languages: Array<{ laneId: string; name: string }> }>(
+  publishedRequest<{ files: Array<{ fileId: string; name: string }>; published: PublishedBible[]; languages: Array<{ laneId: string; name: string }> }>(
     jwt, projectId, `?projectId=${encodeURIComponent(projectId)}`)
 export const publishFile = (jwt: string, projectId: string, data: { selection: string[] | null; laneId: string; name: string }) =>
   publishedRequest<PublishedBible>(jwt, projectId, "", { projectId, ...data })
@@ -44,8 +44,8 @@ export function seedBibleUrl(bible: Pick<PublishedBible, "token" | "startBook" |
 export const upgradeBible = (jwt: string, project: string, token: string) =>
   publishedRequest(jwt, project, "/" + token + "/upgrade", {})
 
-export async function reviewUrl(jwt: string, project: string, bible: PublishedBible) {
-  const { key } = await publishedRequest<{ key: string }>(jwt, project, "/" + bible.token + "/review", {})
+export async function reviewUrl(jwt: string, project: string, bible: PublishedBible, recordKey?: string) {
+  const { key } = await publishedRequest<{ key: string }>(jwt, project, "/" + bible.token + "/review", { key: recordKey })
   return seedBibleUrl(bible, undefined, key)
 }
 

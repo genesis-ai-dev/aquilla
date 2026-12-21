@@ -188,7 +188,6 @@ declare global {
       LANE_READ_WALL?: string
       /** "true" turns on public Bible links (src/published/route.ts). Local only for now. */
       PUBLISHED_BIBLES_ENABLED?: string
-      SEED_BIBLE_SESSION_KEY?: string
       /** Base URL of the identity worker in the same deployment environment. */
       AUTH_WORKER_URL?: string
       /** Exact Worker namespace selected by the deployment profile. */

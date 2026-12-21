@@ -205,29 +205,30 @@ it("keeps the URL on upgrade, follows new files and counts only delivered verses
 it("isolates the shared review key and maps only notes on this translation to visible cells", async () => {
   const token = await publishedToken()
   const path = "/" + token
-  const service = { ...env, SEED_BIBLE_SESSION_KEY: "fake-test-session" }
+  const key = "vRK2.dGVhbQ==.cmV2aWV3.subjectless"
   const note = (id: string, verseNumber: number, translationId = "aq_" + token.slice(0, 8)) => ({
     address: id, data: { id, verseNumber, translationId, bookId: "MRK", chapterNumber: 1,
       data: { type: "comment", html: "<p>Check wording</p>" } },
   })
   const remote = vi.fn()
-    .mockResolvedValueOnce(Response.json({ success: true, recordKey: "team-key" }))
     .mockResolvedValueOnce(Response.json({ success: true, items: [
       note("x", 1), note("y", 4), note("z", 3, "other"),
     ] }))
     .mockResolvedValueOnce(Response.json({ success: true, items: [] }))
   vi.stubGlobal("fetch", remote)
   try {
-    expect((await call(path + "/review", undefined, {}, service)).status).toBe(404)
+    expect((await call(path + "/review", undefined, { key })).status).toBe(404)
+    expect((await call(path + "/review", owner, { key: "session" })).status).toBe(400)
     for (let i = 0; i < 2; i++) {
-      expect(await (await call(path + "/review", owner, {}, service)).json()).toEqual({ key: "team-key" })
+      expect(await (await call(path + "/review", owner, i ? {} : { key })).json()).toEqual({ key })
     }
-    expect(await (await catalog(token)).text()).not.toContain("team-key")
-    const notes = await call(path + "/notes", owner, {}, service)
+    expect(await (await catalog(token)).text()).not.toContain(key)
+    const notes = await call(path + "/notes", owner, {})
     expect(await notes.json()).toEqual([{
       id: "x", ref: "MRK 1:1", fileId: "f", cellId: "c", replyTo: null, html: "<p>Check wording</p>",
     }])
-    expect(remote).toHaveBeenCalledTimes(3)
+    expect(remote).toHaveBeenCalledTimes(2)
+    expect(remote.mock.calls[0][1].headers).not.toHaveProperty("Authorization")
   } finally {
     vi.unstubAllGlobals()
   }

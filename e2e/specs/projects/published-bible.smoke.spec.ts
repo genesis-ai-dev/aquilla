@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { test, expect } from "../../helpers/multi-user"
 import { commitTargetServerSide, jwtFor, mintSyncToken, seedProjectWithFile } from "../../helpers/seed-project"
@@ -10,11 +11,31 @@ test("a public chapter follows translation edits and revocation", async ({ alice
   await commitTargetServerSide(jwt, project, project.cellIds[1], "Mwanzo", "alice")
   // Stub the external service boundary only. The real UI queues the
   // comment, and the authenticated worker must persist it on the right cell.
-  await alice.route("**/published?projectId=*", async route => {
-    const response = await route.fetch()
-    await route.fulfill({ response, json: { ...await response.json(), reviewAvailable: true } })
-  })
-  await alice.route("**/published/*/review", route => route.fulfill({ json: { key: "test-review" } }))
+  const comlink = await readFile(path.resolve("node_modules/comlink/dist/umd/comlink.js"), "utf8")
+  await alice.route("https://auth.ao.bot/iframe.html", route => route.fulfill({
+    contentType: "text/html",
+    body: `<script>${comlink}
+    window.onmessage = ({ data }) => {
+      if (data.type !== "init_port") return
+      Comlink.expose(class {
+        setUseCustomUI() {}
+        addLoginUICallback(callback) { this.callback = callback }
+        createPublicRecordKey(name, policy) {
+          if (policy !== "subjectless") throw new Error()
+          return new Promise(resolve => {
+            this.finish = resolve
+            this.callback({ page: "enter_address" })
+          })
+        }
+        provideEmailAddress(address, accepted) {
+          if (accepted && address === "publisher@example.test") this.callback({ page: "check_address" })
+        }
+        provideCode(code) {
+          if (code === "123456") this.finish({ success: true, recordKey: "vRK2.dGVhbQ==.cmV2aWV3.subjectless" })
+        }
+      }, data.port)
+    }</script>`,
+  }))
   await alice.route("**/published/*/notes", route => route.fulfill({ json: [{
     id: "test-note", fileId: project.fileId, cellId: project.cellIds[1], ref: "GEN 1:1",
     html: "<p>Check this verse</p>", replyTo: null,
@@ -30,6 +51,12 @@ test("a public chapter follows translation edits and revocation", async ({ alice
   await alice.getByRole("button", { name: "Show chapter and verse loads" }).click()
   await expect(alice.getByText("Verses served · 3")).toBeVisible()
   await alice.getByRole("button", { name: /show review link/i }).click()
+  await alice.getByLabel("Email for your Seed Bible account").fill("publisher@example.test")
+  await alice.getByRole("checkbox", { name: /accept the CasualOS/ }).check()
+  await alice.getByRole("button", { name: "Send verification code" }).click()
+  await alice.getByLabel("Verification code from your email").fill("123456")
+  await alice.getByRole("button", { name: "Verify and create review link" }).click()
+  await expect(alice.getByLabel("Shared review link")).toHaveValue(/annotationRecordKey=vRK2/)
   await alice.getByRole("checkbox", { name: /Import new verse notes/ }).check()
   const auth = await mintSyncToken(jwt, project.projectId, project.fileId)
   const comments = new URL("/api/v1/projects/" + project.projectId + "/comments", catalogue)

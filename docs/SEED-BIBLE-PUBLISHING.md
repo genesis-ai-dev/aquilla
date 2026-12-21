@@ -19,10 +19,10 @@ all clients using the link. Infrastructure access logs are separate.
 
 ## Shared reviews
 
-Configure the sync worker secret `SEED_BIBLE_SESSION_KEY` with a valid
-CasualOS session for a dedicated account on `api.ao.bot`. Rotate it when
-the session expires. Without it, Aquilla hides the review controls.
-Never put this credential in a public URL or a client build.
+The publisher signs into CasualOS through its hosted authentication
+frame. A new account needs an email code and acceptance of its terms.
+Aquilla saves only the subjectless record key for that publication.
+No operator session secret is required.
 
 The publisher creates a review link under **Public Bible links**. This creates
 a separate shared record for that publication. Only give the review URL to

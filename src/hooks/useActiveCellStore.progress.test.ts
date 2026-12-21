@@ -388,17 +388,31 @@ describe("CellStore progress selectors", () => {
     store.replaceRows([a, b, c, target,
       { ...target, targetLang: "fr", value: "Texte \\f 1 \\ft note\\f*" },
     ])
-    expect(store.getFootnoteOffsets("a")).toEqual({ source: 0, target: 0 })
-    expect(store.getFootnoteOffsets("b")).toEqual({ source: 1, target: 0 })
-    expect(store.getFootnoteOffsets("c")).toEqual({ source: 0, target: 0 })
+    expect(store.getFootnoteOffsets("a")).toEqual({ source: 0, target: 0, sourceLetter: 0, targetLetter: 0 })
+    expect(store.getFootnoteOffsets("b")).toEqual({ source: 1, target: 0, sourceLetter: 0, targetLetter: 0 })
+    expect(store.getFootnoteOffsets("c")).toEqual({ source: 0, target: 0, sourceLetter: 0, targetLetter: 0 })
     store.setRuntime({ ...context, lane: "fr" })
-    expect(store.getFootnoteOffsets("b")).toEqual({ source: 1, target: 1 })
+    expect(store.getFootnoteOffsets("b")).toEqual({ source: 1, target: 1, sourceLetter: 0, targetLetter: 0 })
     store.applyOptimisticTargetEdit("a", { value: "no footnote" })
-    expect(store.getFootnoteOffsets("b")).toEqual({ source: 1, target: 0 })
+    expect(store.getFootnoteOffsets("b")).toEqual({ source: 1, target: 0, sourceLetter: 0, targetLetter: 0 })
     store.replaceRowsForCell("a", [{ ...a, value: "no footnote" }])
-    expect(store.getFootnoteOffsets("b")).toEqual({ source: 0, target: 0 })
+    expect(store.getFootnoteOffsets("b")).toEqual({ source: 0, target: 0, sourceLetter: 0, targetLetter: 0 })
     store.reset("p", "another-file")
-    expect(store.getFootnoteOffsets("b")).toEqual({ source: 0, target: 0 })
+    expect(store.getFootnoteOffsets("b")).toEqual({ source: 0, target: 0, sourceLetter: 0, targetLetter: 0 })
+  })
+  it("AQU-3004: lettered footnote offsets accumulate across verses in the same chapter", () => {
+    const store = new CellStore()
+    const context = { projectId: "p", fileId: "f", username: "alice", requiredValidations: 1, auditStats: new Map() }
+    store.setRuntime(context)
+    // verse 1 has one lettered target footnote (a), verse 2 has none yet
+    const v1src = row("v1", "source", "plain", "GEN 1:1")
+    const v2src = { ...row("v2", "source", "plain", "GEN 1:2"), anchorCellId: "v1" }
+    const v1tgt = row("v1", "target", "Text \\f a \\ft note a\\f*", "GEN 1:1")
+    store.replaceRows([v1src, v2src, v1tgt])
+    // v1 offset is 0 (no prior lettered footnotes before it in the chapter)
+    expect(store.getFootnoteOffsets("v1").targetLetter).toBe(0)
+    // v2 offset is 1 (verse 1 had one lettered footnote, so verse 2 continues with b)
+    expect(store.getFootnoteOffsets("v2").targetLetter).toBe(1)
   })
   it("derives compact file/section counts and applies optimistic target edits", () => {
     const store = new CellStore()

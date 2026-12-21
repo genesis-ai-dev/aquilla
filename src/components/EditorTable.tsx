@@ -3572,6 +3572,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           onFootnoteCreated={onFootnoteCreated}
           sourceFootnoteNumberOffset={footnoteOffsets.source}
           targetFootnoteNumberOffset={footnoteOffsets.target}
+          targetFootnoteLetterOffset={footnoteOffsets.targetLetter}
         />
         {/* AQU-1716: the verse badge sits at the row's FOOT, not its top-right
             corner — that corner belongs to the row's "…" menu, and the two
@@ -5103,6 +5104,8 @@ interface MemoizedRowProps {
   onFootnoteCreated?: () => void
   sourceFootnoteNumberOffset: number
   targetFootnoteNumberOffset: number
+  /** AQU-3004: how many lettered footnotes precede this cell in the chapter scope. */
+  targetFootnoteLetterOffset: number
   /** Scripture files number verse rows by canonical ref and leave headings unnumbered. */
   scriptureNumbering: boolean
 }
@@ -5266,6 +5269,7 @@ const MemoizedRow = React.memo(function MemoizedRow(props: MemoizedRowProps) {
     onFootnoteCreated,
     sourceFootnoteNumberOffset,
     targetFootnoteNumberOffset,
+    targetFootnoteLetterOffset,
   } = props
 
   const cellId = cell.id
@@ -5462,6 +5466,7 @@ const MemoizedRow = React.memo(function MemoizedRow(props: MemoizedRowProps) {
         onFootnoteCreated={onFootnoteCreated}
         sourceFootnoteNumberOffset={sourceFootnoteNumberOffset}
         targetFootnoteNumberOffset={targetFootnoteNumberOffset}
+        targetFootnoteLetterOffset={targetFootnoteLetterOffset}
         detailOpen={detailOpen}
         detailHasPrev={detailHasPrev}
         detailHasNext={detailHasNext}
@@ -5681,6 +5686,10 @@ interface EditorRowProps {
   onFootnoteCreated?: () => void
   sourceFootnoteNumberOffset: number
   targetFootnoteNumberOffset: number
+  /** AQU-3004: how many lettered footnotes (a, b, c…) precede this cell's
+   *  first footnote in the chapter scope, so the letter sequence continues
+   *  across verses. */
+  targetFootnoteLetterOffset: number
 }
 
 // SelectionTermActions was replaced by SourceSelectionToolbar (./SourceSelectionToolbar),
@@ -5827,6 +5836,7 @@ function footnoteMarkerOptions(
   targetText: string,
   anchor: FootnoteInsertionAnchor | null,
   numberOffset: number,
+  letterOffset: number,
   /** Passed in because this is a plain function and `t` is a hook; the option's
    *  `label`/`description` are rendered by AddFootnoteDialog. */
   t: TFunction,
@@ -5838,7 +5848,10 @@ function footnoteMarkerOptions(
   const letterCallers = targetFootnotes
     .map((footnote) => footnote.caller.trim().toLowerCase())
     .filter((caller) => /^[a-z]+$/.test(caller))
-  const nextLetter = nextFootnoteLetter(letterCallers)
+  // AQU-3004: continue the letter sequence across verses by starting from the
+  // chapter-scoped letter offset, then advancing past any letters already in
+  // this cell.
+  const nextLetter = numberToLetter(letterOffset + nextFootnoteLetterIndex(letterCallers))
 
   return {
     numbered: {
@@ -5865,12 +5878,18 @@ function footnoteMarkerStyleFromCaller(caller: string | undefined): FootnoteMark
   return /^[a-z]+$/.test(trimmed) ? "lettered" : "numbered"
 }
 
-function nextFootnoteLetter(existingLetters: string[]): string {
+/** Returns the 1-based index of the highest lettered caller in `existingLetters`
+ *  (0 when empty), so callers can add a chapter-scoped offset on top. */
+function nextFootnoteLetterIndex(existingLetters: string[]): number {
   let max = 0
   for (const letter of existingLetters) {
     max = Math.max(max, letterToNumber(letter))
   }
-  return numberToLetter(max + 1)
+  return max + 1
+}
+
+function nextFootnoteLetter(existingLetters: string[]): string {
+  return numberToLetter(nextFootnoteLetterIndex(existingLetters))
 }
 
 function letterToNumber(value: string): number {
@@ -6544,6 +6563,7 @@ function EditorRow({
   onFootnoteCreated,
   sourceFootnoteNumberOffset,
   targetFootnoteNumberOffset,
+  targetFootnoteLetterOffset,
 }: EditorRowProps) {
   // AQU-1118: this row's line is the one playing, so its "Play from this
   // cue" button shows Pause and stops playback.
@@ -7908,10 +7928,22 @@ function EditorRow({
   const openAddFootnoteDialog = useCallback((defaults?: AddFootnoteDialogDefaults) => {
     if (!pendingFootnoteAnchorRef.current) captureFootnoteAnchor()
     const anchor = pendingFootnoteAnchorRef.current
-    const markerOptions = footnoteMarkerOptions(visibleTranslated ?? "", anchor, targetFootnoteNumberOffset, t)
-    const markerStyle = defaults?.markerStyle ?? footnoteMarkerStyleFromCaller(defaults?.caller)
+    const markerOptions = footnoteMarkerOptions(visibleTranslated ?? "", anchor, targetFootnoteNumberOffset, targetFootnoteLetterOffset, t)
+    // AQU-3004: when no explicit style is given (button press, not a source-copy),
+    // default to lettered if either (a) this cell already contains a lettered
+    // caller, or (b) the chapter scope already has lettered footnotes before this
+    // cell, so the sequence continues rather than restarting at "1".
+    let markerStyle = defaults?.markerStyle ?? footnoteMarkerStyleFromCaller(defaults?.caller)
+    if (!defaults?.markerStyle && !defaults?.caller) {
+      const cellLetterCallers = extractUsfmFootnotes(visibleTranslated ?? "")
+        .map((fn) => fn.caller.trim().toLowerCase())
+        .filter((c) => /^[a-z]+$/.test(c))
+      if (cellLetterCallers.length > 0 || targetFootnoteLetterOffset > 0) {
+        markerStyle = "lettered"
+      }
+    }
     setAddFootnoteDefaults({
-      caller: defaults?.caller ?? "+",
+      caller: defaults?.caller ?? (markerStyle === "lettered" ? markerOptions.lettered.caller : "+"),
       ref: defaults?.ref ?? defaultFootnoteRef(cell),
       text: defaults?.text ?? "",
       markerStyle,
@@ -7925,7 +7957,7 @@ function EditorRow({
       markerOptions,
     })
     setAddFootnoteOpen(true)
-  }, [captureFootnoteAnchor, cell, visibleTranslated, targetFootnoteNumberOffset, t])
+  }, [captureFootnoteAnchor, cell, visibleTranslated, targetFootnoteNumberOffset, targetFootnoteLetterOffset, t])
 
   const handleAddFootnote = useCallback((value: AddFootnoteDialogValue) => {
     const marker = createUsfmFootnoteMarker(value)

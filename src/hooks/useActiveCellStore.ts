@@ -584,7 +584,7 @@ export class CellStore {
   }>()
   private fileProgressSnapshot: FileProgressResponse | null = null
   private sectionLabelById = new Map<string, string>()
-  private footnoteOffsets = new Map<string, { source: number; target: number }>()
+  private footnoteOffsets = new Map<string, { source: number; target: number; sourceLetter: number; targetLetter: number }>()
   private footnoteCache = new Map<string, {
     sourceText: string
     targetText: string
@@ -1117,9 +1117,9 @@ export class CellStore {
     return this.pendingProgressEventIds
   }
 
-  getFootnoteOffsets(cellId: string): { source: number; target: number } {
+  getFootnoteOffsets(cellId: string): { source: number; target: number; sourceLetter: number; targetLetter: number } {
     this.ensureDerivedIndexes()
-    return this.footnoteOffsets.get(cellId) ?? { source: 0, target: 0 }
+    return this.footnoteOffsets.get(cellId) ?? { source: 0, target: 0, sourceLetter: 0, targetLetter: 0 }
   }
 
   getCellFootnotes(cellId: string): CellFootnoteDetails {
@@ -1938,13 +1938,15 @@ export class CellStore {
       ?? (pending?.targetLang === lane ? pending.value : undefined)
       ?? existing?.value ?? ""
     // Existing paired rows retain structure/validation. Their indexes depend
-    // only on filled status and numbered-footnote counts, not draft wording.
+    // only on filled status and numbered/lettered-footnote counts, not draft wording.
     const indexesUnchanged = existing && this.sourceById.has(cellId)
       && Boolean(previousValue.trim()) === Boolean(patch.value.trim())
       && countNumericFootnotes(existing.value) === countNumericFootnotes(patch.value)
+      && countLetteredFootnotes(existing.value) === countLetteredFootnotes(patch.value)
     const canUpdateProgress = !this.derivedIndexesDirty && this.indexById.has(cellId)
       && this.sourceById.has(cellId)
       && countNumericFootnotes(existing?.value ?? "") === countNumericFootnotes(patch.value)
+      && countLetteredFootnotes(existing?.value ?? "") === countLetteredFootnotes(patch.value)
     const seq = ++this.writeSeq
     const targetLang = this.ctx.lane ?? ""
     const authorship = this.optimisticAuthorship(cellId, targetLang, patch.value, existing)
@@ -2562,6 +2564,7 @@ export class CellStore {
       && navigationStartMs(previousSource, previousTarget) === navigationStartMs(source, target)
       && sameJsonData(previousSource.metadata ?? previousTarget.metadata ?? null, source.metadata ?? target.metadata ?? null)
       && countNumericFootnotes(previousTarget.value) === countNumericFootnotes(target.value)
+      && countLetteredFootnotes(previousTarget.value) === countLetteredFootnotes(target.value)
       && (() => {
         const pending = this.pendingOverlay.get(cellId)
         const overlay = this.optimisticEdits.get(targetOverlayKey(cellId, lane))?.value
@@ -2910,8 +2913,8 @@ export class CellStore {
     this.work.derivedIndexRebuilds++
     this.work.cellsWalked += this.order.length
     const navigation = this.buildNavigationIndex(this.order)
-    const footnoteOffsets = new Map<string, { source: number; target: number }>()
-    const countsByScope = new Map<string, { source: number; target: number }>()
+    const footnoteOffsets = new Map<string, { source: number; target: number; sourceLetter: number; targetLetter: number }>()
+    const countsByScope = new Map<string, { source: number; target: number; sourceLetter: number; targetLetter: number }>()
     const progressThreshold = Math.min(15, Math.max(1, this.ctx.requiredValidations))
     const emptyProgressCounts = (): ProgressCounts => ({
       totalCount: 0,
@@ -2987,10 +2990,14 @@ export class CellStore {
       if (counts) footnoteOffsets.set(id, { ...counts })
       const sourceNotes = countNumericFootnotes(source?.value ?? "")
       const targetNotes = countNumericFootnotes(target?.value ?? "")
-      if (sourceNotes || targetNotes) {
+      const sourceLetterNotes = countLetteredFootnotes(source?.value ?? "")
+      const targetLetterNotes = countLetteredFootnotes(target?.value ?? "")
+      if (sourceNotes || targetNotes || sourceLetterNotes || targetLetterNotes) {
         countsByScope.set(scopeKey, {
           source: (counts?.source ?? 0) + sourceNotes,
           target: (counts?.target ?? 0) + targetNotes,
+          sourceLetter: (counts?.sourceLetter ?? 0) + sourceLetterNotes,
+          targetLetter: (counts?.targetLetter ?? 0) + targetLetterNotes,
         })
       }
     }
@@ -4247,6 +4254,14 @@ function countNumericFootnotes(text: string): number {
   return extractUsfmFootnotes(text).filter((footnote) => {
     const caller = footnote.caller.trim()
     return caller === "" || caller === "+" || caller === "-" || /^\d+$/.test(caller)
+  }).length
+}
+
+function countLetteredFootnotes(text: string): number {
+  if (!text.includes("\\f")) return 0
+  return extractUsfmFootnotes(text).filter((footnote) => {
+    const caller = footnote.caller.trim().toLowerCase()
+    return /^[a-z]+$/.test(caller)
   }).length
 }
 

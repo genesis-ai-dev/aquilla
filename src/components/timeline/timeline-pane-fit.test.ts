@@ -21,6 +21,10 @@ describe("fitting the timeline to its tracks (q329)", () => {
     expect(px).toBe(Math.round(group * (1 - MEDIA_BODY_MIN_SHARE)))
   })
 
+  it("leaves the split alone when the view is too short for both floors", () => {
+    expect(fitTimelinePaneHeight({ currentPx: 150, contentPx: 100, viewportPx: 120, groupPx: 290 })).toBeNull()
+  })
+
   it("never goes under the timeline's own floor", () => {
     expect(fitTimelinePaneHeight({ currentPx: 300, contentPx: 0, viewportPx: 260, groupPx: 900 })).toBe(TIMELINE_PANE_MIN_HEIGHT)
   })

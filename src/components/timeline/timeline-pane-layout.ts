@@ -64,7 +64,11 @@ export const TIMELINE_PANE_MAX_SHARE = "70%"
  */
 export const MEDIA_BODY_MIN_HEIGHT = 168
 
-const timelinePaneHeightKey = (fileId: string) => `aquilla:timelinePaneHeight:${fileId}`
+// "2" since q329 (Dec 20): heights stored before then were written by ANY
+// divider gesture, not only the timeline's, so they don't say the person chose
+// this height. Under the new key only a drag that moved the timeline's own
+// divider is stored, and every file starts from the fit to its tracks.
+const timelinePaneHeightKey = (fileId: string) => `aquilla:timelinePaneHeight2:${fileId}`
 
 /**
  * Range-validated on the way in, not just on the way out. The stored number was
@@ -117,7 +121,8 @@ export const TIMELINE_FIT_GAP_PX = 19
 export const MEDIA_BODY_MIN_SHARE = 0.45
 
 /**
- * The timeline height that ends `TIMELINE_FIT_GAP_PX` below the last track.
+ * The timeline height that ends `TIMELINE_FIT_GAP_PX` below the last track,
+ * within both floors; null when the view is too short to hold both.
  * `currentPx` is the timeline panel now; `contentPx` the ruler and tracks;
  * `viewportPx` the part of the panel they scroll in; `groupPx` the timeline and
  * the panel below together. Pure, for the tests.
@@ -132,10 +137,13 @@ export function fitTimelinePaneHeight({
   contentPx: number
   viewportPx: number
   groupPx: number
-}): number {
+}): number | null {
+  // Too short for both floors (the timeline's and the panel below's): leave
+  // the split to the panel group, which settles it by its own rules.
+  if (groupPx < TIMELINE_PANE_MIN_HEIGHT + MEDIA_BODY_MIN_HEIGHT) return null
   const want = currentPx + (contentPx - viewportPx) + TIMELINE_FIT_GAP_PX
   const max = Math.min(groupPx * 0.7, groupPx - Math.max(MEDIA_BODY_MIN_HEIGHT, groupPx * MEDIA_BODY_MIN_SHARE))
-  return Math.round(Math.max(TIMELINE_PANE_MIN_HEIGHT, Math.min(want, max)))
+  return Math.round(Math.max(TIMELINE_PANE_MIN_HEIGHT, Math.min(want, Math.max(max, TIMELINE_PANE_MIN_HEIGHT))))
 }
 
 export function writeStoredTimelinePaneHeight(fileId: string, px: number): void {
@@ -155,4 +163,17 @@ export function clearStoredTimelinePaneHeight(fileId: string): void {
   } catch {
     /* ignore */
   }
+}
+
+/**
+ * The last height each file's timeline was fitted to (q329), for this page
+ * load: a file opens, unfolds or resets at its fitted height instead of the
+ * old default and then a jump. Not stored: the fit is measured again anyway.
+ */
+const fittedHeights = new Map<string, number>()
+export function fittedTimelinePaneHeight(fileId: string): number | undefined {
+  return fittedHeights.get(fileId)
+}
+export function noteFittedTimelinePaneHeight(fileId: string, px: number): void {
+  fittedHeights.set(fileId, px)
 }

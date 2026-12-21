@@ -12,6 +12,7 @@ import { useMemo, useState } from "react"
 import { DOCK_HOST_MOVING, movePanel, startDockLayout, writeStoredDock } from "./media-dock-layout"
 import { useMediaDock } from "./useMediaDock"
 import { writeStoredVideoPaneWidth } from "./video-pane-layout"
+import { noteFittedTimelinePaneHeight } from "./timeline-pane-layout"
 
 type Handle = {
   resize: ReturnType<typeof vi.fn>
@@ -561,5 +562,49 @@ describe("useMediaDock", () => {
     expect(seenIn).toEqual([ll])
     ll.remove()
     lr.remove()
+  })
+})
+
+// q329 (Sam, Dec 20): until the person drags the timeline's own divider, the
+// timeline follows its tracks. Which gesture ends store a height, and where a
+// file opens, are the hook's: the fit's geometry is the browser pass's.
+describe("the timeline fitted to its tracks (q329)", () => {
+  const KEY = "aquilla:timelinePaneHeight2:"
+  beforeEach(() => localStorage.clear())
+
+  it("stores nothing at a gesture's end before the file has been fitted", () => {
+    const { result } = setup("fit-a")
+    act(() => {
+      result.current.dock.noteResize("tl", 420)
+      result.current.dock.noteLayoutSettled({ isUserInteraction: true })
+    })
+    expect(localStorage.getItem(KEY + "fit-a")).toBeNull()
+  })
+
+  it("a gesture on another divider leaves the fitted height unstored; the timeline's own drag stores it", () => {
+    noteFittedTimelinePaneHeight("fit-b", 230)
+    const { result } = setup("fit-b")
+    act(() => {
+      result.current.dock.noteResize("tl", 231)
+      result.current.dock.noteLayoutSettled({ isUserInteraction: true })
+    })
+    expect(localStorage.getItem(KEY + "fit-b")).toBeNull()
+    act(() => {
+      result.current.dock.noteResize("tl", 300)
+      result.current.dock.noteLayoutSettled({ isUserInteraction: true })
+    })
+    expect(localStorage.getItem(KEY + "fit-b")).toBe("300")
+  })
+
+  it("opens a file at its last fitted height, not the kind's starting height", () => {
+    noteFittedTimelinePaneHeight("fit-c", 210)
+    const { result } = setup("fit-c")
+    expect(result.current.dock.defaults.tlHeight).toBe(210)
+  })
+
+  it("ignores heights stored under the old key, which any divider used to write", () => {
+    localStorage.setItem("aquilla:timelinePaneHeight:fit-d", "460")
+    const { result } = setup("fit-d")
+    expect(result.current.dock.defaults.tlHeight).toBe(START.timelineHeight)
   })
 })

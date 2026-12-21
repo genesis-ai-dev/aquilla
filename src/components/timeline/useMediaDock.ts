@@ -62,7 +62,9 @@ import type { StartingLayout } from "./media-layout-start"
 import {
   clearStoredTimelinePaneHeight,
   fitTimelinePaneHeight,
+  fittedTimelinePaneHeight,
   hasStoredTimelinePaneHeight,
+  noteFittedTimelinePaneHeight,
   MEDIA_BODY_MIN_HEIGHT,
   readStoredTimelinePaneHeight,
   TIMELINE_PANE_MAX_SHARE,
@@ -192,6 +194,20 @@ function moveKeepingScroll(root: HTMLElement, into: HTMLElement): void {
   }
 }
 
+/**
+ * q329: whether a gesture's end leaves the timeline at a height the person
+ * chose. Never while the file has no fit yet (nothing to tell it from), and
+ * never within a couple of pixels of its fit: a gesture on another divider
+ * (the film's) settles every panel, the timeline included, at about the same
+ * height, and must not freeze the fit. Already stored: the person chose.
+ */
+export function timelineDividerMoved(fileId: string | null, tlPx: number): boolean {
+  if (!fileId) return false
+  if (hasStoredTimelinePaneHeight(fileId)) return true
+  const fitted = fittedTimelinePaneHeight(fileId)
+  return fitted !== undefined && Math.abs(tlPx - fitted) > 2
+}
+
 export function useMediaDock(input: UseMediaDockInput) {
   const { fileId, timelineStacked, filmPresent, start, left, onBeforeHideText, covered = false } = input
   const presence = useMemo(() => ({ film: filmPresent }), [filmPresent])
@@ -255,7 +271,10 @@ export function useMediaDock(input: UseMediaDockInput) {
   /** The film's area: the one whose width is remembered, while both areas show. */
   const filmArea: DockArea | null =
     view.isOpen("ll") && view.isOpen("lr") ? (view.areaOf("film") && view.present.includes("film") ? view.areaOf("film") : null) : null
-  const tlHeight = () => readStoredTimelinePaneHeight(fileId ?? "", start.timelineHeight)
+  // The person's own height, else this file's last fit to its tracks (q329),
+  // else the kind's starting height until the first fit.
+  const tlHeight = () =>
+    readStoredTimelinePaneHeight(fileId ?? "", (fileId ? fittedTimelinePaneHeight(fileId) : undefined) ?? start.timelineHeight)
   const filmWidth = () => readStoredVideoPaneWidth(fileId, start.videoWidth)
 
   const safeSize = useCallback((region: DockRegion | "body"): number | null => {
@@ -403,12 +422,9 @@ export function useMediaDock(input: UseMediaDockInput) {
 
   const frozenRef = useRef<Partial<Record<DockRegion, { width: number; height: number }>>>({})
   const lastOpenRef = useRef<Partial<Record<DockRegion, number>>>({})
-  /** q329: the height the timeline was last fitted to its tracks (fitTimeline). */
-  const fittedRef = useRef<number | null>(null)
   // A size noted on one file is never remembered for the next.
   useEffect(() => {
     lastOpenRef.current = {}
-    fittedRef.current = null
   }, [fileId])
   const timelineContentRef = useRef<HTMLElement | null>(null)
   const freeze = useCallback((region: DockRegion) => {
@@ -622,10 +638,7 @@ export function useMediaDock(input: UseMediaDockInput) {
         return
       }
       const tl = lastOpenRef.current.tl
-      // q329: a gesture on another divider leaves the fitted height unstored,
-      // so the timeline keeps following its tracks until its own divider moves.
-      const stillFitted = tl != null && fittedRef.current != null && Math.abs(tl - fittedRef.current) <= 1 && !hasStoredTimelinePaneHeight(fileId ?? "")
-      if (tl && view.isOpen("tl") && view.bodyOpen && !stillFitted) writeStoredTimelinePaneHeight(fileId ?? "", tl)
+      if (tl && view.isOpen("tl") && view.bodyOpen && timelineDividerMoved(fileId, tl)) writeStoredTimelinePaneHeight(fileId ?? "", tl)
       const fw = filmArea ? lastOpenRef.current[filmArea] : undefined
       if (fw && filmArea) writeStoredVideoPaneWidth(fileId, fw)
     },
@@ -760,8 +773,16 @@ export function useMediaDock(input: UseMediaDockInput) {
       viewportPx: scroll.clientHeight,
       groupPx: current + body,
     })
-    fittedRef.current = next
+    if (next === null) return
+    const id = fileId
+    noteFittedTimelinePaneHeight(id, next)
     if (Math.abs(next - current) > 1) safeResize("tl", next)
+    // Note where the group actually settled it (its own rules can move it a
+    // pixel or two), so a later gesture elsewhere is not read as a choice.
+    requestAnimationFrame(() => {
+      const settled = safeSize("tl")
+      if (settled !== null && settled > 0) noteFittedTimelinePaneHeight(id, settled)
+    })
   }, [fileId, safeResize, safeSize])
 
   useEffect(() => {

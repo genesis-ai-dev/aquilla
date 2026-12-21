@@ -561,7 +561,12 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
 
   const handlers: Record<string, StepHandler<never>> = {
     "take.add": {
-      check: (d: TakeAddData, which) => (which === "undo" ? addUndoGuard(d) : addRedoGuard(d)),
+      check: (d: TakeAddData, which) => {
+        if (which === "undo") return addUndoGuard(d)
+        // Someone brought it back already: its Redo's work holds.
+        if ([d.audioId, ...(d.pieces ?? [])].every((id) => ctx.readTake(d.cellId, id))) return DONE
+        return addRedoGuard(d)
+      },
       // AQU-2541: a piece the Station saved over another piece (`replaces`,
       // written only for a piece) goes together with that piece's delete,
       // which names it (`replacedBy`): half of the two would leave both
@@ -691,7 +696,12 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
       },
     } as StepHandler<never>,
     "take.remove": {
-      check: (d: TakeRemoveData, which) => (which === "undo" ? removeUndoGuard(d) : removeRedoGuard(d)),
+      check: (d: TakeRemoveData, which) => {
+        if (which === "redo") return removeRedoGuard(d)
+        // Someone brought it back already: its Undo's work holds.
+        if ([d.audioId, ...(d.pieces ?? [])].every((id) => ctx.readTake(d.cellId, id))) return DONE
+        return removeUndoGuard(d)
+      },
       together: (d: TakeRemoveData) => (d.replacedBy ? `${d.cellId}\u0000${d.replacedBy}` : null),
       async undo(d: TakeRemoveData) {
         const ids = [d.audioId, ...(d.pieces ?? [])]

@@ -499,6 +499,35 @@ describe("pieces the Station saved (AQU-2492, review round 2)", () => {
       expect(takes.S2.isDeleted).toBe(false)
     })
 
+    // Third review: a half whose work someone already did holds nothing
+    // back. Dan brought the old piece back; bob's Undo still takes the new
+    // piece away, or both would play.
+    it("the old piece already brought back: the Undo still takes the new piece away", async () => {
+      const { takes, ctx, off } = afterSave()
+      takes.P2 = { ...takes.P2, isDeleted: false }
+      recordSave(savedAdd, savedRemove)
+      const r = await undoLast()
+      off()
+      expect(r?.outcome).toEqual({ kind: "done", partial: { skipped: 1 } })
+      expect(takes.S2.isDeleted).toBe(true)
+      expect(takes.P2.isDeleted).toBe(false)
+      expect(ctx.remove).toHaveBeenCalledWith("c1", "S2")
+    })
+
+    it("…and the new piece already brought back: the Redo still takes the old piece away", async () => {
+      const { takes, ctx, off } = afterSave()
+      recordSave(savedAdd, savedRemove)
+      expect((await undoLast())?.outcome).toEqual(DONE)
+      takes.S2 = { ...takes.S2, isDeleted: false }
+      vi.mocked(ctx.remove).mockClear()
+      const r = await redoLast()
+      off()
+      expect(r?.outcome).toEqual({ kind: "done", partial: { skipped: 1 } })
+      expect(takes.P2.isDeleted).toBe(true)
+      expect(takes.S2.isDeleted).toBe(false)
+      expect(ctx.remove).toHaveBeenCalledWith("c1", "P2")
+    })
+
     // Finding 4 stays: a Save over a WHOLE take pairs nothing. Carol approved
     // the new take V; bob's Undo brings the old take W back beside it, and V
     // keeps the slot. The delete notes W's stretch, as the Station writes it.

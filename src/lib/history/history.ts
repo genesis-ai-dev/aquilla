@@ -107,8 +107,9 @@ export interface StepHandler<D = unknown> {
   redo(data: D): Promise<StepOutcome>
   /**
    * AQU-2541: what `undo`/`redo` would decide now, without writing: null when
-   * it would go ahead, else the skip it would report. Read before a group
-   * runs, for its parts that go `together`.
+   * it would go ahead, `done` when what it would do already holds (someone
+   * did it), else the skip it would report. Read before a group runs, for
+   * its parts that go `together`.
    */
   check?(data: D, which: "undo" | "redo"): StepOutcome | null
   /**
@@ -978,8 +979,8 @@ async function runGroup(record: StepRecord<{ steps: StepRecord[] }>, which: "und
  * `together` with them would be skipped, each with that part's reason (its
  * approval, a change since). Asked before anything is written: half a
  * Station Save over a piece undone left the old piece and the new one
- * playing the same audio. A part whose take is already gone holds nothing
- * back: what it would do is done. A key only one part has is no pair.
+ * playing the same audio. A part whose work already holds (`done`, or its
+ * take already gone) holds nothing back. A key only one part has is no pair.
  */
 function heldTogether(parts: readonly StepRecord[], which: "undo" | "redo"): Map<StepRecord, StepOutcome> {
   const handlerOf = (kind: string) => {
@@ -996,7 +997,7 @@ function heldTogether(parts: readonly StepRecord[], which: "undo" | "redo"): Map
     if (pair.length < 2) continue
     for (const part of pair) {
       const why = handlerOf(part.kind)?.check?.(part.data, which)
-      if (why && !(why.kind === "skipped" && why.reason === "gone")) {
+      if (why?.kind === "skipped" && why.reason !== "gone") {
         for (const p of pair) held.set(p, why)
         break
       }

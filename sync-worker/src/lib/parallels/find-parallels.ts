@@ -17,9 +17,14 @@
 // (`prepareParallels`) the route keeps between requests. It holds source text
 // only; translations are read from the corpus given to each call.
 //
+// Ahead of both go the verses the UBS Parallel Passage Database pairs with this
+// one (`./listed-passages`). It covers Bible books only; everything else, and a
+// verse it does not mention, has the text comparison alone.
+//
 // Pure functions only — no DB, no env. Deterministic: ties keep corpus order.
 
 import { normalizeForNgrams } from "../text/char-ngrams"
+import { buildListedIndex, type ListedIndex } from "./listed-passages"
 import { buildRelatedIndex, type RelatedIndex } from "./rank-related"
 
 export interface ParallelCorpusCell {
@@ -49,6 +54,10 @@ export interface ParallelMatch {
   /** Where the shared wording is in `sourceText`: half-open ranges of its NFC
    *  form, in order. */
   sharedSpans: [number, number][]
+  /** The UBS list names it as a parallel. Such a match can read quite
+   *  differently (a quotation, another gospel's telling), so `similarity`
+   *  still says whether its translation can be reused. */
+  listed?: true
 }
 
 export interface FindParallelsOptions {
@@ -74,6 +83,8 @@ const MAX_COMPARE_CHARS = 600
 /** How many verses the ranking by shared wording returns per cell, before the
  *  near-copies among them are set apart. */
 const RANKED_POOL = 24
+/** At most this many listed verses per cell. Most have one to four. */
+const MAX_LISTED = 12
 /** A verse sharing less of the wording than this cannot be a near-copy. */
 const NEAR_COPY_MIN_RELEVANCE = 0.3
 
@@ -88,8 +99,12 @@ export interface PreparedParallels {
   positions: Int32Array
   keys: string[]
   texts: string[]
-  byKey: Map<string, number>
   related: RelatedIndex
+  /** Per corpus position, its indexed document. */
+  docAt: Map<number, number>
+  /** Every corpus position by `cellKey`, short sources included. */
+  positionOf: Map<string, number>
+  listed: ListedIndex
 }
 
 function cellKey(cell: { fileId?: string; cellId: string }): string {
@@ -132,11 +147,13 @@ export function prepareParallels(corpus: readonly ParallelCorpusCell[]): Prepare
   const keys: string[] = []
   const texts: string[] = []
   const sources: string[] = []
-  const byKey = new Map<string, number>()
+  const docAt = new Map<number, number>()
+  const positionOf = new Map<string, number>()
   corpus.forEach((cell, position) => {
+    positionOf.set(cellKey(cell), position)
     const text = normalizeForNgrams(cell.sourceText).trim()
     if (text.length < MIN_PARALLEL_CHARS) return
-    byKey.set(cellKey(cell), keys.length)
+    docAt.set(position, keys.length)
     positions.push(position)
     keys.push(cellKey(cell))
     texts.push(text)
@@ -147,8 +164,10 @@ export function prepareParallels(corpus: readonly ParallelCorpusCell[]): Prepare
     positions: Int32Array.from(positions),
     keys,
     texts,
-    byKey,
     related: buildRelatedIndex(sources),
+    docAt,
+    positionOf,
+    listed: buildListedIndex(corpus),
   }
 }
 
@@ -161,11 +180,12 @@ function fits(prepared: PreparedParallels, corpus: readonly ParallelCorpusCell[]
 }
 
 /**
- * For each requested cell, its parallels in `corpus`: near-copies first,
- * closest first, then the verses that share the most distinctive wording.
+ * For each requested cell, its parallels in `corpus`: the verses the UBS list
+ * pairs with it, then near-copies, closest first, then the verses that share the most distinctive wording.
  *
  * `wanted` names the cells to answer for, as `(fileId, cellId)`; a cell that is
- * not in the corpus, or whose source is too short, gets no entry. A cell is
+ * not in the corpus gets no entry, and one whose source is too short to compare
+ * gets only its listed parallels. A cell is
  * never its own parallel, and neither is the same cell id in another file (a
  * linked project pairs cells across files by id).
  */
@@ -180,8 +200,9 @@ export function findParallels(
   const index = prepared && fits(prepared, corpus) ? prepared : prepareParallels(corpus)
   const cellAt = (doc: number): ParallelCorpusCell => corpus[index.positions[doc]]
 
-  const toMatch = (doc: number, similarity: number, relevance: number, sharedSpans: [number, number][]): ParallelMatch => {
-    const cell = cellAt(doc)
+  const matchOf = (
+    cell: ParallelCorpusCell, similarity: number, relevance: number, sharedSpans: [number, number][],
+  ): ParallelMatch => {
     return {
       cellId: cell.cellId,
       fileId: cell.fileId ?? "",
@@ -196,11 +217,36 @@ export function findParallels(
   }
 
   for (const want of wanted) {
-    const self = index.byKey.get(cellKey(want))
-    if (self === undefined) continue
-    const queryText = index.texts[self]
-    const queryCellId = cellAt(self).cellId
-    const ranked = index.related.related(self, RANKED_POOL, (other) => cellAt(other).cellId === queryCellId)
+    const position = index.positionOf.get(cellKey(want))
+    if (position === undefined) continue
+    const query = corpus[position]
+    const queryCellId = query.cellId
+    const queryText = normalizeForNgrams(query.sourceText).trim()
+    const self = index.docAt.get(position)
+    const ranked = self === undefined
+      ? []
+      : index.related.related(self, RANKED_POOL, (other) => cellAt(other).cellId === queryCellId)
+    const rankedBy = new Map(ranked.map((hit) => [hit.doc, hit]))
+
+    // The same verse can be in the project twice; the file that has it
+    // translated is shown. A long verse is several cells of one file: all of
+    // them are.
+    const listed: ParallelMatch[] = []
+    const listedDocs = new Set<number>()
+    for (const group of index.listed.listed(position)) {
+      const others = group.filter((other) => corpus[other].cellId !== queryCellId)
+      for (const other of others) {
+        const doc = index.docAt.get(other)
+        if (doc !== undefined) listedDocs.add(doc)
+      }
+      const chosen = others.find((other) => corpus[other].targetText.trim() !== "") ?? others[0]
+      for (const shown of others) {
+        if (corpus[shown].fileId !== corpus[chosen].fileId || listed.length >= MAX_LISTED) continue
+        const hit = rankedBy.get(index.docAt.get(shown) ?? -1)
+        const similarity = sourceSimilarity(queryText, normalizeForNgrams(corpus[shown].sourceText).trim())
+        listed.push({ ...matchOf(corpus[shown], similarity, hit?.relevance ?? 0, hit?.sharedSpans ?? []), listed: true })
+      }
+    }
 
     // Edit distance is the expensive step, so it is run only where a
     // near-copy is still possible: lengths close enough to reach the floor,
@@ -208,6 +254,7 @@ export function findParallels(
     const measured = new Map<number, number>()
     const near: [number, number][] = []
     for (const hit of ranked) {
+      if (listedDocs.has(hit.doc)) continue
       const otherText = index.texts[hit.doc]
       const longest = Math.max(otherText.length, queryText.length)
       const possible = hit.relevance >= NEAR_COPY_MIN_RELEVANCE
@@ -218,22 +265,21 @@ export function findParallels(
     }
     near.sort((x, y) => y[1] - x[1] || x[0] - y[0])
     const nearCopies = new Set(near.map(([doc]) => doc))
-    const rankedBy = new Map(ranked.map((hit) => [hit.doc, hit]))
-    const matches = near.slice(0, options.limit).map(([doc, similarity]) => {
+    const matches = [...listed, ...near.slice(0, options.limit).map(([doc, similarity]) => {
       const hit = rankedBy.get(doc)
-      return toMatch(doc, similarity, hit?.relevance ?? 0, hit?.sharedSpans ?? [])
-    })
+      return matchOf(cellAt(doc), similarity, hit?.relevance ?? 0, hit?.sharedSpans ?? [])
+    })]
 
     let related = 0
     let translated = 0
     for (const hit of ranked) {
       if (related >= options.related && translated >= options.related) break
-      if (nearCopies.has(hit.doc)) continue
+      if (nearCopies.has(hit.doc) || listedDocs.has(hit.doc)) continue
       const hasTranslation = cellAt(hit.doc).targetText.trim() !== ""
       if (related >= options.related && !hasTranslation) continue
       if (related < options.related) related++
       if (hasTranslation) translated++
-      matches.push(toMatch(hit.doc, measured.get(hit.doc) ?? 0, hit.relevance, hit.sharedSpans))
+      matches.push(matchOf(cellAt(hit.doc), measured.get(hit.doc) ?? 0, hit.relevance, hit.sharedSpans))
     }
     if (matches.length === 0) continue
     out.set(want.cellId, matches)

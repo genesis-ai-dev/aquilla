@@ -90,8 +90,8 @@ describe("the bulk audio actions over withoutHiddenLines", () => {
   it("Transcribe all counts and runs one line, not the hidden one", async () => {
     const { needsTranscription } = await import("@/lib/audio/batch-audio")
     const cells = [recorded("a"), recorded("b", true)]
-    expect(cells.filter(needsTranscription)).toHaveLength(2)
-    expect(withoutHiddenLines(cells).filter(needsTranscription).map((c) => c.id)).toEqual(["a"])
+    expect(cells.filter((c) => needsTranscription(c))).toHaveLength(2)
+    expect(withoutHiddenLines(cells).filter((c) => needsTranscription(c)).map((c) => c.id)).toEqual(["a"])
   })
 
   it("Change voice for all plans no hidden line", async () => {

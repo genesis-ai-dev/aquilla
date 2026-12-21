@@ -240,9 +240,6 @@ export interface TakeAddData {
    */
   replaces?: string
   stretches?: Record<string, PieceStretch>
-  /** AQU-2541: who had approved `replaces` when the Save removed it; those
-   *  come back with it on Undo and are not new. Absent on older steps. */
-  replacesApprovedBy?: string[]
   /** The window it was born with, when the action set one. */
   window?: TakeWindow
   /**
@@ -502,8 +499,8 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
   const firstOf = (c: CutRecord) => ctx.readTake(c.cellId, c.audioId) as CodexCellAttachment
 
   // AQU-2541: each step's guard on its own, so the Undo of a Station Save
-  // over a piece can ask every part before it writes anything (`check`,
-  // history.ts `whole`) and goes as a whole or not at all.
+  // over a piece can ask both halves before it writes anything (`check`,
+  // `together`, history.ts) and does both or neither.
   const addUndoGuard = (d: TakeAddData): StepOutcome | null => {
     const ids = [d.audioId, ...(d.pieces ?? [])]
     const live = ids.filter((id) => ctx.readTake(d.cellId, id))
@@ -527,14 +524,6 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
     const ids = [d.audioId, ...(d.pieces ?? [])]
     // Somebody brought it back already.
     if (ids.some((id) => ctx.readTake(d.cellId, id))) return CHANGED
-    // AQU-2541: the piece it replaced goes again in this same step only
-    // if that half is not skipped: someone else approved it after the
-    // Undo, and its Redo (take.remove's) leaves it. Bringing this one
-    // back too would leave two pieces playing the same audio.
-    if (d.replaces && d.replacesApprovedBy && ctx.readTake(d.cellId, d.replaces)) {
-      const by = ctx.approvedByOthers?.(d.cellId, d.replaces, d.replacesApprovedBy)
-      if (by) return { kind: "skipped", reason: "approved", by }
-    }
     // AQU-2492 (review, round 2): a piece the Station saved never comes
     // back over a stretch another piece of its take plays now; the piece
     // it replaced goes again in this same step.
@@ -546,18 +535,6 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
     // "not live". Somebody who brought it back already wins.
     const ids = [d.audioId, ...(d.pieces ?? [])]
     if (ids.some((id) => ctx.readTake(d.cellId, id))) return CHANGED
-    // AQU-2541: the take that replaced it in this step goes with this
-    // Undo only if that half is not skipped. Someone else approved it
-    // since, so its Undo (take.add's) leaves it; bringing this one back
-    // too would leave two pieces playing the same audio.
-    // Only for a piece: a whole take saved over comes back beside the new
-    // one, which keeps the slot (finding 4), and nothing plays twice.
-    // That Save's group is not marked whole either (save.ts), so this half
-    // goes even when the new take's half is held by an approval.
-    if (d.replacedBy && d.stretches?.[d.audioId] && ctx.readTake(d.cellId, d.replacedBy)) {
-      const by = ctx.approvedByOthers?.(d.cellId, d.replacedBy)
-      if (by) return { kind: "skipped", reason: "approved", by }
-    }
     // AQU-2492 (review, Nov 12): a piece never comes back over a stretch
     // another piece of its take plays now (the take was joined since).
     // The take that replaced it in this same step goes with this Undo.
@@ -585,6 +562,13 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
   const handlers: Record<string, StepHandler<never>> = {
     "take.add": {
       check: (d: TakeAddData, which) => (which === "undo" ? addUndoGuard(d) : addRedoGuard(d)),
+      // AQU-2541: a piece the Station saved over another piece (`replaces`,
+      // written only for a piece) goes together with that piece's delete,
+      // which names it (`replacedBy`): half of the two would leave both
+      // playing the same audio. A whole take saved over pairs with nothing:
+      // its Undo brings the old take back beside a new one someone approved,
+      // which keeps the slot (finding 4), and nothing plays twice.
+      together: (d: TakeAddData) => (d.replaces ? `${d.cellId}\u0000${d.audioId}` : null),
       async undo(d: TakeAddData) {
         const ids = [d.audioId, ...(d.pieces ?? [])]
         const held = addUndoGuard(d)
@@ -708,6 +692,7 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
     } as StepHandler<never>,
     "take.remove": {
       check: (d: TakeRemoveData, which) => (which === "undo" ? removeUndoGuard(d) : removeRedoGuard(d)),
+      together: (d: TakeRemoveData) => (d.replacedBy ? `${d.cellId}\u0000${d.replacedBy}` : null),
       async undo(d: TakeRemoveData) {
         const ids = [d.audioId, ...(d.pieces ?? [])]
         const held = removeUndoGuard(d)

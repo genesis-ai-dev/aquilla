@@ -14,7 +14,6 @@ import {
   setHistoryScope,
   redoLast,
   undoLast,
-  withGroup,
   type StepHandler,
 } from "./history"
 import { clearHistoryStoreForTests } from "./history-store"
@@ -418,74 +417,53 @@ describe("pieces the Station saved (AQU-2492, review round 2)", () => {
     expect(await h["take.remove"].redo(stationRemove)).toEqual(DONE)
   })
 
-  // AQU-2541: carol approved bob's saved piece; bob undoes his Save. The
-  // version's half is skipped (her approval), so the old piece must not come
-  // back either: both would play the same stretch.
-  it("someone else approved the saved piece: the Undo of the Save leaves both halves, and nothing plays twice", async () => {
-    const { takes, ctx, h } = sequence({ T: { url: ORIG, trimEndMs: 1000, durationMs: 4000 }, P2: { url: ORIG, trimStartMs: 1000, durationMs: 4000, pieceOf: "T", isDeleted: true }, S2: { ...S2, validators: ["carol"] } })
-    ctx.approvedByOthers = (_c, id) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob") ?? null
-    const skipped = { kind: "skipped", reason: "approved", by: "carol" }
-    // Newest part first, as the group runs them.
-    expect(await h["take.remove"].undo(stationRemove)).toEqual(skipped)
-    expect(await h["take.add"].undo(stationAdd)).toEqual(skipped)
-    expect(takes.P2.isDeleted).toBe(true)
-    expect(takes.S2.isDeleted).toBeFalsy()
-    expect(ctx.select).not.toHaveBeenCalled()
-  })
-
-  // AQU-2541, second pass: the Save's Undo runs its halves through the group.
-  // Dan cut the take's FIRST piece after bob's Save; that is a change to the
-  // take, so the version's half is skipped — and before the fix the old
-  // piece's half had already been undone, leaving P2 and S2 both playing the
-  // 1-4 s stretch. The Save now goes as a whole or not at all.
-  describe("the Save's Undo as one press (AQU-2541)", () => {
+  // AQU-2541: the two halves of a Save over a piece, run as the Undo and
+  // Redo run them: through the group, with the records save.ts writes.
+  // Half of the two undone left the old piece and the new one playing the
+  // same stretch.
+  describe("the Save's two halves go together (AQU-2541)", () => {
     const savedAdd: TakeAddData = { ...stationAdd, joined: ["P2", "T"] }
-    const cutSinceByDan = () => sequence({
-      T: { url: ORIG, trimEndMs: 500, durationMs: 4000 },
-      T3: { url: ORIG, trimStartMs: 500, trimEndMs: 1000, durationMs: 4000, pieceOf: "T" },
-      P2: { url: ORIG, trimStartMs: 1000, durationMs: 4000, pieceOf: "T", isDeleted: true },
-      S2,
-    })
-    const expectNothingChanged = (takes: Record<string, Take>, ctx: TakeStepContext) => {
+    const savedRemove: TakeRemoveData = { ...stationRemove, approvedBy: { P2: [] } }
+    const recordSave = (add: TakeAddData, remove: TakeRemoveData) =>
+      recordGroup({ labelKey: "editor.history.stepStationSaveOver", fileId: "f1" }, [
+        { kind: "take.add", data: add, labelKey: "editor.history.stepStationVersion", fileId: "f1" },
+        { kind: "take.remove", data: remove, labelKey: "editor.history.stepDeleteTake", fileId: "f1" },
+      ])
+    const afterSave = (extra: Record<string, Take> = {}, s2: Take = S2) => {
+      const world = sequence({ T: { url: ORIG, trimEndMs: 1000, durationMs: 4000 }, P2: { url: ORIG, trimStartMs: 1000, durationMs: 4000, pieceOf: "T", isDeleted: true }, S2: s2, ...extra })
+      world.ctx.approvedByOthers = (_c, id, except) => (live(world.takes, id)?.validators ?? []).find((v) => v !== "bob" && !except?.includes(v)) ?? null
+      return { ...world, off: registerStepKinds(world.h as Record<string, StepHandler<never>>) }
+    }
+    const expectUntouched = (takes: Record<string, Take>, ctx: TakeStepContext) => {
       expect(takes.P2.isDeleted).toBe(true)
       expect(takes.S2.isDeleted).toBeFalsy()
       expect(ctx.select).not.toHaveBeenCalled()
       expect(ctx.remove).not.toHaveBeenCalled()
     }
 
-    it("a change since to the take holds the whole Save back: the old piece does not come back beside the new one", async () => {
-      const { takes, ctx, h } = cutSinceByDan()
-      const off = registerStepKinds(h as Record<string, StepHandler<never>>)
-      await withGroup({ labelKey: "editor.history.stepStationSaveOver", fileId: "f1" }, async () => {
-        recordStep({ kind: "take.add", data: savedAdd, labelKey: "editor.history.stepStationVersion", fileId: "f1" })
-        recordStep({ kind: "take.remove", data: stationRemove, labelKey: "editor.history.stepDeleteTake", fileId: "f1" })
-      }, { alwaysGroup: true, whole: true })
+    it("someone else approved the saved piece: the Undo leaves both halves, and nothing plays twice", async () => {
+      const { takes, ctx, off } = afterSave({}, { ...S2, validators: ["carol"] })
+      recordSave(savedAdd, savedRemove)
+      const r = await undoLast()
+      off()
+      expect(r?.outcome).toEqual({ kind: "skipped", reason: "approved", by: "carol" })
+      expectUntouched(takes, ctx)
+    })
+
+    // Dan cut the take's FIRST piece after bob's Save: a change to the take,
+    // so the new piece's half is skipped, and the old piece's with it.
+    it("a change since to the take holds both halves back", async () => {
+      const { takes, ctx, off } = afterSave({ T: { url: ORIG, trimEndMs: 500, durationMs: 4000 }, T3: { url: ORIG, trimStartMs: 500, trimEndMs: 1000, durationMs: 4000, pieceOf: "T" } })
+      recordSave(savedAdd, savedRemove)
       const r = await undoLast()
       off()
       expect(r?.outcome).toEqual(CHANGED)
-      expectNothingChanged(takes, ctx)
+      expectUntouched(takes, ctx)
     })
 
-    it("…and a Save recorded before groups were marked whole goes the same way", async () => {
-      const { takes, ctx, h } = cutSinceByDan()
-      const off = registerStepKinds(h as Record<string, StepHandler<never>>)
-      recordGroup({ labelKey: "editor.history.stepStationSaveOver", fileId: "f1" }, [
-        { kind: "take.add", data: savedAdd, labelKey: "editor.history.stepStationVersion", fileId: "f1" },
-        { kind: "take.remove", data: stationRemove, labelKey: "editor.history.stepDeleteTake", fileId: "f1" },
-      ])
-      const r = await undoLast()
-      off()
-      expect(r?.outcome).toEqual(CHANGED)
-      expectNothingChanged(takes, ctx)
-    })
-
-    it("with nothing changed since, the whole Save is undone", async () => {
-      const { takes, ctx, h } = sequence({ T: { url: ORIG, trimEndMs: 1000, durationMs: 4000 }, P2: { url: ORIG, trimStartMs: 1000, durationMs: 4000, pieceOf: "T", isDeleted: true }, S2 })
-      const off = registerStepKinds(h as Record<string, StepHandler<never>>)
-      await withGroup({ labelKey: "editor.history.stepStationSaveOver", fileId: "f1" }, async () => {
-        recordStep({ kind: "take.add", data: savedAdd, labelKey: "editor.history.stepStationVersion", fileId: "f1" })
-        recordStep({ kind: "take.remove", data: stationRemove, labelKey: "editor.history.stepDeleteTake", fileId: "f1" })
-      }, { alwaysGroup: true, whole: true })
+    it("with nothing changed since, both halves are undone", async () => {
+      const { takes, ctx, off } = afterSave()
+      recordSave(savedAdd, savedRemove)
       const r = await undoLast()
       off()
       expect(r?.outcome).toEqual(DONE)
@@ -494,78 +472,49 @@ describe("pieces the Station saved (AQU-2492, review round 2)", () => {
       expect(ctx.remove).toHaveBeenCalledWith("c1", "S2")
     })
 
-    it("its Redo goes whole too: someone approved the old piece after the Undo, so neither half is redone", async () => {
-      const { takes, ctx, h } = sequence({ T: { url: ORIG, trimEndMs: 1000, durationMs: 4000 }, P2: { url: ORIG, trimStartMs: 1000, durationMs: 4000, pieceOf: "T", isDeleted: true }, S2 })
-      ctx.approvedByOthers = (_c, id, except) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob" && !except?.includes(v)) ?? null
-      const off = registerStepKinds(h as Record<string, StepHandler<never>>)
-      await withGroup({ labelKey: "editor.history.stepStationSaveOver", fileId: "f1" }, async () => {
-        recordStep({ kind: "take.add", data: { ...savedAdd, replacesApprovedBy: [] }, labelKey: "editor.history.stepStationVersion", fileId: "f1" })
-        recordStep({ kind: "take.remove", data: { ...stationRemove, approvedBy: { P2: [] } }, labelKey: "editor.history.stepDeleteTake", fileId: "f1" })
-      }, { alwaysGroup: true, whole: true })
+    it("the Redo the same: someone else approved the old piece after the Undo, so neither half is redone", async () => {
+      const { takes, ctx, off } = afterSave()
+      recordSave(savedAdd, { ...savedRemove, approvedBy: { P2: ["alice"] } })
       expect((await undoLast())?.outcome).toEqual(DONE)
-      takes.P2 = { ...takes.P2, validators: ["carol"] }
+      takes.P2 = { ...takes.P2, validators: ["alice", "carol"] }
       vi.mocked(ctx.select).mockClear()
       vi.mocked(ctx.remove).mockClear()
       const r = await redoLast()
-      off()
       expect(r?.outcome).toEqual({ kind: "skipped", reason: "approved", by: "carol" })
       expect(takes.P2.isDeleted).toBe(false)
       expect(takes.S2.isDeleted).toBe(true)
       expect(ctx.select).not.toHaveBeenCalled()
       expect(ctx.remove).not.toHaveBeenCalled()
+      off()
     })
 
-    // Finding 4 stays: a Save over a WHOLE take is not held whole. Carol
-    // approved the new take V; bob's Undo brings the old take W back beside
-    // it, and V keeps the slot. Nothing plays twice.
-    it("a Save over a whole take, through the group: the old take comes back beside the approved new one", async () => {
-      const { takes, ctx, h } = sequence({ W: { url: ORIG, isDeleted: true }, V: { url: STN, validators: ["carol"] } })
+    it("…and the approvals the old piece had at the Save are not new: the Redo goes", async () => {
+      const { takes, off } = afterSave()
+      recordSave(savedAdd, { ...savedRemove, approvedBy: { P2: ["alice"] } })
+      expect((await undoLast())?.outcome).toEqual(DONE)
+      takes.P2 = { ...takes.P2, validators: ["alice"] }
+      expect((await redoLast())?.outcome).toEqual(DONE)
+      off()
+      expect(takes.P2.isDeleted).toBe(true)
+      expect(takes.S2.isDeleted).toBe(false)
+    })
+
+    // Finding 4 stays: a Save over a WHOLE take pairs nothing. Carol approved
+    // the new take V; bob's Undo brings the old take W back beside it, and V
+    // keeps the slot. The delete notes W's stretch, as the Station writes it.
+    it("a Save over a whole take: the old take comes back beside the approved new one", async () => {
+      const { takes, ctx, h } = sequence({ W: { url: ORIG, durationMs: 4000, isDeleted: true }, V: { url: STN, validators: ["carol"] } })
       ctx.approvedByOthers = (_c, id) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob") ?? null
       const off = registerStepKinds(h as Record<string, StepHandler<never>>)
       const overAdd: TakeAddData = { cellId: "c1", audioId: "V", slot: "recording", selectedBefore: "W" }
-      const overRemove: TakeRemoveData = { cellId: "c1", audioId: "W", slot: "recording", wasSelected: true, selectedBefore: "W", approvedBy: { W: [] }, replacedBy: "V" }
-      // As save.ts records it (not whole), and as an older Save was recorded.
-      await withGroup({ labelKey: "editor.history.stepStationSaveOver", fileId: "f1" }, async () => {
-        recordStep({ kind: "take.add", data: overAdd, labelKey: "editor.history.stepStationVersion", fileId: "f1" })
-        recordStep({ kind: "take.remove", data: overRemove, labelKey: "editor.history.stepDeleteTake", fileId: "f1" })
-      }, { alwaysGroup: true, whole: false })
+      const overRemove: TakeRemoveData = { cellId: "c1", audioId: "W", slot: "recording", wasSelected: true, selectedBefore: "W", approvedBy: { W: [] }, stretches: { W: { pieceOf: "W", url: ORIG, startMs: 0, endMs: 4000 } }, replacedBy: "V" }
+      recordSave(overAdd, overRemove)
       const r = await undoLast()
+      off()
       expect(r?.outcome).toEqual({ kind: "done", partial: { skipped: 1 } })
       expect(takes.W.isDeleted).toBe(false)
       expect(takes.V.isDeleted).toBeFalsy()
-      takes.W = { ...takes.W, isDeleted: true }
-      recordGroup({ labelKey: "editor.history.stepStationSaveOver", fileId: "f1" }, [
-        { kind: "take.add", data: overAdd, labelKey: "editor.history.stepStationVersion", fileId: "f1" },
-        { kind: "take.remove", data: overRemove, labelKey: "editor.history.stepDeleteTake", fileId: "f1" },
-      ])
-      const older = await undoLast()
-      off()
-      expect(older?.outcome).toEqual({ kind: "done", partial: { skipped: 1 } })
-      expect(takes.W.isDeleted).toBe(false)
     })
-  })
-
-  it("a whole take saved over is not held by an approval of the new one: the old take comes back beside it", async () => {
-    const { takes, ctx, h } = sequence({ W: { url: ORIG, isDeleted: true }, V: { url: STN, validators: ["carol"] } })
-    ctx.approvedByOthers = (_c, id) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob") ?? null
-    const wholeRemove: TakeRemoveData = { cellId: "c1", audioId: "W", slot: "recording", wasSelected: true, selectedBefore: "W", replacedBy: "V" }
-    expect(await h["take.remove"].undo(wholeRemove)).toEqual(DONE)
-    expect(takes.W.isDeleted).toBe(false)
-  })
-
-  it("…and the Redo the same: someone else approved the old piece after the Undo, so neither half goes", async () => {
-    const { takes, ctx, h } = sequence({ T: { url: ORIG, trimEndMs: 1000, durationMs: 4000 }, P2: { url: ORIG, trimStartMs: 1000, durationMs: 4000, pieceOf: "T", validators: ["alice", "carol"] }, S2: { ...S2, isDeleted: true } })
-    ctx.approvedByOthers = (_c, id, except) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob" && !except?.includes(v)) ?? null
-    const add = { ...stationAdd, replacesApprovedBy: ["alice"] }
-    const remove = { ...stationRemove, approvedBy: { P2: ["alice"] } }
-    const skipped = { kind: "skipped", reason: "approved", by: "carol" }
-    // Oldest part first, as the group redoes them.
-    expect(await h["take.add"].redo(add)).toEqual(skipped)
-    expect(await h["take.remove"].redo(remove)).toEqual(skipped)
-    expect(takes.S2.isDeleted).toBe(true)
-    // The approvals it had at the Save are not new.
-    takes.P2 = { ...takes.P2, validators: ["alice"] }
-    expect(await h["take.add"].redo(add)).toEqual(DONE)
   })
 
   // Review, round 2, item 1: dev cut; bob saved the second half over and then

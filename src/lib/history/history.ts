@@ -28,9 +28,9 @@
  * GROUPS. One action that writes many things (bulk validation, applying a
  * voice to many lines) is ONE step: `withGroup` collects the steps recorded
  * inside it. Undoing a group undoes its parts newest first; parts someone
- * changed since are skipped and the rest still go — except a group that
- * goes WHOLE (a Station Save over a piece of a take, AQU-2541): every part
- * is asked first, and if one would be skipped, none is done.
+ * changed since are skipped and the rest still go — except parts that go
+ * TOGETHER (AQU-2541: the two halves of a Station Save over a piece of a
+ * take): they are asked first, and if one would be skipped, both are.
  *
  * SCOPE AND PERSISTENCE. One stack per (project, user), whatever language is
  * open (decision 11; it replaces Sam's Oct 14 one-per-language ruling). Steps
@@ -107,10 +107,15 @@ export interface StepHandler<D = unknown> {
   redo(data: D): Promise<StepOutcome>
   /**
    * AQU-2541: what `undo`/`redo` would decide now, without writing: null when
-   * it would go ahead, else the skip it would report. Read by a group that
-   * goes whole before any of its parts runs.
+   * it would go ahead, else the skip it would report. Read before a group
+   * runs, for its parts that go `together`.
    */
   check?(data: D, which: "undo" | "redo"): StepOutcome | null
+  /**
+   * AQU-2541: parts of one group with the same key are undone and redone
+   * together or not at all. Null: the part goes on its own.
+   */
+  together?(data: D): string | null
 }
 
 /** One undo or redo that did not happen, for the History panel. */
@@ -876,8 +881,7 @@ function groupFor(record: StepRecord): OpenGroup | undefined {
 export async function withGroup<T>(
   label: { labelKey: string; labelParams?: Record<string, string | number>; fileId?: string | null; fileName?: string | null },
   fn: () => Promise<T>,
-  /** `whole` (AQU-2541): its Undo and Redo do every part or none (`runGroup`). */
-  opts?: { alwaysGroup?: boolean; owns?: GroupOwns; whole?: boolean },
+  opts?: { alwaysGroup?: boolean; owns?: GroupOwns },
 ): Promise<T> {
   const group: OpenGroup = { buffer: [], owns: opts?.owns ? ownsFilter(opts.owns) : null }
   const buffer = group.buffer
@@ -895,7 +899,7 @@ export async function withGroup<T>(
   } else if (buffer.length > 0) {
     recordStep({
       kind: GROUP_KIND,
-      data: opts?.whole ? { steps: buffer, whole: true } : { steps: buffer },
+      data: { steps: buffer },
       labelKey: label.labelKey,
       labelParams: label.labelParams,
       fileId: label.fileId ?? buffer[0].fileId ?? null,
@@ -951,27 +955,14 @@ async function runRecord(record: StepRecord, which: "undo" | "redo"): Promise<St
 
 /** A group's parts run newest first on undo, oldest first on redo. Parts that
  *  were changed since are skipped; the group is done if any part was. */
-async function runGroup(record: StepRecord<{ steps: StepRecord[]; whole?: boolean }>, which: "undo" | "redo"): Promise<StepOutcome> {
+async function runGroup(record: StepRecord<{ steps: StepRecord[] }>, which: "undo" | "redo"): Promise<StepOutcome> {
   const parts = which === "undo" ? [...record.data.steps].reverse() : record.data.steps
-  // AQU-2541: a group that goes whole is asked part by part before anything
-  // is written. One part that would be skipped holds every part back, with
-  // its reason (someone's approval, a change since): half a Station Save
-  // undone left the old piece and the new one playing the same audio. A part
-  // whose take is already gone does not hold the rest: what it would do is
-  // done.
-  if (goesWhole(record.data)) {
-    for (const part of parts) {
-      const registered = handlers.get(part.kind)
-      const handler = registered?.[registered.length - 1] as StepHandler<unknown> | undefined
-      const held = handler?.check?.(part.data, which)
-      if (held && !(held.kind === "skipped" && held.reason === "gone")) return held
-    }
-  }
+  const held = heldTogether(parts, which)
   let done = 0
   let skipped = 0
   let firstSkip: StepOutcome | null = null
   for (const part of parts) {
-    const outcome = await runRecord(part, which)
+    const outcome = held.get(part) ?? (await runRecord(part, which))
     if (outcome.kind === "done") done += 1
     else {
       skipped += 1
@@ -982,14 +973,36 @@ async function runGroup(record: StepRecord<{ steps: StepRecord[]; whole?: boolea
   return skipped > 0 ? { kind: "done", partial: { skipped } } : { kind: "done" }
 }
 
-/** A group marked whole, or a Station Save over a PIECE recorded before
- *  groups were marked (its delete names the piece that replaced it and the
- *  stretch it played; a Save over a whole take notes no stretch). */
-function goesWhole(data: { steps: StepRecord[]; whole?: boolean }): boolean {
-  return data.whole === true || data.steps.some((p) => {
-    const d = p.data as { replacedBy?: string; stretches?: object } | null
-    return p.kind === "take.remove" && d?.replacedBy != null && d.stretches != null
-  })
+/**
+ * AQU-2541: the parts of a group held back because a part that goes
+ * `together` with them would be skipped, each with that part's reason (its
+ * approval, a change since). Asked before anything is written: half a
+ * Station Save over a piece undone left the old piece and the new one
+ * playing the same audio. A part whose take is already gone holds nothing
+ * back: what it would do is done. A key only one part has is no pair.
+ */
+function heldTogether(parts: readonly StepRecord[], which: "undo" | "redo"): Map<StepRecord, StepOutcome> {
+  const handlerOf = (kind: string) => {
+    const registered = handlers.get(kind)
+    return registered?.[registered.length - 1] as StepHandler<unknown> | undefined
+  }
+  const byKey = new Map<string, StepRecord[]>()
+  for (const part of parts) {
+    const key = handlerOf(part.kind)?.together?.(part.data)
+    if (key != null) byKey.set(key, [...(byKey.get(key) ?? []), part])
+  }
+  const held = new Map<StepRecord, StepOutcome>()
+  for (const pair of byKey.values()) {
+    if (pair.length < 2) continue
+    for (const part of pair) {
+      const why = handlerOf(part.kind)?.check?.(part.data, which)
+      if (why && !(why.kind === "skipped" && why.reason === "gone")) {
+        for (const p of pair) held.set(p, why)
+        break
+      }
+    }
+  }
+  return held
 }
 
 export interface HistoryResult {

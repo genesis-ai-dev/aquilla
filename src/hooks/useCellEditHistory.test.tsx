@@ -105,6 +105,36 @@ describe("useCellEditHistory (Phase 2b)", () => {
     expect(entry.validated).toBe(false)
   })
 
+  // AQU-2997: an import validates its text on the commit itself, so there is
+  // no `cell.validate` event for history to find.
+  it("shows text an import validated as validated on import", async () => {
+    fetchCellHistoryMock.mockResolvedValueOnce([
+      makeEvent({ id: "e1", serverSeq: 1, payload: { value: "imported verse", validatedOnImport: true } }),
+    ])
+    const { result } = renderHook(() =>
+      useCellEditHistory({
+        enabled: true, projectId: "proj-a", fileId: "file-abc", cellId: "cell-1", getTokenForFile,
+      }),
+    )
+    await waitFor(() => expect(result.current.history).toHaveLength(1))
+    expect(result.current.history[0]).toMatchObject({ validated: true, validatedOnImport: true })
+  })
+
+  it("stops crediting the import once a person takes the validation back", async () => {
+    fetchCellHistoryMock.mockResolvedValueOnce([
+      makeEvent({ id: "e2", serverSeq: 2, kind: "cell.unvalidate", payload: { editEventId: "e1" } }),
+      makeEvent({ id: "e1", serverSeq: 1, payload: { value: "imported verse", validatedOnImport: true } }),
+    ])
+    const { result } = renderHook(() =>
+      useCellEditHistory({
+        enabled: true, projectId: "proj-a", fileId: "file-abc", cellId: "cell-1", getTokenForFile,
+      }),
+    )
+    await waitFor(() => expect(result.current.history).toHaveLength(1))
+    expect(result.current.history[0].validated).toBe(false)
+    expect(result.current.history[0].validatedOnImport).toBeUndefined()
+  })
+
   // AQU-1656: once the server acks an AI draft it must still read as AI, and
   // carry the id of the prompt that produced it — otherwise the drawer can
   // only show prompts for drafts still sitting in the local outbox.

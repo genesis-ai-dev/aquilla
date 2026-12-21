@@ -22,6 +22,10 @@
  *  container's own border. Matches CellWaveform's long-standing `cssH - 2`. */
 export const VERTICAL_INSET_PX = 2
 
+/** The thinnest a drawn waveform gets, CSS px: quiet audio still shows as a
+ *  visible line at every zoom (Sam, Nov 30). */
+export const MIN_WAVE_PX = 1.5
+
 export interface EnvelopePoint {
   /** Bin coordinate, at the bin's CENTRE. */
   x: number
@@ -40,10 +44,12 @@ export interface EnvelopePoint {
  * points removes it rather than correcting for it later.
  *
  * `y` is HALF the drawn height, in pixels, so the caller mirrors it about the
- * midline. The 1px floor (i.e. 0.5 each way) is deliberate and matches what the
- * Recording tab has always drawn: a silent stretch inside a take is information
- * — it is the gap between words — and drawing nothing there reads as the take
- * having stopped rather than as quiet.
+ * midline. The floor is deliberate: a silent stretch inside a take is
+ * information — it is the gap between words — and drawing nothing there reads
+ * as the take having stopped rather than as quiet. Sam, Nov 30 ("it sometimes
+ * gets too thin to see"): the floor is MIN_WAVE_PX (1.5 px) tall, up from 1,
+ * on every surface that draws this shape (the Station, its overview strip and
+ * the timeline's chips).
  */
 export function envelopePoints(peaks: ArrayLike<number>, height: number): EnvelopePoint[] {
   const usable = Math.max(1, height - VERTICAL_INSET_PX)
@@ -51,7 +57,7 @@ export function envelopePoints(peaks: ArrayLike<number>, height: number): Envelo
   for (let i = 0; i < peaks.length; i++) {
     const peak = peaks[i]
     const amp = Number.isFinite(peak) ? Math.abs(peak) : 0
-    out.push({ x: i + 0.5, y: Math.max(0.5, (amp * usable) / 2) })
+    out.push({ x: i + 0.5, y: Math.max(MIN_WAVE_PX / 2, (amp * usable) / 2) })
   }
   return out
 }

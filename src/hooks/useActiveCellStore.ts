@@ -1106,6 +1106,13 @@ export class CellStore {
     return this.fileProgressSnapshot
   }
 
+  // A sibling tab can show an outbox edit before its server echo arrives.
+  // Keep the projected head separate so confirmation still requires that echo.
+  getPendingTargetEventId(cellId: string, lane: string): string | null {
+    const pending = this.pendingOverlay.get(cellId)
+    return pending?.targetLang === lane ? pending.eventId ?? null : null
+  }
+
   getPendingProgressEventIds(): readonly string[] {
     return this.pendingProgressEventIds
   }

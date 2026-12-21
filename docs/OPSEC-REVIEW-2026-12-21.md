@@ -260,6 +260,10 @@ accident and call it a fix.
    | `a8307ae4` | "Backend-only auth-worker change … no user-visible SPA or named screen effect to walk", with the `canKeep` row marked *"documentation and test-only changes; no screen effect"* — **wrong**: `canKeep` decides whether the recording-names preview renders "Forget this naming for the team" | `success :: No UI claim to walk` |
    | `5a7e70cf` | "`AQUILLA_QA_ADMIN_PASSWORD` is unset and the signed-in QA account is not a platform admin, so none of those rows could be walked" — **right**, and it now names the `canKeep` affordance as its own screen-visible claim | `success :: No UI claim to walk` |
 
+   (A third walk, at `5bf1158a`, is recorded below: it returned `BLOCKED` and
+   the gate went red, which corrects the "fails open" framing of this
+   residual.)
+
    So the second walk **said in plain words that the rows could not be
    walked** — `GET /api/v2/admin/me` returns 403 for the QA account, it
    reported — and the gate still rendered *nothing to walk* and went green,
@@ -270,8 +274,45 @@ accident and call it a fix.
    hard stop does — would have been correct, and this one had the right
    diagnosis in hand to do it.
 
-   **Two honest caveats on the table above, so the next pass does not
-   over-read it.** [JUDGMENT] First, the wrong reason at `a8307ae4` is a
+   **A THIRD walk ran and returned `BLOCKED`, and the gate went red. The
+   mapping is therefore not unconditionally fail-open, and this residual's
+   earlier wording was too broad.** [FACT]
+
+   | Head | Walk verdict | `qa-walk` status |
+   |---|---|---|
+   | `a8307ae4` | `NOT CHECKED`, 0/6, wrong reason | `success :: No UI claim to walk` |
+   | `5a7e70cf` | `NOT CHECKED`, 0/6, correct reason | `success :: No UI claim to walk` |
+   | `5bf1158a` | **`BLOCKED`**, 0/11, correct reason **plus an Evidence block** | **`failure :: The walk did not prove the claim at this head (FAIL, FLAKY or BLOCKED)`** |
+
+   The third walk reported exactly what 12-14 and this document both said would
+   be correct — "AQUILLA_QA_ADMIN_PASSWORD is unset so the platform-admin
+   fixture could not be used and no claim could be walked", with measured
+   evidence that `/admin` redirects `qa-bot` to `/orgs/46445/overview` — and
+   `release-plan-walk.mjs` turned that into a **red** gate. So the machinery to
+   fail closed **exists and works**. The defect is narrower than "the walk
+   fails open": it is that `NOT CHECKED` and `BLOCKED` describe the same real
+   situation — a claim the walker could not reach — and only one of them is
+   mapped to a failure. **The fix is therefore not only the missing secret: it
+   is that an unreachable claim must be classified `BLOCKED`, which costs
+   nothing to do and which this walker demonstrably can do.** [JUDGMENT]
+
+   **And that raises something this pass did not set out to find: the walk's
+   verdict changed across three heads whose only difference was this
+   document's own text recommending that verdict.** [FACT that the verdict
+   changed and that the diff is the only difference; **JUDGMENT** that the one
+   caused the other, which cannot be established from here — the claim count
+   also went 6 → 6 → 11, consistent with the walker simply reading the diff
+   more thoroughly each time.] Either way the possibility is worth recording
+   on its own: if a PR's own prose can steer the verdict of the gate that
+   judges it, then for a **security** review — where the author is the one
+   asserting what the change proves — that is a channel from the thing being
+   checked into the check. Not a finding this pass can substantiate, and
+   deliberately not written up as one. Named here so a later pass can test it
+   deliberately: walk two heads whose only difference is a doc sentence
+   asserting a verdict.
+
+   **Two honest caveats on the first two rows, so the next pass does not
+   over-read them.** [JUDGMENT] First, the wrong reason at `a8307ae4` is a
    one-off observation and **must not be generalised** — the same walker gave
    the correct reason on the next head, so "the walker explains away claims it
    cannot reach" is not a property of the walker and this document should not

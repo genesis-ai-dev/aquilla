@@ -132,7 +132,7 @@ export function CredentialRow({
         {expired && <p className="text-xs text-muted-foreground">
           {t(credential.oauth ? "onboarding.apiTokens.reconnect" : "onboarding.apiTokens.replace")}
         </p>}
-        {!revoked && !expired && credential.expiresAt && Date.parse(credential.expiresAt) <= Date.now() + 14 * 86400_000 && (
+        {!revoked && !expired && credential.expiresAt && Date.parse(credential.expiresAt) <= Date.now() + 7 * 86400_000 && (
           <Button size="sm" variant="outline" disabled={saving} onClick={async () => {
             setSaving(true)
             setFailed(false)

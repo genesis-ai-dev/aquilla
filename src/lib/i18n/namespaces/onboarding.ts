@@ -579,6 +579,7 @@ export const onboarding = defineNamespace({
     "onboarding.apiTokens.projectPlaceholder": "No project (org-wide)",
     "onboarding.apiTokens.retryFailed": "An app tried to use expired API token {prefix}… and the request failed.",
     "onboarding.apiTokens.justExpired": "API token {prefix}… has expired.",
+    "onboarding.apiTokens.multipleUpcoming": "{count} API tokens are expiring soon. The next expires on {date}.",
     "onboarding.apiTokens.multipleExpired": "You have expired API tokens.",
     "onboarding.apiTokens.replace": "Choose New token and replace any expired tokens still in use.",
     "onboarding.apiTokens.reconnect": "Reconnect affected agents from their apps.",
@@ -825,6 +826,10 @@ export const onboarding = defineNamespace({
       "onboarding.apiTokens.justExpired": {
         description: "Banner shown once a token has expired.",
         placeholders: { prefix: "First characters of the token. Do not translate." },
+      },
+      "onboarding.apiTokens.multipleUpcoming": {
+        description: "One banner for two or more API tokens nearing expiry.",
+        placeholders: { count: "Number of tokens.", date: "Localized date and time of the first expiry." },
       },
       "onboarding.apiTokens.multipleExpired": {
         description: "Single notice covering several expired tokens.",

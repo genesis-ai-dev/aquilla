@@ -309,7 +309,7 @@ credentials.post("/:id/acknowledgement", authMiddleware, zValidator("json", z.ob
   const row = await c.env.AQUILLA_PG.prepare(`
     UPDATE api_credentials SET acknowledged_at = CASE WHEN ? THEN now() ELSE NULL END
     WHERE id::text = ? AND user_id = ? AND revoked_at IS NULL
-      AND expires_at > now() AND expires_at <= now() + interval '336 hours'
+      AND expires_at > now() AND expires_at <= now() + interval '168 hours'
     RETURNING id
   `).bind(c.req.valid("json").acknowledged, c.req.param("id"), String(c.get("user").id)).first()
   return row ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404)
@@ -317,12 +317,17 @@ credentials.post("/:id/acknowledgement", authMiddleware, zValidator("json", z.ob
 
 // Only dismiss the rows the owner saw. A token expiring in another tab
 // between the read and this click must still get its own notice.
-credentials.post("/dismiss-expired", authMiddleware, zValidator("json", z.object({
-  ids: z.array(z.string().uuid()).min(1),
+credentials.post("/dismiss-notices", authMiddleware, zValidator("json", z.object({
+  ids: z.array(z.string().uuid()),
 })), async c => {
   await c.env.AQUILLA_PG.prepare(`
+    WITH dismissed AS (
+      INSERT INTO token_reminder_state (user_id, dismissed_at) VALUES (?, now())
+      ON CONFLICT (user_id) DO UPDATE SET dismissed_at = excluded.dismissed_at
+      RETURNING user_id
+    )
     UPDATE api_credentials SET expiry_dismissed_at = now()
-    WHERE user_id = ? AND revoked_at IS NULL AND expires_at <= now()
+    WHERE user_id = (SELECT user_id::text FROM dismissed) AND revoked_at IS NULL AND expires_at <= now()
       AND expiry_dismissed_at IS NULL AND jsonb_exists(?::jsonb, id::text)
   `).bind(String(c.get("user").id), JSON.stringify(c.req.valid("json").ids)).run()
   return c.json({ ok: true })
@@ -332,22 +337,35 @@ credentials.post("/dismiss-expired", authMiddleware, zValidator("json", z.object
 // their email is missing, unverified or suppressed.
 credentials.get("/next-expiry", authMiddleware, async (c) => {
   const row = await c.env.AQUILLA_PG.prepare(
-    `SELECT expires_at, token_prefix, oauth_resource IS NOT NULL AS oauth
-       FROM api_credentials
-      WHERE user_id = ? AND revoked_at IS NULL AND acknowledged_at IS NULL AND expires_at > now()
-        AND expires_at <= now() + interval '336 hours'
+    `SELECT expires_at, token_prefix, oauth_resource IS NOT NULL AS oauth, count(*) OVER () AS total
+       FROM api_credentials c LEFT JOIN token_reminder_state s ON s.user_id::text = c.user_id
+      WHERE c.user_id = ? AND revoked_at IS NULL AND acknowledged_at IS NULL AND expires_at > now()
+        AND (expires_at <= now() + interval '24 hours'
+          OR (expires_at > now() + interval '144 hours' AND expires_at <= now() + interval '168 hours'))
+        AND (s.dismissed_at IS NULL OR (
+          (s.dismissed_at AT TIME ZONE 'UTC')::date < (now() AT TIME ZONE 'UTC')::date
+          AND s.dismissed_at < expires_at - CASE WHEN expires_at <= now() + interval '24 hours'
+            THEN interval '24 hours' ELSE interval '168 hours' END))
       ORDER BY expires_at, id LIMIT 1`,
-  ).bind(String(c.get("user").id)).first<{ expires_at: string; token_prefix: string; oauth: boolean }>()
+  ).bind(String(c.get("user").id)).first<{ expires_at: string; token_prefix: string; oauth: boolean; total: number }>()
   const { results } = await c.env.AQUILLA_PG.prepare(`
     SELECT id, token_prefix AS prefix, oauth_resource IS NOT NULL AS oauth,
            expiry_failed_at IS NOT NULL AS retried
       FROM api_credentials
      WHERE user_id = ? AND revoked_at IS NULL AND expires_at <= now()
        AND expiry_dismissed_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM token_reminder_state s WHERE s.user_id::text = api_credentials.user_id
+         AND (s.dismissed_at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date)
      ORDER BY expiry_failed_at DESC NULLS LAST, expires_at DESC
   `).bind(String(c.get("user").id)).all<{ id: string; prefix: string; oauth: boolean; retried: boolean }>()
   c.header("Cache-Control", "private, no-store")
-  return c.json({ ...(results.length ? { expired: results } : {}), next: row && { expiresAt: row.expires_at, prefix: row.token_prefix, oauth: row.oauth } })
+  return c.json({
+    ...(results.length ? { expired: results } : {}),
+    next: row && {
+      expiresAt: row.expires_at, prefix: row.token_prefix, oauth: row.oauth,
+      ...(row.total > 1 ? { count: Number(row.total) } : {}),
+    },
+  })
 })
 
 credentials.get("/", authMiddleware, async (c) => {

@@ -9,6 +9,7 @@ import { AUTH_BASE } from "../frontier/auth"
 import { fetchWithTimeout } from "../frontier/orgs"
 
 export interface TokenExpiry {
+  count?: number
   expiresAt: string
   prefix: string
   oauth: boolean
@@ -26,7 +27,7 @@ export async function nextTokenExpiry(jwt: string): Promise<ExpiryNotices> {
 }
 
 export async function updateTokenNotice(jwt: string, action: { id: string; acknowledged: boolean } | { ids: string[] }) {
-  const path = "ids" in action ? "dismiss-expired" : `${encodeURIComponent(action.id)}/acknowledgement`
+  const path = "ids" in action ? "dismiss-notices" : `${encodeURIComponent(action.id)}/acknowledgement`
   const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/credentials/${path}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },

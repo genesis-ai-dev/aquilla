@@ -13,17 +13,19 @@ beforeEach(async () => {
   await seedUser(1, "owner")
   await db.prepare("UPDATE users SET email = ?, email_verified_at = now() WHERE id = 1").bind(email).run()
   await db.prepare(`INSERT INTO api_credentials (id, user_id, name, token_prefix, token_hash, mode, expires_at)
-    VALUES (?, '1', 'personal', 'aqk_display', 'private-hash', 'ask', now() + interval '14 days')`)
+    VALUES (?, '1', 'personal', 'aqk_display', 'private-hash', 'ask', now() + interval '7 days')`)
     .bind(crypto.randomUUID()).run()
 })
 
 it("sends once in each reminder window, including overlapping sweeps", async () => {
   for (const days of [15,14,13,8,7,6,5,4,3,2,1,0,-1]) {
+    // Advance the owner’s calendar day independently of the simulated deadline.
+    await db.prepare("UPDATE token_reminder_state SET sent_on = NULL").run()
     await db.prepare("UPDATE api_credentials SET expires_at = now() + (? || ' days')::interval").bind(String(days)).run()
     send.mockClear()
     await Promise.all([run(), run()])
     await run()
-    if ([14,7,3,2,1,0].includes(days)) {
+    if ([7,1,0].includes(days)) {
       expect(send).toHaveBeenCalledOnce()
       const message = send.mock.calls[0][0]
       expect(message.to).toEqual([email])
@@ -48,18 +50,62 @@ it.each([
   await db.prepare(sql).run()
   await run()
   expect(send).not.toHaveBeenCalled()
+  expect(await db.prepare("SELECT user_id FROM token_reminder_state WHERE sent_on IS NOT NULL").first()).toBeNull()
 })
 
 it("retries a failed OAuth reminder after the lease without sending missed milestones", async () => {
-  await db.prepare("UPDATE api_credentials SET oauth_resource = 'mcp', expires_at = now() + interval '2 days'").run()
+  await db.prepare("UPDATE api_credentials SET oauth_resource = 'mcp', expires_at = now() + interval '1 day'").run()
   send.mockRejectedValueOnce(new Error("temporary failure"))
   await run()
   await run()
   expect(send).toHaveBeenCalledOnce()
-  await db.prepare("UPDATE api_credentials SET reminder_retry_at = now() - interval '1 minute'").run()
+  await db.prepare("UPDATE token_reminder_state SET retry_at = now() - interval '1 minute'").run()
   await run()
   await run()
   expect(send).toHaveBeenCalledTimes(2)
   expect(send.mock.calls[1][0].text).toContain("Reconnect your agent")
-  expect(send.mock.calls[1][0].subject).toContain("2 days")
+  expect(send.mock.calls[1][0].subject).toContain("1 day")
+})
+
+it("preserves a verified plus address and groups mixed milestones before applying the batch limit", async () => {
+  await db.prepare("UPDATE users SET email = 'owner+agents@aquilla.app'").run()
+  await db.prepare(`INSERT INTO api_credentials (id,user_id,name,token_prefix,token_hash,mode,expires_at,oauth_resource)
+    SELECT gen_random_uuid(),'1','private name','extra_' || i,'hash_' || i,'ask',
+      CASE WHEN i=1 THEN now() - interval '2 hours' ELSE now() + interval '10 hours' END,'mcp'
+    FROM generate_series(1,22) i`).run()
+  await Promise.all([run(), run()])
+  await run()
+  expect(send).toHaveBeenCalledOnce()
+  const msg = send.mock.calls[0][0]
+  expect(msg.to).toEqual(["owner+agents@aquilla.app"])
+  expect(msg.subject).toContain("23 Aquilla API tokens")
+  expect(msg.text).toContain("aqk_display")
+  expect(msg.text).toContain("extra_1…")
+  expect(msg.text).toContain("extra_22…")
+  expect(msg.text).toContain("expired on")
+  expect(msg.text).toContain("Reconnect your agent")
+  expect(msg.text).toContain("New token")
+  expect(msg.text).not.toMatch(/private name|hash_/)
+  await db.prepare("UPDATE token_reminder_state SET sent_on = sent_on - 1").run()
+  await run()
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it("limits new arrivals on the same UTC day per owner and delivers a still-due item on the next day", async () => {
+  await run()
+  await seedUser(2, "second")
+  await db.prepare("UPDATE users SET email = 'second@aquilla.app', email_verified_at = now() WHERE id = 2").run()
+  await db.prepare(`INSERT INTO api_credentials (id,user_id,name,token_prefix,token_hash,mode,expires_at)
+    SELECT gen_random_uuid(),id::text,'personal','later_' || id,'hash_' || id,'ask',now() + interval '1 day'
+    FROM users`).run()
+  await run()
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(send.mock.calls[1][0].to).toEqual(["second@aquilla.app"])
+  expect(send.mock.calls[1][0].text).not.toContain("later_1")
+  await db.prepare("UPDATE token_reminder_state SET sent_on = sent_on - 1").run()
+  await run()
+  expect(send).toHaveBeenCalledTimes(3)
+  expect(send.mock.calls[2][0].to).toEqual([email])
+  expect(send.mock.calls[2][0].text).toContain("later_1")
+  expect(send.mock.calls[2][0].text).not.toContain("aqk_display")
 })

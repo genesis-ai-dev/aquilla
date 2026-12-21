@@ -32,13 +32,15 @@ it("shows a personal token deadline and links directly to token settings", async
 
 it("brings a dismissed OAuth reminder back at the next milestone in an open app", async () => {
   vi.useFakeTimers()
-  lookup.mockResolvedValue(notice(50, true))
+  lookup.mockResolvedValueOnce(notice(168, true)).mockResolvedValue({ next: null })
   render(app())
   await act(async () => { await vi.advanceTimersByTimeAsync(0) })
   expect(screen.getByRole("status")).toHaveTextContent(/Reconnect your agent/)
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
   await act(async () => { await vi.advanceTimersByTimeAsync(hour) })
   expect(screen.queryByRole("status")).toBeNull()
+  expect(updateTokenNotice).toHaveBeenCalledWith("alice", { ids: [] })
+  lookup.mockResolvedValue(notice(24, true))
   await act(async () => { await vi.advanceTimersByTimeAsync(hour) })
   expect(screen.getByRole("status")).toBeInTheDocument()
 })
@@ -64,9 +66,10 @@ it("stays quiet offline and checks again on reconnect", async () => {
 const expired = { id: "cred1", prefix: "aqk_example", retried: false, oauth: false }
 
 it("shows one dismissal for expired tokens, links to settings, and saves only the displayed IDs", async () => {
-  lookup.mockResolvedValue({ next: null, expired: [expired, { ...expired, id: "cred2", oauth: true }] })
+  lookup.mockResolvedValueOnce({ next: { ...notice(24).next, count: 3 }, expired: [expired, { ...expired, id: "cred2", oauth: true }] }).mockResolvedValue({ next: null })
   render(app())
   expect(await screen.findByRole("status")).toHaveTextContent(/expired API tokens.*New token.*Reconnect/)
+  expect(screen.getByRole("status")).toHaveTextContent(/3 API tokens are expiring soon/)
   expect(screen.getByRole("link", { name: "Manage API tokens" })).toHaveAttribute("href", "/preferences/api-tokens")
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull())
@@ -79,9 +82,9 @@ it("switches to the expired message at the deadline and reports a later failed u
   lookup.mockImplementation(async () => Date.now() < deadline ? notice((deadline - Date.now()) / hour) : { next: null, expired: [expired] })
   render(app())
   await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
   await act(async () => { await vi.advanceTimersByTimeAsync(hour + 200) })
   expect(screen.getByRole("status")).toHaveTextContent(/has expired/)
+  lookup.mockResolvedValue({ next: null })
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
   await act(async () => { await vi.advanceTimersByTimeAsync(0) })
   expect(screen.queryByRole("status")).toBeNull()

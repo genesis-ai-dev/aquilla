@@ -1021,20 +1021,33 @@ export async function sendFeedbackRouteEmail(
   }
 }
 
-export async function sendTokenExpiryEmail(
-  env: Env, email: string, days: number, prefix: string, expiresAt: string, oauth: boolean,
-): Promise<void> {
-  const deadline = new Date(expiresAt).toUTCString()
+export interface TokenReminder {
+  id: string
+  days: number
+  prefix: string
+  expiresAt: string
+  oauth: boolean
+}
+
+export async function sendTokenExpiryEmail(env: Env, email: string, items: TokenReminder[]): Promise<void> {
   const settings = new URL("/preferences/api-tokens", env.BASE_URL || "https://aquilla.app")
-  const expired = days === 0
-  const action = oauth
-    ? "Reconnect your agent from its app to keep using Aquilla."
-    : "Open Preferences → API tokens → New token. Replace the token in any integrations that use it."
+  const lines = items.map(item => {
+    const when = item.days === 0 ? "expired" : "expires"
+    const kind = item.oauth ? "Agent connection" : "Personal token"
+    return `${kind} (${item.prefix}…) ${when} on ${new Date(item.expiresAt).toUTCString()}.`
+  })
+  const first = items[0]
+  const subject = items.length > 1 ? `${items.length} Aquilla API tokens need attention`
+    : first.days === 0 ? "Your Aquilla API token expired"
+    : `Your Aquilla API token expires within ${first.days} ${first.days === 1 ? "day" : "days"}`
+  const actions = []
+  if (items.some(item => !item.oauth)) actions.push("Open Preferences → API tokens → New token. Replace personal tokens in the integrations that use them.")
+  if (items.some(item => item.oauth)) actions.push("Reconnect your agent from its app to keep using Aquilla.")
   await env.EMAIL!.send({
     from: env.EMAIL_FROM || "noreply@support.aquilla.app",
     replyTo: env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO,
     to: [email],
-    subject: expired ? "Your Aquilla API token expired" : `Your Aquilla API token expires within ${days} ${days === 1 ? "day" : "days"}`,
-    text: `Your Aquilla API token (${prefix}…) ${expired ? "expired" : "expires"} on ${deadline}.\n\n${action}\n${settings}\n\nIf you no longer use this token, no action is needed.`,
+    subject,
+    text: [lines.join("\n"), ...actions, settings.href, "No action is needed for tokens you no longer use."].join("\n\n"),
   })
 }

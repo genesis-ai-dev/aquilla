@@ -53,11 +53,20 @@ Parse `$ARGUMENTS`:
 - **`AQU-###`** → operate on that specific issue. `get_issue` (or `aq brief AQU-### --json`) to read its current status.
   If it has no `Area` tag, add one (`list_issue_labels` for the live list) before working
   it. If it has no project, put it in `Prototype Debugging` and say so.
-- **`next`** (or empty) → `get_next_issue` (or `list_issues` with `status: "Todo"`, or `aq next --json`) —
+- **`next`** (or empty) → claim the head of the queue: `claim_issue` with no `id` (or
+  `aq claim --json`). It takes the highest-priority / lowest-numbered `Todo` issue from
   the agent-ready queue (**never `Triage`/`Backlog`**), across every project — the V1 projects
-  and `Prototype Debugging` alike. Skip anything tagged `HITL` (a veto on top of status, per
-  `AGENTS.md` → "the pickup contract"). Pick the
-  highest-priority / lowest-numbered one and operate on it.
+  and `Prototype Debugging` alike — and moves it to `Dispatched` in the same guarded write. It
+  skips anything tagged `HITL` (a veto on top of status, per `AGENTS.md` → "the pickup
+  contract") and anything blocked. `get_next_issue` / `aq next --json` only preview the
+  queue; they claim nothing.
+  - `{ claimed: true, ticket }` → that issue is yours and already `Dispatched`. Operate on it;
+    Step 1 does not claim it again.
+  - `{ claimed: false, reason }` → nothing was taken. `todo_queue_empty` and
+    `only_held_issues_in_todo` mean there is no agent work: report the reason (and the held
+    issues it lists) and stop. `contended` means other agents took every ticket this call
+    tried: claim once more, and stop if that is lost too. Never set `Dispatched` yourself to
+    take a ticket the claim did not give you.
 - **`debug "<desc>"`** or **`improve "<desc>"`** → this is *new* work not yet tracked.
   Create the issue in **Leisure** first (`save_issue` via the Leisure MCP or `aq create`, with
   `project` per the placement rule — `Prototype Debugging` unless the user says the work gates
@@ -87,16 +96,27 @@ Announce which issue + current status you're acting on before doing anything.
 
 ## Step 1 — Pick up (→ in progress)
 
-If the issue is in `Backlog` or `Todo`:
+If the issue is in `Backlog` or `Todo`, or Step 0's `next` just claimed it for you:
 - **Isolate first (one ticket = one worktree).** If the current working tree is dirty or
   you're on another ticket's branch, do NOT start here — create a worktree off live
   `origin/dev` (`pnpm worktree:new`) on this issue's suggested branch (`get_issue` → `gitBranchName`) and work
   there. Never pile this ticket onto another ticket's branch/working copy (see AGENTS.md →
   "One ticket = one branch = one worktree").
-- **Keep the existing assignee** — whoever held the issue in `Todo` keeps it through
-  `Fixed` and beyond; never reassign it to yourself/the runner. Only if it's unassigned,
-  claim it (`assignee: "me"`).
-- Move it to **`Dispatched`** (work has begun).
+- **Claim it — do not set the status yourself.** `claim_issue` with `id: "AQU-###"` (or
+  `aq claim AQU-### --json`) moves it `Todo` → **`Dispatched`** (work has begun) in one
+  guarded write. It succeeds only while the issue is still `Todo`, is not `HITL` and is not
+  blocked (`AGENTS.md` → "Issue workflow", rule 1). Skip this bullet if Step 0's `next`
+  already claimed the issue.
+  - **Keep the existing assignee** — whoever held the issue in `Todo` keeps it through
+    `Fixed` and beyond, and the claim never replaces it; never reassign it to yourself/the
+    runner. Pass `assignee` (your name) on the claim only so an unassigned issue shows who
+    took it.
+  - **A `Backlog` issue cannot be claimed.** When a person named it for you, that is the
+    promotion: move it to `Todo` first (`save_issue` with `status: "Todo"` and
+    `expectedStatus: "Backlog"`), then claim it.
+  - **Lost claim:** the call fails with a conflict that names the issue's current status —
+    someone else took it first, or it is `HITL` or blocked. Do not force it to `Dispatched`.
+    Report the status it is in and stop; it is not yours to work.
 - Restate the issue's acceptance/repro in one line so the goal is explicit.
 - **Flag spec impact (note only, don't edit yet).** Skim the relevant spec file(s) in
   `~/frontierrnd/aquilla-specs` and jot whether this issue likely needs a spec change. Do

@@ -40,7 +40,10 @@ export interface PdfImportRead {
   importNotices: ImportPreviewNotice[]
 }
 
-export async function readPdfImport(buffer: ArrayBuffer, options?: { cellUnit?: CellUnit; budgetMs?: number; loadTimeoutMs?: number }): Promise<PdfImportRead> {
+export async function readPdfImport(
+  buffer: ArrayBuffer,
+  options?: { cellUnit?: CellUnit; budgetMs?: number; loadTimeoutMs?: number; onProgress?: (page: number, pages: number) => void },
+): Promise<PdfImportRead> {
   let read: Awaited<ReturnType<typeof extractPdfImport>>
   try {
     read = await extractPdfImport(buffer, options)
@@ -62,9 +65,9 @@ export async function readPdfImport(buffer: ArrayBuffer, options?: { cellUnit?: 
 /** AQU-2551: a PDF's plain text, read here in the browser, for the rule
  *  import and the Knowledge Base, which send the server only the text. A
  *  refused PDF throws a `PdfRefusal` with the import's own message. */
-export async function readPdfText(buffer: ArrayBuffer): Promise<string> {
+export async function readPdfText(buffer: ArrayBuffer, options?: { onProgress?: (page: number, pages: number) => void }): Promise<string> {
   try {
-    return await extractPdfText(buffer)
+    return await extractPdfText(buffer, options)
   } catch (err) {
     if (err instanceof PdfReadError) throw new PdfRefusal(err)
     throw err

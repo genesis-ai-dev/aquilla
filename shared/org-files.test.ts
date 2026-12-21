@@ -5,9 +5,13 @@ import {
   connectedAncestor,
   deriveProjectChipCode,
   effectiveProjectIds,
+  fileExtension,
   firstDescendantFileName,
+  formatOrgFileBytes,
   hasAdminsOnlyAncestorOrSelf,
   moveDestinations,
+  orgFileStem,
+  parseOrgFileLink,
   projectChipColorIndex,
   refuseMove,
   sanitizeOrgFileName,
@@ -26,7 +30,11 @@ function node(
     saveBack: true,
     adminsOnly: false,
     byteSize: null,
+    mimeType: null,
+    versionNumber: overrides.kind === "file" ? 1 : 0,
     updatedAt: "2026-12-16T00:00:00.000Z",
+    updatedByName: null,
+    archivedAt: null,
     uses: [],
     ...overrides,
   }
@@ -140,5 +148,27 @@ describe("shared/org-files", () => {
     expect(projectChipColorIndex("proj-1")).toBeLessThan(6)
     expect(sanitizeOrgFileName("folder/sub\\doc\u0007.docx")).toBe("doc .docx")
     expect(sanitizeOrgFileName("..")).toBe("file")
+  })
+
+  it("extracts stems, extensions, and formats byte counts", () => {
+    expect(orgFileStem("path/to/Luke-Study-01.DOCX")).toBe("luke-study-01")
+    expect(orgFileStem(".hidden")).toBe(".hidden")
+    expect(fileExtension("Luke-Study-01.DOCX")).toBe("docx")
+    expect(fileExtension("README")).toBeNull()
+    expect(formatOrgFileBytes(null)).toBe("—")
+    expect(formatOrgFileBytes(512)).toBe("512 B")
+    expect(formatOrgFileBytes(4096)).toBe("4.0 KB")
+    expect(formatOrgFileBytes(43008)).toBe("42 KB")
+    expect(formatOrgFileBytes(1_572_864)).toBe("1.5 MB")
+  })
+
+  it("parses valid org-file origin metadata and ignores invalid payloads", () => {
+    expect(
+      parseOrgFileLink({ kind: "org-file", orgId: 7, nodeId: "node-1", versionNumber: 2 }),
+    ).toEqual({ orgId: 7, nodeId: "node-1", versionNumber: 2 })
+    expect(parseOrgFileLink({ kind: "google_drive", fileId: "abc" })).toBeUndefined()
+    expect(parseOrgFileLink({ kind: "org-file", orgId: 0, nodeId: "n1" })).toBeUndefined()
+    expect(parseOrgFileLink({ kind: "org-file", orgId: 3, nodeId: "  " })).toBeUndefined()
+    expect(parseOrgFileLink(null)).toBeUndefined()
   })
 })

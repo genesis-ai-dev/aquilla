@@ -153,6 +153,50 @@ export default defineConfig([
       ],
     },
   },
+  // AQU-2489 (review finding 9): the MP3 encoder (LAME, under the LGPL) ships
+  // only as its own .wasm file. The package's main JavaScript holds LAME and
+  // an Ogg encoder inlined as base64 (784 KB), so importing it anywhere puts a
+  // second copy of LAME inside the app's code. Only mp3-lame.ts may name the
+  // package, and only for the .wasm file's address. This catches static
+  // imports; src/lib/export/audio-format/mp3-guard.test.ts also catches
+  // import() and require().
+  {
+    files: ['src/**/*.{ts,tsx}', 'shared/**/*.ts'],
+    ignores: ['src/lib/export/audio-format/mp3-lame.ts', '**/*.test.{ts,tsx}', '**/__test__/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['wasm-media-encoders', 'wasm-media-encoders/*'],
+              message: 'Only src/lib/export/audio-format/mp3-lame.ts may load the MP3 encoder (AQU-2489, LGPL separation).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/lib/export/audio-format/mp3-lame.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'wasm-media-encoders',
+              message: 'Its main file inlines LAME as base64; take only wasm-media-encoders/wasm/mp3?url (AQU-2489).',
+            },
+            {
+              name: 'wasm-media-encoders/esnext',
+              message: 'Its main file inlines LAME as base64; take only wasm-media-encoders/wasm/mp3?url (AQU-2489).',
+            },
+          ],
+        },
+      ],
+    },
+  },
   // i18n regrowth guard (AQU-832 follow-up): user-visible strings in .tsx must
   // come from the i18n catalog. Scoped to src/**/*.tsx only — the rule itself
   // also excludes tests, marketing/admin/legal surfaces (tools/eslint-rules/

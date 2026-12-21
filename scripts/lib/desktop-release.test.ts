@@ -12,6 +12,7 @@ import {
   parseUpdaterManifest,
   planCut,
   readVersionFile,
+  retryReleaseRead,
   REQUIRED_PLATFORMS,
   tagProblems,
   VERSION_FILES,
@@ -309,4 +310,27 @@ describe("verifyUpdaterSignature", () => {
     // Not signed by it, but the key must parse: a malformed key would throw here.
     expect(verifyUpdaterSignature(file, minisign(file, minisignKey().privateKey), conf.plugins.updater.pubkey)).toBe(false)
   })
+})
+
+describe("release download recovery", () => {
+  it("retries the GitHub connection error seen on both Mac runners", async () => {
+    const delays: number[] = []
+    const value = await retryReleaseRead(() => {
+      if (delays.length < 2) throw new Error("error connecting to api.github.com")
+      return "complete"
+    }, async delay => { delays.push(delay) })
+    expect(value).toBe("complete")
+    expect(delays).toEqual([5000, 15000])
+  })
+
+  it.each([["HTTP 503", 3], ["HTTP 403", 1], ["bad signature", 1], ["release not found", 1]] as const)(
+    "fails closed after %s", async (message, attempts) => {
+      let calls = 0
+      await expect(retryReleaseRead(() => {
+        calls++
+        throw new Error(message)
+      }, async () => {})).rejects.toThrow(message)
+      expect(calls).toBe(attempts)
+    },
+  )
 })

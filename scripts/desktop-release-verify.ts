@@ -11,11 +11,11 @@
 // Exits 1 on the first group of problems, naming each one.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { verifyInventory } from "./desktop-installer-inventory"
-import { manifestProblems, parseUpdaterManifest, verifyUpdaterSignature, type UpdaterManifest } from "./lib/desktop-release"
+import { manifestProblems, parseUpdaterManifest, retryReleaseRead, verifyUpdaterSignature, type UpdaterManifest } from "./lib/desktop-release"
 
 const root = path.resolve(import.meta.dirname, "..")
 const argv = process.argv.slice(2)
@@ -43,11 +43,23 @@ function run(cmd: string, args: string[]): { status: number; out: string } {
 
 interface Asset { name: string; url: string; apiUrl: string }
 
-const dir = dirFlag >= 0 ? argv[dirFlag + 1] : mkdtempSync(path.join(tmpdir(), `aquilla-${tag}-`))
-if (dirFlag < 0) {
-  log(`downloading ${tag} to ${dir}`)
-  execFileSync("gh", ["release", "download", tag, "-D", dir, "--clobber"], { cwd: root, stdio: "inherit" })
+function waitForGitHub(delay: number): Promise<void> {
+  warn(`GitHub release read interrupted. Retrying in ${delay / 1000}s.`)
+  return new Promise(resolve => setTimeout(resolve, delay))
 }
+
+const dir = dirFlag >= 0 ? argv[dirFlag + 1] : await retryReleaseRead(() => {
+  const scratch = mkdtempSync(path.join(tmpdir(), `aquilla-${tag}-`))
+  log(`downloading ${tag} to ${scratch}`)
+  try {
+    execFileSync("gh", ["release", "download", tag, "-D", scratch], { cwd: root, encoding: "utf8" })
+    return scratch
+  } catch (error) {
+    // Discard only this failed attempt, never a supplied asset directory.
+    rmSync(scratch, { recursive: true, force: true })
+    throw error
+  }
+}, waitForGitHub)
 // `--dir` may carry the asset list too (assets.json, as `gh release view
 // --json assets` prints it): the release workflow stages a draft's files that
 // way so this job needs no token that can see drafts.
@@ -55,7 +67,9 @@ const staged = path.join(dir, "assets.json")
 const assets = JSON.parse(
   existsSync(staged)
     ? readFileSync(staged, "utf8")
-    : execFileSync("gh", ["release", "view", tag, "--json", "assets"], { cwd: root, encoding: "utf8" }),
+    : await retryReleaseRead(() =>
+        execFileSync("gh", ["release", "view", tag, "--json", "assets"], { cwd: root, encoding: "utf8" }),
+      waitForGitHub),
 ) as { assets: Asset[] }
 
 // 1. The feed carries every platform, at this version.

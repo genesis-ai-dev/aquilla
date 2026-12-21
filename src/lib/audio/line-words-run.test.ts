@@ -305,3 +305,39 @@ describe("runLineWords keeps what was heard", () => {
     expect(kept.words.w0).toMatchObject({ model: "whisper-large-v3", words: [{ text: "Ruth", heard: "Root" }] })
   })
 })
+
+// AQU-2837: a film's recording is read (downloaded, decoded) before the first
+// minute; that reading can be cancelled and is reported.
+describe("reading the recording first (AQU-2837)", () => {
+  it("hands Cancel and the reading's progress to the reader", async () => {
+    const stop = new AbortController()
+    const stages: string[] = []
+    const loadPcm = vi.fn(async (_a: LineAudio, _s: unknown, loading?: { signal?: AbortSignal; onStage?: (stage: "download" | "decode", received?: number, total?: number | null) => void }) => {
+      expect(loading?.signal).toBe(stop.signal)
+      loading?.onStage?.("download", 10, 100)
+      loading?.onStage?.("decode")
+      return pcm(40)
+    })
+    const transcribe = vi.fn(async ({ line }: { line: LineAudio }) => wordsFor(line))
+    await runLineWords({
+      audio: { ...audio, lo: 0, hi: 40_000 }, session: null, purpose: "import", identity, signal: stop.signal,
+      onLoading: (stage, received, total) => stages.push(`${stage}:${received ?? ""}/${total ?? ""}`),
+      deps: { transcribe, loadPcm, newId: () => "words-1" },
+    })
+    expect(stages).toEqual(["download:10/100", "decode:/"])
+  })
+
+  it("Cancel while it reads: nothing is sent and nothing is kept", async () => {
+    const stop = new AbortController()
+    const transcribe = vi.fn()
+    const loadPcm = vi.fn(async () => {
+      stop.abort()
+      throw new DOMException("The operation was aborted.", "AbortError")
+    })
+    await expect(runLineWords({
+      audio, session: null, purpose: "import", identity, signal: stop.signal,
+      deps: { transcribe, loadPcm, newId: () => "words-1" },
+    })).rejects.toThrow(/aborted/)
+    expect(transcribe).not.toHaveBeenCalled()
+  })
+})

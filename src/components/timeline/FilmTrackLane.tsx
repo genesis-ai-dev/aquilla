@@ -21,7 +21,8 @@
 // and hatched, as board 56's chopped version drew a hold). Following the
 // source its pieces sit end to end, which is exactly the one strip above.
 
-import { useContext, useEffect, useState, type MouseEvent as ReactMouseEvent } from "react"
+import { useContext, useEffect, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react"
+import { readAtVersion } from "@/hooks/useActiveCellStore"
 import { Pause, Scissors } from "lucide-react"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { useT } from "@/lib/i18n/I18nProvider"
@@ -139,7 +140,12 @@ export function FilmTrackLane({
   const shared = useContext(FilmFramesContext)
   const [owner] = useState(() => ({}))
   const frames = useFilmFrames({ src: shared ? "" : src, fileId, projectId, session, enabled: !frameFor && !shared })
-  const pictureFor = frameFor ?? (shared ? shared.frameFor : frames.frameFor)
+  // AQU-2837: the lane listens for its frames itself, so one arriving redraws
+  // this lane and not the editor around it (it used to, about 30 times a fill).
+  const source = shared ?? frames
+  const frameVersion = useSyncExternalStore(source.subscribe, source.version, () => 0)
+  const basePictureFor = frameFor ?? source.frameFor
+  const pictureFor = readAtVersion(frameVersion, () => basePictureFor)
   // Ask for the tiles in view, and only those. Keyed on their moments, so a
   // render that changes nothing about them asks for nothing new. A held
   // piece's tiles share its last frame, so it costs one.

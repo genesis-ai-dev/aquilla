@@ -31,7 +31,8 @@ export type OrgFilesState =
       reload: () => void
     }
 
-export function useOrgFiles(): OrgFilesState {
+export function useOrgFiles(options: { includeArchived?: boolean } = {}): OrgFilesState {
+  const includeArchived = Boolean(options.includeArchived)
   const { activeOrgId } = useActiveOrg()
   const { session } = useFrontierSession()
   const jwt = session?.jwt ?? null
@@ -42,7 +43,7 @@ export function useOrgFiles(): OrgFilesState {
   useEffect(() => {
     if (!jwt || activeOrgId == null) return
     let cancelled = false
-    fetchOrgFiles(jwt, activeOrgId).then(
+    fetchOrgFiles(jwt, activeOrgId, { includeArchived }).then(
       (data) => {
         if (!cancelled) {
           setLoaded({ orgId: activeOrgId, state: { status: "ready", data } })
@@ -60,7 +61,7 @@ export function useOrgFiles(): OrgFilesState {
     return () => {
       cancelled = true
     }
-  }, [jwt, activeOrgId, version])
+  }, [jwt, activeOrgId, includeArchived, version])
 
   const setPayload = useCallback(
     (updater: (prev: OrgFilesPayload) => OrgFilesPayload) => {

@@ -150,24 +150,30 @@ describe("Join into one recording keeps the take's volume and fades", () => {
 
   // The pieces no longer agree: the first piece was made quieter after the
   // cut, the second kept +6 dB. Undoing the cut is refused then ("changed
-  // since": it would throw that change away); the join throws nothing away
-  // (the pieces stay), so it reads the pieces the one way: the first piece's
-  // volume and fade-in, the last piece's fade-out — never the louder one.
-  it("a piece's volume changed since the cut: the joined take has the first piece's volume, and the fades", async () => {
+  // since": it would throw that change away). AQU-2668 (Sam, Nov 19): the join
+  // throws nothing away either — the joined take's volume is the pieces'
+  // volumes stitched, −6 dB then +6 dB with a 10 ms ramp at the seam, so it
+  // plays as the pieces did; the fade-in is the first piece's, the fade-out the last's.
+  it("a piece's volume changed since the cut: the joined take plays each piece's volume, and the fades", async () => {
     const pieces = cutAt(1700)
     pieces[0] = { ...pieces[0], gainDb: -6 }
     takes["a.wav"].gainDb = -6
     const id = await joinTakePieces({ ...args, pieces })
-    expect(levelOf(id)).toEqual({ gainDb: -6, fadeInMs: 300, fadeOutMs: 500 })
+    expect(levelOf(id)).toMatchObject({ fadeInMs: 300, fadeOutMs: 500 })
+    expect(gainInputs.at(-1)?.gainPoints).toEqual([{ atMs: 1695, db: -6 }, { atMs: 1705, db: 6 }])
   })
 
-  it("a cut stored the old way (the first piece holding all three, the second none): the take's level, as its Undo gives", async () => {
+  // Pieces cut before levels went with a cut (the first piece holding all
+  // three, the second none) play −/+ as they are: +6 dB, then as recorded.
+  // AQU-2668: the joined take plays them the same way.
+  it("a cut stored the old way (the first piece holding all three, the second none): the joined take plays as the pieces did", async () => {
     const pieces: JoinPiece[] = [
       { audioId: "a.wav", url: URL_A, trimStartMs: null, trimEndMs: 1700, durationMs: 3400, gainDb: 6, fadeInMs: 300, fadeOutMs: 500 },
       { audioId: "b.wav", url: URL_A, trimStartMs: 1700, trimEndMs: null, durationMs: 3400 },
     ]
     const id = await joinTakePieces({ ...args, pieces })
-    expect(levelOf(id)).toEqual({ gainDb: 6, fadeInMs: 300, fadeOutMs: 500 })
+    expect(levelOf(id)).toMatchObject({ fadeInMs: 300, fadeOutMs: 500 })
+    expect(gainInputs.at(-1)?.gainPoints).toEqual([{ atMs: 1695, db: 6 }, { atMs: 1705, db: 0 }])
   })
 
   // Cut twice (at 1.0 s and 2.0 s), then the first piece deleted: the Recording

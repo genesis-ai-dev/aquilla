@@ -626,6 +626,8 @@ type PrepareImportContext = Pick<
   "projectId" | "identityToken" | "sourceLanguage" | "targetLanguage" | "signal" | "cellUnit"
 > & {
   onIdmlProgress?: (progress: IdmlProgress) => void
+  /** AQU-2838: a PDF's reading progress, page by page. */
+  onPdfProgress?: (page: number, pages: number) => void
   /** AQU-634: USFM front-matter opt-out forwarded into parseFile. */
   excludeFrontMatter?: boolean
 }
@@ -743,7 +745,7 @@ function manifestWithOrigin(
   origins: ReadonlyMap<string, Record<string, unknown>> | undefined,
   fileName: string,
 ): object {
-  const origin = origins?.get(fileName.trim().toLowerCase())
+  const origin = origins?.get(fileName.trim().toLowerCase()) ?? origins?.get("*")
   return origin ? { ...manifest, origin } : manifest
 }
 
@@ -893,7 +895,7 @@ export async function prepareImportFile(
             extensionType,
             extensionType === "idml"
               ? { signal: ctx.signal, onIdmlProgress: ctx.onIdmlProgress }
-              : { cellUnit: ctx.cellUnit },
+              : { cellUnit: ctx.cellUnit, onPdfProgress: ctx.onPdfProgress },
           ),
         )
       }
@@ -3007,6 +3009,8 @@ function withExactSourceArtifact(
 export interface ParseFileOptions {
   signal?: AbortSignal
   onIdmlProgress?: (progress: IdmlProgress) => void
+  /** AQU-2838: a PDF's reading progress, page by page. */
+  onPdfProgress?: (page: number, pages: number) => void
   /** USFM only: per-project opt-out that excludes book-name/title/TOC +
    *  intro-block front matter from the imported cells (AQU-634). Default:
    *  false (import front matter). */
@@ -3101,7 +3105,7 @@ export async function parseFile(
       // AQU-2551: pdf.js loads only now, and parses in its own worker.
       const buffer = await file.arrayBuffer()
       const { readPdfImport } = await import("./import/pdf-import")
-      const read = await readPdfImport(buffer, { cellUnit: options?.cellUnit })
+      const read = await readPdfImport(buffer, { cellUnit: options?.cellUnit, onProgress: options?.onPdfProgress })
       return [{
         name: file.name,
         strings: read.strings,

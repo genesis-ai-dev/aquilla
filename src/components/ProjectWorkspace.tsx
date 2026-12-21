@@ -1,4 +1,5 @@
 import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
+import { settledLevel, splitLineAt, withFlatEdit } from "@/lib/audio/volume-line"
 import { useLatchedLines } from "@/hooks/useLatchedLines"
 import { useMilestoneWindowStart } from "@/hooks/useMilestoneWindowStart"
 import { useValidatedEvidenceVersion } from "@/hooks/useValidatedEvidenceVersion"
@@ -142,7 +143,7 @@ import { fileOrderedBy, infractionSeverity, isMediaFileType, isTranslationMemory
 import { resolveBibleEnrichment } from "../../db/shared/bible-enrichments"
 import { isBibleDataExperimentOn, isBibleOpen } from "@/lib/bible-data/experiment"
 import { hasNothingToFollow } from "@/lib/timeline/stand-in"
-import { isAudioCueFile, isExtensionDataFile, isHiddenTimelineFile, isSubtitleImportFile, linkSwitchesTimingToSource, resolveFileTimingMode, type AudioTimingMode } from "@/lib/parsers/types"
+import { hasAudioCueFile, isAudioCueFile, isExtensionDataFile, isHiddenTimelineFile, isSubtitleImportFile, linkSwitchesTimingToSource, resolveFileTimingMode, type AudioTimingMode } from "@/lib/parsers/types"
 import { isAutopilotVisible } from "@/lib/features/flags"
 import { isDiscourseFile } from "@/lib/contextual/discourse-file"
 import {
@@ -588,6 +589,7 @@ import {
   useVideoClockPlaying,
 } from "@/lib/timeline/video-clock"
 import { setVideoDurationSec, useVideoDurationSec } from "@/lib/timeline/video-duration"
+import { uploadedFilmLengthSec } from "@/lib/timeline/film-length"
 import { uiSlotRef } from "@/lib/ui-slots"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { MediaPanelsMenu } from "@/components/timeline/MediaPanelsMenu"
@@ -598,7 +600,7 @@ import { MediaDockBody } from "@/components/timeline/MediaDockBody"
 import { StationMenuItems } from "@/components/station/StationHistory"
 import type { StationHost, StationTake } from "@/components/station/station-host"
 import type { InsertChoice } from "@/components/station/StationEdits"
-import { onStationShowRequest, openInStation, setStationAvailable } from "@/lib/station/target"
+import { followNewTake, onStationShowRequest, openHiddenPick, openInStation, pickWhileHidden, setStationAvailable } from "@/lib/station/target"
 import { STATION_PICKS } from "@/lib/station/picks"
 import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import type { SyncTokenResponse } from "@/lib/sync/sync-token"
@@ -3559,9 +3561,7 @@ export function ProjectWorkspace() {
   // AQU-2204 (Sam, Oct 26; corrected Oct 27–28): a file TIMED TO A FILM —
   // footage linked of any kind, or an audio cue file — only STARTS on
   // "Follows source"; a lead can still switch it. Nothing ever locks.
-  const fileHasAudioCues = (hydratedProject?.files ?? []).some(
-    (f) => isAudioCueFile(f) && f.anchorFileId === activeFileId,
-  )
+  const fileHasAudioCues = hasAudioCueFile(hydratedProject?.files, activeFileId)
   // AQU-2204 (board 24): a file whose lines have no times and no source
   // recording has NOTHING TO FOLLOW, so it follows its recordings and the
   // control greys "Follows source" out. AQU-1758: every file has the timeline
@@ -4879,10 +4879,16 @@ export function ProjectWorkspace() {
         gainDb: level.gainDb,
         fadeInMs: level.fadeInMs,
         fadeOutMs: level.fadeOutMs,
+        // AQU-2668: the volume line, when the level names one (absent keeps it).
+        ...(level.gainPoints !== undefined ? { gainPoints: level.gainPoints } : {}),
         ...(activeLane ? { targetLang: activeLane } : {}),
         author: currentUsername,
       })
-      injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), ...level }, p, ["gainDb", "fadeInMs", "fadeOutMs"])
+      injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), ...level }, p, [
+        "gainDb", "fadeInMs", "fadeOutMs",
+        // AQU-2540 x AQU-2668: and the volume line, when the level names one.
+        ...(level.gainPoints !== undefined ? (["gainPoints"] as const) : []),
+      ])
       await p
       await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       notifyAudioAttachmentsChanged(owner.fileId)
@@ -4893,15 +4899,23 @@ export function ProjectWorkspace() {
     async (cellId: string, audioId: string, level: TakeLevel) => {
       const before = readTake(cellId, audioId)
       if (!before) return
-      const was: TakeLevel = { gainDb: before.att.gainDb ?? null, fadeInMs: before.att.fadeInMs ?? null, fadeOutMs: before.att.fadeOutMs ?? null }
+      // AQU-2668: a level that names a volume line is settled first (the line
+      // normalized, its average stored as the flat volume for older copies),
+      // and the step keeps the line it replaces. One edit, one step.
+      // Review M1: a flat-volume edit on a take with a line moves the line.
+      const next = settledLevel(withFlatEdit(before.att, level), before.att)
+      const was: TakeLevel = {
+        gainDb: before.att.gainDb ?? null, fadeInMs: before.att.fadeInMs ?? null, fadeOutMs: before.att.fadeOutMs ?? null,
+        ...(next.gainPoints !== undefined ? { gainPoints: before.att.gainPoints ?? null } : {}),
+      }
       recordStep({
         kind: "take.gain",
-        data: { cellId, audioId, before: was, after: level },
+        data: { cellId, audioId, before: was, after: next },
         labelKey: "editor.history.stepTakeLevel",
         fileId: activeFileId,
         fileName: activeFileNameRef.current,
       })
-      await applyTakeGain(cellId, audioId, level)
+      await applyTakeGain(cellId, audioId, next)
     },
     [applyTakeGain, readTake, activeFileId],
   )
@@ -5248,6 +5262,9 @@ export function ProjectWorkspace() {
       const takeFileId = owner.fileId
       const slot = att.slot ?? (audioId === owner.cell.selectedAudioId ? "recording" : "generatedVoice")
       const labels = pieceLabels(audioId, owner.cell.attachments)
+      // AQU-2668: the volume line splits at the cut, each half with a point at
+      // the cut, so each piece keeps the shape it had.
+      const halves = splitLineAt(att.gainPoints, atMs)
       const cutP = emitCellAudioCut({
         projectId: project.id,
         fileId: takeFileId,
@@ -5256,6 +5273,9 @@ export function ProjectWorkspace() {
         atMs,
         newAudioId,
         ...labels,
+        // Review N2: with the line they came from, so a colleague's newer line
+        // is never overwritten.
+        ...(halves.first && halves.second ? { firstGainPoints: halves.first, secondGainPoints: halves.second, splitFromGainPoints: att.gainPoints } : {}),
         ...(activeLane ? { targetLang: activeLane } : {}),
         author: currentUsername,
       })
@@ -5277,11 +5297,13 @@ export function ProjectWorkspace() {
         validatorCount: firstVoters.length,
         validators: firstVoters,
         ...(labels.firstLabel ? { label: labels.firstLabel } : {}),
+        ...(halves.first ? { gainPoints: halves.first } : {}),
       }, cutP, [
         // AQU-2540: what the cut changes on the first piece, and only that.
         "trimEndMs", "validatorCount", "validators",
         ...(Object.keys(levels.first) as AttachmentEditField[]),
         ...(labels.firstLabel ? (["label"] as const) : []),
+        ...(halves.first ? (["gainPoints"] as const) : []),
       ])
       injectOptimisticAudioAttachment(takeFileId, cellId, {
         ...shared,
@@ -5292,6 +5314,7 @@ export function ProjectWorkspace() {
         validators: secondVoters,
         pieceOf: att.pieceOf ?? audioId,
         ...(labels.newLabel ? { label: labels.newLabel } : {}),
+        ...(halves.second ? { gainPoints: halves.second } : {}),
         // AQU-2492 (review, Nov 9), finding 1: the cut brings this piece to
         // life, so it outranks a pending removal of it — a Redo names the
         // piece its Undo just removed, and dropping this paint hid the second
@@ -5415,7 +5438,8 @@ export function ProjectWorkspace() {
             validators: [...(cur.att.validators ?? [])],
             // AQU-2492 (review, Nov 9), finding 7: its volume and fades, which
             // the server keeps with the cut and gives back on Undo.
-            level: { gainDb: cur.att.gainDb ?? null, fadeInMs: cur.att.fadeInMs ?? null, fadeOutMs: cur.att.fadeOutMs ?? null },
+            // AQU-2668: and its volume line, which Undo gives back too.
+            level: { gainDb: cur.att.gainDb ?? null, fadeInMs: cur.att.fadeInMs ?? null, fadeOutMs: cur.att.fadeOutMs ?? null, gainPoints: cur.att.gainPoints ?? null },
           },
           renamed: pieceLabels(cut.audioId, cur.owner.cell.attachments).firstLabel != null,
         })
@@ -11650,8 +11674,9 @@ export function ProjectWorkspace() {
   // same way the cast-assign handler above does. The context sees one identity
   // for the life of the workspace.
   const ensureTargetRowForTakeRef = useRef<(cellId: string) => void>(() => {})
-  const handleTakeSaved = useCallback((cellId: string) => {
+  const handleTakeSaved = useCallback((cellId: string, audioId?: string) => {
     ensureTargetRowForTakeRef.current(cellId)
+    if (audioId) followNewTake(cellId, audioId)
   }, [])
   // …and its twin for a delete in the Recording tab: the reset and the
   // cue-to-lines lookup are declared further down too.
@@ -15727,7 +15752,9 @@ export function ProjectWorkspace() {
   // AQU-2426 (browser pass, Nov 9): Export's recordings on a file whose takes
   // are on its own lines. Export opens from the Text view too, where the map
   // above is not fetched unless the person may restructure lines, and it found
-  // no recordings there. There they come from the lane's read.
+  // no recordings there. There they come from the lane's read. (AQU-2488,
+  // review dev-io 7, Nov 9, fixed the same on the exports branch; at the merge
+  // this one is kept: it gives the same lines in every view.)
   const exportAudioCells = useMemo(
     () => (workspaceAudioByCellId.size > 0 || audioValidationByCellId.size === 0
       ? audioMergedCells
@@ -15740,6 +15767,12 @@ export function ProjectWorkspace() {
   const activeFilmName = useMemo(
     () => uploadedFilmName(audioMergedCells, activeFile?.coreMediaUrl, activeFile?.name),
     [audioMergedCells, activeFile?.coreMediaUrl, activeFile?.name],
+  )
+  // AQU-2488 (second review, Nov 9): the film's length as its file stores it,
+  // for the Export window (read in every view, as the export's lines are).
+  const exportFilmLengthSec = useMemo(
+    () => uploadedFilmLengthSec(exportAudioCells, activeFile?.coreMediaUrl),
+    [exportAudioCells, activeFile?.coreMediaUrl],
   )
   // AQU-1758: what the New voice dialog can clone from — a dubbing file's
   // takes live on its audio cues, and the timeline's take menu seeds it with one.
@@ -16075,8 +16108,10 @@ export function ProjectWorkspace() {
       setPickedGhostIds([])
       setDockTab("voices")
     }
-    if (!STATION_PICKS.wayIn.followTimelineSelection || !stationShowingRef.current) return
-    if (owner) openInStation({ fileId: owner.fileId, cellId, audioId })
+    if (!STATION_PICKS.wayIn.followTimelineSelection || !owner) return
+    // Hidden: the Station opens on this take when it next shows (Sam, Nov 30).
+    if (stationShowingRef.current) openInStation({ fileId: owner.fileId, cellId, audioId })
+    else pickWhileHidden({ fileId: owner.fileId, cellId, audioId })
   }, [setDockTab])
   // AQU-2811: clicking off the clip on the timeline closes its inspector; the
   // Voices rail falls back to Make speech (VoiceSidebar).
@@ -17008,6 +17043,7 @@ export function ProjectWorkspace() {
   const stationShowing = timelineStacked && dock.view.isShowing("station")
   useEffect(() => {
     stationShowingRef.current = stationShowing
+    if (stationShowing) openHiddenPick()
   }, [stationShowing])
   useEffect(() => {
     setStationAvailable(timelineStacked)
@@ -23079,8 +23115,9 @@ export function ProjectWorkspace() {
           // A take on a cue still counts as work done on the LINES it performs,
           // so the target row is given to each of them, not to the cue (which
           // has no target side and never appears in the table).
-          onTakeSaved={(cellId) => {
+          onTakeSaved={(cellId, audioId) => {
             for (const textId of linkedTextIdsFor(cellId)) void ensureTargetRowForTake(textId)
+            if (audioId) followNewTake(cellId, audioId)
           }}
           onLastTakeRemoved={(cellId) => {
             for (const textId of linkedTextIdsFor(cellId)) void resetTargetRowAfterLastTake(textId)
@@ -23325,7 +23362,22 @@ export function ProjectWorkspace() {
           // active file's OWN merged cells rather than `legacyCells`, because a
           // file with no cue sibling at all — an audio-first import, say —
           // carries its takes directly and would otherwise be unexportable.
+          // AQU-2488 (review dev-io 7, Nov 9): …and in EVERY VIEW. The
+          // timeline's read of the recordings does not run in the Text view,
+          // so the export falls back to the read that does.
           audioCells={audioCueCells ?? exportAudioCells}
+          // AQU-2488 (Sam, Nov 9): an export is what Play plays, in the file's
+          // own Timing choice.
+          timingMode={timingMode}
+          // AQU-2488 (Sam, Nov 9): following its source a film episode's Mix
+          // and Stems run the film's full length. AQU-2488 (second review,
+          // Nov 9): the length its file stores, not the film player's (known
+          // only once the Media view has loaded the film), so the export is
+          // the same however the window was opened, and the same as Data
+          // egress's; a film linked from the web stores none, and the window
+          // says so.
+          filmLengthSec={exportFilmLengthSec}
+          filmLinked={Boolean(activeFile?.coreMediaUrl)}
           reportFiles={reportFiles}
           characterResolutions={tts.settings?.characterResolutions}
           // Whether there is a SECOND file to export — the heard lines as their

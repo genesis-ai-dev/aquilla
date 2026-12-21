@@ -168,7 +168,8 @@ vi.mock("@/lib/sync/cloud-projects", async (importOriginal) => {
 
 vi.mock("@/lib/store/project-index", () => projectIndex)
 
-vi.mock("@/lib/progress/read-validation-count", () => ({
+vi.mock("@/lib/progress/read-validation-count", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/progress/read-validation-count")>()),
   readValidationCount: vi.fn(() => 1),
   readValidationCountAudio: vi.fn(() => 1),
 }))

@@ -10,6 +10,7 @@ import type { PersistedTrackOverrides } from "@/lib/timeline/tracks"
  * record. All work is client-side over existing sync-worker read endpoints.
  */
 
+
 export type EgressTextMode = "original" | "convert" | "none"
 
 /** Uniform conversion formats — the client-side structured exporters. */
@@ -70,9 +71,17 @@ export interface EgressFileRef {
   id: string
   name: string
   type: string
-  /** AQU-2664 re-check S5: the file's track deltas (files.meta), so the zip
-   *  applies each track's volume as every editor export does. Absent: 0 dB. */
+  /** AQU-2488: what the file's audio is exported by — its own Timing choice
+   *  (absent: none stored), its linked film, and its timeline's tracks. An
+   *  export is what Play plays, so the organization's export needs to know
+   *  how the file plays. */
+  timingMode?: "dubbing" | "audioFirst" | null
+  coreMediaUrl?: string | null
   trackOverrides?: PersistedTrackOverrides | null
+  /** AQU-2488 (second review, Nov 9): the file carries an audio cue file, so
+   *  it is timed to its film as the workspace times it (`hasAudioCueFile`,
+   *  read off the projects list: the files listing never sends cue files). */
+  hasAudioCues?: boolean
 }
 
 /** One project's slice of the user's selection. */

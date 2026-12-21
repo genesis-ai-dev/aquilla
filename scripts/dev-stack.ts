@@ -44,7 +44,7 @@
 // Stop with Ctrl+C. The cleanup handler kills every spawned child tree
 // and removes `.env.development.local`.
 
-import { spawn, spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "./lib/spawn-command"
 import {
   existsSync,
   copyFileSync,
@@ -385,8 +385,9 @@ function backfillMissingLocalProgress(): void {
     },
   )
   if (result.status !== 0) {
+    const detail = result.stderr || result.stdout || result.error?.message
     throw new Error(
-      `[dev-stack] local progress backfill failed:\n${result.stderr || result.stdout}`,
+      `[dev-stack] local progress backfill failed:\n${detail || "(no output)"}`,
     )
   }
   const output = result.stdout?.trim()

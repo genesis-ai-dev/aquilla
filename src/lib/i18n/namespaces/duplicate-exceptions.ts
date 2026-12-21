@@ -36,6 +36,10 @@
  * longer collides). The 10 that remain are genuine meaning splits.
  */
 export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
+  "importExport.dialog.audioFormatQuality":
+    "Term of art in the audio export: the menu that sets an MP3's bit rate (kbit/s), " +
+    "where many languages use an encoding word, not the everyday word for how good something is " +
+    "that the project settings' 'Quality' hub row uses.",
   "importExport.dialog.characterPreviewHeading":
     "Noun heading over the list of characters an audio export will produce — " +
     "'the preview', a thing on screen. common.preview is the imperative button " +
@@ -1042,4 +1046,19 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "Autopilot run status, and org.projectOverview.plan.statusNotStarted is a " +
     "planning-unit status. Different subjects routinely take different verbs or " +
     "participles outside English.",
+  "org.files.showArchived":
+    "Toolbar toggle on the org Files page revealing archived FILES. " +
+    "editor.lane.showArchived is a menu item revealing retired LANGUAGE LANES in " +
+    "the lane switcher, and terminology.editor.showArchived above reveals " +
+    "archived glossary terms. A file, a lane and a term are unrelated referents, " +
+    "and where 'archived' agrees with the noun it describes the three cannot " +
+    "share one form.",
+  "org.files.archivedBadge":
+    "Inline status badge on one archived FILE row in the org Files tree, shown " +
+    "while 'Show archived' is on. autopilot.evidence.status.archived is one value " +
+    "of the evidence-review lifecycle enum badging a piece of AI-gathered " +
+    "EVIDENCE, org.overviewLaneTable.archivedBadge badges a retired language " +
+    "lane, and org.orgSidebar.archived heads a date column. A participle that " +
+    "agrees with its noun takes a different gender for a file than for a lane or " +
+    "an evidence item.",
 }

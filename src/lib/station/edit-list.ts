@@ -14,6 +14,8 @@
 // they live beside the list, and `shiftTime` keeps a trim on the same sound
 // when an operation moves it.
 
+import { lineDbAt, stitchLines, type GainPoint } from "@/lib/audio/volume-line"
+
 /** A deleted part, in the edited recording's seconds when it was made. */
 export interface DeleteOp {
   kind: "del"
@@ -153,10 +155,23 @@ export interface ClipMix {
   gainDb: number
   /** AQU-2664: the evening-out correction, dB, applied before the volume line. */
   correctionDb?: number
+  /** AQU-2668: the take's volume LINE on the edited recording's clock (ms),
+   *  its own volume (no correction): `lineThroughEdits` of the take's line.
+   *  Absent = flat at `gainDb`. */
+  line?: readonly GainPoint[] | null
 }
 
-/** AQU-2664: the clip's stages added up, dB (correction, then its own volume). */
+/** AQU-2664: the clip's stages added up, dB (correction, then its own volume).
+ *  AQU-2668: with a line, the flat part only; `clipLineDbAt` reads the line. */
 export const clipDb = (clip: ClipMix): number => (clip.correctionDb ?? 0) + (clip.gainDb || 0)
+
+/** AQU-2668: the clip's level at `t` (s) before its fades: the correction,
+ *  then its line (or its flat volume). */
+export const clipLineDbAt = (clip: ClipMix, t: number): number =>
+  clip.line?.length ? (clip.correctionDb ?? 0) + lineDbAt(clip.line, t * 1000) : clipDb(clip)
+
+/** Does the clip play exactly as recorded (no fades, no volume, no line)? */
+export const clipFlat = (clip: ClipMix): boolean => clip.fadeIn <= 0 && clip.fadeOut <= 0 && !clipDb(clip) && !clip.line?.length
 
 export function dbToGain(db: number): number {
   return Math.pow(10, (db || 0) / 20)
@@ -164,7 +179,7 @@ export function dbToGain(db: number): number {
 
 /** The clip's level at time `t`: its volume, then the fades inside the kept part. */
 export function gainAt(t: number, clip: ClipMix): number {
-  let g = dbToGain(clipDb(clip))
+  let g = dbToGain(clipLineDbAt(clip, t))
   if (clip.fadeIn > 0 && t < clip.trimA + clip.fadeIn) g *= Math.max(0, (t - clip.trimA) / clip.fadeIn)
   if (clip.fadeOut > 0 && t > clip.trimB - clip.fadeOut) g *= Math.max(0, (clip.trimB - t) / clip.fadeOut)
   return g
@@ -184,3 +199,31 @@ export function clampTrim(trimA: number, trimB: number, length: number): { trimA
 
 export const round2 = (x: number): number => Math.round(x * 100) / 100
 export const round3 = (x: number): number => Math.round(x * 1000) / 1000
+
+/**
+ * AQU-2668: a take's volume line (on its recording's clock; `flatDb` when it
+ * has none) carried through the Station's edits onto the edited recording's
+ * clock — what the Station plays and draws, and what a saved version stores.
+ * Each stretch of the recording keeps its own part of the line; a join a
+ * delete left is a seam (a 10 ms ramp where the levels differ, `stitchLines`,
+ * Join into one recording's rule); inserted audio holds the level where it
+ * went in. A take with no line stays flat: `points` null.
+ */
+export function lineThroughEdits(
+  points: readonly GainPoint[] | null | undefined,
+  flatDb: number,
+  placed: readonly PlacedSegment[],
+  baseSrc: string,
+): { points: GainPoint[] | null; flatDb: number } {
+  if (!points?.length) return { points: null, flatDb }
+  const levelNear = (i: number): number => {
+    for (let k = i - 1; k >= 0; k--) if (placed[k].src === baseSrc) return lineDbAt(points, placed[k].b * 1000)
+    for (let k = i + 1; k < placed.length; k++) if (placed[k].src === baseSrc) return lineDbAt(points, placed[k].a * 1000)
+    return flatDb
+  }
+  return stitchLines(placed.map((g, i) =>
+    g.src === baseSrc
+      ? { points, flatDb, fromMs: g.a * 1000, toMs: g.b * 1000, atMs: g.t0 * 1000 }
+      : { points: null, flatDb: levelNear(i), fromMs: 0, toMs: (g.b - g.a) * 1000, atMs: g.t0 * 1000 },
+  ))
+}

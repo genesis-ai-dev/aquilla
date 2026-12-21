@@ -171,7 +171,7 @@ import { batchAudioSeconds, zeroShotBatchCostLine } from "./zero-shot-batch"
 import { confirmZeroShotBatch } from "./omni-warmup-toast"
 import { audioIdSeededWith } from "./upload"
 import { getTranscribeStatus } from "./transcribe-status"
-import { queuedTranscriptKey, readQueuedTranscripts } from "./queued-transcripts"
+import { queuedTranscriptKey, readQueuedTranscripts, settleDeliveredTranscripts, type QueuedTranscripts } from "./queued-transcripts"
 import { pageIsLeaving, startStoredTranscribeRun, type StoredTranscribeRun, type TranscribeRunHandle, type TranscribeRunKind } from "./transcribe-runs"
 import { generateCellVoice } from "./voice-generate-helpers"
 import { ttsStatusKey, getTtsStatus } from "./tts"
@@ -324,12 +324,13 @@ export function canTranscribeCell(c: CellData): c is CellData & { selectedAudioI
  * server (queued-transcripts.ts). A recording in it is transcribed, whatever
  * the read says yet.
  */
-export function needsTranscription(c: CellData, queued?: ReadonlySet<string>): boolean {
+export function needsTranscription(c: CellData, queued?: QueuedTranscripts): boolean {
   if (!canTranscribeCell(c)) return false
-  if (queued?.has(queuedTranscriptKey(c.id, c.selectedAudioId))) return false
+  const key = queued ? queuedTranscriptKey(c.id, c.selectedAudioId) : ""
   // SUB-29: the source-vs-take split is attachment PROVENANCE, not cell
   // medium — a dub take recorded onto a media section follows the take rule.
-  if (isSourceSegmentSelected(c)) return !c.transcription?.trim()
+  if (isSourceSegmentSelected(c)) return !c.transcription?.trim() && !queued?.text.has(key)
+  if (queued?.timings.has(key)) return false
   const existingTimings = c.audioTimings?.[c.selectedAudioId]
   return !existingTimings || existingTimings.length === 0
 }
@@ -355,6 +356,7 @@ export async function runTranscribeAll(args: TranscribeAllArgs): Promise<Transcr
   // AQU-2523: read when the run starts, not when the menu was drawn, so a
   // transcript queued since (or one queued before a reload) is not sent again.
   // A forced run re-transcribes on purpose and does not ask.
+  if (!args.force) settleDeliveredTranscripts(cells, isSourceSegmentSelected)
   const queued = args.force
     ? undefined
     : await (args.readQueued ?? readQueuedTranscripts)(projectId, cells.flatMap((c) => c.fileId ? [c.fileId] : []))

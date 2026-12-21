@@ -1,14 +1,22 @@
-// AQU-2523: this device's transcripts still on their way to the server, for
-// the "Transcribe all" count, so the number offered matches what the run will
-// send (the run reads the outbox again itself when it starts).
+// AQU-2523: this device's transcripts that the cell list does not show yet
+// (still queued, or delivered and not yet read back), for the "Transcribe
+// all" count, so the number offered matches what the run will send (the run
+// reads them again itself when it starts).
 
 import { useEffect, useState } from "react"
 import { peekOutboxShared, subscribeToOutbox } from "@/lib/sync/outbox"
-import { queuedTranscriptsFrom, readQueuedTranscripts } from "@/lib/audio/queued-transcripts"
+import {
+  NO_QUEUED_TRANSCRIPTS,
+  nextDeliveredExpiry,
+  queuedTranscriptsFrom,
+  readQueuedTranscripts,
+  subscribeDeliveredTranscripts,
+  watchDeliveredTranscripts,
+  type QueuedTranscripts,
+} from "@/lib/audio/queued-transcripts"
 
 /** The shared read's size, as the cell store reads it. */
 const PEEK_LIMIT = 2000
-const NONE: ReadonlySet<string> = new Set()
 
 function sameKeys(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   if (a.size !== b.size) return false
@@ -16,20 +24,27 @@ function sameKeys(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true
 }
 
+function sameQueued(a: QueuedTranscripts, b: QueuedTranscripts): boolean {
+  return sameKeys(a.timings, b.timings) && sameKeys(a.text, b.text)
+}
+
 /**
  * Re-read on every outbox change, through the shared read the other outbox
- * readers use (one IndexedDB scan per change for all of them). The set only
- * changes identity when its contents do. Empty until the first read, and if a
- * read fails: the count is then what it was before this existed.
+ * readers use (one IndexedDB scan per change for all of them), on every
+ * delivered transcript, and when a delivered one stops counting. The value
+ * only changes identity when its contents do. Empty until the first read, and
+ * if a read fails: the count is then what it was before this existed.
  */
-export function useQueuedTranscripts(projectId: string | null | undefined, fileId: string | null | undefined): ReadonlySet<string> {
-  const [queued, setQueued] = useState<ReadonlySet<string>>(NONE)
+export function useQueuedTranscripts(projectId: string | null | undefined, fileId: string | null | undefined): QueuedTranscripts {
+  const [queued, setQueued] = useState<QueuedTranscripts>(NO_QUEUED_TRANSCRIPTS)
   useEffect(() => {
     if (!projectId || !fileId) {
-      setQueued(NONE)
+      setQueued(NO_QUEUED_TRANSCRIPTS)
       return
     }
+    watchDeliveredTranscripts()
     let cancelled = false
+    let expiryTimer: ReturnType<typeof setTimeout> | null = null
     const fileIds = new Set([fileId])
     const refresh = async () => {
       const all = await peekOutboxShared(PEEK_LIMIT).catch(() => [])
@@ -39,15 +54,22 @@ export function useQueuedTranscripts(projectId: string | null | undefined, fileI
       // file's records in full then, as the run does.
       const next = all.length >= PEEK_LIMIT
         ? await readQueuedTranscripts(projectId, fileIds)
-        : queuedTranscriptsFrom(all.filter((r) => r.event.projectId === projectId), fileIds)
+        : queuedTranscriptsFrom(all, fileIds, projectId)
       if (cancelled) return
-      setQueued((prev) => (sameKeys(prev, next) ? prev : next.size === 0 ? NONE : next))
+      setQueued((prev) => (sameQueued(prev, next) ? prev : next))
+      // A delivered transcript stops counting on its own clock: read again then.
+      if (expiryTimer !== null) clearTimeout(expiryTimer)
+      const expiry = nextDeliveredExpiry()
+      expiryTimer = expiry === null ? null : setTimeout(() => { void refresh() }, Math.max(0, expiry - Date.now()) + 50)
     }
     void refresh()
-    const unsub = subscribeToOutbox(() => { void refresh() })
+    const unsubOutbox = subscribeToOutbox(() => { void refresh() })
+    const unsubDelivered = subscribeDeliveredTranscripts(() => { void refresh() })
     return () => {
       cancelled = true
-      unsub()
+      if (expiryTimer !== null) clearTimeout(expiryTimer)
+      unsubOutbox()
+      unsubDelivered()
     }
   }, [projectId, fileId])
   return queued

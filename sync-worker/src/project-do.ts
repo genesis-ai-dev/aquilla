@@ -234,9 +234,7 @@ interface ConnectionState {
    */
   lastSeenAt: number
   /**
-   * AQU-1791: set once this socket has sent a `ping`. Only a connection that
-   * has proven it heartbeats is subject to the stale sweep — see
-   * selectStaleConnections.
+   * AQU-1791: set when the client advertises heartbeats or sends a ping.
    */
   heartbeatSeen: boolean
   /**
@@ -689,7 +687,8 @@ export class ProjectSync extends DurableObject<DOEnv> {
       tokenExpiresAt,
       rowsWalled,
       lastSeenAt: Date.now(),
-      heartbeatSeen: false,
+      // Arm the sweep even if the connection dies before the first ping.
+      heartbeatSeen: url.searchParams.get("heartbeat") === "1",
       lastTokenRefreshAt: 0,
     }
     this.connections.set(server, conn)
@@ -705,7 +704,11 @@ export class ProjectSync extends DurableObject<DOEnv> {
     // AQU-1839: tell the client when this connection's authorization lapses so
     // it can refresh in band instead of waiting to be closed. Sending the
     // frame at all is what signals support — see ServerTokenExpiry.
-    this.sendTo(server, { t: "token.expiry", expiresAt: tokenExpiresAt })
+    this.sendTo(server, {
+      t: "token.expiry",
+      expiresAt: tokenExpiresAt,
+      ...(conn.heartbeatSeen ? { heartbeat: true } : {}),
+    })
     this.broadcast({ t: "presence.diff", user: stripPresenceDraft(joined) })
     await this.settle()
 

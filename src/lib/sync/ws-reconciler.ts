@@ -372,25 +372,17 @@ export interface WsReconcilerOptions {
 // desktop app's project sockets went silent for ten minutes after a reload
 // while a fresh socket on the same channel received every frame.
 //
-// The DO answers `ping` with `pong`. Only once some socket in this page has
-// seen a pong do we start killing silent sockets: a sync-worker that predates
-// the pong handler ignores pings, and without this guard every quiet channel
-// would be torn down every interval until the worker is deployed.
-
-let serverPongSeen = false
-
-/** Test-only: forget that the server has answered a ping. */
-export function __resetHeartbeatForTests(): void {
-  serverPongSeen = false
-}
+// Only enforce a deadline after this socket's handshake advertises heartbeat
+// support or we receive a pong on it. An older worker may ignore pings even
+// when another project on the page already supports them.
 
 /**
  * AQU-1836: the heartbeat frame is a byte-stable constant so the project DO
  * can register it with `setWebSocketAutoResponse` and the Cloudflare runtime
  * can answer it without waking a hibernating Durable Object — an exact string
  * match, so a per-ping `ts` (what this used to send) can never match. Nothing
- * read that echo anyway: a pong only proves the server answers pings
- * (`serverPongSeen`), and liveness is tracked from any received frame.
+ * read that echo anyway: a pong proves the server answers pings, and
+ * liveness is tracked from any received frame.
  *
  * Keep in sync with AUTO_RESPONSE_PING_FRAME in
  * `sync-worker/src/project-do-hibernation.ts`.
@@ -446,7 +438,7 @@ export function tokenRefreshDelayMs(expiresAt: number, now: number, leadMs: numb
 }
 
 /** Cheap pre-check before a JSON.parse: `token.expiry` frames are tiny too. */
-function parseTokenExpiryFrame(raw: string): { expiresAt: number | null } | null {
+function parseTokenExpiryFrame(raw: string): { expiresAt: number | null; heartbeat: boolean } | null {
   if (raw.length > 128 || !raw.includes('"token.expiry"')) return null
   let obj: unknown
   try {
@@ -455,11 +447,10 @@ function parseTokenExpiryFrame(raw: string): { expiresAt: number | null } | null
     return null
   }
   if (!obj || typeof obj !== "object") return null
-  const m = obj as { t?: unknown; expiresAt?: unknown }
+  const m = obj as { t?: unknown; expiresAt?: unknown; heartbeat?: unknown }
   if (m.t !== "token.expiry") return null
-  if (m.expiresAt === null) return { expiresAt: null }
-  if (typeof m.expiresAt !== "number" || !Number.isFinite(m.expiresAt)) return null
-  return { expiresAt: m.expiresAt }
+  if (m.expiresAt !== null && (typeof m.expiresAt !== "number" || !Number.isFinite(m.expiresAt))) return null
+  return { expiresAt: m.expiresAt, heartbeat: m.heartbeat === true }
 }
 
 export interface WsReconciler {
@@ -491,6 +482,7 @@ export function buildProjectWsUrl(
   token: string | null,
   userId?: string | null,
   connId?: string | null,
+  heartbeat = false,
 ): string {
   const wsBase = baseUrl
     .replace(/^https?:\/\//, (m) => (m === "https://" ? "wss://" : "ws://"))
@@ -505,6 +497,7 @@ export function buildProjectWsUrl(
   if (userId) params.push(`user=${encodeURIComponent(userId)}`)
   // Per-socket presence key (see newConnId). Old workers ignore it.
   if (connId) params.push(`connId=${encodeURIComponent(connId)}`)
+  if (heartbeat) params.push("heartbeat=1")
   const suffix = params.length ? `?${params.join("&")}` : ""
   return `${wsBase}/parties/project-sync/${encodeURIComponent(projectId)}${suffix}`
 }
@@ -630,6 +623,7 @@ export function createWsReconciler(
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null
   let heartbeatDeadline: ReturnType<typeof setTimeout> | null = null
+  let heartbeatSupported = false
   let receivedFrames = 0
   let generation = 0
   // AQU-1839 in-band token refresh. `refreshForExpiry` is the expiry the
@@ -747,6 +741,7 @@ export function createWsReconciler(
 
   function startHeartbeat(ws: WebSocket): void {
     stopHeartbeat()
+    heartbeatSupported = false
     if (heartbeatIntervalMs <= 0) return
     heartbeatTimer = setInterval(() => {
       if (socket !== ws || ws.readyState !== host.Open) {
@@ -759,7 +754,7 @@ export function createWsReconciler(
       } catch {
         /* a failing send surfaces through onerror/onclose */
       }
-      if (!serverPongSeen || heartbeatDeadline !== null) return
+      if (!heartbeatSupported || heartbeatDeadline !== null) return
       heartbeatDeadline = setTimeout(() => {
         heartbeatDeadline = null
         if (receivedFrames === beforePing) dropDeadSocket(ws)
@@ -831,6 +826,7 @@ export function createWsReconciler(
         token,
         options.userId,
         socketConnId,
+        heartbeatIntervalMs > 0,
       )
       ws = new host.Send(url)
     } catch (err) {
@@ -858,7 +854,7 @@ export function createWsReconciler(
       try {
         const raw = typeof ev.data === "string" ? ev.data : String(ev.data)
         if (isPongFrame(raw)) {
-          serverPongSeen = true
+          heartbeatSupported = true
           return
         }
         // AQU-1839: the refresh handshake is the reconciler's own business —
@@ -866,6 +862,7 @@ export function createWsReconciler(
         // every onMessage handler stay as they were.
         const expiry = parseTokenExpiryFrame(raw)
         if (expiry) {
+          if (expiry.heartbeat) heartbeatSupported = true
           onTokenExpiry(ws, expiry.expiresAt)
           return
         }

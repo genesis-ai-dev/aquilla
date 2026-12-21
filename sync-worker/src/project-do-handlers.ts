@@ -293,6 +293,8 @@ export interface ServerPong {
 export interface ServerTokenExpiry {
   t: "token.expiry"
   expiresAt: number | null
+  /** Initial handshake only. The client can watch for a lost first pong. */
+  heartbeat?: true
 }
 
 export type ProjectDoServerMessage =
@@ -517,11 +519,8 @@ export interface HeartbeatTracked {
   /** Epoch ms of the last frame received from this socket. */
   lastSeenAt: number
   /**
-   * Whether this socket has ever sent a `ping`. Only a connection that has
-   * proven it heartbeats is subject to the TTL — an older client that never
-   * pings would otherwise be evicted every TTL while perfectly alive, the
-   * same guard the client applies before killing silent sockets
-   * (`serverPongSeen` in ws-reconciler.ts).
+   * This socket advertised heartbeats at connect or sent a ping. Older
+   * clients that do neither must never be evicted just for being quiet.
    */
   heartbeatSeen: boolean
 }

@@ -1,6 +1,6 @@
 import { onDeployment } from "../release-hints"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { __resetHeartbeatForTests, createWsReconciler, type WsReconcilerHandlers } from "./ws-reconciler"
+import { createWsReconciler, type WsReconcilerHandlers } from "./ws-reconciler"
 
 class FakeWebSocket {
   static instances: FakeWebSocket[] = []
@@ -67,7 +67,6 @@ async function openFirstSocket(): Promise<FakeWebSocket> {
 beforeEach(() => {
   vi.useFakeTimers()
   FakeWebSocket.instances = []
-  __resetHeartbeatForTests()
 })
 
 afterEach(() => {
@@ -75,6 +74,47 @@ afterEach(() => {
 })
 
 describe("ws-reconciler heartbeat", () => {
+  it("advertises heartbeats on connect and detects loss before the first pong", async () => {
+    const rec = makeReconciler()
+    try {
+      const ws = await openFirstSocket()
+      expect(new URL(ws.url).searchParams.get("heartbeat")).toBe("1")
+      ws.receive({ t: "token.expiry", expiresAt: null, heartbeat: true })
+      await vi.advanceTimersByTimeAsync(INTERVAL + TIMEOUT)
+      expect(ws.pings()).toBe(1)
+      expect(ws.closedWith?.code).toBe(4000)
+      expect(FakeWebSocket.instances).toHaveLength(2)
+    } finally { rec.close() }
+  })
+
+  it("does not advertise heartbeats when the timer is disabled", async () => {
+    const rec = createWsReconciler({
+      projectId: "p1", baseUrl: "https://sync.example.com",
+      getToken: async () => "tok", webSocketCtor: FakeWsCtor, heartbeatIntervalMs: 0,
+    }, {})
+    try {
+      const ws = await openFirstSocket()
+      expect(new URL(ws.url).searchParams.has("heartbeat")).toBe(false)
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(ws.pings()).toBe(0)
+    } finally { rec.close() }
+  })
+
+  it("does not use another connection's pong to evict a quiet legacy peer", async () => {
+    const first = makeReconciler()
+    const legacy = makeReconciler()
+    try {
+      const ws = await openFirstSocket()
+      const old = FakeWebSocket.instances[1]
+      old.open()
+      old.receive({ t: "token.expiry", expiresAt: null })
+      ws.receive({ t: "pong" })
+      await vi.advanceTimersByTimeAsync(INTERVAL + TIMEOUT)
+      expect(ws.closedWith?.code).toBe(4000)
+      expect(old.closedWith).toBeNull()
+    } finally { first.close(); legacy.close() }
+  })
+
   it("pings on every interval while open", async () => {
     const rec = makeReconciler()
     const ws = await openFirstSocket()

@@ -77,7 +77,7 @@ export interface ConnectionAttachment {
   rowsWalled: boolean
   /** Epoch ms of the last frame the DO itself handled on this socket. */
   lastSeenAt: number
-  /** Whether this socket has ever been seen to heartbeat. */
+  /** Whether this socket advertised heartbeats or sent a ping. */
   heartbeatSeen: boolean
   /** The connection's presence row, minus any live draft text. */
   presence: PresenceState
@@ -202,7 +202,11 @@ export function nextSweepDeadlineAt(input: SweepDeadlineInput): number | null {
   for (const lock of input.locks) consider(lock.expiresAt)
   for (const conn of input.connections) {
     if (conn.tokenExpiresAt !== null) consider(conn.tokenExpiresAt)
-    if (conn.heartbeatSeen) consider(conn.lastSeenAt + ttl)
+    // Older clients may ping without announcing it on connect. Automatic
+    // replies don't wake us. Inspect the runtime once before token expiry,
+    // without repeatedly waking for a quiet client that never pings.
+    const due = conn.lastSeenAt + ttl
+    if (conn.heartbeatSeen || (conn.tokenExpiresAt !== null && due > input.now)) consider(due)
   }
   if (earliest === null) return null
   return Math.max(earliest, input.now + minDelay)

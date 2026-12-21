@@ -165,6 +165,16 @@ describe("nextSweepDeadlineAt", () => {
     ).toBe(NOW + 12_000)
   })
 
+  it("looks for runtime-answered pings before token expiry without repeatedly waking for a legacy socket", () => {
+    const tokenExpiresAt = NOW + 15 * 60_000
+    const fresh = socket({ tokenExpiresAt })
+    const due = NOW + PRESENCE_HEARTBEAT_TTL_MS
+    expect(nextSweepDeadlineAt({ now: NOW, locks: [], connections: [fresh] })).toBe(due)
+    expect(nextSweepDeadlineAt({ now: due, locks: [], connections: [fresh] })).toBe(tokenExpiresAt)
+    const seen = foldAutoResponse(fresh, new Date(NOW + 25_000))
+    expect(nextSweepDeadlineAt({ now: due, locks: [], connections: [{ ...fresh, ...seen }] })).toBe(due + 25_000)
+  })
+
   it("arms for a token expiry ahead of a later lease", () => {
     expect(
       nextSweepDeadlineAt({

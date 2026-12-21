@@ -13,12 +13,10 @@ const SAMPLE_MD = path.resolve(__dirname, "../../fixtures/sample.md")
  * AQU-633 (part C fix) — the rose "reason" banner surfaces a validate 403.
  *
  * With allowSelfValidation=false, editing must not auto-validate the
- * contributor's own work. If they then explicitly try to validate that work,
- * the server returns a 403 ("self-validation is not allowed on this project")
- * and the client quarantines the event. BEFORE the fix this silently reverted
- * behind a bare "N failed" pill; AFTER the fix, the records-derived banner
- * explains WHY. This spec verifies the auto-validation gate, wire-level 403,
- * reverted UI state, and explanatory banner.
+ * contributor's own work, and the toggle is disabled. A validation already
+ * queued when the owner changes the rule can still reach the server. Hold
+ * that request until the new rule is saved, then check the real rejection,
+ * reverted state, retained record and explanatory banner.
  */
 test("AQU-633: a self-validate 403 surfaces the reason banner (not a silent revert)", async ({
   alice,
@@ -57,7 +55,8 @@ test("AQU-633: a self-validate 403 surfaces the reason banner (not a silent reve
   const selfSwitch = alice.getByRole("switch").first()
   await expect(selfSwitch).toBeVisible({ timeout: 10_000 })
   // AQU-2262: no Save bar; the switch saves as it is flipped.
-  if ((await selfSwitch.getAttribute("aria-checked")) === "true") {
+  async function setSelfValidation(allowed: boolean) {
+    if ((await selfSwitch.getAttribute("aria-checked")) === String(allowed)) return
     const savePatch = alice.waitForResponse(
       (r) =>
         /\/api\/v2\/projects\/[^/]+\/settings/.test(r.url()) &&
@@ -67,8 +66,9 @@ test("AQU-633: a self-validate 403 surfaces the reason banner (not a silent reve
     await selfSwitch.click()
     const patchResp = await savePatch
     expect(patchResp.status(), "settings PATCH should persist").toBeLessThan(300)
+    await expect(selfSwitch).toHaveAttribute("aria-checked", String(allowed))
   }
-  await expect(selfSwitch).toHaveAttribute("aria-checked", "false")
+  await setSelfValidation(false)
 
   // ── 3. Bob edits while self-validation is disabled ─────────────────────────
   // Navigate directly to the imported file and let Workspace's editor and
@@ -77,29 +77,43 @@ test("AQU-633: a self-validate 403 surfaces the reason banner (not a silent reve
   await bob.goto(`/project/${projectId}/editor/file/${fileId}`)
   const bobWs = new Workspace(bob)
   await bobWs.waitForEditor()
-  await bobWs.editCell(0, "Bob's translation of cell zero")
+  const translation = "Bob’s translation of cell zero"
+  await bobWs.editCell(0, translation)
 
   // The edit itself must remain unvalidated. The focused unit test covers the
   // negative emit decision; this assertion verifies the corresponding UI state.
   const bobToggle = bobWs.validationToggle(0)
   await bobWs.cellRow(0).hover()
   await expect(bobToggle).toHaveAttribute("aria-pressed", "false")
+  await expect(bobToggle).toBeDisabled()
 
-  // ── 4. Bob explicitly validates his own cell → expect server 403 ────────────
+  // Enable the action before queuing it. The editor correctly blocks it
+  // once it knows about the restriction.
+  await setSelfValidation(true)
+  await bob.reload()
+  await bobWs.waitForEditor()
   await bobWs.cellRow(0).hover()
-  await expect(bobToggle).toBeVisible({ timeout: 10_000 })
-
-  const validateResp = bob.waitForResponse(
-    (r) =>
-      r.url().includes("/events") &&
-      r.request().method() === "POST" &&
-      (r.request().postData()?.includes("cell.validate") ?? false),
-    { timeout: 20_000 },
+  await expect(bobToggle).toBeEnabled()
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await bob.route(/\/events$/, async route => {
+    if (route.request().postData()?.includes("cell.validate")) await gate
+    await route.continue()
+  })
+  const sending = bob.waitForRequest(r =>
+    r.url().endsWith("/events") && r.method() === "POST" &&
+    (r.postData()?.includes("cell.validate") ?? false),
   )
-  await bobToggle.focus()
-  await bob.keyboard.press("Space")
-
-  const resp = await validateResp
+  let validation
+  try {
+    const [request] = await Promise.all([sending, bobToggle.click()])
+    validation = request
+    await setSelfValidation(false)
+  } finally {
+    release()
+  }
+  const resp = await validation.response()
+  if (!resp) throw new Error("The queued validation did not reach the server")
   const body = await resp.json()
   console.log(`[AQU-633] explicit validate → POST /events ${resp.status()}:`, JSON.stringify(body))
 
@@ -118,4 +132,17 @@ test("AQU-633: a self-validate 403 surfaces the reason banner (not a silent reve
   const banner = bob.getByText(/wasn't saved|weren't saved/i)
   await expect(banner).toBeVisible({ timeout: 15_000 })
   await expect(banner).toContainText(/validating your own translation wasn't allowed/i)
+  expect(await bobWs.readTargetText(0)).toBe(translation)
+  const retained = await bob.evaluate(id => new Promise((resolve, reject) => {
+    const open = indexedDB.open("aquilla-cqrs-outbox")
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const row = db.transaction("outbox").objectStore("outbox").get(id)
+      row.onsuccess = () => resolve(row.result)
+      row.onerror = () => reject(row.error)
+      db.close()
+    }
+  }), body.rejected[0].id)
+  expect(retained).toMatchObject({ status: "failed", lastError: { status: 403 }, event: { kind: "cell.validate" } })
 })

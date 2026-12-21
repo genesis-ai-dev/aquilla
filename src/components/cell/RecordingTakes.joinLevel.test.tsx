@@ -92,14 +92,21 @@ describe("Join from the Recording tab hands the pieces' volume and fades on", ()
       { gainDb: 6, fadeInMs: 300, fadeOutMs: null },
       { gainDb: 6, fadeInMs: null, fadeOutMs: 500 },
     ))
-    expect(call.level).toEqual({ gainDb: 6, fadeInMs: 300, fadeOutMs: 500 })
+    // AQU-2668: one level throughout is a flat volume and no line.
+    expect(call.level).toEqual({ gainDb: 6, fadeInMs: 300, fadeOutMs: 500, gainPoints: null })
   })
 
-  it("a cut stored the old way (the first piece holding all three, the second none): the same", async () => {
+  // AQU-2668 (Sam, Nov 19) replaced AQU-2494's "the level undoing the cut
+  // would give it": the joined take plays as the pieces did, so the first
+  // piece's +6 dB and the second piece's flat level are stitched with a 10 ms
+  // ramp at the seam (1.5 s). Fades as before. Same rule as
+  // join-pieces.levels.test.ts's "a cut stored the old way".
+  it("a cut stored the old way (the first piece holding all three, the second none): the joined take plays as the pieces did", async () => {
     const call = await joinFromTheTab(lineAsTheTableHasIt(
       { gainDb: 6, fadeInMs: 300, fadeOutMs: 500 },
       { gainDb: null, fadeInMs: null, fadeOutMs: null },
     ))
-    expect(call.level).toEqual({ gainDb: 6, fadeInMs: 300, fadeOutMs: 500 })
+    expect(call.level).toMatchObject({ fadeInMs: 300, fadeOutMs: 500 })
+    expect((call.level as { gainPoints: unknown }).gainPoints).toEqual([{ atMs: 1495, db: 6 }, { atMs: 1505, db: 0 }])
   })
 })

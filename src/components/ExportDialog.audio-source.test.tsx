@@ -250,22 +250,46 @@ describe("recordings on lines with no start time", () => {
     endTime: undefined,
   })
 
-  it("are counted by line, and by character says why it cannot place them", async () => {
+  // AQU-2488: a book with no times and no source recording has nothing to
+  // follow, so the workspace hands the window "follows its recordings"
+  // (resolveFileTimingMode, nothingToFollow): every verse's take has a place,
+  // in By character as in By line.
+  it("are counted in a book, which follows its recordings, by character and by line alike", async () => {
     render(
       <ExportDialog
         {...BASE_PROPS}
         cells={[verse("v1"), verse("v2"), verse("v3")]}
         audioCells={undefined}
+        timingMode="audioFirst"
       />,
     )
     chooseAudioByCharacter()
     const preview = within(await screen.findByTestId("export-character-preview"))
     expect(preview.queryByText(/Nothing is recorded yet/)).toBeNull()
-    expect(preview.getByTestId("export-nothing-to-preview")).toHaveTextContent(/3 recordings have no start time/)
+    expect(await preview.findByText(/3 lines/)).toBeInTheDocument()
+    expect(preview.queryByTestId("export-nothing-to-preview")).toBeNull()
 
-    // By line writes an untimed take as it is, so there it is a line like any other.
     fireEvent.click(screen.getByText("Audio by line"))
     expect(await preview.findByText(/3 lines/)).toBeInTheDocument()
     expect(preview.queryByTestId("export-nothing-to-preview")).toBeNull()
+  })
+
+  // In a file that follows its source a line with no time has no place in
+  // any audio export, By line included; the window says so in true words,
+  // and the Export button stays live (the export then says why).
+  it("in a file that follows its source, says they have no place, and still offers the export", async () => {
+    render(
+      <ExportDialog
+        {...BASE_PROPS}
+        cells={[verse("v1"), verse("v2"), verse("v3")]}
+        audioCells={undefined}
+        timingMode="dubbing"
+      />,
+    )
+    chooseAudioByCharacter()
+    const preview = within(await screen.findByTestId("export-character-preview"))
+    expect(preview.queryByText(/Nothing is recorded yet/)).toBeNull()
+    expect(preview.getByTestId("export-nothing-to-preview")).toHaveTextContent(/3 recordings are on lines with no time/)
+    expect(screen.getByRole("button", { name: /^Export$/i })).toBeEnabled()
   })
 })

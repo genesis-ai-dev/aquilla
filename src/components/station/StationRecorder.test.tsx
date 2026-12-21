@@ -23,7 +23,9 @@ vi.mock("@/lib/store/recording-countdown-pref", () => ({
   useRecordingCountdownSpeed: () => "off",
 }))
 vi.mock("@/lib/audio/decode-mono", () => ({ TARGET_RATE: 48000, decodeToMono48k: async () => new Float32Array(48000 * 2) }))
-vi.mock("@/lib/audio/bytes-cache", () => ({ audioCachePutBlob: async () => {} }))
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCachePutBlob: async () => {} }))
 
 const { useStationRecorder } = await import("./StationRecorder")
 

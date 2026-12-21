@@ -11,7 +11,7 @@
 // `data-fit="give"` (the date), which give way first. The whole sentence stays
 // the hover text and what a screen reader reads.
 
-import { useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { CheckCheck } from "lucide-react"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { cn } from "@/lib/utils"
@@ -75,39 +75,56 @@ export function PiecesApproved({
   const shownRef = useRef<HTMLSpanElement | null>(null)
   const formsRef = useRef<HTMLSpanElement | null>(null)
 
-  // Measured after every render (a rename, a new length, the date arriving)
-  // and whenever the row changes size. The room it works out does not depend
-  // on the form shown, so the choice never flips back and forth.
-  useLayoutEffect(() => {
-    if (!fit) return
-    const measure = () => {
-      const text = rootRef.current?.closest("[data-fit-row]")?.querySelector<HTMLElement>("[data-fit-text]")
-      const shown = shownRef.current
-      const forms = formsRef.current
-      if (!text || !shown || !forms) return
-      const formWidth = (f: PiecesCountForm) => {
-        const el = forms.querySelector<HTMLElement>(`[data-count-form="${f}"]`)
-        return el ? Math.ceil(widthOf(el)) : 0
+  const sentence = counted ? t("editor.recordingTab.piecesApproved", { approved: counted.approved, count: counted.total }) : ""
+  const text: Record<PiecesCountForm, string> = counted
+    ? {
+        long: sentence,
+        short: t("editor.recordingTab.piecesApprovedShort", { approved: counted.approved, count: counted.total }),
+        tiny: t("editor.recordingTab.piecesApprovedTiny", { approved: counted.approved, count: counted.total }),
       }
-      const room = widthOf(shown) + spareBeside(text)
-      setForm(pickPiecesCountForm(room, { long: formWidth("long"), short: formWidth("short"), tiny: formWidth("tiny") }))
+    : { long: "", short: "", tiny: "" }
+
+  // The room it works out does not depend on the form shown, so the choice
+  // never flips back and forth.
+  const measure = useCallback(() => {
+    const text = rootRef.current?.closest("[data-fit-row]")?.querySelector<HTMLElement>("[data-fit-text]")
+    const shown = shownRef.current
+    const forms = formsRef.current
+    if (!text || !shown || !forms) return
+    const formWidth = (f: PiecesCountForm) => {
+      const el = forms.querySelector<HTMLElement>(`[data-count-form="${f}"]`)
+      return el ? Math.ceil(widthOf(el)) : 0
     }
-    measure()
+    const room = widthOf(shown) + spareBeside(text)
+    setForm(pickPiecesCountForm(room, { long: formWidth("long"), short: formWidth("short"), tiny: formWidth("tiny") }))
+  }, [])
+  const present = counted != null
+  // AQU-2838 (slow machines): measured when its own words change (the
+  // counts, the language), not after every render: each measure forces a
+  // layout, and with many split takes on screen typing forced one per row.
+  useLayoutEffect(() => {
+    if (fit && present) measure()
+  }, [fit, present, measure, text.long, text.short, text.tiny])
+  // …and when the row changes size, or the text beside it changes (a rename,
+  // a new length, the date arriving): one observer of each, made once and
+  // disconnected on unmount.
+  useLayoutEffect(() => {
+    if (!fit || !present) return
     const row = rootRef.current?.closest("[data-fit-row]")
-    if (!row || typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(measure)
-    observer.observe(row)
-    return () => observer.disconnect()
-  })
+    if (!row) return
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => measure())
+    resize?.observe(row)
+    const beside = row.querySelector("[data-fit-text]")
+    const mutation = beside && typeof MutationObserver !== "undefined" ? new MutationObserver(() => measure()) : null
+    if (beside) mutation?.observe(beside, { childList: true, subtree: true, characterData: true })
+    return () => {
+      resize?.disconnect()
+      mutation?.disconnect()
+    }
+  }, [fit, present, measure])
 
   if (!counted) return null
   const all = counted.approved === counted.total
-  const sentence = t("editor.recordingTab.piecesApproved", { approved: counted.approved, count: counted.total })
-  const text: Record<PiecesCountForm, string> = {
-    long: sentence,
-    short: t("editor.recordingTab.piecesApprovedShort", { approved: counted.approved, count: counted.total }),
-    tiny: t("editor.recordingTab.piecesApprovedTiny", { approved: counted.approved, count: counted.total }),
-  }
   const shownForm = fit ? form : "long"
   return (
     <span

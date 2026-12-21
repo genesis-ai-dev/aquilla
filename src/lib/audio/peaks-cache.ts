@@ -3,8 +3,8 @@
 // first two characters of the sanitized id so individual directories stay
 // small as the cache grows.
 
-import { createOpfsFs, type OpfsFs } from "@/lib/fs/opfs-fs"
-import { markOpfsUnavailable } from "@/lib/storage/opfs-availability"
+import type { OpfsFs } from "@/lib/fs/opfs-fs"
+import { openDeviceFs } from "@/lib/fs/device-fs"
 
 let rootFsCache: OpfsFs | null = null
 
@@ -13,18 +13,12 @@ let rootFsCache: OpfsFs | null = null
 // audio stack can still stream and decode without persistence.
 async function rootFs(): Promise<OpfsFs | null> {
   if (rootFsCache) return rootFsCache
-  try {
-    const handle = await navigator.storage?.getDirectory?.()
-    if (!handle) {
-      markOpfsUnavailable()
-      return null
-    }
-    rootFsCache = createOpfsFs(handle)
-    return rootFsCache
-  } catch {
-    markOpfsUnavailable()
-    return null
-  }
+  // AQU-2835: OPFS where the page can write it, else IndexedDB (Safari below
+  // 26), else no cache (device-fs.ts).
+  const opened = await openDeviceFs()
+  if (!opened) return null
+  rootFsCache = opened.fs
+  return rootFsCache
 }
 
 export function __setRootForTests(fs: OpfsFs | null): void {

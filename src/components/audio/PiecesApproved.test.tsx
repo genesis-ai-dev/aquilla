@@ -9,7 +9,7 @@
 // measures its row exactly as it does in a browser, from these numbers.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { render, screen, waitFor } from "@testing-library/react"
 import { I18nProvider } from "@/lib/i18n/I18nProvider"
 import { PiecesApproved, pickPiecesCountForm } from "./PiecesApproved"
 
@@ -131,5 +131,48 @@ describe("PiecesApproved in a narrow row", () => {
       </I18nProvider>,
     )
     expect(screen.getByTestId("count")).toHaveTextContent(/^0 of 2 pieces validated$/)
+  })
+})
+
+// AQU-2838 (slow machines): measuring forces a layout, so it happens when the
+// count's own words change or the row changes, not after every render; the
+// row's observer is made once and disconnected when the count goes.
+describe("PiecesApproved measures only when something changed", () => {
+  it("makes one size observer, keeps it across renders, and disconnects it on unmount", () => {
+    let made = 0
+    let disconnected = 0
+    vi.stubGlobal("ResizeObserver", class {
+      constructor() { made++ }
+      observe() {}
+      disconnect() { disconnected++ }
+    })
+    try {
+      const view = drawAt(82 + 100)
+      const styles = vi.spyOn(window, "getComputedStyle")
+      for (let i = 0; i < 5; i++) {
+        view.rerender(
+          <I18nProvider>
+            <Row />
+          </I18nProvider>,
+        )
+      }
+      expect(styles).not.toHaveBeenCalled()
+      expect(made).toBe(1)
+      expect(disconnected).toBe(0)
+      view.unmount()
+      expect(disconnected).toBe(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("measures again when the text beside it changes", async () => {
+    const view = drawAt(82 + 115 + 4 + 1)
+    expect(screen.getByTestId("count")).toHaveAttribute("data-form", "long")
+    // the name grows by 40 px: the long form no longer fits
+    const name = view.container.querySelector<HTMLElement>("[data-px='51']")!
+    name.dataset.px = String(NAME_PX + 40)
+    name.textContent = "Take 12, the long one"
+    await waitFor(() => expect(screen.getByTestId("count")).toHaveAttribute("data-form", "short"))
   })
 })

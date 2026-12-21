@@ -355,4 +355,17 @@ describe("FileRow — hover only names", () => {
     await expectTooltip(sparkle, "Apply rename suggestion")
     expect(screen.getByRole("tooltip").textContent).not.toContain("cleaner name")
   })
+
+  it("renders a subtle link indicator when a file is linked from organization files", () => {
+    const { container } = renderRow({
+      file: makeFile({
+        name: "Key-Terms.md",
+        orgFileLink: { orgId: 1, nodeId: "org-node-1", versionNumber: 1 },
+      }),
+    })
+    expect(container.querySelector('[data-org-linked="true"]')).not.toBeNull()
+    expect(
+      screen.getByLabelText("Linked from organization files"),
+    ).toBeInTheDocument()
+  })
 })

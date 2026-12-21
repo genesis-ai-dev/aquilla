@@ -656,41 +656,39 @@ describe("the same rule everywhere (siblings)", () => {
     expect(moved.targetPieces?.map((p) => p.atSec)).toEqual([0, 2])
   })
 
-  // AQU-2432 (review, Nov 9): a hidden line stays hidden — no marker — so a
-  // drag must not be able to change it silently: looking for the empty line
-  // to narrow, it passes over hidden lines. A room a hidden line already has
-  // stored still lays it out exactly as before (it keeps its place and
-  // length, faded, like any hidden line).
+  // AQU-2503 (Sam, Nov 9): a hidden line is gone from the timeline, as a
+  // removed one is: it takes no time, so the lines after it close up and a
+  // drag never meets it. The room it has stored is kept on it, untouched, for
+  // when it is shown again.
   describe("hidden lines", () => {
     const hide = (c: CellData) => ({ ...c, hidden: true }) as CellData
+    const laidOut = (cells: CellData[]) =>
+      layoutOf(cells).programme!.slots.map((sl) => [sl.cellId, sl.startSec, sl.startSec + sl.slotLenSec])
 
-    it("a drag against a hidden empty line changes no room: the take stops at its own line's start", () => {
+    it("a hidden empty line takes no time: the next take meets the take before it, and no room is changed", () => {
       const cells = [bookLine("a", { take: { durationMs: 5_000 } }), hide(bookLine("b")), bookLine("c", { take: { durationMs: 6_000 } })]
+      expect(laidOut(cells)).toEqual([["a", 0, 5], ["c", 5, 11]])
       const layout = layoutOf(cells)
       expect(layout.moveBounds(cells[2], cells[2].attachments?.[takeId("c")], takeId("c"))?.roomFloorSec).toBeUndefined()
-      const { rooms, to } = drag(cells, "c", 6)
-      expect(to).toBe(9)
+      const { rooms, to } = drag(cells, "c", 3)
+      expect(to).toBe(3) // pulled back over a's take, as against any recorded line
       expect(rooms).toBeNull()
     })
 
-    it("past a hidden empty line, the empty line before it is the one narrowed, and the hidden one keeps its width", () => {
+    it("past a hidden line, the empty line before it is the one narrowed", () => {
       const cells = [bookLine("a", { take: { durationMs: 5_000 } }), bookLine("b"), hide(bookLine("h")), bookLine("c", { take: { durationMs: 6_000 } })]
-      expect(spans(cells)).toEqual([[0, 5], [5, 9], [9, 13], [13, 19]])
-      expect(drag(cells, "c", 11).rooms).toEqual([{ cellId: "b", roomMs: 2_000 }])
+      expect(laidOut(cells)).toEqual([["a", 0, 5], ["b", 5, 9], ["c", 9, 15]])
+      expect(drag(cells, "c", 7).rooms).toEqual([{ cellId: "b", roomMs: 2_000 }])
       const all = drag(cells, "c", 0)
-      expect(all.to).toBe(9) // a's end, plus the hidden line's 4 s
+      expect(all.to).toBe(5) // a's end: b's room closes, and nothing of h is in the way
       expect(all.rooms).toEqual([{ cellId: "b", roomMs: 0 }])
-      expect(spans(withRooms(cells, all.rooms!))).toEqual([[0, 5], [5, 5], [5, 9], [9, 15]])
-      // Giving room back passes over it too.
-      expect(drag(withRooms(cells, all.rooms!), "c", 11).rooms).toEqual([{ cellId: "b", roomMs: 2_000 }])
     })
 
-    it("a room a hidden line already has still lays it out as it did; a drag neither changes nor clears it", () => {
+    it("a room a hidden line has stored is neither read nor changed while it is hidden", () => {
       const cells = [bookLine("a", { take: { durationMs: 5_000 } }), hide(bookLine("h", { roomMs: 1_000 })), bookLine("c", { take: { durationMs: 6_000 } })]
-      expect(spans(cells)).toEqual([[0, 5], [5, 6], [6, 12]])
-      expect(drag(cells, "c", 9).rooms).toBeNull()
-      const stale = [bookLine("a", { take: { durationMs: 5_000 } }), hide(bookLine("h", { roomMs: 60_000 })), bookLine("c", { take: { durationMs: 6_000 } })]
-      expect(drag(stale, "c", 11).rooms).toBeNull()
+      expect(laidOut(cells)).toEqual([["a", 0, 5], ["c", 5, 11]])
+      expect(drag(cells, "c", 3).rooms).toBeNull()
+      expect(cells[1].recordingsRoomMs).toBe(1_000)
     })
   })
 
@@ -725,7 +723,7 @@ describe("the same rule everywhere (siblings)", () => {
     const played = playedProgramme(cells)!
     const b = played.programme.slots[1]
     expect(b.slotLenSec).toBe(0)
-    expect(slotHasNothingToPlay(b, played.hiddenCellIds, played.underLayers)).toBe(true)
+    expect(slotHasNothingToPlay(b, played.underLayers)).toBe(true)
     expect(played.programme.totalSec).toBe(11)
   })
 })

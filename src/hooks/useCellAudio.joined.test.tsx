@@ -13,7 +13,8 @@ import { encodeWavPcm16 } from "@/lib/audio/wav-encode"
 
 vi.mock("@/hooks/useFrontierSession", () => ({ useFrontierSession: () => ({ session: null }) }))
 const cached = vi.hoisted(() => ({ bytes: null as Uint8Array | null }))
-vi.mock("@/lib/audio/bytes-cache", () => ({
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: async () => cached.bytes,
   audioCachePut: async () => {},
   audioCacheEvict: async () => {},

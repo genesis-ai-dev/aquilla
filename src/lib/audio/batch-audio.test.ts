@@ -1,7 +1,7 @@
 // Tests for the batch transcribe-all / synth-all driver.
 // Verifies: filtering logic, sequential execution, progress tracking, cancel.
 
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import {
   runTranscribeAll,
   runSynthAll,
@@ -624,5 +624,71 @@ describe("runTranscribeAll reports each row (AQU-2375)", () => {
     const report = await runTranscribeAll({ cells: [take("c1")], projectId: "p1", session: null })
     expect(report.failed).toEqual([])
     expect(report.cancelled).toBe(true)
+  })
+})
+
+// AQU-2836: offline means pause, not fail. A hotspot that drops at row 7 of 55
+// used to fail the other 48 rows within seconds.
+describe("runTranscribeAll waits out a lost connection (AQU-2836)", () => {
+  const take = (id: string) => makeCell({
+    id,
+    selectedAudioId: `${id}-take`,
+    attachments: { [`${id}-take`]: { type: "audio", url: `frontier-audio://${id}-take.webm` } } as unknown as CellData["attachments"],
+  })
+  let online = true
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    online = true
+    vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("pauses a row the connection failed, says so in the banner, and goes on when back online", async () => {
+    const { transcribeCellOutcome } = await import("./transcribe")
+    let calls = 0
+    vi.mocked(transcribeCellOutcome).mockImplementation(async () => {
+      calls += 1
+      if (calls === 1) {
+        online = false
+        return { kind: "failed", message: "Load failed" }
+      }
+      return { kind: "done", words: 2 }
+    })
+    const run = runTranscribeAll({ cells: [take("c1")], projectId: "p1", session: null })
+    await vi.waitFor(() => expect(getBatchProgress()?.waitingForConnection).toBe(true))
+    expect(calls).toBe(1)
+
+    online = true
+    window.dispatchEvent(new Event("online"))
+    const report = await run
+    expect(report).toMatchObject({ total: 1, transcribed: 1, failed: [], cancelled: false })
+    expect(calls).toBe(2)
+    expect(getBatchProgress()).toBeNull()
+  })
+
+  it("Cancel ends the wait at once, and the row is not counted as failed", async () => {
+    const { transcribeCellOutcome } = await import("./transcribe")
+    vi.mocked(transcribeCellOutcome).mockImplementation(async () => {
+      online = false
+      return { kind: "failed", message: "Failed to fetch" }
+    })
+    const run = runTranscribeAll({ cells: [take("c1")], projectId: "p1", session: null })
+    await vi.waitFor(() => expect(getBatchProgress()?.waitingForConnection).toBe(true))
+    cancelBatchTranscribe()
+    const report = await run
+    expect(report).toMatchObject({ cancelled: true, failed: [], transcribed: 0 })
+    expect(transcribeCellOutcome).toHaveBeenCalledTimes(1)
+  })
+
+  it("a refusal from the server still fails the row at once", async () => {
+    const { transcribeCellOutcome } = await import("./transcribe")
+    vi.mocked(transcribeCellOutcome).mockImplementation(async () => ({ kind: "failed", message: "Hosted transcription failed (400). Try again." }))
+    const report = await runTranscribeAll({ cells: [take("c1")], projectId: "p1", session: null })
+    expect(report.failed.map((f) => f.cellId)).toEqual(["c1"])
+    expect(transcribeCellOutcome).toHaveBeenCalledTimes(1)
   })
 })

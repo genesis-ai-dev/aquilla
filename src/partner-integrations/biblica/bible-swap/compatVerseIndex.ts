@@ -22,7 +22,10 @@ import {
     iterateCsrAbs,
     iterateParagraphs,
 } from "./surgicalSwap";
-import { readChapterTransitionFromParagraph } from "./chapterBlocks";
+import {
+    isBackwardPsalmClosingMarker,
+    readChapterTransitionFromParagraph,
+} from "./chapterBlocks";
 
 export interface CompatVerseIndex {
     /** book code -> set of "chapter|verse" */
@@ -137,7 +140,8 @@ export function buildCompatVerseIndex(
                 para.appliedParagraphStyle,
                 para.bodyStart,
                 para.bodyEnd,
-                currentBook
+                currentBook,
+                currentChapter
             );
             if (chapterInPara && chapterInPara !== currentChapter) {
                 currentChapter = chapterInPara;
@@ -151,7 +155,8 @@ export function buildCompatVerseIndex(
             para.appliedParagraphStyle,
             para.bodyStart,
             para.bodyEnd,
-            currentBook
+            currentBook,
+            currentChapter
         );
         if (chapterInPara && chapterInPara !== currentChapter) {
             currentChapter = chapterInPara;
@@ -163,7 +168,18 @@ export function buildCompatVerseIndex(
                 const cnum = parseChapterMarkerContent(
                     collectContentText(storyXml, csr.absBodyStart, csr.absBodyEnd)
                 );
-                if (cnum && cnum !== currentChapter) {
+                if (
+                    cnum &&
+                    cnum !== currentChapter &&
+                    !isBackwardPsalmClosingMarker(
+                        storyXml,
+                        para.bodyStart,
+                        csr.absFullStart,
+                        currentBook,
+                        currentChapter,
+                        cnum
+                    )
+                ) {
                     currentChapter = cnum;
                     openVerse = null;
                 }

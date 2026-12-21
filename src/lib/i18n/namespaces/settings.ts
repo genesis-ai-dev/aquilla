@@ -34,6 +34,11 @@ export const settings = defineNamespace({
     // ── AQU-2259: the author name for edits made while signed out ──
     "settings.preferences.authorName.label": "Name when signed out",
     "settings.preferences.authorName.description": "Used as the author of your edits when you work without signing in.",
+    // ── AQU-2836: Preferences → General → Save data (src/lib/net/save-data.ts) ──
+    "settings.preferences.saveData.label": "Save data",
+    "settings.preferences.saveData.description": "Load less ahead of time, for a slow or paid connection.",
+    "settings.preferences.saveData.autoDescription": "On for now: an upload was slow. Turn it off if your connection is fine.",
+    "settings.preferences.saveData.autoOn": "Your connection looks slow, so Save data is on for now. You can turn it off in Preferences.",
     // ── AQU-2264: Preferences → Recording (RecordingPreferencesSection) ──
     // Title "Recording" → editor.expansion.recording; "Timeline" →
     // editor.timeline.title; the recorder rows' names and the countdown speeds →

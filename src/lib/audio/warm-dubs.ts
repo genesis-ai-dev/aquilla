@@ -157,6 +157,9 @@ export async function warmFileDubs(args: WarmFileDubsArgs): Promise<WarmFileDubs
           audioId: target.audioId,
           ext: target.ext,
           getSyncToken,
+          // (AQU-2501, browser re-check, D): a take whose last download failed
+          // is not asked for again by the warmer; its line opening asks.
+          orLastFailure: true,
         })
         // FORTIFY: bytes already paid for are ALWAYS kept — checking the
         // abort before the put threw away completed downloads on lens exit,

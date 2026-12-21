@@ -14,7 +14,8 @@ import { levelAt, type ClipLevels } from "@/lib/audio/mixer"
 vi.mock("@/hooks/useFrontierSession", () => ({ useFrontierSession: () => ({ session: { jwt: "j", username: "u" } }) }))
 vi.mock("@/lib/offline/connectivity", () => ({ isOnline: async () => null }))
 const cache = vi.hoisted(() => ({ bytes: null as Uint8Array | null }))
-vi.mock("@/lib/audio/bytes-cache", () => ({
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: async () => cache.bytes,
   audioCachePut: async () => {},
   audioCacheEvict: async () => {},

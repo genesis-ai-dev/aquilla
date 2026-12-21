@@ -16,6 +16,7 @@
 import { UserError } from "../errors/user-error"
 import { FRONTIER_API_URL } from "./sync-token"
 import type { LinkFileMatch } from "./link-file-match"
+import { fetchWithTimeout, type FetchTimeoutOptions } from "./fetch-timeout"
 
 export interface LinkedFileCopy {
   /** The copy's id in this project. */
@@ -35,6 +36,12 @@ export interface LinkedFileCopies {
   ownFiles: Array<{ id: string; name: string }>
 }
 
+/** AQU-2836: the two lists are reads: 20 s, tried again after 1 and 3 s. */
+const READ_LIMITS: FetchTimeoutOptions = { totalMs: 20_000, retryDelaysMs: [1_000, 3_000] }
+/** The join is recorded once and the sync does the work in rounds, so its
+ *  answer can take a while; not retried (the dialog's Retry is the person's). */
+const JOIN_LIMITS: FetchTimeoutOptions = { stallMs: 60_000, totalMs: 120_000 }
+
 function headers(jwt: string): Record<string, string> {
   return { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` }
 }
@@ -44,9 +51,10 @@ export async function fetchLinkedFileCopies(
   projectId: string,
   apiUrl: string = FRONTIER_API_URL,
 ): Promise<LinkedFileCopies> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${apiUrl}/api/v2/projects/${encodeURIComponent(projectId)}/link-source/copies`,
     { headers: headers(jwt) },
+    READ_LIMITS,
   )
   if (!res.ok) throw new UserError(res.status, await res.text().catch(() => ""), "project")
   const body = (await res.json()) as Partial<LinkedFileCopies>
@@ -64,9 +72,10 @@ export async function fetchReplaceTargets(
   sourceProjectId: string,
   apiUrl: string = FRONTIER_API_URL,
 ): Promise<Array<{ id: string; name: string }>> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${apiUrl}/api/v2/projects/${encodeURIComponent(projectId)}/link-source/replace-targets?sourceProjectId=${encodeURIComponent(sourceProjectId)}`,
     { headers: headers(jwt) },
+    READ_LIMITS,
   )
   if (!res.ok) throw new UserError(res.status, await res.text().catch(() => ""), "project")
   const body = (await res.json()) as { ownFiles?: Array<{ id: string; name: string }> }
@@ -86,9 +95,11 @@ export async function joinLinkedCopy(
   fileId: string,
   apiUrl: string = FRONTIER_API_URL,
 ): Promise<JoinLinkedCopyResult> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${apiUrl}/api/v2/projects/${encodeURIComponent(projectId)}/link-source/join`,
     { method: "POST", headers: headers(jwt), body: JSON.stringify({ copyFileId, fileId }) },
+    // Small body: sent by fetch, its answer timed on stall (useXhr off).
+    { ...JOIN_LIMITS, useXhr: false },
   )
   if (!res.ok) throw new UserError(res.status, await res.text().catch(() => ""), "project")
   return (await res.json()) as JoinLinkedCopyResult

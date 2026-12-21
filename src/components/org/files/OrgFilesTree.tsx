@@ -14,7 +14,10 @@ import {
   refuseMove,
   type OrgFileNodeDto,
   type OrgFileProjectDto,
+  type OrgFileVersionDto,
 } from "../../../../shared/org-files"
+import { OrgFileRowDetails } from "@/components/org/files/OrgFileRowDetails"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -50,19 +53,24 @@ type FlatRow =
     }
 
 export function OrgFilesTree({
+  jwt,
+  orgId,
   nodes,
   projects,
   query,
   canManage,
   openFolders,
   expandedAll,
+  expandedFileId,
   creatingFolder,
   drag,
   moveMenuNodeId,
+  preloadedVersionsByNode,
   onMoveMenuNodeIdChange,
   wasDragged,
   onRowPointerDown,
   onToggleFolder,
+  onToggleFile,
   onShowAllInFolder,
   onToggleProject,
   onOpenSettings,
@@ -70,20 +78,30 @@ export function OrgFilesTree({
   onMoveTo,
   onCreateFolder,
   onCancelCreateFolder,
+  onPreviewSource,
+  onPreviewProjectExport,
+  onReplaceFile,
+  onArchiveToggle,
+  onOpenDiff,
 }: {
+  jwt: string
+  orgId: number
   nodes: readonly OrgFileNodeDto[]
   projects: readonly OrgFileProjectDto[]
   query: string
   canManage: boolean
   openFolders: Readonly<Record<string, boolean>>
   expandedAll: Readonly<Record<string, boolean>>
+  expandedFileId: string | null
   creatingFolder: boolean
   drag: OrgDragState | null
   moveMenuNodeId: string | null
+  preloadedVersionsByNode?: Readonly<Record<string, readonly OrgFileVersionDto[]>>
   onMoveMenuNodeIdChange: (nodeId: string | null) => void
   wasDragged: () => boolean
   onRowPointerDown: (id: string, event: ReactPointerEvent<HTMLElement>) => void
   onToggleFolder: (folderId: string) => void
+  onToggleFile: (fileId: string) => void
   onShowAllInFolder: (folderId: string) => void
   onToggleProject: (nodeId: string, projectId: string, enabled: boolean) => void
   onOpenSettings: (folderId: string) => void
@@ -91,6 +109,15 @@ export function OrgFilesTree({
   onMoveTo: (nodeId: string, toParentId: string | null) => void
   onCreateFolder: (name: string) => Promise<void>
   onCancelCreateFolder: () => void
+  onPreviewSource: (nodeId: string, versionNumber?: number) => void
+  onPreviewProjectExport: (nodeId: string, projectId: string) => void
+  onReplaceFile: (nodeId: string, file: File) => Promise<void>
+  onArchiveToggle: (nodeId: string, archived: boolean) => Promise<void>
+  onOpenDiff: (
+    node: OrgFileNodeDto,
+    versions: readonly OrgFileVersionDto[],
+    targetVersion: number,
+  ) => void
 }) {
   const { t, locale } = useI18n()
   const q = query.trim().toLowerCase()
@@ -199,6 +226,8 @@ export function OrgFilesTree({
 
           const { node, depth, isOpen, nodeAncestors, movable } = row
           const isBeingDragged = drag?.id === node.id
+          const isFileExpanded = node.kind === "file" && expandedFileId === node.id
+          const isArchived = node.archivedAt != null
           const isFolderDropTarget =
             Boolean(drag) &&
             drag?.to === node.id &&
@@ -211,170 +240,216 @@ export function OrgFilesTree({
             <li
               key={node.id}
               role="treeitem"
-              aria-expanded={node.kind === "folder" ? isOpen : undefined}
+              aria-expanded={node.kind === "folder" ? isOpen : isFileExpanded}
               data-row={node.id}
               onPointerDown={(event) => onRowPointerDown(node.id, event)}
-              className={cn(
-                "group/row relative flex min-h-10 items-center gap-1.5 rounded-md pe-2 select-none hover:bg-accent/40 focus-within:bg-accent/40",
-                isFolderDropTarget && "bg-primary/10 ring-2 ring-inset ring-primary/60",
-                isBeingDragged && "opacity-45",
-              )}
-              style={{ paddingInlineStart: `${18 + depth * 20}px` }}
+              className="flex flex-col"
             >
-              {movable && (
-                <DropdownMenu
-                  open={moveMenuNodeId === node.id}
-                  onOpenChange={(open) => {
-                    if (open && wasDragged()) return
-                    onMoveMenuNodeIdChange(open ? node.id : null)
-                  }}
-                >
-                  <DropdownMenuTrigger
-                    data-grip="1"
-                    aria-label={t("org.files.moveLabel", { name: node.name })}
-                    render={
-                      <button
+              <div
+                className={cn(
+                  "group/row relative flex min-h-10 items-center gap-1.5 rounded-md pe-2 select-none hover:bg-accent/40 focus-within:bg-accent/40",
+                  isFolderDropTarget && "bg-primary/10 ring-2 ring-inset ring-primary/60",
+                  isBeingDragged && "opacity-45",
+                  isArchived && "opacity-65",
+                )}
+                style={{ paddingInlineStart: `${18 + depth * 20}px` }}
+              >
+                {movable && (
+                  <DropdownMenu
+                    open={moveMenuNodeId === node.id}
+                    onOpenChange={(open) => {
+                      if (open && wasDragged()) return
+                      onMoveMenuNodeIdChange(open ? node.id : null)
+                    }}
+                  >
+                    <DropdownMenuTrigger
+                      data-grip="1"
+                      aria-label={t("org.files.moveLabel", { name: node.name })}
+                      render={
+                        <button
+                          type="button"
+                          className="absolute inline-flex h-8 w-5 cursor-grab items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 hover:bg-accent focus-visible:opacity-100 data-popup-open:opacity-100 [@media(hover:none)]:opacity-100"
+                          style={{ insetInlineStart: `${1 + depth * 20}px` }}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                          }}
+                        />
+                      }
+                    >
+                      <GripVertical className="size-3.5" aria-hidden />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="start"
+                      data-nodrag="1"
+                      className="min-w-52"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel>{t("org.files.moveTo")}</DropdownMenuLabel>
+                        {places.length === 0 ? (
+                          <DropdownMenuItem disabled>
+                            {t("org.files.noOtherFolders")}
+                          </DropdownMenuItem>
+                        ) : (
+                          places.map((dest) => (
+                            <DropdownMenuItem
+                              key={dest.id ?? "root"}
+                              onClick={() => {
+                                onMoveMenuNodeIdChange(null)
+                                onMoveTo(node.id, dest.id)
+                              }}
+                            >
+                              {dest.name ?? t("nav.dock.filesTab")}
+                            </DropdownMenuItem>
+                          ))
+                        )}
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+
+                {node.kind === "folder" ? (
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => {
+                      if (!wasDragged()) onToggleFolder(node.id)
+                    }}
+                    className="flex min-h-10 min-w-0 items-center gap-2 rounded px-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <ChevronRight
+                      className={cn(
+                        "size-3.5 shrink-0 text-muted-foreground transition-transform",
+                        isOpen && "rotate-90",
+                      )}
+                      aria-hidden
+                    />
+                    <Folder className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    <span className="truncate text-sm font-normal text-foreground">
+                      {node.name}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    aria-expanded={isFileExpanded}
+                    onClick={() => {
+                      if (!wasDragged()) onToggleFile(node.id)
+                    }}
+                    className="flex min-h-10 min-w-0 items-center gap-2 rounded px-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <ChevronRight
+                      className={cn(
+                        "size-3.5 shrink-0 text-muted-foreground transition-transform",
+                        isFileExpanded && "rotate-90",
+                      )}
+                      aria-hidden
+                    />
+                    <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    <span className="truncate text-sm text-foreground">{node.name}</span>
+                    {node.versionNumber > 1 && (
+                      <Badge variant="soft" className="ms-0.5">
+                        v{node.versionNumber}
+                      </Badge>
+                    )}
+                    {isArchived && (
+                      <Badge variant="outline" className="ms-0.5">
+                        {t("org.files.archivedBadge")}
+                      </Badge>
+                    )}
+                  </button>
+                )}
+
+                {node.sourceProvider && (
+                  <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+                    {orgSourceProviderLabel(t, node.sourceProvider)}
+                  </span>
+                )}
+
+                {node.adminsOnly && (
+                  <AppTooltip content={t("org.files.adminsOnly")}>
+                    <span
+                      role="img"
+                      aria-label={t("org.files.adminsOnly")}
+                      className="inline-flex shrink-0 text-muted-foreground"
+                    >
+                      <Lock className="size-3.5" aria-hidden />
+                    </span>
+                  </AppTooltip>
+                )}
+
+                {canManage && node.kind === "folder" && node.sourceProvider && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("org.files.folderSettings")}
+                    data-nodrag="1"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onOpenSettings(node.id)
+                    }}
+                    className="size-7 text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                  >
+                    <SlidersHorizontal className="size-3.5" aria-hidden />
+                  </Button>
+                )}
+
+                {node.sourceProvider && node.sourceStatus === "lost" && (
+                  <span
+                    data-nodrag="1"
+                    className="inline-flex items-center gap-2 text-[13px] whitespace-nowrap text-destructive"
+                  >
+                    <span>{t("org.files.lostConnection")}</span>
+                    {canManage && (
+                      <Button
                         type="button"
-                        className="absolute inline-flex h-8 w-5 cursor-grab items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 hover:bg-accent focus-visible:opacity-100 data-popup-open:opacity-100 [@media(hover:none)]:opacity-100"
-                        style={{ insetInlineStart: `${1 + depth * 20}px` }}
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2.5 text-[13px] text-foreground"
                         onClick={(event) => {
                           event.stopPropagation()
+                          onReconnect(node.id)
                         }}
-                      />
-                    }
-                  >
-                    <GripVertical className="size-3.5" aria-hidden />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    align="start"
-                    data-nodrag="1"
-                    className="min-w-52"
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    <DropdownMenuGroup>
-                      <DropdownMenuLabel>{t("org.files.moveTo")}</DropdownMenuLabel>
-                      {places.length === 0 ? (
-                        <DropdownMenuItem disabled>
-                          {t("org.files.noOtherFolders")}
-                        </DropdownMenuItem>
-                      ) : (
-                        places.map((dest) => (
-                          <DropdownMenuItem
-                            key={dest.id ?? "root"}
-                            onClick={() => {
-                              onMoveMenuNodeIdChange(null)
-                              onMoveTo(node.id, dest.id)
-                            }}
-                          >
-                            {dest.name ?? t("nav.dock.filesTab")}
-                          </DropdownMenuItem>
-                        ))
-                      )}
-                    </DropdownMenuGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-
-              {node.kind === "folder" ? (
-                <button
-                  type="button"
-                  aria-expanded={isOpen}
-                  onClick={() => {
-                    if (!wasDragged()) onToggleFolder(node.id)
-                  }}
-                  className="flex min-h-10 min-w-0 items-center gap-2 rounded px-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <ChevronRight
-                    className={cn(
-                      "size-3.5 shrink-0 text-muted-foreground transition-transform",
-                      isOpen && "rotate-90",
+                      >
+                        {t("langquest.wizard.reconnect")}
+                      </Button>
                     )}
-                    aria-hidden
-                  />
-                  <Folder className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="truncate text-sm font-normal text-foreground">
-                    {node.name}
                   </span>
-                </button>
-              ) : (
-                <span className="flex min-w-0 items-center gap-2 ps-[26px] pe-1">
-                  <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="truncate text-sm text-foreground">{node.name}</span>
-                </span>
-              )}
+                )}
 
-              {node.sourceProvider && (
-                <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
-                  {orgSourceProviderLabel(t, node.sourceProvider)}
-                </span>
-              )}
+                <span className="flex-1" />
 
-              {node.adminsOnly && (
-                <AppTooltip content={t("org.files.adminsOnly")}>
-                  <span
-                    role="img"
-                    aria-label={t("org.files.adminsOnly")}
-                    className="inline-flex shrink-0 text-muted-foreground"
-                  >
-                    <Lock className="size-3.5" aria-hidden />
+                <UseInProjectsPopover
+                  node={node}
+                  ancestors={nodeAncestors}
+                  projects={projects}
+                  wasDragged={wasDragged}
+                  onToggleProject={onToggleProject}
+                />
+
+                {node.kind === "file" && (
+                  <span className="hidden min-w-20 shrink-0 text-right text-[13px] text-muted-foreground sm:inline">
+                    {formatRelativeTime(node.updatedAt, locale)}
                   </span>
-                </AppTooltip>
-              )}
+                )}
+              </div>
 
-              {canManage && node.kind === "folder" && node.sourceProvider && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("org.files.folderSettings")}
-                  data-nodrag="1"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onOpenSettings(node.id)
-                  }}
-                  className="size-7 text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-                >
-                  <SlidersHorizontal className="size-3.5" aria-hidden />
-                </Button>
-              )}
-
-              {node.sourceProvider && node.sourceStatus === "lost" && (
-                <span
-                  data-nodrag="1"
-                  className="inline-flex items-center gap-2 text-[13px] whitespace-nowrap text-destructive"
-                >
-                  <span>{t("org.files.lostConnection")}</span>
-                  {canManage && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-7 px-2.5 text-[13px] text-foreground"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        onReconnect(node.id)
-                      }}
-                    >
-                      {t("langquest.wizard.reconnect")}
-                    </Button>
-                  )}
-                </span>
-              )}
-
-              <span className="flex-1" />
-
-              <UseInProjectsPopover
-                node={node}
-                ancestors={nodeAncestors}
-                projects={projects}
-                wasDragged={wasDragged}
-                onToggleProject={onToggleProject}
-              />
-
-              {node.kind === "file" && (
-                <span className="hidden min-w-20 shrink-0 text-right text-[13px] text-muted-foreground sm:inline">
-                  {formatRelativeTime(node.updatedAt, locale)}
-                </span>
+              {isFileExpanded && (
+                <OrgFileRowDetails
+                  jwt={jwt}
+                  orgId={orgId}
+                  node={node}
+                  nodes={nodes}
+                  projects={projects}
+                  canManage={canManage}
+                  preloadedVersions={preloadedVersionsByNode?.[node.id]}
+                  onPreviewSource={onPreviewSource}
+                  onPreviewProjectExport={onPreviewProjectExport}
+                  onReplaceFile={onReplaceFile}
+                  onArchiveToggle={onArchiveToggle}
+                  onOpenDiff={onOpenDiff}
+                />
               )}
             </li>
           )

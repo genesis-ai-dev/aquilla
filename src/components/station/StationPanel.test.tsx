@@ -8,10 +8,14 @@ import { clearHistoryStoreForTests } from "@/lib/history/history-store"
 import { __resetStationTargetForTests, getStationTarget, openInStation } from "@/lib/station/target"
 import { getStationUi } from "@/lib/station/ui"
 import { StationSave } from "./StationEdits"
-import { StationHeader, StationPanel, approvalState, versionKinds, versionOf } from "./StationPanel"
+import { StationHeader, StationPanel, approvalState, stationSaveReach, versionKinds, versionOf } from "./StationPanel"
 import type { StationHost, StationTake } from "./station-host"
 
-vi.mock("@/lib/station/load", () => ({
+vi.mock("@/lib/station/load", async (orig) => ({
+  // AQU-2835: every export the real loader has (its limits, its refusal), with
+  // the loading itself replaced below.
+  ...(await orig<typeof import("@/lib/station/load")>()),
+  assertStationCanOpen: () => {},
   loadStationPcm: () => new Promise(() => {}),
   pcmKey: (u: string) => u,
 }))
@@ -484,7 +488,8 @@ describe("the Station", () => {
     render(<StationPanel host={makeHost(take)} visible />)
     const row = screen.getByTestId("station-status-row")
     expect(row.className).toMatch(/(^|\s)min-h-\[30px\](\s|$)/)
-    expect(row.className).toMatch(/(^|\s)pb-1\.5(\s|$)/)
+    // Sam, Nov 30: the space under the help line is a little more than the band over the lane.
+    expect(row.className).toMatch(/(^|\s)pb-5(\s|$)/)
   })
 
   it("opens the source recording to listen only, and says why (Q10)", () => {
@@ -519,5 +524,42 @@ describe("the Station", () => {
     const v2 = makeTake({ referenceAudioId: "t1.webm" })
     ;(v2.cell.attachments as Record<string, unknown>)["t1.webm"] = { url: "x", type: "audio" }
     expect(versionOf(v2)).toBe(2)
+  })
+})
+
+// AQU-2503 (Sam's call, review Nov 10, finding 11): a hidden line that plays the
+// same recording follows a save that reaches every line the person can see —
+// so, shown again, it never plays an old version — but it is never listed or
+// counted to them as a hidden line.
+describe("a save's reach, with a hidden line on the same recording (AQU-2503)", () => {
+  const on = (cellId: string, hidden = false): StationTake => ({ ...makeTake(), cell: { id: cellId, attachments: {} } as unknown as StationTake["cell"], ...(hidden ? { hidden: true } : {}) })
+  const ids = (takes: readonly StationTake[]) => takes.map((t) => t.cell.id)
+  const open = on("l2")
+
+  it("Save everywhere reaches the hidden line too, and names only the lines you can see", () => {
+    const reach = stationSaveReach({ placements: [open, on("l3", true), on("l5")], take: open, scope: "all" })
+    expect(ids(reach.targets)).toEqual(["l2", "l5", "l3"])
+    expect(ids(reach.shown)).toEqual(["l2", "l5"])
+  })
+
+  it("used on one line you can see: a save there reaches the hidden line, which is not named", () => {
+    const reach = stationSaveReach({ placements: [open, on("l3", true)], take: open, scope: "clip" })
+    expect(ids(reach.targets)).toEqual(["l2", "l3"])
+    expect(ids(reach.shown)).toEqual(["l2"])
+  })
+
+  it("for this clip only, of several you can see: the hidden line keeps what it has", () => {
+    const reach = stationSaveReach({ placements: [open, on("l3", true), on("l5")], take: open, scope: "clip" })
+    expect(ids(reach.targets)).toEqual(["l2"])
+  })
+
+  // Second review (Nov 10), finding 7: the open take's own line hidden while
+  // the Station is open on it. It is on screen there, so it is one of the
+  // lines the person sees: Save everywhere saves on it too, and names it.
+  it("the open take's line hidden meanwhile: Save everywhere saves on it too", () => {
+    const openHidden = on("l3", true)
+    const reach = stationSaveReach({ placements: [on("l2"), openHidden, on("l5")], take: openHidden, scope: "all" })
+    expect(ids(reach.targets)).toEqual(["l2", "l3", "l5"])
+    expect(ids(reach.shown)).toEqual(["l2", "l3", "l5"])
   })
 })

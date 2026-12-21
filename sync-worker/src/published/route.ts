@@ -1,4 +1,4 @@
-// A public, read-only copy of one translated file, in the JSON format Seed
+// A public, read-only copy of translated Scripture, in the JSON format Seed
 // Bible reads. Publishing is an export anyone on the internet can read, so:
 //   - the whole feature is off unless PUBLISHED_BIBLES_ENABLED is "true";
 //   - the project must opt in (`publishedBiblesEnabled`), checked when a link is
@@ -8,6 +8,9 @@
 //     or demoted creator's links stop working, as do archived projects' links;
 //   - only target text is served (see bible-api.ts).
 // The token sits in the path because Seed Bible drops query strings.
+import { reviewInput, reviewKey, sharedNotes } from "./annotations"
+import { manifest, scriptureFile, type Scope, type Passage } from "./manifest"
+import { parseUnitRef } from "../../../src/lib/bible-document/unit-ref"
 import { z } from "zod"
 import { verifyTokenForProject } from "../auth"
 import { checkProjectMembershipDetailed } from "../events/membership"
@@ -19,7 +22,7 @@ import { languageDefaultDirection } from "../../../db/shared/text-direction"
 import { loadVirtualSourceFile, type ManifestR2Bucket } from "../../../db/shared/virtual-source-store"
 import { laneDisplayName, laneLanguage, laneLanguageCode } from "../../../src/lib/lanes/lane-display"
 import {
-  availableTranslations, booksResponse, buildBooks, chapterResponse,
+  availableTranslations, booksResponse, chapterResponse,
   type PublishedLine, type TranslationMeta,
 } from "./bible-api"
 
@@ -30,17 +33,19 @@ export interface PublishedEnv {
   PUBLISHED_BIBLES_ENABLED?: string
 }
 
-interface PublishedRow {
-  token: string; project_id: string; file_id: string; lane_id: string; created_by: number | string
+interface PublishedRow extends Scope {
+  annotation_key: string | null
+  token: string; file_id: string | null; created_by: number | string
   name: string; revoked_at: number | string | null
 }
 
 const createSchema = z.object({
   projectId: z.string().min(1).max(256),
-  fileId: z.string().min(1).max(256),
+  fileId: z.string().min(1).max(256).optional(),
+  selection: z.array(z.string().min(1).max(256)).min(1).max(256).nullable().optional(),
   laneId: z.string().min(1).max(64),
   name: z.string().trim().min(1).max(120),
-}).strict()
+}).strict().refine(x => (x.fileId !== undefined) !== (x.selection !== undefined))
 
 const MAX_BODY_BYTES = 10_000
 const jsonError = (error: string, status: number) => Response.json({ error }, { status })
@@ -69,7 +74,7 @@ async function isEnabled(db: AquillaDb, projectId: string): Promise<boolean> {
 
 /** The file's lines in document order, hidden and deleted ones left out. */
 async function loadLines(
-  db: AquillaDb, r2: ManifestR2Bucket | undefined, row: Pick<PublishedRow, "project_id" | "file_id" | "lane_id">,
+  db: AquillaDb, r2: ManifestR2Bucket | undefined, row: Scope & { file_id: string }, passage?: Passage,
 ): Promise<PublishedLine[]> {
   const virtual = r2 ? await loadVirtualSourceFile(db, r2, row.project_id, row.file_id) : null
   let sources: Array<{ cellId: string; ref: string | null; type: string | null; paragraphStart: boolean; hidden: boolean }>
@@ -92,13 +97,29 @@ async function loadLines(
       paragraphStart: cell.paragraph_start === "true", hidden: cell.hidden_at !== null,
     })))
   }
+  sources = sources.filter(cell => !cell.hidden)
+  if (passage) {
+    // Unaddressed headings belong to the following verse.
+    let include = false
+    const selected = new Set<string>()
+    for (let i = sources.length - 1; i >= 0; i--) {
+      const cell = sources[i]
+      const unit = parseUnitRef(cell.ref)
+      if (cell.type !== "heading" && cell.type !== "paratext" && !unit.headingMarker && /^\d/.test(unit.label)) {
+        include = unit.chapter === passage.chapter && cell.ref?.split(" ")[0].toUpperCase() === passage.book
+      }
+      if (include) selected.add(cell.cellId)
+    }
+    sources = sources.filter(cell => selected.has(cell.cellId))
+  }
+  if (!sources.length) return []
   const { results: targets } = await db.prepare(`SELECT c.cell_id, c.value FROM cells c
     WHERE c.project_id = ? AND c.file_id = ? AND c.side = 'target' AND c.tombstoned_at IS NULL
-      AND c.lane_id = ?`)
-    .bind(row.project_id, row.file_id, row.lane_id).all<{ cell_id: string; value: string | null }>()
+      AND c.lane_id = ? AND c.cell_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`)
+    .bind(row.project_id, row.file_id, row.lane_id, JSON.stringify(sources.map(c => c.cellId))).all<{ cell_id: string; value: string | null }>()
   const textByCell = new Map(targets.map((cell) => [cell.cell_id, cell.value ?? ""]))
-  return sources.filter((cell) => !cell.hidden).map((cell) => ({
-    ref: cell.ref, type: cell.type, paragraphStart: cell.paragraphStart, text: textByCell.get(cell.cellId) ?? "",
+  return sources.map((cell) => ({
+    cellId: cell.cellId, ref: cell.ref, type: cell.type, paragraphStart: cell.paragraphStart, text: textByCell.get(cell.cellId) ?? "",
   }))
 }
 
@@ -150,6 +171,11 @@ async function readBody(request: Request): Promise<unknown> {
   try { return JSON.parse(text + decoder.decode()) as unknown } catch { return null }
 }
 
+function publication(db: AquillaDb, env: PublishedEnv, scope: Scope, passage?: Passage) {
+  return manifest(db, scope, (file_id, part) =>
+    loadLines(db, env.SNAPSHOTS, { ...scope, file_id }, part), passage)
+}
+
 async function manage(request: Request, url: URL, env: PublishedEnv, db: AquillaDb, secret: string): Promise<Response> {
   if (request.method !== "GET" && request.method !== "POST") return jsonError("Method not allowed", 405)
   const parsed = request.method === "POST" ? createSchema.safeParse(await readBody(request)) : null
@@ -162,37 +188,41 @@ async function manage(request: Request, url: URL, env: PublishedEnv, db: Aquilla
   }
   if (!parsed) {
     const { results } = await db.prepare(`SELECT p.token, p.name, p.file_id AS "fileId", f.name AS "fileName",
+        CASE WHEN p.file_id IS NULL THEN p.selection ELSE jsonb_build_array(p.file_id) END AS selection,
+        p.annotation_key IS NOT NULL AS "reviewEnabled",
         p.start_book AS "startBook", p.start_chapter AS "startChapter"
-      FROM published_bibles p JOIN files f ON f.project_id = p.project_id AND f.id = p.file_id
-      WHERE p.project_id = ? AND p.revoked_at IS NULL AND f.deleted_at IS NULL
+      FROM published_bibles p LEFT JOIN files f ON f.project_id = p.project_id AND f.id = p.file_id
+      WHERE p.project_id = ? AND p.revoked_at IS NULL AND (p.file_id IS NULL OR (f.id IS NOT NULL AND f.deleted_at IS NULL))
       ORDER BY p.created_at DESC LIMIT 100`).bind(projectId).all()
     const languages = (await targetLanes(db, projectId))
       .map((lane) => ({ laneId: lane.id, name: laneDisplayName(laneIdentity(lane)) }))
-    return Response.json({ published: results, languages })
+    const { results: files } = await db.prepare(`SELECT f.id AS "fileId", f.name
+      FROM files f WHERE f.project_id = ? AND ${scriptureFile} ORDER BY f.name, f.id`)
+      .bind(projectId).all()
+    return Response.json({ published: results, files, languages })
   }
   if (!await isEnabled(db, projectId)) {
     return jsonError("Turn on Public Bible links in this project's settings first.", 403)
   }
   const { fileId, laneId, name } = parsed.data
-  const file = await db.prepare("SELECT name FROM files WHERE project_id = ? AND id = ? AND deleted_at IS NULL")
-    .bind(projectId, fileId).first<{ name: string }>()
-  if (!file) return jsonError("That file is no longer available.", 404)
+  const selection = fileId ? [fileId] : parsed.data.selection ?? null
+  const scope = { project_id: projectId, lane_id: laneId, selection }
   if (!(await targetLanes(db, projectId)).some((lane) => lane.id === laneId)) {
     return jsonError("That language is no longer available.", 404)
   }
-  const books = buildBooks(await loadLines(
-    db, env.SNAPSHOTS, { project_id: projectId, file_id: fileId, lane_id: laneId },
-  ))
+  const { books, files } = await publication(db, env, scope)
+  if (selection && files.length !== selection.length) return jsonError("File unavailable.", 404)
   const start = books.flatMap((book) => book.chapters.map((chapter) => ({ book: book.id, chapter })))
     .find(({ chapter }) => chapter.numberOfVerses > 0)
   if (!start) return jsonError("This file has no translated Bible verses in that language.", 400)
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll("-", "")
-  await db.prepare(`INSERT INTO published_bibles 
-      (token, project_id, file_id, lane_id, created_by, name, start_book, start_chapter, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(token, projectId, fileId, laneId, auth.claims.userId, name, start.book, start.chapter.number, Date.now()).run()
+  await db.prepare(`INSERT INTO published_bibles
+      (token, project_id, file_id, lane_id, created_by, name, start_book, start_chapter, created_at, selection)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::text::jsonb)`)
+    .bind(token, projectId, fileId ?? null, laneId, auth.claims.userId, name, start.book, start.chapter.number, Date.now(),
+      selection ? JSON.stringify(selection) : null).run()
   return Response.json(
-    { token, name, fileId, fileName: file.name, startBook: start.book, startChapter: start.chapter.number },
+    { token, name, fileId, selection, fileName: files[0]?.name, startBook: start.book, startChapter: start.chapter.number },
     { status: 201 },
   )
 }
@@ -207,12 +237,14 @@ export async function handlePublishedRequest(
   const db = env.AQUILLA_PG
   if (url.pathname === "/published") return manage(request, url, env, db, env.SYNC_SECRET_KEY)
 
-  const route = /^\/published\/([a-f0-9]{64})\/(revoke|api\/(.+)\.json)$/.exec(url.pathname)
+  const route = /^\/published\/([a-f0-9]{64})\/(revoke|upgrade|loads|review|notes|api\/(.+)\.json)$/.exec(url.pathname)
   if (!route) return gone()
-  const row = await db.prepare(`SELECT p.token, p.project_id, p.file_id, p.lane_id, p.created_by, p.name, p.revoked_at
-    FROM published_bibles p JOIN files f ON f.project_id = p.project_id AND f.id = p.file_id AND f.deleted_at IS NULL
-    WHERE p.token = ?`).bind(route[1]).first<PublishedRow>()
+  const row = await db.prepare(`SELECT p.token, p.project_id, p.file_id, p.lane_id, p.created_by, p.name, p.revoked_at, p.selection, p.annotation_key
+    FROM published_bibles p LEFT JOIN files f ON f.project_id = p.project_id AND f.id = p.file_id
+    WHERE p.token = ? AND (p.file_id IS NULL OR (f.id IS NOT NULL AND f.deleted_at IS NULL))`).bind(route[1]).first<PublishedRow>()
   if (!row) return gone()
+  // Old workers can still insert a single-file link during a rolling deploy.
+  if (row.file_id !== null) row.selection = [row.file_id]
 
   if (route[2] === "revoke") {
     if (request.method !== "POST") return jsonError("Method not allowed", 405)
@@ -222,16 +254,60 @@ export async function handlePublishedRequest(
     return Response.json({ revoked: true })
   }
 
-  if (request.method !== "GET") return jsonError("Method not allowed", 405)
   if (row.revoked_at !== null || !await isEnabled(db, row.project_id) || !await mayPublish(db, row.project_id, Number(row.created_by))) return gone()
   const lane = (await targetLanes(db, row.project_id)).find((candidate) => candidate.id === row.lane_id)
   if (!lane) return gone()
   const meta = translationMeta(row, lane, mountPrefix)
-  const books = buildBooks(await loadLines(db, env.SNAPSHOTS, row))
-  if (route[3] === "available_translations") return Response.json(availableTranslations(meta, books))
-  if (route[3] === `${meta.id}/books`) return Response.json(booksResponse(meta, books))
+  if (!route[3]) {
+    const auth = await verifyTokenForProject(bearer(request), row.project_id, env.SYNC_SECRET_KEY)
+    if (!auth.ok || !await mayPublish(db, row.project_id, auth.claims.userId)) return gone()
+    if (route[2] === "loads" && request.method === "GET") {
+      const { results } = await db.prepare(`SELECT book, chapter, verses, loads
+        FROM published_chapter_loads WHERE token = ? ORDER BY book, chapter, verses`).bind(row.token).all()
+      return Response.json(results)
+    }
+    if (request.method !== "POST") return gone()
+    if (route[2] === "upgrade") {
+      await db.prepare("UPDATE published_bibles SET file_id = NULL, selection = NULL WHERE token = ?")
+        .bind(row.token).run()
+      return Response.json({ upgraded: true })
+    }
+    try {
+      if (route[2] === "review") {
+        const input = reviewInput.safeParse(await readBody(request))
+        if (!row.annotation_key && !input.success) return jsonError("Connect Seed Bible first.", 400)
+        const key = row.annotation_key ?? await reviewKey(db, row.token, input.data!.key)
+        return Response.json({ key }, { headers: { "Cache-Control": "no-store" } })
+      }
+      if (route[2] === "notes" && row.annotation_key) {
+        const notes = await sharedNotes(row.annotation_key, meta.id,
+          passage => publication(db, env, row, passage))
+        return Response.json(notes, { headers: { "Cache-Control": "no-store" } })
+      }
+    } catch {
+      return jsonError("Seed Bible feedback is unavailable.", 502)
+    }
+    return gone()
+  }
+  if (request.method !== "GET") return jsonError("Method not allowed", 405)
   const chapter = /^([^/]+)\/([1-3]?[A-Z]{2,3})\/(\d{1,3})$/.exec(route[3])
-  const found = chapter && chapter[1] === meta.id
-    ? chapterResponse(meta, books, chapter[2], Number(chapter[3])) : null
-  return found ? Response.json(found) : gone()
+  const passage = chapter && chapter[1] === meta.id
+    ? { book: chapter[2], chapter: Number(chapter[3]) } : undefined
+  if (!passage && route[3] !== "available_translations" && route[3] !== meta.id + "/books") return gone()
+  const { books } = await publication(db, env, row, passage)
+  if (!books.length) return gone()
+  if (!passage) return Response.json(route[3] === "available_translations"
+    ? availableTranslations(meta, books) : booksResponse(meta, books))
+  const found = chapterResponse(meta, books, passage.book, passage.chapter)
+  if (!found) return gone()
+  const verses = found.chapter.content.flatMap(item => item.type === "verse" ? [item.number] : [])
+  try {
+    await db.prepare(`INSERT INTO published_chapter_loads (token, book, chapter, verses)
+      VALUES (?, ?, ?, ?) ON CONFLICT (token, book, chapter, verses)
+      DO UPDATE SET loads = published_chapter_loads.loads + 1`)
+      .bind(row.token, passage.book, passage.chapter, JSON.stringify([...new Set(verses)])).run()
+  } catch {
+    console.warn("Could not count a published chapter load")
+  }
+  return Response.json(found)
 }

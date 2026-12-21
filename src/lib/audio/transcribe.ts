@@ -11,8 +11,9 @@ import { alignChunks } from "./timings"
 import { whisperLanguageFromTag } from "./language"
 import { noteModelDownloading, noteModelDownloadSettled } from "./prefetch"
 import { setTranscribeStatus } from "./transcribe-status"
-import { fetchCellAudio, parseFrontierAudioUrl, audioIdSeededWith } from "./upload"
-import { audioCacheGet, audioCachePut } from "./bytes-cache"
+import { parseFrontierAudioUrl, audioIdSeededWith } from "./upload"
+import { audioCacheGet } from "./bytes-cache"
+import { getTakeBytes } from "./take-bytes"
 import { applyCorrections } from "./transcript-corrections"
 import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { makeAudioSyncTokenFetcher } from "./sync-token-fetcher"
@@ -95,6 +96,9 @@ export interface TranscriptionOptions {
   /** AQU-1681: with `sharedClipKey`, the caller may pass no bytes when the
    *  clip is already decoded; this reads them if it is not after all. */
   loadClipBytes?: () => Promise<Uint8Array>
+  /** AQU-2835: with `sharedClipKey`, the whole recording's length, ms, when
+   *  known (its attachment's `durationMs`), for the decode-memory check. */
+  clipDurationMs?: number | null
   /** AQU-1681: hosted only — wait out the per-user limit instead of failing
    *  (see `HostedTranscriptionOptions.onRateLimited`). */
   onRateLimited?: (retryAfterSeconds: number) => Promise<void>
@@ -236,20 +240,22 @@ export async function readClipBytes(args: {
   audioId: string
   ext: string
   session: FrontierSession | null
+  /** AQU-2837: Cancel. */
+  signal?: AbortSignal
+  /** AQU-2837: the download's bytes so far (nothing when it was on this device). */
+  onProgress?: (received: number, total: number | null) => void
 }): Promise<Uint8Array> {
-  const local = await audioCacheGet(args.audioId, args.ext)
-  if (local) return local
-  const fetched = await fetchCellAudio({
+  // AQU-2835: through the one take reader (cache, then a stall-limited
+  // download, then the cache again).
+  return getTakeBytes({
     projectId: args.projectId,
     fileId: args.fileId,
     audioId: args.audioId,
     ext: args.ext,
     getSyncToken: makeAudioSyncTokenFetcher(() => args.session),
+    ...(args.signal ? { signal: args.signal } : {}),
+    ...(args.onProgress ? { onProgress: args.onProgress } : {}),
   })
-  // Write through so a later transcribe/play hits the cache (mirrors
-  // useCellAudio.ensureBytes). Non-fatal if OPFS is unavailable.
-  void audioCachePut(args.audioId, args.ext, fetched)
-  return fetched
 }
 
 /**
@@ -267,7 +273,7 @@ export async function transcribeAudio(
         () => (bytes.byteLength > 0 || !opts.loadClipBytes ? bytes : opts.loadClipBytes()),
         // AQU-1886: a long recording is decoded a minute at a time, so the
         // one decode a batch does is itself bounded.
-        (whole) => decodeSharedClipPcm(whole, (clip) => audioBytesToWhisperPcm(clip)),
+        (whole) => decodeSharedClipPcm(whole, (clip) => audioBytesToWhisperPcm(clip), { clipDurationMs: opts.clipDurationMs }),
       )
     : audioBytesToWhisperPcm(bytes, opts.trim)
   if (usesHostedTranscription(opts.session, opts.projectId)) {
@@ -613,7 +619,7 @@ export async function transcribeCellOutcome(args: TranscribeCellArgs): Promise<T
       trim,
       ...(split ? { keep: split.keep } : {}),
       // Read only if the held clip went away in the meantime.
-      ...(sharedClipKey && trim ? { sharedClipKey, loadClipBytes: readBytes } : {}),
+      ...(sharedClipKey && trim ? { sharedClipKey, loadClipBytes: readBytes, clipDurationMs: attachment?.durationMs } : {}),
       ...(args.onRateLimited ? { onRateLimited: args.onRateLimited } : {}),
       onProgress: (p) => {
         setTranscribeStatus(audioId, {

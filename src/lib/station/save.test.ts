@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const calls = vi.hoisted(() => ({ attach: [] as unknown[], place: [] as unknown[], remove: [] as unknown[], even: [] as unknown[], measure: [] as unknown[] }))
+const calls = vi.hoisted(() => ({ attach: [] as unknown[], place: [] as unknown[], remove: [] as unknown[], even: [] as unknown[], measure: [] as unknown[], gain: [] as unknown[] }))
 vi.mock("@/lib/audio/upload", () => ({
   buildAudioId: (seed: string) => `audio-${seed}`,
   uploadCellAudio: vi.fn(async (a: { audioId: string }) => ({ audioId: a.audioId, ext: "wav", url: `frontier-audio://${a.audioId}.wav` })),
   deleteCellAudio: vi.fn(async () => {}),
 }))
-vi.mock("@/lib/audio/bytes-cache", () => ({ audioCachePutBlob: vi.fn(async () => {}) }))
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCachePutBlob: vi.fn(async () => {}) }))
 const overlays = vi.hoisted(() => ({ trim: [] as Array<Record<string, unknown>> }))
 vi.mock("@/lib/audio/audio-attachments-bus", () => ({
   injectOptimisticAudioAttachment: vi.fn(),
@@ -31,7 +33,7 @@ vi.mock("@/lib/sync/events-emit", () => ({
   emitCellAudioAttach: vi.fn(async (x: unknown) => (calls.attach.push(x), "ev")),
   emitCellAudioPlace: vi.fn(async (x: unknown) => (calls.place.push(x), "ev")),
   emitCellAudioRemove: vi.fn(async (x: unknown) => (calls.remove.push(x), "ev")),
-  emitCellAudioGain: vi.fn(async () => "ev"),
+  emitCellAudioGain: vi.fn(async (x: unknown) => (calls.gain.push(x), "ev")),
   emitCellAudioEven: vi.fn(async (x: unknown) => (calls.even.push(x), "ev")),
   emitCellAudioMeasure: vi.fn(async (x: unknown) => (calls.measure.push(x), "ev")),
 }))
@@ -62,6 +64,23 @@ describe("Save as new version", () => {
     calls.remove.length = 0
     calls.even.length = 0
     calls.measure.length = 0
+    calls.gain.length = 0
+  })
+
+  // AQU-2668: the new version keeps the take's volume line (carried through
+  // the edits onto its own clock by the caller), in the same step.
+  it("carries the volume line to the new version", async () => {
+    const line = [{ atMs: 0, db: 0 }, { atMs: 500, db: -6 }]
+    const res = await saveStationVersion({
+      projectId: "p",
+      samples: new Float32Array(48000),
+      rate: 48000,
+      placements: [{ ...base, level: { gainDb: -3, fadeInMs: null, fadeOutMs: null, gainPoints: line } }, { ...base, cellId: "c316", fromAudioId: "t1.webm" }],
+      author: "ana",
+      getSyncToken: async () => "jwt",
+      where: { fileId: "f" },
+    })
+    expect(calls.gain).toEqual([expect.objectContaining({ cellId: "c331", audioId: res.audioIds[0], gainDb: -3, gainPoints: line })])
   })
 
   // AQU-2664 review M3: an evened-out take's new version stays evened out,
@@ -85,6 +104,28 @@ describe("Save as new version", () => {
     expect(m.loudness.loudnessLufs).toBeLessThan(-10)
     // Shown on the page at once, not only after the outbox flushes.
     await vi.waitFor(() => expect(overlays.trim.some((o) => o.audioId === res.audioIds[0] && typeof o.loudnessLufs === "number")).toBe(true))
+  })
+
+  // AQU-2836: the upload is stall-timed with retries of seconds, and Cancel
+  // pressed as it finishes attaches nothing.
+  it("uploads with a stall-timed fetch and second-long retries, and a cancelled save attaches nothing", async () => {
+    const { uploadCellAudio, deleteCellAudio } = await import("@/lib/audio/upload")
+    const abort = new AbortController()
+    vi.mocked(uploadCellAudio).mockImplementationOnce(async (a) => {
+      abort.abort()
+      return { audioId: a.audioId, ext: "wav", url: `frontier-audio://${a.audioId}.wav`, sizeBytes: 1 }
+    })
+    await expect(saveStationVersion({
+      projectId: "p", samples: new Float32Array(4800), rate: 48000,
+      placements: [base], author: "ana", getSyncToken: async () => "jwt", where: { fileId: "f" },
+      signal: abort.signal,
+    })).rejects.toThrow("cancelled")
+    const args = vi.mocked(uploadCellAudio).mock.calls.at(-1)![0]
+    expect(args.signal).toBe(abort.signal)
+    expect(args.retryDelaysMs).toEqual([2_000, 5_000])
+    expect(typeof args.fetchFn).toBe("function")
+    expect(calls.attach).toHaveLength(0)
+    expect(deleteCellAudio).toHaveBeenCalled()
   })
 
   // Re-check S3: the save never waits for the meter; it measures after.

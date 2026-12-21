@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { render } from "@testing-library/react"
-import { followFrame, interpolatedSec, seekBoundSec, MAX_EXTRAPOLATION_SEC, MAX_REGRESSION_SEC, TimelinePlayhead } from "./TimelinePlayhead"
+import { followFrame, interpolatedSec, playingFrame, seekBoundSec, LIVE_TRUST_SEC, MAX_EXTRAPOLATION_SEC, MAX_REGRESSION_SEC, TimelinePlayhead } from "./TimelinePlayhead"
 
 describe("interpolatedSec", () => {
   it("advances with wall time, scaled by rate", () => {
@@ -119,5 +119,55 @@ describe("a head that has run ahead of a clock that stopped", () => {
     expect(parked).toBeLessThan(32 + 1)
     for (let t = 2016; t <= 3000; t += 16) { now = t; runFrames() }
     expect(headSec(container)).toBeCloseTo(parked, 3)
+  })
+})
+
+// Sam (Nov 30): over a take, the main Play's head jumped and stalled at the
+// same spots on every replay, while the take's own ▶ glided. Its clock came
+// from the player's `timeupdate`, about every 250 ms, and Safari's ticks are
+// uneven: one repeats the second before it, the next lands a beat behind.
+// Each one the head had guessed past, it stopped and waited for.
+describe("playingFrame", () => {
+  const frameMs = 1000 / 60
+  /** Safari-like ticks (measured in WebKit): every ~250 ms, the second tick a
+   *  repeat of the first, then on — reported the moment they arrive. */
+  const tickValues = [0.148, 0.399, 0.399, 0.601, 0.853, 1.109, 1.349, 1.601, 1.853, 2.1]
+  function run(withLive: boolean): { speeds: number[]; end: number } {
+    let head = { sec: 0, at: 0 }
+    let clock = { sec: 0, at: 0 }
+    const speeds: number[] = []
+    for (let now = frameMs; now < 2400; now += frameMs) {
+      const i = Math.floor(now / 250) - 1
+      if (i >= 0 && i < tickValues.length && clock.sec !== tickValues[i]) clock = { sec: tickValues[i], at: now }
+      // The sound's own clock this frame: where the player is now.
+      const live = withLive ? now / 1000 : null
+      const next = playingFrame(head, clock, live, now, 1)
+      if (now > 300) speeds.push((next.sec - head.sec) / (frameMs / 1000))
+      head = next
+    }
+    return { speeds, end: head.sec }
+  }
+
+  it("with only the ticks, the head stops at the uneven ones (the bug)", () => {
+    expect(run(false).speeds.some((v) => v < 0.05)).toBe(true)
+  })
+
+  it("read live every frame, the head glides at the playing speed", () => {
+    const { speeds, end } = run(true)
+    expect(Math.min(...speeds)).toBeGreaterThan(0.9)
+    expect(Math.max(...speeds)).toBeLessThan(1.1)
+    expect(end).toBeCloseTo(2.4, 1)
+  })
+
+  it("a live reading far from the ticks is not trusted: the ticks lead", () => {
+    const head = { sec: 10, at: 1000 }
+    const clock = { sec: 10, at: 1000 }
+    const next = playingFrame(head, clock, 10 + LIVE_TRUST_SEC + 5, 1000 + frameMs, 1)
+    expect(next.sec).toBeCloseTo(followFrame(head, 10, 1000, 1000 + frameMs, 1).sec, 6)
+  })
+
+  it("never moves backward on a live reading a hair behind the head", () => {
+    const next = playingFrame({ sec: 5.2, at: 1000 }, { sec: 5.2, at: 1000 }, 5.19, 1000 + frameMs, 1)
+    expect(next.sec).toBeGreaterThanOrEqual(5.2)
   })
 })

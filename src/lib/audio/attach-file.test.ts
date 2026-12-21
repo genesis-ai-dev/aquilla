@@ -17,7 +17,9 @@ vi.mock("@/lib/audio/upload", () => ({
   }),
   deleteCellAudio: vi.fn(async () => { calls.push("delete") }),
 }))
-vi.mock("@/lib/audio/bytes-cache", () => ({ audioCachePutBlob: vi.fn(async () => { calls.push("cache") }) }))
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCachePutBlob: vi.fn(async () => { calls.push("cache") }) }))
 vi.mock("@/lib/sync/events-emit", () => ({
   emitCellAudioAttach: vi.fn(async (input: Record<string, unknown>) => {
     calls.push("emit")

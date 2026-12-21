@@ -88,6 +88,8 @@ export function RuleImportDialog({ completionSettings, onAdd, projectId, open: c
   const [stage, setStage] = useState<Stage>("idle")
   const [error, setError] = useState<string | null>(null)
   const [progress, setProgress] = useState<ExtractionProgress | null>(null)
+  // AQU-2838: a PDF being read, page by page (a long one on a slow device)
+  const [pdfPage, setPdfPage] = useState<{ page: number; pages: number } | null>(null)
   const [drafts, setDrafts] = useState<RuleSuggestion[]>([])
   // AQU-1254: pass-1 chunks whose answer was cut off by the output cap. Non-zero
   // means rules the document does contain never made it out of extraction.
@@ -200,13 +202,15 @@ export function RuleImportDialog({ completionSettings, onAdd, projectId, open: c
       setStage("extracting")
       setError(null)
       setProgress({ phase: "extracting", candidateCount: 0, structuredCount: 0 })
-      parseDocumentFile(file, jwt)
+      parseDocumentFile(file, jwt, { onPdfProgress: (page, pages) => setPdfPage({ page, pages }) })
         .then((text) => {
+          setPdfPage(null)
           // Reset stage so runExtraction can set it again
           setStage("idle")
           return runExtraction(text)
         })
         .catch((err) => {
+          setPdfPage(null)
           setError(err instanceof Error ? err.message : t("rules.importDialog.couldNotParseFile"))
           setStage("idle")
         })
@@ -388,6 +392,11 @@ export function RuleImportDialog({ completionSettings, onAdd, projectId, open: c
           <div className="flex flex-col items-center gap-3 py-8">
             <Spinner className="size-6 text-primary" />
             <p className="text-sm text-muted-foreground">{progressLabel()}</p>
+            {pdfPage && (
+              <p className="text-xs text-muted-foreground">
+                {t("importExport.pdfReadingPage", { page: pdfPage.page, pages: pdfPage.pages })}
+              </p>
+            )}
             {progress && progress.phase === "structuring" && progress.candidateCount > 0 && (
               <p className="text-xs text-muted-foreground">
                 {t("rules.importDialog.candidatesProcessed", {

@@ -1,6 +1,11 @@
 import { env } from "cloudflare:test"
 import { beforeEach, describe, expect, it } from "vitest"
-import type { OrgFileNodeDto, OrgFilesPayload } from "../../../shared/org-files"
+import type {
+  OrgFileExportPreviewPayload,
+  OrgFileNodeDto,
+  OrgFilesPayload,
+  OrgFileVersionDto,
+} from "../../../shared/org-files"
 import app from "../index"
 import { FIXTURE_ORG_ID, seedAccessFixture, type FixtureUser } from "./helpers/access-fixture"
 import { authHeader, jwtFor } from "./helpers/db"
@@ -217,5 +222,261 @@ describe("auth-worker /api/v2/orgs/:orgId/files", () => {
     // Contributor (`org_contrib`) cannot access org files surface.
     const contribView = await getFiles("org_contrib")
     expect(contribView.status).toBe(403)
+  })
+
+  it("manages versions, R2 content reads, and file archiving/restoring", async () => {
+    const formV1 = new FormData()
+    formV1.set("file", new File(["version one"], "Study-Guide.txt", { type: "text/plain" }))
+    const upRes = await app.request(
+      `/api/v2/orgs/${FIXTURE_ORG_ID}/files/upload`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${await jwtFor("owner")}` },
+        body: formV1,
+      },
+      env,
+    )
+    expect(upRes.status).toBe(201)
+    const upBody = (await upRes.json()) as { node: OrgFileNodeDto }
+    const fileId = upBody.node.id
+    expect(upBody.node.versionNumber).toBe(1)
+    expect(upBody.node.updatedByName).toBe("owner")
+
+    // Replace with v2 uploaded by maintainer with diffSummary.
+    const formV2 = new FormData()
+    formV2.set("file", new File(["version two\nsecond line"], "Updated-Name.txt", { type: "text/plain" }))
+    formV2.set(
+      "diffSummary",
+      JSON.stringify({
+        added: 1,
+        updated: 1,
+        removed: 0,
+        unitCount: 2,
+        byteDelta: 12,
+        unchanged: false,
+      }),
+    )
+    const repRes = await app.request(
+      `/api/v2/orgs/${FIXTURE_ORG_ID}/files/${fileId}/versions`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${await jwtFor("maintainer")}` },
+        body: formV2,
+      },
+      env,
+    )
+    expect(repRes.status).toBe(201)
+    const repBody = (await repRes.json()) as {
+      node: OrgFileNodeDto
+      version: OrgFileVersionDto
+    }
+    // Same extension keeps node name, bumps version and records uploader.
+    expect(repBody.node.name).toBe("Study-Guide.txt")
+    expect(repBody.node.versionNumber).toBe(2)
+    expect(repBody.node.updatedByName).toBe("maintainer")
+    expect(repBody.version.versionNumber).toBe(2)
+    expect(repBody.version.uploadedByName).toBe("maintainer")
+    expect(repBody.version.diffSummary).toEqual({
+      added: 1,
+      updated: 1,
+      removed: 0,
+      unitCount: 2,
+      byteDelta: 12,
+      unchanged: false,
+    })
+
+    // Fetch version history newest-first.
+    const histRes = await app.request(
+      `/api/v2/orgs/${FIXTURE_ORG_ID}/files/${fileId}/versions`,
+      { headers: authHeader(await jwtFor("owner")) },
+      env,
+    )
+    expect(histRes.status).toBe(200)
+    const histBody = (await histRes.json()) as { versions: OrgFileVersionDto[] }
+    expect(histBody.versions.map((v) => v.versionNumber)).toEqual([2, 1])
+    expect(histBody.versions[1]?.uploadedByName).toBe("owner")
+
+    // Head content returns v2; v1 endpoint returns v1 bytes.
+    const headContent = await app.request(
+      `/api/v2/orgs/${FIXTURE_ORG_ID}/files/${fileId}/content`,
+      { headers: authHeader(await jwtFor("owner")) },
+      env,
+    )
+    expect(headContent.status).toBe(200)
+    expect(headContent.headers.get("X-Org-File-Version")).toBe("2")
+    expect(await headContent.text()).toBe("version two\nsecond line")
+
+    const v1Content = await app.request(
+      `/api/v2/orgs/${FIXTURE_ORG_ID}/files/${fileId}/versions/1/content`,
+      { headers: authHeader(await jwtFor("owner")) },
+      env,
+    )
+    expect(v1Content.status).toBe(200)
+    expect(v1Content.headers.get("X-Org-File-Version")).toBe("1")
+    expect(await v1Content.text()).toBe("version one")
+
+    // Archive hides file from default listing, updates archivedCount, blocks version replace, and restores cleanly.
+    const archRes = await reqJson<{ node: OrgFileNodeDto }>(
+      "owner",
+      "PATCH",
+      `/${fileId}/archive`,
+      { archived: true },
+    )
+    expect(archRes.status).toBe(200)
+    expect(archRes.body.node.archivedAt).not.toBeNull()
+
+    const defaultList = await getFiles("owner")
+    expect(defaultList.body.archivedCount).toBe(1)
+    expect(defaultList.body.nodes).toEqual([])
+
+    const archivedListRes = await app.request(
+      `/api/v2/orgs/${FIXTURE_ORG_ID}/files?includeArchived=1`,
+      { headers: authHeader(await jwtFor("owner")) },
+      env,
+    )
+    const archivedList = (await archivedListRes.json()) as OrgFilesPayload
+    expect(archivedList.nodes.map((n) => n.id)).toEqual([fileId])
+
+    const formWhileArchived = new FormData()
+    formWhileArchived.set("file", new File(["blocked"], "x.txt", { type: "text/plain" }))
+    const blockedReplace = await app.request(
+      `/api/v2/orgs/${FIXTURE_ORG_ID}/files/${fileId}/versions`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${await jwtFor("owner")}` },
+        body: formWhileArchived,
+      },
+      env,
+    )
+    expect(blockedReplace.status).toBe(409)
+
+    const restoreRes = await reqJson<{ node: OrgFileNodeDto }>(
+      "owner",
+      "PATCH",
+      `/${fileId}/archive`,
+      { archived: false },
+    )
+    expect(restoreRes.status).toBe(200)
+    expect(restoreRes.body.node.archivedAt).toBeNull()
+    const restoredList = await getFiles("owner")
+    expect(restoredList.body.archivedCount).toBe(0)
+    expect(restoredList.body.nodes.map((n) => n.id)).toEqual([fileId])
+
+    // Connected-folder child cannot be replaced manually.
+    await env.AQUILLA_PG
+      .prepare(
+        `INSERT INTO org_file_nodes
+           (id, org_id, parent_id, kind, name, source_provider, created_by)
+         VALUES
+           ('drive-root', 1, NULL, 'folder', 'Drive', 'google_drive', 1),
+           ('drive-doc', 1, 'drive-root', 'file', 'Doc.txt', NULL, 1)`,
+      )
+      .run()
+    const connForm = new FormData()
+    connForm.set("file", new File(["v2"], "Doc.txt", { type: "text/plain" }))
+    const connReplace = await app.request(
+      `/api/v2/orgs/${FIXTURE_ORG_ID}/files/drive-doc/versions`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${await jwtFor("owner")}` },
+        body: connForm,
+      },
+      env,
+    )
+    expect(connReplace.status).toBe(409)
+  })
+
+  it("previews project exports using Lane 0 only and enforces Project Lead scoping", async () => {
+    const db = env.AQUILLA_PG
+    await db
+      .prepare(
+        `INSERT INTO org_file_nodes
+           (id, org_id, parent_id, kind, name, admins_only, created_by)
+         VALUES
+           ('org-doc', 1, NULL, 'file', 'Luke-Study-01.docx', false, 1),
+           ('org-secret', 1, NULL, 'file', 'Secret.docx', true, 1)`,
+      )
+      .run()
+
+    // Seed two target lanes in p1 (Lane 0 = French with legacy_tag '', Lane 1 = Spanish alt)
+    // plus a matching project file (`files` matches by exact name).
+    await db
+      .prepare(
+        `INSERT INTO lanes (id, project_id, role, language, name, lang_code, legacy_tag, position)
+         VALUES
+           ('ln-src', 'p1', 'source', 'English', 'Source', 'en', NULL, 0),
+           ('ln-0', 'p1', 'target', 'French', 'French Primary', 'fr', '', 0),
+           ('ln-1', 'p1', 'target', 'Spanish', 'Spanish Secondary', 'es', 'es-alt', 1)`,
+      )
+      .run()
+
+    await db
+      .prepare(
+        `INSERT INTO files (id, project_id, name, kind, event_id, updated_at, meta)
+         VALUES ('pf-1', 'p1', 'Renamed-In-Project.docx', 'docx', 'ev-f1', 100, ?)`,
+      )
+      .bind(
+        JSON.stringify({
+          aquillaImport: { origin: { kind: "org-file", orgId: 1, nodeId: "org-doc", versionNumber: 1 } },
+        }),
+      )
+      .run()
+
+    await db
+      .prepare(
+        `INSERT INTO cells
+           (project_id, file_id, cell_id, side, value, anchor_cell_id, event_id, last_edit_at, lane_id)
+         VALUES
+           ('p1', 'pf-1', 'c1', 'source', 'In the beginning', NULL, 'ev-1', 1, 'ln-src'),
+           ('p1', 'pf-1', 'c2', 'source', 'Second paragraph', 'c1', 'ev-2', 2, 'ln-src'),
+           ('p1', 'pf-1', 'c1', 'target', 'Au commencement', NULL, 'ev-3', 3, 'ln-0'),
+           ('p1', 'pf-1', 'c1', 'target', 'En el principio', NULL, 'ev-4', 4, 'ln-1'),
+           ('p1', 'pf-1', 'c2', 'target', 'Segundo parrafo', NULL, 'ev-5', 5, 'ln-1')`,
+      )
+      .run()
+
+    // Owner previews org-doc in p1 -> receives Lane 0 translation for c1 and empty translation for c2.
+    const p1Res = await app.request(
+      `/api/v2/orgs/${FIXTURE_ORG_ID}/files/org-doc/projects/p1/export-preview`,
+      { headers: authHeader(await jwtFor("direct_above")) },
+      env,
+    )
+    expect(p1Res.status).toBe(200)
+    const p1Body = (await p1Res.json()) as OrgFileExportPreviewPayload
+    expect(p1Body.linked).toBe(true)
+    expect(p1Body.targetLanguage).toBe("fr")
+    expect(p1Body.laneName).toBe("French Primary")
+    expect(p1Body.totalCount).toBe(2)
+    expect(p1Body.translatedCount).toBe(1)
+    expect(p1Body.cells.map((c) => [c.id, c.translated])).toEqual([
+      ["c1", "Au commencement"],
+      ["c2", ""],
+    ])
+
+    // Unlinked project p2 returns linked: false to owner.
+    const p2OwnerRes = await app.request(
+      `/api/v2/orgs/${FIXTURE_ORG_ID}/files/org-doc/projects/p2/export-preview`,
+      { headers: authHeader(await jwtFor("owner")) },
+      env,
+    )
+    expect(p2OwnerRes.status).toBe(200)
+    const p2Body = (await p2OwnerRes.json()) as OrgFileExportPreviewPayload
+    expect(p2Body.linked).toBe(false)
+    expect(p2Body.cells).toEqual([])
+
+    // Project Lead (`direct_above`) is blocked from p2 and from admins_only org-secret.
+    const p2LeadRes = await app.request(
+      `/api/v2/orgs/${FIXTURE_ORG_ID}/files/org-doc/projects/p2/export-preview`,
+      { headers: authHeader(await jwtFor("direct_above")) },
+      env,
+    )
+    expect(p2LeadRes.status).toBe(403)
+
+    const secretLeadRes = await app.request(
+      `/api/v2/orgs/${FIXTURE_ORG_ID}/files/org-secret/projects/p1/export-preview`,
+      { headers: authHeader(await jwtFor("direct_above")) },
+      env,
+    )
+    expect(secretLeadRes.status).toBe(403)
   })
 })

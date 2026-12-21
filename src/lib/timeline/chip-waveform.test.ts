@@ -154,7 +154,7 @@ describe("waveformPathD — a filled envelope, not bars", () => {
     // Silence inside a take is information — the gap between words. Drawing
     // nothing there would read as the take having stopped.
     const d = waveformPathD(new Float32Array([0, 0]), 40)
-    expect(d).toBe("M0.5 19.5L1.5 19.5L1.5 20.5L0.5 20.5Z")
+    expect(d).toBe("M0.5 19.25L1.5 19.25L1.5 20.75L0.5 20.75Z")
   })
 
   it("keeps a loud bin distinguishable from a quiet one", () => {

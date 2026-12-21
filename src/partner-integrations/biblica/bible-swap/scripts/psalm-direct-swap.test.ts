@@ -4,6 +4,7 @@ import {
     buildBibleChapterBlockIndex,
     buildVersificationPlan,
 } from "../index";
+import { applyStreamSwap } from "../streamSwap";
 import { buildBibleVerseIndex } from "../surgicalSwap";
 
 const NO_STYLE = "CharacterStyle/$ID/[No character style]";
@@ -97,7 +98,22 @@ describe("Psalm chapter label", () => {
     );
 });
 
-describe("Psalm direct same-number swap", () => {
+/**
+ * Both Structure engines owe a psalm the same thing: the translation's verses,
+ * as many as it has, under its own numbering. The splice engine gets there by
+ * looking the psalm up by number; the stream engine (Russian) writes the
+ * Bible's chapters in their own order.
+ */
+const ENGINES: Record<string, (study: string, bible: string) => string> = {
+    splice: (study, bible) =>
+        applyStructureSwapToStudyXml(study, buildBibleChapterBlockIndex(bible), {
+            bibleStoryXml: bible,
+            versificationPlan: buildVersificationPlan(study, bible),
+        }).xml,
+    stream: (study, bible) => applyStreamSwap(study, bible).xml,
+};
+
+describe.each(Object.entries(ENGINES))("Psalm swap, %s engine", (engine, swap) => {
     it("appends the translation's extra verses when it is longer", () => {
         const study = story(
             label(1) + range(1, 20).map((v) => verse("1", v, `EN 1:${v}`, v === 1)).join("")
@@ -105,12 +121,7 @@ describe("Psalm direct same-number swap", () => {
         const bible = story(
             label(1) + range(1, 22).map((v) => verse("1", v, `RU 1:${v}`, v === 1)).join("")
         );
-        const plan = buildVersificationPlan(study, bible);
-        const { xml } = applyStructureSwapToStudyXml(
-            study,
-            buildBibleChapterBlockIndex(bible),
-            { bibleStoryXml: bible, versificationPlan: plan }
-        );
+        const xml = swap(study, bible);
 
         expect(verseNumbersInChapterRegion(xml, 1)).toEqual(range(1, 22));
         expect(xml).toContain("RU 1:1");
@@ -125,12 +136,7 @@ describe("Psalm direct same-number swap", () => {
         const bible = story(
             label(2) + range(1, 6).map((v) => verse("2", v, `RU 2:${v}`, v === 1)).join("")
         );
-        const plan = buildVersificationPlan(study, bible);
-        const { xml } = applyStructureSwapToStudyXml(
-            study,
-            buildBibleChapterBlockIndex(bible),
-            { bibleStoryXml: bible, versificationPlan: plan }
-        );
+        const xml = swap(study, bible);
 
         expect(verseNumbersInChapterRegion(xml, 2)).toEqual(range(1, 6));
         expect(xml).toContain("RU 2:6");
@@ -150,12 +156,7 @@ describe("Psalm direct same-number swap", () => {
                 superscriptionV1("3", "Russian superscription.") +
                 range(2, 9).map((v) => verse("3", v, `RU 3:${v}`)).join("")
         );
-        const plan = buildVersificationPlan(study, bible);
-        const { xml } = applyStructureSwapToStudyXml(
-            study,
-            buildBibleChapterBlockIndex(bible),
-            { bibleStoryXml: bible, versificationPlan: plan }
-        );
+        const xml = swap(study, bible);
 
         // Translated numbering preserved: verse 1 (superscription) .. verse 9.
         expect(verseNumbersInChapterRegion(xml, 3)).toEqual(range(1, 9));
@@ -169,5 +170,9 @@ describe("Psalm direct same-number swap", () => {
         const firstVerse = region.search(/meta%3av"><Content>\d+<\/Content>/);
         expect(firstChapter).toBeGreaterThanOrEqual(0);
         expect(firstChapter).toBeLessThan(firstVerse);
+
+        // The stream engine takes superscriptions from the Bible: the study's
+        // goes when the Bible chapter prints one.
+        if (engine === "stream") expect(xml).not.toContain("A psalm of David.");
     });
 });

@@ -5,6 +5,14 @@ import type {
   OrgFileProjectDto,
 } from "../../../../shared/org-files"
 import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { ProjectChip } from "./ProjectChip"
@@ -73,58 +81,75 @@ export function UseInProjectsPopover({
       <PopoverContent
         align="end"
         data-nodrag="1"
-        className="w-75 gap-1 border border-border p-2 shadow-lg"
+        className="w-80 gap-0 border border-border p-0 shadow-lg"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="px-2 pt-1 pb-1.5 text-sm font-medium text-foreground">
+        <div className="border-b border-border px-3 py-2 text-sm font-medium text-foreground">
           {t("org.files.useInProjects")}
         </div>
 
         {projects.length === 0 ? (
-          <p className="px-2 py-2 text-xs text-muted-foreground">
+          <p className="px-3 py-3 text-xs text-muted-foreground">
             {t("org.files.noProjects")}
           </p>
         ) : (
-          <div className="flex flex-col">
-            {projects.map((project) => {
-              const inheritedFrom = ancestors.find((a) =>
-                a.uses.includes(project.id),
-              )
-              const isInherited = Boolean(inheritedFrom)
-              const isDirect = node.uses.includes(project.id)
-              return (
-                <label
-                  key={project.id}
-                  className="flex min-h-8.5 cursor-pointer items-center gap-2.5 rounded-md px-2 hover:bg-accent/50"
-                >
-                  <Checkbox
-                    checked={isInherited || isDirect}
-                    disabled={isInherited}
-                    onCheckedChange={(checked) => {
-                      if (!isInherited) {
-                        onToggleProject(node.id, project.id, Boolean(checked))
-                      }
-                    }}
-                  />
-                  <ProjectChip project={project} />
-                  <span className="flex-1 truncate text-sm text-foreground">
-                    {project.name}
-                  </span>
-                  {inheritedFrom && (
-                    <span className="text-xs text-muted-foreground">
-                      {t("org.access.tree.from", {
-                        name: truncateOriginName(inheritedFrom.name),
-                      })}
-                    </span>
-                  )}
-                </label>
-              )
-            })}
-          </div>
+          <Command className="rounded-none bg-transparent p-1">
+            <CommandInput placeholder={t("org.files.searchProjects")} />
+            <CommandList className="max-h-64 overflow-y-auto">
+              <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">
+                {t("org.orgProjectsDataTable.noSearchMatch")}
+              </CommandEmpty>
+              <CommandGroup>
+                {projects.map((project) => {
+                  const inheritedFrom = ancestors.find((a) =>
+                    a.uses.includes(project.id),
+                  )
+                  const isInherited = Boolean(inheritedFrom)
+                  const isDirect = node.uses.includes(project.id)
+                  return (
+                    <CommandItem
+                      key={project.id}
+                      value={`${project.name} ${project.code} ${project.id}`}
+                      disabled={isInherited}
+                      onSelect={() => {
+                        if (!isInherited) {
+                          onToggleProject(node.id, project.id, !isDirect)
+                        }
+                      }}
+                      className="min-h-8.5 cursor-pointer gap-2.5 px-2 [&>svg:last-child]:hidden"
+                    >
+                      <Checkbox
+                        checked={isInherited || isDirect}
+                        disabled={isInherited}
+                        aria-label={project.name}
+                        onClick={(event) => event.stopPropagation()}
+                        onCheckedChange={(checked) => {
+                          if (!isInherited) {
+                            onToggleProject(node.id, project.id, Boolean(checked))
+                          }
+                        }}
+                      />
+                      <ProjectChip project={project} />
+                      <span className="flex-1 truncate text-sm text-foreground">
+                        {project.name}
+                      </span>
+                      {inheritedFrom && (
+                        <span className="text-xs text-muted-foreground">
+                          {t("org.access.tree.from", {
+                            name: truncateOriginName(inheritedFrom.name),
+                          })}
+                        </span>
+                      )}
+                    </CommandItem>
+                  )
+                })}
+              </CommandGroup>
+            </CommandList>
+          </Command>
         )}
 
         {node.kind === "folder" && (
-          <div className="px-2 pt-2 pb-1 text-[13px] text-muted-foreground">
+          <div className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
             {t("org.files.folderIncludesFuture")}
           </div>
         )}

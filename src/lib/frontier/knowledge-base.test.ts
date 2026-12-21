@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   getKnowledgeDocumentContent,
@@ -26,7 +26,20 @@ function response(body: unknown, status = 200): Response {
   })
 }
 
+// AQU-2836: an upload goes by XHR where it exists, to time it on its progress.
+// These tests watch fetch, so they take the fallback (plain fetch), as in an
+// engine without XHR.
+beforeEach(() => vi.stubGlobal("XMLHttpRequest", undefined))
 afterEach(() => vi.unstubAllGlobals())
+
+/** The PDF's text as the form carries it: gzipped (AQU-2838) or plain. */
+async function sentText(form: FormData): Promise<string> {
+  const gz = form.get("textGz")
+  if (gz instanceof Blob) {
+    return new Response(gz.stream().pipeThrough(new DecompressionStream("gzip"))).text()
+  }
+  return form.get("text") as string
+}
 
 describe("Knowledge Base API client", () => {
   it("passes the authenticated project-list producer response to the client model", async () => {
@@ -73,7 +86,7 @@ describe("Knowledge Base API client", () => {
     const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
     expect(init.body).toBeInstanceOf(FormData)
     const form = init.body as FormData
-    expect(form.get("text")).toBe("Use formal language.")
+    expect(await sentText(form)).toBe("Use formal language.")
     const sent = form.get("file") as File
     expect(new Uint8Array(await sent.arrayBuffer())).toEqual(new Uint8Array(pdf))
     expect(new Headers(init.headers).get("x-doc-name")).toBe("guide.pdf")
@@ -93,7 +106,7 @@ describe("Knowledge Base API client", () => {
       .resolves.toEqual({ doc, textTruncated: true })
 
     const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
-    expect(((init.body as FormData).get("text") as string).length).toBe(MAX_KB_TEXT_CHARS + 1)
+    expect((await sentText(init.body as FormData)).length).toBe(MAX_KB_TEXT_CHARS + 1)
   })
 
   it("refuses a PDF it cannot read before uploading, in the import's words", async () => {
@@ -249,5 +262,51 @@ describe("isKnowledgeIndexStalled", () => {
     // If this window ever slipped under the worker's fetch timeout, a job still
     // inside its budget would be shown as stalled.
     expect(KB_INDEX_STALE_MS).toBeGreaterThan(60_000)
+  })
+})
+
+// AQU-2838 (slow networks): up to 2 M characters of a PDF's text go up
+// beside it, several MB for non-Latin text. Gzipped where the browser can.
+describe("a PDF's text is gzipped on the way up", () => {
+  const pdfFile = () => new File([buildPdf({ pages: [{ runs: [{ text: "x", x: 72, y: 700 }] }] })], "long.pdf")
+
+  it("sends the text as a gzip part, a fraction of its size", async () => {
+    const doc = { id: "doc-6", name: "long.pdf", scope: "project" }
+    const fetchSpy = vi.fn().mockResolvedValue(response({ doc }, 201))
+    vi.stubGlobal("fetch", fetchSpy)
+    const text = "Писание и предание. ".repeat(50_000)
+    vi.mocked(readPdfText).mockResolvedValueOnce(text)
+    await uploadKnowledgeDocument({ kind: "project", id: "p-1" }, "jwt", pdfFile())
+    const form = (fetchSpy.mock.calls[0] as [string, RequestInit])[1].body as FormData
+    expect(form.get("text")).toBeNull()
+    const gz = form.get("textGz") as Blob
+    expect(gz.size).toBeLessThan(new Blob([text]).size / 20)
+    expect(await sentText(form)).toBe(text)
+  })
+
+  it("sends plain text where the browser cannot gzip", async () => {
+    const doc = { id: "doc-7", name: "long.pdf", scope: "project" }
+    const fetchSpy = vi.fn().mockResolvedValue(response({ doc }, 201))
+    vi.stubGlobal("fetch", fetchSpy)
+    vi.stubGlobal("CompressionStream", undefined)
+    vi.mocked(readPdfText).mockResolvedValueOnce("plain words")
+    await uploadKnowledgeDocument({ kind: "project", id: "p-1" }, "jwt", pdfFile())
+    const form = (fetchSpy.mock.calls[0] as [string, RequestInit])[1].body as FormData
+    expect(form.get("textGz")).toBeNull()
+    expect(form.get("text")).toBe("plain words")
+  })
+
+  it("sends the plain text once more when a server from before refuses the gzip part", async () => {
+    const doc = { id: "doc-8", name: "long.pdf", scope: "project" }
+    const fetchSpy = vi.fn()
+      .mockResolvedValueOnce(response({ error: { code: "pdf_text_required", message: "PDFs are read in the app." } }, 415))
+      .mockResolvedValueOnce(response({ doc }, 201))
+    vi.stubGlobal("fetch", fetchSpy)
+    vi.mocked(readPdfText).mockResolvedValueOnce("the words")
+    await expect(uploadKnowledgeDocument({ kind: "project", id: "p-1" }, "jwt", pdfFile())).resolves.toEqual({ doc, textTruncated: false })
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(readPdfText)).toHaveBeenCalledTimes(1)
+    const second = (fetchSpy.mock.calls[1] as [string, RequestInit])[1].body as FormData
+    expect(second.get("text")).toBe("the words")
   })
 })

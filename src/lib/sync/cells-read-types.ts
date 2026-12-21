@@ -1,4 +1,5 @@
 import type { FileExtensionMeta } from "../../../shared/tools/file-extension"
+import type { OrgFileLinkMeta } from "../../../shared/org-files"
 // Types for the sync-worker read API (server-side reads, AD-3 v1 thin client).
 //
 // Mirror of the server's response shapes in:
@@ -74,6 +75,7 @@ export interface FileSummary {
   /** Smart Extensions apiRev 7: files.meta.extension (kind, tags, group,
    *  owner, meta). Null/absent on ordinary files and older sync-workers. */
   extension?: FileExtensionMeta | null
+  orgFileLink?: OrgFileLinkMeta | null
 }
 
 /**

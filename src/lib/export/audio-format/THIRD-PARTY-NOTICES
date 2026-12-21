@@ -1,0 +1,107 @@
+Third-party code shipped by src/lib/export/audio-format/ (AQU-2489, Nov 9 2026)
+
+The repository had no place for third-party notices when this was added, so
+this file sits beside the code that uses them.
+
+
+LAME 3.100, the MP3 encoder
+---------------------------
+
+What ships   LAME compiled to WebAssembly: the file wasm-media-encoders/wasm/mp3.wasm
+             from the npm package wasm-media-encoders 0.7.0, exactly as published
+             (132,999 bytes; npm integrity sha512-Sp4wUasg... in pnpm-lock.yaml).
+             The build copies it out as an asset of its own; the app fetches it
+             the first time someone exports an MP3. It is never part of the
+             app's JavaScript, and nothing in this repository or its build
+             changes it.
+
+Licence      GNU Library General Public License, version 2, or (at your option)
+             any later version (LGPL-2.0-or-later). The full text is in
+             LAME-COPYING.txt beside this file, copied unchanged from LAME's
+             COPYING. The build ships that text beside the encoder.
+
+Copyright    The LAME developers (begun by Mike Cheng, led for years by Mark
+             Taylor); each source file's header names its own holders.
+
+Source       LAME:            https://lame.sourceforge.io/ (release 3.100)
+             This build of it: https://github.com/arseneyr/lame/tree/98db548e8e851defbba3184125ce10725355c332
+                              LAME 3.100 plus one change by the package's
+                              author: libmp3lame/util.c no longer prints debug
+                              messages to stderr when built without stdio.
+             Built by:        https://github.com/arseneyr/wasm-media-encoders/tree/v0.7.0
+                              (its Makefile and src/wasm/lame/lame_enc.c)
+
+Replacing it The encoder is reached only through the functions the WebAssembly
+             exports, as the package's C glue defines them
+             (src/wasm/lame/lame_enc.c: enc_init, enc_get_pcm, enc_encode,
+             enc_flush, enc_free); src/lib/export/audio-format/mp3-lame.ts is
+             the one file that loads it. To run a modified LAME, build mp3.wasm
+             from the source above with your changes, using the package's
+             Makefile, and serve it in place of the shipped file. The app checks
+             that the WebAssembly reports the same build
+             (wasm-media-encoders-0.7.0, audio/mpeg), which the Makefile embeds.
+
+LAME's own   "Link to LAME as separate library", "fully acknowledge that you are
+guidance     using LAME, and give a link to our web site", and release any
+(LICENSE)    changes to LAME under the LGPL.
+
+What the product must show (LGPL-2.0 section 6; review finding 5, Nov 9)
+             A prominent notice that MP3 export uses LAME and that LAME is under
+             the LGPL; a way to read the licence; LAME's copyright beside the
+             app's own wherever the app shows one; the source. The words and
+             links are MP3_ENCODER_NOTICE in mp3-lame.ts: `line` ("MP3 export
+             uses LAME") is the one visible line, `text`, `licenceUrl` (the
+             copy shipped beside the encoder), `sourceUrl` and `homepageUrl` go
+             behind a click.
+  Desktop    Done: the About window (src-tauri/src/about.html) shows the line
+             in its footer beside the copyright, and behind it the notice, the
+             links and the licence's full text. It reaches people with the next
+             signed desktop release.
+  Web app    NOT YET: the web app has no About or licences place, and MP3 is
+             not offered anywhere until the new Export window offers it. When
+             that window is built, it must show MP3_ENCODER_NOTICE beside the
+             MP3 choice: the line visible (or in the MP3 rows' (i)), the text
+             and links to licenceUrl and sourceUrl behind the click. Without
+             it, offering MP3 in the web app does not meet the licence.
+  Source     The pointers above are in the product (About window, and the
+             notice's sourceUrl). The licence's safest reading of "the same
+             place" (6c) is to also serve the exact source archive (LAME 3.100
+             plus the one change) from the app's own release, or to give a
+             written offer for it (6d). Not done: it needs a decision on where
+             the archive is hosted.
+
+
+wasm-media-encoders 0.7.0, the JavaScript around LAME
+-----------------------------------------------------
+
+What ships   None of the package's JavaScript (since review finding 9, Nov 9).
+             mp3-lame.ts makes the same calls into the WebAssembly that the
+             package's wrapper makes (its src/encoder.ts and src/module.ts),
+             so that code is followed here and its notice is kept:
+Source       https://github.com/arseneyr/wasm-media-encoders
+Licence      MIT:
+
+  MIT License
+
+  Copyright (c) 2020-2024 arseneyr
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+Its dependency @swc/helpers 0.5.23 (Apache-2.0) is installed with it and not
+shipped either.

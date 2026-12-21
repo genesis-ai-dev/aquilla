@@ -122,6 +122,9 @@ function styleByRef(
  * Notes inherit `$ID/English: UK` from `#base.text` and hyphenation from a
  * parent that never restates it. Stamp the style that actually owns the
  * English language when it, or anything that inherits it, hyphenates.
+ *
+ * Export does not call this. It uses `applyTranslatedBibleTypography`, which
+ * reads the language and hyphenation from the translated Bible file.
  */
 export function stampPortugueseHyphenationLanguage(stylesXml: string): string {
     const styles = extractNamedBlocks(stylesXml, "ParagraphStyle");
@@ -176,6 +179,162 @@ export function stampPortugueseHyphenationLanguage(stylesXml: string): string {
         );
     }
     return out;
+}
+
+/**
+ * Paragraph typography the translated Bible's stylesheet decides: the language
+ * InDesign hyphenates and spellchecks with, and the hyphenation limits.
+ * Copied onto the matching study style so the export follows that file.
+ */
+const TRANSLATED_TYPOGRAPHY_FIELDS = [
+    "AppliedLanguage",
+    "Composer",
+    "Hyphenation",
+    "HyphenateCapitalizedWords",
+    "HyphenateLastWord",
+    "HyphenateAcrossColumns",
+    "HyphenateAfterFirst",
+    "HyphenateBeforeLast",
+    "HyphenateLadderLimit",
+    "HyphenateWordsLongerThan",
+    "HyphenationZone",
+    "HyphenWeight",
+    "AllowArbitraryHyphenation",
+    "ProviderHyphenationStyle",
+] as const;
+
+const ENGLISH_LANGUAGE_VALUES = new Set([
+    "$ID/English: UK",
+    "$ID/English: USA",
+    "$ID/English",
+]);
+
+function resolvedStyleField(
+    styles: Map<string, StyleRecord>,
+    start: string,
+    name: string
+): string {
+    const seen = new Set<string>();
+    let ref: string | undefined = start;
+    while (ref && !seen.has(ref)) {
+        seen.add(ref);
+        const found = styleByRef(styles, ref);
+        if (!found) return "";
+        const value = ownStyleField(found[1].block, name);
+        if (value) return value;
+        ref = found[1].basedOn;
+    }
+    return "";
+}
+
+function setOwnStyleField(block: string, name: string, value: string): string {
+    const attr = new RegExp(`\\b${name}="[^"]*"`);
+    if (attr.test(block)) return block.replace(attr, `${name}="${value}"`);
+    const elem = new RegExp(`(<${name}\\b[^>]*>)[^<]*(</${name}>)`);
+    if (elem.test(block)) return block.replace(elem, `$1${value}$2`);
+    const openEnd = block.indexOf(">");
+    if (openEnd < 0) return block;
+    return `${block.slice(0, openEnd)} ${name}="${value}"${block.slice(openEnd)}`;
+}
+
+function bibleBodyStyle(styles: Map<string, StyleRecord>): string {
+    if (styles.has("ParagraphStyle/#base.text")) return "ParagraphStyle/#base.text";
+    if (styles.has("ParagraphStyle/$ID/[No paragraph style]")) {
+        return "ParagraphStyle/$ID/[No paragraph style]";
+    }
+    return "";
+}
+
+/**
+ * Make the study stylesheet hyphenate and spellcheck the way the translated
+ * Bible file does. Shared styles take that file's resolved language and
+ * hyphenation. Study-only styles that still name English (notes, boxes) take
+ * the Bible's body language. The Bible's own value is used as written, including
+ * `[No Language]`.
+ */
+export function applyTranslatedBibleTypography(
+    studyStylesXml: string,
+    bibleStylesXml: string
+): string {
+    if (!studyStylesXml || !bibleStylesXml) return studyStylesXml;
+    const studyStyles = extractNamedBlocks(studyStylesXml, "ParagraphStyle");
+    const bibleStyles = extractNamedBlocks(bibleStylesXml, "ParagraphStyle");
+    const body = bibleBodyStyle(bibleStyles);
+    const bibleBodyLanguage = body
+        ? resolvedStyleField(bibleStyles, body, "AppliedLanguage")
+        : "";
+
+    const patches = new Map<string, string>();
+    const patch = (self: string, name: string, value: string) => {
+        const style = studyStyles.get(self);
+        if (!style || !value) return;
+        const current = patches.get(self) ?? style.block;
+        const next = setOwnStyleField(current, name, value);
+        if (next !== current) patches.set(self, next);
+    };
+
+    for (const [self, studyStyle] of studyStyles) {
+        const bibleStyle = bibleStyles.get(self);
+        if (!bibleStyle) continue;
+        for (const field of TRANSLATED_TYPOGRAPHY_FIELDS) {
+            const bibleValue = resolvedStyleField(bibleStyles, self, field);
+            const studyValue = resolvedStyleField(studyStyles, self, field);
+            if (!bibleValue || bibleValue === studyValue) continue;
+            // A difference that comes only from a parent is fixed when that
+            // parent is visited. Stamp this style when it, or the Bible style,
+            // states the field itself.
+            const stated =
+                ownStyleField(bibleStyle.block, field) ||
+                ownStyleField(studyStyle.block, field);
+            if (stated) patch(self, field, bibleValue);
+        }
+    }
+
+    if (bibleBodyLanguage) {
+        for (const [self] of studyStyles) {
+            if (bibleStyles.has(self)) continue;
+            const language = resolvedStyleField(studyStyles, self, "AppliedLanguage");
+            if (!ENGLISH_LANGUAGE_VALUES.has(language)) continue;
+            if (language === bibleBodyLanguage) continue;
+            patch(self, "AppliedLanguage", bibleBodyLanguage);
+        }
+    }
+
+    let out = studyStylesXml;
+    for (const [self, next] of patches) {
+        const style = studyStyles.get(self);
+        if (!style) continue;
+        const at = out.indexOf(style.block);
+        if (at < 0) continue;
+        out = out.slice(0, at) + next + out.slice(at + style.block.length);
+    }
+    return out;
+}
+
+/** Document language in Preferences.xml follows the translated Bible file. */
+export function applyTranslatedBiblePreferences(
+    studyPrefsXml: string,
+    biblePrefsXml: string
+): string {
+    if (!studyPrefsXml || !biblePrefsXml) return studyPrefsXml;
+    const language =
+        biblePrefsXml.match(/\bAppliedLanguage="([^"]*)"/)?.[1] ??
+        biblePrefsXml.match(/<AppliedLanguage\b[^>]*>([^<]*)<\/AppliedLanguage>/)?.[1] ??
+        "";
+    if (!language) return studyPrefsXml;
+    if (/\bAppliedLanguage="/.test(studyPrefsXml)) {
+        return studyPrefsXml.replace(
+            /\bAppliedLanguage="[^"]*"/,
+            `AppliedLanguage="${language}"`
+        );
+    }
+    if (/<AppliedLanguage\b/.test(studyPrefsXml)) {
+        return studyPrefsXml.replace(
+            /(<AppliedLanguage\b[^>]*>)[^<]*(<\/AppliedLanguage>)/,
+            `$1${language}$2`
+        );
+    }
+    return studyPrefsXml;
 }
 
 function appliedFontOf(block: string): string | undefined {

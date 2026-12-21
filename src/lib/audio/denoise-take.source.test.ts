@@ -10,7 +10,9 @@ vi.mock("./upload", () => ({
   fetchCellAudio: vi.fn(async () => new Uint8Array(4)),
   parseFrontierAudioUrl: () => ({ audioId: "t", ext: "webm" }),
 }))
-vi.mock("./bytes-cache", () => ({ audioCachePutBlob: vi.fn(async () => {}) }))
+vi.mock("./bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCachePutBlob: vi.fn(async () => {}) }))
 const tone = vi.hoisted(() => Float32Array.from({ length: 48000 }, (_, i) => 0.1 * Math.sin((2 * Math.PI * 1000 * i) / 48000)))
 vi.mock("./decode-mono", () => ({ TARGET_RATE: 48000, decodeToMono48k: vi.fn(async () => tone.slice()) }))
 vi.mock("./denoise", () => ({ denoiseMono48k: vi.fn(async () => ({ blob: new Blob(["x"], { type: "audio/webm" }), durationMs: 1000, mimeType: "audio/webm" })) }))

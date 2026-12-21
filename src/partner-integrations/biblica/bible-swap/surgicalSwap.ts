@@ -40,7 +40,10 @@ import {
     detectVerseSpacingChar,
     buildInsertedVersePsrXml,
 } from "./psalmVersification";
-import { readChapterTransitionFromParagraph } from "./chapterBlocks";
+import {
+    isBackwardPsalmClosingMarker,
+    readChapterTransitionFromParagraph,
+} from "./chapterBlocks";
 import { canonicalizeParagraphStyle } from "./paragraphStyleRoles";
 import { isDivineNameCharacterStyle } from "./divineNameStyles";
 import {
@@ -850,7 +853,8 @@ function walkStory(
             para.appliedParagraphStyle,
             para.bodyStart,
             para.bodyEnd,
-            currentBook
+            currentBook,
+            currentChapter
         );
         if (chapterInPara && chapterInPara !== currentChapter) {
             // Poetry chapters often open the final verse with a single meta:v /
@@ -919,7 +923,15 @@ function walkStory(
                 if (
                     markerChapter &&
                     currentBook &&
-                    markerChapter !== currentChapter
+                    markerChapter !== currentChapter &&
+                    !isBackwardPsalmClosingMarker(
+                        storyXml,
+                        para.bodyStart,
+                        csr.absFullStart,
+                        currentBook,
+                        currentChapter,
+                        markerChapter
+                    )
                 ) {
                     // The new chapter implicitly closes any open verse.
                     if (openVerse?.parts.some(isProseSegment)) {

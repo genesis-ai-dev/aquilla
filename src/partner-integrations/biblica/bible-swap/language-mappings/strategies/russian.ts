@@ -2,12 +2,15 @@ import type { BibleSwapLanguageStrategy } from "./types";
 import { ALL_STUDY_VOLUMES } from "./types";
 
 /**
- * Russian — strong overlap on most volumes, but JOB-SNG (Psalms) has heavy
- * versification deltas (~84% projected match, hundreds of remove/insert).
- * Force Structure on JOB-SNG so chapter blocks follow the Russian Bible stream
- * and plan inserts (e.g. PSA 8:10, PSA 110:8–10) append to chapter
- * content. Retains `head:ms*` / `head:sp*` so SNG speaker/section lines stay
- * inside verse slices.
+ * Russian numbers the Psalms the Synodal way: English Psalms 9 and 10 are
+ * Russian Psalm 9, English 116 is Russian 114 and 115, and most psalm titles
+ * are numbered verses. Looking chapters up by number therefore pairs the
+ * wrong psalms. A Structure swap runs the stream engine, which writes the
+ * Russian Bible's scripture in its own order and only places the study's
+ * notes. JOB-SNG always uses Structure.
+ *
+ * `chapterBlockOptions` still applies to the shared Bible index the export
+ * builds for every language.
  */
 export const russianStrategy: BibleSwapLanguageStrategy = {
     id: "russian",
@@ -16,6 +19,7 @@ export const russianStrategy: BibleSwapLanguageStrategy = {
     availableVolumes: ALL_STUDY_VOLUMES,
     preferredMode: "structure",
     forceStructureVolumes: ["JOB-SNG"],
+    structureEngine: "stream",
     minUsableProjectedMatchPercent: 80,
     chapterBlockOptions: {
         retainSectionHeadings: true,
@@ -23,5 +27,5 @@ export const russianStrategy: BibleSwapLanguageStrategy = {
         retainAcrosticHeadings: true,
     },
     description:
-        "Russian Bible. Structure recommended; JOB-SNG always uses Structure so the selected file's replace/add/remove plan is applied to chapter blocks.",
+        "Russian Bible. Structure recommended; JOB-SNG always uses Structure. The scripture follows the selected Bible file's own chapters and verses, and the study notes keep their place.",
 };

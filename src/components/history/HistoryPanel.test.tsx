@@ -51,7 +51,7 @@ describe("HistoryPanel", () => {
     await userEvent.click(screen.getByTestId("history-panel-trigger"))
     const steps = within(await screen.findByTestId("history-panel-steps")).getAllByTestId("history-step")
     expect(steps.map((li) => li.textContent)).toEqual([
-      expect.stringContaining("Hide row"),
+      expect.stringContaining("Hide cell"),
       expect.stringContaining("Edit translation"),
       expect.stringContaining("Add row"),
     ])

@@ -10,7 +10,9 @@ describe("spawn command", () => {
     const result = spawnSync("npx", ["--version"], { encoding: "utf8" })
     expect(result.error).toBeUndefined()
     expect(result.status).toBe(0)
-    expect(String(result.stdout)).toMatch(/\d+\.\d+\.\d+/)
+    // `.trim()` with no cast: an encoding types the output as text, the way
+    // Node's own spawnSync does, so this line is also the compile-time check.
+    expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/)
   })
 
   it("passes JSON arguments through without a shell re-parse", () => {

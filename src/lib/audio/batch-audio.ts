@@ -11,7 +11,8 @@
 // tts-status stores — the banner shows aggregate throughput, per-cell badges
 // show per-cell state.
 
-import { addBatchWait, getBatchProgress, removeBatchWait, setBatchProgress, type BatchKind } from "./batch-progress"
+import { addBatchConnectionWait, addBatchWait, getBatchProgress, removeBatchConnectionWait, removeBatchWait, setBatchProgress, type BatchKind } from "./batch-progress"
+import { browserOffline, isNetworkFailureMessage, waitForOnline } from "@/lib/net/online"
 
 export { getBatchProgress, useBatchProgress, type BatchKind, type BatchProgress } from "./batch-progress"
 
@@ -37,6 +38,61 @@ async function waitOutTranscriptionLimit(
     removeBatchWait(until)
     onWaiting?.(null)
   }
+}
+
+// ---------------------------------------------------------------------------
+// AQU-2836: offline means pause, not fail
+// ---------------------------------------------------------------------------
+
+/** How long a job waits, in all, for the connection before it fails as before
+ *  (the fallback: the run's report offers Retry for those rows). */
+export const MAX_CONNECTION_WAIT_MS = 10 * 60_000
+/** With the browser saying "online" yet requests failing (a hotspot that lost
+ *  its signal), the waits between tries. */
+const CONNECTION_RETRY_MS = [5_000, 10_000, 20_000, 30_000] as const
+
+/**
+ * Run `job` again for as long as it fails because the connection went:
+ * "Waiting for connection…" shows in the batch banner meanwhile, and the job
+ * goes on as soon as the browser is back online (or after a short wait when
+ * it never said it was offline). Cancel ends the wait at once. After
+ * `MAX_CONNECTION_WAIT_MS` the last result stands.
+ */
+export async function pauseWhileOffline<T>(
+  job: () => Promise<T>,
+  failedForNetwork: (result: T) => boolean,
+  isCancelled: () => boolean,
+): Promise<T> {
+  const since = Date.now()
+  for (let attempt = 0; ; attempt += 1) {
+    const result = await job()
+    if (!failedForNetwork(result) || isCancelled()) return result
+    const left = MAX_CONNECTION_WAIT_MS - (Date.now() - since)
+    if (left <= 0) return result
+    const until = Date.now() + Math.min(left, CONNECTION_RETRY_MS[Math.min(attempt, CONNECTION_RETRY_MS.length - 1)]!)
+    addBatchConnectionWait()
+    try {
+      // A second at a time, so Cancel never waits long.
+      while (!isCancelled()) {
+        if (browserOffline()) {
+          if (Date.now() - since >= MAX_CONNECTION_WAIT_MS) break
+          await waitForOnline(undefined, 1_000)
+          continue
+        }
+        const now = Date.now()
+        if (now >= until) break
+        await new Promise<void>((resolve) => setTimeout(resolve, Math.min(1_000, until - now)))
+      }
+    } finally {
+      removeBatchConnectionWait()
+    }
+    if (isCancelled()) return result
+  }
+}
+
+/** A row that failed because the connection went, not because of the row. */
+export function rowFailedForNetwork(outcome: TranscribeRowOutcome): boolean {
+  return outcome.kind === "failed" && (browserOffline() || isNetworkFailureMessage(outcome.message))
 }
 
 // ---------------------------------------------------------------------------
@@ -372,7 +428,11 @@ export async function runTranscribeAll(args: TranscribeAllArgs): Promise<Transcr
   const languageFor = (cell: CellData) =>
     isSourceSegmentSelected(cell) ? (args.sourceLanguage ?? targetLanguage) : targetLanguage
   const waitForLimit = (retryAfterSeconds: number) => waitOutTranscriptionLimit(retryAfterSeconds, args.onWaiting)
+  const stopped = () => _transcribeCancelFlag || pageIsLeaving()
+  // AQU-2836: a row the connection failed waits for it and goes again.
   const transcribeRow = (cell: CellData, prerecognised?: TranscriptionResult) =>
+    pauseWhileOffline(() => transcribeRowOnce(cell, prerecognised), rowFailedForNetwork, stopped)
+  const transcribeRowOnce = (cell: CellData, prerecognised?: TranscriptionResult) =>
     transcribeCellOutcome({
       cell,
       session,
@@ -410,15 +470,21 @@ export async function runTranscribeAll(args: TranscribeAllArgs): Promise<Transcr
       jobs,
       async (job) => {
         if ("chunk" in job) {
-          const byRow = await transcribeChunk(job.chunk, {
-            session: session!,
-            projectId,
-            language: languageFor(job.chunk.rows[0]!.cell),
-            onRateLimited: waitForLimit,
-            onWarming: waitForLimit,
-            transcribeRow,
-            isCancelled: () => _transcribeCancelFlag,
-          })
+          // AQU-2836: a minute whose request the connection failed (every row
+          // failed with it) waits for the connection and is sent again.
+          const byRow = await pauseWhileOffline(
+            () => transcribeChunk(job.chunk, {
+              session: session!,
+              projectId,
+              language: languageFor(job.chunk.rows[0]!.cell),
+              onRateLimited: waitForLimit,
+              onWarming: waitForLimit,
+              transcribeRow,
+              isCancelled: () => _transcribeCancelFlag,
+            }),
+            (outcomes) => outcomes.size > 0 && [...outcomes.values()].every(rowFailedForNetwork),
+            stopped,
+          )
           for (const { cell } of job.chunk.rows) noteRow(cell, byRow.get(cell.id) ?? { kind: "skipped" })
         } else {
           noteRow(job.cell, await transcribeRow(job.cell))

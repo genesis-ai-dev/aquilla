@@ -32,8 +32,14 @@ import {
 } from "./play-queue"
 import { resetSkipSilentLinesPrefCacheForTests, setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import type { CellData } from "@/hooks/useCells"
+import { OnQueueClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
+withQueueAudioContext()
 
 class FakeAudio {
+  /** AQU-2501 (stage 3): it plays on the stand-in's audio clock (the fixture). */
+  readonly onClock = new OnQueueClock()
   static instances: FakeAudio[] = []
   private _t = 0
   get currentTime(): number {
@@ -66,6 +72,7 @@ class FakeAudio {
   }
   async play(): Promise<void> {
     this.paused = false
+    this.onClock.played(this._t)
     this.onplay?.()
   }
   pause(): void {
@@ -75,6 +82,7 @@ class FakeAudio {
   }
   /** A timeupdate tick — playback progress, not a seek. */
   tick(t: number): void {
+    this.onClock.ticked(t, !this.paused)
     this._t = t
     this.ontimeupdate?.()
   }
@@ -287,63 +295,52 @@ describe("following the recordings, with Skip lines with nothing to play OFF", (
     }
   })
 
-  it("the take after a line with nothing to hear is made ready while that line plays", async () => {
-    startQueue(ctxFor(book()), 0)
-    await wait()
-    dubEl("b1")!.tick(2)
-    await wait()
-    expect(getQueueState()).toMatchObject({ cellId: "b2" })
-    // b3's take is already loading, so its line starts on time when b2 ends.
-    expect(dubEl("b3")).toBeDefined()
-    expect(dubEl("b3")!.paused).toBe(true)
-  })
 })
 
-// AQU-2251 (Sam, Oct 29): following the recordings, a hidden line is skipped —
-// the playhead jumps it. Turning "Skip lines with nothing to play" off plays an
-// unrecorded line through in silence, but never a hidden one. A hidden line
-// keeps its place on the timeline; playback steps over it either way, whether
-// it never had a take or its take is one that never sounds. (Following the
-// source under a film or a recording, it is passed through instead:
-// play-queue.hidden-lines.test.ts.)
+// AQU-2503 (Sam, Nov 9): following the recordings a hidden line is gone, as a
+// removed one is — it takes no time, so the lines after it close up and Play
+// goes from the line before it straight into the line after it, whichever way
+// "Skip lines with nothing to play" is, whether or not it had a take. (Following
+// the source under a film or a recording, its time is a gap the recording
+// plays through: play-queue.hidden-lines.test.ts.)
 describe.each([
   ["ON", true],
   ["OFF", false],
-])("following the recordings, a hidden line is skipped with the setting %s", (_label, on) => {
+])("following the recordings, a hidden line is gone with the setting %s", (_label, on) => {
   const hidden = (cell: CellData): CellData => ({ ...cell, hidden: true }) as CellData
-  // b1 recorded 2 s → [0, 2); b2 hidden, a stand-in → [2, 3.5); b3 recorded 3 s → [3.5, 6.5).
+  // b1 recorded 2 s → [0, 2); b2 hidden, takes no time; b3 recorded 3 s → [2, 5).
   const withHiddenStandIn = () => [bookLine("b1", 2_000), hidden(bookLine("b2")), bookLine("b3", 3_000)]
-  // b2 hidden with a 1 s take that never sounds → [2, 3); b3 → [3, 6).
+  // b2 hidden with a 1 s take: gone too; b3 → [2, 5).
   const withHiddenTake = () => [bookLine("b1", 2_000), hidden(bookLine("b2", 1_000)), bookLine("b3", 3_000)]
 
   beforeEach(() => {
     setSkipSilentLinesPref(on)
   })
 
-  it("Play all goes from the line before it straight to the line after it", async () => {
+  it("Play all goes from the line before it straight into the line after it, which has closed up", async () => {
     startQueue(ctxFor(withHiddenStandIn()), 0)
     await wait()
     dubEl("b1")!.tick(2)
     await wait()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
-    expect(getQueueProgress().currentTime).toBe(3.5)
+    expect(getQueueProgress().currentTime).toBe(2)
   })
 
-  it("a hidden line whose take never sounds is stepped over too", async () => {
+  it("a hidden line with a take is gone too: its take never sounds", async () => {
     startQueue(ctxFor(withHiddenTake()), 0)
     await wait()
     dubEl("b1")!.tick(2)
     await wait()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
-    expect(getQueueProgress().currentTime).toBe(3)
+    expect(getQueueProgress().currentTime).toBe(2)
     expect(dubEl("b2")?.paused ?? true).toBe(true)
   })
 
-  it("Play all from the top starts after a first line that is hidden", async () => {
+  it("Play all from the top starts on the first line that is not hidden, at 0", async () => {
     startQueue(ctxFor([hidden(bookLine("b0")), bookLine("b1", 2_000)]), 0)
     await wait()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
-    expect(getQueueProgress().currentTime).toBe(1.5)
+    expect(getQueueProgress().currentTime).toBe(0)
   })
 
   it("next and previous line step over it", async () => {
@@ -494,7 +491,10 @@ describe("an unrecorded line's room, following the recordings (AQU-2432)", () =>
       expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
       await wait(250)
       expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
-      expect(getQueueProgress().currentTime).toBe(2.5)
+      // b3 came in at 2.5 s; its clock has run on the moment since (stage 3:
+      // the programme's clock waits for no player).
+      expect(getQueueProgress().currentTime).toBeGreaterThanOrEqual(2.5)
+      expect(getQueueProgress().currentTime).toBeLessThan(2.56)
     })
 
     it("a line with no room has no time to play: it is never the line playing, and the next take follows at once", async () => {

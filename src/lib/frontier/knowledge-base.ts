@@ -233,17 +233,27 @@ export async function uploadKnowledgeDocument(
   scope: KnowledgeScope,
   jwt: string,
   file: File,
+  options?: { onPdfProgress?: (page: number, pages: number) => void },
 ): Promise<KnowledgeUpload> {
   if (file.name.toLowerCase().endsWith(".docx") && file.size > MAX_DOCX_BYTES) {
     throw new KnowledgeBaseReadError(docxTooLargeMessage())
   }
+  const post = (body: BodyInit) =>
+    request(scope, jwt, "", { method: "POST", headers: { "x-doc-name": encodeURIComponent(file.name) }, body }, UPLOAD_LIMITS)
   let response: Response
   try {
-    response = await request(scope, jwt, "", {
-      method: "POST",
-      headers: { "x-doc-name": encodeURIComponent(file.name) },
-      body: file.name.toLowerCase().endsWith(".pdf") ? await pdfUploadBody(file) : file,
-    }, UPLOAD_LIMITS)
+    if (file.name.toLowerCase().endsWith(".pdf")) {
+      const text = await readPdfUploadText(file, options?.onPdfProgress)
+      const zipped = await pdfUploadForm(file, text, true)
+      try {
+        response = await post(zipped.form)
+      } catch (err) {
+        // AQU-2838: a server from before the gzipped text part refuses it as
+        // "no text" (415); send the plain text once instead.
+        if (!(zipped.gzipped && err instanceof KnowledgeBaseApiError && err.status === 415)) throw err
+        response = await post((await pdfUploadForm(file, text, false)).form)
+      }
+    } else response = await post(file)
   } catch (err) {
     // The fallback: the upload stalled or ran out of time. Say so plainly.
     if (err instanceof RequestTimeoutError) throw new KnowledgeBaseReadError(t("importExport.errors.uploadTooSlow"), { cause: err })
@@ -256,21 +266,38 @@ export async function uploadKnowledgeDocument(
 /** AQU-2551 (review findings 1–3): the server no longer parses PDFs. A PDF is
  *  read here with the import's reader, and the upload carries the original,
  *  untouched, beside its text. */
-async function pdfUploadBody(file: File): Promise<FormData> {
+async function readPdfUploadText(file: File, onProgress?: (page: number, pages: number) => void): Promise<string> {
   const { readPdfText } = await import("@/lib/import/pdf-import")
   let text: string
   try {
-    text = await readPdfText(await file.arrayBuffer())
+    text = await readPdfText(await file.arrayBuffer(), { onProgress })
   } catch (err) {
     throw new KnowledgeBaseReadError(err instanceof Error ? err.message : String(err), { cause: err })
   }
-  const form = new FormData()
-  form.append("file", file, file.name)
   // Only the first MAX_KB_TEXT_CHARS are kept. The one character past the cap
   // lets the server see the text was longer and mark it truncated; without
   // the cut, a huge PDF's text would push the form past its byte limit.
-  form.append("text", text.slice(0, MAX_KB_TEXT_CHARS + 1))
-  return form
+  return text.slice(0, MAX_KB_TEXT_CHARS + 1)
+}
+
+/** AQU-2838 (slow networks): the text is gzipped where the browser can
+ *  (CompressionStream: Safari 16.4+, Chrome 80+, Firefox 113+), as a
+ *  `textGz` part; 2 M characters of non-Latin text is several MB, which
+ *  gzip cuts to a fraction on a metered hotspot. Elsewhere, plain text. */
+export async function pdfUploadForm(file: File, text: string, gzip: boolean): Promise<{ form: FormData; gzipped: boolean }> {
+  const form = new FormData()
+  form.append("file", file, file.name)
+  if (gzip && typeof CompressionStream !== "undefined") {
+    try {
+      const gz = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob()
+      form.append("textGz", new Blob([gz], { type: "application/gzip" }), "text.gz")
+      return { form, gzipped: true }
+    } catch {
+      // fall through to plain text
+    }
+  }
+  form.append("text", text)
+  return { form, gzipped: false }
 }
 
 export async function deleteKnowledgeDocument(

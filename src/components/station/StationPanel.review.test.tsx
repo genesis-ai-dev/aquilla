@@ -145,6 +145,26 @@ describe("the Station's Save with inserted audio that can't be loaded again (fin
       }),
     )
 
+  it("Sam, Nov 30: while changes are unsaved, the transport says what and offers Discard and a solid Save; the header has none", async () => {
+    draftWithInsert()
+    await open(makeTake())
+    const transport = screen.getByTestId("station-transport")
+    const unsaved = screen.getByTestId("station-unsaved")
+    expect(transport.contains(unsaved)).toBe(true)
+    expect(unsaved.textContent).toMatch(/Not saved: audio inserted/)
+    expect(unsaved.contains(screen.getByTestId("station-save"))).toBe(true)
+    expect(screen.getByTestId("station-save").closest(".solid-primary")).toBeTruthy()
+    expect(screen.getByTestId("station-header").contains(screen.getByTestId("station-save"))).toBe(false)
+    // Discard drops them; the message it leaves brings them back.
+    fireEvent.click(screen.getByTestId("station-discard"))
+    await act(async () => {})
+    expect(screen.queryByTestId("station-unsaved")).toBeNull()
+    expect(screen.getByTestId("station-message").textContent).toMatch(/Unsaved changes discarded/)
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }))
+    await act(async () => {})
+    expect(screen.getByTestId("station-unsaved")).toBeTruthy()
+  })
+
   it("refuses to save silence in its place, and says why", async () => {
     draftWithInsert()
     await open(makeTake())

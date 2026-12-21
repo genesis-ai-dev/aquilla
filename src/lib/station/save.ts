@@ -27,6 +27,7 @@ import { emitCellAudioAttach, emitCellAudioEven, emitCellAudioGain, emitCellAudi
 import { loudnessClient } from "@/lib/audio/loudness-client"
 import type { AudioAttachmentOut } from "@/lib/sync/cell-audio-read-types"
 import type { VersionChanges } from "@/lib/sync/outbox-types"
+import type { GainPoint } from "@/lib/audio/volume-line"
 
 /** One line the new version goes on, and how it sits there. */
 export interface VersionPlacement {
@@ -56,8 +57,10 @@ export interface VersionPlacement {
   /** AQU-2493 (review, Nov 9): with `pieceOf`, the take's other live pieces,
    *  so Undo of the save knows they were there before it. */
   otherPieces?: readonly string[]
-  /** Its volume and fades (AQU-2327), carried over to the new take. */
-  level?: { gainDb: number | null; fadeInMs: number | null; fadeOutMs: number | null }
+  /** Its volume and fades (AQU-2327), carried over to the new take.
+   *  AQU-2668: and its volume line, on the NEW recording's clock (the
+   *  caller carries it through the edits: `lineThroughEdits`). */
+  level?: { gainDb: number | null; fadeInMs: number | null; fadeOutMs: number | null; gainPoints?: GainPoint[] | null }
   /** AQU-2664: the loudness the take it replaces is evened out to, carried
    *  over (its own volume above reads relative to it). */
   evenTargetLufs?: number | null
@@ -173,7 +176,7 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
           })
           attached += 1
           const lvl = p.level
-          if (lvl && (lvl.gainDb != null || lvl.fadeInMs != null || lvl.fadeOutMs != null)) {
+          if (lvl && (lvl.gainDb != null || lvl.fadeInMs != null || lvl.fadeOutMs != null || lvl.gainPoints?.length)) {
             await emitCellAudioGain({ projectId: args.projectId, fileId: p.fileId, cellId: p.cellId, audioId, ...lvl, ...lane, author: args.author })
           }
           if (p.evenTargetLufs != null) {
@@ -210,6 +213,7 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
             ...(p.level?.gainDb != null ? { gainDb: p.level.gainDb } : {}),
             ...(p.level?.fadeInMs != null ? { fadeInMs: p.level.fadeInMs } : {}),
             ...(p.level?.fadeOutMs != null ? { fadeOutMs: p.level.fadeOutMs } : {}),
+            ...(p.level?.gainPoints?.length ? { gainPoints: p.level.gainPoints } : {}),
             ...(p.evenTargetLufs != null ? { evenTargetLufs: p.evenTargetLufs } : {}),
           }
           born.push({ p, audioId, out })

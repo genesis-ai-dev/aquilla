@@ -6235,3 +6235,213 @@ routine is a *cheap* baseline — the one failing spec on clean `dev` rather tha
   Worth considering only if a sixth copy appears, or if `buildSyntheticRevision` grows to
   cover the artifact branch too (it already re-checks both kill switches internally, so the
   outer guard is half-redundant at every call site).
+
+## 2026-12-18 — dead-code run: six exports the `count == 1` sweeps could not see
+
+**Theme**: dead-code deletion (theme 1). **Shipped**: 6 zero-reference exports deleted across
+5 files (3 SPA, 1 auth-worker, 1 sync-worker) plus one stale header comment rewritten —
+**4 insertions / 70 deletions**. No test file, no `db/`, no config, no dependency touched.
+
+| symbol | file | why it was dead |
+| --- | --- | --- |
+| `exportFile` + `ExportResult` + `ExportData` | `src/lib/export/export-service.ts` | The Phase 2c-γ stub that throws. Its own header says "the export buttons in the UI **still wire to this function**" — they do not: all eight importers of this module import `downloadBlob` and nothing else. `ExportResult` was referenced only by the stub's return type; `ExportData` by nothing at all. |
+| `VideoAttachment` | `src/lib/parsers/types.ts` | The pre-timeline video model. `ProjectWorkspace.tsx:21553` carries the epitaph in a comment ("Was `videoAttachment.videoStartOffset ?? 0`; the attachment it …"), and `videoLocalFileId` now appears nowhere but the interface. Legacy persisted video lives under `legacyCodex.videoUrl` and is read by `scripts/lib/repair-codex-migration.ts` against its own shape, so no persisted record loses its type. |
+| `deleteOrgFileNode` | `src/components/org/files/org-files-api.ts` | See the finding below. Its six siblings in the same module are all live. |
+| `listOrgGroups` | `auth-worker/src/services/org-permissions.ts` | A 7-line unpaginated wrapper over `listOrgGroupsPage`, superseded when the paginated reader landed. Nothing ever moved to the narrow door. |
+| `getOrgCountStructuralCells` | `auth-worker/src/services/org-permissions.ts` | A 4-line convenience over `loadOrgSettingsBlob` + `countStructuralCellsFromSettings`. **The AQU-1083 setting is still enforced** — `countStructuralCellsFromSettings` keeps its live caller at `:3394` (`orgCountStructuralCells`), and `DEFAULT_COUNT_STRUCTURAL_CELLS` stays with it. Only the unused front door goes. |
+| `ngramCount` | `sync-worker/src/lib/text/char-ngrams.ts` | "BM25's document length" — but the indexer never wanted a second pass. `branching-search/algorithm.ts:99-106` accumulates `length++` inside the same `forEachNgram` walk it already runs for term frequencies. `ngramSet`, `ngramText` and `forEachNgram` all stay live. |
+
+### Why the previous method missed all six: a plan doc from April still names them
+
+The 2026-12-09 entry's identifier-frequency table finds exports whose name occurs **exactly
+once** in the tracked tree. Run fresh today over 9,581 files / 209,412 distinct identifiers,
+it returned only **7** candidates — 4 of them in a partner folder (below). Every symbol above
+except `deleteOrgFileNode` has a repo-wide count of 2-5, so `count == 1` could never see it:
+the extra occurrences are **prose in `docs/superpowers/plans/` and `docs/superpowers/specs/`**,
+where the plan that built the feature still quotes the declaration verbatim.
+
+The fix is one more pass, not one more grep per name:
+
+```sh
+# 1. name → every tracked file containing it, in a single grep over the tree
+cat tracked.txt | tr '\n' '\0' | xargs -0 grep -owHF -f names.txt | sort -u > namefiles.txt
+# 2. keep the exports whose only files, besides the declaring one, are *.md
+```
+
+That costs ~8s for 9.6k names (a per-name `git grep` loop over the same set was still running
+after 10 minutes and was abandoned). It surfaced **88 candidates** once this ledger was excluded
+from the "docs" side so it could not launder its own mentions. Of those, **6 have exactly one
+in-file occurrence** — the declaration, so they are dead. The other 82 occur twice or more
+inside their own file (a `Props` interface, a local type alias), so they are *un-export*
+candidates, not deletions — queued below. Each of the 6 was then re-proved the usual two ways,
+this ledger excluded; one hit each, the declaration.
+
+**Historical plan and spec docs were deliberately not edited.** `docs/superpowers/plans/*` is a
+dated record of what was built, not a live description of the tree — the 2026-10-14 and
+2026-11-11 doc-drift runs settled that. The one comment that *was* rewritten is the header of
+`export-service.ts`, because after the deletion every line of it described code that no longer
+exists. `docs/swarm/CLAIMS-AUDIT.md:36` still rules on C12 with "`src/lib/export/export-service.ts:1–22` | `exportFile()` throws hard"; that row is now wrong in the
+direction of *understating* the gap (there is no entry point at all, throwing or otherwise) and
+is left for whoever owns that audit. It is not a doc-pin: the span carries line numbers, which
+`PIN_SPAN` in `scripts/check-doc-pins.ts` does not match.
+
+### `dist/` IS byte-identical here — and the 2026-12-14 entry's rule needs amending
+
+That entry wrote: "**A deletion of shipped code cannot make that claim and this run does not
+try to.**" This run can, and measured it:
+
+| | |
+| --- | --- |
+| files in `dist/`, both sides | 496 |
+| **byte-identical** | **496** |
+| renamed content-hashed chunks | 0 |
+| same path, different bytes | **0**, `dist/version.json` included |
+
+`md5sum` over both trees `diff`s clean. Two reasons, and they generalise: three of the six were
+**types**, which are erased; the other three were already **tree-shaken** — a zero-importer
+export is dropped by Rollup before it reaches a chunk, so deleting the source cannot move a
+byte. (`version.json` holds `sha`/`branch`/`builtAt`, and `builtAt` is the *commit* timestamp,
+not wall-clock, so it does not churn per build either.) The honest rule is therefore narrower
+than "deletions can't claim byte-identity": **a deletion of code with zero importers should ship
+a byte-identical bundle, and a run that finds otherwise has found something it did not expect
+and should stop.** Future dead-code runs should take the hash and report it, not skip it.
+
+### A finding for a human: a live `DELETE` route with no caller and no UI
+
+Same family as the 2026-12-14 LangQuest `/inspect` finding, and stated rather than rounded off.
+`auth-worker/src/routes/org-files.ts:582` serves `route.delete("/:orgId/files/:nodeId")` and is
+untouched (auth-worker route shapes are a named frozen zone). After this deletion nothing in the
+SPA calls it — and nothing did before, either: `src/pages/OrgFilesPage.tsx` contains **zero**
+case-insensitive matches for "delete" or "remove", so the org file browser has no delete
+affordance at all. Its six sibling clients (`fetchOrgFiles`, `createOrgFolder`, `uploadOrgFile`,
+`moveOrgFileNode`, `setOrgFileProjectUse`, `updateOrgFolderSettings`) are each live. **Either
+"delete this file" is missing from the org file browser, or the route should go.** Not this
+routine's call.
+
+### Gates — 2026-12-18 (`origin/dev` `e9ab57ec`)
+
+Serially, one gate at a time; nothing was OOM-killed. **Every suite green on both sides, and
+every count identical.**
+
+| Gate | Baseline | Final |
+| --- | --- | --- |
+| `pnpm lint` | exit 0 — 1122 problems *(pre-build)* | exit 0 — 1124 *(post-build)*; **1122 after removing the two `packages/idml-roundtrip/dist` rows**, and a row-by-row diff of the two reports shows **zero added, zero removed** |
+| `pnpm build` | exit 0 | exit 0 |
+| `pnpm test` | exit 0 — 2786 passed / 2 skipped (2788 files); 33419 passed / 1 expected fail / 23 skipped (33443) | exit 0 — **identical on every count** |
+| `cd sync-worker && npm test` | exit 0 — 371 files, 5529 passed / 21 skipped (5550), 933.63s | exit 0 — **identical** |
+| `cd auth-worker && npm test` | exit 0 — 443 files, 5454 passed / 2 expected fail (5456) | exit 0 — **identical** |
+| `npm run type-check` (each worker) | exit 0 / exit 0 | exit 0 / exit 0 |
+| `pnpm run check:doc-pins` | exit 0 — 307 pins across 428 docs | exit 0 — **307 / 428**, unchanged |
+| `pnpm test:e2e:smoke` | **1 pre-existing flake reproduced on clean `dev`**, see below | **115 passed / 2 failed of 117** (s1 59/59, s2 56/58), both failures classified below |
+
+**A clean baseline, for once.** `pnpm test` was green at baseline with **no flake at all** —
+the first run in the record where neither `MediaVideoPane.test.tsx` ("never shows an imported
+film's signed address when it will not load", the fail/fail/pass/fail/pass pattern recorded
+through 2026-12-14) nor `ArchivedProjects.test.tsx` nor `TeamsList.test.tsx` fired. That also
+means `scripts/release-cut.test.ts > fails loud when the pick cannot commit` did **not** fire
+for the first time in six runs — `scripts/` is excluded from the root suite, so the five
+previous reports came from a path this gate does not cover, and the open ask (an `it.skipIf` on
+a real `gpg.program`, or an image that has one) stands unchanged.
+
+**The lint delta is the fourth independent reproduction of the 2026-08-26 candidate.** The +2 is
+exactly `packages/idml-roundtrip/dist/engine.js:1840` and `legacy.js:83`, which `pnpm build`
+creates and `globalIgnores(['dist'])` does not reach. Parsed both 1.1k-row reports into
+`(file, line:col, rule)` tuples and compared as multisets: the 1,122 non-`dist` rows are
+**identical**, so this diff moved no lint warning in either direction.
+
+### Both smoke failures classified — one load flake, one flake that is **reproducible on clean `dev`**
+
+The sharded run (2 shards, see sandbox note) came back 115/117. Neither failure is this diff,
+and the second one is the more useful result:
+
+**`e2e/specs/orgs/members.smoke.spec.ts:20`** ("alice adds bob to Acme via API; bob sees Acme in
+the org switcher") — `expect(locator).toBeVisible()` / "element(s) not found" at 13.9s, as spec
+23/58 under two competing stacks. **Passed every isolation run on this branch (5/5).** Ordinary
+load flake.
+
+**`e2e/specs/terminology/wildcard-term-chip.smoke.spec.ts:32`** ("wildcard source term creates
+chip matches in the editor") — `locator.scrollIntoViewIfNeeded: Element is not attached to the
+DOM`. This one **reproduces**, and the bisect was run properly rather than asserted:
+
+| tree | spec alone | the pair `orgs/members` + `terminology/wildcard-term-chip` |
+| --- | --- | --- |
+| this branch | 1/1 pass | **2 failed / 4 runs** |
+| clean `dev` (`git stash`) | 1/1 pass | **2 failed / 5 runs** |
+
+Same spec, same line, same error on both sides, at the same rate — so it is **pre-existing and
+out of scope for this routine**, which may not touch a test file. It needs a second spec in the
+same stack to appear at all, which is why neither the 2026-12-09/-11/-14 records nor this run's
+single-spec checks ever saw it.
+
+The mechanism is visible in the spec's own comment, which already tried to dodge it: `editCell`
+commits by blurring, which swaps TipTap for "the cheap read surface", and `activateTargetCell(0)`
+mounts it again. The reopen was added so "render timing cannot decide whether the editor is
+mounted" — but the locator is resolved against the editor that `activateTargetCell` returned, and
+under load that element can be detached by a remount between resolution and
+`scrollIntoViewIfNeeded`. **Worth a `/diagnose` pass**; the likely fix is re-resolving the chip
+locator after the remount settles rather than holding the editor handle across it. Filed here
+rather than as an issue because the fix belongs in a test file and a human has to own it.
+
+**Why it cannot be this diff, mechanically.** `dist/` is byte-identical across all 496 files, so
+the browser in that spec executed the *same bytes* on both sides. The only surfaces that could
+differ at all are the two workers, and the four symbols removed from them had zero callers — no
+route, no test, no spec names them. There is no path from an unpaginated org-groups wrapper, an
+org-settings convenience reader, or an unused n-gram counter to a TipTap decoration race.
+
+### New candidates from this run's sweep
+
+1. **~82 more exports whose only outside mention is a historical plan doc** — same list, the
+   rows with 2+ in-file occurrences. These are *un-export* candidates (the symbol is live
+   inside its module), not deletions. Densest: `src/lib/codex-editor/types.ts` (6:
+   `CodexCellKind`, `CodexCellType`, `CodexCellTypes`, `CodexData`, `CodexCellIdGlobalState`,
+   `EditType`), `src/lib/rules/autofix.ts` (5), `src/lib/agent/context-chip.ts` (5),
+   `src/lib/export/audio-by-character.ts` (3). **Proof needed**: `pnpm build` alone —
+   `noUnusedLocals` turns a wrong call into a compile error. **Why deferred**: dropping an
+   `export` keyword is a weaker win than a deletion and the list crosses a dozen subsystems;
+   worth one run only if scoped to a single subsystem, and `src/lib/sync/events-emit.ts` (the
+   densest file of all, 3 rows) is a frozen zone and must be skipped.
+2. **~3,199 exports in non-test source have no reader outside their own file at all** — the
+   superset of (1), computed by comparing each name's repo-wide count with its in-file count
+   (conservative: a name that collides with any identifier elsewhere is skipped). That is a
+   fifth of the 17,193 exported names. The surface is real but the per-symbol value is small,
+   so this belongs in a lint rule (an `import/no-unused-modules`-style export check), not in a
+   run of this routine. **Worth a human deciding whether to turn that rule on** rather than
+   paying for slices of it forever.
+3. **Four partner-folder orphans, left alone deliberately**: `MARATHI_VOLUMES`,
+   `PORTUGUESE_VOLUMES`, `FRENCH_VOLUMES`, `HINDI_VOLUMES` in
+   `src/partner-integrations/biblica/bible-swap/scripts/bibleSwapValidation.ts:91-94`, each
+   zero-reference repo-wide (they came out of the `count == 1` pass). Any folder named
+   `partner-integrations` is partner-owned per AQU-1286; deleting a publisher's constants
+   unasked is not this routine's call, and they cost nothing. **For Martin or whoever owns the
+   Bible-swap port to rule on.**
+
+### Still not done, fourth run of asking: split this file
+
+6.2k lines before this entry, 55 `##` sections, 456 KB, and `docs/code-health/runs/` still does
+not exist. The 2026-12-09 entry scoped it; 2026-12-14 repeated it; this entry makes it worse.
+Every run pays to read around it, and this run paid again — the sweep had to **exclude this
+file explicitly, twice**, so that its own prose would not prove a symbol live. That is now a
+correctness cost, not just a reading cost.
+
+### Sandbox — 2026-12-18
+
+Unchanged recipe and **this image's Playwright revisions still have not moved**: present
+1243 / 1243 / 1011 under `/opt/pw-browsers`, wanted **1254 / 1254 / 1013** read from
+`playwright-core@1.65.0`, so the three symlinks are still needed. Also still needed:
+`eval "$(bash scripts/e2e-pg-native.sh)"` (**not** a bare run), and
+`pnpm install --frozen-lockfile --ignore-workspace` in each of `auth-worker/`, `sync-worker/`,
+`agent-worker/`. `pkill -f wrangler; pkill -f workerd` first. The root `node_modules` was absent
+on a fresh container and `pnpm i` took 19.5s.
+
+**New this run, and it cost a gate: 3 smoke shards killed the container.** `pnpm test:e2e:smoke`
+is `e2e-shard.ts 3`, and the first attempt died mid-run — the session's worker process was
+restarted and every background task with it (the 2026-12-14 entry measured load average 15 on
+4 cores at 3 shards; this image did not survive it). **Re-run at 2 shards it completed in 9.5m
+with ~6 GiB of 15 GiB used and 9 free**, which is a comfortable margin, and 2 shards still runs
+all 117 specs (59 + 58) — the gate is not weakened, only slower. Prefer
+`npx tsx scripts/e2e-shard.ts 2 -- smoke.spec --trace off` in this sandbox and leave the
+3-shard default to CI. Two further gotchas after a container restart: the stale
+`/var/lib/postgresql/aquilla-e2e/postmaster.pid` makes `e2e-pg-native.sh` skip its own start and
+fail with "connection refused" (delete the pid file, then re-run), and the edits survived in the
+working tree but no gate result did — bank gate output in the scratchpad as it lands, not at the
+end.

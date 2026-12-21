@@ -8,9 +8,12 @@
 // A SHORT clip — a take, an effect, a footstep — is decoded into memory here
 // instead, and played straight into the mixer from a buffer, with no player:
 //
-//     buffer ─▶ take gain (its volume, its fades) ─▶ track gain ─▶ main volume ─▶ peak guard ─▶ out
+//     buffer ─▶ take gain (its volume, its fades) ─▶ [its volume line] ─▶ track gain ─▶ main volume ─▶ peak guard ─▶ out
 //
-// the same graph a routed player feeds (mixer.ts), so it sounds the same. A
+// the same graph a routed player feeds (mixer.ts), so it sounds the same.
+// AQU-2668: a take whose volume is a LINE gets the second gain node a routed
+// player gets, carrying the line (mixer.ts `scheduleClipLevel`); where it
+// can't be made, the take plays flat at its line's average, never silent. A
 // buffer costs nothing to start, so hundreds can sound at once, and each starts
 // on the context clock, on the very sample it is due.
 //
@@ -46,7 +49,7 @@
 import { isHandheldDevice } from "@/lib/platform"
 import { SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
 import { micIsHeld } from "./mic-hold"
-import { EDGE_FADE_SEC, mixerInput, scheduleClipLevel, type ClipLevels } from "./mixer"
+import { EDGE_FADE_SEC, mixerInput, partsLine, scheduleClipLevel, type ClipLevels } from "./mixer"
 import { getOutputContext, peekOutputContext } from "./output-context"
 import { mp3Windows, pcm16Bytes, pcm16Window, toPcm16, WAV_HEAD_BYTES, wavWindows, type Pcm16, type WindowCutter } from "./memory-windows"
 
@@ -883,7 +886,41 @@ export function createMemoryVoice(opts: {
   let level = opts.level
   const end = Math.min(opts.stopAtSec ?? sound.endSec, sound.endSec)
   const gain = ctx.createGain()
-  gain.connect(out)
+  // AQU-2668: a level with a volume line gets its line node after the fades
+  // (… ─▶ fades ─▶ line ─▶ track). It is made the first time a level needs
+  // one — here, or when `setLevel` gives the take a line while it plays
+  // (AQU-2501) — as a routed player's is (mixer.ts `lineNodeOf`). Where it
+  // can't be made the fades go straight back on the track and the take plays
+  // flat at its line's average, never silent; it isn't tried again.
+  let lineGain: GainNode | null = null
+  let lineFailed = false
+  /** The fades feed something already (never while the voice is being made). */
+  let wired = false
+  const lineNode = (): GainNode | null => {
+    if (lineGain || lineFailed || !level || !partsLine(level)) return lineGain
+    let n: GainNode | null = null
+    try {
+      n = ctx.createGain()
+      if (wired) gain.disconnect()
+      gain.connect(n)
+      n.connect(out)
+      lineGain = n
+    } catch {
+      lineFailed = true
+      try { n?.disconnect() } catch { /* never wired */ }
+      try {
+        gain.disconnect()
+        gain.connect(out)
+      } catch {
+        // Nothing more can be done for it: it keeps what it has.
+      }
+    }
+    wired = true
+    return lineGain
+  }
+  lineNode()
+  if (!wired) gain.connect(out)
+  wired = true
   // (Finding 12): its parts go through a gain of their own for its EDGES —
   // the short fade out at a pause and in at a resume — so the take's own
   // level and fades (`gain`) are never disturbed by them.
@@ -913,7 +950,7 @@ export function createMemoryVoice(opts: {
 
   const reschedule = (): void => {
     const now = playing ? Math.max(ctx.currentTime, startedAt) : ctx.currentTime
-    scheduleClipLevel(gain.gain, { now, pos: position(), rate: 1, paused: !playing, muted }, level)
+    scheduleClipLevel(gain.gain, { now, pos: position(), rate: 1, paused: !playing, muted }, level, lineNode()?.gain ?? null)
   }
 
   const release = (src: AudioBufferSourceNode): void => {
@@ -939,6 +976,7 @@ export function createMemoryVoice(opts: {
     pos = end
     quiet()
     try { gain.disconnect() } catch { /* already gone */ }
+    try { lineGain?.disconnect() } catch { /* already gone */ }
     voice.onended?.()
   }
 
@@ -1032,6 +1070,7 @@ export function createMemoryVoice(opts: {
           if (done || playing) return
           done = true
           try { gain.disconnect() } catch { /* already gone */ }
+          try { lineGain?.disconnect() } catch { /* already gone */ }
           voice.onended?.()
         })
         return
@@ -1096,6 +1135,7 @@ export function createMemoryVoice(opts: {
       playing = false
       quiet()
       try { gain.disconnect() } catch { /* already gone */ }
+      try { lineGain?.disconnect() } catch { /* already gone */ }
     },
     positionSec: position,
     get paused() {

@@ -1181,6 +1181,20 @@ export function isAudioCueFile(file: Pick<FileReference, "role"> | null | undefi
   return file?.role === AUDIO_CUES_ROLE
 }
 
+/**
+ * AQU-2488 (second review, Nov 9): does the file `fileId` carry an audio cue
+ * file? Read off the project's own file list — the projects read
+ * (`/api/v2/projects`), which alone sends the hidden cue files, with their
+ * role and the file they time — the way the workspace learns it, and the way
+ * Data egress now learns it too. (The files listing leaves cue files out.)
+ */
+export function hasAudioCueFile(
+  files: readonly { role?: string | null; anchorFileId?: string | null }[] | null | undefined,
+  fileId: string | null | undefined,
+): boolean {
+  return Boolean(fileId) && (files ?? []).some((f) => isAudioCueFile({ role: f.role ?? undefined }) && f.anchorFileId === fileId)
+}
+
 /** Internal cue files appear as tracks in their parent media timeline. */
 export function isHiddenTimelineFile(file: Pick<FileReference, "role"> | null | undefined): boolean {
   return isAudioCueFile(file) || file?.role === TIMELINE_CONTENT_ROLE || isExtensionDataFile(file)
@@ -1395,6 +1409,9 @@ export interface CellHistoryEntry {
   source: "human" | "llm"
   author: string
   validated: boolean
+  /** AQU-2997: `validated` because the import that wrote this text validated
+   *  it as it landed, and nobody has changed that decision since. */
+  validatedOnImport?: boolean
   /**
    * Example cells used at generation time. Legacy entries store `string[]`
    * (cell IDs, unweighted); new entries store `WeightedExample[]`. The
@@ -1478,16 +1495,6 @@ export interface ProjectSnapshot {
   schemaVersion?: number  // NEW — omitted/1 = pre-M9, 2 = M9+
   files: SnapshotFile[]
   projectRecord: ProjectRecord
-}
-
-export interface VideoAttachment {
-  videoUrl?: string
-  videoLocalFileId?: string
-  videoFileName?: string
-  // Seconds to shift cue-space relative to raw video time. Example: if the
-  // video has 5s of intro before subtitles should start, set to 5 — a cue at
-  // "00:00:01" will display at video time 6s.
-  videoStartOffset?: number
 }
 
 export interface ProjectOrigin {

@@ -3,6 +3,10 @@
     "tauri": {
       "command": "npx",
       "args": ["-y", "@hypothesi/tauri-mcp-server"]
+    },
+    "leisure": {
+      "command": "node",
+      "args": ["../leisure/leisure/mcp.mjs"]
     }
   }
 }

@@ -202,7 +202,10 @@ describe("AudioRecordingModal — upload a file", () => {
     })
     // The workspace hears about it exactly as it does for a recorded take, so a
     // text-less line still gets the target row that makes it countable work.
-    await waitFor(() => expect(onTakeSaved).toHaveBeenCalledWith("c1"))
+    // It also names the take just attached (onTakeSaved passes
+    // the new take's id so the Station moves to it).
+    const attachedId = (emitAttach.mock.calls[0][0] as { audioId: string }).audioId
+    await waitFor(() => expect(onTakeSaved).toHaveBeenCalledWith("c1", attachedId))
   })
 
   // AQU-1572: an upload is `audio attached`, never `audio recorded`.

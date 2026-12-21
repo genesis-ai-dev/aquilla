@@ -107,6 +107,7 @@ export async function loadCorpus(
     "  s.anchor_cell_id AS anchor_cell_id,",
     "  s.value          AS source_text,",
     "  s.event_id       AS source_event_id,",
+    "  s.canonical_ref  AS canonical_ref,",
     "  COALESCE(t.value, '')   AS target_text,",
     "  COALESCE(t.validated, 0) AS target_validated",
     "FROM cells s",
@@ -160,6 +161,7 @@ export async function loadCorpus(
       anchor_cell_id: string | null
       source_text: string
       source_event_id: string
+      canonical_ref: string | null
       target_text: string
       target_validated: number
     }>()
@@ -176,6 +178,7 @@ export async function loadCorpus(
       sourceText: row.source_text,
       targetText: row.target_text,
       validated: row.target_validated === 1,
+      canonicalRef: row.canonical_ref,
     })
     if (maxEventId === null || row.source_event_id > maxEventId) {
       maxEventId = row.source_event_id
@@ -253,6 +256,7 @@ export async function loadCorpus(
             sourceText: s.value,
             targetText: t?.value ?? "",
             validated,
+            canonicalRef: s.canonical_ref,
           })
           if (maxEventId === null || s.event_id > maxEventId) {
             maxEventId = s.event_id

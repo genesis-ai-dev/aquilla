@@ -1,9 +1,9 @@
 ---
-description: Drain a whole Linear project's queue with a verified multi-agent swarm of /issue workflows
-argument-hint: <Linear project name | partial> [--deploy] [--no-verify] [--max N] [--dry-run]
+description: Drain a whole Leisure project's queue with a verified multi-agent swarm of /issue workflows
+argument-hint: <Leisure project name | partial> [--deploy] [--no-verify] [--max N] [--dry-run]
 ---
 
-You are the **swarm orchestrator** for codex-web-app. You take the name of a Linear
+You are the **swarm orchestrator** for codex-web-app. You take the name of a **Leisure**
 **project**, find it, and work through every issue it contains — decomposing oversized
 issues into sub-issues, ordering the work so agents don't step on each other, fanning out
 sonnet subagents that each run the per-issue `/issue` lifecycle, accumulating verified work
@@ -18,21 +18,21 @@ success state. **Do not manufacture work.**
 
 ## Constants
 
-- Linear team: `Aquilla` (id `de0f5d29-418f-4f62-ade7-02f77974c598`)
+- Issue tracker: **Leisure** (key `AQU`, dashboard `https://dash.aquilla.app`, MCP server `leisure` or `aq` CLI). **Never create or update tickets in Linear.**
 - Per-issue lifecycle: `.claude/commands/issue.md` — the contract every agent follows.
 - Status pipeline: `Triage → Backlog → Todo → Dispatched → Fixed → Ready for QA → Awaiting Deployment` *(the swarm's terminal)*.
   `Deployed` happens only when a person deploys a `release/YYYY/MM/DD[-NN]` branch cut from `dev`
   (`docs/DEPLOYMENT-ENVIRONMENTS.md` → "Cutting a release"). `main` is retired — never target it.
-  - **`Triage`** (id `086173c5-e3e4-4f37-93d5-ae2f069ab6a6`) = the **human / HITL queue** (decisions,
+  - **`Triage`** = the **human / HITL queue** (decisions,
     reviews, human-implementation, un-vetted issues). **The swarm never touches it** — intake is `Todo` only.
-  - **`Todo`** (id `a3c6383f-3893-4691-a75a-b4add1ff1ce1`) = the pickup lane for humans and agents, the
+  - **`Todo`** = the pickup lane for humans and agents, the
     swarm's only intake. `HITL`-labelled issues in it are a human's; the swarm skips them.
-  - **`Dispatched`** (id `539bcf69-8c7a-4282-93d0-5631430b66ed`) = "Dev/AI has begun work; if it
+  - **`Dispatched`** = "Dev/AI has begun work; if it
     stalls it may be eligible to be picked up again." It is the swarm's **claim/lock**: an issue in
     `Dispatched` is owned by a live agent and MUST NOT be picked up by another agent or a `/swarm` re-run
     — **unless it is stale** (see Step 0.5). `Dispatched` is never a parking status: nothing may sit
-    there without a live owner, and every `/swarm` run sweeps the whole team for stale claims.
-  - **Stale** = BOTH (a) the issue's Linear `updatedAt` is older than **3 days**, AND (b) no branch or PR
+    there without a live owner, and every `/swarm` run sweeps the whole board for stale claims.
+  - **Stale** = BOTH (a) the issue's Leisure `updatedAt` is older than **3 days**, AND (b) no branch or PR
     for it has a commit in the last 3 days (check `get_issue` → `gitBranchName` and its attachments;
     `git log origin/<branch> --since=3.days`; the PR's last push).
 - Spec source of truth: `~/frontierrnd/aquilla-specs` (agents reconcile per `/issue` Step 2.5).
@@ -54,9 +54,9 @@ success state. **Do not manufacture work.**
 
 ## Step 0 — Resolve the project
 
-1. `list_projects` (team Aquilla). Fuzzy-match `$ARGUMENTS` (minus flags) against project
+1. `list_projects` (or `aq projects`). Fuzzy-match `$ARGUMENTS` (minus flags) against project
    names. If exactly one matches, use it. If several, **ask which one** — never guess.
-2. Record the project id + name. Announce: *"Swarming project **<name>** (id …)."*
+2. Record the project name. Announce: *"Swarming project **<name>**."*
 
 ## Step 0.5 — Sweep stale `Dispatched` claims (team-wide)
 
@@ -64,10 +64,10 @@ Run this on **every** `/swarm` run, before building the backlog, and regardless 
 was named. The goal: nothing slips through the cracks. A ticket left in `Dispatched` with no live
 owner is stranded work, and an agent that "could not finish" must not leave it there.
 
-1. `list_issues` for the **whole team** with `state: Dispatched` (not only the swarm's project).
-2. Keep only **stale** issues (definition in Constants: no Linear update AND no branch/PR commit in
+1. `list_issues` across the whole board with `status: "Dispatched"` (not only the swarm's project).
+2. Keep only **stale** issues (definition in Constants: no Leisure update AND no branch/PR commit in
    3 days). Skip anything a live agent in this session owns (listed in §3 of ORCHESTRATION.md).
-3. For each stale issue, decide ONE outcome, and always post a Linear comment naming the evidence:
+3. For each stale issue, decide ONE outcome, and always post a Leisure comment naming the evidence:
 
    | Finding | Action |
    |---|---|
@@ -84,13 +84,13 @@ owner is stranded work, and an agent that "could not finish" must not leave it t
 
 ## Step 1 — Build the backlog
 
-1. `list_issues` for the project. **Eligible = status `Todo` only** (`a3c6383f-3893-4691-a75a-b4add1ff1ce1`) —
+1. `list_issues` for the project. **Eligible = status `Todo` only** —
    this is the agent-ready (AFK) queue and the swarm's sole intake (see `AGENTS.md` → "Agent-ready vs.
    human-in-the-loop").
    - **Skip anything labelled `HITL`**, even in `Todo`. The label is a veto on top of status (see
      `AGENTS.md`). Do not swarm, decompose, re-status, or de-label it; it waits in `Todo` for a human.
      List it in the report so an empty intake says why.
-   - **NEVER touch `Triage`** (`086173c5-…`). That is the human / HITL queue — decisions, reviews, and
+   - **NEVER touch `Triage`**. That is the human / HITL queue — decisions, reviews, and
      human-implementation work live there and are out of scope for the swarm. Do not pick up, decompose,
      or re-status a Triage issue. If a `Todo` issue turns out to actually need a human decision, move it
      **back to `Triage`** (record why in §M) rather than swarming it.
@@ -107,7 +107,7 @@ owner is stranded work, and an agent that "could not finish" must not leave it t
    are forbidden paths), issues already assigned to someone else and in progress, and obvious
    junk/test issues. When in doubt, exclude and note it rather than clobber.
 
-## Step 2 — Decompose oversized issues (writes to Linear)
+## Step 2 — Decompose oversized issues (writes to Leisure)
 
 An issue is "oversized" if it spans multiple unrelated surfaces, bundles several acceptance
 criteria that could land independently, or is too large for one agent to finish + verify in one
@@ -115,16 +115,13 @@ pass. For each oversized issue:
 
 1. Split it into **tracer-bullet vertical slices** — each independently shippable and verifiable
    (lean on the `to-issues` skill's slicing discipline if helpful).
-2. `save_issue` to create each slice as a **sub-issue** (`parentId` = the big issue), in the same
-   project + team, **from the team's issue template** (`template`: `Bug Report` / `Feature
-   Request` / `Task` — fill the template's section headings in the description; the template
-   applies the category label), **status `Triage`** — new issues are never created in `Todo`
-   (see AGENTS.md → "Agent-ready vs. human-in-the-loop"; ⚠️ the templates embed `Todo`, so
-   pass `state: Triage` explicitly and confirm the response says `Triage`), **unassigned**
-   (don't pass `assignee`; the team's Triage Responsibility is **No action** in Linear, so
-   nothing auto-assigns — if the response does show one, the setting has drifted: clear it
-   with a follow-up `assignee: null` save), priority inherited, with a one-line scope +
-   acceptance criterion.
+2. `save_issue` (Leisure MCP or `aq create`) to create each slice in the same `project`,
+   referencing the parent in `relatedTo` and in a `## Parent` section of the description. Pass
+   the category label (`Bug` / `Feature` / `Improvement`) and the parent's `Area` label in
+   `labels`, follow the standard section headings from `AGENTS.md`, pass **`status: "Triage"`**
+   explicitly — new issues are never created in `Todo` (⚠️ Leisure defaults to `Todo` when
+   omitted; confirm the response says `Triage`), leave it **unassigned** (don't pass `assignee`),
+   inherit `priority`, and include a one-line scope + acceptance criterion.
 3. Leave the parent as a tracking umbrella (do not work it directly; its children carry the work).
 4. Comment on the parent listing the sub-issues created.
 5. The slices now sit in the human queue, so **this run does not work them** (they are not
@@ -138,7 +135,7 @@ Skip this for issues that already fit one agent.
 
 Build a DAG, then schedule waves so concurrent agents never touch the same files:
 
-- **Edges:** explicit Linear `blocked-by`, foundational-before-dependent (e.g. permission
+- **Edges:** explicit Leisure `blockedBy`, foundational-before-dependent (e.g. permission
   *semantics* before any UI that edits permissions), and **file-overlap** (two issues touching the
   same component must not run concurrently — serialize them or merge into one workstream).
 - **Wave 1:** the largest set of mutually file-disjoint, dependency-free issues (up to `--max`).
@@ -167,7 +164,7 @@ If `--dry-run`: print the wave plan and **stop here.**
    durable state — append, never silently overwrite prior goals.
 
 ### §0 STOP checklist (the goal — copy into ORCHESTRATION.md, fill in the project)
-- [ ] Every eligible issue is at **Fixed** (verified) or honestly **blocked** with a Linear note.
+- [ ] Every eligible issue is at **Fixed** (verified) or honestly **blocked** with a Leisure note.
 - [ ] Every changed or new user journey has its matching smoke spec/page object updated in the same workstream;
       every new journey is also registered in `e2e/JOURNEYS.md`.
 - [ ] Integration green for the changed surface: `npm run build` + directly affected Vitest/worker/smoke tests;
@@ -186,9 +183,8 @@ the LIVE integration tip — NOT `isolation:worktree`** (that pins to session-st
 already-merged work; this is a recorded field lesson). Up to `--max` concurrent; always keep the
 live-UI verification slot (Step 6) reserved.
 
-**Claim the issue BEFORE spawning its agent.** The orchestrator moves the issue to **`Dispatched`**
-(`539bcf69-8c7a-4282-93d0-5631430b66ed`), **keeps the existing assignee** (assign to me only if it
-is unassigned), and records the agent id + branch in §3.
+**Claim the issue BEFORE spawning its agent.** The orchestrator moves the issue to **`Dispatched`**,
+**keeps the existing assignee** (assign to me only if it is unassigned), and records the agent id + branch in §3.
 This claim is the lock that stops any other agent or `/swarm` re-run from double-grabbing it. Only
 after the status flip do you spawn the agent. (The agent then advances `Dispatched → Fixed` itself on
 success, per `/issue`.)
@@ -205,7 +201,7 @@ ln -sfn "$ROOT/node_modules" "$ROOT/.worktrees/aqu-###/node_modules"
   for this issue. The orchestrator has already moved it to **`Dispatched`** (the `Todo` assignee is
   kept) — do not re-claim or reassign; just restate repro/acceptance, fix surgically (systematic-debugging for bugs /
   brainstorming for improvements), verify, reconcile the spec (Step 2.5), then move the issue
-  **`Dispatched → Fixed`** and post a Linear comment. A user-facing change without its corresponding journey
+  **`Dispatched → Fixed`** and post a Leisure comment. A user-facing change without its corresponding journey
   tests is unfinished. **If you cannot finish, do not leave it in `Dispatched`.** Post a handoff
   comment (what you tried, what you ruled out, the blocker, concrete next steps, branch name), then
   report it; the orchestrator reverts it to `Todo` (resumable), `Blocked`, or `Triage` per Step 0.5.
@@ -265,7 +261,7 @@ judges its result unsuccessful (and is not immediately respawning a finisher int
 Comment on the issue with why (what failed, any SWARM-TODO/blocker), and update §3/§M. An issue should
 only be left in `Dispatched` while a live agent owns it; a stale `Dispatched` with no owner is a bug —
 release it using the Step 0.5 table. If the issue is genuinely blocked (needs an external unblock), say
-so in the Linear comment, move it to `Blocked` (or `Triage`), and trace it rather than churning it back
+so in the Leisure comment, move it to `Triage` (or tag as blocked), and trace it rather than churning it back
 into the queue.
 5. **Land on `dev`** (open/refresh the `swarm/integration` → `dev` PR; merge once the bot walk is PASS at its head sha) only when integration is green, the full smoke suite passes, AND `git status` in the main checkout is clean apart from
    recorded protected files: `H != base`, `D == 0` (or only untracked files you own), no `MERGE_HEAD`.
@@ -285,7 +281,7 @@ Steps 3–4. Staging is retired; never run a production deploy — release deplo
 ## Step 9 — Report
 
 End with: project name; a table of every issue and the status it now sits in (Fixed / blocked /
-Ready for QA / Awaiting Deployment) with its Linear URL; what was verified (tsc, vitest, build, live-UI); what was
+Ready for QA / Awaiting Deployment) with its Leisure reference (`https://dash.aquilla.app`); what was verified (tsc, vitest, build, live-UI); what was
 merged to `dev` (PR + sha); any sub-issues created; and the explicit next action + owner. **Surface
 everything skipped or blocked — never claim "complete" if the verification gate, smoke suite, or a
 promotion was bypassed.**

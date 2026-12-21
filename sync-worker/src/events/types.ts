@@ -449,6 +449,13 @@ export interface EventPayloads {
      */
     sourceContentHash?: string | null
     /**
+     * AQU-2997: set by an import of an existing translation. The projection
+     * records one validation by the importer on this commit, in the same
+     * transaction (events/import-validation.ts). The perimeter strips it when
+     * the importer may not validate on this project.
+     */
+    validatedOnImport?: true
+    /**
      * AQU-292 / AI provenance: when true, tags this commit as machine-drafted
      * (the `cell.commit.llm-accept` variant per AD-2). Set by the AI completion
      * path (useCompletion → commitCompletedCell). Human edits omit this field
@@ -788,6 +795,16 @@ export interface EventPayloads {
     gainDb: number | null
     fadeInMs: number | null
     fadeOutMs: number | null
+    /**
+     * AQU-2668 (Sam, Nov 19): the take's volume LINE — points `{ atMs, db }`
+     * on its recording's clock, straight in dB between them
+     * (events/volume-line.ts checks it). With points, they are the volume
+     * and `gainDb` is their average: what an older copy plays. null or []
+     * clears the line (flat at `gainDb`). ABSENT KEEPS IT: every client
+     * before AQU-2668 sends none, and its fade or volume edit must not wipe
+     * a line it cannot see.
+     */
+    gainPoints?: Array<{ atMs: number; db: number | null; curve?: number; shape?: "s" }> | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
@@ -866,6 +883,19 @@ export interface EventPayloads {
     newLabel?: string
     /** Optional rename of the first piece in the same step ("Take 3 · 1"). */
     firstLabel?: string
+    /**
+     * AQU-2668: the take's volume line split at the cut (the app's
+     * `splitLineAt`): each piece's half, with a point at the cut on both.
+     * Absent (an older client, or a take with no line): the first piece keeps
+     * its line and the new piece gets the same line, which plays the same,
+     * since the points are on the recording's clock.
+     */
+    firstGainPoints?: Array<{ atMs: number; db: number | null; curve?: number; shape?: "s" }> | null
+    secondGainPoints?: Array<{ atMs: number; db: number | null; curve?: number; shape?: "s" }> | null
+    /** Review N2: the line the halves were split from (required with them).
+     *  They land only while the take still has it, so a colleague's newer
+     *  line is never overwritten. */
+    splitFromGainPoints?: Array<{ atMs: number; db: number | null; curve?: number; shape?: "s" }> | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */

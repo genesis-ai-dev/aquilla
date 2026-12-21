@@ -2,7 +2,19 @@
 // phase 1b reuses it to even out takes). Built on the ONE long-lived output
 // context (output-context.ts says why there is only one):
 //
-//     element ─▶ take gain (its volume, its fades) ─▶ track gain ─▶ main volume ─▶ peak guard (its make-up undone) ─▶ hard limit ─▶ out
+//     element ─▶ take gain (its volume, its fades) ─▶ [its volume line] ─▶ track gain ─▶ main volume ─▶ peak guard (limiter, its make-up undone, ceiling) ─▶ hard limit ─▶ out
+//
+// AQU-2668: a take whose volume is a LINE (volume-line.ts) gets a second gain
+// node after its fades, made the first time it needs one, which carries the
+// line (correction included) as automation on this one shared context:
+// exponentialRampToValueAtTime between the line's points sampled every ~10 ms
+// (`sampledLine`: straight in the Station's scale, bends included), the same
+// curve every export renders per sample. The fade node then
+// carries the fades alone. Re-scheduled from where the element is on play,
+// seek, pause (a hold: the level there, nothing ahead) and rate changes.
+// WEAK HARDWARE (Sam's standing rule): where the line can't be scheduled
+// (no exponential ramp, a ramp that throws) or the device is constrained
+// (low-memory mode), the take plays flat at its line's average.
 //
 // Why a graph at all: an <audio> element's `volume` can only turn a take DOWN
 // (it stops at 1), iPhone and iPad ignore it entirely, and a fade has to land
@@ -19,7 +31,10 @@
 // and every element keeps `volume`, exactly as before.
 
 import { getOutputContext, peekOutputContext } from "./output-context"
-import { takeGainDb, type TakeGainFields } from "./take-gain"
+import { evenOutCorrection, lineOf, takeGainDb, type TakeGainFields } from "./take-gain"
+import { lineDbAt, offsetLine, sampledLine, SILENCE_FLOOR_DB, type GainPoint } from "./volume-line"
+import { CEILING_HEADROOM, ceilingCurve } from "./peak-guard"
+import { isLowMemoryActive } from "@/lib/perf/low-memory"
 
 /** A take's level on its own clock: its volume, its fades, its kept part. */
 export interface ClipLevel {
@@ -30,6 +45,10 @@ export interface ClipLevel {
   startSec: number
   /** Null = the clip's natural end (unknown until it is measured). */
   endSec: number | null
+  /** AQU-2668: its volume line on the clip's clock (ms), correction included.
+   *  Absent = flat at `gainDb`; present, `gainDb` is its average (the
+   *  fallback where the line can't be scheduled). */
+  line?: readonly GainPoint[]
 }
 
 export const FLAT_LEVEL: ClipLevel = { gainDb: 0, fadeInSec: 0, fadeOutSec: 0, startSec: 0, endSec: null }
@@ -59,9 +78,16 @@ export function clipLevelOf(att: (TakeGainFields & {
   const gainDb = takeGainDb(att)
   const fadeInSec = (att.fadeInMs ?? 0) / 1000
   const fadeOutSec = (att.fadeOutMs ?? 0) / 1000
-  if (!gainDb && !fadeInSec && !fadeOutSec) return null
+  const own = lineOf(att)
+  if (!gainDb && !fadeInSec && !fadeOutSec && !own) return null
   const end = att.trimEndMs ?? att.durationMs ?? null
-  return { gainDb, fadeInSec, fadeOutSec, startSec: (att.trimStartMs ?? 0) / 1000, endSec: end != null ? end / 1000 : null }
+  const level: ClipLevel = { gainDb, fadeInSec, fadeOutSec, startSec: (att.trimStartMs ?? 0) / 1000, endSec: end != null ? end / 1000 : null }
+  if (own) {
+    const c = evenOutCorrection(att).correctionDb
+    // The correction raises the line's level and keeps its drawn shape.
+    level.line = c ? offsetLine(own, c) : own
+  }
+  return level
 }
 
 /**
@@ -93,18 +119,21 @@ export function joinedLevelsOf(
     const own = clipLevelOf(p.att)
     if (own) any = true
     const level: ClipLevel = { ...(own ?? FLAT_LEVEL), startSec: at, endSec: at + (p.end - p.start) }
+    // AQU-2668: its line moves from the recording's clock onto the copy's.
+    if (own?.line) level.line = own.line.map((pt) => ({ ...pt, atMs: pt.atMs + (at - p.start) * 1000 }))
     at = level.endSec as number
     return level
   })
   return any ? out : null
 }
 
-/** The level at a moment of the clip: volume, then the fades inside the kept
- *  part. For a joined copy, the level of the part that moment falls in. */
+/** The level at a moment of the clip: volume (AQU-2668: its line), then the
+ *  fades inside the kept part. For a joined copy, the level of the part that
+ *  moment falls in. */
 export function levelAt(t: number, levels: ClipLevels): number {
   const l = isParts(levels) ? (levels.find((s) => s.endSec != null && t < s.endSec) ?? levels[levels.length - 1]) : levels
   if (!l) return 1
-  let g = Math.pow(10, (l.gainDb || 0) / 20)
+  let g = Math.pow(10, (l.line ? lineDbAt(l.line, t * 1000) : l.gainDb || 0) / 20)
   if (l.fadeInSec > 0 && t < l.startSec + l.fadeInSec) g *= Math.max(0, Math.min(1, (t - l.startSec) / l.fadeInSec))
   if (l.fadeOutSec > 0 && l.endSec != null && t > l.endSec - l.fadeOutSec) g *= Math.max(0, Math.min(1, (l.endSec - t) / l.fadeOutSec))
   return g
@@ -116,12 +145,22 @@ interface Graph {
   /** Null where the context has no compressor: the main volume then goes
    *  straight out, unguarded, rather than the whole graph failing. */
   guard: DynamicsCompressorNode | null
+  /** After the limiter, a ceiling (peak-guard.ts `guardPeak`), so what the
+   *  limiter lets through on a fast or very hot peak never passes full scale.
+   *  Null where the context has no WaveShaper. */
+  ceiling: WaveShaperNode | null
   tracks: Map<string, GainNode>
 }
 
 interface Route {
   source: MediaElementAudioSourceNode
   clip: GainNode
+  /** AQU-2668: the take's volume-line node, after `clip`; made when first needed. */
+  line: GainNode | null
+  /** Review S5: making the line node failed once; the take plays flat. */
+  lineFailed?: boolean
+  /** Where the take's nodes go (its track). */
+  out: AudioNode
   level: ClipLevels | null
 }
 
@@ -255,6 +294,19 @@ function ensureGraph(): Graph | null {
     guard.attack.value = GUARD_ATTACK_SEC
     guard.release.value = 0.1
   }
+  // Sam, Nov 30: a take's volume line reaches +24 dB, past what the limiter
+  // alone holds (a 20:1 ratio lets a peak 25 dB over through ~1 dB hot). A
+  // ceiling, guardPeak (peak-guard.ts), follows it: unchanged under −1 dBFS, a
+  // smooth knee above that never reaches full scale. It never touches the
+  // person's line; it only keeps the sum from clipping.
+  let ceiling: WaveShaperNode | null = null
+  let ceilingIn: GainNode | null = null
+  if (guard && typeof ctx.createWaveShaper === "function") {
+    ceilingIn = ctx.createGain()
+    ceilingIn.gain.value = 1 / CEILING_HEADROOM
+    ceiling = ctx.createWaveShaper()
+    ceiling.curve = ceilingCurve()
+  }
   const master = ctx.createGain()
   master.gain.value = masterVolume
   // AQU-2471 (review, Nov 9): …and after it, always, the hard limit.
@@ -267,12 +319,18 @@ function ensureGraph(): Graph | null {
     const makeup = ctx.createGain()
     makeup.gain.value = GUARD_MAKEUP_UNDONE
     guard.connect(makeup)
-    makeup.connect(out)
+    // AQU-2668 (Sam, Nov 30): then the ceiling, where there is one — the knee
+    // bends what the limiter lets past before the hard limit could clip it.
+    if (ceiling && ceilingIn) {
+      makeup.connect(ceilingIn)
+      ceilingIn.connect(ceiling)
+      ceiling.connect(out)
+    } else makeup.connect(out)
     settleGuard(ctx, guard)
   } else {
     master.connect(out)
   }
-  graph = { ctx, master, guard, tracks: new Map() }
+  graph = { ctx, master, guard, ceiling, tracks: new Map() }
   return graph
 }
 
@@ -306,22 +364,191 @@ export function isMixed(el: HTMLMediaElement | null | undefined): boolean {
   return Boolean(el && routes.has(el))
 }
 
+/** How long after a step's moment its new level is set, so the ramp into the
+ *  step and the step are two events, never one replacing the other. */
+const STEP_SEC = 1 / 48_000
+
+/** Can this param take the line, on this device? (The weak-hardware rule.) */
+function canScheduleLine(p: AudioParam): boolean {
+  return typeof p.exponentialRampToValueAtTime === "function" && !isLowMemoryActive()
+}
+
+/** The take's line node, put in after its fade node the first time it is
+ *  needed. Review S5: a swap that fails part-way puts the fade node straight
+ *  back on its track, so the take plays (flat at its average), never silent,
+ *  and isn't tried again. */
+function lineNodeOf(r: Route, ctx: AudioContext): GainNode | null {
+  if (r.line) return r.line
+  if (r.lineFailed) return null
+  let n: GainNode | null = null
+  try {
+    n = ctx.createGain()
+    r.clip.disconnect()
+    r.clip.connect(n)
+    n.connect(r.out)
+    r.line = n
+    return n
+  } catch {
+    r.lineFailed = true
+    try { n?.disconnect() } catch { /* never wired */ }
+    try {
+      r.clip.disconnect()
+      r.clip.connect(r.out)
+    } catch {
+      // Nothing more can be done for this element: it keeps what it has.
+    }
+    return null
+  }
+}
+
+/** Where a clip is on its own clock at context time `now`: at `pos`, moving
+ *  at `rate` unless `paused`. A routed element's `now` is this instant; a
+ *  clip played from memory (AQU-2471) may be scheduled for a moment to come. */
+export interface ClipClock {
+  now: number
+  pos: number
+  rate: number
+  paused: boolean
+  muted: boolean
+}
+
 /**
- * A take gain's schedule from one moment of its clip: at context time `now`
- * the clip is at `pos`, moving at `rate` unless `paused`. Shared by a routed
- * element (now = this instant) and, AQU-2471, a clip played from memory, whose
- * `now` can be the moment still to come that it is scheduled to start at.
+ * AQU-2668: the line on `p` (the take's line node) from where the clip is —
+ * its level here, then a ramp to each point ahead (none while paused: a
+ * hold). False when it could not be scheduled; the caller then plays the take
+ * flat at its average.
+ *
+ * SILENCE (Sam, Nov 19). An exponential ramp can't reach 0, so a point that is
+ * silence (db null) is reached by a ramp to SILENCE_FLOOR_DB and set to 0 at
+ * the point; leaving silence starts again from the floor at the last silent
+ * point and ramps up from there. Straight in dB to the floor, then silent:
+ * the curve `lineDbAt` reads and every export renders.
  */
-export function scheduleClipLevel(
-  p: AudioParam,
-  at: { now: number; pos: number; rate: number; paused: boolean; muted: boolean },
-  l: ClipLevels | null,
-): void {
+function scheduleLine(p: AudioParam, at: ClipClock, shaped: readonly GainPoint[]): boolean {
+  // Sam, Nov 30: a bent segment plays its curve, sampled into short
+  // straight-in-dB ramps (every ~10 ms) — what `lineDbAt` reads to within
+  // a hair, and what every export renders per sample.
+  const line = sampledLine(shaped)
+  const { now, pos } = at
+  if (!canScheduleLine(p)) {
+    // Review S2: let go of what the node holds (low-memory mode switched on
+    // mid-play), or the line would stack on the average the fade node takes.
+    try {
+      p.cancelScheduledValues(now)
+      p.setValueAtTime(1, now)
+    } catch {
+      // A node that can't be set at all: nothing was scheduled on it either.
+    }
+    return false
+  }
+  const rate = at.rate || 1
+  const amp = (db: number) => Math.pow(10, db / 20)
+  try {
+    p.cancelScheduledValues(now)
+    const here = lineDbAt(line, pos * 1000)
+    p.setValueAtTime(here === -Infinity ? 0 : amp(here), now)
+    if (at.paused) return true
+    const floor = amp(SILENCE_FLOOR_DB)
+    let silent = here === -Infinity
+    let lastAt = now
+    let prevSec: number | null = null
+    for (const pt of line) {
+      const sec = pt.atMs / 1000
+      if (sec <= pos) continue
+      const t = now + (sec - pos) / rate
+      // Review (Nov 30): two points at one moment — where a joined copy's part
+      // ends and the next begins (`partsLine`) — are a STEP. A second ramp to
+      // the same time would replace the first, gliding the whole part toward
+      // the next one's level; the step is set just after the first ramp lands.
+      if (prevSec != null && sec === prevSec) {
+        if (pt.db == null) {
+          p.setValueAtTime(0, t)
+          silent = true
+        } else {
+          p.setValueAtTime(amp(pt.db), t + STEP_SEC)
+          silent = false
+        }
+        lastAt = t
+        continue
+      }
+      prevSec = sec
+      if (pt.db == null) {
+        if (!silent) {
+          p.exponentialRampToValueAtTime(floor, t)
+          p.setValueAtTime(0, t)
+          silent = true
+        }
+      } else {
+        if (silent) p.setValueAtTime(floor, lastAt)
+        p.exponentialRampToValueAtTime(amp(pt.db), t)
+        silent = false
+      }
+      lastAt = t
+    }
+    return true
+  } catch {
+    try {
+      p.cancelScheduledValues(now)
+      p.setValueAtTime(1, now)
+    } catch {
+      // A node that can't even be set leaves the fade node to carry the level.
+    }
+    return false
+  }
+}
+
+/**
+ * AQU-2668: the line the line node plays for a level — a single take's own,
+ * or, for a joined copy (AQU-2494), each part's line (or its flat volume)
+ * inside that part, back to back on the copy's clock, stepping where a part
+ * begins. Null when no part has a line.
+ */
+export function partsLine(levels: ClipLevels): readonly GainPoint[] | null {
+  if (!isParts(levels)) return levels.line ?? null
+  if (!levels.some((s) => s.line)) return null
+  const out: GainPoint[] = []
+  for (const s of levels) {
+    const a = s.startSec * 1000
+    const b = s.endSec != null ? s.endSec * 1000 : null
+    const at = (ms: number): GainPoint => {
+      const db = s.line ? lineDbAt(s.line, ms) : s.gainDb || 0
+      return { atMs: ms, db: db === -Infinity ? null : db }
+    }
+    out.push(at(a))
+    // Bends sampled here (each part's own), so a part's edge never cuts one.
+    if (s.line) for (const pt of sampledLine(s.line)) if (pt.atMs > a && (b == null || pt.atMs < b)) out.push({ atMs: pt.atMs, db: pt.db })
+    if (b != null) out.push(at(b))
+  }
+  return out
+}
+
+/**
+ * A take gain's schedule from one moment of its clip (`at`). Shared by a
+ * routed element and, AQU-2471, a clip played from memory.
+ *
+ * AQU-2668: a take with a volume LINE needs `lineParam`, its second gain
+ * node after this one: the line rides there, and `p` carries the fades alone.
+ * Without a line param, or where the line can't be scheduled, the take plays
+ * flat at its line's average (the level's gainDb) — never silent, never
+ * failing. A joined copy's parts ride one line on the copy's clock
+ * (`partsLine`). A line param on a take with no line is held at 1.
+ */
+export function scheduleClipLevel(p: AudioParam, at: ClipClock, level: ClipLevels | null, lineParam: AudioParam | null = null): void {
   const { now, pos } = at
   p.cancelScheduledValues(now)
   if (at.muted) {
     p.setValueAtTime(0, now)
     return
+  }
+  let l = level
+  const line = l ? partsLine(l) : null
+  if (l && line) {
+    const lined = lineParam ? scheduleLine(lineParam, at, line) : false
+    const strip = (s: ClipLevel): ClipLevel => (lined ? { ...s, gainDb: 0, line: undefined } : { ...s, line: undefined })
+    l = isParts(l) ? l.map(strip) : strip(l)
+  } else if (lineParam) {
+    lineParam.cancelScheduledValues(now)
+    lineParam.setValueAtTime(1, now)
   }
   if (!l) {
     p.setValueAtTime(1, now)
@@ -344,12 +571,15 @@ export function scheduleClipLevel(
   }
 }
 
-/** The schedule for an element's take gain from where it is now. */
+/** The schedule for an element's take gain from where it is now. AQU-2668:
+ *  its line node is put in the first time its level has a line. */
 function schedule(el: HTMLMediaElement, r: Route, ctx: AudioContext): void {
+  const n = !el.muted && r.level && partsLine(r.level) ? lineNodeOf(r, ctx) : r.line
   scheduleClipLevel(
     r.clip.gain,
     { now: ctx.currentTime, pos: el.currentTime, rate: el.playbackRate || 1, paused: el.paused, muted: el.muted },
     r.level,
+    n?.gain ?? null,
   )
 }
 
@@ -410,9 +640,10 @@ function routeElement(
     return false
   }
   const clip = g.ctx.createGain()
+  const out = trackNode(g, trackKey)
   source.connect(clip)
-  clip.connect(trackNode(g, trackKey))
-  const r: Route = { source, clip, level }
+  clip.connect(out)
+  const r: Route = { source, clip, line: null, out, level }
   routes.set(el, r)
   el.volume = 1
   applyMuted(el) // AQU-2471 (review, Nov 9): through the mixer, its track's mute only

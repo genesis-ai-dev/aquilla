@@ -1,9 +1,13 @@
 // AQU-2327 slice 8: the one mixer's level arithmetic, and that nothing is
 // routed where there is no AudioContext (every element keeps its volume).
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { __resetMixerForTests, clipLevelOf, joinedLevelsOf, levelAt, mixElement, mixerInput, isMixed, playUnmixed, setPlayerMuted, setPlayerVolume, setTrackGainDb, type ClipLevel } from "./mixer"
+import { __resetMixerForTests, clipLevelOf, joinedLevelsOf, levelAt, mixElement, partsLine, mixerInput, isMixed, playUnmixed, setPlayerMuted, setPlayerVolume, setTrackGainDb, type ClipLevel } from "./mixer"
 import { resetOutputContextForTests } from "./output-context"
-import { applyClipLevelPcm, guardPeak, hasClipLevel } from "@/lib/export/clip-level"
+import { applyClipLevelPcm, hasClipLevel } from "@/lib/export/clip-level"
+import { CEILING_HEADROOM, ceilingCurve, guardPeak } from "./peak-guard"
+import { lineDbAt } from "./volume-line"
+import { setLowMemoryMode } from "@/lib/perf/low-memory"
+import { lineAverageDb, SILENCE_FLOOR_DB } from "./volume-line"
 
 afterEach(() => {
   vi.useRealTimers()
@@ -67,7 +71,7 @@ describe("the peak guard is open before the first sound reaches it (AQU-2471)", 
       connections: [] as string[],
       guard: null as null | { attack: ReturnType<typeof param> },
       sources: [] as { buffer: { data: Float32Array; duration: number } | null; startedAt: number | null }[],
-      shapers: [] as { curve: Float32Array | null; oversample: string }[],
+      shapers: [] as { name: string; curve: Float32Array | null; oversample: string }[],
       gains: [] as { name: string; gain: ReturnType<typeof param> }[],
     }
     const node = (name: string) => {
@@ -86,7 +90,9 @@ describe("the peak guard is open before the first sound reaches it (AQU-2471)", 
         return g
       },
       createWaveShaper: () => {
-        const s = { ...node("shaper"), curve: null as Float32Array | null, oversample: "none" }
+        // AQU-2668 with AQU-2471: the mixer makes two — the ceiling's knee,
+        // and the hard limit after it — so each has its own name here.
+        const s = { ...node(`shaper${made.shapers.length + 1}`), curve: null as Float32Array | null, oversample: "none" }
         made.shapers.push(s)
         return s
       },
@@ -107,6 +113,24 @@ describe("the peak guard is open before the first sound reaches it (AQU-2471)", 
     }
     vi.stubGlobal("AudioContext", function AC(this: unknown) { return ctx } as unknown as typeof AudioContext)
     return made
+  }
+
+  /** The one shaper that feeds the output: the hard limit. */
+  const limitOf = (made: ReturnType<typeof fakeContext>) => {
+    const intoOut = made.connections.filter((c) => c.endsWith("→out")).map((c) => c.split("→")[0])
+    expect(intoOut).toHaveLength(1)
+    return made.shapers.find((s) => s.name === intoOut[0])!
+  }
+  /** Every node `from` feeds, in order, down to the output. */
+  const chainFrom = (made: ReturnType<typeof fakeContext>, from: string): string[] => {
+    const chain: string[] = []
+    let at: string | undefined = from
+    while (at && at !== "out") {
+      const here: string = at
+      at = made.connections.find((c) => c.startsWith(`${here}→`))?.split("→")[1]
+      if (at) chain.push(at)
+    }
+    return chain
   }
 
   it("a guard made on a context that has run a while is run on silence from that moment", () => {
@@ -149,12 +173,19 @@ describe("the peak guard is open before the first sound reaches it (AQU-2471)", 
     const made = fakeContext(5)
     mixerInput()
     expect(made.guard!.attack.scheduled.at(-1)!.value).toBe(0.001)
-    // Right after the guard, a gain, and it feeds the hard limit.
+    // Right after the guard, a gain, and it feeds the hard limit — through
+    // the ceiling's knee and nothing else (AQU-2668: the ceiling's own
+    // scaling gain, then its shaper).
     const after = made.connections.filter((c) => c.startsWith("guard→")).map((c) => c.split("→")[1])
     expect(after).toHaveLength(1)
     const makeup = made.gains.find((g) => g.name === after[0])!
     expect(makeup).toBeTruthy()
-    expect(made.connections).toContain(`${makeup.name}→shaper`)
+    const limit = limitOf(made)
+    const [ceilingIn, ceiling, last, ...rest] = chainFrom(made, makeup.name)
+    expect(made.gains.some((g) => g.name === ceilingIn)).toBe(true)
+    expect(made.shapers.some((s) => s.name === ceiling && s !== limit)).toBe(true)
+    expect(last).toBe(limit.name)
+    expect(rest).toEqual(["out"])
     // The spec's make-up for threshold −1 dB, ratio 20, no knee, undone.
     const fullRangeDb = -1 * (1 - 1 / 20)
     expect(makeup.gain.value).toBeCloseTo(Math.pow(10, (0.6 * fullRangeDb) / 20), 6)
@@ -175,12 +206,11 @@ describe("the peak guard is open before the first sound reaches it (AQU-2471)", 
   it("its last stage is a plain hard limit at full scale, after the guard: nothing leaves above it", () => {
     const made = fakeContext(5)
     mixerInput()
-    // The guard feeds the limit (through its make-up's undoing, below), and
-    // only the limit feeds the output.
-    const afterGuard = made.connections.find((c) => c.startsWith("guard→"))!.split("→")[1]
-    expect(made.connections).toContain(`${afterGuard}→shaper`)
-    expect(made.connections.filter((c) => c.endsWith("→out"))).toEqual(["shaper→out"])
-    const [limit] = made.shapers
+    // The guard feeds the limit (through its make-up's undoing, above, and
+    // AQU-2668's ceiling), and only the limit feeds the output.
+    const limit = limitOf(made)
+    expect(chainFrom(made, "guard").slice(-2)).toEqual([limit.name, "out"])
+    expect(made.connections.filter((c) => c.endsWith("→out"))).toEqual([`${limit.name}→out`])
     expect(limit.oversample).toBe("none")
     // What a WaveShaperNode does with its curve, as the Web Audio spec states it.
     const shape = (curve: Float32Array, x: number): number => {
@@ -467,6 +497,53 @@ describe("a take's level in an export", () => {
     expect(guardPeak(1.8)).toBeLessThan(1)
     expect(guardPeak(-1.8)).toBeGreaterThan(-1)
   })
+
+  it("plays a bent segment as its curve: a joined copy's parts come sampled into short straight ramps (Sam, Nov 30)", () => {
+    const parts = [
+      { gainDb: 0, fadeInSec: 0, fadeOutSec: 0, startSec: 0, endSec: 1, line: [{ atMs: 0, db: -12, curve: 0.6, shape: "s" as const }, { atMs: 1000, db: 0 }] },
+      { gainDb: -3, fadeInSec: 0, fadeOutSec: 0, startSec: 1, endSec: 2 },
+    ]
+    const line = partsLine(parts)!
+    expect(line.length).toBeGreaterThan(50)
+    expect(line.every((p) => p.curve === undefined)).toBe(true)
+    expect(levelAt(0.5, parts)).toBeCloseTo(Math.pow(10, lineDbAt(parts[0].line!, 500) / 20), 6)
+  })
+
+  it("puts the exports' ceiling after the limiter, so a +24 dB line never clips in playback (Sam, Nov 30)", () => {
+    const connections: string[] = []
+    const curves = new Map<string, Float32Array>()
+    const node = (name: string) => ({
+      name,
+      gain: { value: 1 },
+      threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 },
+      set curve(c: Float32Array) { curves.set(name, c) },
+      connect: (to: { name?: string }) => connections.push(`${name}→${to.name ?? "out"}`),
+    })
+    let gains = 0
+    let shapers = 0
+    vi.stubGlobal("AudioContext", function AC(this: unknown) {
+      return {
+        state: "running", currentTime: 0, destination: { name: "out" },
+        createGain: () => node(`gain${gains++}`),
+        createDynamicsCompressor: () => node("guard"),
+        // The ceiling is made first; AQU-2471's hard limit, the last stage, after it.
+        createWaveShaper: () => node(shapers++ === 0 ? "ceiling" : "limit"),
+        resume: () => Promise.resolve(),
+      }
+    } as unknown as typeof AudioContext)
+    expect(mixerInput()).not.toBeNull()
+    // main volume (gain1) → limiter → its make-up undone (gain2, AQU-2471) →
+    // the ceiling's scaling (gain0) → ceiling → hard limit (AQU-2471) → out.
+    expect(connections).toEqual(["limit→out", "gain1→guard", "guard→gain2", "gain2→gain0", "gain0→ceiling", "ceiling→limit"])
+    // The curve is guardPeak over ±CEILING_HEADROOM (the input comes in ÷ that).
+    const c = curves.get("ceiling")!
+    const at = (x: number) => c[Math.round(((x / CEILING_HEADROOM + 1) / 2) * (c.length - 1))]
+    expect(at(0.5)).toBeCloseTo(0.5, 6)
+    expect(at(2)).toBeCloseTo(guardPeak(2), 6)
+    expect(Math.max(...c)).toBeLessThanOrEqual(1)
+    expect(Math.min(...c)).toBeGreaterThanOrEqual(-1)
+    expect(ceilingCurve().length).toBe(c.length)
+  })
 })
 
 // AQU-2664: an evened-out take plays at the target — the mixer reads the same
@@ -522,17 +599,290 @@ describe("an evened-out take in an export", () => {
     expect(hasClipLevel({ loudnessLufs: -28, truePeakDb: -14 })).toBe(false)
   })
 
-  it("guards the SUM of the stages: a take turned up past full scale is held under it, not clipped", () => {
-    // Evened to its -1 dBTP ceiling, then turned up +6 dB by hand.
+  it("carries the SUM of the stages on the take's samples; the peak guard is where the clips meet, once", () => {
+    // Evened to its -1 dBTP ceiling, then turned up +6 dB by hand: the take
+    // carries the whole raise. AQU-2488: the export's one guard (as-heard/
+    // peak-guard.ts) holds the file under full scale after the clips sum, as
+    // the mixer's limiter does on playback (even-out-export.test.ts).
     const kept = new Float32Array(10).fill(Math.pow(10, -13 / 20))
     const out = applyClipLevelPcm(kept, 100, { loudnessLufs: -28, truePeakDb: -13, evenTargetLufs: -16, gainDb: 6 })
-    expect(out[5]).toBeLessThanOrEqual(1) // never past full scale
-    expect(out[5]).toBeGreaterThan(0.891)
-    // A modest over is bent under full scale rather than clipped flat.
-    const near = applyClipLevelPcm(new Float32Array(4).fill(Math.pow(10, -13 / 20)), 100, { loudnessLufs: -28, truePeakDb: -13, evenTargetLufs: -16, gainDb: 0.5 })
-    expect(near[0]).toBeLessThan(1)
-    expect(near[0]).toBeGreaterThan(0.891)
-    expect(out[5]).toBe(Math.fround(guardPeak(Math.pow(10, 5 / 20))))
+    expect(out[5]).toBeCloseTo(Math.pow(10, 5 / 20), 5)
   })
 })
 
+
+// AQU-2668: a take's volume LINE on playback. The line rides its own gain node
+// after the take's fades (element → fades → line → track → main → guard),
+// scheduled as automation on the shared context: the line as drawn (Sam,
+// Nov 30: straight on screen), sampled every ~10 ms into exponential ramps,
+// from where the element is now — at its start, after a seek, and after a hold.
+describe("a take's volume line on playback", () => {
+  const line = [{ atMs: 1000, db: 0 }, { atMs: 2000, db: -10 }, { atMs: 3000, db: 0 }]
+  const amp = (db: number) => Math.pow(10, db / 20)
+  const avg = lineAverageDb(line, 1000, 3000)
+
+  type Call = { node: string; op: string; v?: number; t?: number }
+  function stubContext(opts: { noExpRamp?: boolean; throwOnRamp?: boolean } = {}) {
+    const calls: Call[] = []
+    const ctx = { state: "running", currentTime: 10, destination: { name: "out" } } as Record<string, unknown>
+    let gains = 0
+    const node = (name: string) => ({
+      name,
+      gain: {
+        value: 1,
+        setValueAtTime: (v: number, t: number) => calls.push({ node: name, op: "set", v, t }),
+        cancelScheduledValues: (t: number) => calls.push({ node: name, op: "cancel", t }),
+        linearRampToValueAtTime: (v: number, t: number) => calls.push({ node: name, op: "lin", v, t }),
+        ...(opts.noExpRamp ? {} : {
+          exponentialRampToValueAtTime: (v: number, t: number) => {
+            if (opts.throwOnRamp) throw new RangeError("nope")
+            calls.push({ node: name, op: "exp", v, t })
+          },
+        }),
+      },
+      threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 },
+      connect: () => {},
+      disconnect: () => {},
+    })
+    Object.assign(ctx, {
+      createGain: () => node(`gain${gains++}`),
+      createDynamicsCompressor: () => node("guard"),
+      createMediaElementSource: () => node("source"),
+      resume: () => Promise.resolve(),
+    })
+    vi.stubGlobal("AudioContext", function AC(this: unknown) { return ctx } as unknown as typeof AudioContext)
+    return { calls, ctx }
+  }
+  function element(at: number, paused: boolean) {
+    const listeners = new Map<string, () => void>()
+    const el = {
+      src: "blob:x", currentSrc: "blob:x", currentTime: at, paused, muted: false, playbackRate: 1, volume: 1,
+      addEventListener: (ev: string, fn: () => void) => listeners.set(ev, fn),
+    }
+    return { el: el as unknown as HTMLMediaElement & { currentTime: number; paused: boolean }, fire: (ev: string) => listeners.get(ev)?.() }
+  }
+  // The line node is the gain node made for the take after its fade node.
+  const lineNode = (calls: Call[]) => calls.filter((c) => c.op === "exp").at(-1)?.node ?? calls.filter((c) => c.op === "set").at(-1)?.node
+
+  it("reads the line onto the take's level, correction included, with its average as the fallback", () => {
+    const l = clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000, loudnessLufs: -24, truePeakDb: -12, evenTargetLufs: -16 })!
+    // The correction raises the line's level and keeps the shape drawn from its own points.
+    for (const ms of [1000, 1500, 2000, 2700, 3000]) expect(lineDbAt(l.line, ms)).toBeCloseTo(8 + lineDbAt(line, ms), 2)
+    expect(l.gainDb).toBeCloseTo(8 + lineAverageDb(line, 1000, 3000), 6)
+    expect(levelAt(1.5, l)).toBeCloseTo(amp(8 + lineDbAt(line, 1500)), 3)
+    // A take with only a line (0 dB average, no fades) still has a level.
+    expect(clipLevelOf({ gainPoints: [{ atMs: 0, db: 3 }, { atMs: 1000, db: -3 }], trimEndMs: 1000 })).not.toBeNull()
+  })
+
+  it("schedules the line from the take's start: its level now, then a ramp to each point ahead", () => {
+    const { calls } = stubContext()
+    const { el } = element(1.5, false)
+    expect(mixElement(el, "recording", clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000 }))).toBe(true)
+    const node = lineNode(calls)!
+    const mine = calls.filter((c) => c.node === node)
+    expect(mine[0].op).toBe("cancel")
+    expect(mine.find((c) => c.op === "set")!.v).toBeCloseTo(amp(lineDbAt(line, 1500)), 6)
+    // Each ramp lands on the line as drawn, where the take will be then; the
+    // points themselves are among them.
+    const ramps = mine.filter((c) => c.op === "exp")
+    for (const r of ramps) expect(r.v!).toBeCloseTo(amp(lineDbAt(line, (1.5 + r.t! - 10) * 1000)), 6)
+    expect(ramps.some((r) => Math.abs(r.t! - 10.5) < 1e-9 && Math.abs(r.v! - amp(-10)) < 1e-9)).toBe(true)
+    expect(ramps.at(-1)!.t).toBeCloseTo(11.5, 9)
+    expect(ramps.at(-1)!.v).toBeCloseTo(1, 9)
+  })
+
+  // Review (Nov 30): a joined copy's parts meet at one moment. The second
+  // point there is a STEP (set just after), never a second ramp to the same
+  // time, which a browser would let replace the first.
+  it("plays a joined copy's parts back to back, stepping where the next begins", () => {
+    const parts = [
+      { gainDb: -6, fadeInSec: 0, fadeOutSec: 0, startSec: 0, endSec: 1 },
+      { gainDb: 0, fadeInSec: 0, fadeOutSec: 0, startSec: 1, endSec: 2, line: [{ atMs: 1000, db: 6 }, { atMs: 2000, db: 0 }] },
+    ]
+    const pl = partsLine(parts)!
+    expect(pl.slice(0, 3)).toEqual([{ atMs: 0, db: -6 }, { atMs: 1000, db: -6 }, { atMs: 1000, db: 6 }])
+    expect(pl.at(-1)).toEqual({ atMs: 2000, db: 0 })
+    for (const p of pl.slice(3)) expect(p.db).toBeCloseTo(lineDbAt(parts[1].line!, p.atMs), 6)
+    const { calls } = stubContext()
+    const { el } = element(0, false)
+    expect(mixElement(el, "recording", parts)).toBe(true)
+    const node = lineNode(calls)!
+    const mine = calls.filter((c) => c.node === node && (c.op === "exp" || c.op === "set"))
+    const atStep = mine.filter((c) => Math.abs(c.t! - 11) < 0.001)
+    expect(atStep.map((c) => [c.op, Math.round(c.v! * 1e6) / 1e6])).toEqual([
+      ["exp", Math.round(amp(-6) * 1e6) / 1e6],
+      ["set", Math.round(amp(6) * 1e6) / 1e6],
+    ])
+    expect(atStep[1].t!).toBeGreaterThan(atStep[0].t!)
+    expect(mine.filter((c) => c.op === "exp" && Math.abs(c.t! - 11) < 0.001)).toHaveLength(1)
+  })
+
+  it("holds at the line's level on pause, and picks the line up again from there on resume", () => {
+    const { calls, ctx } = stubContext()
+    const { el, fire } = element(1.2, false)
+    mixElement(el, "recording", clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000 }))
+    const node = lineNode(calls)!
+    calls.length = 0
+    el.paused = true
+    el.currentTime = 2.5
+    ctx.currentTime = 20
+    fire("pause")
+    const held = calls.filter((c) => c.node === node)
+    expect(held.map((c) => c.op)).toEqual(["cancel", "set"])
+    expect(held[1].v).toBeCloseTo(amp(lineDbAt(line, 2500)), 6)
+    calls.length = 0
+    el.paused = false
+    fire("play")
+    const resumed = calls.filter((c) => c.node === node)
+    expect(resumed.slice(0, 3).map((c) => c.op)).toEqual(["cancel", "set", "exp"])
+    expect(resumed.at(-1)!.t).toBeCloseTo(20.5, 6)
+    expect(resumed.at(-1)!.v).toBeCloseTo(1, 6)
+  })
+
+  it("re-schedules from the new place after a seek", () => {
+    const { calls } = stubContext()
+    const { el, fire } = element(1.0, false)
+    mixElement(el, "recording", clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000 }))
+    const node = lineNode(calls)!
+    calls.length = 0
+    el.currentTime = 2.0
+    fire("seeked")
+    const mine = calls.filter((c) => c.node === node)
+    expect(mine.find((c) => c.op === "set")!.v).toBeCloseTo(amp(-10), 6)
+    // Nothing behind the new place is scheduled: only what is ahead of 2 s.
+    const exps = mine.filter((c) => c.op === "exp")
+    expect(exps.every((c) => c.t! > 10)).toBe(true)
+    expect(exps.at(-1)!.v).toBeCloseTo(1, 9)
+  })
+
+  it("plays at the line's average when the context can't schedule it (no ramp, or a ramp that throws)", () => {
+    for (const opts of [{ noExpRamp: true }, { throwOnRamp: true }]) {
+      __resetMixerForTests()
+      resetOutputContextForTests()
+      const { calls } = stubContext(opts)
+      const { el } = element(1.5, false)
+      expect(mixElement(el, "recording", clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000 }))).toBe(true)
+      // The take's fade node carries the line's average gain; nothing ramps the line.
+      expect(calls.filter((c) => c.op === "exp")).toHaveLength(0)
+      const sets = calls.filter((c) => c.op === "set").map((c) => c.v!)
+      expect(sets.some((v) => Math.abs(v - amp(avg)) < 1e-6)).toBe(true)
+    }
+  })
+
+  it("plays at the line's average on a weak device", () => {
+    setLowMemoryMode("on")
+    try {
+      const { calls } = stubContext()
+      const { el } = element(1.5, false)
+      mixElement(el, "recording", clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000 }))
+      expect(calls.filter((c) => c.op === "exp")).toHaveLength(0)
+      expect(calls.filter((c) => c.op === "set").some((c) => Math.abs(c.v! - amp(avg)) < 1e-6)).toBe(true)
+    } finally {
+      setLowMemoryMode("auto")
+    }
+  })
+
+  // Sam, Nov 19: a point can be silence (−∞, stored as null). An exponential
+  // ramp can't reach 0, so it ramps to the −80 dB floor (board 75's), is set to 0 at the
+  // point, and ramps up again from the floor when the line leaves silence.
+  it("ramps into silence through the floor, is 0 at the point, and ramps out from the floor", () => {
+    const floor = amp(SILENCE_FLOOR_DB)
+    const { calls } = stubContext()
+    const { el } = element(1.5, false)
+    mixElement(el, "recording", clipLevelOf({ gainPoints: [{ atMs: 1000, db: 0 }, { atMs: 2000, db: null }, { atMs: 3000, db: 0 }], trimStartMs: 1000, trimEndMs: 3000 }))
+    const node = lineNode(calls)!
+    const mine = calls.filter((c) => c.node === node).slice(2)
+    // Down along the line, never under the floor, to 0 at the point…
+    const at = mine.filter((c) => Math.abs(c.t! - 10.5) < 1e-9)
+    expect(at.map((c) => c.op)).toEqual(["exp", "set", "set"])
+    expect(at[0].v).toBeCloseTo(floor, 12)
+    expect(at[1].v).toBe(0)
+    // …then up again from the floor.
+    expect(at[2].v).toBeCloseTo(floor, 12)
+    expect(mine.filter((c) => c.op === "exp").every((c) => c.v! >= floor - 1e-12)).toBe(true)
+    expect(mine.at(-1)!.t).toBeCloseTo(11.5, 9)
+    expect(mine.at(-1)!.v).toBeCloseTo(1, 9)
+  })
+
+  // Sam, Nov 19 (sample-level zoom): a point's time is kept to the microsecond.
+  it("schedules a point at its exact time, to the microsecond", () => {
+    const { calls } = stubContext()
+    const { el } = element(1.0, false)
+    mixElement(el, "recording", clipLevelOf({ gainPoints: [{ atMs: 0, db: 0 }, { atMs: 1234.567, db: -6 }], trimEndMs: 2000 }))
+    const ramp = calls.filter((c) => c.op === "exp").at(-1)!
+    expect(ramp.t).toBeCloseTo(10 + 0.234567, 9)
+    expect(ramp.v).toBeCloseTo(amp(-6), 9)
+  })
+
+  it("starting inside silence holds 0, then leaves it from the floor", () => {
+    const { calls } = stubContext()
+    const { el } = element(0.5, false)
+    mixElement(el, "recording", clipLevelOf({ gainPoints: [{ atMs: 0, db: null }, { atMs: 1000, db: null }, { atMs: 2000, db: 0 }], trimEndMs: 2000 }))
+    const node = lineNode(calls)!
+    const mine = calls.filter((c) => c.node === node)
+    expect(mine.slice(0, 4).map((c) => c.op)).toEqual(["cancel", "set", "set", "exp"])
+    expect(mine[1].v).toBe(0)
+    expect(mine[2].v).toBeCloseTo(amp(SILENCE_FLOOR_DB), 12)
+    expect(mine[2].t).toBeCloseTo(10.5, 9)
+    expect(mine.at(-1)!.t).toBeCloseTo(11.5, 9)
+  })
+
+  // Review S2: low-memory mode switched on mid-session. The line node must
+  // let go of its schedule (back to 1), or the line stacks on its average.
+  it("switching to low-memory mode mid-play resets the line node, so only the average plays", () => {
+    const { calls } = stubContext()
+    const { el, fire } = element(1.5, false)
+    mixElement(el, "recording", clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000 }))
+    const node = lineNode(calls)!
+    calls.length = 0
+    setLowMemoryMode("on")
+    try {
+      fire("seeked")
+      const mine = calls.filter((c) => c.node === node)
+      expect(mine.map((c) => c.op)).toEqual(["cancel", "set"])
+      expect(mine[1].v).toBe(1)
+      expect(calls.filter((c) => c.node !== node && c.op === "set").some((c) => Math.abs(c.v! - amp(avg)) < 1e-6)).toBe(true)
+    } finally {
+      setLowMemoryMode("auto")
+    }
+  })
+
+  // Review S5: a failed node swap never leaves the take cut off the graph.
+  it("a line node that can't be wired in leaves the take connected, flat at its average", () => {
+    const links: string[] = []
+    let gains = 0
+    const sets: number[] = []
+    const node = (name: string, failConnect = false) => ({
+      name,
+      gain: { value: 1, setValueAtTime: (v: number) => sets.push(v), cancelScheduledValues: () => {}, linearRampToValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+      threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 },
+      connect: (to: { name?: string }) => {
+        if (failConnect) throw new Error("no")
+        links.push(`${name}→${to.name ?? "out"}`)
+      },
+      disconnect: () => { for (let i = links.length - 1; i >= 0; i--) if (links[i].startsWith(`${name}→`)) links.splice(i, 1) },
+    })
+    vi.stubGlobal("AudioContext", function AC(this: unknown) {
+      return {
+        state: "running", currentTime: 0, destination: { name: "out" },
+        // master, the guard's make-up gain (AQU-2471), the take's fade node,
+        // its track, then the line node (which won't connect).
+        createGain: () => { const i = gains++; return node(`gain${i}`, i === 4) },
+        createDynamicsCompressor: () => node("guard"),
+        createMediaElementSource: () => node("source"),
+        resume: () => Promise.resolve(),
+      }
+    } as unknown as typeof AudioContext)
+    const { el } = element(1.5, false)
+    expect(mixElement(el, "recording", clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000 }))).toBe(true)
+    // The fade node is back on its track.
+    expect(links).toContain("gain2→gain3")
+    expect(sets.some((v) => Math.abs(v - amp(avg)) < 1e-6)).toBe(true)
+  })
+
+  it("a silent line plays silence where it can't be scheduled", () => {
+    const l = clipLevelOf({ gainPoints: [{ atMs: 0, db: null }], trimEndMs: 1000 })!
+    expect(l.gainDb).toBe(-Infinity)
+    expect(levelAt(0.5, l)).toBe(0)
+  })
+})

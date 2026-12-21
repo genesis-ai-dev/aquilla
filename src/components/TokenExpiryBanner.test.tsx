@@ -105,3 +105,37 @@ it("drops a stale advance deadline offline and fetches the expired notice on rec
   await act(async () => { fireEvent(window, new Event("online")) })
   expect(screen.getByRole("status")).toHaveTextContent(/has expired/)
 })
+
+it("refreshes on returning to a tab and ignores an older in-flight response", async () => {
+  let finish!: (value: ReturnType<typeof notice>) => void
+  lookup.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    .mockResolvedValue({ next: null })
+  render(app())
+  await act(async () => { fireEvent(window, new Event("focus")) })
+  await act(async () => { finish(notice(24)) })
+  expect(screen.queryByRole("status")).toBeNull()
+  expect(lookup).toHaveBeenCalledTimes(2)
+})
+
+it("never displays an advance warning that already expired in transit", async () => {
+  lookup.mockResolvedValue({ ...notice(-1), expired: [expired] })
+  render(app())
+  const banner = await screen.findByRole("status")
+  expect(banner).toHaveTextContent("has expired")
+  expect(banner).not.toHaveTextContent("expires on")
+})
+
+it("explains a failed request alongside other expiries and dismisses only that failure version", async () => {
+  lookup.mockResolvedValueOnce({ next: null, expired: [
+    { ...expired, retried: true, failureVersion: "123.45" },
+    { ...expired, id: "cred2", oauth: true },
+  ] }).mockResolvedValue({ next: null })
+  render(app())
+  const banner = await screen.findByRole("status")
+  expect(banner).toHaveTextContent("request failed")
+  expect(banner).toHaveTextContent("expired API tokens")
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+  await waitFor(() => expect(updateTokenNotice).toHaveBeenCalledWith("alice", {
+    ids: ["cred1", "cred2"], failureVersions: { cred1: "123.45" },
+  }))
+})

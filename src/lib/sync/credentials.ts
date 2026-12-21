@@ -15,7 +15,7 @@ export interface TokenExpiry {
   oauth: boolean
 }
 
-export type ExpiredToken = { id: string; prefix: string; oauth: boolean; retried: boolean }
+export type ExpiredToken = { id: string; prefix: string; oauth: boolean; retried: boolean; failureVersion?: string }
 export type ExpiryNotices = { next: TokenExpiry | null; expired?: ExpiredToken[] }
 
 export async function nextTokenExpiry(jwt: string): Promise<ExpiryNotices> {
@@ -26,7 +26,7 @@ export async function nextTokenExpiry(jwt: string): Promise<ExpiryNotices> {
   return response.json()
 }
 
-export async function updateTokenNotice(jwt: string, action: { id: string; acknowledged: boolean } | { ids: string[] }) {
+export async function updateTokenNotice(jwt: string, action: { id: string; acknowledged: boolean } | { ids: string[]; failureVersions?: Record<string, string> }) {
   const path = "ids" in action ? "dismiss-notices" : `${encodeURIComponent(action.id)}/acknowledgement`
   const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/credentials/${path}`, {
     method: "POST",

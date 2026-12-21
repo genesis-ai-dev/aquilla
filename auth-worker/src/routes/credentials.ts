@@ -315,56 +315,70 @@ credentials.post("/:id/acknowledgement", authMiddleware, zValidator("json", z.ob
   return row ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404)
 })
 
-// Only dismiss the rows the owner saw. A token expiring in another tab
-// between the read and this click must still get its own notice.
+// A dismissed expiry can reopen on failed use. Match the version the user
+// saw so a stale tab cannot clear that newer warning or snooze it for the day.
 credentials.post("/dismiss-notices", authMiddleware, zValidator("json", z.object({
   ids: z.array(z.string().uuid()),
+  failureVersions: z.record(z.string().uuid(), z.string()).optional(),
 })), async c => {
+  const { ids, failureVersions } = c.req.valid("json")
+  const seen = Object.fromEntries(ids.map(id => [id, failureVersions?.[id] ?? null]))
   await c.env.AQUILLA_PG.prepare(`
-    WITH dismissed AS (
-      INSERT INTO token_reminder_state (user_id, dismissed_at) VALUES (?, now())
-      ON CONFLICT (user_id) DO UPDATE SET dismissed_at = excluded.dismissed_at
-      RETURNING user_id
+    WITH notice AS (SELECT ?::bigint AS owner_id, ?::jsonb AS seen), dismissed AS (
+      UPDATE api_credentials c SET expiry_dismissed_at = now()
+      FROM notice n
+      WHERE c.user_id = n.owner_id::text AND revoked_at IS NULL AND expires_at <= now()
+        AND expiry_dismissed_at IS NULL AND jsonb_exists(n.seen, c.id::text)
+        AND extract(epoch FROM expiry_failed_at)::text IS NOT DISTINCT FROM (n.seen ->> c.id::text)
+      RETURNING c.id
     )
-    UPDATE api_credentials SET expiry_dismissed_at = now()
-    WHERE user_id = (SELECT user_id::text FROM dismissed) AND revoked_at IS NULL AND expires_at <= now()
-      AND expiry_dismissed_at IS NULL AND jsonb_exists(?::jsonb, id::text)
-  `).bind(String(c.get("user").id), JSON.stringify(c.req.valid("json").ids)).run()
+    INSERT INTO token_reminder_state (user_id, dismissed_at)
+    SELECT owner_id, now() FROM notice WHERE seen = '{}'::jsonb OR EXISTS (SELECT 1 FROM dismissed)
+    ON CONFLICT (user_id) DO UPDATE SET dismissed_at = excluded.dismissed_at
+  `).bind(String(c.get("user").id), JSON.stringify(seen)).run()
   return c.json({ ok: true })
 })
 
-// App-wide reminder. Return only the next deadline for this user, even if
-// their email is missing, unverified or suppressed.
-credentials.get("/next-expiry", authMiddleware, async (c) => {
-  const row = await c.env.AQUILLA_PG.prepare(
-    `SELECT expires_at, token_prefix, oauth_resource IS NOT NULL AS oauth, count(*) OVER () AS total
-       FROM api_credentials c LEFT JOIN token_reminder_state s ON s.user_id::text = c.user_id
-      WHERE c.user_id = ? AND revoked_at IS NULL AND acknowledged_at IS NULL AND expires_at > now()
-        AND (expires_at <= now() + interval '24 hours'
-          OR (expires_at > now() + interval '144 hours' AND expires_at <= now() + interval '168 hours'))
-        AND (s.dismissed_at IS NULL OR (
-          (s.dismissed_at AT TIME ZONE 'UTC')::date < (now() AT TIME ZONE 'UTC')::date
-          AND s.dismissed_at < expires_at - CASE WHEN expires_at <= now() + interval '24 hours'
-            THEN interval '24 hours' ELSE interval '168 hours' END))
-      ORDER BY expires_at, id LIMIT 1`,
-  ).bind(String(c.get("user").id)).first<{ expires_at: string; token_prefix: string; oauth: boolean; total: number }>()
+// Read the entire banner in one snapshot. A token must never appear on both
+// sides of its deadline, even if it expires while the response is loading.
+credentials.get("/next-expiry", authMiddleware, async c => {
   const { results } = await c.env.AQUILLA_PG.prepare(`
-    SELECT id, token_prefix AS prefix, oauth_resource IS NOT NULL AS oauth,
-           expiry_failed_at IS NOT NULL AS retried
-      FROM api_credentials
-     WHERE user_id = ? AND revoked_at IS NULL AND expires_at <= now()
-       AND expiry_dismissed_at IS NULL
-       AND NOT EXISTS (SELECT 1 FROM token_reminder_state s WHERE s.user_id::text = api_credentials.user_id
-         AND (s.dismissed_at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date)
-     ORDER BY expiry_failed_at DESC NULLS LAST, expires_at DESC
-  `).bind(String(c.get("user").id)).all<{ id: string; prefix: string; oauth: boolean; retried: boolean }>()
+    WITH visible AS (
+      SELECT c.id, c.token_prefix AS prefix, c.oauth_resource IS NOT NULL AS oauth,
+             c.expires_at, c.expires_at <= now() AS expired, c.expiry_failed_at
+        FROM api_credentials c LEFT JOIN token_reminder_state s ON s.user_id::text = c.user_id
+       WHERE c.user_id = ? AND c.revoked_at IS NULL
+         AND (s.dismissed_at AT TIME ZONE 'UTC')::date IS DISTINCT FROM (now() AT TIME ZONE 'UTC')::date
+         AND (
+           (c.expires_at <= now() AND c.expiry_dismissed_at IS NULL)
+           OR (c.expires_at > now() AND c.acknowledged_at IS NULL
+             AND (c.expires_at <= now() + interval '24 hours'
+               OR (c.expires_at > now() + interval '144 hours' AND c.expires_at <= now() + interval '168 hours'))
+             AND (s.dismissed_at IS NULL OR s.dismissed_at < c.expires_at -
+               CASE WHEN c.expires_at <= now() + interval '24 hours' THEN interval '24 hours' ELSE interval '168 hours' END))
+         )
+    ), upcoming AS (
+      SELECT *, count(*) OVER () AS total FROM visible WHERE NOT expired ORDER BY expires_at, id LIMIT 1
+    )
+    SELECT id, prefix, oauth, expires_at, expired, extract(epoch FROM expiry_failed_at)::text AS failure_version, total
+      FROM (SELECT *, 0 AS total FROM visible WHERE expired UNION ALL SELECT * FROM upcoming) notices
+     ORDER BY expiry_failed_at DESC NULLS LAST, expires_at DESC, id
+  `).bind(String(c.get("user").id)).all<{
+    id: string; prefix: string; oauth: boolean; expires_at: string; expired: boolean
+    failure_version: string | null; total: number
+  }>()
+  const next = results.find(row => !row.expired)
+  const expired = results.filter(row => row.expired).map(({ id, prefix, oauth, failure_version }) => ({
+    id, prefix, oauth, retried: failure_version !== null,
+    ...(failure_version !== null ? { failureVersion: failure_version } : {}),
+  }))
   c.header("Cache-Control", "private, no-store")
   return c.json({
-    ...(results.length ? { expired: results } : {}),
-    next: row && {
-      expiresAt: row.expires_at, prefix: row.token_prefix, oauth: row.oauth,
-      ...(row.total > 1 ? { count: Number(row.total) } : {}),
-    },
+    ...(expired.length ? { expired } : {}),
+    next: next ? {
+      expiresAt: next.expires_at, prefix: next.prefix, oauth: next.oauth,
+      ...(next.total > 1 ? { count: Number(next.total) } : {}),
+    } : null,
   })
 })
 

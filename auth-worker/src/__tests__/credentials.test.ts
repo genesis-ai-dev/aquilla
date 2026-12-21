@@ -648,8 +648,11 @@ it("keeps expiry notices owner-only and resurfaces dismissed notices on actual f
   expect(await validateApiCredential(db, token)).toBeNull()
   expect(await read()).toEqual({ next: null })
   await db.prepare("UPDATE token_reminder_state SET dismissed_at = now() - interval '25 hours'").run()
-  expect(await read()).toMatchObject({ expired: [{ retried: true }] })
-  await dismiss()
+  const reopened = await read() as { expired: { failureVersion: string }[] }
+  expect(reopened).toMatchObject({ expired: [{ retried: true, failureVersion: expect.any(String) }] })
+  await request("owner", "dismiss-notices", {
+    ids: [credential.id], failureVersions: { [credential.id]: reopened.expired[0].failureVersion },
+  })
   expect(await validateApiCredential(db, token)).toBeNull()
   expect(await read()).toEqual({ next: null })
   await db.prepare("UPDATE api_credentials SET expiry_failed_at = now() - interval '25 hours'").run()
@@ -660,4 +663,48 @@ it("keeps expiry notices owner-only and resurfaces dismissed notices on actual f
   await db.prepare("UPDATE api_credentials SET revoked_at = now()").run()
   expect(await validateApiCredential(db, token)).toBeNull()
   expect(await read()).toEqual({ next: null })
+})
+
+it("does not let a stale tab dismiss a newer failed-use notice", async () => {
+  await seedUser(1, "alice")
+  const expiresAt = new Date(Date.now() + 60_000).toISOString()
+  const { credential, token } = await (await mint("alice", { name: "private", mode: "ask", expiresAt })).json() as CreateResponse
+  const headers = authHeader(await jwtFor("alice"))
+  const db = env.AQUILLA_PG
+  await db.prepare("UPDATE api_credentials SET expires_at = now() - interval '1 hour'").run()
+  const read = async () => (await app.request("/api/v2/credentials/next-expiry", { headers }, env)).json()
+  const dismiss = () => app.request("/api/v2/credentials/dismiss-notices", {
+    headers, method: "POST", body: JSON.stringify({ ids: [credential.id] }),
+  }, env)
+  await dismiss()
+  await db.prepare("UPDATE token_reminder_state SET dismissed_at = now() - interval '25 hours'").run()
+  expect(await validateApiCredential(db, token)).toBeNull()
+  expect(await read()).toMatchObject({ expired: [{ retried: true }] })
+  await dismiss()
+  expect(await read()).toMatchObject({ expired: [{ retried: true }] })
+})
+
+it("uses one database snapshot for both sides of the expiry deadline", async () => {
+  await seedUser(1, "alice")
+  async function issue(name: string) {
+    const expiresAt = new Date(Date.now() + 60_000).toISOString()
+    return ((await (await mint("alice", { name, mode: "ask", expiresAt })).json()) as CreateResponse).credential
+  }
+  const older = await issue("expired")
+  const upcoming = await issue("upcoming")
+  const headers = authHeader(await jwtFor("alice"))
+  const db = env.AQUILLA_PG
+  await db.prepare("UPDATE api_credentials SET expires_at = now() - interval '1 second' WHERE id = ?").bind(older.id).run()
+  // Two statements can see the same credential before and after its deadline.
+  const spy = vi.spyOn(db, "prepare")
+  try {
+    const result = await (await app.request("/api/v2/credentials/next-expiry", { headers }, env)).json()
+    expect(result).toEqual({
+      next: { prefix: upcoming.tokenPrefix, expiresAt: upcoming.expiresAt, oauth: false },
+      expired: [{ id: older.id, prefix: older.tokenPrefix, oauth: false, retried: false }],
+    })
+    expect(spy.mock.calls.filter(([sql]) => sql.includes("FROM api_credentials"))).toHaveLength(1)
+  } finally {
+    spy.mockRestore()
+  }
 })

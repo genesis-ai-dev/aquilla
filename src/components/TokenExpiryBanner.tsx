@@ -35,26 +35,38 @@ export function TokenExpiryBanner({ jwt }: { jwt: string }) {
       return
     }
     let cancelled = false
-    let lastCheck = 0
+    let latest = 0
     async function refresh() {
-      if (document.hidden || Date.now() - lastCheck < 60_000) return
-      lastCheck = Date.now()
+      if (document.hidden) return
+      const request = ++latest
       try {
         const result = await nextTokenExpiry(jwt)
-        if (!cancelled) setNotices(result)
+        if (cancelled || request !== latest) return
+        // A deadline can pass in transit. Keep any confirmed expired items.
+        const next = result.next && Date.parse(result.next.expiresAt) > Date.now() ? result.next : null
+        setNotices({ ...result, next })
       } catch {
         // Offline work must not depend on this optional notice.
-        lastCheck = 0
       }
+    }
+    // Returning from another tab can invalidate the previous result. Coalesce
+    // the visibility and focus events browsers emit together on tab switches.
+    let lastReturn = -Infinity
+    function onReturn() {
+      if (document.hidden || performance.now() - lastReturn < 500) return
+      lastReturn = performance.now()
+      void refresh()
     }
     void refresh()
     const timer = window.setInterval(refresh, 15 * 60_000)
-    document.addEventListener("visibilitychange", refresh)
+    document.addEventListener("visibilitychange", onReturn)
+    window.addEventListener("focus", onReturn)
     window.addEventListener("online", refresh)
     return () => {
       cancelled = true
       window.clearInterval(timer)
-      document.removeEventListener("visibilitychange", refresh)
+      document.removeEventListener("visibilitychange", onReturn)
+      window.removeEventListener("focus", onReturn)
       window.removeEventListener("online", refresh)
     }
   }, [jwt, managing, revision])
@@ -72,7 +84,10 @@ export function TokenExpiryBanner({ jwt }: { jwt: string }) {
     setFailed(false)
     setBusy(true)
     try {
-      await updateTokenNotice(jwt, { ids })
+      const failureVersions = Object.fromEntries(
+        items.flatMap(item => item.failureVersion ? [[item.id, item.failureVersion]] : []),
+      )
+      await updateTokenNotice(jwt, { ids, ...(Object.keys(failureVersions).length ? { failureVersions } : {}) })
       setNotices(null)
       setRevision(value => value + 1)
     } catch {
@@ -86,10 +101,10 @@ export function TokenExpiryBanner({ jwt }: { jwt: string }) {
       className="flex items-center gap-2 border-b border-orange-200 bg-orange-50 px-4 py-2 text-sm text-orange-900 dark:border-orange-800 dark:bg-orange-900 dark:text-orange-100">
       <div className="flex flex-1 flex-wrap items-center gap-2">
         {first && <span>
+          {items.length > 1 && t("onboarding.apiTokens.multipleExpired")}{" "}
           {first.retried
             ? t("onboarding.apiTokens.retryFailed", { prefix: first.prefix })
-            : items.length > 1 ? t("onboarding.apiTokens.multipleExpired")
-              : t("onboarding.apiTokens.justExpired", { prefix: first.prefix })}{" "}
+            : items.length === 1 && t("onboarding.apiTokens.justExpired", { prefix: first.prefix })}{" "}
           {items.some(item => !item.oauth) && t("onboarding.apiTokens.replace")}{" "}
           {items.some(item => item.oauth) && t("onboarding.apiTokens.reconnect")}
         </span>}

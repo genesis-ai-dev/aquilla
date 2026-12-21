@@ -274,6 +274,13 @@ accident and call it a fix.
    hard stop does — would have been correct, and this one had the right
    diagnosis in hand to do it.
 
+   **SUPERSEDED BY THE FOUR-WALK RESULT BELOW.** The next paragraphs were
+   written after the third walk and concluded the fix was to classify
+   unreachable claims as `BLOCKED`. A fourth walk falsified that. They are
+   kept because their per-walk facts are accurate and because the sequence of
+   wrong conclusions is itself the evidence; the **four-walk result** at the
+   end of this residual is the finding.
+
    **A THIRD walk ran and returned `BLOCKED`, and the gate went red. The
    mapping is therefore not unconditionally fail-open, and this residual's
    earlier wording was too broad.** [FACT]
@@ -310,6 +317,58 @@ accident and call it a fix.
    deliberately not written up as one. Named here so a later pass can test it
    deliberately: walk two heads whose only difference is a doc sentence
    asserting a verdict.
+
+   **THE FOUR-WALK RESULT — the actual finding, and it supersedes everything
+   above in this residual.** [FACT] A fourth walk ran, and the four together
+   say something neither 12-14 nor the paragraphs above got right. **The code
+   under test was byte-identical for all four**: `git diff --stat a8307ae4
+   b4b17e4c` is `docs/OPSEC-REVIEW-2026-12-21.md | 85 +++++` — one Markdown
+   file, no source.
+
+   | # | Head | Claims | Verdict | `qa-walk` |
+   |---|---|---|---|---|
+   | 1 | `a8307ae4` | 0/6 | `NOT CHECKED` — "backend only, no screen effect" | **success** |
+   | 2 | `5a7e70cf` | 0/6 | `NOT CHECKED` — password unset (correct) | **success** |
+   | 3 | `5bf1158a` | 0/11 | `BLOCKED` — password unset, with evidence | **failure** |
+   | 4 | `b4b17e4c` | 0/2 | `NOT CHECKED` — "backend only" again | **success** |
+
+   **The walk is non-deterministic on identical code.** Its verdict, its stated
+   reason, and even how many claims it believes the PR makes (6, 6, 11, 2) vary
+   run to run, and two of those verdicts map to opposite gate colours. A gate
+   that answers green, green, red, green for one diff is not a gate, and **the
+   red at walk 3 was variance, not a correction** — which is precisely what the
+   paragraphs above mistook it for.
+
+   Three things this retires:
+
+   * *"The walk fails open"* (12-14, and this residual's first version) — too
+     strong. It failed closed once.
+   * *"The fix is to classify unreachable claims as `BLOCKED`"* (this
+     residual's second version) — the walker already emits `BLOCKED`
+     sometimes, so there is no classification rule to add. The instability is
+     upstream of the mapping.
+   * *"A PR's own prose may steer the verdict"* — **weakened to the point of
+     retraction, and said plainly here because this document raised it.** Walk
+     4 ran on the head carrying the strongest form of that text — the sentence
+     "an unreachable claim must be classified `BLOCKED`" — and returned `NOT
+     CHECKED` anyway. If the prose steered anything, that is where it would
+     have shown.
+
+   **What actually needs doing**, in order: (1) set
+   `AQUILLA_QA_ADMIN_PASSWORD`, so these rows become walkable at all — still
+   the root cause, still outside this repo; (2) treat the walk's verdict as
+   unreliable for authorization-only changes until its variance is understood,
+   rather than reading a green `qa-walk` on one as evidence of anything.
+   **[JUDGMENT** that (2) is the more uncomfortable half: the automated suites
+   in this very pass are decisive — 9 pre-fix failures across 23 cases — while
+   the human-facing gate above them produced four different answers to one
+   question. Where the two disagree, the suites are what this series should
+   trust, and a green `qa-walk` on a change like this should not be read as a
+   second opinion.**]**
+
+   No further heads were pushed to collect samples: four is enough to show the
+   variance, and each push costs a full CI run. A later pass wanting a fifth
+   should re-run the walk on an existing head rather than make a new one.
 
    **Two honest caveats on the first two rows, so the next pass does not
    over-read them.** [JUDGMENT] First, the wrong reason at `a8307ae4` is a

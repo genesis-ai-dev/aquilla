@@ -27,6 +27,9 @@ function Slider({
   max = 100,
   ...props
 }: SliderPrimitive.Root.Props) {
+  // The thumb is what carries role="slider", so a label given to the slider
+  // names the thumb too (Dec 7): screen readers and tests find it by name.
+  const thumbLabel = (props as { "aria-label"?: string })["aria-label"]
   const _values = Array.isArray(value)
     ? value
     : Array.isArray(defaultValue)
@@ -70,6 +73,7 @@ function Slider({
           <SliderPrimitive.Thumb
             data-slot="slider-thumb"
             key={index}
+            aria-label={thumbLabel}
             className="relative block size-3 shrink-0 rounded-full border border-ring bg-white ring-ring/50 transition-[color,box-shadow] select-none after:absolute after:-inset-2 hover:ring-3 focus-visible:ring-3 focus-visible:outline-hidden active:ring-3 disabled:pointer-events-none disabled:opacity-50"
           />
         ))}

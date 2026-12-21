@@ -634,6 +634,20 @@ export const importExport = defineNamespace({
     "importExport.upload.finishingUp": "Finishing up…",
     "importExport.upload.finalizationFailed": "Import finalization failed",
     "importExport.upload.uploadingFile": "Uploading {fileName}…",
+    // AQU-2837: Import and transcribe… refused for a film whose sound this
+    // device can't hold in memory to transcribe (behind the (i) beside it).
+    "importExport.recordingChoice.filmTooLong": "This film is too long to transcribe on import. Import it whole, then Split into lines.",
+    "importExport.recordingChoice.filmTooLongTouch": "This film is too long to transcribe on a phone or iPad: the device doesn't have the memory to hold the whole film at once, and Split into lines needs that same memory. Import it whole here, then open the project on a computer to transcribe it or split it into lines.",
+    // AQU-2837: a big recording's or film's upload, under its progress bar.
+    "importExport.upload.mediaSent": "{sent} of {total}",
+    "importExport.upload.mediaRate": "{rate}/s",
+    "importExport.upload.mediaMinutesLeft": plural({
+      one: "about {count} minute left",
+      other: "about {count} minutes left",
+    }),
+    "importExport.upload.mediaUnderAMinute": "less than a minute left",
+    "importExport.upload.waitingForConnection": "Waiting for connection…",
+    "importExport.upload.mediaResumed": "Carrying on from where the last upload of this file stopped.",
     "importExport.upload.aligningIdmlStyles": "Aligning styles in {fileName}… {count}/{total}",
     "importExport.upload.notAttempted": "not attempted after an earlier file failed",
     "importExport.upload.castAssignmentsLabel": "Cast assignments",
@@ -661,6 +675,8 @@ export const importExport = defineNamespace({
     "importExport.upload.mediaNeedsEveryLanguage":
       "Importing audio or video adds the recording every language shares, so it needs access to every language in this project. A maintainer can import it.",
     "importExport.upload.mediaAccessChecking": "Checking whether you can import audio or video. Try again in a moment.",
+    // AQU-2836: the same moment while offline, when the server cannot answer.
+    "importExport.upload.mediaAccessOffline": "You're offline. Connect to import audio or video.",
 
     // — Main ImportDialog shell (title bar + top-level error frames) —
     "importExport.dialog.titleDirection": "Set translation direction",
@@ -1426,6 +1442,11 @@ export const importExport = defineNamespace({
     "importExport.errors.pdfUnreadable": "This file could not be read as a PDF.",
     "importExport.errors.pdfReaderFailed": "Aquilla could not start its PDF reader. Reload the page and import the PDF again.",
     "importExport.errors.pdfReaderSlow": "Aquilla's PDF reader took too long to load. Check your connection, then import the PDF again.",
+    // AQU-2836: an upload (Knowledge Base) stalled, nothing moving for 30 s, or
+    // ran past 10 minutes. Kept here, beside the other upload errors, so it can
+    // ship in English before its translations.
+    "importExport.errors.uploadTooSlow":
+      "The connection is too slow for this file right now. Try again on a better connection.",
     // AQU-2551: the server no longer reads PDFs; the app reads them. Seen only
     // when a page from before that change sends a PDF to the server.
     "importExport.errors.pdfServerRefused": "Reload the page, then add this PDF again.",
@@ -2827,6 +2848,18 @@ export const importExport = defineNamespace({
       "importExport.upload.uploadingFile": {
         description: "Upload-phase progress label on the Upload files panel, naming the file currently uploading.",
         placeholders: { fileName: "Name of the file currently uploading — not translated." },
+      },
+      "importExport.upload.mediaSent": {
+        description: "Under a big recording's or film's upload bar: how much of the file has been sent.",
+        placeholders: { sent: "Amount sent, already formatted with its unit (e.g. 512.0 MB).", total: "The file's size, already formatted with its unit." },
+      },
+      "importExport.upload.mediaRate": {
+        description: "Under a big recording's or film's upload bar: how fast it is uploading, per second.",
+        placeholders: { rate: "Amount per second, already formatted with its unit (e.g. 0.6 MB)." },
+      },
+      "importExport.upload.mediaMinutesLeft": {
+        description: "Under a big recording's or film's upload bar: roughly how long the upload has left.",
+        placeholders: { count: "Whole minutes left." },
       },
       "importExport.upload.aligningIdmlStyles": {
         description:

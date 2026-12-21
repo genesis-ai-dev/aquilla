@@ -11,18 +11,23 @@ const run = (over: Partial<EvenOutResult>): EvenOutResult => ({
   targetLufs: -16, evened: 0, skipped: 0, unmeasured: 0, silent: 0, gone: 0, held: [], failed: 0, ...over,
 })
 const held = (n: number) => Array.from({ length: n }, (_, i) => ({ cellId: `c${i}`, audioId: `a${i}`, reason: "peak" as const, shortDb: 2 }))
-const scope = (pick: EvenOutScope["pick"], names: string[] = []): EvenOutScope => ({ pick, names, trackCount: names.length, takes: [], evened: [] })
+const scope = (pick: EvenOutScope["pick"], names: string[] = []): EvenOutScope => ({ pick, names, trackCount: names.length, takes: [], evened: [], short: 0 })
 
 describe("the toasts", () => {
   it("counts the takes the run changed, as History does (evidence 73A/B)", () => {
-    expect(ranToastText(run({ evened: 10, changed: 8, held: held(1), heldChanged: 1 }), t)).toBe("8 takes evened out to −16 LUFS. 1 couldn’t go all the way up; it’s marked.")
-    expect(ranToastText(run({ evened: 10, changed: 8, held: held(2), heldChanged: 0 }), t)).toBe("8 takes evened out to −16 LUFS.")
+    expect(ranToastText(run({ evened: 10, changed: 8, held: held(1), heldChanged: 1 }), t)).toBe("Evened out 8 takes to −16 LUFS. 1 take was too quiet to bring all the way up, so it may need recording again.")
+    expect(ranToastText(run({ evened: 10, changed: 8, held: held(2), heldChanged: 0 }), t)).toBe("Evened out 8 takes to −16 LUFS.")
   })
 
   it("after a run (73A)", () => {
-    expect(ranToastText(run({ evened: 212, held: held(9) }), t)).toBe("212 takes evened out to −16 LUFS. 9 couldn’t go all the way up; they’re marked.")
-    expect(ranToastText(run({ evened: 3 }), t)).toBe("3 takes evened out to −16 LUFS.")
-    expect(ranToastText(run({ evened: 1, held: held(1) }), t)).toBe("1 take evened out to −16 LUFS. 1 couldn’t go all the way up; it’s marked.")
+    expect(ranToastText(run({ evened: 212, held: held(9) }), t)).toBe("Evened out 212 takes to −16 LUFS. 9 takes were too quiet to bring all the way up, so they may need recording again.")
+    expect(ranToastText(run({ evened: 3 }), t)).toBe("Evened out 3 takes to −16 LUFS.")
+    expect(ranToastText(run({ evened: 1, held: held(1) }), t)).toBe("Evened out 1 take to −16 LUFS. 1 take was too quiet to bring all the way up, so it may need recording again.")
+  })
+
+  it("leaves out a take that only couldn't come all the way DOWN (question 129: the note is about quiet takes)", () => {
+    const loud = [{ cellId: "c9", audioId: "a9", reason: "range" as const, shortDb: -3 }]
+    expect(ranToastText(run({ evened: 2, held: [...held(1), ...loud] }), t)).toBe("Evened out 2 takes to −16 LUFS. 1 take was too quiet to bring all the way up, so it may need recording again.")
   })
 
   it("after clearing a track, the file, or the selected tracks (73E–H)", () => {

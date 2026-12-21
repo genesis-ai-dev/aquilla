@@ -8,6 +8,9 @@ import { bornTakePlace } from "./new-take-place"
 import { targetChipGeom } from "@/lib/timeline/lane-timing"
 import type { CellData } from "@/hooks/useCells"
 
+// take-bytes (AQU-2835) reads the whole-take download limits from ./upload at import.
+const TAKE_LIMITS = { stallMs: 20_000, totalMs: 900_000, retryDelaysMs: [] }
+
 const oldLine = { id: "c", fileId: "f", startTime: 10, endTime: 14, metadata: { target_offset_ms: -200 } } as unknown as CellData
 
 function mockCommon() {
@@ -33,7 +36,7 @@ describe("AQU-2491: a generated voice sits on its line's start, whatever place t
       })),
     }))
     vi.doMock("./tts", () => ({ synthesizeForCell: vi.fn(), setTtsStatus: vi.fn(), ttsStatusKey: (s: string) => s }))
-    vi.doMock("./upload", () => ({ buildAudioId: () => "id", uploadCellAudio: vi.fn(), fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)) }))
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS, buildAudioId: () => "id", uploadCellAudio: vi.fn(), fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)) }))
     vi.doMock("./voices", () => ({ resolveVoice: () => ({ id: "v", name: "N", provider: "inworld", voiceName: "Dennis" }) }))
     const { generateAndAttachCellVoice } = await import("./generate-voice")
     await generateAndAttachCellVoice({
@@ -67,9 +70,9 @@ describe("AQU-2491: a generated voice sits on its line's start, whatever place t
       normalizeVoiceForProvider: (voice: { id: string }) => voice,
     }))
     vi.doMock("./opus-encode", () => ({ canEncodeOpus: () => false, encodeMonoToWebmOpus: vi.fn() }))
-    vi.doMock("./bytes-cache", () => ({ audioCachePutBlob: vi.fn(async () => {}) }))
+    vi.doMock("./bytes-cache", async () => ({ ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub, audioCachePutBlob: vi.fn(async () => {}) }))
     vi.doMock("./lossless-sibling", () => ({ uploadLosslessSiblingBestEffort: vi.fn() }))
-    vi.doMock("./upload", () => ({
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS,
       buildAudioId: () => "base-id",
       uploadCellAudio: vi.fn(async (a: { audioId: string; ext: string }) => ({ audioId: a.audioId, ext: a.ext, url: `frontier-audio://${a.audioId}.${a.ext}`, sizeBytes: 1 })),
       fetchCellAudio: vi.fn(),
@@ -98,7 +101,7 @@ describe("AQU-2491: a generated voice sits on its line's start, whatever place t
       })),
     }))
     vi.doMock("./tts", () => ({ synthesizeForCell: vi.fn(), setTtsStatus: vi.fn(), ttsStatusKey: (s: string) => s }))
-    vi.doMock("./upload", () => ({ buildAudioId: () => "id", uploadCellAudio: vi.fn(), fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)) }))
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS, buildAudioId: () => "id", uploadCellAudio: vi.fn(), fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)) }))
     vi.doMock("./voices", () => ({ resolveVoice: () => ({ id: "v", name: "N", provider: "inworld", voiceName: "Dennis" }) }))
     const { generateAndAttachCellVoice } = await import("./generate-voice")
     await generateAndAttachCellVoice({

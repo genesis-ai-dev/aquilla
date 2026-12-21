@@ -833,29 +833,32 @@ describe("the list against Play, following the recordings", () => {
     expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["v1", 0], ["v3", 2]])
   })
 
-  // AQU-2488 (review finding 3, Nov 9): the export holds a hidden line's time
-  // exactly where Play does. NOTE: Play may itself be wrong here against an
-  // earlier rule (Sam, Oct 29: following the recordings a hidden line is
-  // jumped) — it jumps one only when nothing else sounds in it. If Play is
-  // changed to jump them always, these runs fail until the list follows it.
-  it("a hidden line under music from the line before it is held, as Play holds it", async () => {
+  // AQU-2488 (review finding 3, Nov 9): the export gives a hidden line the
+  // time Play gives it. Play then held one under a take from another line, or
+  // for its original, and the note here said: "If Play is changed to jump
+  // them always, these runs fail until the list follows it." AQU-2503 (Sam,
+  // Nov 9) changed Play: a hidden line is not laid out at all — it takes no
+  // time, nothing of it plays, and the lines after it close up — and at the
+  // merge of the two the list follows it. Each run below is still Play itself.
+  it("a hidden line under music from the line before it takes no time, as in Play: the next line follows on under the music", async () => {
     const cells = [
       withTake(withTake(bookLine("v1"), { ms: 2000 }), { ms: 20000, slot: MUSIC.slot }),
       withTake(bookLine("v2", { hidden: true } as Partial<CellData>), { ms: 3000 }),
       withTake(bookLine("v3"), { ms: 2000 }),
     ]
     const list = await proveForReal(cells, [MAIN, MUSIC], {}, { driver: "programme" })
-    expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["v1", 0], ["v1", 0], ["v3", 5]])
-    expect(list.lines.find((l) => l.cellId === "v2")).toMatchObject({ state: "plays", hidden: true, startSec: 2, endSec: 5 })
+    expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["v1", 0], ["v1", 0], ["v3", 2]])
+    expect(list.lines.find((l) => l.cellId === "v2")).toMatchObject({ state: "hidden", startSec: null, endSec: null })
   })
 
-  it("a hidden line pulled back over the take before it is held under that take's end, as Play holds it", async () => {
+  it("a hidden line pulled back over the take before it takes no time either, as in Play", async () => {
     const cells = [
       withTake(bookLine("v1"), { ms: 3000 }),
       withTake(bookLine("v2", { hidden: true } as Partial<CellData>), { ms: 2000, recordingsOffsetMs: -1000 }),
       withTake(bookLine("v3"), { ms: 1000 }),
     ]
-    await proveForReal(cells, [MAIN], {}, { driver: "programme" })
+    const list = await proveForReal(cells, [MAIN], {}, { driver: "programme" })
+    expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["v1", 0], ["v3", 3]])
   })
 
   const hiddenSection = () => [
@@ -864,16 +867,17 @@ describe("the list against Play, following the recordings", () => {
     withTake(sectionLine("c", 6, 9), { ms: 1000 }),
   ]
 
-  it("a hidden line's original, ticked, plays where Play plays it, for as long", async () => {
+  it("a hidden line's original, ticked, is not played, as Play does not play it: the line after it follows straight on", async () => {
     const list = await proveForReal(hiddenSection(), [MAIN], { includeOriginal: true }, { driver: "programme", sourceSec: 9 })
     expect(list.clips.map((c) => [c.cellId, Boolean(c.original), c.startSec, c.endSec])).toEqual([
-      ["a", false, 0, 2], ["b", true, 2, 5], ["c", false, 5, 6],
+      ["a", false, 0, 2], ["c", false, 2, 3],
     ])
   })
 
-  it("…and with the original out, kept as silence, it holds the time Play gives it", async () => {
+  it("…and it is never kept as silence: a hidden line is not a line with nothing to play, it is not laid out", async () => {
     const list = await proveForReal(hiddenSection(), [MAIN], { keepSilentLines: true }, { driver: "programme", sourceSec: 9 })
-    expect(list.lines.find((l) => l.cellId === "b")).toMatchObject({ state: "silent", hidden: true, startSec: 2, endSec: 5 })
+    expect(list.lines.find((l) => l.cellId === "b")).toMatchObject({ state: "hidden", startSec: null, endSec: null })
+    expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["a", 0], ["c", 2]])
   })
 
   const importedRecording = () => [
@@ -990,7 +994,12 @@ describe("where Play and the list part ways, on purpose", () => {
   it("following the recordings, with the original out, a line only the original plays is left out; Play plays the original there", async () => {
     const cells = [withTake(sectionLine("a", 0, 3), { ms: 4000 }), sectionLine("b", 3, 5), withTake(sectionLine("c", 5, 8), { ms: 1000 })]
     const play = await playForReal(cells, [MAIN], { driver: "programme", sourceSec: 8 })
-    expect(play.sounds.filter((s) => s.cellId).map((s) => [s.cellId, s.fromSec])).toEqual([["a", 0], ["c", 6]])
+    // (AQU-2501 at the merge with AQU-2488) To the hundredth, as the proof
+    // holds every moment (TOL_SEC): the programme takes a line within 3 ms of
+    // its end as ended (play-queue, SAME_MOMENT_SEC), so line c starts at
+    // 5.999. What this holds is that Play plays line b's two seconds of the
+    // original first — 6, where the list has 4.
+    expect(play.sounds.filter((s) => s.cellId).map((s) => [s.cellId, Math.round(s.fromSec * 100) / 100])).toEqual([["a", 0], ["c", 6]])
     const list = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN] })
     expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["a", 0], ["c", 4]])
     expect(list.lines.find((l) => l.cellId === "b")?.state).toBe("left-out")

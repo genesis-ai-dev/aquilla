@@ -47,7 +47,9 @@ vi.mock("@/lib/audio/upload", async (orig) => {
     uploadCellAudio: vi.fn(async (a: { audioId: string; ext: string; blob: Blob }) => ({ audioId: a.audioId, ext: a.ext, url: real.buildFrontierAudioUrl(a.audioId, a.ext), sizeBytes: a.blob.size })),
   }
 })
-vi.mock("@/lib/audio/bytes-cache", () => ({ audioCacheGet: vi.fn(async () => null) }))
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCacheGet: vi.fn(async () => null) }))
 vi.mock("@/lib/audio/decode-mono", async (orig) => ({
   ...(await orig<typeof import("@/lib/audio/decode-mono")>()),
   TARGET_RATE: 1000,

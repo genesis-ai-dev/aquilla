@@ -4,9 +4,14 @@
 // context, from the moment it is scheduled to start (mixer.ts
 // `scheduleClipLevel`). Where the line can't be scheduled it plays flat at
 // the line's average, never silent.
+//
+// With AQU-2501 the buffer's parts first go through the voice's EDGE gain (its
+// few-ms fade at a pause or a join), so the chain is
+// buffer → edge → fades → line → track; and a take whose level changes while
+// it plays (`setLevel`) gets its line node then.
 
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createMemoryVoice } from "./memory-clips"
+import { createMemoryVoice, wholeSound } from "./memory-clips"
 import { __resetMixerForTests, clipLevelOf } from "./mixer"
 import { getOutputContext, resetOutputContextForTests } from "./output-context"
 import { lineDbAt } from "./volume-line"
@@ -50,6 +55,11 @@ function stubContext(opts: { noExpRamp?: boolean } = {}) {
 const buffer = { duration: 4, length: 4 * 48000, numberOfChannels: 1, sampleRate: 48000 } as AudioBuffer
 const line = [{ atMs: 1000, db: 0 }, { atMs: 2000, db: -10, curve: 0.5 }, { atMs: 3000, db: 12 }]
 const amp = (db: number) => Math.pow(10, db / 20)
+/** The take's fade node: what the voice's edge gain (the buffer's own target) feeds. */
+const fadeNodeOf = (calls: Call[]): string => {
+  const edge = calls.find((c) => c.node === "buffer" && c.op === "connect")!.to!
+  return calls.find((c) => c.node === edge && c.op === "connect")!.to!
+}
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -62,12 +72,12 @@ describe("a take with a volume line, played from memory", () => {
   it("goes buffer → fades → line node → track, and the line node follows the line from where it starts", () => {
     const { calls } = stubContext()
     const level = clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000, fadeInMs: 100 })
-    const voice = createMemoryVoice({ buffer, trackKey: "recording", level, atSec: 1.5, stopAtSec: 3, muted: false })!
+    const voice = createMemoryVoice({ sound: wholeSound(buffer), trackKey: "recording", level, atSec: 1.5, stopAtSec: 3, muted: false })!
     expect(voice).not.toBeNull()
     voice.play()
     const start = calls.find((c) => c.op === "start")!
     // The fade node feeds a second gain node: the line node.
-    const fadeNode = calls.find((c) => c.node === "buffer" && c.op === "connect")!.to!
+    const fadeNode = fadeNodeOf(calls)
     const lineNode = calls.find((c) => c.node === fadeNode && c.op === "connect")!.to!
     expect(lineNode).not.toBe(fadeNode)
     expect(lineNode).toMatch(/^gain/)
@@ -92,9 +102,9 @@ describe("a take with a volume line, played from memory", () => {
     setLowMemoryMode("on")
     const { calls } = stubContext()
     const level = clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000 })!
-    const voice = createMemoryVoice({ buffer, trackKey: "recording", level, atSec: 1.5, stopAtSec: 3, muted: false })!
+    const voice = createMemoryVoice({ sound: wholeSound(buffer), trackKey: "recording", level, atSec: 1.5, stopAtSec: 3, muted: false })!
     voice.play()
-    const fadeNode = calls.find((c) => c.node === "buffer" && c.op === "connect")!.to!
+    const fadeNode = fadeNodeOf(calls)
     expect(calls.some((c) => c.op === "exp")).toBe(false)
     const fadeSets = calls.filter((c) => c.node === fadeNode && c.op === "set")
     expect(fadeSets.at(-1)!.v).toBeCloseTo(amp(level.gainDb), 6)
@@ -102,12 +112,35 @@ describe("a take with a volume line, played from memory", () => {
 
   it("a take with no line gets no line node, as before", () => {
     const { calls } = stubContext()
-    const voice = createMemoryVoice({ buffer, trackKey: "recording", level: clipLevelOf({ gainDb: -6 }), atSec: 0, stopAtSec: null, muted: false })!
+    const voice = createMemoryVoice({ sound: wholeSound(buffer), trackKey: "recording", level: clipLevelOf({ gainDb: -6 }), atSec: 0, stopAtSec: null, muted: false })!
     voice.play()
-    const fadeNode = calls.find((c) => c.node === "buffer" && c.op === "connect")!.to!
+    const fadeNode = fadeNodeOf(calls)
     const next = calls.find((c) => c.node === fadeNode && c.op === "connect")!.to!
     // Straight onto the track's gain node (made with the graph, before this voice).
     expect(calls.filter((c) => c.node === next && (c.op === "set" || c.op === "exp"))).toHaveLength(0)
     expect(calls.filter((c) => c.node === fadeNode && c.op === "set").at(-1)!.v).toBeCloseTo(amp(-6), 6)
+  })
+
+  // AQU-2501 × AQU-2668: a take's level changed while it plays is heard from
+  // now (`setLevel`). Given a line then, it gets its line node then, as a
+  // routed player's is put in the first time its level has a line.
+  it("a take given a line while it plays gets its line node then, and follows the line from where it is", () => {
+    const { calls } = stubContext()
+    const voice = createMemoryVoice({ sound: wholeSound(buffer), trackKey: "recording", level: clipLevelOf({ gainDb: -6 }), atSec: 1.5, stopAtSec: 3, muted: false })!
+    voice.play()
+    const fadeNode = fadeNodeOf(calls)
+    const track = calls.find((c) => c.node === fadeNode && c.op === "connect")!.to!
+    const before = calls.length
+    voice.setLevel(clipLevelOf({ gainPoints: line, trimStartMs: 1000, trimEndMs: 3000 }))
+    const since = calls.slice(before)
+    // The fade node now feeds a new node, and that one feeds the track.
+    const lineNode = since.find((c) => c.node === fadeNode && c.op === "connect")!.to!
+    expect(lineNode).not.toBe(track)
+    expect(since.find((c) => c.node === lineNode && c.op === "connect")!.to).toBe(track)
+    // It carries the line as drawn; the fade node no longer carries a volume.
+    const ramps = since.filter((c) => c.node === lineNode && c.op === "exp")
+    expect(ramps.length).toBeGreaterThan(8)
+    expect(ramps.at(-1)!.v).toBeCloseTo(amp(12), 6)
+    expect(since.filter((c) => c.node === fadeNode && c.op === "set").at(-1)!.v).toBeCloseTo(1, 9)
   })
 })

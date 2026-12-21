@@ -349,8 +349,8 @@ describe("question 245: a take raised with its volume line, in a file of one voi
     // The take starts at 0:00 of its By line file and at 1 s in the episode.
     for (let i = 0; i < line.samples; i++) expect(line.at(i / RATE)).toBe(mix.at(1 + i / RATE))
     // …and its steady loud stretch is Play's limiter curve (ratio 20 over
-    // −1 dBFS), then the export's last-safety knee: Play's own level within
-    // its documented make-up difference (as-heard/peak-guard PLAY_DIFFERENCE).
+    // −1 dBFS), then the export's last-safety knee: Play's own level, but
+    // for what is written down as differing (as-heard/peak-guard PLAY_DIFFERENCE).
     const expected = ceiling(guardedLevel(RAISED))
     expect(expected).toBeGreaterThan(CEILING_KNEE)
     expect(Math.abs(line.at(1.5) - expected)).toBeLessThan(STEP)

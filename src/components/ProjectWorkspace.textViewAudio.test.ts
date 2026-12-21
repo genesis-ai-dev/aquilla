@@ -116,7 +116,8 @@ describe("pins the workspace to those readers", () => {
   })
 
   it("Export's recordings come from the lane's read too", () => {
-    expect(source).toMatch(/audioCells=\{audioCueCells \?\? exportAudioCells\}/)
+    // AQU-2503: every heard line, a hidden one included; the export decides what a hidden one ships.
+    expect(source).toMatch(/audioCells=\{audioCueCellsAll \?\? exportAudioCells\}/)
     expect(between("const exportAudioCells = useMemo(", "\n  )\n"))
       .toMatch(/linesWithRecordings\(legacyCells, workspaceAudioByCellId, audioValidationByCellId\)/)
   })

@@ -121,10 +121,11 @@ export function layersDueAt(s: LayerSchedule, atSec: number, earlySec: number): 
 }
 
 /** Does any layer sound somewhere in [fromSec, toSec)? */
-export function layersSoundIn(s: LayerSchedule, fromSec: number, toSec: number): boolean {
+export function layersSoundIn(s: LayerSchedule, fromSec: number, toSec: number, except?: (l: ProgLayerRef) => boolean): boolean {
   const end = layerIndexAfter(s, toSec, /* orAt */ true)
   for (let i = layerIndexAfter(s, fromSec - s.maxLenSec - EPS_SEC); i < end; i++) {
-    if (s.layers[i].endSec > fromSec) return true
+    // `except`: one that will not sound after all (AQU-2501: given up on).
+    if (s.layers[i].endSec > fromSec && !except?.(s.layers[i])) return true
   }
   return false
 }

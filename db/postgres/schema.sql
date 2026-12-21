@@ -3366,14 +3366,14 @@ CREATE TABLE IF NOT EXISTS checking_links (
 CREATE INDEX IF NOT EXISTS checking_links_project ON checking_links(project_id);
 
 -- 0229_published_bibles.sql
--- Prototype: one translated file served publicly in the Free Use Bible API
--- format, so Seed Bible can open it. Rows are credentials (the token is the
--- public address) and confer no project membership. The route is off unless
+-- Migration 0234 allows a publication to span multiple files. Keep file_id
+-- nullable here because the drift check reads this declaration directly.
+-- The public token grants no project membership. The route is off unless
 -- PUBLISHED_BIBLES_ENABLED is "true" (sync-worker/src/published/route.ts).
 CREATE TABLE IF NOT EXISTS published_bibles (
   token TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  file_id TEXT NOT NULL,
+  file_id TEXT,
   lane_id TEXT NOT NULL,
   created_by BIGINT NOT NULL REFERENCES users(id),
   name TEXT NOT NULL,
@@ -3601,3 +3601,30 @@ CREATE INDEX IF NOT EXISTS idx_org_file_project_uses_org
 
 CREATE INDEX IF NOT EXISTS idx_org_file_project_uses_project
     ON org_file_project_uses (project_id);
+-- AQU-3003. NULL selection follows the project. Preserve every legacy scope.
+ALTER TABLE published_bibles ALTER COLUMN file_id DROP NOT NULL;
+ALTER TABLE published_bibles ADD COLUMN IF NOT EXISTS selection JSONB;
+ALTER TABLE published_bibles ADD COLUMN IF NOT EXISTS annotation_key TEXT;
+UPDATE published_bibles SET selection = jsonb_build_array(file_id)
+  WHERE file_id IS NOT NULL AND selection IS NULL;
+
+-- Cache only the table of contents. Text stays in the live projection.
+CREATE TABLE IF NOT EXISTS published_book_index (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  lane_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  books JSONB NOT NULL,
+  PRIMARY KEY (project_id, lane_id, file_id)
+);
+
+-- One increment per chapter response. Store the exact set of verse numbers
+-- returned so a newly translated verse never inherits earlier loads.
+CREATE TABLE IF NOT EXISTS published_chapter_loads (
+  token TEXT NOT NULL REFERENCES published_bibles(token) ON DELETE CASCADE,
+  book TEXT NOT NULL,
+  chapter INTEGER NOT NULL,
+  verses TEXT NOT NULL,
+  loads BIGINT NOT NULL DEFAULT 1,
+  PRIMARY KEY (token, book, chapter, verses)
+);

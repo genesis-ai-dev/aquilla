@@ -22,7 +22,8 @@ vi.mock("./upload", async (importActual) => {
   }
 })
 let cacheAvailable = true
-vi.mock("./bytes-cache", () => ({
+vi.mock("./bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheAvailable: async () => cacheAvailable,
   audioCacheBudget: async () => budget,
   audioCacheUsage: async () => usage,

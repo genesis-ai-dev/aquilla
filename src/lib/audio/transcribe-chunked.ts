@@ -288,7 +288,8 @@ export async function chunkPcm(
 
 async function recogniseChunk(chunk: TranscriptionChunk, ctx: ChunkRunContext): Promise<TranscriptionResult> {
   const first = chunk.rows[0]!.cell
-  const url = first.attachments?.[first.selectedAudioId!]?.url ?? ""
+  const att = first.attachments?.[first.selectedAudioId!]
+  const url = att?.url ?? ""
   const frontier = parseFrontierAudioUrl(url)!
   const pcm = await chunkPcm(chunk, (row) => sharedClipWindow(
     chunk.clipKey,
@@ -297,7 +298,7 @@ async function recogniseChunk(chunk: TranscriptionChunk, ctx: ChunkRunContext): 
       projectId: ctx.projectId, fileId: first.fileId, audioId: frontier.audioId, ext: frontier.ext, session: ctx.session,
     }),
     // AQU-1886: bounded, a minute at a time, for a long recording.
-    (bytes) => decodeSharedClipPcm(bytes, (clip) => audioBytesToWhisperPcm(clip)),
+    (bytes) => decodeSharedClipPcm(bytes, (clip) => audioBytesToWhisperPcm(clip), { clipDurationMs: att?.durationMs }),
   ))
   // The account's model choice applies as for a row of the source clip
   // transcribed alone: never zero-shot (no lane's speech to learn from), and

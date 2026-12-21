@@ -380,3 +380,54 @@ describe("a clock that starts later than 0:00 (one milestone of the file)", () =
     expect(getVirtualClockSec()).toBe(0)
   })
 })
+
+// Review of the Dec 8 pass (q273): Play selected on this clock plays the chosen
+// lines' whole times, as Play all does, and stops at the last one's end.
+describe("a Play selected run", () => {
+  it("plays from the first chosen line through its pauses and stops at the last one's end", async () => {
+    const { virtualClockPlayRun } = await import("./virtual-clock")
+    startVirtualClock(30)
+    let ended = 0
+    expect(virtualClockPlayRun({ from: 5, to: 16, jumps: [], onEnd: () => { ended++ } })).toBe(true)
+    expect(getVirtualClockPlaying()).toBe(true)
+    expect(getVirtualClockSec()).toBe(5)
+    advance(4000)
+    expect(getVirtualClockSec()).toBeCloseTo(9, 5) // a pause between lines plays
+    advance(8000)
+    expect(getVirtualClockSec()).toBe(16)
+    expect(getVirtualClockPlaying()).toBe(false)
+    expect(ended).toBe(1)
+  })
+
+  it("jumps a stretch holding a line not chosen", async () => {
+    const { virtualClockPlayRun } = await import("./virtual-clock")
+    startVirtualClock(30)
+    virtualClockPlayRun({ from: 5, to: 16, jumps: [{ start: 8, end: 13, to: 13 }] })
+    advance(3500)
+    expect(getVirtualClockSec()).toBeCloseTo(13.5, 5)
+  })
+
+  it("is over at a seek: Play then runs on as ordinary Play", async () => {
+    const { virtualClockPlayRun } = await import("./virtual-clock")
+    startVirtualClock(30)
+    let ended = 0
+    virtualClockPlayRun({ from: 5, to: 8, jumps: [], onEnd: () => { ended++ } })
+    virtualClockSeek(10)
+    expect(ended).toBe(1)
+    advance(3000)
+    expect(getVirtualClockSec()).toBeCloseTo(13, 5)
+    expect(getVirtualClockPlaying()).toBe(true)
+  })
+
+  it("keeps the run through a pause", async () => {
+    const { virtualClockPlayRun } = await import("./virtual-clock")
+    startVirtualClock(30)
+    virtualClockPlayRun({ from: 5, to: 8, jumps: [] })
+    advance(1000)
+    virtualClockPause()
+    virtualClockPlay()
+    advance(5000)
+    expect(getVirtualClockSec()).toBe(8)
+    expect(getVirtualClockPlaying()).toBe(false)
+  })
+})

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { audioIdSeededWith } from "@/lib/audio/upload"
+// The id rule itself (db/shared): this project has no DOM types, and
+// lib/audio/upload pulls in the browser request helper.
+import { audioIdSeededWith } from "../../db/shared/audio-id"
 import {
   SEEDED_AUDIO_DURATION_MS,
   SEEDED_AUDIO_LINE_COUNT,

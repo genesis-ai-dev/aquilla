@@ -142,6 +142,7 @@ export function StationSave({
   saving,
   locked = false,
   onSave,
+  onCancelSave,
   menuOpen,
   onMenuOpen,
 }: {
@@ -152,6 +153,8 @@ export function StationSave({
   /** AQU-2493 (review, Nov 9): Record now is running; Save waits for Stop. */
   locked?: boolean
   onSave(how: SaveHow): void
+  /** AQU-2836: stops a save while its recording uploads. */
+  onCancelSave?: () => void
   menuOpen: boolean
   onMenuOpen(open: boolean): void
 }) {
@@ -212,6 +215,20 @@ export function StationSave({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      {/* AQU-2836: on a slow connection the upload can take a while; Cancel
+          stops it and keeps the edits. */}
+      {saving && onCancelSave ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          data-testid="station-save-cancel"
+          onClick={onCancelSave}
+          className={`${cls} ms-1`}
+        >
+          {t("common.cancel")}
+        </Button>
+      ) : null}
     </span>
   )
 }

@@ -245,13 +245,11 @@ describe("≈", () => {
     expect(onClick).toHaveBeenCalledTimes(1)
   })
 
-  it("is blue when evened and amber when some takes couldn't go all the way", () => {
-    const { rerender } = render(<EvenOutButton testKey="t1" state="full" onClick={() => {}} />)
+  it("is blue when evened, with no amber state (question 129)", () => {
+    render(<EvenOutButton testKey="t1" state="full" onClick={() => {}} />)
     const full = screen.getByRole("button", { name: "Evened out · click to change" })
     expect(full).toHaveAttribute("aria-pressed", "true")
     expect(full.className).toContain("bg-[var(--lg-ev)]")
-    rerender(<EvenOutButton testKey="t1" state="part" onClick={() => {}} />)
-    const part = screen.getByRole("button", { name: "Evened out, some takes not all the way · click to change" })
-    expect(part.className).toContain("bg-[var(--lg-part)]")
+    expect(full.className).not.toContain("lg-part")
   })
 })

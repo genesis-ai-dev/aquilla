@@ -19,7 +19,8 @@ import { langquestAudioId } from "@/lib/langquest/plan"
 vi.mock("@/hooks/useFrontierSession", () => ({ useFrontierSession: () => ({ session: null }) }))
 // Each card's recording, by its id: 0.5 s, 0.7 s and 0.9 s of 48 kHz mono.
 const cards = vi.hoisted(() => ({ bytes: new Map<string, Uint8Array>() }))
-vi.mock("@/lib/audio/bytes-cache", () => ({
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: async (audioId: string) => cards.bytes.get(audioId) ?? null,
   audioCachePut: async () => {},
   audioCacheEvict: async () => {},

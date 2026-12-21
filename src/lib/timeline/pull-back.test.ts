@@ -11,7 +11,7 @@
 //     exactly as it did.
 
 import { describe, expect, it } from "vitest"
-import { buildProgramme, leadSecForMove, naturalStartSec, pieceLeadSecForMove, pullFloorSec, withoutHiddenTakes } from "./programme"
+import { buildProgramme, leadSecForMove, naturalStartSec, pieceLeadSecForMove, playedProgramme, pullFloorSec } from "./programme"
 import { buildTimelineLayout } from "./layout"
 import type { CellData } from "@/hooks/useCells"
 
@@ -136,11 +136,15 @@ describe("a take pulled back over the take before it (AQU-2432)", () => {
     expect(leadSecForMove(lee, 2.98)).toBe(0)
   })
 
+  // AQU-2503 (Sam, Nov 9): a hidden line is gone from the layout, its take
+  // with it; the line pulled back over it has nothing left to come in over
+  // and starts the file.
   it("a hidden line's take is out of what plays, and out of how far the file reaches", () => {
     const cells = [line("l4", 0, 3, { durationMs: 6_000 }), line("l5", 3, 5, { durationMs: 1_000, recordingsOffsetMs: -5_000 })]
-    const prog = buildProgramme(cells)
-    expect(prog.totalSec).toBeCloseTo(6, 5)
-    expect(withoutHiddenTakes(prog, new Set(["l4"])).totalSec).toBeCloseTo(2, 5)
+    expect(buildProgramme(cells).totalSec).toBeCloseTo(6, 5)
+    const hidden = playedProgramme([{ ...cells[0], hidden: true } as CellData, cells[1]])!.programme
+    expect(hidden.slots.map((s) => [s.cellId, s.startSec])).toEqual([["l5", 0]])
+    expect(hidden.totalSec).toBeCloseTo(1, 5)
   })
 })
 

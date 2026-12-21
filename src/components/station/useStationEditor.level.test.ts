@@ -8,7 +8,11 @@ import { useStationEditor } from "./useStationEditor"
 import type { StationHost, StationTake } from "./station-host"
 import type { StationTarget } from "@/lib/station/target"
 
-vi.mock("@/lib/station/load", () => ({
+vi.mock("@/lib/station/load", async (orig) => ({
+  // AQU-2835: every export the real loader has (its limits, its refusal), with
+  // the loading itself replaced below.
+  ...(await orig<typeof import("@/lib/station/load")>()),
+  assertStationCanOpen: () => {},
   loadStationPcm: async () => ({ data: new Float32Array(48_000 * 10), rate: 48_000, duration: 10, peak: 1 }),
   putStationPcm: (_id: string, p: unknown) => p,
   pcmKey: (u: string) => u,

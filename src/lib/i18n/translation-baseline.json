@@ -287,7 +287,7 @@
   "org.files.provider.dropbox": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "org.files.settings.pathPreview": ["am","bn","my","ru","th","zh-Hans","zh-Hant"],
   "org.files.settings.sourceAquilla": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
-  "org.files.versionOption": ["ar","bn","es","fr","ha","hi","id","ms","my","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
+  "org.files.versionOption": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "org.grantScope.button": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "org.memberAccessDrillDown.pathDirect": ["fr"],
   "org.multiProjectInviteDialog.rolesSuffix": ["es"],

@@ -66,7 +66,7 @@ export const REPORT_ONLY_CSP = [
   // here would silently break a rebranded or staging build. Narrowing this to
   // an explicit allowlist is the highest-value follow-up.
   "connect-src 'self' https: wss:",
-  "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com",
+  "frame-src https://auth.ao.bot https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com",
   "object-src 'none'",
   "base-uri 'self'",
   "frame-ancestors 'self'",

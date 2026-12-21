@@ -20,6 +20,7 @@ import { notifyAudioAttachmentsChanged, injectOptimisticAudioAttachment, injectO
 import type { SyncTokenFetcher } from "@/lib/audio/peaks-loader"
 import { buildAudioId, deleteCellAudio, uploadCellAudio } from "@/lib/audio/upload"
 import { encodeWavPcm16 } from "@/lib/audio/wav-encode"
+import { fetchWithTimeout } from "@/lib/sync/fetch-timeout"
 import { recordStep, withGroup } from "@/lib/history/history"
 import { recordTakeAdded, type PieceStretch, type TakeRemoveData } from "@/lib/history/take-steps"
 import { emitCellAudioAttach, emitCellAudioEven, emitCellAudioGain, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioRemove } from "@/lib/sync/events-emit"
@@ -88,7 +89,21 @@ export interface SaveVersionArgs {
   /** "over": the take each line had is removed in the same step (Save);
    *  "new" (the default): it is kept (Save as new version). */
   mode?: "over" | "new"
+  /** AQU-2836: the Station's Cancel, while the recording uploads. */
+  signal?: AbortSignal
 }
+
+/**
+ * AQU-2836 (review top 10 #8): the upload gives up only when nothing moves for
+ * 30 s (or after 10 minutes in all), instead of spinning "Saving…" forever on
+ * a stalled hotspot, and is tried again after 2 and then 5 seconds (it was
+ * 200 and 800 ms, gone before a dropped link could come back). Its stall
+ * clock runs on bytes sent (the request helper sends it with progress).
+ */
+const SAVE_UPLOAD_LIMITS = { stallMs: 30_000, totalMs: 10 * 60_000 } as const
+const SAVE_RETRY_DELAYS_MS = [2_000, 5_000] as const
+const saveUploadFetch: typeof fetch = (input, init) =>
+  fetchWithTimeout(String(input instanceof Request ? input.url : input), init ?? {}, SAVE_UPLOAD_LIMITS)
 
 export interface SavedVersion {
   /** The new take's id on each line, in `placements` order. */
@@ -112,7 +127,16 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
     ext: "wav",
     blob,
     getSyncToken: args.getSyncToken,
+    fetchFn: saveUploadFetch,
+    retryDelaysMs: SAVE_RETRY_DELAYS_MS,
+    ...(args.signal ? { signal: args.signal } : {}),
   })
+  // Cancel pressed as the upload finished: nothing is attached, and the
+  // upload goes too, as when the attach fails below.
+  if (args.signal?.aborted) {
+    void deleteCellAudio({ projectId: args.projectId, fileId: first.fileId, audioId: up.audioId, ext: up.ext, getSyncToken: args.getSyncToken })
+    throw new Error("audio upload cancelled")
+  }
   const url = up.url
   const objectId = `${up.audioId}.${up.ext}`
   const lane = args.targetLang ? { targetLang: args.targetLang } : {}

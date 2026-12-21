@@ -140,8 +140,17 @@ export interface HlsSnapshot {
   /** What the film is speaking, and what was on offer. */
   audioLang: string | null
   audioTrackCount: number
-  /** AQU-2273: the most the player will load ahead now, in seconds. */
+  /** AQU-2273: how far ahead the player is loading now, in film seconds. */
   forwardBufferSec: number | null
+}
+
+/** What the library says it is buffering to now (the 60 MB rule applied). */
+function readMaxBufferLength(hls: Hls): number | null {
+  try {
+    return hls.maxBufferLength
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -189,6 +198,13 @@ export interface UseHlsVideoOptions {
    * segments fetched per picture. Absent keeps the player's own defaults.
    */
   bufferSec?: number
+  /**
+   * AQU-2273: false keeps the library's own buffering at all times — no
+   * narrowing while paused, none on a slow link. For the recording screen: an
+   * armed take sits paused through the countdown and then plays as recording
+   * starts, and a recording must never start on a thin buffer.
+   */
+  narrowBuffer?: boolean
 }
 
 export interface HlsVideoHandle {
@@ -227,6 +243,7 @@ export function useHlsVideo(
     loader = importHls,
     audioLanguage = null,
     bufferSec,
+    narrowBuffer = true,
   }: UseHlsVideoOptions = {},
 ): HlsVideoHandle {
   // Set when the library will not run, or has failed past its own recovery.
@@ -383,7 +400,7 @@ export function useHlsVideo(
       // to the running player — hls.js reads these on every tick — so play and
       // pause never rebuild it. Set before the first fetch, so a film opened
       // and left paused never loads the 35–50 MB it used to.
-      if (bufferSec == null) {
+      if (bufferSec == null && narrowBuffer) {
         const config = instance.config
         const read = (): ForwardBuffer => ({
           maxBufferLength: config.maxBufferLength,
@@ -391,17 +408,32 @@ export function useHlsVideo(
         })
         let normal = read()
         let narrowed = false
+        /** The playlist's segment length, once a level has loaded. */
+        let targetDuration: number | null = null
         const apply = () => {
           if (!Number.isFinite(normal.maxBufferLength) || !Number.isFinite(normal.maxMaxBufferLength)) return
           // While not narrowed the config IS normal, including any cut the
-          // library made itself after a full buffer; keep that cut.
+          // library made itself after a full buffer; keep that cut. A cut it
+          // makes WHILE narrowed is overwritten on the way back to normal —
+          // accepted: it only lowers maxMaxBufferLength, and the library makes
+          // it again if the buffer fills again.
           if (!narrowed) normal = read()
-          const next = forwardBuffer({ paused: video.paused, constrained: constrainedRef.current }, normal)
+          const next = forwardBuffer(
+            { paused: video.paused, constrained: constrainedRef.current, targetDuration },
+            normal,
+          )
           config.maxBufferLength = next.maxBufferLength
           config.maxMaxBufferLength = next.maxMaxBufferLength
           narrowed = next !== normal
         }
         apply()
+        instance.on(Ctor.Events.LEVEL_LOADED, (_event, data) => {
+          const td = data?.details?.targetduration
+          if (typeof td === "number" && td > 0 && td !== targetDuration) {
+            targetDuration = td
+            apply()
+          }
+        })
         video.addEventListener("play", apply)
         video.addEventListener("pause", apply)
         applyBufferRef.current = () => {
@@ -433,7 +465,7 @@ export function useHlsVideo(
     }
     // `attachKey` is the caller saying it replaced the element; without it a
     // rebuilt element would keep the old, detached player.
-  }, [pipeline, src, attachKey, maxHeight, loader, videoRef, bufferSec])
+  }, [pipeline, src, attachKey, maxHeight, loader, videoRef, bufferSec, narrowBuffer])
 
   // AQU-2273: the link changed (Save data switched, or the browser's hint
   // moved): narrow or widen the running player, never rebuild it.
@@ -577,7 +609,7 @@ export function useHlsVideo(
       fatalRecoveries: fatalRef.current,
       audioLang: activeAudioLang,
       audioTrackCount: audioTracks.length,
-      forwardBufferSec: hls?.config.maxMaxBufferLength ?? null,
+      forwardBufferSec: hls ? readMaxBufferLength(hls) : null,
     }
   }, [pipeline, activeAudioLang, audioTracks.length])
 

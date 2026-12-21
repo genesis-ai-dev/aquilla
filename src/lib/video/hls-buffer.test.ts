@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { CONSTRAINED_AHEAD_SEC, forwardBuffer, linkIsConstrained, PAUSED_AHEAD_SEC } from "./hls-buffer"
+import { CONSTRAINED_AHEAD_SEC, forwardBuffer, linkIsConstrained, pausedAheadSec, PAUSED_MIN_AHEAD_SEC } from "./hls-buffer"
 
 const LIBRARY = { maxBufferLength: 30, maxMaxBufferLength: 600 }
 
@@ -8,10 +8,18 @@ describe("the Film panel's forward buffer (AQU-2273)", () => {
   it("is a few seconds while paused, whatever the link", () => {
     for (const constrained of [false, true]) {
       expect(forwardBuffer({ paused: true, constrained }, LIBRARY)).toEqual({
-        maxBufferLength: PAUSED_AHEAD_SEC,
-        maxMaxBufferLength: PAUSED_AHEAD_SEC,
+        maxBufferLength: PAUSED_MIN_AHEAD_SEC,
+        maxMaxBufferLength: PAUSED_MIN_AHEAD_SEC,
       })
     }
+  })
+
+  it("holds a whole segment plus two seconds while paused, and at least 8 s", () => {
+    expect(pausedAheadSec(null)).toBe(8)
+    expect(pausedAheadSec(0)).toBe(8)
+    expect(pausedAheadSec(4)).toBe(8)
+    expect(pausedAheadSec(10)).toBe(12)
+    expect(forwardBuffer({ paused: true, constrained: true, targetDuration: 10 }, LIBRARY).maxMaxBufferLength).toBe(12)
   })
 
   it("is the library's own while playing on an ordinary link", () => {

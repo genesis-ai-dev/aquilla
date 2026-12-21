@@ -1295,6 +1295,12 @@ CREATE TABLE cell_audio (
     -- gain_db, which then holds the line's average for older copies). Written
     -- by cell.audio.gain (absent keeps it) and split by cell.audio.cut.
     gain_points_json   TEXT,
+    -- Library step 2 slice 0 (0234): when this row was removed (the removing
+    -- event's server time), written with every `deleted = 1`. The R2 sweep
+    -- keeps a removed row's audio for REMOVED_AUDIO_KEEP_MS (30 days) after
+    -- it, so Undo never brings back a take with no sound. NULL: live, or
+    -- removed before 0234 (swept as before).
+    deleted_ts         BIGINT,
     PRIMARY KEY (project_id, file_id, cell_id, audio_id)
 );
 

@@ -379,7 +379,7 @@ describe("cell-audio projection", () => {
     expect(recorded[0].args).toEqual(["p1", "f1", "c1", "recording", "p1", "", ""])
   })
 
-  it("remove: soft-deletes and deselects", () => {
+  it("remove: soft-deletes, deselects and stamps when (the sweep's keep window)", () => {
     const { db, recorded } = makeRecordingDb()
     const stmts: AquillaStatement[] = []
     const touches = buildEventProjectionStmts(
@@ -390,7 +390,8 @@ describe("cell-audio projection", () => {
     expect(touches).toEqual(["cell_audio"])
     expect(stmts).toHaveLength(1)
     expect(recorded[0].sql).toContain("SET deleted = 1, selected = 0")
-    expect(recorded[0].args).toEqual(["p1", "f1", "c1", "audio-z.wav"])
+    expect(recorded[0].sql).toContain("deleted_ts = CASE WHEN deleted = 1 THEN deleted_ts ELSE ? END")
+    expect(recorded[0].args).toEqual([100, "p1", "f1", "c1", "audio-z.wav"])
   })
 
   // ── AQU-646 stage 3: cell.audio.place ────────────────────────────────────

@@ -119,8 +119,22 @@ export function playedObject(url: string | null): { fileId: string | null; name:
   return null
 }
 
-/** Every `(fileId, audioId)` an audio object is still reachable through. */
-export async function loadAudioRefs(db: AquillaDb, projectId: string): Promise<Set<string>> {
+/** Library step 2, slice 0: how long a REMOVED take keeps its audio, counted
+ *  from its removal (`cell_audio.deleted_ts`). Undo brings a removed take
+ *  back by choosing it again, so its bytes must outlive the removal for as
+ *  long as Undo (and, later, the Library's Delete) can offer it back. The one
+ *  number to change; 30 days is the pick pending Sam's answer (question 342). */
+export const REMOVED_AUDIO_KEEP_DAYS = 30
+export const REMOVED_AUDIO_KEEP_MS = REMOVED_AUDIO_KEEP_DAYS * 24 * 60 * 60 * 1000
+
+/** Every `(fileId, audioId)` an audio object is still reachable through.
+ *  `now` is the clock the removed-take window is measured on (the sweep
+ *  passes its own, so a test can move it). */
+export async function loadAudioRefs(
+  db: AquillaDb,
+  projectId: string,
+  now: number = Date.now(),
+): Promise<Set<string>> {
   const refs = new Set<string>()
   // Every name also keeps its `.wav` sibling's base ref (AQU-2671), which is how
   // `classifyKey` spells every `.wav` key — a WAV take included.
@@ -129,8 +143,13 @@ export async function loadAudioRefs(db: AquillaDb, projectId: string): Promise<S
     const sibling = losslessSiblingRef(name)
     if (sibling) refs.add(`${fileId}/${sibling}`)
   }
-  // Live takes. `deleted = 1` is the soft-delete the projection writes, so its
-  // bytes ARE collectable — that is the point of sweeping regenerated takes.
+  // Live takes, and takes removed less than REMOVED_AUDIO_KEEP_MS ago.
+  // `deleted = 1` is the soft-delete the projection writes; once its window
+  // has passed its bytes ARE collectable — that is the point of sweeping
+  // regenerated and removed takes. Inside the window they are kept, because
+  // Undo un-deletes the row and would otherwise hand back a take with no
+  // sound. A row removed before migration 0234 has no `deleted_ts` and is
+  // collected as before.
   //
   // A live take keeps three names alive, not one: its own id, the object its
   // url plays, and the take it was cut from. They differ for a cut piece
@@ -139,8 +158,11 @@ export async function loadAudioRefs(db: AquillaDb, projectId: string): Promise<S
   // deleting a cut take's first piece (the original row) left those bytes with
   // no live id, and the next sweep deleted the audio the surviving pieces play.
   const takes = await db
-    .prepare(`SELECT file_id, audio_id, url, piece_of FROM cell_audio WHERE project_id = ? AND deleted = 0`)
-    .bind(projectId)
+    .prepare(
+      `SELECT file_id, audio_id, url, piece_of FROM cell_audio
+        WHERE project_id = ? AND (deleted = 0 OR deleted_ts > ?)`,
+    )
+    .bind(projectId, now - REMOVED_AUDIO_KEEP_MS)
     .all<{ file_id: string; audio_id: string; url: string | null; piece_of: string | null }>()
   for (const r of takes.results ?? []) {
     add(r.file_id, r.audio_id)
@@ -186,7 +208,11 @@ export async function loadAudioRefs(db: AquillaDb, projectId: string): Promise<S
  * record in R2, not by any row — the sweep adds those itself
  * (`customVoiceTrainingRefs`, read by sync-worker/src/r2-gc.ts).
  */
-export async function loadVoiceRefs(db: AquillaDb, projectId: string): Promise<Set<string>> {
+export async function loadVoiceRefs(
+  db: AquillaDb,
+  projectId: string,
+  now: number = Date.now(),
+): Promise<Set<string>> {
   const refs = new Set<string>()
   // The voice library lives in the project settings blob, so a clip assigned
   // to a voice is in use even before it has voiced a single line:
@@ -232,13 +258,14 @@ export async function loadVoiceRefs(db: AquillaDb, projectId: string): Promise<S
   }
 
   // And any take that records the voices/ clip it was made from, so "revert
-  // to source" keeps working.
+  // to source" keeps working — a removed take inside its keep window too
+  // (REMOVED_AUDIO_KEEP_MS), since Undo can bring it back.
   const takes = await db
     .prepare(
       `SELECT DISTINCT reference_audio_id AS ref FROM cell_audio
-        WHERE project_id = ? AND deleted = 0 AND reference_audio_id IS NOT NULL`,
+        WHERE project_id = ? AND (deleted = 0 OR deleted_ts > ?) AND reference_audio_id IS NOT NULL`,
     )
-    .bind(projectId)
+    .bind(projectId, now - REMOVED_AUDIO_KEEP_MS)
     .all<{ ref: string }>()
   for (const r of takes.results ?? []) if (r.ref) refs.add(r.ref)
 

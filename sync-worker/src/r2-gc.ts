@@ -44,7 +44,10 @@
 //     the sweep until someone teaches `classifyKey` about it — the safe default.
 //  2. GRACE PERIOD. An object younger than `graceMs` (24h) is never a candidate,
 //     so the attach that is still in flight — or a long batch TTS run — cannot be
-//     swept out from under itself.
+//     swept out from under itself. A REMOVED take is its own, longer grace:
+//     its row stays a reference for REMOVED_AUDIO_KEEP_MS (30 days) after its
+//     removal (`cell_audio.deleted_ts`, media-refs.ts), because Undo brings a
+//     removed take back by choosing it and must never bring back silence.
 //  3. FAIL CLOSED ON READ FAILURE. If a project's reference query throws, that
 //     project is recorded in `projectsFailed` and nothing of its is deleted. An
 //     empty result set from a *failed* query must never read as "all orphaned";
@@ -320,8 +323,8 @@ export async function sweepOrphanedR2Objects(
     let audioRefs: Set<string>
     let voiceRefs: Set<string>
     try {
-      audioRefs = await loadAudioRefs(db, projectId)
-      voiceRefs = await loadVoiceRefs(db, projectId)
+      audioRefs = await loadAudioRefs(db, projectId, now)
+      voiceRefs = await loadVoiceRefs(db, projectId, now)
     } catch (err) {
       // Fail closed for this project only; the rest of the run continues.
       report.projectsFailed++

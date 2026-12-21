@@ -1,0 +1,23 @@
+-- 0234_cell_audio_deleted_ts.sql — Library step 2, slice 0: a removed take
+-- keeps its audio for a while after its REMOVAL, not after its upload.
+--
+--   cell_audio.deleted_ts   when the row was removed (ms, the removing event's
+--                           server time). Written with every `deleted = 1`:
+--                           cell.audio.remove, deleting a line (source.cell.delete) and
+--                           cell.audio.uncut. Left as it is when a take comes
+--                           back (deleted = 0 is what makes a row live).
+--
+-- The nightly R2 sweep (sync-worker/src/r2-gc.ts, via db/shared/media-refs.ts
+-- loadAudioRefs) keeps the bytes of a removed row while
+-- deleted_ts > now − REMOVED_AUDIO_KEEP_MS (30 days), so Undo, which brings a
+-- removed take back by choosing it, never brings back a take with no sound.
+-- Before this, only live rows kept their bytes and the 24 h grace counted from
+-- the upload, so a take removed more than a day after it was made could lose
+-- its audio the same night.
+--
+-- No backfill: a row removed before this migration has deleted_ts NULL and
+-- keeps today's behaviour (its bytes go at the next sweep, as now). A rebuild
+-- replays the removing events and writes their own server times.
+-- Additive and idempotent; a database loaded from schema.sql already has it.
+
+ALTER TABLE cell_audio ADD COLUMN IF NOT EXISTS deleted_ts BIGINT;

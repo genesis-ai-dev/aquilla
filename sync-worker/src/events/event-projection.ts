@@ -1874,13 +1874,16 @@ export function buildEventProjectionStmts(
         // `deleted` flag, not a DELETE). The R2 bytes outlive the row either
         // way — an orphan sweep is separate work — and keeping the row keeps
         // the object key discoverable for it.
+        // `deleted_ts` is when (slice 0): the sweep keeps a removed take's
+        // audio for REMOVED_AUDIO_KEEP_MS after it. A take removed before
+        // keeps its own, earlier time.
         stmts.push(
           db
             .prepare(
-              `UPDATE cell_audio SET deleted = 1, selected = 0
+              `UPDATE cell_audio SET deleted = 1, selected = 0, deleted_ts = CASE WHEN deleted = 1 THEN deleted_ts ELSE ? END
                WHERE project_id = ? AND file_id = ? AND cell_id = ?${dependentGateAnd}`,
             )
-            .bind(...dependentBinds, ...dependentGateBinds),
+            .bind(event.serverTs, ...dependentBinds, ...dependentGateBinds),
         )
         // Pairings: TOMBSTONED (`linked = 0`), not deleted, because that is
         // what unlinking means here — the schema comment on cell_links spells
@@ -3268,11 +3271,11 @@ case 'cell.audio.attach': {
       stmts.push(
         db
           .prepare(
-            `UPDATE cell_audio SET deleted = 1, selected = 0
+            `UPDATE cell_audio SET deleted = 1, selected = 0, deleted_ts = CASE WHEN deleted = 1 THEN deleted_ts ELSE ? END
               WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?
                 AND ${cutPair}`,
           )
-          .bind(event.projectId, event.fileId, event.cellId, p.pieceAudioId, ...cutPairBinds),
+          .bind(event.serverTs, event.projectId, event.fileId, event.cellId, p.pieceAudioId, ...cutPairBinds),
       )
       stmts.push(
         db
@@ -3404,13 +3407,17 @@ case 'cell.audio.attach': {
       }
       // Soft-delete + deselect. The next live clip is NOT auto-promoted; the
       // client emits an explicit cell.audio.select to switch.
+      // `deleted_ts` (slice 0): when it was removed, so the R2 sweep keeps its
+      // audio for REMOVED_AUDIO_KEEP_MS and Undo (a select, which un-deletes)
+      // brings back a take that still plays. Removing it again keeps the
+      // first time. The event's server time, so a rebuild writes the same.
       stmts.push(
         db
           .prepare(
-            `UPDATE cell_audio SET deleted = 1, selected = 0
+            `UPDATE cell_audio SET deleted = 1, selected = 0, deleted_ts = CASE WHEN deleted = 1 THEN deleted_ts ELSE ? END
               WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?`,
           )
-          .bind(event.projectId, event.fileId, event.cellId, p.audioId),
+          .bind(event.serverTs, event.projectId, event.fileId, event.cellId, p.audioId),
       )
       return ['cell_audio']
     }

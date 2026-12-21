@@ -1,4 +1,4 @@
--- Migration 0232: cells.pulled_text, what a Pull linked text put on a Dub line.
+-- Migration 0237: cells.pulled_text, what a Pull linked text put on a Dub line.
 --
 -- COMEANDSEE slice 2, board 80 row I ("subtitle changed · Pull again"). A Dub
 -- line pulled from its linked subtitles keeps the exact text it was given, so

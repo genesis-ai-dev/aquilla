@@ -26,6 +26,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import type Hls from "hls.js"
 import { capIndexForHeight, isHlsSource, MAX_LEVEL_HEIGHT } from "@/lib/video/hls-levels"
+import { forwardBuffer, linkIsConstrained, type ForwardBuffer } from "@/lib/video/hls-buffer"
+import { readNetworkConditions } from "@/lib/net/prefetch-policy"
+import { useSaveData } from "@/lib/net/save-data"
 import {
   DEFAULT_FILM_AUDIO_LANG,
   pickAudioTrack,
@@ -137,6 +140,28 @@ export interface HlsSnapshot {
   /** What the film is speaking, and what was on offer. */
   audioLang: string | null
   audioTrackCount: number
+  /** AQU-2273: the most the player will load ahead now, in seconds. */
+  forwardBufferSec: number | null
+}
+
+/**
+ * AQU-2273: is the link one to go easy on? The browser's own hints where it
+ * gives them (Chromium), kept live, and the app's Save data switch everywhere.
+ * Where neither says anything — Safari with the switch off — false: the
+ * library's buffering, as before.
+ */
+function useConstrainedLink(): boolean {
+  const saveData = useSaveData().on
+  const [slow, setSlow] = useState(() => linkIsConstrained(readNetworkConditions(), false))
+  useEffect(() => {
+    const conn = readNetworkConditions() as (EventTarget & object) | null
+    if (!conn || typeof conn.addEventListener !== "function") return
+    const read = () => setSlow(linkIsConstrained(readNetworkConditions(), false))
+    read()
+    conn.addEventListener("change", read)
+    return () => conn.removeEventListener("change", read)
+  }, [])
+  return saveData || slow
 }
 
 export interface UseHlsVideoOptions {
@@ -221,6 +246,12 @@ export function useHlsVideo(
   const hlsRef = useRef<Hls | null>(null)
   const fatalRef = useRef(0)
   const capRef = useRef<number | null>(null)
+  /** AQU-2273: re-reads paused/playing and the link, and sets the running
+   *  player's forward buffer to match. Null when there is no player, or the
+   *  caller fixed the buffer itself (`bufferSec`). */
+  const applyBufferRef = useRef<(() => void) | null>(null)
+  const constrained = useConstrainedLink()
+  const constrainedRef = useRef(constrained)
   /** What the film is dubbed into, as the driving player reports it. */
   const [audioTracks, setAudioTracks] = useState<FilmAudioTrack[]>([])
   /** Read once at construction so the FIRST segments fetched are already the
@@ -239,6 +270,7 @@ export function useHlsVideo(
 
     let cancelled = false
     let instance: Hls | null = null
+    let removeBufferListeners: (() => void) | null = null
     const abandon = () => {
       if (cancelled) return
       setAbandonedFor(src)
@@ -346,12 +378,49 @@ export function useHlsVideo(
         else abandon()
       })
 
+      // AQU-2273: the Film panel's player loads only a few seconds ahead
+      // while paused, and a short window on a metered or slow link. Applied
+      // to the running player — hls.js reads these on every tick — so play and
+      // pause never rebuild it. Set before the first fetch, so a film opened
+      // and left paused never loads the 35–50 MB it used to.
+      if (bufferSec == null) {
+        const config = instance.config
+        const read = (): ForwardBuffer => ({
+          maxBufferLength: config.maxBufferLength,
+          maxMaxBufferLength: config.maxMaxBufferLength,
+        })
+        let normal = read()
+        let narrowed = false
+        const apply = () => {
+          if (!Number.isFinite(normal.maxBufferLength) || !Number.isFinite(normal.maxMaxBufferLength)) return
+          // While not narrowed the config IS normal, including any cut the
+          // library made itself after a full buffer; keep that cut.
+          if (!narrowed) normal = read()
+          const next = forwardBuffer({ paused: video.paused, constrained: constrainedRef.current }, normal)
+          config.maxBufferLength = next.maxBufferLength
+          config.maxMaxBufferLength = next.maxMaxBufferLength
+          narrowed = next !== normal
+        }
+        apply()
+        video.addEventListener("play", apply)
+        video.addEventListener("pause", apply)
+        applyBufferRef.current = () => {
+          if (hlsRef.current === instance) apply()
+        }
+        removeBufferListeners = () => {
+          video.removeEventListener("play", apply)
+          video.removeEventListener("pause", apply)
+        }
+      }
+
       instance.attachMedia(video)
       instance.loadSource(src)
     })()
 
     return () => {
       cancelled = true
+      removeBufferListeners?.()
+      applyBufferRef.current = null
       setAudioTracks([])
       const open = instance ?? hlsRef.current
       if (open) {
@@ -365,6 +434,13 @@ export function useHlsVideo(
     // `attachKey` is the caller saying it replaced the element; without it a
     // rebuilt element would keep the old, detached player.
   }, [pipeline, src, attachKey, maxHeight, loader, videoRef, bufferSec])
+
+  // AQU-2273: the link changed (Save data switched, or the browser's hint
+  // moved): narrow or widen the running player, never rebuild it.
+  useEffect(() => {
+    constrainedRef.current = constrained
+    applyBufferRef.current?.()
+  }, [constrained])
 
   /**
    * The same list, where the browser is the player. Safari populates its own
@@ -501,6 +577,7 @@ export function useHlsVideo(
       fatalRecoveries: fatalRef.current,
       audioLang: activeAudioLang,
       audioTrackCount: audioTracks.length,
+      forwardBufferSec: hls?.config.maxMaxBufferLength ?? null,
     }
   }, [pipeline, activeAudioLang, audioTracks.length])
 

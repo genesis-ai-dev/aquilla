@@ -1020,3 +1020,19 @@ export async function sendFeedbackRouteEmail(
     return "failed"
   }
 }
+
+export async function sendTokenExpiryEmail(
+  env: Env, email: string, days: number, prefix: string, expiresAt: string, oauth: boolean,
+): Promise<void> {
+  const deadline = new Date(expiresAt).toUTCString()
+  const action = oauth
+    ? "Reconnect your agent from its app to keep using Aquilla."
+    : "Open Preferences → API tokens → New token. Replace the token in any integrations that use it."
+  await env.EMAIL!.send({
+    from: env.EMAIL_FROM || "noreply@support.aquilla.app",
+    replyTo: env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO,
+    to: [email],
+    subject: `Your Aquilla API token expires within ${days} ${days === 1 ? "day" : "days"}`,
+    text: `Your Aquilla API token (${prefix}…) expires on ${deadline}.\n\n${action}\n\nIf you no longer use this token, you can let it expire.`,
+  })
+}

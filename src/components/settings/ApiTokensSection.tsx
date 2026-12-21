@@ -843,6 +843,12 @@ function MintTokenDialog({
                   </SelectGroup>
                 </SelectContent>
               </Select>
+              {expiry === "none" && (
+                <p role="alert" className="flex gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm">
+                  <ShieldAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
+                  {t("onboarding.apiTokens.noExpiryWarning")}
+                </p>
+              )}
             </Field>
 
             <Field>

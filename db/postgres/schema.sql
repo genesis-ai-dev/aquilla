@@ -1990,6 +1990,8 @@ CREATE TABLE IF NOT EXISTS api_credentials (
     project_id   TEXT,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at   TIMESTAMPTZ,
+    reminder_days SMALLINT,
+    reminder_retry_at TIMESTAMPTZ,
     last_used_at TIMESTAMPTZ,
     revoked_at   TIMESTAMPTZ,
     -- AQU-1180 (0091): opt-IN human identity. Default false — an agent token
@@ -2016,6 +2018,8 @@ CREATE TABLE IF NOT EXISTS api_credentials (
     CONSTRAINT api_credentials_org_ids_array CHECK (org_ids IS NULL OR
       (jsonb_typeof(org_ids) = 'array' AND org_id IS NULL AND project_id IS NULL))
 );
+CREATE INDEX IF NOT EXISTS idx_api_credentials_reminders ON api_credentials(expires_at)
+  WHERE revoked_at IS NULL AND expires_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_api_credentials_user ON api_credentials(user_id);
 CREATE INDEX IF NOT EXISTS idx_api_credentials_token_hash ON api_credentials(token_hash);
 

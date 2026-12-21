@@ -158,6 +158,7 @@ type HonoEnv = { Bindings: Env; Variables: Variables }
 import { makePostgres } from "../../db/shim/postgres"
 import { withEmailSuppressions } from "../../db/shared/email-suppressions"
 import { setAccessGrantsMode } from "../../db/shared/project-roles"
+import { sendTokenExpiryReminders } from "./lib/token-expiry-reminders"
 import { sendScheduledRetentionReport } from "./lib/retention-cron"
 import { importEmailSuppressions } from "./lib/email-suppression-import"
 import { shipLog, shipErrorResponse } from "./posthog-logs"
@@ -670,6 +671,11 @@ const scheduled = async (
       }
     } catch (err) {
       console.warn("[email-suppressions] import failed (non-fatal):", err)
+    }
+    try {
+      await sendTokenExpiryReminders(runEnv)
+    } catch {
+      console.warn("[token-reminders] sweep failed, retrying next tick")
     }
     // Autopilot prompt/reply traces expire after 30 days. Non-throwing.
     await pruneExpiredTraces(runEnv.AQUILLA_PG)

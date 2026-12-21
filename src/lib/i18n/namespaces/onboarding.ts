@@ -577,6 +577,7 @@ export const onboarding = defineNamespace({
     "onboarding.apiTokens.orgPlaceholder": "No organization (personal)",
     "onboarding.apiTokens.orgHint": "Only orgs where you're at least a contributor are listed.",
     "onboarding.apiTokens.projectPlaceholder": "No project (org-wide)",
+    "onboarding.apiTokens.noExpiryWarning": "This token never expires. Anyone who gets it can use its permissions until you revoke it or reset your password. Choose an expiry date to limit this risk.",
     "onboarding.apiTokens.expiryLabel": "Expiry",
     // AQU-1180 — the mint screen has to say in plain words what turning this on
     // exposes, because the people exposed are not the person clicking.
@@ -805,6 +806,9 @@ export const onboarding = defineNamespace({
       "onboarding.apiTokens.uncollected.alreadyCollected": {
         description:
           "Error when the user revokes a waiting agent connection that was already picked up or has expired. 'Your tokens' is the heading of the token list on the same page.",
+      },
+      "onboarding.apiTokens.noExpiryWarning": {
+        description: "Security warning shown only when creating a personal API token without an expiry date.",
       },
       "onboarding.apiTokens.revokeWarning": {
         description:

@@ -657,8 +657,11 @@ describe("ApiTokensSection", () => {
       expect(expiry).not.toHaveTextContent("90d")
 
       expect(await pickSelectOption(/Expiry/i, /^30 days$/)).toHaveTextContent("30 days")
+      expect(screen.queryByText(/This token never expires/)).not.toBeInTheDocument()
       expect(await pickSelectOption(/Expiry/i, /^No expiry$/)).toHaveTextContent("No expiry")
+      expect(screen.getByText(/This token never expires/)).toHaveTextContent(/revoke it or reset your password/)
       expect(await pickSelectOption(/Expiry/i, /^90 days$/)).toHaveTextContent("90 days")
+      expect(screen.queryByText(/This token never expires/)).not.toBeInTheDocument()
     })
 
     it("shows the org's name and the project's name once picked, not their ids", async () => {

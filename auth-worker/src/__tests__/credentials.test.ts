@@ -1,9 +1,10 @@
 import { env } from "cloudflare:test"
-import { describe, it, expect, beforeEach, afterEach} from "vitest"
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import app from "../index"
 import { seedUser, jwtFor, authHeader } from "./helpers/db"
 import { validateApiCredential } from "../../../db/shared/api-credentials"
 import { CREDENTIAL_MINT_MAX_PER_USER } from "../utils/rate-limit"
+import { sendTokenExpiryReminders } from "../lib/token-expiry-reminders"
 
 type CreateResponse = {
   token: string
@@ -572,4 +573,36 @@ it("shows only the signed-in user's next active expiry even without a usable ema
   const first = await issue("alice", 3)
   await env.AQUILLA_PG.prepare("UPDATE users SET email = 'invalid' WHERE id = 1").run()
   expect(await read()).toEqual({ next: { prefix: first.tokenPrefix, expiresAt: first.expiresAt, oauth: false } })
+})
+
+it("directs seven-day reminders to the contributor who owns the token, not the project owner or other members", async () => {
+  await seedUser(1, "contributor")
+  await seedUser(2, "projectowner")
+  await seedUser(3, "viewer")
+  await seedProject("shared", 2)
+  await grantProjectRole("shared", 1, 400, 2)
+  await grantProjectRole("shared", 3, 100, 2)
+  await env.AQUILLA_PG.prepare(
+    "UPDATE users SET email = username || '@aquilla.app', email_verified_at = now()",
+  ).run()
+  const expiresAt = new Date(Date.now() + 7 * 86400_000).toISOString()
+  const res = await mint("contributor", { name: "review", mode: "ask", projectId: "shared", expiresAt })
+  expect(res.status).toBe(201)
+  const { credential } = (await res.json()) as CreateResponse
+
+  const send = vi.fn(async () => ({ messageId: "mock" }))
+  await sendTokenExpiryReminders({ ...env, EMAIL: { send } })
+  expect(send).toHaveBeenCalledOnce()
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: ["contributor@aquilla.app"] }))
+
+  async function reminder(username: string) {
+    const response = await app.request("/api/v2/credentials/next-expiry", {
+      headers: authHeader(await jwtFor(username)),
+    }, env)
+    expect(response.status).toBe(200)
+    return response.json()
+  }
+  expect(await reminder("projectowner")).toEqual({ next: null })
+  expect(await reminder("viewer")).toEqual({ next: null })
+  expect(await reminder("contributor")).toMatchObject({ next: { prefix: credential.tokenPrefix } })
 })

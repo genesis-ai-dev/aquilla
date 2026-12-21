@@ -5851,7 +5851,7 @@ function footnoteMarkerOptions(
   // AQU-3004: continue the letter sequence across verses by starting from the
   // chapter-scoped letter offset, then advancing past any letters already in
   // this cell.
-  const nextLetter = numberToLetter(letterOffset + nextFootnoteLetterIndex(letterCallers))
+  const nextLetter = nextFootnoteLetter(letterCallers, letterOffset)
 
   return {
     numbered: {
@@ -5878,18 +5878,14 @@ function footnoteMarkerStyleFromCaller(caller: string | undefined): FootnoteMark
   return /^[a-z]+$/.test(trimmed) ? "lettered" : "numbered"
 }
 
-/** Returns the 1-based index of the highest lettered caller in `existingLetters`
- *  (0 when empty), so callers can add a chapter-scoped offset on top. */
-function nextFootnoteLetterIndex(existingLetters: string[]): number {
-  let max = 0
+/** Returns the next lettered caller after both the chapter-scoped `letterOffset`
+ *  from earlier cells and any lettered callers already present in this cell. */
+function nextFootnoteLetter(existingLetters: string[], letterOffset = 0): string {
+  let max = letterOffset
   for (const letter of existingLetters) {
     max = Math.max(max, letterToNumber(letter))
   }
-  return max + 1
-}
-
-function nextFootnoteLetter(existingLetters: string[]): string {
-  return numberToLetter(nextFootnoteLetterIndex(existingLetters))
+  return numberToLetter(max + 1)
 }
 
 function letterToNumber(value: string): number {

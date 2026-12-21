@@ -515,6 +515,61 @@ describe("EditorTable — EditorActionsContext wiring", () => {
     expect(committed).toContain("a greeting")
   })
 
+  it("AQU-3004: adding a second lettered footnote in a later verse continues with c instead of resetting to 1 or skipping to d", async () => {
+    const store = new CellStore()
+    store.setRuntime({
+      projectId: project.id,
+      fileId: "file-1",
+      username: "tester",
+      requiredValidations: 1,
+      auditStats: new Map(),
+    })
+    const v1 = makeRows("cell-1").map((row) =>
+      row.side === "target" ? { ...row, value: "premier\\f a \\fr 1:1 \\ft note a\\f*" } : row,
+    )
+    const v2 = makeRows("cell-2").map((row) => ({
+      ...row,
+      canonicalRef: "GEN 1:2",
+      value: row.side === "target" ? "deuxieme\\f b \\fr 1:2 \\ft note b\\f*" : "second",
+    }))
+    store.replaceRows([...v1, ...v2], { full: true, maxServerSeq: 1 })
+
+    const onOptimisticEdit = vi.fn()
+    renderTable({ onOpenComments: vi.fn() }, new Map(), {
+      cellStore: store,
+      onOptimisticEdit,
+    })
+
+    await screen.findByText("deuxieme")
+    const rows = document.querySelectorAll("[data-grid-row]")
+    const row2 = rows[1] as HTMLElement
+    const trigger = within(row2).getByRole("button", { name: /^More actions · Translation for/ })
+    fireEvent.pointerDown(trigger, { pointerType: "mouse", button: 0 })
+    fireEvent.mouseDown(trigger, { button: 0 })
+    fireEvent.pointerUp(trigger, { pointerType: "mouse", button: 0 })
+    fireEvent.mouseUp(trigger, { button: 0 })
+    fireEvent.click(trigger, { detail: 1 })
+
+    const addFootnoteMenu = await screen.findByRole("button", { name: "Add footnote" })
+    fireEvent.mouseDown(addFootnoteMenu)
+    fireEvent.click(addFootnoteMenu)
+
+    const letteredOption = await screen.findByRole("button", { name: /Lettering/i })
+    expect(letteredOption).toHaveAttribute("aria-pressed", "true")
+    expect(letteredOption).toHaveTextContent(/^c/)
+
+    const noteField = screen.getByRole("textbox", { name: "Footnote text" })
+    fireEvent.change(noteField, { target: { value: "note c" } })
+    fireEvent.click(screen.getByRole("button", { name: "Add footnote" }))
+
+    await waitFor(() => {
+      expect(onOptimisticEdit).toHaveBeenCalled()
+    })
+    const committed = onOptimisticEdit.mock.calls.at(-1)![1].value as string
+    expect(committed).toContain("\\f c ")
+    expect(committed).toContain("\\ft note c\\f*")
+  })
+
   it("clicking the row's comment affordance calls the context's onOpenComments with the cell id", async () => {
     const onOpenComments = vi.fn()
     renderTable({ onOpenComments })

@@ -197213,6 +197213,23 @@
     "editor.batchAudio.skip.notAllowed": "cd522ef149b38456",
     "onboarding.apiTokens.canCreateProjectsLabel": "3b1c151c1042c8eb",
     "onboarding.apiTokens.canCreateProjectsDescription": "7d25ee717e24bb87",
-    "onboarding.apiTokens.canCreateProjectsRequiresOrgOwnerAct": "ed0082b26cdf932b"
+    "onboarding.apiTokens.canCreateProjectsRequiresOrgOwnerAct": "ed0082b26cdf932b",
+    "org.files.connectFolder": "8734bf0fcff2d7bd",
+    "org.files.searchPlaceholder": "179fed85ec50a433",
+    "org.files.noMatches": "fae63ad3a85fbfcc",
+    "org.files.loadError": "c7f621d61b09ce26",
+    "org.files.forbidden": "56975305c1d4f17d",
+    "org.files.emptyTitle": "cb922b5840ae9d83",
+    "org.files.emptyBody": "2acfd92d1b06f5ff",
+    "org.files.adminsOnly": "b6c70926c1aa978c",
+    "org.files.folderSettings": "9644ab61ed0f52c7",
+    "org.files.lostConnection": "a16135fd9f0169eb",
+    "org.files.reconnected": "6ae272ca036f40bb",
+    "org.files.moveLabel": "1b03e9d88da7df02",
+    "org.files.moveTo": "beb8194bc458f28d",
+    "org.files.noOtherFolders": "23a98cdc6caed990",
+    "org.files.folderFailed": "a1bd1b2152fbee50",
+    "org.files.uploadSuccess": "12296be9896db04c",
+    "org.files.uploadFailed": "e94cf82b4b072ae5"
   }
 }

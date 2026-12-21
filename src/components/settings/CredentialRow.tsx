@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import type { OrgSummary } from "@/lib/frontier/orgs"
 import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
 import type { ApiCredential, CredentialMode } from "@/lib/sync/credentials"
+import { TokenNoticeControls } from "./TokenNoticeControls"
 import { scopeLabel, type CredentialScope } from "./credential-scope"
 
 /** The scope chip: an icon for the KIND of reach (whole org / one project /
@@ -55,12 +56,15 @@ export function ModeBadge({ mode }: { mode: CredentialMode }) {
 }
 
 export function CredentialRow({
+  jwt, refresh,
   credential,
   orgs,
   projects,
   onRevoke,
   onShowInstructions,
 }: {
+  jwt: string
+  refresh: () => void
   credential: ApiCredential
   orgs: OrgSummary[]
   projects: CloudProjectSummary[]
@@ -123,6 +127,9 @@ export function CredentialRow({
             </>
           ) : null}
         </p>
+        {!expired && !revoked && credential.expiresAt && (
+          <TokenNoticeControls jwt={jwt} credential={credential} projects={projects} refresh={refresh} />
+        )}
       </div>
       {!revoked && (
         <div className="flex shrink-0 items-center gap-1">

@@ -8,7 +8,7 @@ vi.mock("@/lib/sync/credentials", () => ({ nextTokenExpiry: vi.fn() }))
 const lookup = vi.mocked(nextTokenExpiry)
 const hour = 3600_000
 function notice(hours: number, oauth = false) {
-  return { prefix: "aqk_example", expiresAt: new Date(Date.now() + hours * hour).toISOString(), oauth }
+  return { next: { prefix: "aqk_example", expiresAt: new Date(Date.now() + hours * hour).toISOString(), oauth } }
 }
 function app(account = "alice") {
   return <MemoryRouter><TokenExpiryBanner key={account} jwt={account} /></MemoryRouter>
@@ -43,7 +43,7 @@ it("brings a dismissed OAuth reminder back at the next milestone in an open app"
 })
 
 it("does not carry a reminder to another account without tokens", async () => {
-  lookup.mockResolvedValueOnce(notice(24)).mockResolvedValue(null)
+  lookup.mockResolvedValueOnce(notice(24)).mockResolvedValue({ next: null })
   const view = render(app())
   await screen.findByRole("status")
   view.rerender(app("bob"))
@@ -58,4 +58,14 @@ it("stays quiet offline and checks again on reconnect", async () => {
   expect(screen.queryByRole("status")).toBeNull()
   fireEvent(window, new Event("online"))
   expect(await screen.findByRole("status")).toBeInTheDocument()
+})
+
+it("shows affected members only project information and no token controls", async () => {
+  lookup.mockResolvedValue({ next: null, shared: [
+    { project: "Book", expiresAt: notice(30).next.expiresAt, manager: false },
+  ] })
+  render(app())
+  expect(await screen.findByRole("status")).toHaveTextContent(/Book.*Contact your project administrator/)
+  expect(screen.queryByRole("link")).toBeNull()
+  expect(screen.queryByText(/aqk_|API token/)).toBeNull()
 })

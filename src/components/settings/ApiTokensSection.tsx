@@ -302,6 +302,8 @@ export function ApiTokensSection() {
               {credentials.map((cred) => (
                 <CredentialRow
                   key={cred.id}
+                  jwt={jwt}
+                  refresh={refresh}
                   credential={cred}
                   orgs={orgs}
                   projects={projects}

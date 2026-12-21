@@ -14,12 +14,27 @@ export interface TokenExpiry {
   oauth: boolean
 }
 
-export async function nextTokenExpiry(jwt: string): Promise<TokenExpiry | null> {
+export type SharedExpiry = { project: string; expiresAt: string; manager: boolean }
+export type ExpiryNotices = { next: TokenExpiry | null; shared?: SharedExpiry[] }
+
+export async function nextTokenExpiry(jwt: string): Promise<ExpiryNotices> {
   const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/credentials/next-expiry`, {
     headers: { Authorization: `Bearer ${jwt}` },
   })
   if (!response.ok) throw new Error(`Token reminder unavailable: HTTP ${response.status}`)
-  return ((await response.json()) as { next: TokenExpiry | null }).next
+  return response.json()
+}
+
+export async function updateTokenNotice(jwt: string, id: string,
+  action: { acknowledged: boolean } | { projectId: string; affected: number[] | null },
+): Promise<void> {
+  const path = "acknowledged" in action ? "acknowledgement" : "notice-project"
+  const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/credentials/${encodeURIComponent(id)}/${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
+    body: JSON.stringify(action),
+  })
+  if (!response.ok) throw new Error(`Token reminder update failed: HTTP ${response.status}`)
 }
 
 export type CredentialMode = "ask" | "act"
@@ -57,6 +72,8 @@ export interface ApiCredential {
   /** An app connected through OAuth (ChatGPT, Zapier). Optional: an older
    *  auth-worker omits it, and treating that as a plain token is harmless. */
   oauth?: boolean
+  acknowledged?: boolean
+  noticeProjects?: { projectId: string; affected: string[] }[]
 }
 
 export interface MintCredentialInput {

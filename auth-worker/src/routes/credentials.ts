@@ -30,6 +30,7 @@ import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import { authMiddleware } from "../middleware/auth"
 import type { AuthHonoEnv } from "../middleware/auth"
+import { projectRecipients, sharedNotices } from "../lib/shared-token-notices"
 import { ROLE } from "../types"
 import { resolveProjectRole } from "../services/project-permissions"
 import { getEffectiveOrgRole } from "../services/org-permissions"
@@ -80,6 +81,8 @@ interface CredentialRow {
   pii: boolean | null
   can_create_projects?: boolean | null
   /** Set for OAuth grants (ChatGPT, Zapier); only the list query reads it. */
+  acknowledged_at?: string | null
+  notice_projects?: { projectId: string; affected: string[] }[]
   oauth_resource?: string | null
 }
 
@@ -107,6 +110,8 @@ function toDto(r: CredentialRow) {
     // A connected app (OAuth), not a token the user pasted somewhere: the list
     // labels it and offers no agent-setup instructions for it.
     oauth: r.oauth_resource != null,
+    acknowledged: !!r.acknowledged_at,
+    noticeProjects: r.notice_projects ?? [],
   }
 }
 
@@ -299,25 +304,82 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
   return c.json({ token, credential: toDto(row) }, 201)
 })
 
+// A link in email only opens settings. Only a deliberate, authenticated
+// owner action can stop escalation. It never extends the credential.
+credentials.post("/:id/acknowledgement", authMiddleware, zValidator("json", z.object({
+  acknowledged: z.boolean(),
+})), async c => {
+  const row = await c.env.AQUILLA_PG.prepare(`
+    UPDATE api_credentials SET acknowledged_at = CASE WHEN ? THEN now() ELSE NULL END
+    WHERE id::text = ? AND user_id = ? AND revoked_at IS NULL
+      AND expires_at > now() AND expires_at <= now() + interval '336 hours'
+    RETURNING id
+  `).bind(c.req.valid("json").acknowledged, c.req.param("id"), String(c.get("user").id)).first()
+  return row ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404)
+})
+
+credentials.post("/:id/notice-project", authMiddleware, zValidator("json", z.object({
+  projectId: z.string().min(1),
+  // null removes the link. An empty list alerts managers only.
+  affected: z.array(z.number().int().positive().safe()).nullable(),
+})), async c => {
+  const { projectId, affected } = c.req.valid("json")
+  const owner = String(c.get("user").id)
+  const id = c.req.param("id")
+  if (affected === null) {
+    // The owner can always restore privacy, including after losing access.
+    await c.env.AQUILLA_PG.prepare(`
+      DELETE FROM token_notice_projects n USING api_credentials c
+      WHERE c.id = n.credential_id AND c.id::text = ? AND c.user_id = ? AND n.project_id = ?
+    `).bind(id, owner, projectId).run()
+    return c.json({ ok: true })
+  }
+  const ids = JSON.stringify([...new Set(affected.map(String))])
+  const saved = await c.env.AQUILLA_PG.prepare(`
+    INSERT INTO token_notice_projects(credential_id, project_id, org_id, affected)
+    SELECT c.id, p.id, p.org_id, ?::jsonb
+    FROM api_credentials c JOIN projects p ON p.id = ?
+    WHERE c.id::text = ? AND c.user_id = ? AND c.revoked_at IS NULL AND c.expires_at > now()
+      AND NOT c.support_access AND p.archived_at IS NULL AND p.is_active
+      AND (c.project_id = p.id OR (c.project_id IS NULL AND
+        (c.org_id = p.org_id::text OR jsonb_exists(c.org_ids, p.org_id::text))))
+      AND EXISTS (SELECT 1 FROM (${projectRecipients}) r WHERE r.user_id::text = c.user_id AND r.level >= ${ROLE.MAINTAINER})
+      AND NOT EXISTS (
+        SELECT value FROM jsonb_array_elements_text(?::jsonb)
+        EXCEPT SELECT r.user_id::text FROM (${projectRecipients}) r
+      )
+    ON CONFLICT (credential_id, project_id) DO UPDATE
+      SET affected = excluded.affected, org_id = excluded.org_id
+    RETURNING project_id
+  `).bind(ids, projectId, id, owner, ids).first()
+  return saved ? c.json({ ok: true }) : c.json({ error: "scope_denied" }, 403)
+})
+
 // App-wide reminder. Return only the next deadline for this user, even if
 // their email is missing, unverified or suppressed.
 credentials.get("/next-expiry", authMiddleware, async (c) => {
   const row = await c.env.AQUILLA_PG.prepare(
     `SELECT expires_at, token_prefix, oauth_resource IS NOT NULL AS oauth
        FROM api_credentials
-      WHERE user_id = ? AND revoked_at IS NULL AND expires_at > now()
+      WHERE user_id = ? AND revoked_at IS NULL AND acknowledged_at IS NULL AND expires_at > now()
         AND expires_at <= now() + interval '336 hours'
       ORDER BY expires_at, id LIMIT 1`,
   ).bind(String(c.get("user").id)).first<{ expires_at: string; token_prefix: string; oauth: boolean }>()
+  const { results } = await c.env.AQUILLA_PG.prepare(`
+    SELECT DISTINCT project_name AS "project", expires_at AS "expiresAt", manager
+    FROM (${sharedNotices}) notices WHERE user_id = ? ORDER BY "expiresAt"
+  `).bind(c.get("user").id).all<{ project: string; expiresAt: string; manager: boolean }>()
   c.header("Cache-Control", "private, no-store")
-  return c.json({ next: row && { expiresAt: row.expires_at, prefix: row.token_prefix, oauth: row.oauth } })
+  return c.json({ ...(results.length ? { shared: results } : {}), next: row && { expiresAt: row.expires_at, prefix: row.token_prefix, oauth: row.oauth } })
 })
 
 credentials.get("/", authMiddleware, async (c) => {
   const user = c.get("user")
   const result = await c.env.AQUILLA_PG.prepare(
     `SELECT id, name, mode, access, org_id, org_ids, project_id, token_prefix,
-            created_at, expires_at, last_used_at, revoked_at, pii, can_create_projects, oauth_resource
+            created_at, expires_at, last_used_at, revoked_at, pii, can_create_projects, oauth_resource,
+            acknowledged_at, (SELECT jsonb_agg(jsonb_build_object('projectId', n.project_id, 'affected', n.affected))
+              FROM token_notice_projects n WHERE n.credential_id = api_credentials.id) AS notice_projects
        FROM api_credentials
       WHERE user_id = ?
       ORDER BY created_at DESC`,

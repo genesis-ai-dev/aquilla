@@ -1024,6 +1024,7 @@ export async function sendFeedbackRouteEmail(
 export async function sendTokenExpiryEmail(
   env: Env, email: string, days: number, prefix: string, expiresAt: string, oauth: boolean,
 ): Promise<void> {
+  const settings = new URL("/preferences/api-tokens", env.BASE_URL || "https://aquilla.app")
   const deadline = new Date(expiresAt).toUTCString()
   const action = oauth
     ? "Reconnect your agent from its app to keep using Aquilla."
@@ -1033,6 +1034,21 @@ export async function sendTokenExpiryEmail(
     replyTo: env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO,
     to: [email],
     subject: `Your Aquilla API token expires within ${days} ${days === 1 ? "day" : "days"}`,
-    text: `Your Aquilla API token (${prefix}…) expires on ${deadline}.\n\n${action}\n\nIf you no longer use this token, you can let it expire.`,
+    text: `Your Aquilla API token (${prefix}…) expires on ${deadline}.\n\n${action}\n\nOpen API tokens and choose “I’ll handle this” to pause escalation for shared projects. This does not extend access.\n${settings}\n\nIf you no longer use this token, you can let it expire.`,
+  })
+}
+
+export async function sendSharedExpiryEmail(
+  env: Env, email: string, project: string, expiresAt: string, manager: boolean,
+): Promise<void> {
+  const action = manager
+    ? "Coordinate with the person who manages the integration to restore access before it expires."
+    : "Contact your project administrator to help avoid an interruption."
+  await env.EMAIL!.send({
+    from: env.EMAIL_FROM || "noreply@support.aquilla.app",
+    replyTo: env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO,
+    to: [email],
+    subject: "A shared Aquilla integration needs attention",
+    text: `A shared integration for “${oneLine(project)}” expires on ${new Date(expiresAt).toUTCString()}.\n\n${action}\n\nNever send API tokens by email.`,
   })
 }

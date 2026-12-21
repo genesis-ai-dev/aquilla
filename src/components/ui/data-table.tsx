@@ -450,7 +450,10 @@ function DataTable<TData, TValue>({
     () => (initialSorting?.length ? initialSorting : defaultSorting(columns)),
   )
   const [globalFilter, setGlobalFilter] = React.useState("")
-  const [columnVisibility] = React.useState(() => hiddenColumnVisibility(columns))
+  // Follows the columns' `meta.hidden`, so a caller can hide a column without
+  // remounting the table (q328: tablet-narrow project tables), keeping its
+  // sort and scroll. Nothing else sets visibility.
+  const columnVisibility = React.useMemo(() => hiddenColumnVisibility(columns), [columns])
 
   const table = useReactTable({
     data,

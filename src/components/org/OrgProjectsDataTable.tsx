@@ -60,6 +60,7 @@ import { isManagedBy } from "./project-pm-filter"
 import { UsernameWithAvatar } from "@/components/UsernameWithAvatar"
 import { cn } from "@/lib/utils"
 import { useMediaQuery } from "@/hooks/useIsLgUp"
+import { useIsPhone } from "@/hooks/useIsPhone"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { canOpenAssignUi } from "@/lib/sync/role-policy"
 import { progressPercent, progressPercentOfFraction } from "@/lib/progress/progress-percent"
@@ -233,8 +234,8 @@ function OfflineRowMenuItems({ projectId, jwt }: { projectId: string; jwt: strin
  * - `page`: standalone card shell (org Projects list).
  * - `embedded`: in-card borderless table for Section panels (all-orgs overview).
  */
-/** q328: a tablet-sized screen (short side 600px or more) under 900px wide. */
-const NARROW_TABLE_QUERY = "(max-width: 899.98px) and (min-device-width: 600px) and (min-device-height: 600px)"
+/** q328: a touch screen under 900px wide (phones are excluded by useIsPhone). */
+const NARROW_TABLE_QUERY = "(max-width: 899.98px) and (pointer: coarse)"
 const NARROW_HIDDEN = new Set(["pm", "units"])
 const NARROW_HIDDEN_EMBEDDED = new Set(["org", "units"])
 /** Narrow tablets: Updated and the row ⋯ pinned together at the end (the md+ pair, from any width). */
@@ -367,9 +368,18 @@ export function OrgProjectsDataTable({
   // q328 (Sam, Dec 20): a tablet narrower than about 900px (an iPad upright,
   // an iPad mini) hides the least-needed columns so the rest fit uncut and a
   // row's ⋯ stays on screen: Org and Done on All organizations, PM and Done on
-  // an organization's Projects. Phones keep the table that swipes sideways
-  // (their short side is under 600px), and so do wider windows.
-  const narrowTable = useMediaQuery(NARROW_TABLE_QUERY, false)
+  // an organization's Projects. A touch screen only: a narrow desktop window
+  // keeps every column, and so do phones (their table swipes sideways). The
+  // column the table is sorted by is never hidden, so the sort stays visible.
+  const coarseNarrow = useMediaQuery(NARROW_TABLE_QUERY, false)
+  const phone = useIsPhone()
+  const narrowTable = coarseNarrow && !phone
+  // The column sorted by now: a header click, else the starting sort.
+  const [sortedBy, setSortedBy] = useState<{ for: unknown; id: string | null }>({ for: initialSort, id: null })
+  const startSortEarly = initialSort ?? (rememberSort ? readProjectSort() : DEFAULT_PROJECT_SORT)
+  const startColumn = !embedded && startSortEarly.column === "validated" ? "translated" : startSortEarly.column
+  // A new starting sort (the Sort by menu) replaces any header click.
+  const sortedColumn = (sortedBy.for === initialSort ? sortedBy.id : null) ?? startColumn
 
   const columns = useMemo<ColumnDef<OrgProjectRow>[]>(
     () => {
@@ -734,7 +744,7 @@ export function OrgProjectsDataTable({
       if (narrowTable) {
         const hide = embedded ? NARROW_HIDDEN_EMBEDDED : NARROW_HIDDEN
         for (const c of cols) {
-          if (c.id && hide.has(c.id)) c.meta = { ...(c.meta ?? {}), hidden: true }
+          if (c.id && hide.has(c.id) && c.id !== sortedColumn) c.meta = { ...(c.meta ?? {}), hidden: true }
         }
         // With those gone the table fits, so Updated and the ⋯ are pinned
         // together at every narrow width (below md, Updated alone was pinned,
@@ -748,6 +758,7 @@ export function OrgProjectsDataTable({
     },
     [
       narrowTable,
+      sortedColumn,
       showOrg,
       tableNow,
       locale,
@@ -768,8 +779,7 @@ export function OrgProjectsDataTable({
   return (
     <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col">
       <DataTable
-        // The table reads its hidden columns once, so a turn across 900px (q328) remounts it.
-        key={`${layout}:${narrowTable ? "narrow" : "full"}:${initialSort ? `${initialSort.column}:${initialSort.desc}` : "saved"}`}
+        key={`${layout}:${initialSort ? `${initialSort.column}:${initialSort.desc}` : "saved"}`}
         columns={columns}
         data={tableData}
         getRowId={(p) => p.id}
@@ -784,7 +794,10 @@ export function OrgProjectsDataTable({
         onRowClick={(p) => navigate(`/projects/${p.id}`)}
         rowLink={{ columnId: "name", to: (p) => `/projects/${p.id}` }}
         initialSorting={[{ id: !embedded && startSort.column === "validated" ? "translated" : startSort.column, desc: startSort.desc }]}
-        onSortingChange={rememberSort ? rememberProjectSort : undefined}
+        onSortingChange={(next) => {
+          setSortedBy({ for: initialSort, id: next[0]?.id ?? null })
+          if (rememberSort) rememberProjectSort(next)
+        }}
         searchPlaceholder={t("org.multiProjectInviteDialog.searchPlaceholder")}
         searchValue={searchValue}
         onSearchChange={onSearchChange}
@@ -924,7 +937,9 @@ export function OrgProjectsDataTable({
                 "has-[thead]:pt-0 [&_thead_th]:h-11 [&_thead_th]:pt-4!",
               )
         }
-        tableClassName={embedded ? undefined : "min-w-[48rem] table-fixed"}
+        // q328: with PM and Done hidden the table fits a narrow tablet, so it
+        // drops its 48rem floor there (the name column takes what is left).
+        tableClassName={embedded ? undefined : narrowTable ? "w-full table-fixed" : "min-w-[48rem] table-fixed"}
         dense
       />
       {assignTarget && assignProject && jwt && author != null && (

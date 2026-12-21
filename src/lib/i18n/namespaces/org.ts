@@ -414,17 +414,20 @@ export const org = defineNamespace({
     "org.egress.options.audioMode": "Audio export mode",
     "org.egress.options.audio.none.description": "No audio in the export.",
     "org.egress.options.audio.separate.label": "Every clip separately",
-    "org.egress.options.audio.separate.description": "One audio file per cell recording.",
+    // AQU-2488 (review, Nov 9): true again now that every export is what
+    // Play plays.
+    "org.egress.options.audio.separate.description":
+      "One audio file per recording, with a list of where each sits. Lines voiced together share their recording’s file.",
     "org.egress.options.audio.file.label": "One clip per file",
-    "org.egress.options.audio.file.description": "All of a file’s recordings joined in document order.",
+    "org.egress.options.audio.file.description": "Each file as it plays: every track, on the file’s own timing.",
     "org.egress.options.audio.voice.label": "One clip per voice",
     "org.egress.options.audio.voice.description": "Each voice’s recordings joined together, no gaps.",
     "org.egress.options.audio.timeline.label": "Voice timeline stems (silence while others speak)",
     "org.egress.options.audio.timeline.description": "One aligned track per voice; all tracks share the file’s timeline.",
-    // AQU-1575: the broadcast deliverable LOTE's vendor asked for, by name.
+    // AQU-1575: the file format a broadcast studio asks for, by name.
     "org.egress.options.audioWav": "Convert every clip to WAV (16-bit, 48 kHz, mono)",
     "org.egress.options.audioWavDescription":
-      "For broadcast delivery. Off copies each clip as it was saved, which may be compressed or at a lower sample rate.",
+      "For broadcast delivery. Off, a clip that plays whole at its recorded level is copied as it was saved, which may be compressed or at a lower sample rate; one that is trimmed, cut, has its own volume or fades, would pass full volume, or has damaged samples is written as WAV either way.",
     "org.egress.options.useCache": "Reuse cached exports for unchanged projects",
     "org.egress.options.empty":
       "These options would export nothing — pick a language lane, an audio mode, or source documents.",
@@ -2958,7 +2961,9 @@ export const org = defineNamespace({
         description:
           "Help text under the convert-to-WAV checkbox in Data egress: the WAV files are for broadcast " +
           "delivery, and leaving the box unchecked keeps each clip as it was saved, which can mean a " +
-          "compressed file or a lower sample rate.",
+          "compressed file or a lower sample rate, unless the clip is changed in the export anyway " +
+          "(trimmed, cut, its own volume or fades, turned down so it does not pass full volume, or " +
+          "damaged samples silenced).",
       },
       "org.egress.results.projectStatus": {
         description: "Live export progress line for one project in a multi-project organization export.",

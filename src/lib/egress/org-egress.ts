@@ -11,10 +11,13 @@
  * See src/lib/egress/types.ts for the contract shared with the UI.
  */
 
+import { ROLE } from "@/lib/frontier/roles"
 import { fetchSyncToken, SyncTokenError } from "@/lib/sync/sync-token"
 import { fetchProjectFiles } from "@/lib/sync/cells-read"
 import { fetchProjectSettings } from "@/lib/sync/project-settings"
 import { fetchFileAudioAttachments } from "@/lib/sync/cell-audio-read"
+import { entryKey } from "@/lib/export/safe-names"
+import { audioValidationRequirementOf } from "@/lib/progress/read-validation-count"
 import type { FileAudioAttachmentsResponse } from "@/lib/sync/cell-audio-read-types"
 import type {
   EgressManifest,
@@ -32,9 +35,12 @@ import {
 import { computeOptionsHash } from "./options-hash"
 import { readEgressCache, writeEgressCache } from "./export-cache"
 import {
+  LinesReadOnce,
   audioListingKey,
   buildProjectExport,
   egressSlug,
+  projectInputsDigest,
+  type BuildProjectExportDeps,
   type EgressZipEntry,
 } from "./build-project-export"
 import {
@@ -49,6 +55,10 @@ export interface RunOrgEgressDeps {
   fetchSettings?: typeof fetchProjectSettings
   fetchAudioAttachments?: typeof fetchFileAudioAttachments
   buildExport?: typeof buildProjectExport
+  /** AQU-2488 (second review, Nov 9): the cells read, for the cache key's
+   *  digest of what the export is built from and for the build itself. */
+  loadCellFiles?: BuildProjectExportDeps["loadCellFiles"]
+  inputsDigest?: typeof projectInputsDigest
   readCache?: typeof readEgressCache
   writeCache?: typeof writeEgressCache
   now?: () => Date
@@ -104,6 +114,7 @@ async function runWithPacker(
   const fetchSettings = deps.fetchSettings ?? fetchProjectSettings
   const fetchAudioAttachments = deps.fetchAudioAttachments ?? fetchFileAudioAttachments
   const buildExport = deps.buildExport ?? buildProjectExport
+  const inputsDigest = deps.inputsDigest ?? projectInputsDigest
   const readCache = deps.readCache ?? readEgressCache
   const writeCache = deps.writeCache ?? writeEgressCache
   const now = deps.now ?? (() => new Date())
@@ -142,8 +153,11 @@ async function runWithPacker(
   const usedSlugs = new Map<string, number>()
   const claimSlug = (name: string): string => {
     const base = egressSlug(name, "project")
-    const seen = usedSlugs.get(base) ?? 0
-    usedSlugs.set(base, seen + 1)
+    // AQU-2488 (review, Nov 9): case- and accent-encoding-blind, as an
+    // unpacked zip is on macOS and Windows.
+    const key = entryKey(base)
+    const seen = usedSlugs.get(key) ?? 0
+    usedSlugs.set(key, seen + 1)
     return seen === 0 ? base : `${base}_${seen + 1}`
   }
 
@@ -159,6 +173,8 @@ async function runWithPacker(
       // frozen token cannot cover a whole project — and a >15-min project
       // pass would outlive it anyway. Mirrors makeSyncTokenMinter's cache.
       const tokenCache = new Map<string, { token: string; mintedAtMs: number; expiresInS: number }>()
+      /** The person's role in the project, as the first token carries it. */
+      let roleLevel: number | null = null
       const mintToken = async (fileId: string): Promise<string> => {
         const cached = tokenCache.get(fileId)
         const nowMs = Date.now()
@@ -167,6 +183,7 @@ async function runWithPacker(
         }
         const res = await fetchToken(args.jwt, selection.projectId, fileId)
         tokenCache.set(fileId, { token: res.token, mintedAtMs: nowMs, expiresInS: res.expiresIn })
+        roleLevel ??= res.role?.level ?? null
         return res.token
       }
       const getToken = async (fileId: string): Promise<string | null> => mintToken(fileId)
@@ -192,6 +209,35 @@ async function runWithPacker(
         targetLanes: settings?.settings.targetLanes ?? null,
         sourceLanguage: selection.sourceLanguage,
         targetLanguage: selection.targetLanguage,
+        // AQU-2488 (review, Nov 9): how each file plays decides its audio —
+        // its own Timing choice, its film, its track list — and so does the
+        // project's old project-wide timing for a file that never chose. None
+        // of them moves the files projection.
+        audioTimingMode: settings?.settings.audioTimingMode ?? null,
+        files: [...selection.files]
+          .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+          .map((f) => ({
+            id: f.id,
+            timingMode: f.timingMode ?? null,
+            coreMediaUrl: f.coreMediaUrl ?? null,
+            trackOverrides: f.trackOverrides ?? null,
+            hasAudioCues: f.hasAudioCues === true,
+            // AQU-2488 (fifth review, Nov 10): whether an original is
+            // stored, as the files listing says: without one the export
+            // route has no document to give (404).
+            hasOriginalSource: files.find((s) => s.fileId === f.id)?.hasOriginalSource === true,
+          })),
+        // AQU-2488 (fifth review, Nov 10): WHAT THE PERSON MAY EXPORT, from
+        // what the run already holds, with no request of its own: their role
+        // in the project (the token's) and the organization's export floor
+        // (the settings' `orgPolicy`; the export route's own default,
+        // maintainer, when the organization set none; null when the settings
+        // did not say). Below the floor the route blocks every document
+        // (403), so a promotion or a lowered floor rebuilds the project.
+        exportAccess: {
+          role: roleLevel,
+          floor: settings?.orgPolicy ? (settings.orgPolicy.exportMinRole ?? ROLE.MAINTAINER) : null,
+        },
       })
 
       // Audio-attachments listings BEFORE the cache probe: audio mutations
@@ -236,17 +282,51 @@ async function runWithPacker(
         }
       }
 
-      const freshnessKey = await combineFreshness([
+      const keyParts = [
         await computeProjectFreshness(files),
         settingsDigest,
         ...(audioListings ? [await computeAudioFreshness(audioListings)] : []),
-      ])
+      ]
       const optionsHash = await computeOptionsHash(
         args.options,
         selection.files.map((f) => f.id),
       )
 
-      if (args.options.useCache && !cacheBypassed) {
+      // AQU-2488 (third review, Nov 10): when the cache is asked, the lines its
+      // probe reads are handed to the build (bounded: `LinesReadOnce`), so a
+      // project that is rebuilt reads its lines once, not twice.
+      const probing = args.options.useCache && !cacheBypassed
+      const linesRead = probing ? new LinesReadOnce() : undefined
+      const buildDeps: BuildProjectExportDeps = {
+        jwt: args.jwt,
+        getToken,
+        freshnessKey: "",
+        ttsSettings: settings?.settings.ttsSettings,
+        // AQU-2488 (review, Nov 9): what the workspace reads to decide how a
+        // file that never chose its Timing plays.
+        projectAudioTimingMode: settings?.settings.audioTimingMode ?? null,
+        // AQU-2488 (second review, Nov 9): the project's own requirement for
+        // an approved take, read as the app reads it.
+        approvalsNeeded: audioValidationRequirementOf(settings?.settings, settings?.orgValidationCountAudio),
+        audioListings: audioListings ?? undefined,
+        ...(deps.loadCellFiles ? { loadCellFiles: deps.loadCellFiles } : {}),
+        ...(linesRead ? { linesRead } : {}),
+        signal: args.signal,
+        onProgress: (phase, done, total) =>
+          progress({ phase, projectName: selection.projectName, projectIndex: i, done, total }),
+      }
+
+      // AQU-2488 (second review, Nov 9): THE KEY COVERS EVERYTHING THE EXPORT
+      // IS BUILT FROM. Beside the files listing, the settings and the takes'
+      // listings, it is a digest of each file's lines and takes as the build
+      // will read them (`projectInputsDigest`): a line moved on the timeline,
+      // given a character, retimed in one language, given room, hidden or
+      // moved to another chapter moves no files-listing field, and used to
+      // replay the zip from before. Asked only when a cached zip could be
+      // replayed.
+      let freshnessKey = ""
+      if (probing) {
+        freshnessKey = await combineFreshness([...keyParts, await inputsDigest({ ...selection, files: exportable }, args.options, buildDeps)])
         const cached = await readCache(selection.projectId)
         if (
           cached &&
@@ -257,6 +337,8 @@ async function runWithPacker(
           cached.username === args.username
         ) {
           // Replay the cached per-project zip into the org zip verbatim.
+          // (The lines read for the key are not needed: let go.)
+          linesRead?.clear()
           const cachedEntries = await packer.unpack(await cached.zipBlob.arrayBuffer())
           for (const entry of cachedEntries) {
             pushOrgEntry(`${projectSlug}/${entry.path}`, entry.data)
@@ -274,20 +356,19 @@ async function runWithPacker(
         }
       }
 
-      const { entries, report, hadTransientFailures } = await buildExport(
+      const { entries, report, hadTransientFailures, inputsDigest: built } = await buildExport(
         { ...selection, files: exportable },
         args.options,
-        {
-          jwt: args.jwt,
-          getToken,
-          freshnessKey,
-          ttsSettings: settings?.settings.ttsSettings,
-          audioListings: audioListings ?? undefined,
-          signal: args.signal,
-          onProgress: (phase, done, total) =>
-            progress({ phase, projectName: selection.projectName, projectIndex: i, done, total }),
-        },
+        { ...buildDeps, freshnessKey },
       )
+      // Whatever the build did not take (nothing, normally) is let go.
+      linesRead?.clear()
+      // Stored under the digest of what THIS build read, so an edit made
+      // between the probe and the build is never stored under the older key.
+      if (built != null) {
+        freshnessKey = await combineFreshness([...keyParts, built])
+        report.freshnessKey = freshnessKey
+      }
       for (const m of missing) {
         report.files.push({
           fileId: m.id,
@@ -313,7 +394,9 @@ async function runWithPacker(
       // Cache only complete builds: transient holes (network/5xx/decode) could
       // fill on retry, so caching them would replay the gaps until the project
       // happens to change. Persistent skips (404 no sidecar, policy 403,
-      // no-audio files) are stable states and cache fine.
+      // no-audio files) are stable states and cache fine: AQU-2488 (fifth
+      // review, Nov 10) what decides them is in the key (`exportAccess`,
+      // `hasOriginalSource`), so a lifted block or a new original rebuilds.
       if (!cacheBypassed && !hadTransientFailures) {
         const zipBlob = await packer.pack(entries)
         await writeCache({

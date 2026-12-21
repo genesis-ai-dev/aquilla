@@ -32,11 +32,15 @@ export function isPdfFile(file: File): boolean {
   return file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf"
 }
 
-export async function parseDocumentFile(file: File, jwt: string): Promise<string> {
+export async function parseDocumentFile(
+  file: File,
+  jwt: string,
+  options?: { onPdfProgress?: (page: number, pages: number) => void },
+): Promise<string> {
   if (isPdfFile(file)) {
     // loaded only when a PDF is dropped, like the import's reader
     const { readPdfText } = await import("@/lib/import/pdf-import")
-    return readPdfText(await file.arrayBuffer())
+    return readPdfText(await file.arrayBuffer(), { onProgress: options?.onPdfProgress })
   }
   const form = new FormData()
   form.append("file", file)

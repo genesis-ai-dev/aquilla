@@ -8,7 +8,8 @@ import { exportAudioByCharacter } from "./audio-by-character"
 import { exportAudioPerLine } from "./audio-per-line"
 import { measureLoudness } from "@/lib/audio/loudness"
 import { takeGain } from "@/lib/audio/take-gain"
-import { applyClipLevelPcm, levelFields } from "./clip-level"
+import { applyClipLevelPcm } from "./clip-level"
+import { asHeardTracksFromCells, buildAsHeardList } from "./as-heard/list"
 import { withTrackVolumes } from "@/lib/audio/track-volume"
 import { withMonoLoudness } from "./mono-loudness"
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
@@ -70,7 +71,7 @@ describe("an evened-out take in an export", () => {
   it("by line, as WAV: each take at -16 LUFS; a take not evened out as recorded", async () => {
     const result = await exportAudioPerLine({
       cells: [cell("c1", "quiet", 10, true), cell("c2", "loud", 20, true), cell("c3", "quiet", 30, false)],
-      settings: SETTINGS, projectId: "p1", langCode: "es",
+      settings: SETTINGS, projectId: "p1", langCode: "es", timing: "source",
       format: "wav", decode, fetchBytes,
     })
     const zip = await JSZip.loadAsync(result.blob)
@@ -85,7 +86,7 @@ describe("an evened-out take in an export", () => {
   it("by line, as original files: an evened-out take is written as WAV at the target", async () => {
     const result = await exportAudioPerLine({
       cells: [cell("c1", "quiet", 10, true)],
-      settings: SETTINGS, projectId: "p1", langCode: "es",
+      settings: SETTINGS, projectId: "p1", langCode: "es", timing: "source",
       format: "original", decode, fetchBytes,
     })
     const zip = await JSZip.loadAsync(result.blob)
@@ -95,20 +96,24 @@ describe("an evened-out take in an export", () => {
   })
 
   it("by chapter: the joined verses are all at -16 LUFS", async () => {
+    // AQU-2488: a chapter is written as Play plays it, each verse at its own
+    // time, so the two sit one after the other (1–4 s, 4–7 s), not over each
+    // other.
     const result = await exportAudioByChapter({
-      cells: [cell("v1", "quiet", 1, true, "verse"), cell("v2", "loud", 2, true, "verse")],
-      projectId: "p1", fetchBytes, decode,
+      cells: [cell("v1", "quiet", 1, true, "verse"), cell("v2", "loud", 4, true, "verse")],
+      projectId: "p1", timing: "source", fetchBytes, decode,
     })
     const all = await samplesOf(new Uint8Array(await result.blob.arrayBuffer()))
-    const half = all.length / 2
-    expect(Math.abs(measureLoudness([all.subarray(0, half)], TARGET_RATE).integratedLufs - -16)).toBeLessThan(0.5)
-    expect(Math.abs(measureLoudness([all.subarray(half)], TARGET_RATE).integratedLufs - -16)).toBeLessThan(0.5)
+    const first = all.findIndex((v) => v !== 0)
+    const len = 3 * TARGET_RATE
+    expect(Math.abs(measureLoudness([all.subarray(first, first + len)], TARGET_RATE).integratedLufs - -16)).toBeLessThan(0.5)
+    expect(Math.abs(measureLoudness([all.subarray(first + len, first + 2 * len)], TARGET_RATE).integratedLufs - -16)).toBeLessThan(0.5)
   })
 
   it("by character: the stem holding a quiet and a loud take reads -16 LUFS", async () => {
     const result = await exportAudioByCharacter({
       cells: [cell("c1", "quiet", 1, true), cell("c2", "loud", 5, true)],
-      settings: SETTINGS, projectId: "p1", langCode: "es", fetchBytes, decode,
+      settings: SETTINGS, projectId: "p1", langCode: "es", timing: "source", fetchBytes, decode,
     })
     const zip = await JSZip.loadAsync(result.blob)
     const [name] = Object.keys(zip.files).filter((n) => n.endsWith(".wav"))
@@ -150,7 +155,7 @@ describe("a track's volume in an export (review M3)", () => {
     for (const [overrides, expectLufs] of [[silentTrack, null], [downSix, -16 - 2 - 6]] as const) {
       const result = await exportAudioPerLine({
         cells: withTrackVolumes([own(cell("c1", "quiet", 10, true))], overrides),
-        settings: SETTINGS, projectId: "p1", langCode: "es", format: "wav", decode, fetchBytes,
+        settings: SETTINGS, projectId: "p1", langCode: "es", timing: "source", format: "wav", decode, fetchBytes,
       })
       const zip = await JSZip.loadAsync(result.blob)
       const [name] = Object.keys(zip.files).filter((n) => n.endsWith(".wav"))
@@ -164,7 +169,7 @@ describe("a track's volume in an export (review M3)", () => {
     for (const [overrides, expectLufs] of [[silentTrack, null], [downSix, -16 - 2 - 6]] as const) {
       const result = await exportAudioByChapter({
         cells: withTrackVolumes([own(cell("v1", "quiet", 1, true, "verse"))], overrides),
-        projectId: "p1", fetchBytes, decode,
+        projectId: "p1", timing: "source", fetchBytes, decode,
       })
       const all = await samplesOf(new Uint8Array(await result.blob.arrayBuffer()))
       if (expectLufs == null) expect(peak(all)).toBe(0)
@@ -176,7 +181,7 @@ describe("a track's volume in an export (review M3)", () => {
     for (const [overrides, expectLufs] of [[silentTrack, null], [downSix, -16 - 2 - 6]] as const) {
       const result = await exportAudioByCharacter({
         cells: withTrackVolumes([own(cell("c1", "quiet", 1, true))], overrides),
-        settings: SETTINGS, projectId: "p1", langCode: "es", fetchBytes, decode,
+        settings: SETTINGS, projectId: "p1", langCode: "es", timing: "source", fetchBytes, decode,
       })
       const zip = await JSZip.loadAsync(result.blob)
       const [name] = Object.keys(zip.files).filter((n) => n.endsWith(".wav"))
@@ -187,9 +192,27 @@ describe("a track's volume in an export (review M3)", () => {
   })
 
   it("keeps the two stages apart on an export's own clip record", () => {
-    expect(levelFields({ gainDb: -2, trackGainDb: -Infinity })).toEqual({ gainDb: -2, trackGainDb: -Infinity, fadeInMs: null, fadeOutMs: null })
-    const out = applyClipLevelPcm(new Float32Array([0.5]), TARGET_RATE, levelFields({ gainDb: -2, trackGainDb: -Infinity }))
+    // AQU-2488's engine: the clip the as-heard list hands every writer.
+    const cells = withTrackVolumes([own(cell("c1", "quiet", 10, true))], silentTrack)
+    const [clip] = buildAsHeardList({ cells, timing: "source", tracks: asHeardTracksFromCells(cells) }).clips
+    expect(clip).toMatchObject({ gainDb: -2, trackGainDb: -Infinity, evenTargetLufs: -16 })
+    const out = applyClipLevelPcm(new Float32Array([0.5]), TARGET_RATE, clip)
     expect(out[0] === 0).toBe(true)
+  })
+
+  it("a take raised past full scale is guarded once, on the file it is written to, never past full scale", async () => {
+    // Evened to −16, then +14 dB by hand: its peaks would reach about +2 dBFS.
+    const loud = cell("c1", "quiet", 10, true)
+    ;(Object.values(loud.attachments!)[0] as unknown as Record<string, unknown>).gainDb = 14
+    const result = await exportAudioPerLine({
+      cells: [loud],
+      settings: SETTINGS, projectId: "p1", langCode: "es", timing: "source", format: "wav", decode, fetchBytes,
+    })
+    const zip = await JSZip.loadAsync(result.blob)
+    const [name] = Object.keys(zip.files).filter((n) => n.endsWith(".wav"))
+    const pcm = await samplesOf(await zip.files[name].async("uint8array"))
+    expect(peak(pcm)).toBeLessThanOrEqual(1)
+    expect(peak(pcm)).toBeGreaterThan(0.5)
   })
 })
 
@@ -203,7 +226,7 @@ describe("mono loudness as a meter reads it, in every export (question 93)", () 
   it("by line: −16 on a single-channel meter; a take not evened is as recorded", async () => {
     const result = await exportAudioPerLine({
       cells: withMonoLoudness([cell("c1", "mid", 10, true), cell("c2", "quiet", 20, false)], "meter"),
-      settings: SETTINGS, projectId: "p1", langCode: "es", format: "wav", decode, fetchBytes,
+      settings: SETTINGS, projectId: "p1", langCode: "es", timing: "source", format: "wav", decode, fetchBytes,
     })
     const zip = await JSZip.loadAsync(result.blob)
     const [a, b] = Object.keys(zip.files).filter((n) => n.endsWith(".wav")).sort()
@@ -214,7 +237,7 @@ describe("mono loudness as a meter reads it, in every export (question 93)", () 
   it("by chapter: −16 on a single-channel meter", async () => {
     const result = await exportAudioByChapter({
       cells: withMonoLoudness([cell("v1", "mid", 1, true, "verse")], "meter"),
-      projectId: "p1", fetchBytes, decode,
+      projectId: "p1", timing: "source", fetchBytes, decode,
     })
     expect(Math.abs(meterRead(await samplesOf(new Uint8Array(await result.blob.arrayBuffer()))) - -16)).toBeLessThan(0.5)
   })
@@ -222,7 +245,7 @@ describe("mono loudness as a meter reads it, in every export (question 93)", () 
   it("by character: −16 on a single-channel meter", async () => {
     const result = await exportAudioByCharacter({
       cells: withMonoLoudness([cell("c1", "mid", 1, true)], "meter"),
-      settings: SETTINGS, projectId: "p1", langCode: "es", fetchBytes, decode,
+      settings: SETTINGS, projectId: "p1", langCode: "es", timing: "source", fetchBytes, decode,
     })
     const zip = await JSZip.loadAsync(result.blob)
     const [name] = Object.keys(zip.files).filter((n) => n.endsWith(".wav"))
@@ -232,7 +255,7 @@ describe("mono loudness as a meter reads it, in every export (question 93)", () 
   it("as heard (the default) is today's export", async () => {
     const result = await exportAudioByChapter({
       cells: withMonoLoudness([cell("v1", "quiet", 1, true, "verse")], "heard"),
-      projectId: "p1", fetchBytes, decode,
+      projectId: "p1", timing: "source", fetchBytes, decode,
     })
     expect(Math.abs(measureLoudness([await samplesOf(new Uint8Array(await result.blob.arrayBuffer()))], TARGET_RATE).integratedLufs - -16)).toBeLessThan(0.5)
   })

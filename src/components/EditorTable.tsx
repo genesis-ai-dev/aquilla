@@ -108,6 +108,7 @@ import { firstEventId, resolveTargetCommitParent } from "@/lib/sync/target-commi
 import { emitTargetCellCommit, emitTargetCellCommitAndValidate, emitSourceCellCommit, emitCellValidate, emitCellUnvalidate, emitCellWaive, emitCellUnwaive, emitCellAudioValidate, emitCellAudioUnvalidate } from "@/lib/sync/events-emit"
 import { resolveSourceCommitParent, reconcilePendingSourceCommit } from "@/lib/sync/source-commit-chain"
 import { ExamplePanel, SavedDraftExamples, type ExampleOrigin } from "./ExamplePanel"
+import { ParallelRowChip } from "./parallels/ParallelRowChip"
 import { HighlightedText, buildHighlightsFromExamples, type HealthDisplaySpan } from "./HighlightedText"
 import { highlightedSlice } from "./highlighted-slice"
 import {
@@ -9111,6 +9112,10 @@ function EditorRow({
 
   // Human references help people and DOM agents identify a cell.
   const namedRef = namedCellRef(cell)
+  const parallelFileNameFor = useCallback(
+    (fileId: string) => exampleOriginFor?.(fileId)?.fileName,
+    [exampleOriginFor],
+  )
   const cellRef = namedRef || t("editor.row.rowFallbackRef", { index: rowIndex + 1 })
   // The verses this row stands for, for the Bible columns (none on headings).
   const bibleRow: RowScripture | null = rowScripture(cell, versePart)
@@ -9943,6 +9948,23 @@ function EditorRow({
           )}
           {/* Bible verses under the source when the columns don't fit (and on phones). */}
           <BibleRowStack row={bibleRow} />
+          {/* AQU-2995: names this verse's parallel passage, if it has one.
+              Rows ask only while the workspace has the store pointed at a
+              file (the editor's text view), so this is inert elsewhere. */}
+          <ParallelRowChip
+            cellId={cell.id}
+            label={namedRef ?? null}
+            source={shownSourceText}
+            target={visibleTranslated ?? ""}
+            enabled
+            active={isEditorActive}
+            fileNameFor={parallelFileNameFor}
+            onInsert={
+              editable && !idmlConfiguration && !lockHolderLabel
+                ? handleInsertExampleTarget
+                : undefined
+            }
+          />
           {showCellExamples && cellExamples.length > 0 && (
             <ExamplePanel
               examples={cellExamples}

@@ -23,6 +23,7 @@
 // `c.env.AQUILLA_PG` no-op gracefully if the binding is absent (test envs).
 
 import { parseFileLabel } from "../../../shared/tools/file-extension"
+import { parseOrgFileLink, type OrgFileLinkMeta } from "../../../shared/org-files"
 import { Hono } from "hono"
 import { roleRequiredBody } from "../lib/role-denial"
 import { zValidator } from "@hono/zod-validator"
@@ -207,6 +208,7 @@ interface FileProjection {
    *  string here on purpose, so a kind persisted by a newer client survives the
    *  round trip instead of being narrowed away. */
   trackOverrides?: Record<string, { kind?: string; name?: string; order?: number; groupId?: string }>
+  orgFileLink?: OrgFileLinkMeta
 }
 
 /**
@@ -274,6 +276,7 @@ export async function loadFilesByProject(
     let audioVttTimebase: FileProjection["audioVttTimebase"]
     let trackOverrides: FileProjection["trackOverrides"]
     let displayLabel: string | undefined
+    let orgFileLink: OrgFileLinkMeta | undefined
     if (f.meta) {
       try {
         const m = JSON.parse(f.meta) as {
@@ -290,6 +293,7 @@ export async function loadFilesByProject(
           aquillaImport?: {
             hasScriptureContent?: unknown
             audioVtt?: { timebase?: unknown }
+            origin?: unknown
           }
           corpusMarker?: unknown
           parserVersion?: unknown
@@ -297,6 +301,7 @@ export async function loadFilesByProject(
           extension?: { label?: unknown }
         }
         displayLabel = parseFileLabel(m.extension?.label) ?? undefined
+        orgFileLink = parseOrgFileLink(m.aquillaImport?.origin)
         if (m.orderedBy) orderedBy = m.orderedBy
         // AQU-1596: read through the declared-languages contract, which
         // prefers the canonical keys and still accepts the legacy spellings
@@ -378,6 +383,7 @@ export async function loadFilesByProject(
       ...(audioVttTimebase ? { audioVttTimebase } : {}),
       ...(trackOverrides ? { trackOverrides } : {}),
       ...(displayLabel ? { displayLabel } : {}),
+      ...(orgFileLink ? { orgFileLink } : {}),
     })
     byProject.set(f.project_id, list)
   }

@@ -188,6 +188,7 @@ export function FileRow(props: FileRowProps) {
               data-showcase="sidebar.file"
               data-showcase-name={shownName}
               data-unassigned={unassigned ? "true" : undefined}
+              data-org-linked={file.orgFileLink ? "true" : undefined}
               className={cn(
                 "group relative flex h-7 items-center gap-1 rounded-lg px-2 text-[13px] transition-colors",
                 indent && "ps-[30px]",
@@ -233,7 +234,15 @@ export function FileRow(props: FileRowProps) {
           {unassigned && (
             <span className="sr-only">{t("nav.fileRow.notAssignedToYou")}</span>
           )}
-          <div className="flex-1 min-w-0">
+          <div className="flex flex-1 min-w-0 items-center gap-1">
+            {file.orgFileLink && !editing && (
+              <AppTooltip content={t("nav.fileRow.linkedFromOrgFiles")} side="bottom">
+                <Link2
+                  className="size-3 shrink-0 text-muted-foreground"
+                  aria-label={t("nav.fileRow.linkedFromOrgFiles")}
+                />
+              </AppTooltip>
+            )}
             {editing ? (
               <input
                 ref={inputRef}

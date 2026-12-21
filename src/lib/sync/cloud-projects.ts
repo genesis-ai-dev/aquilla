@@ -6,6 +6,7 @@
 
 import { isLaneDelivers } from "@/lib/lanes/lane-delivers"
 import type { FileType, ProjectRecord } from "@/lib/parsers/types"
+import type { OrgFileLinkMeta } from "../../../shared/org-files"
 import type { PersistedTrackOverrides } from "@/lib/timeline/tracks"
 import { FRONTIER_API_URL } from "./sync-token"
 import { fetchProjectState, type ProjectStateResponse } from "./archive"
@@ -57,6 +58,7 @@ export interface CloudFileSummary {
    *  default tracks. NEVER the full track list — consume only through
    *  mergeTrackOverrides. */
   trackOverrides?: PersistedTrackOverrides | null
+  orgFileLink?: OrgFileLinkMeta | null
 }
 
 export interface CloudProjectSummary {
@@ -494,6 +496,7 @@ export function minimalProjectRecord(summary: CloudProjectSummary): ProjectRecor
       ...(f.trackOverrides && typeof f.trackOverrides === "object" && !Array.isArray(f.trackOverrides)
         ? { trackOverrides: f.trackOverrides }
         : {}),
+      ...(f.orgFileLink ? { orgFileLink: f.orgFileLink } : {}),
     })),
     members: [],
     syncRole: {

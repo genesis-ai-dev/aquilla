@@ -294,7 +294,7 @@ jobs:
           owner: genesis-ai-dev
           repositories: aquilla-bots
           permission-contents: write
-      - name: Dispatch Linear Deployed lifecycle
+      - name: Dispatch Leisure Deployed lifecycle
         if: steps.dispatch_app.outputs.token != ''
         continue-on-error: true
         env:

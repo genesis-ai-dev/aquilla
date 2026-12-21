@@ -1057,3 +1057,62 @@ describe('POST /import/reconcile — gated before the body is read (AQU-1882)', 
     expect(await res?.text()).toBe('token scoped to different file')
   })
 })
+
+describe('POST /import/reconcile — AQU-2997 validate on import', () => {
+  it('validates the translations a re-import places, and leaves kept ones as they were', async () => {
+    const auth = await token()
+    const { db, rows } = await makeTestDb()
+    const file = {
+      name: 'Genesis', fileType: 'usfm', role: 'source', kind: 'usfm', bookCode: 'GEN',
+      importFormat: 'usfm', parserVersion: 'builtin:usfm-lossless@1',
+      importManifest: { version: 1, profileId: 'builtin:usfm-lossless', profileVersion: '1' },
+    }
+    const send = (url: string, body: unknown) => new Request(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth}` },
+      body: JSON.stringify(body),
+    })
+    // First import: verse one arrives translated, and NOT validated.
+    expect((await handleBulkImportRequest(send('https://worker/import', {
+      projectId: PROJECT_ID,
+      fileId: FILE_ID,
+      file: { id: 'file-genesis-event', ...file },
+      cells: [{
+        id: 'source-old-1', cellId: 'durable-1', value: 'Verse one', type: 'verse',
+        canonicalRef: 'GEN 1:1', sequenceIndex: 0, metadata: importMetadata('scripture:GEN 1:1', 0),
+      }],
+      targets: [{ id: 'target-old-1', cellId: 'durable-1', parentId: 'source-old-1', value: 'Verset un', targetLang: 'fr' }],
+    }), env(db)))?.status).toBe(200)
+
+    // Re-import adds verse two with its translation and asks for validation.
+    const response = await handleImportReconcileRequest(send('https://worker/import/reconcile', {
+      projectId: PROJECT_ID,
+      fileId: FILE_ID,
+      file: { id: 'file-reimport-event', ...file },
+      validateTargets: true,
+      cells: [{
+        id: 'source-new-1', cellId: 'parser-1', value: 'Verse one', type: 'verse',
+        canonicalRef: 'GEN 1:1', sequenceIndex: 0, metadata: importMetadata('scripture:GEN 1:1', 0),
+      }, {
+        id: 'source-new-2', cellId: 'parser-2', anchorCellId: 'parser-1', value: 'Verse two', type: 'verse',
+        canonicalRef: 'GEN 1:2', sequenceIndex: 1, metadata: importMetadata('scripture:GEN 1:2', 1),
+      }],
+      targets: [
+        { id: 'target-new-1', cellId: 'parser-1', parentId: 'source-new-1', value: 'Ignored', targetLang: 'fr' },
+        { id: 'target-new-2', cellId: 'parser-2', parentId: 'source-new-2', value: 'Verset deux', targetLang: 'fr' },
+      ],
+    }), env(db))
+    const body = await response?.json() as Record<string, unknown>
+    if (response?.status !== 200) throw new Error(JSON.stringify(body))
+    expect(body).toMatchObject({ importedTargets: 1 })
+
+    const targets = (await rows<any>('cells')).filter((cell) => cell.side === 'target')
+    expect(targets.map((cell) => [cell.value, Number(cell.validated)]).sort()).toEqual([
+      ['Verset deux', 1],
+      ['Verset un', 0],
+    ])
+    expect((await rows<any>('cell_validators')).map((row) => [row.event_id, row.username])).toEqual([
+      ['target-new-2', 'alice'],
+    ])
+  })
+})

@@ -138,7 +138,7 @@ export interface EditorActionsContextValue {
    * noise. Context rather than a row prop: rows only forward it, and it is
    * identity-stable in the workspace.
    */
-  onTakeSaved?: (cellId: string) => void
+  onTakeSaved?: (cellId: string, audioId?: string) => void
   /**
    * AQU-2432 (review, Nov 9): the number the text table's # column shows for
    * a line (null: it numbers it nothing), so the timeline's marker for a line

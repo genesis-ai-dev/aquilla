@@ -3,6 +3,12 @@ import { CATALOGS } from "./all"
 import { en, type Catalog, type MessageKey } from "./en"
 import { DEFAULT_LOCALE, LOCALES } from "../locales"
 import { isPluralMessage, PLURAL_CATEGORIES, type MessageValue } from "../plurals"
+import { localeGaps } from "../coverage"
+import type { SourceHashes } from "../catalog-export"
+// Read as text, not as a JSON module, as coverage.test.ts does.
+import sourceHashesRaw from "../source-hashes.json?raw"
+
+const SOURCE_HASHES = JSON.parse(sourceHashesRaw) as Record<string, SourceHashes>
 
 /**
  * Placeholder integrity of the SHIPPED translated catalogs (AQU-832 follow-up).
@@ -108,12 +114,20 @@ describe("translated catalogs preserve placeholder integrity", () => {
       // For a plain string there is no plural-form variation to excuse a drop:
       // the English author put the placeholder there because the sentence needs
       // the value, so losing it loses information the user was meant to see.
+      //
+      // A translation made against older English (stale in
+      // `source-hashes.json`) is skipped: English that gained a placeholder is
+      // translated after the merge (AQU-2792), and `i18n-fill` retranslates
+      // it there; a feature branch does not touch the catalogs.
       const catalog = CATALOGS[code] as Catalog | undefined
+      const hashes = SOURCE_HASHES[code] ?? {}
+      const gaps = localeGaps(catalog ?? {}, hashes)
       const offenders: string[] = []
       for (const [key, value] of Object.entries(catalog ?? {})) {
         if (value === undefined) continue
         const base = en[key as MessageKey]
         if (base === undefined) continue
+        if (gaps.get(key as MessageKey) === "stale") continue
         if (isPluralMessage(base) || isPluralMessage(value)) continue
         const expected = placeholdersIn(base)
         const actual = placeholdersIn(value)

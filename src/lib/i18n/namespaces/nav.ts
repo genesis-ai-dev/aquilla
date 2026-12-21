@@ -315,6 +315,9 @@ export const nav = defineNamespace({
     "nav.tabStrip.closeTab": "Close {label}",
     "nav.tabStrip.untitledFile": "Untitled file",
 
+    // -- FileRow --
+    "nav.fileRow.linkedFromOrgFiles": "Linked from organization files",
+
     // -- sidebar/FileSectionGrid: per-section rows under an expanded file --
     "nav.fileSectionGrid.progressUnavailable": "Progress unavailable.",
     "nav.fileSectionGrid.sectionProgressTooltip":
@@ -1633,6 +1636,10 @@ export const nav = defineNamespace({
           "Screen-reader-only text on a dimmed file row (AQU-894), carrying the same " +
           "meaning the dimming carries visually. Both sentences matter: the second one " +
           "is what keeps it from being heard as a locked file.",
+      },
+      "nav.fileRow.linkedFromOrgFiles": {
+        description:
+          "Tooltip and accessible label on a small link icon shown beside a file in the project sidebar when the file was linked from Organization files.",
       },
       "nav.fileRow.notAssignedTooltip": {
         description:

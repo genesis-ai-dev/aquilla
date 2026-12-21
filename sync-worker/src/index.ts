@@ -96,6 +96,7 @@ import { handleLinkCursorBatchesRequest } from "./events/link-cursor-batches-rou
 import { handleValidatorsReadRequest } from "./events/validators-read-route"
 import { handleBranchingSearchRequest } from "./events/branching-search-route"
 import { handleBranchingSearchPassagesRequest } from "./events/branching-search-passages-route"
+import { handleParallelsRequest } from "./events/parallels-route"
 import { handleCommentsReadRequest } from "./events/comments-read-route"
 import { handleCellAttachmentsReadRequest } from "./events/cell-attachments-read-route"
 import { handleConceptsReadRequest } from "./events/concepts-read-route"
@@ -611,6 +612,8 @@ const worker = {
     if (branchingPassagesResponse) return withCors(branchingPassagesResponse, request)
     const branchingSearchResponse = await handleBranchingSearchRequest(request, env)
     if (branchingSearchResponse) return withCors(branchingSearchResponse, request)
+    const parallelsResponse = await handleParallelsRequest(request, env)
+    if (parallelsResponse) return withCors(parallelsResponse, request)
     const bulkImportResponse = await handleBulkImportRequest(request, env, routeCtx)
     if (bulkImportResponse) return bulkImportResponse
     const importReconcileResponse = await handleImportReconcileRequest(request, env, routeCtx)

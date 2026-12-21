@@ -133,7 +133,7 @@ interface Props {
    *  text-less line a target row, so a recording counts as translated work —
    *  see `ensureTargetRowForTake`. Fired after the attach event is safely
    *  emitted, so a failed upload never claims work that does not exist. */
-  onTakeSaved?: (cellId: string) => void
+  onTakeSaved?: (cellId: string, audioId?: string) => void
   /**
    * AQU-646 stage 4: what to put in front of the performer for this cell.
    *
@@ -397,7 +397,7 @@ function GroupedTakes({
             {showHeadings && (
               <div
                 data-testid={`rec-takes-group-${group.trackId}`}
-                className="sticky top-0 z-10 bg-muted/60 px-4 py-1 text-[11px] font-semibold text-muted-foreground"
+                className="sticky top-0 z-10 bg-muted px-4 py-1 text-[11px] font-semibold text-muted-foreground"
               >
                 {group.name}
               </div>
@@ -1479,7 +1479,7 @@ export function AudioRecordingModal({
       }
       // The take is real now. Tell the workspace, so a line that has only ever
       // held audio gets the target row that makes it countable and validatable.
-      onTakeSaved?.(activeCell.id)
+      onTakeSaved?.(activeCell.id, savedTakeId)
       returnToReady(`${takeLabel} saved`)
       // Fire Whisper transcription in the background — user gets karaoke as
       // soon as the model is ready; doesn't block the auto-advance.
@@ -1584,7 +1584,7 @@ export function AudioRecordingModal({
     // is not this line; see attach-file.ts.)
     const label = nextTakeLabel(recordingTakes)
     try {
-      await attachAudioFileToCell({
+      const attached = await attachAudioFileToCell({
         session: session ?? null,
         projectId: project.id,
         fileId: activeCell.fileId,
@@ -1603,7 +1603,7 @@ export function AudioRecordingModal({
         // recorded take with no pre-roll has.
         place: bornTakePlace(activeCell),
       })
-      onTakeSaved?.(activeCell.id)
+      onTakeSaved?.(activeCell.id, attached.audioId)
       returnToReady(`${label} added`)
       // AQU-1216: the upload path STOPS here — it does not inherit the recorded
       // take's auto-advance. A performance ends when you save it, so moving on

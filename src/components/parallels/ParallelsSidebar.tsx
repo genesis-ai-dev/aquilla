@@ -27,6 +27,7 @@ import {
   useCellParallels,
 } from "@/lib/parallels/parallels-store"
 import { ParallelDiff } from "./ParallelDiff"
+import { SharedWords } from "./SharedWords"
 
 export interface ParallelsSidebarProps {
   onClose: () => void
@@ -98,7 +99,7 @@ export function ParallelsSidebar({
             <p className="p-4 text-xs text-muted-foreground">{t("common.loading")}</p>
           ) : parallels.length === 0 && similar.length === 0 ? (
             <p className="p-4 text-xs text-muted-foreground" data-testid="parallels-none">
-              {t("parallels.empty.none")}
+              {t("parallels.empty.shared")}
             </p>
           ) : (
             <div className="divide-y">
@@ -149,25 +150,34 @@ export function ParallelsSidebar({
                   </div>
                 )
               })}
-              {similar.map((match) => (
-                <div key={`${match.fileId}:${match.cellId}`} className="px-3 py-2.5" data-testid="parallel-similar">
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      className="truncate text-start hover:underline"
-                      onClick={() => onOpenVerse(match)}
-                    >
-                      {parallelRefLabel(match, fileNameFor, t("parallels.elsewhere"))}
-                    </button>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {t("parallels.similar", { percent: similarityPercent(match.similarity) })}
-                    </span>
+              {similar.map((match) => {
+                const translated = comparableTranslation(match.targetText) !== ""
+                return (
+                  <div key={`${match.fileId}:${match.cellId}`} className="px-3 py-3" data-testid="parallel-related">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-medium">
+                        {parallelRefLabel(match, fileNameFor, t("parallels.elsewhere"))}
+                      </span>
+                      <span className="shrink-0 rounded border border-sky-600/50 px-1.5 py-0.5 text-[11px] leading-none text-sky-700 dark:text-sky-400">
+                        {t("parallels.related")}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-muted-foreground">
+                      <SharedWords text={match.sourceText} shared={match.sharedTerms ?? []} />
+                    </p>
+                    {translated ? (
+                      <p className="mt-1.5 text-foreground">{match.targetText}</p>
+                    ) : (
+                      <p className="mt-1.5 text-muted-foreground/70">{t("parallels.notTranslated")}</p>
+                    )}
+                    <div className="mt-2.5">
+                      <Button type="button" size="sm" variant="outline" onClick={() => onOpenVerse(match)}>
+                        {t("parallels.openVerse")}
+                      </Button>
+                    </div>
                   </div>
-                  <p className="mt-1 text-muted-foreground">
-                    {comparableTranslation(match.targetText) ? match.targetText : match.sourceText}
-                  </p>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
           {referenceBibles && (
@@ -195,7 +205,7 @@ export function ParallelsSidebar({
             </Button>
           )}
           <p className="text-xs text-muted-foreground">
-            {t("parallels.footer", { percent: Math.round(PARALLEL_FLOOR * 100) })}
+            {t("parallels.footer.ranked", { percent: Math.round(PARALLEL_FLOOR * 100) })}
           </p>
         </div>
         )}

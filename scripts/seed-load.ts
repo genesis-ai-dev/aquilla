@@ -30,6 +30,7 @@ import {
 import { assertSeedTargetAllowed } from "./lib/seed-target-guard"
 import { MAINTENANCE_SESSION_OPTIONS } from "./maintenance-session"
 import { ensureBundle, readMeta } from "./seed-fetch"
+import { seedJsonParam } from "./lib/seed-json-param"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const DEFAULT_LOCAL_PG_URL = "postgresql://aquilla:aquilla@127.0.0.1:5432/aquilla_dev"
@@ -87,6 +88,22 @@ async function generatedColumns(c: Client): Promise<GeneratedColumnsByTable> {
   return byTable
 }
 
+type JsonColumnsByTable = Map<string, Set<string>>
+
+async function jsonColumns(c: Client): Promise<JsonColumnsByTable> {
+  const rows = (await c.query<{ table_name: string; column_name: string }>(
+    `SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND data_type = 'json'`,
+  )).rows
+  const byTable = new Map<string, Set<string>>()
+  for (const row of rows) {
+    const set = byTable.get(row.table_name) ?? new Set<string>()
+    set.add(row.column_name)
+    byTable.set(row.table_name, set)
+  }
+  return byTable
+}
+
 /** Fail loud (before any write) if the target is missing columns the bundle carries. */
 async function assertTargetSchema(
   c: Client,
@@ -117,6 +134,7 @@ async function insertRows(
   table: string,
   rows: Record<string, unknown>[],
   generated: GeneratedColumnsByTable,
+  jsonCols: Set<string>,
 ) {
   if (!rows.length) return
   const cols = seedInsertColumns(table, rows[0], generated)
@@ -125,7 +143,11 @@ async function insertRows(
     const chunk = rows.slice(i, i + INSERT_CHUNK)
     const params: unknown[] = []
     const tuples = chunk.map((row) => {
-      const ph = cols.map((col) => { params.push(row[col] ?? null); return `$${params.length}` })
+      const ph = cols.map((col) => {
+        const raw = row[col] ?? null
+        params.push(jsonCols.has(col) ? seedJsonParam(raw) : raw)
+        return `$${params.length}`
+      })
       return `(${ph.join(", ")})`
     })
     await c.query(`INSERT INTO ${table} (${colList}) VALUES ${tuples.join(", ")}`, params)
@@ -171,6 +193,7 @@ async function main() {
   try {
     console.log(`Loading ${meta.projectIds.length} projects into ${host} …`)
     const generated = await generatedColumns(c)
+    const jsonColsByTable = await jsonColumns(c)
     await assertTargetSchema(c, sections, generated)
     await c.query("BEGIN")
     // AQU-1953: rows the seed never carries but that point at seeded rows
@@ -190,7 +213,7 @@ async function main() {
     // insert forward
     for (const t of SEED_TABLES) {
       const rows = sections.get(t.name) ?? []
-      await insertRows(c, t.name, rows, generated)
+      await insertRows(c, t.name, rows, generated, jsonColsByTable.get(t.name) ?? new Set())
     }
     // reset identity sequences so dev-created rows don't collide with seeded ids
     for (const t of IDENTITY_SEQ_TABLES) {

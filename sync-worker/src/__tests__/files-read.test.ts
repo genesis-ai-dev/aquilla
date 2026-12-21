@@ -1159,4 +1159,35 @@ describe("GET /files with ?lane= (AQU-2118)", () => {
     expect(await audioFor("/files?lane=fr", restricted, wall)).toEqual({ audioCount: 0, audioValidatedCount: 0 })
     expect(await audioFor("/files/file-gen?lane=fr", restricted, wall)).toEqual({ audioCount: 0, audioValidatedCount: 0 })
   })
+
+  it("forwards orgFileLink from files.meta.aquillaImport.origin", async () => {
+    const { db } = await makeTestDb({
+      files: [
+        {
+          id: "file-linked",
+          project_id: "proj-a",
+          name: "Key-Terms.md",
+          file_type: "md",
+          cell_count: 2,
+          meta: JSON.stringify({
+            aquillaImport: {
+              origin: { kind: "org-file", orgId: 1, nodeId: "org-node-9", versionNumber: 2 },
+            },
+          }),
+        },
+      ],
+    })
+    const token = await makeTestToken(SECRET, { projectId: "proj-a", fileId: "any" })
+    const res = (await handleFilesReadRequest(
+      new Request("https://w/api/v1/projects/proj-a/files", {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      envWith(db),
+    ))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      files: Array<{ fileId: string; orgFileLink?: { orgId: number; nodeId: string; versionNumber?: number } | null }>
+    }
+    expect(body.files[0]?.orgFileLink).toEqual({ orgId: 1, nodeId: "org-node-9", versionNumber: 2 })
+  })
 })

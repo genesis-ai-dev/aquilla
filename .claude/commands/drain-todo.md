@@ -45,8 +45,15 @@ With `--dry-run`, list the planned moves and apply none.
    issue you dropped by id, so an empty run says why it is empty; leave them in `Todo` for a human.
 2. Take the highest-priority, lowest-numbered issue. Skip (and report) any whose primary file has
    uncommitted or conflicting changes in the checkout, for example `src/components/ProjectCreateDialog.tsx`.
-3. **Immediately** move it to `Dispatched` so no concurrent run double-picks it. Keep the existing
-   assignee; assign `me` only if it is unassigned (see `issue.md` Step 1).
+3. **Immediately claim it** so no concurrent run double-picks it: `claim_issue` with its `id` (or
+   `aq claim AQU-### --json`). The claim moves it `Todo` → `Dispatched` in one guarded write, and only
+   while it is still `Todo`, is not `HITL` and is not blocked. Never set `Dispatched` yourself. The
+   existing assignee is kept; pass `assignee` (your name) only so an unassigned issue shows who took
+   it (see `issue.md` Step 1).
+   - **Lost claim:** the call fails with a conflict that names the issue's current status — another
+     run or a person took it first. Do not force the status. Go back to item 2 and claim the next
+     issue in the list. After five lost claims in a row, or when the list runs out, **stop** and
+     report the ids you tried and the status each conflict named.
 4. If the issue already has a branch or PR (a resumed ticket), resume from it. Read the previous
    handoff comment first. Do not start over.
 

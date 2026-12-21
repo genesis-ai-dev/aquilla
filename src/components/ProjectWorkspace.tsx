@@ -314,6 +314,7 @@ import { sessionKey } from "@/lib/frontier/session-store"
 import { eagerlyPrefetchPeaks } from "@/lib/audio/eager-peaks"
 import { sectionsToTranscribe } from "@/lib/transcript-cleanup/rows"
 import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
+import { useQueuedTranscripts } from "@/hooks/useQueuedTranscripts"
 import { runTranscribeAll as runBatchTranscribeAll, runSynthAll as runBatchSynthAll, needsTranscription, takesNeedingMeasure, runMeasureAll, type SynthTarget, type TranscribeRunReport } from "@/lib/audio/batch-audio"
 import { endTranscribeRunToast, lineWordsToast } from "@/lib/audio/transcribe-report"
 import { runLineWords, wordsOf, type LineWordsIdentity } from "@/lib/audio/line-words-run"
@@ -14135,6 +14136,10 @@ export function ProjectWorkspace() {
   // transcription it is simply always zero, because no subtitle cell ever
   // carries a `selectedAudioId` there. That zero hid "Transcribe all
   // recordings" from the menu outright on exactly the files this branch is for.
+  // AQU-2523: transcripts this device made that are still queued for the
+  // server count as made, as Transcribe all itself counts them. The file the
+  // recordings are on: the audio-cue sibling's, when there is one.
+  const queuedTranscripts = useQueuedTranscripts(project?.id, audioCueCells ? (audioCueSibling?.id ?? null) : activeFileId)
   const audioCounts = useMemo(() => {
     if (!activeFileId) return { untranscribed: 0, unsynthesized: 0, voiceChangeable: 0 }
     // The cue list is already merged with its own file's attachments, and it
@@ -14142,7 +14147,7 @@ export function ProjectWorkspace() {
     // a take on one of those needs transcribing like any other.
     const holders = audioCueCells ?? batchAudioCells
     let untranscribed = 0
-    for (const c of holders) if (needsTranscription(c)) untranscribed++
+    for (const c of holders) if (needsTranscription(c, queuedTranscripts)) untranscribed++
     // Includes takes already in the current voice, so the menu stays and the
     // confirmation can say there is nothing left to convert.
     const plan = planChangeVoiceAll(holders, tts.laneSettings)
@@ -14150,7 +14155,7 @@ export function ProjectWorkspace() {
     // so the confirmation can say why they are left alone.
     const voiceChangeable = plan.targets.length + plan.skipped["up-to-date"] + plan.skipped.shared
     return { untranscribed, unsynthesized: synthTargets.length, voiceChangeable }
-  }, [activeFileId, batchAudioCells, audioCueCells, synthTargets, tts.laneSettings])
+  }, [activeFileId, batchAudioCells, audioCueCells, synthTargets, tts.laneSettings, queuedTranscripts])
 
   /**
    * AQU-490: the lines the bulk audio validation covers. On a file with an

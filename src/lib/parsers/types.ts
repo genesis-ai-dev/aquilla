@@ -13,6 +13,7 @@ export type {
 } from "./core-types"
 // Also needed in local type positions below, not just re-exported.
 import type { CellUnit } from "./core-types"
+import type { OrgFileLinkMeta } from "../../../shared/org-files"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { PersistedTrackOverrides } from "@/lib/timeline/tracks"
 import type { CameraState } from "@/lib/sync/cells-read-types"
@@ -1108,6 +1109,8 @@ export interface FileReference {
    * (audio/video, Codex-migrated, pre-sidecar).
    */
   hasOriginalSource?: boolean
+  /** Provenance when this project file was linked and imported from Organization files. */
+  orgFileLink?: OrgFileLinkMeta
   /**
    * The files-table `role` column. `"source"` for every ordinary import — the
    * value that matters is `"audio-cues"` (see `AUDIO_CUES_ROLE`), which marks a

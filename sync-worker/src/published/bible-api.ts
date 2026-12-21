@@ -10,6 +10,7 @@ import { getBookName, isKnownBookCode } from "../../../src/lib/file-labeling/bib
 import { segmentUsfmForDisplay } from "../../../src/lib/parsers/usfm-display"
 
 export interface PublishedLine {
+  cellId?: string
   ref: string | null
   type: string | null
   paragraphStart: boolean
@@ -77,7 +78,7 @@ export function buildBooks(lines: readonly PublishedLine[]): PublishedBook[] {
       if (!text) continue
       // Side text with no address: a title page, an introduction.
       if (line.type === "paratext" && headingMarker === null) continue
-      const frontMatter = chapter === 0
+      const frontMatter = chapter === 0 && !/^(s|ms|mr|r|d|sp|qa)\d*$/.test(headingMarker ?? "")
       if (frontMatter) {
         if (code && isKnownBookCode(code) && headingMarker && /^(h|mt1?)$/.test(headingMarker)) {
           const book = books.get(code) ?? { title: "", chapters: new Map() }

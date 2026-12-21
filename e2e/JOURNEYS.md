@@ -14,6 +14,7 @@ not a micro-spec farm.
 
 | Area | Journey | Spec |
 | --- | --- | --- |
+| Publishing | Public Scripture links serve new translations, count loads and stop after revocation | `e2e/specs/projects/published-bible.smoke.spec.ts` |
 | Projects | Create project, appears on dashboard | `e2e/specs/projects/create.smoke.spec.ts` |
 | Projects | Open / delete / restore from trash | `e2e/specs/projects/project-trash.smoke.spec.ts` |
 | Projects | App shell still routes | `e2e/specs/projects/route-health.smoke.spec.ts` |

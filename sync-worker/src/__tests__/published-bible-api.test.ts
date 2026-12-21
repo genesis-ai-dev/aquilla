@@ -59,3 +59,8 @@ describe("API documents", () => {
     expect(chapterResponse(meta, books, "LUK", 9)).toBeNull()
   })
 })
+
+it("keeps a section heading before the first chapter", () => {
+  expect(contentOf([heading("MRK:s1:1", "Opening"), line("MRK 1:1", "Verse")])?.[0])
+    .toEqual({ type: "heading", content: ["Opening"] })
+})

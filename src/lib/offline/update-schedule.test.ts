@@ -1,5 +1,5 @@
 // AQU-2988: a desktop left running overnight used to pull a complete bundle for every
-// hourly release. These lock the schedule that stops it: a check a minute while someone
+// hourly release. These lock the schedule that stops it: a check every five minutes while someone
 // is using the app, nothing new started once every window has been away 15 minutes
 // (across sleep and reloads), one window polling at a time, and no automatic payload
 // while the platform asks for reduced data use.
@@ -39,7 +39,7 @@ describe("planUpdateCheck", () => {
     ["an unknown connection pauses rather than guessing", { online: null }, { action: "pause", reason: "offline" }],
     ["reduced data use pauses automatic payloads", { saveData: true }, { action: "pause", reason: "save-data" }],
     ["reduced data use outranks being in use", { saveData: true, awayForMs: null }, { action: "pause", reason: "save-data" }],
-    ["in use: a check about once a minute", {}, { action: "check", nextInMs: ACTIVE_CHECK_MS }],
+    ["in use: a check about every five minutes", {}, { action: "check", nextInMs: ACTIVE_CHECK_MS }],
     ["in use: a channel may ask for a slower cadence", { activeCheckMs: 6 * 60 * MINUTE }, { action: "check", nextInMs: 6 * 60 * MINUTE }],
     ["away under 10 minutes: nothing new, wake at minute 10", { awayForMs: 5 * MINUTE }, { action: "wait", nextInMs: 5 * MINUTE }],
     [
@@ -201,7 +201,7 @@ describe("startUpdateCoordinator", () => {
     return { coordinator, check, world, storage, paused }
   }
 
-  it("checks once a minute while the app is in use", async () => {
+  it("checks every five minutes while the app is in use", async () => {
     const { check } = start()
     await vi.advanceTimersByTimeAsync(0)
     expect(check).toHaveBeenCalledTimes(1)
@@ -259,13 +259,13 @@ describe("startUpdateCoordinator", () => {
     const { check, coordinator, world } = start()
     await advance(0)
     world.focused = false
-    await advance(MINUTE)
+    await advance(ACTIVE_CHECK_MS)
     world.focused = true
     coordinator.wake()
     coordinator.wake()
     await advance(0)
     expect(check).toHaveBeenCalledTimes(2)
-    await advance(MINUTE)
+    await advance(ACTIVE_CHECK_MS)
     expect(check).toHaveBeenCalledTimes(3)
   })
 

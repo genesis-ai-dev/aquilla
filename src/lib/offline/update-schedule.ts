@@ -10,7 +10,7 @@
 // This module is the policy, deliberately kept free of React and of Tauri so it can
 // be tested as a state machine:
 //
-//   - while someone is using the app, check lightweight metadata about once a minute,
+//   - while someone is using the app, check lightweight metadata every five minutes,
 //     so an app left open offers the newest release rather than the one from launch;
 //   - once every window has lost focus, stop starting new automatic transfers, and
 //     give in-flight work until minute 15 to finish;
@@ -31,7 +31,7 @@
 // channel; the other windows wait on it and take over when that window goes away.
 
 /** Active use: one lightweight metadata check about this often. */
-export const ACTIVE_CHECK_MS = 60_000
+export const ACTIVE_CHECK_MS = 5 * 60_000
 /** Once away, the last automatic check may happen around this mark. */
 export const AWAY_FINAL_CHECK_MS = 10 * 60_000
 /** Once away this long, automatic checks and transfers pause until someone returns. */
@@ -56,9 +56,8 @@ export interface SchedulePlanInput {
   /** From useConnectivity: null until the first probe lands, and never assumed online. */
   online: boolean | null
   /**
-   * How often to check while the app is in use. Defaults to once a minute, which is what
-   * a lightweight metadata check costs; a channel whose check can start a download of its
-   * own (the native shell installer) passes something far slower.
+   * How often to check while the app is in use. The desktop web bundle uses the
+   * five-minute default. The native installer has its own six-hour interval.
    */
   activeCheckMs?: number
   /** Wall-clock ms since the last window lost focus; null while the app has focus. */

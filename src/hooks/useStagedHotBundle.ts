@@ -7,8 +7,6 @@ import type { BundleEventName, BundleEventPayloads, StagedBundle } from "@/lib/o
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 
 const ROLLED_BACK_TOAST_ID = "desktop-bundle-rolled-back"
-/** Releases go out hourly; an app left open should offer the newest, not the one from launch. */
-export const BUNDLE_RECHECK_MS = 60 * 60_000
 
 export type SubscribeBundleEvent = <Name extends BundleEventName>(
   name: Name,
@@ -52,7 +50,7 @@ export function useStagedHotBundle({
   source,
   online,
   onShellOutdated,
-  recheckMs = BUNDLE_RECHECK_MS,
+  recheckMs,
   paused = false,
   coordinated,
 }: Options): StagedBundle | null {
@@ -65,12 +63,11 @@ export function useStagedHotBundle({
     setStaged(old => old && old.version >= next.version ? old : next)
   }, [])
 
-  // A deployment is a hint only. Consult the signed feed through the
-  // existing schedule and retry once after the production watch window.
+  // A hint can precede promotion. The regular poll covers late publication.
   const [deployment, setDeployment] = useState(0)
   useEffect(() => {
     if (!coordinated || !isTauriRuntime()) return
-    return scheduleDeploymentChecks(() => setDeployment(value => value + 1), 12 * 60_000)
+    return scheduleDeploymentChecks(() => setDeployment(value => value + 1))
   }, [coordinated])
 
   useScheduledUpdateCheck({
@@ -82,7 +79,6 @@ export function useStagedHotBundle({
     online,
     lockName: "aquilla-bundle-update",
     activeCheckMs: recheckMs,
-    preserveInterval: !coordinated,
     enabled: isTauriRuntime() && !paused,
   })
 

@@ -302,7 +302,9 @@ build. Keep the previous compatible full archive available.
 | `AQUILLA_ENABLE_BACKGROUND_REFRESH` | Requires web refresh. Check focus restoration, multiple windows and pending work. |
 
 The project heartbeat carries a short worker deployment identifier. The
-worker can change before the website or desktop release is ready. Check the
-normal release endpoints again after publication and retain the 30-minute
-fallback for active clients. A hint cannot authorize a download or activation.
-Older shells keep their existing schedule.
+worker can change before the website or desktop release is ready. Visible browser tabs
+check every minute. Active desktop apps check for web bundles every five
+minutes and native installers every six hours. Hints can bring forward a
+browser or supported desktop bundle check. The next regular poll covers
+late publication. Older shells use the timed checks alone. A hint cannot
+authorize a download or activation.

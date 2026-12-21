@@ -2,8 +2,9 @@ import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { useSyncExternalStore } from "react"
 import { parseContentHash, servedBuildIdentity } from "@/lib/build-identity"
 import { readPublishedBuild } from "@/lib/published-build"
-import { scheduleDeploymentChecks, RELEASE_FALLBACK_MS } from "@/lib/release-hints"
+import { scheduleDeploymentChecks } from "@/lib/release-hints"
 
+const WEB_POLL_MS = 60_000
 let unsubscribe: (() => void) | undefined
 let lastCheck = -Infinity
 let checking: symbol | undefined
@@ -73,6 +74,10 @@ export function isNewBuildPublished(
 async function check() {
   const token = Symbol()
   checking = token
+  // An early hint or visibility check replaces the next scheduled poll.
+  // Otherwise the 30s dedupe window can skip a tick and leave a 90s gap.
+  if (timer) clearInterval(timer)
+  timer = setInterval(tick, WEB_POLL_MS)
   lastCheck = Date.now()
   try {
     const published = await readPublishedBuild(true)
@@ -97,12 +102,12 @@ function subscribe(listener: () => void) {
 }
 
 function startPolling() {
-  timer = setInterval(tick, RELEASE_FALLBACK_MS)
-  // The web asset deploy may finish after the worker switch.
-  unsubscribe = scheduleDeploymentChecks(tick, 2 * 60_000)
+  unsubscribe = scheduleDeploymentChecks(tick)
   window.addEventListener("online", tick)
   window.addEventListener("offline", onOffline)
   tick()
+  // A hidden or offline launch still needs a fallback.
+  timer ??= setInterval(tick, WEB_POLL_MS)
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange)
 }
 

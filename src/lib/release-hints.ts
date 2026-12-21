@@ -1,6 +1,5 @@
 // A worker deployment can precede web publication and the desktop watch.
 // Treat it solely as a reason to consult the normal update endpoints.
-export const RELEASE_FALLBACK_MS = 30 * 60_000
 const listeners = new Set<() => void>()
 const seen = new Set<string>()
 
@@ -21,21 +20,17 @@ export function onDeployment(listener: () => void): () => void {
 
 // Spread the fleet after a worker change. Combine overlapping hints without
 // pushing the first check back indefinitely. Manual checks never wait here.
-export function scheduleDeploymentChecks(check: () => void, followUpMs: number): () => void {
+export function scheduleDeploymentChecks(check: () => void): () => void {
   let first: ReturnType<typeof setTimeout> | undefined
-  let followUp: ReturnType<typeof setTimeout> | undefined
   const stop = onDeployment(() => {
     const jitter = Math.floor(Math.random() * 10_000)
     first ??= setTimeout(() => {
       first = undefined
       check()
     }, jitter)
-    clearTimeout(followUp)
-    followUp = setTimeout(check, followUpMs + jitter)
   })
   return () => {
     stop()
     clearTimeout(first)
-    clearTimeout(followUp)
   }
 }

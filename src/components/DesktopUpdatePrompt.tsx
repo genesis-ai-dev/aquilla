@@ -1,4 +1,3 @@
-import { RELEASE_FALLBACK_MS } from "@/lib/release-hints"
 import { useFocusPresence, useScheduledUpdateCheck } from "@/hooks/useScheduledUpdateCheck"
 import { useMeteredOffers } from "@/lib/offline/metered-download"
 import { useInstallerSpace } from "@/hooks/useInstallerSpace"
@@ -124,7 +123,7 @@ export function DesktopUpdatePrompt({
     coordinated,
     online: connected,
     onShellOutdated: requestShellCheck,
-    recheckMs: bundleRecheckMs ?? (coordinated ? RELEASE_FALLBACK_MS : undefined),
+    recheckMs: bundleRecheckMs,
     paused: !active || !hasRoom,
   })
   useMeteredOffers(connected === true && metered && !shellUpdate && hasRoom)
@@ -147,7 +146,6 @@ export function DesktopUpdatePrompt({
     online: connected,
     lockName: "aquilla-shell-update",
     activeCheckMs: recheckMs,
-    preserveInterval: !coordinated,
     enabled: isTauriRuntime() && active && hasRoom,
     restartKey: shellCheckNonce,
   })

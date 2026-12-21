@@ -3,6 +3,7 @@
 // document's focus, to useConnectivity, and to `navigator.connection`.
 import { useEffect, useRef } from "react"
 import {
+  ACTIVE_CHECK_MS,
   markPresence,
   PRESENCE_HEARTBEAT_MS,
   startUpdateCoordinator,
@@ -86,7 +87,6 @@ export interface ScheduledUpdateCheckOptions {
   activeCheckMs?: number
   /** Changing this restarts the loop, which checks at once — for "check again now". */
   restartKey?: number
-  preserveInterval?: boolean
   /** False suspends the channel entirely (nothing to offer, or not on desktop). */
   enabled?: boolean
   onPause?: (reason: PauseReason) => void
@@ -102,9 +102,8 @@ export function useScheduledUpdateCheck({
   online,
   lockName,
   allowFinalCheck = false,
-  activeCheckMs,
+  activeCheckMs = ACTIVE_CHECK_MS,
   restartKey = 0,
-  preserveInterval = false,
   enabled = true,
   onPause,
 }: ScheduledUpdateCheckOptions): void {
@@ -138,8 +137,9 @@ export function useScheduledUpdateCheck({
     const loop = startUpdateCoordinator({
       nextCheckAt: () => {
         const last = attempt.current
-        if (!preserveInterval || !last || last.key !== restartKey || last.at > Date.now()) return 0
-        return last.at + (activeCheckMs ?? 0)
+        // Re-enabling on focus keeps the original deadline. A new hint can advance it.
+        if (!last || last.key !== restartKey || last.at > Date.now()) return 0
+        return last.at + activeCheckMs
       },
       check: () => {
         if (pending.current) return pending.current
@@ -170,5 +170,5 @@ export function useScheduledUpdateCheck({
       document.removeEventListener("visibilitychange", wake)
       connection?.removeEventListener?.("change", wake)
     }
-  }, [enabled, lockName, allowFinalCheck, activeCheckMs, restartKey, preserveInterval])
+  }, [enabled, lockName, allowFinalCheck, activeCheckMs, restartKey])
 }

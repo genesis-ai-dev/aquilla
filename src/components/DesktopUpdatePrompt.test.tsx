@@ -182,6 +182,30 @@ describe("DesktopUpdatePrompt", () => {
     expect(commands.download).toHaveBeenCalledOnce()
   })
 
+  it.each([true, false])("checks the bundle every five minutes without polling the installer (coordinated=%s)", async (supported) => {
+    coordinated = supported
+    const commands = fakeCommands(null)
+    vi.useFakeTimers()
+    try {
+      const view = renderPrompt(commands)
+      const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+      await advance(0)
+      expect(commands.checkBundle).toHaveBeenCalledOnce()
+      await advance(299_999)
+      expect(commands.checkBundle).toHaveBeenCalledOnce()
+      await advance(1)
+      expect(commands.checkBundle).toHaveBeenCalledTimes(2)
+      await advance(600_000)
+      expect(commands.checkBundle).toHaveBeenCalledTimes(4)
+      expect(commands.download).toHaveBeenCalledOnce()
+      view.unmount()
+      await advance(300_000)
+      expect(commands.checkBundle).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("asks the bundle feed once per worker change without starting another native check", async () => {
     const commands = fakeCommands(null)
     renderPrompt(commands)
@@ -194,6 +218,28 @@ describe("DesktopUpdatePrompt", () => {
     expect(commands.checkBundle).toHaveBeenCalledTimes(2)
     expect(commands.download).toHaveBeenCalledOnce()
     expect(commands.restart).not.toHaveBeenCalled()
+  })
+
+  it("keeps the original deadlines while switching windows on a coordinated shell", async () => {
+    const commands = fakeCommands(null)
+    vi.useFakeTimers()
+    try {
+      const view = render(<DesktopUpdatePrompt commands={commands} />)
+      const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+      await advance(60_000)
+      for (focused of [false, true, false, true]) {
+        view.rerender(<DesktopUpdatePrompt commands={commands} />)
+        await advance(0)
+      }
+      await advance(239_999)
+      expect(commands.checkBundle).toHaveBeenCalledOnce()
+      await advance(1)
+      expect(commands.checkBundle).toHaveBeenCalledTimes(2)
+      expect(commands.download).toHaveBeenCalledOnce()
+      view.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("keeps legacy archive and installer intervals across repeated focus changes", async () => {

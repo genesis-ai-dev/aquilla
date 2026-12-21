@@ -12,14 +12,28 @@
 // transcribed. Only Transcribe all's choice of what to send reads this — the
 // Transcribe view and the timeline show what they showed before.
 //
-// - A FAILED record does not count: that save is not coming, so the recording
-//   is eligible again and nothing is lost.
+// - A REFUSED save (a 4xx) does not count: it is not coming, so the recording
+//   is eligible again and nothing is lost. One that failed on the network or a
+//   5xx is sent again on reconnect, so it still counts.
 // - The NEWEST queued write for a recording decides, so a queued Clear after a
 //   queued transcription leaves it to do.
 // - Another device's queue is invisible here; its transcript counts once it
 //   reaches the server and this device reads it.
 
 import { getOutboxFileAudioRecords, type OutboxRecord } from "@/lib/sync/outbox"
+
+/**
+ * A save that will never arrive: refused with a 4xx, which fails the same way
+ * every time. A `failed` record whose last error was a network drop (status 0)
+ * or a 5xx is put back in the queue on the next reconnect
+ * (`requeueTransientlyFailedOutboxEvents`), so it is still coming. The same
+ * rule as `isPermanentlyRefused` in useRefusedFileEvents.ts.
+ */
+function refusedForGood(record: OutboxRecord): boolean {
+  if ((record.status ?? "pending") !== "failed") return false
+  const status = record.lastError?.status
+  return status !== undefined && status >= 400 && status < 500
+}
 
 /** The key for one recording on one line. */
 export function queuedTranscriptKey(cellId: string, audioId: string): string {
@@ -33,7 +47,7 @@ export function queuedTranscriptKey(cellId: string, audioId: string): string {
 export function queuedTranscriptsFrom(records: readonly OutboxRecord[], fileIds?: ReadonlySet<string>): Set<string> {
   const newest = new Map<string, boolean>()
   for (const record of records) {
-    if ((record.status ?? "pending") !== "pending") continue
+    if (refusedForGood(record)) continue
     const event = record.event
     if (event.kind !== "cell.audio.attach" || !event.cellId) continue
     if (fileIds && (!event.fileId || !fileIds.has(event.fileId))) continue

@@ -88,11 +88,21 @@ describe("AQU-2523 — Transcribe all and this device's queued transcripts", () 
     expect(await sentCellIds([cell("m1", "src-1", { medium: "media" })])).toEqual([])
   })
 
-  it("sends it again once that save has failed, so nothing is lost", async () => {
+  it("sends it again once that save was refused (a 4xx), so nothing is lost", async () => {
     const event = wordsEvent("c1", "take-c1", { timings: WORDS })
     await enqueueOutboxEvent(event)
     await quarantineOutboxEvents([event.id], { status: 403, reason: "HTTP 403" })
     expect(await sentCellIds([cell("c1", "take-c1")])).toEqual(["c1"])
+  })
+
+  it("still counts a save that failed on the network or a 5xx: it is sent again on reconnect", async () => {
+    const dropped = wordsEvent("c1", "take-c1", { timings: WORDS })
+    const serverDown = wordsEvent("c2", "take-c2", { timings: WORDS })
+    await enqueueOutboxEvent(dropped)
+    await enqueueOutboxEvent(serverDown)
+    await quarantineOutboxEvents([dropped.id], { status: 0, reason: "malformed response" })
+    await quarantineOutboxEvents([serverDown.id], { status: 503, reason: "HTTP 503" })
+    expect(await sentCellIds([cell("c1", "take-c1"), cell("c2", "take-c2")])).toEqual([])
   })
 
   it("goes by the newest queued write: a Clear after the transcription leaves it to do", async () => {

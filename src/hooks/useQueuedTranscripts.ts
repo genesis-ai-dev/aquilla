@@ -4,8 +4,10 @@
 
 import { useEffect, useState } from "react"
 import { peekOutboxShared, subscribeToOutbox } from "@/lib/sync/outbox"
-import { queuedTranscriptsFrom } from "@/lib/audio/queued-transcripts"
+import { queuedTranscriptsFrom, readQueuedTranscripts } from "@/lib/audio/queued-transcripts"
 
+/** The shared read's size, as the cell store reads it. */
+const PEEK_LIMIT = 2000
 const NONE: ReadonlySet<string> = new Set()
 
 function sameKeys(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
@@ -30,9 +32,15 @@ export function useQueuedTranscripts(projectId: string | null | undefined, fileI
     let cancelled = false
     const fileIds = new Set([fileId])
     const refresh = async () => {
-      const all = await peekOutboxShared(2000).catch(() => [])
+      const all = await peekOutboxShared(PEEK_LIMIT).catch(() => [])
       if (cancelled) return
-      const next = queuedTranscriptsFrom(all.filter((r) => r.event.projectId === projectId), fileIds)
+      // A queue longer than the shared read (a big offline queue, another
+      // project's import) may hold this file's saves past its end: read this
+      // file's records in full then, as the run does.
+      const next = all.length >= PEEK_LIMIT
+        ? await readQueuedTranscripts(projectId, fileIds)
+        : queuedTranscriptsFrom(all.filter((r) => r.event.projectId === projectId), fileIds)
+      if (cancelled) return
       setQueued((prev) => (sameKeys(prev, next) ? prev : next.size === 0 ? NONE : next))
     }
     void refresh()

@@ -14140,22 +14140,30 @@ export function ProjectWorkspace() {
   // server count as made, as Transcribe all itself counts them. The file the
   // recordings are on: the audio-cue sibling's, when there is one.
   const queuedTranscripts = useQueuedTranscripts(project?.id, audioCueCells ? (audioCueSibling?.id ?? null) : activeFileId)
-  const audioCounts = useMemo(() => {
-    if (!activeFileId) return { untranscribed: 0, unsynthesized: 0, voiceChangeable: 0 }
+  // Its own memo: the queued set changes with every row a run saves, and the
+  // voice plan below need not be redone for that.
+  const untranscribedCount = useMemo(() => {
+    if (!activeFileId) return 0
     // The cue list is already merged with its own file's attachments, and it
     // includes the ~10 heard lines an episode that no subtitle is linked to —
     // a take on one of those needs transcribing like any other.
-    const holders = audioCueCells ?? batchAudioCells
     let untranscribed = 0
-    for (const c of holders) if (needsTranscription(c, queuedTranscripts)) untranscribed++
+    for (const c of audioCueCells ?? batchAudioCells) if (needsTranscription(c, queuedTranscripts)) untranscribed++
+    return untranscribed
+  }, [activeFileId, batchAudioCells, audioCueCells, queuedTranscripts])
+  const voiceChangeableCount = useMemo(() => {
+    if (!activeFileId) return 0
     // Includes takes already in the current voice, so the menu stays and the
     // confirmation can say there is nothing left to convert.
-    const plan = planChangeVoiceAll(holders, tts.laneSettings)
+    const plan = planChangeVoiceAll(audioCueCells ?? batchAudioCells, tts.laneSettings)
     // AQU-2499 (review, Nov 9): and lines whose recording other lines share,
     // so the confirmation can say why they are left alone.
-    const voiceChangeable = plan.targets.length + plan.skipped["up-to-date"] + plan.skipped.shared
-    return { untranscribed, unsynthesized: synthTargets.length, voiceChangeable }
-  }, [activeFileId, batchAudioCells, audioCueCells, synthTargets, tts.laneSettings, queuedTranscripts])
+    return plan.targets.length + plan.skipped["up-to-date"] + plan.skipped.shared
+  }, [activeFileId, batchAudioCells, audioCueCells, tts.laneSettings])
+  const audioCounts = useMemo(
+    () => ({ untranscribed: untranscribedCount, unsynthesized: activeFileId ? synthTargets.length : 0, voiceChangeable: voiceChangeableCount }),
+    [activeFileId, untranscribedCount, synthTargets, voiceChangeableCount],
+  )
 
   /**
    * AQU-490: the lines the bulk audio validation covers. On a file with an

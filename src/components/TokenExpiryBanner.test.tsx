@@ -92,3 +92,16 @@ it("switches to the expired message at the deadline and reports a later failed u
   await act(async () => { await vi.advanceTimersByTimeAsync(hour) })
   expect(screen.getByRole("status")).toHaveTextContent(/request failed/)
 })
+
+it("drops a stale advance deadline offline and fetches the expired notice on reconnect", async () => {
+  vi.useFakeTimers()
+  lookup.mockResolvedValueOnce(notice(1)).mockRejectedValue(new Error("offline"))
+  render(app())
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(screen.getByRole("status")).toHaveTextContent(/expires on/)
+  await act(async () => { await vi.advanceTimersByTimeAsync(hour + 200) })
+  expect(screen.queryByRole("status")).toBeNull()
+  lookup.mockResolvedValue({ next: null, expired: [expired] })
+  await act(async () => { fireEvent(window, new Event("online")) })
+  expect(screen.getByRole("status")).toHaveTextContent(/has expired/)
+})

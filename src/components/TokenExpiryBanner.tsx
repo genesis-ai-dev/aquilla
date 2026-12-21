@@ -15,12 +15,16 @@ export function TokenExpiryBanner({ jwt }: { jwt: string }) {
   const [revision, setRevision] = useState(0)
   const expiry = notices?.next?.expiresAt
 
-  // Refresh at the deadline even if the advance warning was dismissed.
+  // Retire stale advance text even if an offline refresh cannot replace it.
+  // Only the server can confirm which expired credentials remain actionable.
   useEffect(() => {
     if (!expiry) return
     const delay = Date.parse(expiry) - Date.now()
     if (delay <= 0) return
-    const timer = window.setTimeout(() => setRevision(value => value + 1), delay + 100)
+    const timer = window.setTimeout(() => {
+      setNotices(current => current?.next?.expiresAt === expiry ? { ...current, next: null } : current)
+      setRevision(value => value + 1)
+    }, delay + 100)
     return () => window.clearTimeout(timer)
   }, [expiry])
 

@@ -131,3 +131,30 @@ it("limits new arrivals on the same UTC day per owner and delivers a still-due i
   expect(send.mock.calls[2][0].text).toContain("later_1")
   expect(send.mock.calls[2][0].text).not.toContain("aqk_display")
 })
+
+it("rechecks recipients and revocations while a batch is in flight", async () => {
+  await seedUser(2, "other")
+  await seedUser(3, "third")
+  await db.prepare("UPDATE users SET email = username || '@aquilla.app', email_verified_at = now()").run()
+  await db.prepare(`INSERT INTO api_credentials (id,user_id,name,token_prefix,token_hash,mode,expires_at)
+    SELECT gen_random_uuid(),id::text,'personal','other_' || id,'hash_' || id,'ask',now() + interval '1 day'
+    FROM users WHERE id > 1`).run()
+  send.mockImplementationOnce(async message => {
+    const first = message.to[0]
+    const others = ["owner", "other", "third"].filter(name => name + "@aquilla.app" !== first)
+    await db.prepare("UPDATE users SET email_verified_at = NULL WHERE username = ?").bind(others[0]).run()
+    await db.prepare("UPDATE api_credentials SET revoked_at = now() WHERE user_id = (SELECT id::text FROM users WHERE username = ?)").bind(others[1]).run()
+    return { messageId: "mock" }
+  })
+  await run()
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it("does not record delivery when the mail binding drops a suppressed recipient", async () => {
+  send.mockResolvedValueOnce({ messageId: "" })
+  await run()
+  expect(await db.prepare("SELECT user_id FROM token_reminder_state WHERE sent_on IS NOT NULL").first()).toBeNull()
+  await db.prepare("UPDATE token_reminder_state SET retry_at = now() - interval '1 minute'").run()
+  await run()
+  expect(send).toHaveBeenCalledTimes(2)
+})

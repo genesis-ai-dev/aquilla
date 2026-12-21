@@ -164,9 +164,13 @@ function useOrgsAndProjects(jwt: string | null): {
 }
 
 export function ApiTokensSection() {
-  const t = useT()
   const { session } = useFrontierSession()
-  const jwt = session?.jwt ?? null
+  // Clear rows, pending dialogs and any show-once secret on account changes.
+  return session?.jwt ? <OwnerTokens key={session.username} jwt={session.jwt} /> : null
+}
+
+function OwnerTokens({ jwt }: { jwt: string }) {
+  const t = useT()
   const {
     orgs,
     projects,
@@ -212,10 +216,6 @@ export function ApiTokensSection() {
   }, [knownCount])
 
   useEffect(() => {
-    if (!jwt) {
-      setCredentials(null)
-      return
-    }
     let cancelled = false
     setLoading(true)
     setError(null)
@@ -233,8 +233,6 @@ export function ApiTokensSection() {
       cancelled = true
     }
   }, [jwt, refreshKey])
-
-  if (!jwt) return null
 
   function refresh() {
     setRefreshKey((k) => k + 1)

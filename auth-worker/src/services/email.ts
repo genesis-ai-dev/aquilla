@@ -1029,7 +1029,7 @@ export interface TokenReminder {
   oauth: boolean
 }
 
-export async function sendTokenExpiryEmail(env: Env, email: string, items: TokenReminder[]): Promise<void> {
+export async function sendTokenExpiryEmail(env: Env, email: string, items: TokenReminder[]): Promise<boolean> {
   const settings = new URL("/preferences/api-tokens", env.BASE_URL || "https://aquilla.app")
   const lines = items.map(item => {
     const when = item.days === 0 ? "expired" : "expires"
@@ -1043,11 +1043,13 @@ export async function sendTokenExpiryEmail(env: Env, email: string, items: Token
   const actions = []
   if (items.some(item => !item.oauth)) actions.push("Open Preferences → API tokens → New token. Replace personal tokens in the integrations that use them.")
   if (items.some(item => item.oauth)) actions.push("Reconnect your agent from its app to keep using Aquilla.")
-  await env.EMAIL!.send({
+  const result = await env.EMAIL!.send({
     from: env.EMAIL_FROM || "noreply@support.aquilla.app",
     replyTo: env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO,
     to: [email],
     subject,
     text: [lines.join("\n"), ...actions, settings.href, "No action is needed for tokens you no longer use."].join("\n\n"),
   })
+  // The suppression wrapper returns an empty ID if it dropped the recipient.
+  return Boolean(result.messageId)
 }

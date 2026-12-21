@@ -25,7 +25,7 @@ describe('authentication', () => {
         body.client_id === 'test-client-id' &&
         body.client_secret === 'test-client-secret' &&
         body.code_verifier === 'the-verifier')
-      .reply(200, { access_token: 'aqk_new', token_type: 'Bearer' });
+      .reply(200, { access_token: 'aqk_new', token_type: 'Bearer', expires_in: 7776000 });
 
     const result = await appTester(App.authentication.oauth2Config.getAccessToken, {
       inputData: {
@@ -54,11 +54,12 @@ describe('authentication', () => {
     scope.done();
   });
 
-  it('asks the user to reconnect on 401, because tokens never expire and a 401 means the grant was revoked', async () => {
-    api().get(`${API}/me`).reply(401, { error: { code: 'unauthorized', message: 'revoked' } });
+  it.each(['expired', 'revoked'])('asks the user to reconnect on 401 for a %s token', async (reason) => {
+    api().get(`${API}/me`).reply(401, { error: { code: 'unauthorized', message: reason } });
 
     await expect(appTester(App.authentication.test, bundleWith())).rejects.toMatchObject({
       name: 'ExpiredAuthError',
+      message: expect.stringMatching(/expired or been revoked.*Reconnect/),
     });
   });
 

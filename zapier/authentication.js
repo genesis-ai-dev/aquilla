@@ -4,8 +4,8 @@ const { identityBase, apiBase } = require('./lib/config');
 
 // OAuth2 auth-code + PKCE against the Aquilla identity worker. Zapier is a
 // confidential client: the token exchange also sends the client secret
-// (client_secret_post). Tokens do not expire and there is no refresh token;
-// a revoked token surfaces as a 401, which beforeRequest/afterResponse map to
+// (client_secret_post). New tokens last 90 days. There is no refresh token.
+// Expiry or revocation can cause a 401, which the middleware maps to
 // ExpiredAuthError so Zapier asks the user to reconnect.
 const getAccessToken = async (z, bundle) => {
   const response = await z.request({

@@ -6,7 +6,7 @@
 // at all) has to be legible at a glance, which is display logic with its own
 // rules, not list plumbing.
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Building2, Eye, Folder, Globe, Pencil } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { fmtShortCalendarDate } from "@/lib/format-date"
@@ -76,8 +76,19 @@ export function CredentialRow({
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   const revoked = Boolean(credential.revokedAt)
-  const expired =
-    !revoked && Boolean(credential.expiresAt) && new Date(credential.expiresAt!).getTime() <= Date.now()
+  const deadline = credential.expiresAt ? Date.parse(credential.expiresAt) : Infinity
+  const remaining = deadline - Date.now()
+  const expired = !revoked && remaining <= 0
+  const approaching = remaining <= 7 * 86400_000
+  // Re-render at the two boundaries even when settings stays open. Long
+  // timeouts overflow in browsers, so recheck distant deadlines in stages.
+  const [, tick] = useState(0)
+  useEffect(() => {
+    if (revoked || !Number.isFinite(remaining) || remaining <= 0) return
+    const delay = approaching ? remaining : remaining - 7 * 86400_000
+    const timer = window.setTimeout(() => tick(n => n + 1), Math.min(delay, 2_000_000_000))
+    return () => window.clearTimeout(timer)
+  }, [revoked, remaining, approaching])
   // AQU-1242: on a read-only token the mode badge would be a lie by omission —
   // `mode` is never consulted, so showing "ask" suggests writes are merely
   // gated rather than impossible. One badge, the true one.
@@ -132,7 +143,7 @@ export function CredentialRow({
         {expired && <p className="text-xs text-muted-foreground">
           {t(credential.oauth ? "onboarding.apiTokens.reconnect" : "onboarding.apiTokens.replace")}
         </p>}
-        {!revoked && !expired && credential.expiresAt && Date.parse(credential.expiresAt) <= Date.now() + 7 * 86400_000 && (
+        {!revoked && !expired && approaching && (
           <Button size="sm" variant="outline" disabled={saving} onClick={async () => {
             setSaving(true)
             setFailed(false)

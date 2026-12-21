@@ -29,9 +29,8 @@ const errorMessage = (response) =>
 
 const errorCode = (response) => String(errorBody(response).code || 'error');
 
-// A revoked or unknown token. The API answers 401, or 403 permission_denied
-// "invalid or missing API credential" on some routes. Tokens never expire, so
-// either one means the user revoked the grant in Aquilla.
+// An expired, revoked or unknown token. The API answers 401, or 403 permission_denied
+// "invalid or missing API credential" on some routes.
 const isDeadCredential = (response) =>
   response.status === 401 ||
   (response.status === 403 &&
@@ -41,7 +40,7 @@ const isDeadCredential = (response) =>
 const handleErrors = (response, z) => {
   if (isDeadCredential(response)) {
     throw new z.errors.ExpiredAuthError(
-      'Aquilla no longer accepts this connection. It may have been revoked in Preferences → API tokens. Reconnect your Aquilla account.',
+      'Aquilla no longer accepts this connection. The token may have expired or been revoked. Reconnect your Aquilla account.',
     );
   }
   // Callers that handle a status themselves (the 428 on commit) opt out.

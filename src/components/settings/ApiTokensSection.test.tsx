@@ -8,7 +8,7 @@
 // the server will just 403 on anyway with no warning up front.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import { pickSelectOption } from "@/test-utils/select"
 import { pickComboboxOption } from "@/test-utils/combobox"
 import { ApiTokensSection } from "./ApiTokensSection"
@@ -744,4 +744,29 @@ it("lets owners hide advance reminders and directs them to replace expired crede
   expect(updateTokenNotice).toHaveBeenCalledWith("test-jwt", { id: due.id, acknowledged: true })
   fireEvent.click(await screen.findByRole("button", { name: "Show reminder again" }))
   expect(updateTokenNotice).toHaveBeenCalledWith("test-jwt", { id: due.id, acknowledged: false })
+})
+
+it("removes the previous owner's credentials immediately during an account switch", async () => {
+  const view = render(<ApiTokensSection />)
+  await screen.findByText(ASK_CREDENTIAL.name)
+  const previous = mockUseFrontierSession()
+  mockUseFrontierSession.mockReturnValue({ ...previous, session: { ...previous.session!, username: "second", jwt: "second-jwt" } })
+  mockListCredentials.mockReturnValue(new Promise(() => {}))
+  view.rerender(<ApiTokensSection />)
+  expect(screen.queryByText(ASK_CREDENTIAL.name)).toBeNull()
+})
+
+it("switches an open token settings row to expired without reloading", async () => {
+  vi.useFakeTimers()
+  try {
+    mockListCredentials.mockResolvedValue([{ ...ASK_CREDENTIAL, expiresAt: new Date(Date.now() + 60000).toISOString() }])
+    render(<ApiTokensSection />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText("Hide reminder until expiry")).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(60100) })
+    expect(screen.getByText(/Choose New token/)).toBeInTheDocument()
+    expect(screen.queryByText("Hide reminder until expiry")).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
 })

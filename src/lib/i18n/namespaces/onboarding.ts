@@ -577,6 +577,9 @@ export const onboarding = defineNamespace({
     "onboarding.apiTokens.orgPlaceholder": "No organization (personal)",
     "onboarding.apiTokens.orgHint": "Only orgs where you're at least a contributor are listed.",
     "onboarding.apiTokens.projectPlaceholder": "No project (org-wide)",
+    "onboarding.apiTokens.personalReminder": "API token {prefix}… expires on {date}. Replace it in your integrations before then.",
+    "onboarding.apiTokens.oauthReminder": "Agent token {prefix}… expires on {date}. Reconnect your agent to keep using it.",
+    "onboarding.apiTokens.manage": "Manage API tokens",
     "onboarding.apiTokens.noExpiryWarning": "This token never expires. Anyone who gets it can use its permissions until you revoke it or reset your password. Choose an expiry date to limit this risk.",
     "onboarding.apiTokens.expiryLabel": "Expiry",
     // AQU-1180 — the mint screen has to say in plain words what turning this on
@@ -806,6 +809,17 @@ export const onboarding = defineNamespace({
       "onboarding.apiTokens.uncollected.alreadyCollected": {
         description:
           "Error when the user revokes a waiting agent connection that was already picked up or has expired. 'Your tokens' is the heading of the token list on the same page.",
+      },
+      "onboarding.apiTokens.personalReminder": {
+        description: "Banner for the owner of an expiring personal API token.",
+        placeholders: { prefix: "First characters of the token. Do not translate.", date: "Localized expiry date and time." },
+      },
+      "onboarding.apiTokens.oauthReminder": {
+        description: "Banner telling the user to reconnect an agent with an expiring OAuth token.",
+        placeholders: { prefix: "First characters of the token. Do not translate.", date: "Localized expiry date and time." },
+      },
+      "onboarding.apiTokens.manage": {
+        description: "Link from an expiry reminder to API token preferences.",
       },
       "onboarding.apiTokens.noExpiryWarning": {
         description: "Security warning shown only when creating a personal API token without an expiry date.",

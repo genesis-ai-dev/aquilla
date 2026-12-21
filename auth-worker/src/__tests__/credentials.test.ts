@@ -550,3 +550,26 @@ describe("POST /api/v2/credentials — canCreateProjects opt-in", () => {
     expect(res.status).toBe(expectedStatus)
   })
 })
+
+it("shows only the signed-in user's next active expiry even without a usable email", async () => {
+  await seedUser(1, "alice")
+  await seedUser(2, "bob")
+  const headers = authHeader(await jwtFor("alice"))
+  const read = async () => (await app.request("/api/v2/credentials/next-expiry", { headers }, env)).json()
+  async function issue(username: string, days: number) {
+    const expiresAt = new Date(Date.now() + days * 86400_000).toISOString()
+    const response = await mint(username, { name: "integration", mode: "ask", expiresAt })
+    expect(response.status).toBe(201)
+    return ((await response.json()) as CreateResponse).credential
+  }
+  await issue("bob", 1)
+  await issue("alice", 15)
+  await mint("alice", { name: "permanent", mode: "ask" })
+  const revoked = await issue("alice", 2)
+  await env.AQUILLA_PG.prepare("UPDATE api_credentials SET revoked_at = now() WHERE id = ?").bind(revoked.id).run()
+  expect(await read()).toEqual({ next: null })
+  await issue("alice", 14)
+  const first = await issue("alice", 3)
+  await env.AQUILLA_PG.prepare("UPDATE users SET email = 'invalid' WHERE id = 1").run()
+  expect(await read()).toEqual({ next: { prefix: first.tokenPrefix, expiresAt: first.expiresAt, oauth: false } })
+})

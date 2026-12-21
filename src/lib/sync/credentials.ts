@@ -8,6 +8,20 @@
 import { AUTH_BASE } from "../frontier/auth"
 import { fetchWithTimeout } from "../frontier/orgs"
 
+export interface TokenExpiry {
+  expiresAt: string
+  prefix: string
+  oauth: boolean
+}
+
+export async function nextTokenExpiry(jwt: string): Promise<TokenExpiry | null> {
+  const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/credentials/next-expiry`, {
+    headers: { Authorization: `Bearer ${jwt}` },
+  })
+  if (!response.ok) throw new Error(`Token reminder unavailable: HTTP ${response.status}`)
+  return ((await response.json()) as { next: TokenExpiry | null }).next
+}
+
 export type CredentialMode = "ask" | "act"
 
 /** AQU-1242: the token's write ceiling. `"read"` refuses every write surface on

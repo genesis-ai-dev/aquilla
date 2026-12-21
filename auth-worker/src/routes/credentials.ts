@@ -299,6 +299,20 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
   return c.json({ token, credential: toDto(row) }, 201)
 })
 
+// App-wide reminder. Return only the next deadline for this user, even if
+// their email is missing, unverified or suppressed.
+credentials.get("/next-expiry", authMiddleware, async (c) => {
+  const row = await c.env.AQUILLA_PG.prepare(
+    `SELECT expires_at, token_prefix, oauth_resource IS NOT NULL AS oauth
+       FROM api_credentials
+      WHERE user_id = ? AND revoked_at IS NULL AND expires_at > now()
+        AND expires_at <= now() + interval '336 hours'
+      ORDER BY expires_at, id LIMIT 1`,
+  ).bind(String(c.get("user").id)).first<{ expires_at: string; token_prefix: string; oauth: boolean }>()
+  c.header("Cache-Control", "private, no-store")
+  return c.json({ next: row && { expiresAt: row.expires_at, prefix: row.token_prefix, oauth: row.oauth } })
+})
+
 credentials.get("/", authMiddleware, async (c) => {
   const user = c.get("user")
   const result = await c.env.AQUILLA_PG.prepare(

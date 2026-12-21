@@ -119,6 +119,16 @@ export default defineConfig(({ mode }) => ({
     catalogAssets(),
     {
       name: "build-identity",
+      // The dev server has no writeBundle step. Give reconnect recovery
+      // the same identity as the served HTML instead of the SPA fallback.
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          if (req.method !== "GET" || req.url?.split("?")[0] !== "/version.json") return next()
+          res.setHeader("Content-Type", "application/json")
+          res.setHeader("Cache-Control", "no-store")
+          res.end(JSON.stringify({ sha: buildSha, branch: buildBranch, builtAt: buildDate }))
+        })
+      },
       // AQU-1023 / AQU-2993: the build's identity goes into the document it is
       // served as, so an already-loaded tab keeps reporting the build it
       // actually loaded and a release published afterwards cannot impersonate

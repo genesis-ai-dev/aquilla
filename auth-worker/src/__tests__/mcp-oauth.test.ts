@@ -159,11 +159,12 @@ describe("consent → token → Agent API credential", () => {
     expect(response.headers.get("cache-control")).toBe("no-store")
     const token = (await response.json()) as { access_token: string; token_type: string; scope: string; expires_in?: number }
     expect(token).toMatchObject({ token_type: "Bearer", scope: "act" })
-    expect(token.expires_in).toBeUndefined()
+    expect(token.expires_in).toBe(90 * 86400)
     expect(await validateApiCredential(env.AQUILLA_PG, token.access_token, undefined, RESOURCE))
       .toMatchObject({ userId: "1", mode: "act", projectId: null, orgId: null, orgIds: ["10"], oauthResource: RESOURCE })
-    const credential = await env.AQUILLA_PG.prepare("SELECT id, name, expires_at FROM api_credentials").first<{ id: string; name: string; expires_at: null }>()
-    expect(credential).toMatchObject({ name: "ChatGPT", expires_at: null })
+    const credential = await env.AQUILLA_PG.prepare("SELECT id, name, expires_at FROM api_credentials").first<{ id: string; name: string; expires_at: string }>()
+    expect(credential?.name).toBe("ChatGPT")
+    expect(Math.abs(new Date(credential!.expires_at).getTime() - Date.now() - 90 * 86400_000)).toBeLessThan(10_000)
 
     // Only hashes persist.
     const rows = JSON.stringify(await env.AQUILLA_PG.prepare("SELECT * FROM mcp_oauth_codes").all())
@@ -172,6 +173,20 @@ describe("consent → token → Agent API credential", () => {
     const revoked = await app.request(`/api/v2/credentials/${credential!.id}`, { method: "DELETE", headers: authHeader(jwt) }, oauthEnv)
     expect(revoked.status).toBe(200)
     expect(await validateApiCredential(env.AQUILLA_PG, token.access_token, undefined, RESOURCE)).toBeNull()
+  })
+
+  it("rejects an expired token and accepts a fresh connection", async () => {
+    const jwt = await seed()
+    async function connect() {
+      const { code } = await approveFor(jwt)
+      const response = await redeem(tokenFields(code))
+      expect(response.status).toBe(200)
+      return ((await response.json()) as { access_token: string }).access_token
+    }
+    const first = await connect()
+    await env.AQUILLA_PG.prepare("UPDATE api_credentials SET expires_at = now() - interval '1 second'").run()
+    expect(await validateApiCredential(env.AQUILLA_PG, first, undefined, RESOURCE)).toBeNull()
+    expect(await validateApiCredential(env.AQUILLA_PG, await connect(), undefined, RESOURCE)).not.toBeNull()
   })
 
   it("treats a replayed code as a leak: refuses it and revokes the first credential", async () => {

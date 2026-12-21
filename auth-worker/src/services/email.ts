@@ -769,6 +769,26 @@ export async function sendAccountLinkEmail(
   }
 }
 
+export async function sendPasswordResetConfirmation(env: Env, email: string): Promise<void> {
+  if (!env.EMAIL || !isReplyableEmail(email)) return
+  const text = [
+    "Your Aquilla password was reset. We revoked all your API tokens.",
+    "Reconnect any agents you use. To replace a personal token, open Preferences → API tokens and create a new token.",
+    "If you didn’t reset your password, contact Aquilla support immediately.",
+  ].join("\n\n")
+  try {
+    await env.EMAIL.send({
+      from: env.EMAIL_FROM || "noreply@support.aquilla.app",
+      replyTo: env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO,
+      to: [email],
+      subject: "Your Aquilla password was reset",
+      text,
+    })
+  } catch {
+    console.warn("[password-reset] Could not send reset confirmation")
+  }
+}
+
 export async function sendPasswordResetEmail(
   env: Env,
   toEmail: string,

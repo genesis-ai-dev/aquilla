@@ -11,9 +11,8 @@
 //
 // The access token is an ordinary API credential (same table, same revoke
 // button, with a saved organization allowlist and live-role checks on every call).
-// It does not expire and there is no refresh token — the same contract as the
-// device flow (agent-connect.ts), so a connected host keeps working until the
-// human revokes it under Preferences → API tokens.
+// New tokens last 90 days. Hosts reconnect through consent after expiry.
+// Existing credentials keep their original expiry, including null.
 //
 // AQU-2504 adds one opt-in beside the org picker: a platform admin with an
 // active step-up elevation may approve SUPPORT ACCESS instead of choosing orgs.
@@ -54,6 +53,7 @@ type Mode = "ask" | "act"
 type Access = "read" | "write"
 
 const MCP_RESOURCE_SUFFIX = "/api/v1/external/mcp"
+const ACCESS_TOKEN_SECONDS = 90 * 24 * 60 * 60
 const CODE_TTL = "5 minutes"
 const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/
 
@@ -412,13 +412,13 @@ mcpOAuthPublicRoutes.post("/oauth/token", bodyLimit({ maxSize: 8192 }), noStore,
        (id, user_id, name, token_prefix, token_hash, mode, access, org_id, project_id, expires_at, org_ids,
         oauth_resource, support_access, support_access_until)
        SELECT ?, user_id, client_name, ?, ?, mode, access,
-              org_id, project_id, NULL, org_ids, COALESCE(resource, ?), support_access,
+              org_id, project_id, now() + (? || ' seconds')::interval, org_ids, COALESCE(resource, ?), support_access,
               CASE WHEN support_access THEN now() + (? || ' hours')::interval ELSE NULL END
        FROM claimed RETURNING id`,
   ).bind(credentialId, codeHash, credentialId, minted.tokenPrefix, minted.tokenHash,
-    oauthResourceFor(c.env, issuer), String(supportAccessHours(c.env))).first()
+    String(ACCESS_TOKEN_SECONDS), oauthResourceFor(c.env, issuer), String(supportAccessHours(c.env))).first()
   if (!credential) return invalidGrant()
-  return c.json({ access_token: minted.token, token_type: "Bearer", scope: row.mode })
+  return c.json({ access_token: minted.token, token_type: "Bearer", expires_in: ACCESS_TOKEN_SECONDS, scope: row.mode })
 })
 
 // ── Session surface for the SPA consent page ───────────────────────────────

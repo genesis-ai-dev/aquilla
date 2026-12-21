@@ -39,6 +39,7 @@ describe("OAuth consent for MCP hosts", () => {
   it("approves selected organizations in fixed act mode and returns to the client", async () => {
     mount()
     const allow = await screen.findByRole("button", { name: "Allow access" })
+    expect(screen.getByText(/Access expires in 90 days/)).toBeInTheDocument()
     // Nothing chosen yet: nothing to approve.
     expect(allow).toBeDisabled()
     expect(screen.queryByRole("radio")).not.toBeInTheDocument()

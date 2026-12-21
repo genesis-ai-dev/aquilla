@@ -18,7 +18,7 @@ import type {
 } from "../middleware/auth"
 import { authMiddleware } from "../middleware/auth"
 import { JWTService, SessionInvalidatedError, isPastHalfLife } from "../auth/jwt"
-import { sendPasswordResetEmail, sendVerificationEmail, sendWelcomeEmail } from "../services/email"
+import { sendPasswordResetConfirmation, sendPasswordResetEmail, sendVerificationEmail, sendWelcomeEmail } from "../services/email"
 import {
   absorbPasswordVerificationCost,
   hashPasswordWerkzeugScrypt,
@@ -1630,7 +1630,7 @@ auth.post(
       ), changed AS (
         UPDATE users SET password_hash=?, updated_at=now(),
           password_changed_at=now(), session_version=session_version+1
-        WHERE id IN (SELECT user_id FROM claimed) RETURNING id
+        WHERE id IN (SELECT user_id FROM claimed) RETURNING id, email
       ), revoked AS (
         UPDATE api_credentials SET revoked_at=COALESCE(revoked_at,now())
         WHERE user_id IN (SELECT id::text FROM changed) RETURNING id
@@ -1644,9 +1644,9 @@ auth.post(
       ), logged AS (
         INSERT INTO activity_logs(user_id,activity_type,description)
         SELECT id,'password_reset_completed','Password changed via reset link' FROM changed
-      ) SELECT id FROM changed`)
+      ) SELECT id, email FROM changed`)
         .bind(user.id, user.id, await sha256Hex(token), passwordHash)
-        .first<{ id: number }>()
+        .first<{ id: number; email: string | null }>()
       })
       if (!changed) return c.json({ error: "Invalid or expired token" }, 400)
       evictUserSessions(user.id)
@@ -1657,6 +1657,14 @@ auth.post(
           .bind(user.id)
           .run()
           .catch((err: unknown) => console.warn("[org-accounts] verify-on-setup failed (non-fatal):", err))
+      } else if (changed.email) {
+        const delivery = sendPasswordResetConfirmation(c.env, changed.email)
+        try {
+          c.executionCtx.waitUntil(delivery)
+        } catch {
+          // Direct requests in tests have no execution context.
+          await delivery
+        }
       }
 
       return c.json({ message: "Password reset successful" })

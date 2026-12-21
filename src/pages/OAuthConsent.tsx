@@ -180,6 +180,7 @@ function OAuthConsentContent() {
             {supportAccess ? null : (
               <p className="text-sm text-muted-foreground">{t("onboarding.oauth.scopeHint")}</p>
             )}
+            {!supportAccess && <p className="text-sm text-muted-foreground">{t("onboarding.oauth.expiry")}</p>}
             <p className="text-sm text-muted-foreground">{t("onboarding.oauth.validation")}</p>
             <p className="text-sm text-muted-foreground">{t("onboarding.connect.expiry")}</p>
             <p className="text-sm text-muted-foreground">{t("onboarding.oauth.return", { host: client.redirectHost })}</p>

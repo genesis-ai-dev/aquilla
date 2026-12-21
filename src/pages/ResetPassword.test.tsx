@@ -4,6 +4,9 @@ import { screen, waitFor, fireEvent } from "@testing-library/react"
 import { MemoryRouter, Routes, Route } from "react-router-dom"
 import { ResetPassword } from "./ResetPassword"
 
+const notify = vi.hoisted(() => vi.fn())
+vi.mock("@/components/ui/toast", () => ({ toast: { add: notify } }))
+
 const mockVerifyResetToken = vi.fn()
 const mockResetPassword = vi.fn()
 const mockRequestPasswordReset = vi.fn()
@@ -117,6 +120,8 @@ describe("ResetPassword — success path", () => {
     await waitFor(() => {
       expect(mockResetPassword).toHaveBeenCalledWith("tok123", "alice", "NewSecret99!")
     })
+    expect(screen.getByText(/revokes all your API tokens/i)).toBeInTheDocument()
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringMatching(/API tokens revoked/i) }))
     expect(mockLogin).toHaveBeenCalledWith("alice", "NewSecret99!")
     expect(navigate).toHaveBeenCalledWith(destination, { replace: true })
   })

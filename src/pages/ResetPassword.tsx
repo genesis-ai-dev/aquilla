@@ -1,3 +1,4 @@
+import { toast } from "@/components/ui/toast"
 import { SecurityCode } from "@/components/settings/AccountSecurity"
 import { passwordResetReturnTo } from "../../shared/password-reset-return-to"
 /**
@@ -249,6 +250,9 @@ export function ResetPassword() {
       try {
         if(factorRequired) await resetPassword(token, username, value.password, factorCode,recovery)
         else await resetPassword(token, username, value.password)
+        if (!firstPassword) {
+          toast.add({ type: "success", title: t("auth.resetPassword.tokensRevoked") })
+        }
         await login(username, value.password)
         navigate(returnTo ?? "/", { replace: true })
       } catch (err) {
@@ -316,6 +320,9 @@ export function ResetPassword() {
               }}
               className="flex flex-col gap-4"
             >
+              {!firstPassword && (
+                <p className="text-sm text-muted-foreground">{t("auth.resetPassword.tokenWarning")}</p>
+              )}
               <FieldGroup>
                 <form.Field
                   name="password"

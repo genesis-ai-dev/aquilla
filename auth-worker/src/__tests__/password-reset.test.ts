@@ -2,7 +2,7 @@ import * as passwordUtil from "../utils/password"
 import { env } from "cloudflare:test"
 import { describe, it, expect, vi } from "vitest"
 import app from "../index"
-import { sha256Hex } from "../../../db/shared/api-credentials"
+import { mintApiToken, sha256Hex, validateApiCredential } from "../../../db/shared/api-credentials"
 
 // End-to-end coverage for the account-recovery path. The /reset-password PAGE
 // (AQU-270) and the SPA edge fallback already make the email link reachable;
@@ -513,4 +513,37 @@ it("rolls back password, generation and reset-link consumption when a recovery s
   } finally { await env.AQUILLA_PG.prepare("ALTER TABLE activity_logs DROP CONSTRAINT audit_reject_reset").run() }
   expect((await reqJson("/api/v2/auth/password-reset/reset", { token:"rollback-link", username:"rollbackreset", new_password:"replacement-password-1" })).status).toBe(200)
   expect(await env.AQUILLA_PG.prepare("SELECT revoked_at IS NOT NULL AS revoked FROM api_credentials WHERE token_hash='audit-reset-hash'").first()).toEqual({revoked:true})
+})
+
+it("confirms a successful reset once and accepts only credentials minted afterwards", async () => {
+  const username = "resetnotice"
+  const email = "resetnotice@example.com"
+  await register(username, email, "original-password-1")
+  await seedToken(username, "notice-link", soon())
+  async function issueToken() {
+    const minted = await mintApiToken()
+    await env.AQUILLA_PG.prepare(
+      `INSERT INTO api_credentials(id,user_id,name,token_prefix,token_hash,mode)
+       SELECT ?,id::text,'notice',?,?,'ask' FROM users WHERE username=?`,
+    ).bind(crypto.randomUUID(), minted.tokenPrefix, minted.tokenHash, username).run()
+    return minted.token
+  }
+  const old = await issueToken()
+  expect(await validateApiCredential(env.AQUILLA_PG, old)).not.toBeNull()
+  const send = vi.fn(async () => ({ messageId: "confirmation" }))
+  const reset = (token: string) => app.request("/api/v2/auth/password-reset/reset", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, token, new_password: "replacement-password-1" }),
+  }, { ...env, EMAIL: { send } })
+  expect((await reset("wrong-link")).status).toBe(400)
+  expect(send).not.toHaveBeenCalled()
+  expect((await reset("notice-link")).status).toBe(200)
+  expect(send).toHaveBeenCalledOnce()
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({
+    to: [email],
+    text: expect.stringMatching(/revoked all your API tokens.*Reconnect.*Preferences → API tokens/s),
+  }))
+  expect(await validateApiCredential(env.AQUILLA_PG, old)).toBeNull()
+  expect(await validateApiCredential(env.AQUILLA_PG, await issueToken())).not.toBeNull()
 })

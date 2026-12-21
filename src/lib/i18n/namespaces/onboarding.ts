@@ -65,6 +65,7 @@ export const onboarding = defineNamespace({
     "onboarding.oauth.organizations": "Organizations",
     "onboarding.oauth.allOrganizations": "All current organizations",
     "onboarding.oauth.scopeHint": "Only organizations where you have maintainer access or higher appear here. Access includes their current and future projects. Organizations you join later require a new connection.",
+    "onboarding.oauth.expiry": "Access expires in 90 days. Reconnect from the app to continue using it.",
     "onboarding.oauth.validation": "Saving a change does not mark it as human-validated. Reviewers validate each translation version on its own.",
     "onboarding.oauth.approve": "Allow access",
     "onboarding.oauth.redirecting": "Returning you to {host}…",
@@ -866,6 +867,9 @@ export const onboarding = defineNamespace({
       },
       "onboarding.oauth.scopeHint": {
         description: "Consent note explaining the maintainer permission floor, access to future projects in selected organizations, and a new grant for later organizations.",
+      },
+      "onboarding.oauth.expiry": {
+        description: "Shown before approving a regular OAuth connection. Support access has a separate, shorter limit.",
       },
       "onboarding.oauth.validation": {
         description: "Consent note distinguishing saving a change from human linguistic validation of a specific translation version.",

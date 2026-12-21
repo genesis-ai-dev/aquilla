@@ -3373,7 +3373,7 @@ CREATE INDEX IF NOT EXISTS checking_links_project ON checking_links(project_id);
 CREATE TABLE IF NOT EXISTS published_bibles (
   token TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  file_id TEXT NOT NULL,
+  file_id TEXT,
   lane_id TEXT NOT NULL,
   created_by BIGINT NOT NULL REFERENCES users(id),
   name TEXT NOT NULL,

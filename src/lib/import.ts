@@ -745,7 +745,7 @@ function manifestWithOrigin(
   origins: ReadonlyMap<string, Record<string, unknown>> | undefined,
   fileName: string,
 ): object {
-  const origin = origins?.get(fileName.trim().toLowerCase())
+  const origin = origins?.get(fileName.trim().toLowerCase()) ?? origins?.get("*")
   return origin ? { ...manifest, origin } : manifest
 }
 

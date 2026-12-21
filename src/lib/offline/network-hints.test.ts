@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest"
-import { fetchIdentity, watchNetworkHints } from "./network-hints"
+import { fetchIdentity } from "./network-hints"
+import { watchNetworkHints } from "./network-observer"
 
 it("reports transitions and identity results without consuming application responses", async () => {
   const report = vi.fn()

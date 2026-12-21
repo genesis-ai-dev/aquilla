@@ -12,7 +12,7 @@
  */
 import { useSyncExternalStore } from "react"
 import { isTauriRuntime } from "./is-tauri"
-import { watchNetworkHints } from "./network-hints"
+import { watchNetworkHints } from "./network-observer"
 import { AUTH_BASE } from "@/lib/frontier/auth"
 
 interface ConnectivityChangedPayload {

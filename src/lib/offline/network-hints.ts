@@ -1,30 +1,16 @@
 // Hints carry no URLs, account data or credentials. Only the shell decides
 // whether the configured identity service is reachable.
-type Hint = "network" | "focus" | "success" | "failure" | "sync-failure" | "sync-open"
+export type Hint = "network" | "focus" | "success" | "failure" | "sync-failure" | "sync-open"
 let send: ((kind: Hint) => void) | undefined
 
-export function watchNetworkHints(notify: (kind: Hint) => void): () => void {
-  const network = () => {
-    syncHints.clear()
-    report("network")
-  }
-  const focus = () => { if (!document.hidden) report("focus") }
-  window.addEventListener("online", network)
-  window.addEventListener("offline", network)
-  window.addEventListener("focus", focus)
-  document.addEventListener("visibilitychange", focus)
+export function connectNetworkHints(notify: (kind: Hint) => void): () => void {
   syncHints.clear()
   send = notify
-  return () => {
-    window.removeEventListener("online", network)
-    window.removeEventListener("offline", network)
-    window.removeEventListener("focus", focus)
-    document.removeEventListener("visibilitychange", focus)
-    if (send === notify) send = undefined
-  }
+  return () => { if (send === notify) send = undefined }
 }
 
-function report(kind: Hint): void {
+export function report(kind: Hint): void {
+  if (kind === "network") syncHints.clear()
   // A missing or closed desktop bridge must never fail an actual login.
   try { send?.(kind) } catch { /* the native fallback timer still runs */ }
 }

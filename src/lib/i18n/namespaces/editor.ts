@@ -3114,9 +3114,35 @@ export const editor = defineNamespace({
       "Natural-sounding back-translation written by AI.",
     "editor.bt.glossNotEnoughPairs":
       "Translate a few more lines in this project to build a word-for-word gloss.",
+    "editor.bt.glossLoading": "Checking readings against your project’s translations…",
+    "editor.bt.glossError": "We couldn’t calculate readings for this line.",
+    "editor.bt.exploreReadings": "Alternative readings and meaning",
+    "editor.bt.semanticPrediction": "Semantic prediction (experimental)",
+    "editor.bt.samePrediction": "The prediction matches the gloss above.",
+    "editor.bt.noPrediction": "No sentence prediction for this line yet.",
+    "editor.bt.otherSentences": "Other possible readings",
+    "editor.bt.predictionWarning":
+      "These suggestions can change the meaning. Check who did what, quantities and negatives.",
+    "editor.bt.phraseReadings": "Possible phrase matches",
+    "editor.bt.phraseGap": "An ellipsis (…) leaves room for other words.",
+    "editor.bt.pairedExamples": plural(
+      {
+        one: "Together in {paired} of {total} example",
+        other: "Together in {paired} of {total} examples",
+      },
+      "total",
+    ),
+    "editor.bt.stableLead": "One reading consistently leads",
+    "editor.bt.sparseEvidence": "Few examples",
+    "editor.bt.competingEvidence": "Competing readings",
+    "editor.bt.fragileLead": "Top reading may change",
+    "editor.bt.sharedEvidence": "Shared examples",
+    "editor.bt.translatedWord": "Translation",
+    "editor.bt.computedGloss": "Computed gloss",
+    "editor.bt.wordAlternatives": "Alternatives",
     "editor.bt.glossDisclaimer":
-      "Built from your project's existing translations without AI. Early on, word " +
-      "choices will be rough and literal — use it as a quick cross-check.",
+      "Built from your project's existing translations without AI. " +
+      "Early results can be rough. A question mark in brackets indicates an unresolved word.",
     "editor.bt.glossEditTooltip": "Correct this gloss",
     "editor.bt.glossEditAria": "Correct the statistical gloss",
     "editor.bt.glossCorrected": "Corrected by a translator",
@@ -12206,12 +12232,72 @@ export const editor = defineNamespace({
           "Italic message when the project has too few translated pairs to compute a " +
           "word-for-word gloss. It is a matter of corpus size, not an error.",
       },
+      "editor.bt.glossLoading": {
+        description: "Progress message while the editor computes a local gloss and alternatives from other translated lines.",
+      },
+      "editor.bt.glossError": {
+        description: "The local calculation failed. Any saved human correction stays visible.",
+      },
+      "editor.bt.exploreReadings": {
+        description: "Button under the statistical gloss that reveals possible word, phrase and sentence readings.",
+      },
+      "editor.bt.semanticPrediction": {
+        description: "Heading for a tentative reconstruction of the meaning of the whole sentence. Keep the experimental qualifier.",
+      },
+      "editor.bt.samePrediction": {
+        description: "The experimental sentence prediction repeats the visible gloss, so the editor displays this note instead.",
+      },
+      "editor.bt.noPrediction": {
+        description: "The project provides no sentence prediction yet. Word or phrase options may still appear.",
+      },
+      "editor.bt.otherSentences": {
+        description: "Heading for other possible back-translations of the entire line.",
+      },
+      "editor.bt.predictionWarning": {
+        description: "Reminder to verify participants, amounts and negation in experimental sentence readings. Negatives are words like ‘never’.",
+      },
+      "editor.bt.phraseReadings": {
+        description: "Heading for possible matches between translated expressions and source phrases.",
+      },
+      "editor.bt.phraseGap": {
+        description: "Explain the ellipsis in a phrase match. Keep the … symbol so readers see which mark signals intervening words.",
+      },
+      "editor.bt.pairedExamples": {
+        description: "How often two expressions occur in the same pair of lines. The figures are counts of examples.",
+        placeholders: {
+          paired: "Number of examples containing both expressions.",
+          total: "Number of examples containing the translated expression. Controls the plural.",
+        },
+      },
+      "editor.bt.stableLead": {
+        description: "The leading interpretation of this expression stays ahead after a small change in the evidence.",
+      },
+      "editor.bt.sparseEvidence": {
+        description: "Only a few project examples support the leading interpretation.",
+      },
+      "editor.bt.competingEvidence": {
+        description: "Different examples support different interpretations of the same expression.",
+      },
+      "editor.bt.fragileLead": {
+        description: "A small change in the examples could change which interpretation leads.",
+      },
+      "editor.bt.sharedEvidence": {
+        description: "Several possible interpretations rely on the same examples.",
+      },
+      "editor.bt.translatedWord": {
+        description: "First table column showing words or short expressions from the translation under review.",
+      },
+      "editor.bt.computedGloss": {
+        description: "Second table column showing the model’s literal reading before any human correction.",
+      },
+      "editor.bt.wordAlternatives": {
+        description: "Third table column showing other possible readings for each expression.",
+      },
       "editor.bt.glossDisclaimer": {
         description:
-          "10px small print under the statistical gloss. Three points, in order: it " +
-          "is computed from the project's own pairs with no AI, its quality tracks " +
-          "how much has been translated so far, and it should be treated as a hint. " +
-          "The honesty here is the point — do not soften it.",
+          "Small print under the statistical gloss. Explain that the gloss uses " +
+          "local translations, that early results can be rough, and that " +
+          "a marker like [?word] means the word remains unresolved.",
       },
       "editor.bt.glossEditTooltip": {
         description:

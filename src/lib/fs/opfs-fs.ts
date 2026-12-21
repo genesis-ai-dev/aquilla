@@ -140,6 +140,9 @@ export interface OpfsFs {
       opts?: { encoding?: string },
     ): Promise<void>;
     unlink(path: string): Promise<void>;
+    /** Bytes [start, end) of a file, without reading the rest (empty past
+     *  its end). Optional: a store without it is read whole and cut. */
+    readRange?(path: string, start: number, end: number): Promise<Uint8Array>;
     mkdir(path: string, opts?: { recursive?: boolean }): Promise<void>;
     rmdir(path: string): Promise<void>;
     readdir(path: string): Promise<string[]>;
@@ -171,6 +174,11 @@ export function createOpfsFs(root: DirHandle): OpfsFs {
 
       writeFile: (path, data) => tx(async () => {
         const handle = await getFileHandle(path, { create: true });
+        // AQU-2835: Safari below 26 has no createWritable on the page. Say
+        // so plainly rather than with a TypeError (see opfsCanWriteFromPage).
+        if (typeof (handle as { createWritable?: unknown }).createWritable !== "function") {
+          throw Object.assign(new Error("ENOTSUP: this browser can't write OPFS files from the page"), { name: "NotSupportedError", code: "ENOTSUP" });
+        }
         const writable = await handle.createWritable();
         const bytes =
           typeof data === "string"
@@ -180,6 +188,12 @@ export function createOpfsFs(root: DirHandle): OpfsFs {
               : new Uint8Array(data);
         await writable.write(bytes as BufferSource);
         await writable.close();
+      }),
+
+      readRange: (path, start, end) => tx(async () => {
+        const file = await (await getFileHandle(path)).getFile();
+        if (start >= file.size) return new Uint8Array(0);
+        return new Uint8Array(await file.slice(start, end).arrayBuffer());
       }),
 
       unlink: (path) => tx(async () => {
@@ -252,4 +266,22 @@ export function createOpfsFs(root: DirHandle): OpfsFs {
       },
     },
   };
+}
+
+/**
+ * AQU-2835: can the page write files in this OPFS? `getDirectory()` alone
+ * doesn't say: Safari below 26 has it but no `createWritable()` on file
+ * handles (only the worker-only sync handle), so a cache that counted on it
+ * wrote nothing there. Asks a real handle, then lets go of the probe file.
+ */
+export async function opfsCanWriteFromPage(root: DirHandle): Promise<boolean> {
+  const name = ".aq-write-probe";
+  try {
+    const handle = await root.getFileHandle(name, { create: true });
+    const ok = typeof (handle as { createWritable?: unknown }).createWritable === "function";
+    await root.removeEntry(name).catch(() => {});
+    return ok;
+  } catch {
+    return false;
+  }
 }

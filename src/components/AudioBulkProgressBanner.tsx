@@ -43,7 +43,7 @@ function AudioBatchStatus() {
   const progress = useBatchProgress()
   if (!progress) return null
 
-  const { kind, total, done, cancelled, waitingUntil } = progress
+  const { kind, total, done, cancelled, waitingUntil, waitingForConnection } = progress
   const pct = total > 0 ? Math.round((done / total) * 100) : 0
   const label =
     kind === "transcribe"
@@ -79,8 +79,15 @@ function AudioBatchStatus() {
       <span className="tabular-nums text-muted-foreground">
         {done}/{total}
       </span>
+      {/* AQU-2836: the connection went; the batch carries on when it is back.
+          The Cancel beside it ends the wait at once. */}
+      {waitingForConnection && !cancelled && (
+        <span className="text-muted-foreground" data-testid="bulk-progress-offline">
+          {t("audio.bulkProgress.waitingForConnection")}
+        </span>
+      )}
       {/* AQU-1681: the hosted limit paused the batch; it carries on by itself. */}
-      {waitingUntil !== undefined && !cancelled && (
+      {waitingUntil !== undefined && !waitingForConnection && !cancelled && (
         <span className="text-muted-foreground" data-testid="bulk-progress-waiting">
           {t("audio.bulkProgress.waitingForLimit", { time: format.time(waitingUntil) })}
         </span>

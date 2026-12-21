@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   getKnowledgeDocumentContent,
@@ -26,6 +26,10 @@ function response(body: unknown, status = 200): Response {
   })
 }
 
+// AQU-2836: an upload goes by XHR where it exists, to time it on its progress.
+// These tests watch fetch, so they take the fallback (plain fetch), as in an
+// engine without XHR.
+beforeEach(() => vi.stubGlobal("XMLHttpRequest", undefined))
 afterEach(() => vi.unstubAllGlobals())
 
 /** The PDF's text as the form carries it: gzipped (AQU-2838) or plain. */

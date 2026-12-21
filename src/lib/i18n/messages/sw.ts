@@ -6870,7 +6870,7 @@ export const sw: Catalog = {
   "importExport.recordingChoice.findsLines": "Inapata mistari kutokana na maneno, mwishoni mwa sentensi na kwenye vituo halisi, na kujaza maandishi ya kila mstari.",
   "importExport.recordingChoice.later": "Unaweza kuingiza rekodi nzima sasa na kuiandikisha baadaye.",
   "projectSettings.published.flagLabel": "Viungo vya Biblia vya umma (majaribio)",
-  "projectSettings.published.flagDescription": "Chapisha kitabu kimoja kilichotafsiriwa ili mtu yeyote mwenye kiungo aweze kukisoma kwenye Seed Bible. Hii inatumika kwa mradi mzima. Kuizima kunasimamisha viungo vyote hadi uiwashe tena.",
+  "projectSettings.published.flagDescription": "Chapisha Maandiko yaliyotafsiriwa ili mtu yeyote mwenye kiungo aweze kuyasoma kwenye Seed Bible. Hii inatumika kwa mradi mzima. Kuizima kunasimamisha viungo vyote hadi uiwashe tena.",
   "projectSettings.published.title": "Viungo vya Biblia vya umma",
   "projectSettings.published.warning": "Mtu yeyote mwenye kiungo anaweza kusoma tafsiri, ikiwa ni pamoja na rasimu na mistari ambayo hakuna aliyeidhinisha. Mabadiliko mapya yanaonekana hapo mara moja. Seed Bible pia hupokea kiungo. Maandishi chanzo hayachapishwi.",
   "projectSettings.published.loading": "Inapakia faili…",

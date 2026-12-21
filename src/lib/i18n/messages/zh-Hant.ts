@@ -6906,7 +6906,7 @@ export const zh_Hant: Catalog = {
   "importExport.recordingChoice.findsLines": "它會根據文字，在句尾和真正的停頓處找出各行，並填入每行的文字。",
   "importExport.recordingChoice.later": "您可以現在整段匯入錄音，以後再轉錄。",
   "projectSettings.published.flagLabel": "公開聖經連結（實驗性）",
-  "projectSettings.published.flagDescription": "發布一卷已翻譯的書卷，讓持有連結的人都能在 Seed Bible 中閱讀。此設定適用於整個專案。關閉後，所有連結都會停止運作，直到您重新開啟為止。",
+  "projectSettings.published.flagDescription": "發布已翻譯的聖經，讓持有連結的人都能在 Seed Bible 中閱讀。此設定適用於整個專案。關閉後，所有連結都會停止運作，直到您重新開啟為止。",
   "projectSettings.published.title": "公開聖經連結",
   "projectSettings.published.warning": "持有連結的人都能閱讀譯文，包括草稿以及尚未經任何人核准的經節。新的編輯會立即顯示在那裡。Seed Bible 也會取得此連結。來源文本不會被發布。",
   "projectSettings.published.loading": "正在載入檔案…",

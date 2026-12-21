@@ -6894,7 +6894,7 @@ export const ar: Catalog = {
   "importExport.recordingChoice.findsLines": "يجد الأسطر من الكلمات، عند نهايات الجمل والوقفات الحقيقية، ويملأ نص كل سطر.",
   "importExport.recordingChoice.later": "يمكنك استيراد التسجيل كاملًا الآن وتفريغه لاحقًا.",
   "projectSettings.published.flagLabel": "روابط الكتاب المقدس العامة (تجريبي)",
-  "projectSettings.published.flagDescription": "انشر كتابًا مترجمًا واحدًا ليتمكن أي شخص يملك الرابط من قراءته في Seed Bible. ينطبق هذا على المشروع بأكمله. إيقافه يوقف كل الروابط حتى تفعّله مرة أخرى.",
+  "projectSettings.published.flagDescription": "انشر الكتاب المقدس المترجَم حتى يتمكن أي شخص يملك الرابط من قراءته في Seed Bible. ينطبق هذا على المشروع بأكمله. إيقافه يوقف كل الروابط حتى تفعّله مرة أخرى.",
   "projectSettings.published.title": "الروابط العامة للكتاب المقدس",
   "projectSettings.published.warning": "يمكن لأي شخص يملك الرابط قراءة الترجمة، بما في ذلك المسودات والآيات التي لم يعتمدها أحد. تظهر التعديلات الجديدة هناك فورًا. كما يستلم Seed Bible الرابط. لا يُنشر النص المصدر.",
   "projectSettings.published.loading": "جارٍ تحميل الملفات…",

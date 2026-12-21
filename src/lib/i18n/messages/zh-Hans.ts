@@ -6905,7 +6905,7 @@ export const zh_Hans: Catalog = {
   "importExport.recordingChoice.findsLines": "它会根据文字，在句末和真正的停顿处找出各行，并填入每行的文字。",
   "importExport.recordingChoice.later": "您可以现在整段导入录音，以后再转录。",
   "projectSettings.published.flagLabel": "公开圣经链接（实验性）",
-  "projectSettings.published.flagDescription": "发布一卷已翻译的书卷，使任何拥有链接的人都能在 Seed Bible 中阅读。此设置适用于整个项目。关闭后将停止所有链接，直到您重新开启。",
+  "projectSettings.published.flagDescription": "发布已翻译的经文，使任何拥有链接的人都能在 Seed Bible 中阅读。此设置适用于整个项目。关闭后，所有链接都将停止，直到您重新开启。",
   "projectSettings.published.title": "公开圣经链接",
   "projectSettings.published.warning": "拥有链接的任何人都可以阅读译文，包括草稿和尚未核准的经文。新的编辑会立即在那里显示。Seed Bible 也会收到该链接。源文本不会被发布。",
   "projectSettings.published.loading": "正在加载文件…",

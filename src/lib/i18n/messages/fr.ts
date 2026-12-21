@@ -6795,7 +6795,7 @@ export const fr: Catalog = {
   "importExport.recordingChoice.findsLines": "Elle trouve les lignes à partir des mots, aux fins de phrase et aux vraies pauses, et remplit le texte de chaque ligne.",
   "importExport.recordingChoice.later": "Vous pouvez importer l'enregistrement entier maintenant et le transcrire plus tard.",
   "projectSettings.published.flagLabel": "Liens bibliques publics (expérimental)",
-  "projectSettings.published.flagDescription": "Publiez un livre traduit afin que toute personne disposant du lien puisse le lire dans Seed Bible. Cela s’applique à l’ensemble du projet. Le désactiver bloque tous les liens jusqu’à ce que vous le réactiviez.",
+  "projectSettings.published.flagDescription": "Publiez les Écritures traduites afin que toute personne disposant du lien puisse les lire dans Seed Bible. Cela s’applique à l’ensemble du projet. Le désactiver bloque tous les liens jusqu’à ce que vous le réactiviez.",
   "projectSettings.published.title": "Liens bibliques publics",
   "projectSettings.published.warning": "Toute personne disposant du lien peut lire la traduction, y compris les brouillons et les versets que personne n'a approuvés. Les nouvelles modifications apparaissent immédiatement. Seed Bible reçoit aussi le lien. Le texte source n'est pas publié.",
   "projectSettings.published.loading": "Chargement des fichiers…",

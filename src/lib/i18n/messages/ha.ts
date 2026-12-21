@@ -6866,7 +6866,7 @@ export const ha: Catalog = {
   "importExport.recordingChoice.findsLines": "Yana nemo layukan daga kalmomi, a ƙarshen jimloli da ainihin wuraren tsayawa, kuma yana cika rubutun kowane layi.",
   "importExport.recordingChoice.later": "Kuna iya shigo da rikodin gaba ɗaya yanzu kuma ku rubuta sautinsa daga baya.",
   "projectSettings.published.flagLabel": "Hanyoyin Littafi Mai Tsarki na jama'a (gwaji)",
-  "projectSettings.published.flagDescription": "Buga littafi ɗaya da aka fassara domin duk wanda yake da hanyar ya karanta shi a Seed Bible. Wannan ya shafi dukan aikin. Kashe shi zai dakatar da duk hanyoyin har sai kun sake kunna shi.",
+  "projectSettings.published.flagDescription": "Ku buga Nassin da aka fassara domin duk wanda yake da hanyar ya karanta shi a Seed Bible. Wannan ya shafi dukan aikin. Kashe shi zai dakatar da dukan hanyoyin har sai an sake kunna shi.",
   "projectSettings.published.title": "Hanyoyin Littafi Mai Tsarki na jama'a",
   "projectSettings.published.warning": "Duk wanda yake da hanyar zai iya karanta fassarar, har da daftarorin da kalmomin da babu wanda ya amince da su. Sabbin gyare-gyare suna bayyana a can nan take. Seed Bible ma yana karɓar hanyar. Ba a buga rubutun asali ba.",
   "projectSettings.published.loading": "Ana ɗora fayiloli…",

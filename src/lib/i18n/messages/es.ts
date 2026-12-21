@@ -6839,7 +6839,7 @@ export const es: Catalog = {
   "importExport.recordingChoice.findsLines": "Encuentra las líneas a partir de las palabras, en los finales de oración y las pausas reales, y llena el texto de cada línea.",
   "importExport.recordingChoice.later": "Puedes importar la grabación entera ahora y transcribirla más tarde.",
   "projectSettings.published.flagLabel": "Enlaces públicos de la Biblia (experimental)",
-  "projectSettings.published.flagDescription": "Publica un libro traducido para que cualquier persona con el enlace pueda leerlo en Seed Bible. Esto aplica a todo el proyecto. Al desactivarlo, se detienen todos los enlaces hasta que lo vuelvas a activar.",
+  "projectSettings.published.flagDescription": "Publica la Escritura traducida para que cualquier persona con el enlace pueda leerla en Seed Bible. Esto aplica a todo el proyecto. Al desactivarlo, se detienen todos los enlaces hasta que lo vuelvas a activar.",
   "projectSettings.published.title": "Enlaces públicos de la Biblia",
   "projectSettings.published.warning": "Cualquier persona con el enlace puede leer la traducción, incluidos los borradores y los versículos que nadie haya aprobado. Las ediciones nuevas aparecen allí de inmediato. Seed Bible también recibe el enlace. El texto fuente no se publica.",
   "projectSettings.published.loading": "Cargando archivos…",

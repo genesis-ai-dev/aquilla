@@ -6882,7 +6882,7 @@ export const bn: Catalog = {
   "importExport.recordingChoice.findsLines": "এটি শব্দ থেকে, বাক্যের শেষে ও আসল বিরতিতে, লাইন খুঁজে বের করে এবং প্রতিটি লাইনের লেখা ভরে দেয়।",
   "importExport.recordingChoice.later": "আপনি এখন রেকর্ডিংটি পুরোটা আমদানি করে পরে প্রতিলিপি করতে পারেন।",
   "projectSettings.published.flagLabel": "পাবলিক বাইবেল লিংক (পরীক্ষামূলক)",
-  "projectSettings.published.flagDescription": "লিংক আছে এমন যে কেউ Seed Bible-এ পড়তে পারেন, সেজন্য একটি অনূদিত বই প্রকাশ করুন। এটি পুরো প্রকল্পে প্রযোজ্য। বন্ধ করলে আবার চালু না করা পর্যন্ত সব লিংক বন্ধ থাকবে।",
+  "projectSettings.published.flagDescription": "লিংক আছে এমন যে কেউ Seed Bible-এ পড়তে পারবেন, সেজন্য অনূদিত বাইবেল প্রকাশ করুন। এটি পুরো প্রকল্পে প্রযোজ্য। বন্ধ করলে আবার চালু না করা পর্যন্ত সব লিংক বন্ধ থাকবে।",
   "projectSettings.published.title": "পাবলিক বাইবেল লিংক",
   "projectSettings.published.warning": "লিংক থাকা যে কেউ অনুবাদটি পড়তে পারবেন, এর মধ্যে খসড়া ও এখনো কেউ অনুমোদন করেননি এমন আয়াতও থাকবে। নতুন সম্পাদনা সঙ্গে সঙ্গে সেখানে দেখা যাবে। Seed Bible-ও লিংকটি পাবে। মূল পাঠ প্রকাশ করা হয় না।",
   "projectSettings.published.loading": "ফাইল লোড হচ্ছে…",

@@ -6882,7 +6882,7 @@ export const th: Catalog = {
   "importExport.recordingChoice.findsLines": "ระบบจะหาบรรทัดจากคำ ตามจุดจบประโยคและช่วงหยุดจริง แล้วใส่ข้อความของแต่ละบรรทัด",
   "importExport.recordingChoice.later": "คุณนำเข้าไฟล์บันทึกเสียงทั้งไฟล์ตอนนี้ แล้วถอดเสียงภายหลังได้",
   "projectSettings.published.flagLabel": "ลิงก์พระคัมภีร์สาธารณะ (ทดลอง)",
-  "projectSettings.published.flagDescription": "เผยแพร่หนังสือที่แปลแล้วหนึ่งเล่ม เพื่อให้ทุกคนที่มีลิงก์สามารถอ่านได้ใน Seed Bible การตั้งค่านี้มีผลกับทั้งโปรเจกต์ การปิดจะหยุดทุกลิงก์จนกว่าคุณจะเปิดอีกครั้ง",
+  "projectSettings.published.flagDescription": "เผยแพร่พระคัมภีร์ที่แปลแล้วเพื่อให้ทุกคนที่มีลิงก์สามารถอ่านได้ใน Seed Bible การตั้งค่านี้มีผลกับทั้งโปรเจกต์ การปิดจะหยุดทุกลิงก์จนกว่าคุณจะเปิดอีกครั้ง",
   "projectSettings.published.title": "ลิงก์พระคัมภีร์สาธารณะ",
   "projectSettings.published.warning": "ทุกคนที่มีลิงก์สามารถอ่านการแปลได้ รวมถึงฉบับร่างและข้อที่ยังไม่มีใครอนุมัติ การแก้ไขใหม่จะปรากฏที่นั่นทันที Seed Bible ก็จะได้รับลิงก์ด้วย ข้อความต้นฉบับจะไม่ถูกเผยแพร่",
   "projectSettings.published.loading": "กำลังโหลดไฟล์…",

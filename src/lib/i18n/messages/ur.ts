@@ -6878,7 +6878,7 @@ export const ur: Catalog = {
   "importExport.recordingChoice.findsLines": "یہ الفاظ سے، جملوں کے اختتام اور حقیقی وقفوں پر، سطریں تلاش کرتی ہے اور ہر سطر کا متن بھرتی ہے۔",
   "importExport.recordingChoice.later": "آپ ابھی ریکارڈنگ پوری درآمد کر سکتے ہیں اور بعد میں اس کی نقل نویسی کر سکتے ہیں۔",
   "projectSettings.published.flagLabel": "عوامی بائبل لنکس (تجرباتی)",
-  "projectSettings.published.flagDescription": "ایک ترجمہ شدہ کتاب شائع کریں تاکہ لنک رکھنے والا کوئی بھی شخص اسے Seed Bible میں پڑھ سکے۔ یہ پورے منصوبے پر لاگو ہوتا ہے۔ جب تک آپ اسے دوبارہ چالو نہ کریں، اسے بند کرنے سے ہر لنک کام کرنا بند کر دے گا۔",
+  "projectSettings.published.flagDescription": "ترجمہ شدہ بائبل شائع کریں تاکہ لنک رکھنے والا کوئی بھی شخص اسے Seed Bible میں پڑھ سکے۔ یہ پورے منصوبے پر لاگو ہوتا ہے۔ جب تک آپ اسے دوبارہ چالو نہ کریں، اسے بند کرنے سے ہر لنک کام کرنا بند کر دے گا۔",
   "projectSettings.published.title": "عوامی بائبل لنکس",
   "projectSettings.published.warning": "لنک رکھنے والا کوئی بھی شخص ترجمہ پڑھ سکتا ہے، بشمول مسودے اور وہ آیات جنہیں کسی نے منظور نہیں کیا۔ نئی ترمیمات فوراً وہاں ظاہر ہوں گی۔ Seed Bible کو بھی یہ لنک ملتا ہے۔ ماخذ متن شائع نہیں کیا جاتا۔",
   "projectSettings.published.loading": "فائلیں لوڈ ہو رہی ہیں…",

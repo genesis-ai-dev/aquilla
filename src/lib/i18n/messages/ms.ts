@@ -6852,7 +6852,7 @@ export const ms: Catalog = {
   "importExport.recordingChoice.findsLines": "Ia mencari baris daripada perkataan, pada hujung ayat dan jeda sebenar, lalu mengisi teks setiap baris.",
   "importExport.recordingChoice.later": "Anda boleh mengimport rakaman seluruhnya sekarang dan mentranskripnya kemudian.",
   "projectSettings.published.flagLabel": "Pautan Alkitab awam (percubaan)",
-  "projectSettings.published.flagDescription": "Terbitkan satu buku terjemahan supaya sesiapa yang mempunyai pautan boleh membacanya dalam Seed Bible. Ini terpakai untuk seluruh projek. Mematikannya akan menghentikan semua pautan sehingga anda menghidupkannya semula.",
+  "projectSettings.published.flagDescription": "Terbitkan Kitab Suci terjemahan supaya sesiapa yang mempunyai pautan boleh membacanya dalam Seed Bible. Ini terpakai untuk seluruh projek. Mematikannya akan menghentikan semua pautan sehingga anda menghidupkannya semula.",
   "projectSettings.published.title": "Pautan Alkitab awam",
   "projectSettings.published.warning": "Sesiapa yang mempunyai pautan boleh membaca terjemahan itu, termasuk draf dan ayat yang belum diluluskan. Suntingan baharu akan muncul di sana serta-merta. Seed Bible turut menerima pautan itu. Teks sumber tidak diterbitkan.",
   "projectSettings.published.loading": "Memuatkan fail…",

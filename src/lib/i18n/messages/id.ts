@@ -6827,7 +6827,7 @@ export const id: Catalog = {
   "importExport.recordingChoice.findsLines": "Barisnya ditemukan dari kata-kata, di akhir kalimat dan jeda yang nyata, lalu teks setiap baris diisi.",
   "importExport.recordingChoice.later": "Anda dapat mengimpor rekaman utuh sekarang dan mentranskripsinya nanti.",
   "projectSettings.published.flagLabel": "Tautan Alkitab publik (eksperimental)",
-  "projectSettings.published.flagDescription": "Terbitkan satu kitab yang sudah diterjemahkan agar siapa pun yang memiliki tautan dapat membacanya di Seed Bible. Ini berlaku untuk seluruh proyek. Menonaktifkannya akan menghentikan semua tautan hingga Anda mengaktifkannya kembali.",
+  "projectSettings.published.flagDescription": "Terbitkan Kitab Suci yang telah diterjemahkan agar siapa pun yang memiliki tautan dapat membacanya di Seed Bible. Ini berlaku untuk seluruh proyek. Menonaktifkannya akan menghentikan semua tautan hingga Anda mengaktifkannya kembali.",
   "projectSettings.published.title": "Tautan Alkitab publik",
   "projectSettings.published.warning": "Siapa pun yang memiliki tautan dapat membaca terjemahan ini, termasuk draf dan ayat yang belum disetujui. Suntingan baru langsung tampil di sana. Seed Bible juga menerima tautan tersebut. Teks sumber tidak diterbitkan.",
   "projectSettings.published.loading": "Memuat berkas…",

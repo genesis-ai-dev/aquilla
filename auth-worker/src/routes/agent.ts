@@ -22,6 +22,7 @@ import { recordWords, wordCapBody, wordGuard } from "../lib/billing/words"
 import { makeCostMeter } from "../lib/cost-meter"
 import { makeAgentTelemetry } from "../lib/agent/telemetry"
 import { resolveProjectRole } from "../services/project-permissions"
+import { resolveProjectWriteRole } from "../services/elevation-gate"
 import { AliasMap, compressRows } from "../lib/agent/compress"
 import { runGuardedSql, type SqlVarContext } from "../lib/agent/sql-guard"
 import { stageEvents, type AgentProposal, type EmitStageContext } from "../lib/agent/emit-stage"
@@ -555,7 +556,15 @@ agent.post("/run", authMiddleware, zValidator("json", runRequestSchema), async (
   const user = c.get("user")
 
   // Project role — the agent acts strictly as this user, at this level.
-  const role = await resolveProjectRole(c.env, user, body.projectId)
+  //
+  // OPS-65: resolved as a WRITE. An agent run stages changesets, spends the
+  // org read off the PROJECT on the "agent" rail, and this `role.level` is
+  // carried into the loop as `stageCtx.roleLevel`, where it is what
+  // AGENT_REQUIRED_ROLE_COMMIT is compared against — so an un-elevated
+  // operator's platform 700 cleared both the door and the agent's own commit
+  // floor inside the run. Stripped unless the session is elevated; the
+  // refusal body is unchanged.
+  const role = await resolveProjectWriteRole(c, user, body.projectId)
   if (!role) {
     return c.json({ error: "forbidden", message: "No access to this project" }, 403)
   }

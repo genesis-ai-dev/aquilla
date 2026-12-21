@@ -13,6 +13,7 @@ import {
   resetHistoryForTests,
   setHistoryScope,
   undoLast,
+  withGroup,
   type StepHandler,
 } from "./history"
 import { clearHistoryStoreForTests } from "./history-store"
@@ -429,6 +430,68 @@ describe("pieces the Station saved (AQU-2492, review round 2)", () => {
     expect(takes.P2.isDeleted).toBe(true)
     expect(takes.S2.isDeleted).toBeFalsy()
     expect(ctx.select).not.toHaveBeenCalled()
+  })
+
+  // AQU-2541, second pass: the Save's Undo runs its halves through the group.
+  // Dan cut the take's FIRST piece after bob's Save; that is a change to the
+  // take, so the version's half is skipped — and before the fix the old
+  // piece's half had already been undone, leaving P2 and S2 both playing the
+  // 1-4 s stretch. The Save now goes as a whole or not at all.
+  describe("the Save's Undo as one press (AQU-2541)", () => {
+    const savedAdd: TakeAddData = { ...stationAdd, joined: ["P2", "T"] }
+    const cutSinceByDan = () => sequence({
+      T: { url: ORIG, trimEndMs: 500, durationMs: 4000 },
+      T3: { url: ORIG, trimStartMs: 500, trimEndMs: 1000, durationMs: 4000, pieceOf: "T" },
+      P2: { url: ORIG, trimStartMs: 1000, durationMs: 4000, pieceOf: "T", isDeleted: true },
+      S2,
+    })
+    const expectNothingChanged = (takes: Record<string, Take>, ctx: TakeStepContext) => {
+      expect(takes.P2.isDeleted).toBe(true)
+      expect(takes.S2.isDeleted).toBeFalsy()
+      expect(ctx.select).not.toHaveBeenCalled()
+      expect(ctx.remove).not.toHaveBeenCalled()
+    }
+
+    it("a change since to the take holds the whole Save back: the old piece does not come back beside the new one", async () => {
+      const { takes, ctx, h } = cutSinceByDan()
+      const off = registerStepKinds(h as Record<string, StepHandler<never>>)
+      await withGroup({ labelKey: "editor.history.stepStationSaveOver", fileId: "f1" }, async () => {
+        recordStep({ kind: "take.add", data: savedAdd, labelKey: "editor.history.stepStationVersion", fileId: "f1" })
+        recordStep({ kind: "take.remove", data: stationRemove, labelKey: "editor.history.stepDeleteTake", fileId: "f1" })
+      }, { alwaysGroup: true, whole: true })
+      const r = await undoLast()
+      off()
+      expect(r?.outcome).toEqual(CHANGED)
+      expectNothingChanged(takes, ctx)
+    })
+
+    it("…and a Save recorded before groups were marked whole goes the same way", async () => {
+      const { takes, ctx, h } = cutSinceByDan()
+      const off = registerStepKinds(h as Record<string, StepHandler<never>>)
+      recordGroup({ labelKey: "editor.history.stepStationSaveOver", fileId: "f1" }, [
+        { kind: "take.add", data: savedAdd, labelKey: "editor.history.stepStationVersion", fileId: "f1" },
+        { kind: "take.remove", data: stationRemove, labelKey: "editor.history.stepDeleteTake", fileId: "f1" },
+      ])
+      const r = await undoLast()
+      off()
+      expect(r?.outcome).toEqual(CHANGED)
+      expectNothingChanged(takes, ctx)
+    })
+
+    it("with nothing changed since, the whole Save is undone", async () => {
+      const { takes, ctx, h } = sequence({ T: { url: ORIG, trimEndMs: 1000, durationMs: 4000 }, P2: { url: ORIG, trimStartMs: 1000, durationMs: 4000, pieceOf: "T", isDeleted: true }, S2 })
+      const off = registerStepKinds(h as Record<string, StepHandler<never>>)
+      await withGroup({ labelKey: "editor.history.stepStationSaveOver", fileId: "f1" }, async () => {
+        recordStep({ kind: "take.add", data: savedAdd, labelKey: "editor.history.stepStationVersion", fileId: "f1" })
+        recordStep({ kind: "take.remove", data: stationRemove, labelKey: "editor.history.stepDeleteTake", fileId: "f1" })
+      }, { alwaysGroup: true, whole: true })
+      const r = await undoLast()
+      off()
+      expect(r?.outcome).toEqual(DONE)
+      expect(takes.P2.isDeleted).toBe(false)
+      expect(takes.S2.isDeleted).toBe(true)
+      expect(ctx.remove).toHaveBeenCalledWith("c1", "S2")
+    })
   })
 
   it("a whole take saved over is not held by an approval of the new one: the old take comes back beside it", async () => {

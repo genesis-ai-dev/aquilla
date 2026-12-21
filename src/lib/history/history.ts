@@ -28,7 +28,9 @@
  * GROUPS. One action that writes many things (bulk validation, applying a
  * voice to many lines) is ONE step: `withGroup` collects the steps recorded
  * inside it. Undoing a group undoes its parts newest first; parts someone
- * changed since are skipped and the rest still go.
+ * changed since are skipped and the rest still go — except a group that
+ * goes WHOLE (a Station Save, AQU-2541): every part is asked first, and if
+ * one would be skipped, none is done.
  *
  * SCOPE AND PERSISTENCE. One stack per (project, user), whatever language is
  * open (decision 11; it replaces Sam's Oct 14 one-per-language ruling). Steps
@@ -103,6 +105,12 @@ export type StepInput<D = unknown> = Omit<StepRecord<D>, "id" | "at" | "lane" | 
 export interface StepHandler<D = unknown> {
   undo(data: D): Promise<StepOutcome>
   redo(data: D): Promise<StepOutcome>
+  /**
+   * AQU-2541: what `undo`/`redo` would decide now, without writing: null when
+   * it would go ahead, else the skip it would report. Read by a group that
+   * goes whole before any of its parts runs.
+   */
+  check?(data: D, which: "undo" | "redo"): StepOutcome | null
 }
 
 /** One undo or redo that did not happen, for the History panel. */
@@ -868,7 +876,8 @@ function groupFor(record: StepRecord): OpenGroup | undefined {
 export async function withGroup<T>(
   label: { labelKey: string; labelParams?: Record<string, string | number>; fileId?: string | null; fileName?: string | null },
   fn: () => Promise<T>,
-  opts?: { alwaysGroup?: boolean; owns?: GroupOwns },
+  /** `whole` (AQU-2541): its Undo and Redo do every part or none (`runGroup`). */
+  opts?: { alwaysGroup?: boolean; owns?: GroupOwns; whole?: boolean },
 ): Promise<T> {
   const group: OpenGroup = { buffer: [], owns: opts?.owns ? ownsFilter(opts.owns) : null }
   const buffer = group.buffer
@@ -886,7 +895,7 @@ export async function withGroup<T>(
   } else if (buffer.length > 0) {
     recordStep({
       kind: GROUP_KIND,
-      data: { steps: buffer },
+      data: opts?.whole ? { steps: buffer, whole: true } : { steps: buffer },
       labelKey: label.labelKey,
       labelParams: label.labelParams,
       fileId: label.fileId ?? buffer[0].fileId ?? null,
@@ -942,8 +951,22 @@ async function runRecord(record: StepRecord, which: "undo" | "redo"): Promise<St
 
 /** A group's parts run newest first on undo, oldest first on redo. Parts that
  *  were changed since are skipped; the group is done if any part was. */
-async function runGroup(record: StepRecord<{ steps: StepRecord[] }>, which: "undo" | "redo"): Promise<StepOutcome> {
+async function runGroup(record: StepRecord<{ steps: StepRecord[]; whole?: boolean }>, which: "undo" | "redo"): Promise<StepOutcome> {
   const parts = which === "undo" ? [...record.data.steps].reverse() : record.data.steps
+  // AQU-2541: a group that goes whole is asked part by part before anything
+  // is written. One part that would be skipped holds every part back, with
+  // its reason (someone's approval, a change since): half a Station Save
+  // undone left the old piece and the new one playing the same audio. A part
+  // whose take is already gone does not hold the rest: what it would do is
+  // done.
+  if (goesWhole(record.data)) {
+    for (const part of parts) {
+      const registered = handlers.get(part.kind)
+      const handler = registered?.[registered.length - 1] as StepHandler<unknown> | undefined
+      const held = handler?.check?.(part.data, which)
+      if (held && !(held.kind === "skipped" && held.reason === "gone")) return held
+    }
+  }
   let done = 0
   let skipped = 0
   let firstSkip: StepOutcome | null = null
@@ -957,6 +980,12 @@ async function runGroup(record: StepRecord<{ steps: StepRecord[] }>, which: "und
   }
   if (done === 0) return firstSkip ?? { kind: "skipped", reason: "gone" }
   return skipped > 0 ? { kind: "done", partial: { skipped } } : { kind: "done" }
+}
+
+/** A group marked whole, or a Station Save over a piece recorded before
+ *  groups were marked (its delete names the piece that replaced it). */
+function goesWhole(data: { steps: StepRecord[]; whole?: boolean }): boolean {
+  return data.whole === true || data.steps.some((p) => p.kind === "take.remove" && (p.data as { replacedBy?: string } | null)?.replacedBy != null)
 }
 
 export interface HistoryResult {

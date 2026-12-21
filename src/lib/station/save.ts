@@ -242,7 +242,8 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
           }
         }
       },
-      { alwaysGroup: over || args.placements.length > 1 || args.placements.some((p) => p.pieceOf) },
+      // AQU-2541: its Undo and Redo do the whole Save or none of it.
+      { alwaysGroup: over || args.placements.length > 1 || args.placements.some((p) => p.pieceOf), whole: true },
     )
   } catch (err) {
     // Nothing reached the outbox: the upload goes too. Once one line has it,

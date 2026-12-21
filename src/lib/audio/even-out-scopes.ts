@@ -6,7 +6,7 @@
 import type { CellData } from "@/hooks/useCells"
 import { slotsForTrack } from "@/lib/timeline/track-slots"
 import type { TimelineTrack } from "@/lib/timeline/tracks"
-import { evenedTakesIn, evenStateOf, takesToEvenOut, type TakeRef } from "./even-out"
+import { evenedTakesIn, evenStateOf, shortTakesIn, takesToEvenOut, type TakeRef } from "./even-out"
 
 export type EvenOutPick = "file" | "track" | "sel"
 
@@ -19,6 +19,8 @@ export interface EvenOutScope {
   takes: TakeRef[]
   /** The takes in it that are evened out (what Clear would take back). */
   evened: TakeRef[]
+  /** Question 129: how many of `evened` were too quiet to bring all the way up. */
+  short: number
 }
 
 /** Where the window was opened from: the tracks it was opened on (none = the
@@ -41,6 +43,7 @@ function scopeOf(pick: EvenOutPick, cells: readonly CellData[], tracks: readonly
     trackCount: tracks.length,
     takes: takesToEvenOut(cells, { slots }),
     evened: evenedTakesIn(cells, { slots }),
+    short: shortTakesIn(cells, { slots }),
   }
 }
 
@@ -57,7 +60,7 @@ export function evenOutScopes(
   const holding = tracksWithTakes(cells, tracks)
   const byId = new Map(holding.map((tr) => [tr.id, tr]))
   const pickIn = (ids: readonly string[]) => holding.filter((tr) => ids.includes(tr.id))
-  const file: EvenOutScope = { ...scopeOf("file", cells, holding), names: [], takes: takesToEvenOut(cells), evened: evenedTakesIn(cells) }
+  const file: EvenOutScope = { ...scopeOf("file", cells, holding), names: [], takes: takesToEvenOut(cells), evened: evenedTakesIn(cells), short: shortTakesIn(cells) }
   const scopes: EvenOutScope[] = [file]
   const opened = pickIn(req.trackIds)
   const selected = pickIn(req.selection)
@@ -78,8 +81,8 @@ export function evenOutScopes(
 }
 
 /** Each track's ≈, for the tracks that hold takes (the others have no ≈). */
-export function evenOutTrackStates(cells: readonly CellData[], tracks: readonly TimelineTrack[]): Map<string, "none" | "full" | "part"> {
-  const out = new Map<string, "none" | "full" | "part">()
+export function evenOutTrackStates(cells: readonly CellData[], tracks: readonly TimelineTrack[]): Map<string, "none" | "full"> {
+  const out = new Map<string, "none" | "full">()
   for (const tr of tracksWithTakes(cells, tracks)) out.set(tr.id, evenStateOf(cells, slotsForTrack(tr.id)))
   return out
 }

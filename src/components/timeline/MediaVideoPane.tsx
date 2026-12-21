@@ -41,8 +41,10 @@ import {
   setVideoVolume,
   useVideoSoundingCellId,
   useVideoVolume,
+  noteClockSeek,
 } from "@/lib/timeline/video-clock"
-import { clearVideoControllerIf, setVideoController, type VideoController } from "@/lib/timeline/video-controller"
+import { clearVideoControllerIf, setVideoController, tellHeldIntent, type VideoController } from "@/lib/timeline/video-controller"
+import { HOLD_PATIENCE_MS } from "@/lib/audio/hold-rules"
 import { claimActiveAudio, clearActiveAudioIf, type ActiveAudioController } from "@/lib/audio/audio-coordinator"
 import { youTubeVideoId } from "@/lib/video/youtube"
 import { YouTubePicture } from "./YouTubePicture"
@@ -61,7 +63,9 @@ import {
   type PlaybackSource,
 } from "@/lib/audio/playback-source"
 import { pauseAllTransports } from "@/lib/audio/transport-pause"
-import { filmElementVolume, useFilmSoundDb } from "@/lib/audio/track-volume"
+import { FILM_SOUND_MIXER_KEY, filmElementVolume, useFilmSoundDb } from "@/lib/audio/track-volume"
+import { FLAT_LEVEL, isMixed, mixElement, mixerVolume, mixIfAwake, onMixerVolume } from "@/lib/audio/mixer"
+import { elementIgnoresVolume, filmClipGainDb, setFilmVolumeMuteOnly } from "@/lib/audio/film-volume"
 import { VIDEO_END_GUARD_SEC, VIDEO_PAUSED_SNAP_SEC, videoDriftBarSec, videoSyncAction } from "./video-sync"
 import { filmMomentAt, type FilmPiece } from "@/lib/timeline/film-pieces"
 import { nextScrubSeek } from "./video-seek-coalesce"
@@ -109,10 +113,13 @@ import { useT } from "@/lib/i18n/I18nProvider"
 const VIDEO_READY_STATE = 3
 /** `HAVE_METADATA` — the element knows its length and its shape. */
 const HAVE_METADATA = 1
-/** How long to wait for the picture before starting it anyway. Long enough for
- *  an ordinary seek into an unbuffered range over a slow link, short enough
- *  that a stream which will never report ready is not a dead button. */
-const VIDEO_READY_TIMEOUT_MS = 4000
+// How long to wait for the picture before starting it anyway: the playback's
+// one patience, HOLD_PATIENCE_MS (6 s). AQU-2501 (stage 2 review, finding 11,
+// decided): ONE patience number — the film's own readiness wait is the same
+// 6 s as every hold's, not a separate 4 s. Long enough for an ordinary seek
+// into an unbuffered range over a slow link; a stream that never reports
+// ready is then asked to play anyway.
+const VIDEO_READY_TIMEOUT_MS = HOLD_PATIENCE_MS
 
 /** The stall watchdog's grace, its ladder and its arithmetic all live in
  *  `./video-stall`; only the sampling interval is needed here. */
@@ -616,7 +623,7 @@ export function MediaVideoPane({
       video.addEventListener("error", onUnplayable)
       // Patience, not a promise. A stream that never says it is ready still
       // gets asked to play; `requestPlay`'s own retry then owns the outcome.
-      timer = window.setTimeout(() => settle(true), VIDEO_READY_TIMEOUT_MS)
+      timer = window.setTimeout(() => settle(true), HOLD_PATIENCE_MS)
       pendingPlayRef.current = abandon
     },
     [requestPlay, cancelPendingPlay],
@@ -651,6 +658,10 @@ export function MediaVideoPane({
    * a different decoder. Then stop, and offer the click that does work.
    */
   const stallRef = useRef<StallState>(IDLE_STALL_STATE)
+  /** AQU-2501 (stage 2): stopped for the play queue's hold, the person's
+   *  intent kept in `wantPlayRef` (`VideoController.hold`). While it is set the
+   *  person's Play and Pause are the queue's to act on (`tellHeldIntent`). */
+  const heldRef = useRef(false)
   /** AQU-2253 (review, Nov 9): the seek in flight, for `watchSeek`, and when a
    *  seek was last asked for (held back or not). */
   const seekWatchRef = useRef<SeekWatch>(IDLE_SEEK_WATCH)
@@ -703,8 +714,8 @@ export function MediaVideoPane({
       const step = stallStep(stallRef.current, {
         sec: video.currentTime,
         // What the TRANSPORT wants. The element's own flag is the thing that
-        // lies here.
-        wantPlay: wantPlayRef.current,
+        // lies here. (Held for the queue: paused on purpose, not stalled.)
+        wantPlay: wantPlayRef.current && !heldRef.current,
         paused: video.paused,
         ended: video.ended,
         seeking: video.seeking && !seek.stuck,
@@ -886,6 +897,12 @@ export function MediaVideoPane({
   // never disagree about what the queue is doing.
   const queueTickSec = queue.progress.currentTime
   const rate = queue.progress.rate
+  // A held queue is a paused one to the picture (dev-port review, round 2):
+  // following the source, a hold pauses the recording, though the queue says
+  // "playing" for the hold's first HOLD_SAYS_LOADING_MS (play-queue
+  // `QueueProgress.held`). The picture stands with the sound.
+  const held = queue.progress.held === true
+  const queuePlays = queue.playing && !held
   // AQU-2253 (Sam, Oct 30): an imported film following the recordings is cut
   // into its lines' pieces, so the programme's second is turned into the
   // film's own: the moment of the piece under the playhead, or that piece's
@@ -922,7 +939,7 @@ export function MediaVideoPane({
       return
     }
     const action = videoSyncAction({
-      kind: queue.kind,
+      kind: held ? "paused" : queue.kind,
       clockIsFileTime,
       tickSec,
       videoSec: video.currentTime,
@@ -978,7 +995,9 @@ export function MediaVideoPane({
     // AQU-2253 (review, Nov 9): where the film is the clock, "loading" is the
     // transport waiting FOR the film, so the film stays wanted through it.
     // A newly wanted film is a fresh start for the stall watchdog.
-    const wantFilm = queue.playing || (filmIsClock && queue.kind === "loading")
+    // A held queue is a paused one to the picture (dev-port review, round 2):
+    // `queuePlays` is "playing" and not held.
+    const wantFilm = queuePlays || (filmIsClock && queue.kind === "loading" && !held)
     if (wantFilm && !wantPlayRef.current) {
       stallRef.current = IDLE_STALL_STATE
       setNotArriving(false)
@@ -987,7 +1006,7 @@ export function MediaVideoPane({
     wantPlayRef.current = wantFilm
     if (wantFilm) requestPlay(video)
     else video.pause()
-  }, [slaved, failed, queue.kind, queue.playing, queue.running, filmIsClock, clockIsFileTime, tickSec, queueTickSec, holding, rate, mediaEpoch, requestPlay])
+  }, [slaved, failed, held, queue.kind, queuePlays, queue.running, filmIsClock, clockIsFileTime, tickSec, queueTickSec, holding, rate, mediaEpoch, requestPlay])
 
   // AQU-2253: an imported film while nothing plays — the file just opened, or
   // its timing just switched (which stops the queue). The playhead stays on its
@@ -1038,11 +1057,40 @@ export function MediaVideoPane({
   const queueVolume = queue.progress.volume
   const ownVolume = useVideoVolume()
   const filmDb = useFilmSoundDb()
+  //
+  // AQU-2837: iPhone and iPad ignore an element's volume. There the film's
+  // sound goes through the mixer's source stage (which carries the row's
+  // level) with the bar's volume on its clip gain, where its sound can be
+  // read (hls.js plays from a blob: address). Where it can't, the row offers
+  // Mute alone and says why (film-volume.ts).
+  const filmIsTheSound = !youTube && !(importedFilm && !playsHeardLines)
   useEffect(() => {
     const video = videoRef.current
     if (!video) return
-    video.volume = filmElementVolume(followsRecordings ? queueVolume : ownVolume, filmDb)
-  }, [followsRecordings, queueVolume, ownVolume, filmDb, mediaEpoch])
+    const base = followsRecordings ? queueVolume : ownVolume
+    if (isMixed(video) || (filmIsTheSound && elementIgnoresVolume(video))) {
+      const level = () => ({ ...FLAT_LEVEL, gainDb: filmClipGainDb(base, mixerVolume()) })
+      const route = () => mixElement(video, FILM_SOUND_MIXER_KEY, level(), { unlessAsleep: true })
+      setFilmVolumeMuteOnly(filmIsTheSound && !route())
+      // Asleep when first asked (Safari before a tap): in at its next pause or
+      // play, once the mixer runs. The main volume moving changes the gain.
+      const retry = () => {
+        if (isMixed(video)) return
+        if (mixIfAwake(video) || route()) setFilmVolumeMuteOnly(false)
+      }
+      video.addEventListener("pause", retry)
+      video.addEventListener("play", retry)
+      const offMain = onMixerVolume(() => { if (isMixed(video)) mixElement(video, FILM_SOUND_MIXER_KEY, level()) })
+      return () => {
+        video.removeEventListener("pause", retry)
+        video.removeEventListener("play", retry)
+        offMain()
+      }
+    }
+    setFilmVolumeMuteOnly(false)
+    video.volume = filmElementVolume(base, filmDb)
+  }, [followsRecordings, queueVolume, ownVolume, filmDb, mediaEpoch, filmIsTheSound])
+  useEffect(() => () => setFilmVolumeMuteOnly(false), [])
 
   // An explicit seek from the timeline. Applied whatever the queue thinks.
   const seekSec = useVideoSeek(seek)
@@ -1068,6 +1116,7 @@ export function MediaVideoPane({
    *  coalescer and its drain cannot drift apart. */
   const applySeekRef = useRef<(sec: number) => void>(() => {})
   applySeekRef.current = (sec: number) => {
+    noteClockSeek()
     const video = videoRef.current
     if (!video) return
     try {
@@ -1155,6 +1204,11 @@ export function MediaVideoPane({
     wantPlayRef.current = true
     stallRef.current = IDLE_STALL_STATE
     setNotArriving(false)
+    // AQU-2501 (stage 2 review, finding 6): held, the queue decides at the new place.
+    if (heldRef.current) {
+      tellHeldIntent(true)
+      return
+    }
     requestPlayWhenReady(video)
     // The NONCE is the command: re-running on `slaved`, `suspended` or the
     // stable play helper would replay a seek the user made long ago.
@@ -1198,6 +1252,12 @@ export function MediaVideoPane({
         wantPlayRef.current = true
         stallRef.current = IDLE_STALL_STATE
         setNotArriving(false)
+        // AQU-2501 (stage 2 review, finding 6): held, Play is the queue's to
+        // act on — it carries on if what it waits for is there, or holds on.
+        if (heldRef.current) {
+          tellHeldIntent(true)
+          return
+        }
         requestPlayWhenReady(video)
       },
       pause: () => {
@@ -1207,9 +1267,30 @@ export function MediaVideoPane({
         // mean "stop waiting", or the only way out of it is to sit through it.
         cancelPendingPlay()
         videoRef.current?.pause()
+        // AQU-2501 (stage 2 review, finding 6): held, a Pause sticks — the
+        // hold stays (what it waits for is still not here), and the queue stops
+        // waiting the patience out until Play.
+        if (heldRef.current) tellHeldIntent(false)
       },
-      isPaused: () => videoRef.current?.paused ?? true,
+      // Held for the queue: what the person means, which is what the bar shows.
+      isPaused: () => (heldRef.current ? !wantPlayRef.current : (videoRef.current?.paused ?? true)),
+      // AQU-2501 (stage 2): the queue's hold. The bar's "playing" and
+      // "loading" meanwhile are the queue's (`setTransportHeld`).
+      hold: (on, play = true) => {
+        const video = videoRef.current
+        if (!video) return
+        if (on) {
+          heldRef.current = true
+          cancelPendingPlay()
+          video.pause()
+          return
+        }
+        if (!heldRef.current) return
+        heldRef.current = false
+        if (play && wantPlayRef.current) requestPlayWhenReady(video)
+      },
       seek: (sec) => {
+        noteClockSeek()
         const video = videoRef.current
         if (!video) return
         const at = Math.max(0, sec)
@@ -1250,6 +1331,13 @@ export function MediaVideoPane({
     if (toggleNonce == null || slaved) return
     const video = videoRef.current
     if (!video) return
+    // AQU-2501 (stage 2 review, finding 6): held for the queue, Space is the
+    // bar's button: Pause while the person means it to play, else Play.
+    if (heldRef.current) {
+      if (wantPlayRef.current) registeredControllerRef.current?.pause()
+      else registeredControllerRef.current?.play()
+      return
+    }
     // Space during a readiness wait CANCELS it. The element is still `paused`
     // throughout that wait, so without this the press would re-arm the gate and
     // the only way to stop a picture you had asked for would be to let it start.
@@ -1293,6 +1381,7 @@ export function MediaVideoPane({
     const video = videoRef.current
     if (!video) return
     wantPlayRef.current = false
+    if (heldRef.current) tellHeldIntent(false) // AQU-2501 (stage 2 review, finding 6)
     // A play waiting on a seek must die here too, or it would start the film
     // mid-take the moment the seek landed.
     cancelPendingPlay()

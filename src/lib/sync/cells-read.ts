@@ -10,7 +10,7 @@
 // retry-able transient error (5xx) or as an auth problem (401/403).
 
 import { syncWorkerHttpOrigin } from "./sync-worker-url"
-import { timeoutSignal } from "./fetch-timeout"
+import { timeoutSignal } from "./timeout-signal"
 import { isTransientReadStatus, isTransportFailure, retryTransientRead } from "./read-retry"
 import { observedSyncFetch, readSyncJson } from "./connection-activity"
 import type { CellRow, CellsPage, FileSummary } from "./cells-read-types"

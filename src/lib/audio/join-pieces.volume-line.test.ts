@@ -14,7 +14,11 @@ vi.mock("@/lib/audio/upload", async (orig) => {
     uploadCellAudio: vi.fn(async (args: { audioId: string; ext: string; blob: Blob }) => ({ audioId: args.audioId, ext: args.ext, url: real.buildFrontierAudioUrl(args.audioId, args.ext), sizeBytes: args.blob.size })),
   }
 })
-vi.mock("@/lib/audio/bytes-cache", () => ({ audioCacheGet: vi.fn(async () => null) }))
+// AQU-2835: the pieces are read through the one take reader, which stores what
+// it fetched; the whole cache module is stubbed, as the other join tests do.
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCacheGet: vi.fn(async () => null), audioCachePut: vi.fn(async () => {}) }))
 vi.mock("@/lib/sync/events-emit", () => ({
   emitCellAudioAttach: vi.fn(async (input: Record<string, unknown>) => { attaches.push(input); return "ev" }),
   emitCellAudioPlace: vi.fn(async () => "ev-place"),

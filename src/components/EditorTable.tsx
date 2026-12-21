@@ -4499,6 +4499,7 @@ function CellSourceMenu({
    *  subtitles. Absent ⇒ no entry (not a Dub line, nothing to pull, or no
    *  permission to write here). */
   onPullLinked,
+  rowElement,
 }: {
   /** The source column. It becomes the menu's trigger. */
   children: React.ReactElement
@@ -4531,9 +4532,19 @@ function CellSourceMenu({
   hiddenDisabledReason?: string | null
   onSetMilestone?: () => void
   onPullLinked?: () => void
+  /** AQU-2503: the row this menu is on — where a click on its line leaves
+   *  focus, and where Space plays and pauses. */
+  rowElement?: () => HTMLElement | null
 }) {
   const t = useT()
   const [timesOpen, setTimesOpen] = useState(false)
+  // AQU-2503 (browser pass, Nov 10, 8a): after Hide cell or Show cell, focus
+  // goes back to the row, where Space plays and pauses, not to where the menu
+  // was opened from. (On the old menu button, the next Space reopened the menu
+  // and a second one picked "Edit source text": during Play, a person pressing
+  // Space to pause edited a line instead.) Nov 19: the same for every entry,
+  // so the three-dot button never gets focus back (see `finalFocus`).
+  const toggleHidden = onToggleHidden
   // `anchored` rides with `open` so the button anchor does not add a state
   // call. The editor table is at its state ceiling.
   const [menu, setMenu] = useState({ open: false, anchored: false })
@@ -4669,6 +4680,12 @@ function CellSourceMenu({
           data-testid={`cell-menu-${cellId}`}
           render={children}
         />
+        {/* AQU-2503 (browser pass, Nov 10, 8b and 8c): the menu is drawn in a
+            portal, so a click on an entry still bubbles to the row it was
+            opened from, and a click on the row selects its line and cues the
+            playhead there. "Show cell" brought its line back selected, and
+            during Play sent Play back to it. An entry is not a click on the
+            row. */}
         <ContextMenuContent
           className="min-w-[13rem]"
           // The button hangs the list off its own right edge, opening downward.
@@ -4676,6 +4693,19 @@ function CellSourceMenu({
           anchor={anchoredToButton ? buttonRef : undefined}
           align={anchoredToButton ? "end" : "start"}
           side="bottom"
+          onClick={(e) => e.stopPropagation()}
+          finalFocus={() => {
+            // One rule for every entry: focus goes to the row, where Space
+            // plays and pauses, never back to the menu's button (where the
+            // next Space would reopen the menu). Not out of a window an entry
+            // opened or a field it started editing, and not onto a row that
+            // has left the table (a line hidden with "Show hidden cells" off).
+            const active = document.activeElement as HTMLElement | null
+            if (active?.closest("[role='dialog'], [role='alertdialog']")) return false
+            if (active && (active.isContentEditable || active.matches("input, textarea, select"))) return false
+            const row = rowElement?.()
+            return row?.isConnected ? row : true
+          }}
         >
           {/* Board 80 B2: "Pull linked text" first, then the line's own actions. */}
           {onPullLinked && (
@@ -4753,7 +4783,7 @@ function CellSourceMenu({
                 : <EyeOff className="mr-2 h-3.5 w-3.5 shrink-0" />}
               label={hidden ? t("editor.row.showCell") : t("editor.row.hideCell")}
               reason={hiddenDisabledReason}
-              onSelect={onToggleHidden}
+              onSelect={toggleHidden}
             />
           )}
           {!structural && (onSplitIntoLines || splitIntoLinesDisabledReason) && (
@@ -9664,6 +9694,7 @@ function EditorRow({
           // AQU-2308: absent ⇒ no entry, for the same reason park's is.
           onSetMilestone={onSetMilestoneForCell}
           onPullLinked={onPullLinkedForCell}
+          rowElement={() => rowRef.current}
         >
         <div
           data-showcase="editor.source"

@@ -36,6 +36,10 @@
  * longer collides). The 10 that remain are genuine meaning splits.
  */
 export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
+  "importExport.dialog.audioFormatQuality":
+    "Term of art in the audio export: the menu that sets an MP3's bit rate (kbit/s), " +
+    "where many languages use an encoding word, not the everyday word for how good something is " +
+    "that the project settings' 'Quality' hub row uses.",
   "importExport.dialog.characterPreviewHeading":
     "Noun heading over the list of characters an audio export will produce — " +
     "'the preview', a thing on screen. common.preview is the imperative button " +

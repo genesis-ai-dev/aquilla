@@ -7,7 +7,8 @@ import type { Env } from "../types"
 // a single digest. Claim the owner, not individual tokens. Remember each
 // delivered milestone so the same 24-hour window cannot repeat at midnight.
 export async function sendTokenExpiryReminders(env: Env): Promise<void> {
-  if (!env.EMAIL) return
+  // Dev can contain a copy of production users and has a live mail binding.
+  if (env.ENVIRONMENT !== "production" || env.WRANGLER_LOCAL === "1" || !env.EMAIL) return
   const { results } = await env.AQUILLA_PG.prepare(`
     WITH due AS (
       SELECT c.id, u.id AS owner_id, trim(u.email) AS email, d.days,
@@ -19,6 +20,7 @@ export async function sendTokenExpiryReminders(env: Env): Promise<void> {
       LEFT JOIN token_reminder_state s ON s.user_id = u.id
       WHERE c.revoked_at IS NULL AND c.expires_at > now() - interval '24 hours'
         AND c.expires_at <= now() + interval '168 hours'
+        AND (d.days = 0 OR c.acknowledged_at IS NULL)
         AND (c.reminder_days IS NULL OR c.reminder_days > d.days)
         AND s.sent_on IS DISTINCT FROM (now() AT TIME ZONE 'UTC')::date
         AND (s.retry_at IS NULL OR s.retry_at <= now())

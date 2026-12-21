@@ -5,7 +5,7 @@ import { seedUser } from "./helpers/db"
 
 const email = "owner@aquilla.app"
 const send = vi.fn(async (_message: { text?: string; subject: string; to: string[] }) => ({ messageId: "mock" }))
-const run = () => sendTokenExpiryReminders({ ...env, EMAIL: { send } })
+const run = () => sendTokenExpiryReminders({ ...env, ENVIRONMENT: "production", WRANGLER_LOCAL: "0", EMAIL: { send } })
 const db = env.AQUILLA_PG
 
 beforeEach(async () => {
@@ -15,6 +15,28 @@ beforeEach(async () => {
   await db.prepare(`INSERT INTO api_credentials (id, user_id, name, token_prefix, token_hash, mode, expires_at)
     VALUES (?, '1', 'personal', 'aqk_display', 'private-hash', 'ask', now() + interval '7 days')`)
     .bind(crypto.randomUUID()).run()
+})
+
+it.each([
+  { ENVIRONMENT: "development", WRANGLER_LOCAL: "0" },
+  { ENVIRONMENT: undefined, WRANGLER_LOCAL: "0" },
+  { ENVIRONMENT: "production", WRANGLER_LOCAL: "1" },
+])("does not claim or send reminders outside production (%j)", async environment => {
+  await sendTokenExpiryReminders({ ...env, ...environment, EMAIL: { send } })
+  expect(send).not.toHaveBeenCalled()
+  expect(await db.prepare("SELECT user_id FROM token_reminder_state").first()).toBeNull()
+})
+
+it("honors Hide reminder until expiry for both advance emails and still sends at expiry", async () => {
+  await db.prepare("UPDATE api_credentials SET acknowledged_at = now()").run()
+  await run()
+  await db.prepare("UPDATE api_credentials SET expires_at = now() + interval '12 hours'").run()
+  await run()
+  expect(send).not.toHaveBeenCalled()
+  await db.prepare("UPDATE api_credentials SET expires_at = now() - interval '1 minute'").run()
+  await run()
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0][0].subject).toContain("token expired")
 })
 
 it("sends once in each reminder window, including overlapping sweeps", async () => {

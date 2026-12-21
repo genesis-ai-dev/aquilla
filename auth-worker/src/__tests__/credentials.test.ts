@@ -605,7 +605,7 @@ it("directs seven-day reminders to the contributor who owns the token, not the p
   const { credential } = (await res.json()) as CreateResponse
 
   const send = vi.fn(async () => ({ messageId: "mock" }))
-  await sendTokenExpiryReminders({ ...env, EMAIL: { send } })
+  await sendTokenExpiryReminders({ ...env, ENVIRONMENT: "production", WRANGLER_LOCAL: "0", EMAIL: { send } })
   expect(send).toHaveBeenCalledOnce()
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: ["contributor@aquilla.app"] }))
 

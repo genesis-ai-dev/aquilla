@@ -5,11 +5,12 @@
 // persistent caching for waveforms and LFS blobs, so each page load re-fetches
 // and re-decodes from the network.
 
-import { useEffect, useMemo, useState } from "react"
+import { useState } from "react"
 import { ShieldAlert, X } from "lucide-react"
 import { useOpfsAvailability } from "@/hooks/useOpfsAvailability"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { dismissBanner } from "./dismiss-banner"
 import { useTopBannerDrag } from "@/hooks/useMacTitlebarOverlay"
 
 const DISMISS_KEY_PREFIX = "aq:private-mode-banner-dismissed:"
@@ -46,29 +47,18 @@ export function PrivateModeBanner() {
   // transitions can briefly remount/re-render while account state settles; using
   // an anonymous fallback key there causes a one-frame banner flash.
   const sessionReady = !loading && Boolean(session?.username && session?.createdAt)
-  const key = useMemo(
-    () =>
-      session?.username && session.createdAt
-        ? dismissalKey(session.username, session.createdAt)
-        : null,
-    [session?.username, session?.createdAt],
-  )
-  const [dismissed, setDismissed] = useState(() => (key ? readDismissed(key) : true))
-
-  useEffect(() => {
-    setDismissed(key ? readDismissed(key) : true)
-  }, [key])
-
-  if (!sessionReady || !key || opfsAvailable || dismissed) return null
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null)
+  if (!sessionReady || !session || opfsAvailable) return null
+  const key = dismissalKey(session.username, session.createdAt)
+  if (dismissedKey === key || readDismissed(key)) return null
 
   function handleDismiss() {
-    if (!key) return
     writeDismissed(key)
-    setDismissed(true)
+    setDismissedKey(key)
   }
 
   return (
-    <div {...titlebarDrag} className="fixed top-0 start-0 end-0 z-40 mac-titlebar-clear flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/40 dark:text-amber-200">
+    <div key={key} {...titlebarDrag} className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:border-yellow-800 dark:bg-[color-mix(in_oklab,var(--color-yellow-900)_40%,var(--color-yellow-950))] dark:text-amber-200">
       {/* The message owns the free space so the dismiss control is pinned to the
           bar's end edge at every width (AQU-2483) — wrapping text can no longer
           drag it inline after the last word. */}
@@ -78,9 +68,9 @@ export function PrivateModeBanner() {
       </div>
       <button
         type="button"
-        onClick={handleDismiss}
+        onClick={event => dismissBanner(event.currentTarget, handleDismiss)}
         aria-label={t("common.dismiss")}
-        className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-amber-700/70 transition-colors hover:bg-amber-100 hover:text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600/60 dark:text-amber-300/70 dark:hover:bg-amber-900/40 dark:hover:text-amber-100"
+        className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-amber-700/70 transition-colors hover:bg-amber-100 hover:text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600/60 dark:text-amber-200 dark:hover:bg-amber-900/40 dark:hover:text-amber-100"
       >
         <X className="h-3 w-3" />
       </button>

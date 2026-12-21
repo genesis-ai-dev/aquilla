@@ -24,7 +24,10 @@ Who may merge on that evidence is set by [QA-BOT-REGIMEN.md](QA-BOT-REGIMEN.md).
   `ci-dev-<commit>` does not exist, so a 404 there proves nothing.
 - A QA account on development storage. Never a production account. The
   standing fixtures, by name, are in `README.md` under "Fixtures on
-  development storage"; use those before building anything.
+  development storage"; use one that is in the Projects list before
+  building anything. When the one you need is not there, build a throwaway
+  from the files under "Files to import" in the same place; do not go
+  looking for it.
 
 ## Hard stops
 
@@ -155,7 +158,9 @@ in two narrower places: a miss, and the replays.
    use, Astra, or agent-browser). For each checklist item, do the clicks a
    person would do, then judge the *effect* on the screen the PR named.
    Screenshot each item. Follow **Effect, not control** below. Judge
-   against the copied checklist, not against "the page still loads."
+   against the copied checklist, not against "the page still loads." An
+   item that needs a comment, or any other action on one cell, starts at
+   **Reaching a cell's own actions** below.
 
 4. **Run the regression replays** against the same preview
    (`AQUILLA_BASE=<preview> sh e2e/journeys/streak.sh <slug> 3` per story),
@@ -252,7 +257,8 @@ After any setting, flag, or toggle:
 
 If the PR names roles, check the named roles or write **NOT CHECKED**
 with the role you lacked. "I was already an owner" does not cover
-"contributor cannot save."
+"contributor cannot save." How to hold a role nobody gave you is under
+**Walking a role claim** below.
 
 **The site-wide admin console is walkable now (AQU-1353), so a claim about
 `/admin` is not a role you lack.** Platform admin is an allowlist of account
@@ -381,6 +387,227 @@ the note says what was staged.
 Persistence claims get a reload. Appearance claims get navigation without
 reload *and* a reload. The 626 miss was an appearance claim treated as a
 click claim.
+
+## Reaching a cell's own actions
+
+**Add comment is inside the row's own `⋯`, and it is not in the page until
+that `⋯` is open.** So is every other icon in that popup, **Add footnote**
+and **Edit history** among them. A search of the page for one comes back
+empty on a row that has it. PR 2410 got a **BLOCKED** 0/5 this way: the
+walker had built its project and imported five verses, then opened three
+other things and reported that no control starts a comment.
+
+The editor has three look-alike buttons, and only the last one is it:
+
+| Accessible name | Where | What it opens |
+| --- | --- | --- |
+| `More actions`, nothing after it | page header | actions on the whole project, such as **Validate books…** |
+| `Cell actions` | source side of a row | the source text: copy, edit, milestone, hide |
+| `More actions · Translation for <cell>` | target side of a row | the row's own actions, **Add comment** among them |
+
+The last one is `[data-slot="cell-action-rail-overflow"]`, one per row.
+**Open cell details**, beside it, opens a panel under the row and does not
+bring these actions out.
+
+To put a comment on a cell:
+
+1. Wait for a row, `[data-cell-id]`, before you count or click anything. The
+   header and sidebar draw first: on PR 2410 a count taken three seconds
+   after load read 0 on a file with five rows. Right after an import, give
+   it one more second: the first row is replaced as the import lands, and
+   that closes a popup you opened on it.
+2. Click the row's `⋯`, then **Add comment** in the popup. On a cell that
+   already has an open comment the same button is named `1 open comment`.
+3. The panel is `[data-testid="comments-drawer"]`. Its text box is named
+   `New thread`; `Leave a comment…` is only the placeholder. **Post** is an
+   icon button, disabled until there is text.
+4. The comment shows in the panel, and the row gains a badge that stays
+   without a hover. Both appear before the comment has reached the server.
+5. Wait for `Synced` in the header before you load another page. The
+   project's list, `/project/<projectId>/comments`, reads the server once as
+   it opens. Open it while the header still says `Queued 2` and it lacks
+   those two comments, and goes on lacking them after the header turns to
+   `Synced`. A second walk of PR 2410 saw one comment of three this way, and
+   ran out of time on it. If the list is short, press its **Refresh** button
+   before you judge it.
+
+In Playwright, for the first three rows:
+
+```js
+const rows = page.locator('[data-cell-id]')
+await rows.first().waitFor()
+for (let i = 0; i < 3; i++) {
+  await rows.nth(i).locator('[data-slot="cell-action-rail-overflow"]').click()
+  await page.getByRole('button', { name: 'Add comment', exact: true }).click()
+  const drawer = page.getByTestId('comments-drawer')
+  await drawer.getByRole('textbox', { name: 'New thread' }).fill(`walk comment ${i + 1}`)
+  await drawer.getByRole('button', { name: 'Post', exact: true }).click()
+  await drawer.getByText(`walk comment ${i + 1}`, { exact: true }).waitFor()
+}
+await page.getByText('Synced', { exact: true }).first().waitFor()
+```
+
+**List buttons by accessible name, never by their text.** The row's buttons
+are icons, so `innerText` is empty for all of them and a list built from it
+leaves them out without a word.
+
+"No such control" is a claim about the app, so it needs the same evidence as
+any other. Before you write it, name the buttons you opened. If the row's `⋯`
+is not one of them, the item is not walked yet. With a checkout, the tested
+path is `openRowAction` in `e2e/helpers/page-objects/Workspace.ts`; where
+this section and that function disagree, follow the function.
+
+## Walking a role claim
+
+"A Viewer can…", "a Project Lead cannot…": a claim that names roles is
+walked as those roles. PR 2382 named five roles and four file types. Its
+preview walk came back **BLOCKED** with 0 of 5 items walked, a second bot
+walk on dev ran out of time with no verdict, and a person then walked every
+row by hand on dev on 2026-12-14. This section is that hand walk written
+down. Nothing in it needs a fixture somebody else seeded.
+
+**Two accounts, each in its own browser context.** `qa-bot` owns the
+workspace: it builds the project and gives the roles. `qa-bot-2`
+(`AQUILLA_QA_BOT_2_PASSWORD`) holds the role, and every row is judged on
+its screen. Sign-in is one per context, so the two never share one.
+`qa-bot-2`'s organization membership opens no project by itself (an
+organization role below Maintainer never does: `ORG_WIDE_ACCESS_FLOOR`,
+`db/shared/project-roles.ts`), so before it is added the project reads
+`Either this project does not exist, or you do not have access.` That is
+where the walk starts, not a finding.
+
+**Never a platform admin.** `qa-admin`, or a person's own admin account,
+cannot stand in for a role. On `dev.aquilla.app` nobody is asked for the
+admin code (`adminElevationRequired`,
+`auth-worker/src/middleware/platform-admin.ts`), so an admin opens every
+project as Owner whatever role it was given: on 2026-12-14 an admin account
+whose own role on a project was Project Lead downloaded an original that
+needs Maintainer. On a preview the same account is Owner once the code is
+entered, and before that it reads a project it was never added to under the
+banner `You're viewing this project as a platform admin. Changes need the
+admin code.`, which is not the Viewer role. A row seen as an admin is not
+walked.
+
+**Build the project; do not look for one.** As `qa-bot`, in the
+organization sign-in lands in, create `qa-walk-<pr>-<what>` with two target
+languages (the create dialog's **Language lanes** field takes more than
+one). Two, because a role on one language is how to show what it cannot
+open in the other. Import one file for each file type the claim names, and
+no more:
+
+| Type | File on `dev` | Where its preview is |
+| --- | --- | --- |
+| Word | `parity/corpus/files/docx/docx-001.docx` | right rail, **Preview** |
+| PowerPoint | `parity/corpus/files/pptx/pptx-004.pptx` | right rail, **Preview** |
+| InDesign | `packages/idml-roundtrip/fixtures/valid/feature-rich.idml` | right rail, **Preview** |
+| Bible book | `e2e/fixtures/sample.usfm` | **Document** layout, **Export preview** |
+
+All four imported and drew a preview on dev on 2026-12-14.
+`biblica-profile.idml`, beside the InDesign file, imports too, but its
+preview is empty for every role: never use it for a preview claim. How a
+runner with no checkout gets the files, and what the import dialog asks on
+the way, is in `README.md` under "Files to import".
+
+**Addresses, and where a preview lives.** The project page is
+`/projects/<projectId>` (plural). The editor is
+`/project/<projectId>/editor` (singular), and one file in it is
+`/project/<projectId>/editor/file/<fileId>`. No other address opens a file:
+the dev walk of PR 2382 tried `/projects/<id>/file/<fileId>` and
+`/project/<id>/editor/<fileId>`, and both draw `Page not found`. Do not
+guess the id either: once a file is open as `qa-bot` (an imported file
+opens by itself), the address bar holds this form. Copy it, with its
+`?lane=<id>` when the row is about one language; the same address opens the
+file for `qa-bot-2`.
+
+A Word, PowerPoint or InDesign file puts a **Preview** tab on the right
+rail (`[data-testid="document-preview-edge-tab"]`; no other file type has
+one), and the document draws in a frame titled `Preview of this document
+with your translation`. A Bible book has no such tab: switch **Editor
+layout** from **Table** to **Document**, press **Export preview**, and pick
+**Reading** or **USFM** under **Preview format**.
+
+**Giving the role.** As `qa-bot`, open People & access
+(`/orgs/<orgId>/access`). The project has a row, and each of its languages
+has a row under it; a row carries an icon button named `Add people to
+<place>`. In its popover, type `qa-bot-2` under **Person** and pick the
+account, pick the role under **Role**, and confirm with **Add as <role>**.
+The toast reads `<name> is now <role> at <place>`.
+
+- **Add people to <language>** offers Viewer, Reviewer and Contributor, on
+  that language only. The other language stays shut to the walker, which is
+  the row for a "cannot read outside their own language" claim.
+- **Add people to <project>** offers Viewer, Commenter, Reviewer,
+  Contributor and Project Lead, on every language. Commenter and Project
+  Lead exist only here.
+
+Maintainer and Owner are given on the organization or a team, never on a
+project or a language (`SCOPE_ROLES`, `src/lib/access/grant-rules.ts`).
+Nobody has walked that route, and it would change `qa-bot-2`'s standing
+membership: a row that needs a Maintainer who is not the Owner is **NOT
+CHECKED**, naming Maintainer.
+
+**To change the role, remove it and add it again.** Open the place's people
+list (the avatar stack on its row, `<N> people added to <place>. Show who
+has access`), press `Remove <name>'s access here`, wait for `Checking what
+changes…` to clear, and press **Remove access**; the toast reads `<name> no
+longer has that access`. Then add at the new role. Do not use `Change
+<name>'s role`, and do not add a language on top of a project role: on
+2026-12-14 both left the list reading one role (`Viewer · French`) while
+the walker still acted as the old one (Reviewer). One grant in force at a
+time.
+
+**Prove the role before a row counts.** Reload the walker's page after
+every change, then read the role off the walker's own screen, never off the
+owner's list:
+
+- Viewer: the editor banner `Viewing as viewer — read only`.
+- Commenter: `Viewing as commenter — you can comment`.
+- Reviewer: `Viewing as reviewer — you can validate and comment`, or
+  `Viewing as reviewer. You can comment, but this project does not let you
+  validate text.` where the project's own rule shuts reviewers out.
+- Contributor and Project Lead have no banner. Click a control the role
+  cannot use and read its note (**A disabled control explains itself on a
+  click**, above): the note names the role, as in `Project Leads cannot
+  perform this action — you need at least Maintainer access.` On 2026-12-14
+  that control was ⋯ (File options) → **Download original**, in an
+  organization whose export permission is the default.
+
+A banner or a note that names another role than the one just given is a
+setup miss. Remove and add again; it is not a row, and not a finding until
+it survives that.
+
+**Budget: two roles, chosen before the first click.** Roles times file
+types is what the run cannot afford: five roles on four file types is
+twenty previews and five role changes. When the named roles do not fit the
+run, walk two:
+
+- the lowest role the claim names, and
+- the highest role below the gate (for a Maintainer gate, Project Lead).
+
+A role gate is one comparison on one ladder (Viewer, Commenter, Reviewer,
+Contributor, Project Lead, Maintainer, Owner), so those two are where a
+"can" or a "cannot" breaks first. When they are the same role, the second
+is the role at the gate. Every other named role keeps its own row: **NOT
+CHECKED**, with the role that was missing (`Reviewer not held: run
+budget`). The same goes for a file type: one you did not open at a role is
+named as not walked at that role, never folded into the role's row. Build
+only what the rows you will walk need.
+
+**What the comment says.** The rows you walked set the status, as under
+**Status**. `as <role>` on the status line lists the roles the walker held,
+in the order walked; `qa-bot` alone there says the claim was seen as Owner.
+The roles left out go on the `Not walked:` line by name. When every item
+needed a role and none could be held, treat it as the sign-in hard stop:
+**BLOCKED**, one line with what stopped it (`AQUILLA_QA_BOT_2_PASSWORD`
+unset, the refusal quoted from `qa-bot-2`'s sign-in, or the toast quoted
+from the add). Never the whole-comment **NOT CHECKED**, which tells the
+planner the diff had no screen.
+
+**Leave the list as you found it.** Archive the throwaway when the walk
+ends, pass or not: project page → **More actions** → **Archive**, tick the
+consent box, **Archive** (`replays/projects-archive.sh`). The nightly
+restore removes it either way; until then every unarchived `qa-walk-…`
+project is one more row the next walk has to read past.
 
 ## Say only what you measured
 

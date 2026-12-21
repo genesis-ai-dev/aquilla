@@ -74,6 +74,8 @@ export function applyRowOverlays(
         // row's Retry replaced a person's correction without asking.
         ...(attachment.asrText != null ? { asrText: attachment.asrText } : {}),
         ...(attachment.asrModel != null ? { asrModel: attachment.asrModel } : {}),
+        // AQU-2698: the model that made the take.
+        ...(attachment.voiceModel ? { voiceModel: attachment.voiceModel } : {}),
         ...(attachment.transcriptAi ? { transcriptAi: attachment.transcriptAi } : {}),
         // AQU-2733 review: and whose words the transcript is.
         ...(attachment.transcriptByPerson != null ? { transcriptByPerson: attachment.transcriptByPerson } : {}),
@@ -83,6 +85,8 @@ export function applyRowOverlays(
         ...(attachment.gainDb != null ? { gainDb: attachment.gainDb } : {}),
         ...(attachment.fadeInMs != null ? { fadeInMs: attachment.fadeInMs } : {}),
         ...(attachment.fadeOutMs != null ? { fadeOutMs: attachment.fadeOutMs } : {}),
+        // AQU-2668: and its volume line.
+        ...(attachment.gainPoints?.length ? { gainPoints: attachment.gainPoints } : {}),
         // AQU-2664: the reading and the evened-out target, for the same reason.
         ...(attachment.loudnessLufs != null ? { loudnessLufs: attachment.loudnessLufs } : {}),
         ...(attachment.truePeakDb != null ? { truePeakDb: attachment.truePeakDb } : {}),

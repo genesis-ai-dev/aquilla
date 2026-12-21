@@ -13,6 +13,7 @@
 // projection/read lag; then server truth wins. Deletes get their own overlay
 // so a removed clip can neither resurrect nor be "undeletable".
 
+import { sameLine } from "@/lib/audio/volume-line"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { makeAudioSyncTokenFetcher } from "@/lib/audio/sync-token-fetcher"
@@ -29,6 +30,8 @@ import {
   shadowInLane,
   subscribeAudioAttachments,
   subscribeOptimisticAudioAttachment,
+  pickEditFields,
+  type AttachmentEditField,
   type OptimisticShadow,
 } from "@/lib/audio/audio-attachments-bus"
 import { getOutboxRecords, subscribeToOutbox } from "@/lib/sync/outbox"
@@ -156,7 +159,11 @@ function applyShadow(
     // empties — nothing is auto-promoted in its place.
     return withProjections({ ...base, attachments, selectedBySlot })
   }
-  const att = shadow.att
+  // AQU-2540: an edit paints only what it changed, over the take as it reads
+  // now. With no such take on the read (another lane's, not read yet), the
+  // overlay's own copy is all there is.
+  const live = shadow.fields ? base.attachments[shadow.att.audioId] : undefined
+  const att = live && shadow.fields ? { ...live, ...pickEditFields(shadow.att, shadow.fields) } : shadow.att
   // AQU-2733 review: what the transcription heard and the AI-cleanup mark are
   // the server's (or a words overlay's) to say, never this copy's. A trim,
   // move or cut copies the whole take as it was when the write left; if that
@@ -253,14 +260,16 @@ function shadowConfirmed(entry: CellAudioEntry | undefined, shadow: OptimisticSh
     return audioVoteOf(server, shadow.username) === shadow.vote
   }
   if (!entry) return false
-  const att = shadow.att
-  const server = entry.attachments[att.audioId]
+  // AQU-2540: an edit is confirmed by the fields it changed, and only those.
+  const att = shadow.fields ? (pickEditFields(shadow.att, shadow.fields) as AudioAttachmentOut) : shadow.att
+  const server = entry.attachments[shadow.att.audioId]
   if (!server) return false
   if (shadow.claimsSelection) {
     if (slotSelections(entry)[att.slot] !== att.audioId) return false
   }
-  if ((server.trimStartMs ?? null) !== (att.trimStartMs ?? null)) return false
-  if ((server.trimEndMs ?? null) !== (att.trimEndMs ?? null)) return false
+  const edits = (f: AttachmentEditField) => !shadow.fields || shadow.fields.includes(f)
+  if (edits("trimStartMs") && (server.trimStartMs ?? null) !== (att.trimStartMs ?? null)) return false
+  if (edits("trimEndMs") && (server.trimEndMs ?? null) !== (att.trimEndMs ?? null)) return false
   // A duration-bearing overlay (a fresh take, or the heal re-attach) is NOT
   // confirmed by a server row that still lacks it — otherwise the chip snaps
   // back to fallback width the moment the read lands.
@@ -286,6 +295,8 @@ function shadowConfirmed(entry: CellAudioEntry | undefined, shadow: OptimisticSh
   if (att.gainDb !== undefined && (server.gainDb ?? null) !== att.gainDb) return false
   if (att.fadeInMs !== undefined && (server.fadeInMs ?? null) !== att.fadeInMs) return false
   if (att.fadeOutMs !== undefined && (server.fadeOutMs ?? null) !== att.fadeOutMs) return false
+  // AQU-2668: and a volume-line overlay.
+  if (att.gainPoints !== undefined && !sameLine(server.gainPoints, att.gainPoints)) return false
   // AQU-2664: an even-out (or clear) overlay, and a loudness reading, by the same rule.
   if (att.evenTargetLufs !== undefined && (server.evenTargetLufs ?? null) !== att.evenTargetLufs) return false
   if (att.loudnessLufs !== undefined && att.loudnessLufs !== null && server.loudnessLufs == null) return false
@@ -804,6 +815,8 @@ export function mergeCellsWithAudio(
         ...(a.gainDb != null ? { gainDb: a.gainDb } : {}),
         ...(a.fadeInMs != null ? { fadeInMs: a.fadeInMs } : {}),
         ...(a.fadeOutMs != null ? { fadeOutMs: a.fadeOutMs } : {}),
+        // AQU-2668: its volume line.
+        ...(a.gainPoints?.length ? { gainPoints: a.gainPoints } : {}),
         // AQU-2664: its loudness reading and evened-out target.
         ...(a.loudnessLufs != null ? { loudnessLufs: a.loudnessLufs } : {}),
         ...(a.truePeakDb != null ? { truePeakDb: a.truePeakDb } : {}),
@@ -835,6 +848,8 @@ export function mergeCellsWithAudio(
         // Two-step transcription: what ASR heard, and the AI-cleanup mark.
         ...(a.asrText != null ? { asrText: a.asrText } : {}),
         ...(a.asrModel != null ? { asrModel: a.asrModel } : {}),
+        // AQU-2698: the model that made the take, for "How this was made".
+        ...(a.voiceModel ? { voiceModel: a.voiceModel } : {}),
         ...(a.transcriptAi ? { transcriptAi: a.transcriptAi } : {}),
         // AQU-2733 review: whose words the transcript is.
         ...(a.transcriptByPerson != null ? { transcriptByPerson: a.transcriptByPerson } : {}),

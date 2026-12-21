@@ -13,6 +13,7 @@ export type {
 } from "./core-types"
 // Also needed in local type positions below, not just re-exported.
 import type { CellUnit } from "./core-types"
+import type { OrgFileLinkMeta } from "../../../shared/org-files"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { PersistedTrackOverrides } from "@/lib/timeline/tracks"
 import type { CameraState } from "@/lib/sync/cells-read-types"
@@ -317,7 +318,8 @@ export interface ElevenLabsVoiceRef {
   voiceName?: string
   /** premade | cloned | generated | professional. */
   category?: string
-  /** TTS model; absent → eleven_multilingual_v2. */
+  /** TTS model this voice chose for itself; absent → the project's
+   *  (`ProjectTtsSettings.elevenLabsModel`, AQU-2698). */
   modelId?: string
   settings?: ElevenLabsVoiceSettings
 }
@@ -532,6 +534,12 @@ export interface ProjectTtsSettings {
    * (src/lib/audio/line-delivery.ts); never part of the text or an export.
    */
   lineDelivery?: Record<string, LineDelivery>
+  /**
+   * AQU-2698: the ElevenLabs model every ElevenLabs voice in this project
+   * speaks with, unless a voice names its own (`elevenLabs.modelId`). Absent:
+   * Multilingual v2, as before the project could choose.
+   */
+  elevenLabsModel?: string
 }
 
 /** One line's delivery over its voice's settings (AQU-2577). ElevenLabs voices only. */
@@ -1101,6 +1109,8 @@ export interface FileReference {
    * (audio/video, Codex-migrated, pre-sidecar).
    */
   hasOriginalSource?: boolean
+  /** Provenance when this project file was linked and imported from Organization files. */
+  orgFileLink?: OrgFileLinkMeta
   /**
    * The files-table `role` column. `"source"` for every ordinary import — the
    * value that matters is `"audio-cues"` (see `AUDIO_CUES_ROLE`), which marks a
@@ -1172,6 +1182,20 @@ export { EXTENSION_DATA_ROLE } from "../../../shared/tools/file-extension"
  */
 export function isAudioCueFile(file: Pick<FileReference, "role"> | null | undefined): boolean {
   return file?.role === AUDIO_CUES_ROLE
+}
+
+/**
+ * AQU-2488 (second review, Nov 9): does the file `fileId` carry an audio cue
+ * file? Read off the project's own file list — the projects read
+ * (`/api/v2/projects`), which alone sends the hidden cue files, with their
+ * role and the file they time — the way the workspace learns it, and the way
+ * Data egress now learns it too. (The files listing leaves cue files out.)
+ */
+export function hasAudioCueFile(
+  files: readonly { role?: string | null; anchorFileId?: string | null }[] | null | undefined,
+  fileId: string | null | undefined,
+): boolean {
+  return Boolean(fileId) && (files ?? []).some((f) => isAudioCueFile({ role: f.role ?? undefined }) && f.anchorFileId === fileId)
 }
 
 /** Internal cue files appear as tracks in their parent media timeline. */
@@ -1388,6 +1412,9 @@ export interface CellHistoryEntry {
   source: "human" | "llm"
   author: string
   validated: boolean
+  /** AQU-2997: `validated` because the import that wrote this text validated
+   *  it as it landed, and nobody has changed that decision since. */
+  validatedOnImport?: boolean
   /**
    * Example cells used at generation time. Legacy entries store `string[]`
    * (cell IDs, unweighted); new entries store `WeightedExample[]`. The
@@ -1471,16 +1498,6 @@ export interface ProjectSnapshot {
   schemaVersion?: number  // NEW — omitted/1 = pre-M9, 2 = M9+
   files: SnapshotFile[]
   projectRecord: ProjectRecord
-}
-
-export interface VideoAttachment {
-  videoUrl?: string
-  videoLocalFileId?: string
-  videoFileName?: string
-  // Seconds to shift cue-space relative to raw video time. Example: if the
-  // video has 5s of intro before subtitles should start, set to 5 — a cue at
-  // "00:00:01" will display at video time 6s.
-  videoStartOffset?: number
 }
 
 export interface ProjectOrigin {

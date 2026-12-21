@@ -1,8 +1,9 @@
-// AQU-1316: decide, for the editor's right rail, which scripture side panels
-// are offered and which one is open — Parallel Bibles (helloao), Verse
-// Resources (Aquifer, "Helps") and, since AQU-1689, Who's Who ("People").
+// AQU-1316: decide, for the editor's right rail, which side panels are offered
+// and which one is open — Parallels (AQU-2995; since AQU-2996 it also holds
+// the reference Bibles that used to be a tab of their own), Verse Resources
+// (Aquifer, "Helps") and, since AQU-1689, Who's Who ("People").
 //
-// The three used to be separate collapsed edge tabs, each its own rail, with
+// They used to be separate collapsed edge tabs, each its own rail, with
 // any number of panels open side by side. They are now buttons in one rail
 // that switch between panels, so at most one is open. Keeping the decision in
 // one pure function keeps that rule checkable: `asideEdge` renders `tabs`,
@@ -30,8 +31,6 @@ export interface RightRailInputs {
    * (AQU-1685). Off, the panel and its edge tab are both gone.
    */
   whosWhoAvailable: boolean
-  /** Persisted per-project open flag for Parallel Bibles. */
-  parallelBiblesOpen: boolean
   /** Persisted per-project open flag for Verse Resources. */
   verseResourcesOpen: boolean
   /** AQU-1689: persisted per-project open flag for the Who's Who panel. */
@@ -43,10 +42,17 @@ export interface RightRailInputs {
   documentPreviewAvailable: boolean
   /** Persisted per-project open flag for the document preview. */
   documentPreviewOpen: boolean
+  /**
+   * AQU-2995: the center surface is the editor's text view on any file. The
+   * Parallels panel compares source text, so it needs no scripture structure.
+   */
+  parallelsAvailable: boolean
+  /** Persisted per-project open flag for the Parallels panel. */
+  parallelsOpen: boolean
 }
 
 /** One of the side panels the rail switches between. */
-export type RightRailPanel = "bibles" | "resources" | "people" | "preview"
+export type RightRailPanel = "parallels" | "resources" | "people" | "preview"
 
 export interface RightRailSurfaces {
   /**
@@ -73,15 +79,16 @@ export function computeRightRailSurfaces({
   inScriptureEditor,
   verseResourcesAvailable,
   whosWhoAvailable,
-  parallelBiblesOpen,
   verseResourcesOpen,
   whosWhoOpen,
   documentPreviewAvailable,
   documentPreviewOpen,
+  parallelsAvailable,
+  parallelsOpen,
 }: RightRailInputs): RightRailSurfaces {
   const tabs: RightRailPanel[] = []
+  if (parallelsAvailable) tabs.push("parallels")
   if (inScriptureEditor) {
-    tabs.push("bibles")
     // AQU-461: Verse Resources also needs the project's Bible-resources gate.
     if (verseResourcesAvailable) tabs.push("resources")
     // AQU-1689: Who's Who also needs its own enrichment.
@@ -89,7 +96,7 @@ export function computeRightRailSurfaces({
   }
   if (documentPreviewAvailable) tabs.push("preview")
   const open: Record<RightRailPanel, boolean> = {
-    bibles: parallelBiblesOpen,
+    parallels: parallelsOpen,
     resources: verseResourcesOpen,
     people: whosWhoOpen,
     preview: documentPreviewOpen,

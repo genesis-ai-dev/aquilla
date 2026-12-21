@@ -106,6 +106,7 @@ import { firstEventId, resolveTargetCommitParent } from "@/lib/sync/target-commi
 import { emitTargetCellCommit, emitTargetCellCommitAndValidate, emitSourceCellCommit, emitCellValidate, emitCellUnvalidate, emitCellWaive, emitCellUnwaive, emitCellAudioValidate, emitCellAudioUnvalidate } from "@/lib/sync/events-emit"
 import { resolveSourceCommitParent, reconcilePendingSourceCommit } from "@/lib/sync/source-commit-chain"
 import { ExamplePanel, SavedDraftExamples, type ExampleOrigin } from "./ExamplePanel"
+import { ParallelRowChip } from "./parallels/ParallelRowChip"
 import { HighlightedText, buildHighlightsFromExamples, type HealthDisplaySpan } from "./HighlightedText"
 import { highlightedSlice } from "./highlighted-slice"
 import {
@@ -3742,7 +3743,11 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     return (
       <div
         data-testid="editor-chapter-row"
-        className={EDITOR_SURFACE_TOOLBAR_CLASS}
+        // Phones: the chapter picker takes the first line and the view
+        // controls wrap under it, instead of running off the right edge and
+        // squeezing the picker down to a bare chevron. While a box is being
+        // typed in on a phone (AppShell's data-phone-typing) it steps aside.
+        className={cn(EDITOR_SURFACE_TOOLBAR_CLASS, "phone:flex-wrap in-data-phone-typing:hidden")}
       >
         {showMilestoneNav ? (
           <div className="hidden min-w-0 flex-1 lg:block" aria-hidden="true" />
@@ -3750,7 +3755,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         {showMilestoneNav ? (
           <div
             data-chapter-nav-slot=""
-            className="me-auto flex min-w-24 max-w-full flex-1 items-center lg:me-0 lg:flex-none lg:shrink"
+            className="me-auto flex min-w-24 max-w-full flex-1 items-center phone:basis-full lg:me-0 lg:flex-none lg:shrink"
           >
             <div className="min-w-0 max-w-full flex-1 lg:flex-none">
               <MilestoneNavigator
@@ -3890,6 +3895,8 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         <div ref={columnHeadersRef} data-testid="table-column-headers" className={cn(
             // relative: the AQU-2678 header grip is positioned on the Target track.
             "relative grid grid-cols-2 gap-2 overflow-hidden border-b border-border ps-2.5 pe-4 py-2 text-xs font-medium text-muted-foreground [scrollbar-gutter:stable]",
+            // Phones, while a box is being typed in (AppShell): out of the way.
+            "in-data-phone-typing:hidden",
             castGutter
               ? editorHeaderGridCols(true, extraTrackCount)
               : editorHeaderGridCols(false, extraTrackCount),
@@ -5780,7 +5787,9 @@ export function SourceWithTermLookup({
         onViewConcept={onViewConcept}
       >
         <span className="terminology-highlight">
-          {highlightedSlice("term", matchedText, clipRangesToTextSlice(ranges, start, end), undefined, onRangeClick)}
+          {/* AQU-2659: a finding on this term takes the click for its rule
+              card and then lets it reach the trigger, so the lookup opens too. */}
+          {highlightedSlice("term", matchedText, clipRangesToTextSlice(ranges, start, end), undefined, onRangeClick, true)}
         </span>
       </TermLookupPopover>,
     )
@@ -9063,6 +9072,10 @@ function EditorRow({
 
   // Human references help people and DOM agents identify a cell.
   const namedRef = namedCellRef(cell)
+  const parallelFileNameFor = useCallback(
+    (fileId: string) => exampleOriginFor?.(fileId)?.fileName,
+    [exampleOriginFor],
+  )
   const cellRef = namedRef || t("editor.row.rowFallbackRef", { index: rowIndex + 1 })
   // The verses this row stands for, for the Bible columns (none on headings).
   const bibleRow: RowScripture | null = rowScripture(cell, versePart)
@@ -9894,6 +9907,23 @@ function EditorRow({
           )}
           {/* Bible verses under the source when the columns don't fit (and on phones). */}
           <BibleRowStack row={bibleRow} />
+          {/* AQU-2995: names this verse's parallel passage, if it has one.
+              Rows ask only while the workspace has the store pointed at a
+              file (the editor's text view), so this is inert elsewhere. */}
+          <ParallelRowChip
+            cellId={cell.id}
+            label={namedRef ?? null}
+            source={shownSourceText}
+            target={visibleTranslated ?? ""}
+            enabled
+            active={isEditorActive}
+            fileNameFor={parallelFileNameFor}
+            onInsert={
+              editable && !idmlConfiguration && !lockHolderLabel
+                ? handleInsertExampleTarget
+                : undefined
+            }
+          />
           {showCellExamples && cellExamples.length > 0 && (
             <ExamplePanel
               examples={cellExamples}
@@ -10962,6 +10992,7 @@ function EditorRow({
                     <RecordingTakes
                       project={project}
                       cell={cell}
+                      cellRef={cellRef}
                       linkedTakes={linkedTakes}
                       ttsSettings={ttsSettings}
                       voiceFromText={!audioOnlyLane}

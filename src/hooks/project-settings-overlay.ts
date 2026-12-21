@@ -5,6 +5,7 @@ import { readBibleEnrichments } from "../../db/shared/bible-enrichments"
 import { readDraftingSettings } from "../../db/shared/drafting-settings"
 import { applyDraftingSettings } from "@/lib/completion/drafting-settings"
 import type { MediaDefaults } from "../../db/shared/media-setting-defaults"
+import { settingsValidationCountAudio } from "@/lib/progress/read-validation-count"
 import type { SourceTextTier } from "../../db/shared/source-text-floor"
 
 /**
@@ -99,7 +100,7 @@ export function overlaySettings(
   assign("livingMemoryEntries", settings.livingMemoryEntries)
   assign("translationBrief", settings.translationBrief)
   assign("validationCount", settings.validationCount ?? orgDefaults?.validationCount)
-  assign("validationCountAudio", settings.validationCountAudio ?? orgDefaults?.validationCountAudio)
+  assign("validationCountAudio", settingsValidationCountAudio(settings, orgDefaults?.validationCountAudio))
   assign("validationRoleFloor", settings.validationRoleFloor)
   assign("validationNamedUsers", settings.validationNamedUsers)
   assign("allowSelfValidation", settings.allowSelfValidation)

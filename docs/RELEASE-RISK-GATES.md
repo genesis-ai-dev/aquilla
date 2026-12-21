@@ -276,12 +276,20 @@ today:
   rebuild endpoint from genesis, and every projection table is hashed
   (`cells`, `cell_validators`, `files`, `file_section_progress`, comments,
   audio, glosses, links, morph, concepts, waivers, attachments,
-  backtranslations). The hashes must equal `golden.json`. A corpus that
+  backtranslations). The hashes must equal `golden.json`. Canonical row
+  serialization omits volatile columns (`created_at`, `updated_at`,
+  `value_tsv`) and any column whose value on a row equals its constant SQL
+  default (`NULL` when no `DEFAULT` is declared, or the evaluated literal for a
+  constant `DEFAULT`). That way an additive nullable or constant-defaulted
+  column whose historical rows stay at its default does not invalidate
+  `golden.json` or force an `infra` hold, while any historical row that gains a
+  non-default value (or `NULL` in a column with a non-null default, or a
+  computed/generated default) still changes the hash. A corpus that
   failed to fetch fails the job (`REPLAY_CORPUS_REQUIRED=1`), so a missing
-  corpus never passes as green. The job also fails when `golden.json`
-  changed in the PR: an intentional projection change is exactly the case
-  that goes to a person, and the golden's diff is what they review before
-  adding `release:approved`. A gate passing does not excuse a failed walk,
+  corpus never passes as green. The job also posts `neutral` ("Needs a person")
+  when `golden.json` changed in the PR: an intentional projection change goes
+  to a person, and the golden's diff is what they review before adding
+  `release:approved`. A gate passing does not excuse a failed walk,
   and a PR's other holding areas (a migration beside the events change)
   still hold. Two things keep the gate honest: the planner accepts a
   gate run only from GitHub Actions (`app.slug`), and the gate's own
@@ -382,8 +390,11 @@ today:
   has, a different row count, and a base column the PR dropped or renamed
   (an error by name, even on a table with no rows) all fail, pinned in
   `sync-worker/src/__tests__/replay-corpus-baseline.test.ts`. The
-  `replay-gate` and `deps-gate` runs set no baseline and hash every
-  column, as `golden.json` was written. The harness is the base
+  `replay-gate` and `deps-gate` runs set no baseline: they hash every
+  non-default value across all columns (omitting values equal to a column's
+  constant SQL default so additive nullable/constant-default columns leave
+  `golden.json` unchanged, while still catching computed/generated defaults and
+  any historical row that gains a non-default value). The harness is the base
   commit's, so a PR gets this once its base has it. An edited or removed
   migration file, or a statement off the list, is a person's call.
   Measured on the four

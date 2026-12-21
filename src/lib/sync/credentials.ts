@@ -37,6 +37,9 @@ export interface ApiCredential {
   /** AQU-1180: does this token see real human identities in agent-facing
    *  responses? Off unless an owner deliberately turned it on. */
   pii: boolean
+  /** Opt-in: may this org-scoped act token create projects in its org without
+   *  per-project human approval? Off unless an org owner deliberately opted in. */
+  canCreateProjects?: boolean
   /** An app connected through OAuth (ChatGPT, Zapier). Optional: an older
    *  auth-worker omits it, and treating that as a plain token is harmless. */
   oauth?: boolean
@@ -56,6 +59,9 @@ export interface MintCredentialInput {
    *  safe default (pseudonymous ids). Server-side this requires OWNER of the
    *  scoped org/project and 403s otherwise. */
   pii?: boolean
+  /** Opt-in: allow this org-scoped act write token to commit CreateProject in
+   *  its scoped org without per-project human approval. Requires org OWNER. */
+  canCreateProjects?: boolean
 }
 
 export interface MintCredentialResult {

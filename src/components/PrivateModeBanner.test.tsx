@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { act, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 const state = vi.hoisted(() => ({
@@ -57,5 +57,29 @@ describe("PrivateModeBanner (AQU-2483)", () => {
 
     await user.keyboard("{Enter}")
     expect(screen.queryByText(/Private browsing is restricting local storage/)).toBeNull()
+  })
+
+  it("waits for the collapse to finish unless reduced motion is requested", async () => {
+    for (const reduced of [false, true]) {
+      const { container, unmount } = render(<PrivateModeBanner />)
+      try {
+        const bar = container.firstElementChild as HTMLElement
+        vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 390, 61))
+        vi.stubGlobal("matchMedia", () => ({ matches: reduced }))
+        let finish!: () => void
+        const finished = new Promise<void>(resolve => { finish = resolve })
+        const animate = vi.fn(() => ({ finished }))
+        Object.defineProperty(bar, "animate", { value: animate })
+        await userEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+        expect(animate).toHaveBeenCalledTimes(reduced ? 0 : 1)
+        expect(bar.isConnected).toBe(!reduced)
+        await act(async () => finish())
+        expect(bar.isConnected).toBe(false)
+      } finally {
+        vi.unstubAllGlobals()
+        unmount()
+        state.session = { username: "tester", createdAt: `created-${++keySeq}` }
+      }
+    }
   })
 })

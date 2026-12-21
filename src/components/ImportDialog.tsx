@@ -159,6 +159,8 @@ import { TranslationChooser, type TranslationOtherWay, type TranslationStartOpti
 import type { LaneComboboxOption } from "@/components/LaneCombobox"
 import type { FileTargetCellRef } from "@/lib/import-file-target"
 import type { StageTargetProposalsResult } from "@/lib/import-file-target-proposals"
+import { ValidateOnImportOption } from "@/components/import/ValidateOnImportOption"
+import { setValidateOnImport } from "@/lib/import/validate-on-import"
 import {
   CLOSED_IMPORT_FILE_GATE,
   nextImportFileGate,
@@ -212,6 +214,16 @@ type Screen = "landing" | "upload" | "preview" | "ebible" | "helloao" | "obs" | 
  * `extension` (a tool-supplied label, not a key), and `ebible`, which is the
  * fallback for anything missing.
  */
+/**
+ * AQU-2997: the screens an existing translation can be chosen or confirmed on,
+ * where "Mark imported translations as validated" is offered. Media, linking,
+ * progress and result screens bring in no translation to validate.
+ */
+const VALIDATE_ON_IMPORT_SCREENS: ReadonlySet<Screen> = new Set<Screen>([
+  "landing", "upload", "preview", "collision", "spreadsheet", "jsonKeys", "paired",
+  "translationReview", "translationEbible", "translationPaired", "translationCheck",
+])
+
 const SCREEN_TITLE_KEYS: Partial<Record<Screen, MessageKey>> = {
   upload: "importExport.landing.upload.title",
   youtube: "importExport.landing.youtube.title",
@@ -468,6 +480,12 @@ export interface ImportDialogProps {
   /** AQU-1365: the "A translation" path. Absent, the dialog offers source
    *  import only, as before. */
   translation?: TranslationImportHost
+  /**
+   * AQU-2997: why this person may not validate on the project (its minimum
+   * role or its named validators), or null. An import that brings in a
+   * translation validates it unless this says they cannot.
+   */
+  validateOnImportBlocked?: "role" | "allowlist" | null
   /** IDML re-import that keeps translations (update, or an updated copy)
    *  places them into the new style runs. Absent when AI completion is not
    *  configured; the re-import still updates the source and leaves every
@@ -503,6 +521,7 @@ export function ImportDialog({
   identityToken,
   getToken,
   onImported, onTargetBooksImported,
+  validateOnImportBlocked = null,
   ttsSettings,
   onCastUpdated,
   sourceCells,
@@ -569,6 +588,11 @@ export function ImportDialog({
   // destination. Adjusted while rendering (not in the reset effect below) because
   // it reads the host's props, and an effect keyed on them would re-run on every
   // file the dialog itself opens.
+  // AQU-2997: every opening starts with "validate what I import" on, and
+  // closing puts it back, so an opt-out lasts for one visit to this dialog.
+  useEffect(() => {
+    setValidateOnImport(true)
+  }, [open])
   const [initialisedForOpen, setInitialisedForOpen] = useState(false)
   if (open !== initialisedForOpen) {
     setInitialisedForOpen(open)
@@ -2077,6 +2101,9 @@ export function ImportDialog({
             />
           </div>
         )}
+        {VALIDATE_ON_IMPORT_SCREENS.has(screen) && (
+          <ValidateOnImportOption blocked={validateOnImportBlocked} />
+        )}
       </DialogContent>
     </Dialog>
   )
@@ -2849,6 +2876,10 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
               signal: parseController.signal,
               onIdmlProgress: (progress) => {
                 setPhase(idmlParsePhase(file.name, progress))
+              },
+              // AQU-2838: a long PDF on a slow device shows it is moving
+              onPdfProgress: (page, pages) => {
+                setPhase(t("importExport.upload.readingPdfPage", { fileName: file.name, page, pages }))
               },
               excludeFrontMatter,
               cellUnit,

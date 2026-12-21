@@ -5,11 +5,12 @@ run-name: "Dispatch QA walk — ${{ github.event_name }}${{ (github.event.issue.
 # (QA Walk Plan v4, Steps 4 & 6).
 #
 # - `preview_ready`: fires when CI finishes green, when the Cloudflare preview
-#   check succeeds, or when the preview comment updates on an open org-branch PR.
+#   check succeeds, when the preview comment updates, or when an open org-branch
+#   PR leaves draft (`ready_for_review`) or loses the `on hold` label.
 #   `aquilla-bots`'s free preflight job enforces CI-green, migration, conflict,
 #   and already-walked checks before spending any AI tokens.
 # - `qa_pr_closed`: fires when an unmerged org-branch PR closes so any open
-#   `[qa-walk-failure:pr-N]` Linear ticket transitions to `Canceled`.
+#   `[qa-walk-failure:pr-N]` Leisure ticket transitions to `Canceled`.
 #
 # Uses the dedicated `aquilla-dispatch` GitHub App (installed ONLY on private
 # `aquilla-bots` with `Contents: Read and write` for `repository_dispatch`).
@@ -24,7 +25,7 @@ on:
   issue_comment:
     types: [created, edited]
   pull_request:
-    types: [closed]
+    types: [closed, ready_for_review, unlabeled]
 
 permissions:
   contents: read
@@ -43,7 +44,15 @@ jobs:
       (github.event_name == 'issue_comment' &&
        github.event.issue.pull_request &&
        (contains(github.event.comment.body, '<!-- aquilla-qa-preview -->') ||
-        github.event.comment.user.login == 'cloudflare-workers-and-pages[bot]'))
+        github.event.comment.user.login == 'cloudflare-workers-and-pages[bot]')) ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.state == 'open' &&
+       github.event.pull_request.base.ref == 'dev' &&
+       github.event.pull_request.draft == false &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.event.action == 'ready_for_review' ||
+        (github.event.action == 'unlabeled' &&
+         github.event.label.name == 'on hold')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -54,6 +63,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           ISSUE_PR: ${{ github.event.issue.number }}
+          PULL_PR: ${{ github.event.pull_request.number }}
           WF_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
           WF_BRANCH: ${{ github.event.workflow_run.head_branch }}
           WF_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -64,6 +74,8 @@ jobs:
           pr=""
           if [ "$EVENT_NAME" = "issue_comment" ]; then
             pr="$ISSUE_PR"
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            pr="$PULL_PR"
           elif [ "$EVENT_NAME" = "workflow_run" ]; then
             pr="$WF_PR"
             if [ -z "$pr" ] && [ -n "$WF_BRANCH" ]; then
@@ -139,6 +151,7 @@ jobs:
     name: Dispatch qa_pr_closed to aquilla-bots
     if: >-
       github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
       github.event.pull_request.merged == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       vars.AQUILLA_DISPATCH_CLIENT_ID != ''

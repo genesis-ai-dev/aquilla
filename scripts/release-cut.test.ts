@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { devNull, tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { buildReleaseBranch, CATALOG_WAIT_NOTE, cutSummary, dependencyHint, DIRECT_HELD_NOTE, noCutSummary, releaseNotes, unpickedReport } from "./release-cut.mjs"
@@ -224,9 +224,19 @@ describe("dependencyHint", () => {
 // act on, not a failed run and not a bare "pick conflict".
 describe("buildReleaseBranch against a scratch repo", () => {
   let root: string
+  // AQU-2374: git here reads the scratch repo's config and nothing else. A
+  // host's signing setup (`gpg.format=ssh` or `x509`, `commit.gpgsign`),
+  // global or passed through `GIT_CONFIG_COUNT`/`GIT_CONFIG_PARAMETERS`
+  // (which outrank the repo's own), otherwise decides whether a pick commits.
+  // Vitest's `process.env` is a copy a child sees only when passed as `env`.
+  const gitEnv: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" }
+  for (const key of Object.keys(gitEnv)) {
+    if (/^GIT_CONFIG_(PARAMETERS|COUNT|KEY_\d+|VALUE_\d+|SYSTEM)$/.test(key)) delete gitEnv[key]
+  }
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], {
       cwd: root,
+      env: gitEnv,
       encoding: "utf8",
     }).trim()
   const write = (file: string, text: string) => {
@@ -282,7 +292,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
     const base = git("rev-parse", "2026.09.28.01")
     const m1 = mergePr(1, "docs/one.md")
     const s2 = squashPr(2, "docs/two.md")
-    const built = buildReleaseBranch({ branch: "release/2026/09/29-01", base, prs: [{ number: 1, sha: m1 }, { number: 2, sha: s2 }], cwd: root })
+    const built = buildReleaseBranch({ branch: "release/2026/09/29-01", base, prs: [{ number: 1, sha: m1 }, { number: 2, sha: s2 }], cwd: root, env: gitEnv })
     expect(built.unpicked).toEqual([])
     expect(built.picked.map((p) => p.number)).toEqual([1, 2])
     expect(git("rev-parse", "release/2026/09/29-01")).toBe(built.sha)
@@ -302,6 +312,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
       base,
       prs: [{ number: 2, sha: dependent }, { number: 3, sha: independent }],
       cwd: root,
+      env: gitEnv,
     })
     expect(built.picked.map((p) => p.number)).toEqual([3])
     // No held list handed in: the paths are known, the PR behind them is not.
@@ -327,6 +338,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
       ],
       held: [{ number: 1, sha: held, mergedAt: at(1), files: ["README.md"] }],
       cwd: root,
+      env: gitEnv,
     })
     expect(built.picked.map((p) => p.number)).toEqual([4])
     expect(built.unpicked.map((p) => [p.number, p.kind, p.paths, p.needs, p.why])).toEqual([
@@ -356,6 +368,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
       ],
       held: [{ number: 1, sha: held, mergedAt: at(1), files: ["README.md"] }],
       cwd: root,
+      env: gitEnv,
     })
     expect(built.picked.map((p) => p.number)).toEqual([3])
     expect(built.unpicked).toEqual([
@@ -390,6 +403,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
       prs: [{ number: 1, sha: twin, mergedAt: at(1), files: ["docs/hot.md"] }, { number: 2, sha: other, mergedAt: at(2), files: ["docs/other.md"] }],
       held: [{ number: 7, sha: "x", mergedAt: at(0), files: ["src/unrelated.ts"] }],
       cwd: root,
+      env: gitEnv,
     })
     expect(built.picked.map((p) => p.number)).toEqual([2])
     expect(built.unpicked).toEqual([])
@@ -412,6 +426,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
       prs: [{ number: 1, sha: twin, mergedAt: at(1), ...(files ? { files } : {}) }],
       held,
       cwd: root,
+      env: gitEnv,
     })
     expect(built.picked).toEqual([])
     expect(built.recorded).toEqual([])
@@ -423,21 +438,26 @@ describe("buildReleaseBranch against a scratch repo", () => {
   it("fails loud on a bad sha instead of filing it as the PR's", () => {
     const base = git("rev-parse", "2026.09.28.01")
     const bad = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-    expect(() => buildReleaseBranch({ branch: "release/2026/09/29-01", base, prs: [{ number: 9, sha: bad }], cwd: root })).toThrow(/bad object/)
+    expect(() => buildReleaseBranch({ branch: "release/2026/09/29-01", base, prs: [{ number: 9, sha: bad }], cwd: root, env: gitEnv })).toThrow(/bad object/)
     nothingInProgress()
   })
 
   // A pick that staged its change and then could not commit (the CI
   // runner with no git identity) is not an empty pick, even though it too
-  // has no unmerged paths. The identity cannot be taken away from here
-  // (vitest's process.env never reaches git), so a repo-local signing
-  // setup that cannot run stands in: the pick applies, then the commit fails.
+  // has no unmerged paths. The identity cannot be taken away from here, so a
+  // repo-local signing setup that cannot run stands in: the pick applies,
+  // then the commit fails. A plain commit has to fail first, or the stand-in
+  // is not in place and the cut's result says nothing.
   it("fails loud when the pick cannot commit, and leaves nothing in progress", () => {
     const base = git("rev-parse", "2026.09.28.01")
     const m1 = mergePr(1, "docs/one.md")
     git("config", "commit.gpgsign", "true")
     git("config", "gpg.program", path.join(root, "no-such-gpg"))
-    expect(() => buildReleaseBranch({ branch: "release/2026/09/29-01", base, prs: [{ number: 1, sha: m1 }], cwd: root })).toThrow(/gpg/)
+    expect(
+      () => execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "signing probe"], { cwd: root, env: gitEnv, stdio: "pipe" }),
+      "this repo can still sign a commit, so the stand-in for a failed commit is not in place",
+    ).toThrow(/gpg/)
+    expect(() => buildReleaseBranch({ branch: "release/2026/09/29-01", base, prs: [{ number: 1, sha: m1 }], cwd: root, env: gitEnv })).toThrow(/gpg/)
     nothingInProgress()
     expect(git("rev-parse", "release/2026/09/29-01")).toBe(base)
   })
@@ -462,7 +482,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
     expect(planned.held.map((p) => [p.sha, p.why])).toEqual([[bump, "not a PR"]])
 
     const base = planned.base as string
-    const built = buildReleaseBranch({ branch: planned.branch as string, base, prs: planned.prs, held: planned.held, cwd: root })
+    const built = buildReleaseBranch({ branch: planned.branch as string, base, prs: planned.prs, held: planned.held, cwd: root, env: gitEnv })
     // #2 appends below the direct commit's line. It lands because the commit
     // was picked first, in dev order, as is (one parent, so no -m 1).
     expect(built.picked.map((p) => p.number ?? p.sha)).toEqual([1, catalogs, 2])
@@ -552,7 +572,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
       return planRelease({ openReleases: [], prs, now, base: unreleased.base, policy: "strict" })
     }
     const cut = (plan: ReturnType<typeof planned>) =>
-      buildReleaseBranch({ branch: plan.branch as string, base: plan.base as string, prs: plan.prs, held: plan.held, cwd: root })
+      buildReleaseBranch({ branch: plan.branch as string, base: plan.base as string, prs: plan.prs, held: plan.held, cwd: root, env: gitEnv })
 
     const SUBJECT = "chore(i18n): translate sync verification status and action"
 
@@ -790,12 +810,70 @@ describe("buildReleaseBranch against a scratch repo", () => {
         prs: [{ direct: true, sha: catalogs, subject: SUBJECT, files: [FR, HASHES], leftOut: { keys: [WAITING], needs: [] } }],
         held: [{ number: 1, sha: git("rev-parse", "dev~1"), files: [NAV] }],
         cwd: root,
+        env: gitEnv,
       })
       expect(built.sha).toBe(base)
       expect(built.picked).toEqual([])
       expect(built.partial.map((p) => [p.kind, p.leftOut, p.why])).toEqual([
         ["partial", { keys: [WAITING], needs: ["#1"] }, `1 catalog key(s) left out until their English source is on the release line (${WAITING}); needs #1`],
       ])
+      nothingInProgress()
+    })
+
+    // 2026-12-17: #2407 added a key at the end of a block in both English and
+    // catalogs; #2413 (catalog-only) moved it up into canonical order; #2419
+    // later reworded it at that canonical position. When #2413 was partially
+    // picked ahead of #2407 and finished after #2407 landed, restoreCatalogKeys
+    // previously left #2407's misplaced line alone and committed #2413 empty,
+    // causing #2419 (and every i18n commit after it) to conflict.
+    it("repositions a key added by the held PR when finishing a partial pick, so later catalog edits pick cleanly", () => {
+      // Enough intervening keys that moving WAITING from bottom to top is two
+      // separate hunks (>3 context lines apart), matching #2407 + #2413 where
+      // git cherry-pick applied the insertion cleanly ahead of #2407.
+      const middle = ["nav.outbox.a", "nav.outbox.b", "nav.outbox.c", "nav.outbox.d", "nav.outbox.allSynced"]
+      commit("extra nav keys", {
+        [NAV]: namespace("nav", ["nav.outbox.title", ...middle]),
+        [FR]: catalog("fr", ["common.save", "nav.outbox.title", ...middle]),
+        [HASHES]: hashes(["common.save", "nav.outbox.title", ...middle]),
+      })
+      git("tag", "-f", "2026.09.28.01")
+
+      // #1 (held): adds English key AND an initial catalog entry at the bottom of the block.
+      mergedPr(1, {
+        [NAV]: namespace("nav", ["nav.outbox.title", WAITING, ...middle]),
+        [FR]: catalog("fr", ["common.save", "nav.outbox.title", ...middle, WAITING]),
+        [HASHES]: hashes(["common.save", "nav.outbox.title", ...middle, WAITING]),
+      })
+      // #2 (catalog-only, like #2413): moves WAITING up into canonical order.
+      const canonical = ["common.save", "nav.outbox.title", WAITING, ...middle]
+      mergedPr(2, { [FR]: catalog("fr", canonical) })
+      // #3 (ready filler so cut 1 actually ships).
+      mergedPr(3, { "docs/three.md": "3\n" })
+
+      const first = planned([1])
+      const built1 = cut(first)
+      expect(built1.picked.map((p) => p.number)).toEqual([3])
+      expect(built1.partial.map((p) => [p.number, p.leftOut])).toEqual([[2, { keys: [WAITING], needs: ["#1"] }]])
+      git("tag", "2026.09.29.01", built1.sha)
+
+      // #4 (catalog-only, like #2419): rewords WAITING at its canonical position.
+      const reworded = catalogModuleText("fr", [
+        `  "common.save": "fr for common.save",`,
+        `  "nav.outbox.title": "fr for nav.outbox.title",`,
+        `  ${JSON.stringify(WAITING)}: "fr updated",`,
+        ...middle.map((k) => `  ${JSON.stringify(k)}: ${JSON.stringify(`fr for ${k}`)},`),
+      ])
+      mergedPr(4, { [FR]: reworded })
+
+      // #1 is now ready: #1 lands, #2 finishes by moving WAITING into canonical
+      // order, and #4 picks cleanly right after with zero conflict.
+      const second = planned([])
+      expect(second.prs.map((p) => p.number)).toEqual([1, 2, 4])
+      const built2 = cut(second)
+      expect(built2.picked.map((p) => p.number)).toEqual([1, 2, 4])
+      expect(built2.unpicked).toEqual([])
+      expect(built2.partial).toEqual([])
+      expect(show(built2.sha, FR)).toBe(reworded)
       nothingInProgress()
     })
   })

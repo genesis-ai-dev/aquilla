@@ -44,6 +44,11 @@ export function orgProjectsPath(orgId: number): string {
   return orgPath(orgId, "/projects")
 }
 
+/** Organization-level source files tree for a concrete org. */
+export function orgFilesPath(orgId: number): string {
+  return orgPath(orgId, "/files")
+}
+
 export function orgPath(orgKey: OrgPathKey, rest = ""): string {
   const suffix = rest.startsWith("/") ? rest : rest ? `/${rest}` : ""
   // `/orgs/all` is home-only — never attach nested tools.

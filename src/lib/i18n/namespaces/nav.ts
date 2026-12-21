@@ -127,11 +127,6 @@ export const nav = defineNamespace({
     "nav.workspaceActions.completeAll.confirmLabel": "Draft all",
     "nav.workspaceActions.batchValidate.label": "Batch validate text…",
     "nav.workspaceActions.batchValidateAudio.label": "Batch validate audio…",
-    "nav.workspaceActions.batchValidateAudio.title": "Validate every take in this file?",
-    "nav.workspaceActions.batchValidateAudio.description": plural({
-      one: "Adds your validation to {takes} take that you have not signed off yet. Generated voices are skipped.",
-      other: "Adds your validation to {takes} takes that you have not signed off yet. Generated voices are skipped.",
-    }, "takes"),
     "nav.workspaceActions.batchValidate.title": "Batch validate text",
     // AQU-1507: the old `…batchValidate.description` promised the file's whole
     // unvalidated count — untranslated cells and cells already signed off by
@@ -322,6 +317,9 @@ export const nav = defineNamespace({
     "nav.tabStrip.closeTab": "Close {label}",
     "nav.tabStrip.untitledFile": "Untitled file",
 
+    // -- FileRow --
+    "nav.fileRow.linkedFromOrgFiles": "Linked from organization files",
+
     // -- sidebar/FileSectionGrid: per-section rows under an expanded file --
     "nav.fileSectionGrid.progressUnavailable": "Progress unavailable.",
     "nav.fileSectionGrid.sectionProgressTooltip":
@@ -425,6 +423,7 @@ export const nav = defineNamespace({
     // -- OutboxInspectorPopover --
     "nav.outbox.popoverAriaLabel": "Pending changes",
     "nav.outbox.title": "Pending changes",
+    "nav.outbox.verificationDetail": "Some edits are saved on this device. Verify your admin access to send them.",
     "nav.outbox.waiting": "Waiting for admin verification",
     "nav.outbox.verifyToSync": "Verify to sync",
     "nav.outbox.allSynced": "All synced",
@@ -908,21 +907,12 @@ export const nav = defineNamespace({
       },
       "nav.workspaceActions.batchValidateAudio.label": {
         description:
-          "Menu item that adds the current user's validation to every recording "
-          + "in the open file. SEPARATE from the text action beside it — signing "
+          "Menu item that opens the dialog for adding the current user's "
+          + "validation to the open file's recordings, by chapter or all at "
+          + "once. SEPARATE from the text action beside it — signing "
           + "off a translation says nothing about whether anyone has listened to "
           + "its recording. The word is 'validate', never 'approve'.",
         maxLength: 26,
-      },
-      "nav.workspaceActions.batchValidateAudio.title": {
-        description: "Confirmation dialog title for the bulk recording validation above.",
-      },
-      "nav.workspaceActions.batchValidateAudio.description": {
-        description:
-          "Confirmation body for bulk recording validation. Says how many takes "
-          + "will be signed off, and that text-to-speech takes are left out — "
-          + "those are reviewed one at a time, like AI-drafted text.",
-        placeholders: { takes: "How many recordings this will validate." },
       },
       "nav.workspaceActions.batchValidate.title": {
         description: "Heading of the confirmation dialog for the action above.",
@@ -1650,6 +1640,10 @@ export const nav = defineNamespace({
           "meaning the dimming carries visually. Both sentences matter: the second one " +
           "is what keeps it from being heard as a locked file.",
       },
+      "nav.fileRow.linkedFromOrgFiles": {
+        description:
+          "Tooltip and accessible label on a small link icon shown beside a file in the project sidebar when the file was linked from Organization files.",
+      },
       "nav.fileRow.notAssignedTooltip": {
         description:
           "Tooltip on a dimmed file row (AQU-894): this project uses assignments, the " +
@@ -1778,6 +1772,7 @@ export const nav = defineNamespace({
       "nav.outbox.popoverAriaLabel": {
         description: "Accessible label for the whole outbox popover panel.",
       },
+      "nav.outbox.verificationDetail": { description: "App-wide notice when edits need admin verification before upload." },
       "nav.outbox.waiting": { description: "Sync status while queued edits need an admin code to send." },
       "nav.outbox.verifyToSync": { description: "Button beside the queue status for an admin to verify and send held edits." },
       "nav.outbox.title": {

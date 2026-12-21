@@ -156,6 +156,8 @@ export function attachmentOutFrom(audioId: string, att: CodexCellAttachment, slo
     ...(att.gainDb != null ? { gainDb: att.gainDb } : {}),
     ...(att.fadeInMs != null ? { fadeInMs: att.fadeInMs } : {}),
     ...(att.fadeOutMs != null ? { fadeOutMs: att.fadeOutMs } : {}),
+    // AQU-2668: its volume line, or it flattens while a write is in flight.
+    ...(att.gainPoints?.length ? { gainPoints: att.gainPoints } : {}),
     // AQU-2664: or the take's evening out blinks off while a write is in flight.
     ...(att.loudnessLufs != null ? { loudnessLufs: att.loudnessLufs } : {}),
     ...(att.truePeakDb != null ? { truePeakDb: att.truePeakDb } : {}),
@@ -173,6 +175,7 @@ export function attachmentOutFrom(audioId: string, att: CodexCellAttachment, slo
     // whether a person corrected its transcript.
     ...(att.asrText != null ? { asrText: att.asrText } : {}),
     ...(att.asrModel != null ? { asrModel: att.asrModel } : {}),
+    ...(att.voiceModel ? { voiceModel: att.voiceModel } : {}),
     ...(att.transcriptAi ? { transcriptAi: att.transcriptAi } : {}),
     ...(att.transcriptByPerson != null ? { transcriptByPerson: att.transcriptByPerson } : {}),
   }

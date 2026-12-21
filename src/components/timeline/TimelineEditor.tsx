@@ -113,6 +113,7 @@ import {
 } from "@/lib/timeline/tracks"
 import { computeFollowScroll } from "@/lib/timeline/follow"
 import { secToPx, pxToSec, clampScrollLeft, zoomCeiling, ZOOM_MIN, ZOOM_MAX, ZOOM_DEFAULT } from "@/lib/timeline/scale"
+import { glideZoom, wheelZoomSpeed, zoomFromWheel } from "@/lib/timeline/zoom-gesture"
 import { cellIdNearestStart, resumeScrollLeft } from "@/lib/timeline/resume-place"
 import { timeSlices } from "@/lib/timeline/horizontal-slices"
 import {
@@ -390,6 +391,11 @@ export interface TimelineEditorProps {
    *  paused→resume, idle→start). The editor claims the app-wide audio
    *  shortcut while mounted so a last-played single cell can't steal Space. */
   onTogglePlay?(): void
+  /** AQU-2341 (review, Nov 9): the expanded search results are drawn over the
+   *  whole view. The timeline stays mounted underneath and hears its keys on
+   *  the window, so out of sight they stand down: Space and ⌘/Ctrl+Enter (the
+   *  transport), B and S (the blade and the split). */
+  covered?: boolean
   /** When provided, shows a "Link video" control that opens the workspace's
    *  link dialog. The dialog lives up there because the video pane offers the
    *  same action from its could-not-load state. */
@@ -1390,6 +1396,7 @@ export function TimelineEditor({
   takeMenuRefusals,
   onHistoryResult,
   onTogglePlay,
+  covered = false,
   onRequestLinkVideo,
   film,
   onAddLine,
@@ -2272,9 +2279,15 @@ export function TimelineEditor({
   onTogglePlayRef.current = onTogglePlay
   const onSeekToTimeRef = useRef(onSeekToTime)
   onSeekToTimeRef.current = onSeekToTime
+  // AQU-2341 (review, Nov 9): covered by the search results, no key acts here.
+  // The claim on Space is kept, so the playback strip and the last-played
+  // clip stay stood down too: nothing plays out of sight.
+  const coveredRef = useRef(covered)
+  coveredRef.current = covered
   useEffect(() => {
     const releaseOverride = pushAudioShortcutOverride()
     const onKeyDown = (e: KeyboardEvent) => {
+      if (coveredRef.current) return
       if (isInEditableContext(e.target)) return
       // SUB-52: the timeline holds this claim for as long as it is mounted,
       // and the recording modal opens on top of it without unmounting it —
@@ -3032,6 +3045,8 @@ export function TimelineEditor({
   useEffect(() => {
     if (!cutOffered) return
     function onKeyDown(event: KeyboardEvent) {
+      // AQU-2341 (review, Nov 9): S cut the selected take under the search results.
+      if (coveredRef.current) return
       if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
       if (isTextEntryTarget(event.target)) return
       if (event.key === "b" || event.key === "B") {
@@ -4154,10 +4169,7 @@ export function TimelineEditor({
       // current zoom, i.e. the gap never builds up) applies 1:1 with no glide —
       // easing there reads as rubber-band lag. Fast gestures/wheel notches open
       // a bigger gap and get the eased approach (and its decel tail on stop).
-      const next =
-        Math.abs(target - cur) <= Math.max(0.4, cur * 0.06)
-          ? target
-          : cur + (target - cur) * 0.35
+      const next = glideZoom(cur, target)
       const anchor = zoomGestureAnchorRef.current
       zoomAnchorRef.current = anchor
       setPxPerSec(next)
@@ -4198,7 +4210,7 @@ export function TimelineEditor({
         // 30, while a row spans 24→160, under 7. Sharing the exponent made the
         // rows arrive at their limit about four times sooner than the seconds
         // do, which reads as a control with two settings.
-        const rowSpeed = (rowMag >= 90 ? rowMag * 0.0022 : Math.min(rowMag * 0.019, 0.55)) * 0.5
+        const rowSpeed = wheelZoomSpeed(rowMag) * 0.5
         // FRACTIONAL, and from the accumulator rather than the rendered height.
         // Both halves matter. A row height is an integer — half pixels blur the
         // border under every lane — so a gentle tick's third-of-a-pixel step
@@ -4218,12 +4230,8 @@ export function TimelineEditor({
       // grows linearly with the tick and is CAPPED (not cliffed) so a hard
       // pinch is uniformly fast — the old <40 threshold dropped fast-pinch
       // ticks into the 8×-weaker wheel gain, deadening exactly the fast case.
-      const mag = Math.abs(e.deltaY)
-      const speed = mag >= 90 ? mag * 0.0022 : Math.min(mag * 0.019, 0.55)
-      const target = Math.max(
-        ZOOM_MIN,
-        Math.min(maxPxPerSecRef.current, zoomTargetRef.current * Math.exp(e.deltaY < 0 ? speed : -speed)),
-      )
+      // (lib/timeline/zoom-gesture.ts holds the curve; the Station shares it.)
+      const target = zoomFromWheel(zoomTargetRef.current, e.deltaY, ZOOM_MIN, maxPxPerSecRef.current)
       if (target === zoomTargetRef.current && target === pxPerSecRef.current) return
       zoomTargetRef.current = target
       const offsetX = e.clientX - el.getBoundingClientRect().left

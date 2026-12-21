@@ -781,6 +781,7 @@ export const editor = defineNamespace({
     }),
     "editor.history.author": "by {author}",
     "editor.history.currentBadge": "Current",
+    "editor.history.validatedOnImport": "Validated on import",
     "editor.history.justNow": "Just now",
     "editor.history.yesterday": "Yesterday",
     "editor.history.currentMarker": "· current",
@@ -1010,6 +1011,62 @@ export const editor = defineNamespace({
       other: "All {count} cells here are already validated.",
     }),
     "editor.batchFile.confirmDraft": "Draft",
+    "editor.batchAudio.title": "Batch validate audio",
+    "editor.batchAudio.validateCountTitle": plural({
+      one: "Validate {count} recording?",
+      other: "Validate {count} recordings?",
+    }),
+    "editor.batchAudio.includeUnsigned": "Include recordings nobody else has validated",
+    "editor.batchAudio.includeUnsignedHelp": plural({
+      one: "{count} recording nobody else has validated.",
+      other: "{count} recordings nobody else has validated.",
+    }),
+    "editor.batchAudio.includeSignedByOthers": "Include recordings someone else has validated",
+    "editor.batchAudio.includeSignedByOthersHelp": plural({
+      one: "{count} recording someone else has validated.",
+      other: "{count} recordings someone else has validated.",
+    }),
+    "editor.batchAudio.includeStillShort": "Include recordings that still need a signature",
+    "editor.batchAudio.includeStillShortHelp": plural({
+      one: "{count} recording that still needs a signature.",
+      other: "{count} recordings that still need a signature.",
+    }),
+    "editor.batchAudio.includeEnough": "Include recordings that already have enough signatures",
+    "editor.batchAudio.includeEnoughHelp": plural({
+      one: "{count} recording that already has enough signatures.",
+      other: "{count} recordings that already have enough signatures.",
+    }),
+    "editor.batchAudio.generatedVoices": plural({
+      one: "{count} generated voice",
+      other: "{count} generated voices",
+    }),
+    "editor.batchAudio.generatedVoicesNoneHelp":
+      "Signs off voices made by text to speech instead of a person.",
+    "editor.batchAudio.generatedVoicesHelp":
+      "Leave this off to listen to each one yourself. Turn it on to sign them off together, under your name.",
+    "editor.batchAudio.generatedVoicesLocked":
+      "A translator validates generated voices one at a time. A reviewer or a project lead can include them here.",
+    "editor.batchAudio.noRecordings": "There are no recordings here.",
+    "editor.batchAudio.allAlreadyValidated": plural({
+      one: "You have already validated the {count} recording here.",
+      other: "You have already validated all {count} recordings here.",
+    }),
+    "editor.batchAudio.skip.alreadyMine": plural({
+      one: "{count} recording you have already validated",
+      other: "{count} recordings you have already validated",
+    }),
+    "editor.batchAudio.skip.ownRecording": plural({
+      one: "{count} recording you made, so someone else must validate it",
+      other: "{count} recordings you made, so someone else must validate them",
+    }),
+    "editor.batchAudio.skip.outOfScope": plural({
+      one: "{count} recording outside your assigned files or language lanes",
+      other: "{count} recordings outside your assigned files or language lanes",
+    }),
+    "editor.batchAudio.skip.notAllowed": plural({
+      one: "{count} recording this project does not let you validate",
+      other: "{count} recordings this project does not let you validate",
+    }),
     "editor.batchBooks.section": "Books",
     "editor.batchBooks.bookCounts": "{translated}/{total} translated · {count} eligible",
     "editor.batchBooks.remaining": "Still need work after validation ({count})",
@@ -1691,13 +1748,13 @@ export const editor = defineNamespace({
     "editor.station.helpEditTerm": "Edit",
     "editor.station.helpEdit": "With a part selected, Keep this trims to it and Delete this cuts it out. Insert audio here adds another recording, a file or a new recording at the cursor.",
     "editor.station.helpVolumeTerm": "Volume",
-    "editor.station.helpVolume": "Point at the waveform to see the volume line. Drag it up or down, or use − and +.",
+    "editor.station.helpVolume": "Click the line to add a point; drag a point to change the volume there. Select a point and press ⌫ to remove it. To bend the line between two points, hold {mod} (or turn on Curve) and drag it: up or down for a bow, sideways for an S.",
     "editor.station.helpFadesTerm": "Fades",
     "editor.station.helpFades": "Drag the round knob at a top corner inward to fade in or out. Click it to turn the fade on or off.",
     "editor.station.helpSaveTerm": "Saving",
     "editor.station.helpSave": "Cuts and inserts wait until you save. Save saves over the take, and Undo brings the old sound back. Save's ▾ saves a new version instead and keeps the original.",
     "editor.station.helpKeysTerm": "Keys",
-    "editor.station.helpKeys": "Space plays, K keeps, ⌫ deletes, I inserts, A approves, L loops, + and − zoom, {mod}Z undoes, {mod}S saves. After Record now, Enter keeps the new recording.",
+    "editor.station.helpKeys": "Space plays, K keeps, ⌫ deletes, I inserts, A approves, L loops, + and − zoom, 0 shows the whole take, {mod}Z undoes, {mod}S saves. After Record now, Enter keeps the new recording.",
     "editor.station.startFlag": "Start {time}",
     "editor.station.endFlag": "End {time}",
     "editor.station.dragStart": "Drag to trim the start",
@@ -1721,11 +1778,26 @@ export const editor = defineNamespace({
     "editor.station.typeStartTip": "Click to type the start time, to 0.01 s",
     "editor.station.typeEndTip": "Click to type the end time, to 0.01 s",
     "editor.station.typeHelp": "Type a time to 0.01 s · Enter sets it · Esc cancels",
+    "editor.station.typeStartTipMs": "Click to type the start time, to 0.001 s",
+    "editor.station.typeEndTipMs": "Click to type the end time, to 0.001 s",
+    "editor.station.typeHelpMs": "Type a time to 0.001 s · Enter sets it · Esc cancels",
+    "editor.station.timeAtSample": "{time} · sample {n}",
     "editor.station.set": "Set",
     "editor.station.badTime": "Type a time like 0:01.25 or 1.25.",
     "editor.station.zoomIn": "Zoom in (=)",
     "editor.station.zoomOut": "Zoom out (−)",
     "editor.station.scroll": "Scroll the waveform",
+    "editor.station.overviewTip": "The whole take. Drag the box to move.",
+    "editor.station.zoomSlider": "Zoom",
+    "editor.station.zoomSliderTip": "Zoom: pinch, or {mod} + scroll over the waveform",
+    "editor.station.zoomSamples": "{n} samples",
+    "editor.station.zoomMs": "{n} ms",
+    "editor.station.zoomSec": "{n} s",
+    "editor.station.zoomFit": "Fit",
+    "editor.station.zoomFitTip": "Show the whole take (0)",
+    "editor.station.snap": "Snap",
+    "editor.station.snapOff": "off",
+    "editor.station.snapOffTip": "Zoomed this far in, a dragged point lands exactly where you drop it.",
     "editor.station.hintCalm": "Drag across the waveform to select a part. Drag its edges to trim. Space plays.",
     "editor.station.history": "History",
     "editor.station.hideHistory": "Hide the history",
@@ -1765,12 +1837,15 @@ export const editor = defineNamespace({
     "editor.station.joinMark": "A part was deleted here",
     "editor.station.loop": "Loop",
     "editor.station.loopTip": "Play the selection over and over (L)",
+    "editor.station.curve": "Curve",
+    "editor.station.curveTip": "Curve tool: drag the volume line between two points up or down to bow it, or sideways for an S. Double-click it to make it straight again. Hold {mod} to use it for a moment.",
+    "editor.station.curveLineTip": "Drag up or down to bow, sideways for an S. Double-click: straight again.",
     "editor.station.removeNoise": "Remove noise…",
     "editor.station.changeVoice": "Change the voice…",
     "editor.station.makesVersion": "Makes a new version",
     "editor.station.hDraftDeleted": "{n}. Deleted {len} at {time} · not saved yet",
     "editor.station.hDraftInserted": "{n}. Inserted {label} ({len}) at {time} · not saved yet",
-    "editor.station.hint": "Drag across the waveform to select a part; click to place the cursor. Drag Start or End to trim. Space plays; K keeps, ⌫ deletes, I inserts, A approves, {mod}Z undoes.",
+    "editor.station.hint": "Drag across the waveform to select a part; click to place the cursor. Drag Start or End to trim. Space plays; K keeps, ⌫ deletes, I inserts, A approves, {mod}Z undoes. Hold {hold} to curve the volume line.",
     "editor.station.fromLibrary": "From the library",
     "editor.station.libraryEmpty": "No other recordings in this file yet.",
     "editor.station.fromFile": "From a file…",
@@ -1790,6 +1865,9 @@ export const editor = defineNamespace({
     "editor.station.kindInserted": "audio inserted",
     "editor.station.kindNoise": "noise removed",
     "editor.station.notSaved": "Not saved: {what}",
+    "editor.station.discard": "Discard changes",
+    "editor.station.discarded": "Unsaved changes discarded.",
+    "editor.station.discardUndo": "Undo",
     "editor.station.applyTo": "Where to use the new version",
     "editor.station.clipOnly": "For this clip only",
     "editor.station.everywhere": "Everywhere",
@@ -1827,7 +1905,18 @@ export const editor = defineNamespace({
     "editor.station.fadeInLen": "Fade in {len} s",
     "editor.station.fadeOutLen": "Fade out {len} s",
     "editor.station.fadeTip": "{fade}: drag the corner inward, or click",
-    "editor.station.volumeDragTip": "Drag the line up or down to change the volume",
+    "editor.station.volumeDragTip": "Click to add a point. Drag to change the volume.",
+    "editor.station.volumePoint": "Volume point {n}: {db}",
+    "editor.station.volumePointTip": "Drag to move it. Double-click to type its level. ⌫ removes it.",
+    "editor.station.deletePoint": "Delete point",
+    "editor.station.removeAllPoints": "Remove all points",
+    "editor.station.lineQuieter": "Whole line quieter",
+    "editor.station.lineQuieterTip": "Every point 3 dB quieter",
+    "editor.station.lineLouder": "Whole line louder",
+    "editor.station.lineLouderTip": "Every point 3 dB louder",
+    "editor.station.yourVolumeLine": "your volume line",
+    "editor.station.sampleAt": "Sample {n}",
+    "editor.station.pointsAfterSave": "Save or discard your cuts and inserts to change the volume points",
     "editor.station.quieter": "Quieter",
     "editor.station.quieterTip": "Drag the line down, or click: 3 dB quieter",
     "editor.station.louder": "Louder",
@@ -1875,6 +1964,7 @@ export const editor = defineNamespace({
     "editor.dock.stateFull": "full screen",
     "editor.dock.fullNote": "Full screen hid {folded}. Restoring shows just those.",
     "editor.dock.fullOn": "Full screen is on",
+    "editor.dock.stillFolded": "Some still hidden",
     "editor.dock.fullInfoAria": "About full screen",
     "editor.dock.foldedTimeline": "the timeline",
     "editor.dock.foldedBottomLeft": "the bottom left",
@@ -3209,6 +3299,13 @@ export const editor = defineNamespace({
       one: "{count} repeated row has this text but isn't validated",
       other: "{count} repeated rows have this text but aren't validated",
     }, "count"),
+    // AQU-2923 — an InDesign paragraph can read the same as another and still
+    // be built differently. Auto-fill rebuilds the translation on each row's
+    // own layout; where it cannot, the row keeps what it had.
+    "editor.repetition.protectedSkipped": plural({
+      one: "Left {count} repeated row as it was: its InDesign layout can't hold this translation.",
+      other: "Left {count} repeated rows as they were: their InDesign layout can't hold this translation.",
+    }, "count"),
     "editor.repetition.validateAll": "Validate all",
     "editor.repetition.askEachTime": "Ask me each time",
     "editor.repetition.validateFailed": "Couldn't validate the repeated rows.",
@@ -3414,6 +3511,18 @@ export const editor = defineNamespace({
           "reference or timecode, so keep it very short.",
         placeholders: {
           number: "The row's number in the file, already formatted. Never empty.",
+        },
+      },
+      "editor.repetition.protectedSkipped": {
+        description:
+          "Toast after repetition auto-fill, naming rows it deliberately did " +
+          "not fill. The rows repeat the same sentence, but their InDesign " +
+          "(IDML) paragraph is put together differently — a line break or a " +
+          "locked run the other row has not — so the translation could not be " +
+          "placed without breaking the layout, and the row was left unchanged. " +
+          "'InDesign' is Adobe's product name: keep it as is.",
+        placeholders: {
+          count: "How many repeated rows were left unchanged. Always 1 or more.",
         },
       },
       "editor.repetition.unvalidatedRepeats": {
@@ -3766,7 +3875,7 @@ export const editor = defineNamespace({
       "editor.station.helpEditTerm": { description: "Term in the Station's (i) explanation: cutting and inserting." },
       "editor.station.helpEdit": { description: "The Station's (i) explanation: Keep this, Delete this and Insert audio here." },
       "editor.station.helpVolumeTerm": { description: "Term in the Station's (i) explanation: the clip's volume." },
-      "editor.station.helpVolume": { description: "The Station's (i) explanation: the volume line and its − and + buttons." },
+      "editor.station.helpVolume": { description: "The Station's (i) explanation: the volume line and its − and + buttons, and bending it with the Curve tool.", placeholders: { mod: "⌘ on a Mac, Ctrl elsewhere." } },
       "editor.station.helpFadesTerm": { description: "Term in the Station's (i) explanation: fades." },
       "editor.station.helpFades": { description: "The Station's (i) explanation: the round fade knobs at the waveform's top corners." },
       "editor.station.helpSaveTerm": { description: "Term in the Station's (i) explanation: saving a new version." },
@@ -3869,6 +3978,19 @@ export const editor = defineNamespace({
       "editor.station.typeHelp": {
         description: "Help line shown while a start or end time is being typed.",
       },
+      "editor.station.typeStartTipMs": {
+        description: "Tooltip of the Start time field when the Station is zoomed in to milliseconds.",
+      },
+      "editor.station.typeEndTipMs": {
+        description: "Tooltip of the End time field when the Station is zoomed in to milliseconds.",
+      },
+      "editor.station.typeHelpMs": {
+        description: "Help line shown while a start or end time is being typed, zoomed in to milliseconds.",
+      },
+      "editor.station.timeAtSample": {
+        description: "A time in the Station when zoomed in close: the time to the millisecond and which audio sample it is at.",
+        placeholders: { time: "A time to the millisecond, like 0:01.611.", n: "A sample number, like 77 310." },
+      },
       "editor.station.set": {
         description: "Button that applies a typed start or end time.",
       },
@@ -3884,6 +4006,17 @@ export const editor = defineNamespace({
       "editor.station.scroll": {
         description: "Screen-reader name of the slider that scrolls the zoomed waveform.",
       },
+      "editor.station.overviewTip": { description: "Tooltip of the strip under the zoomed waveform that shows the whole take with the visible part boxed." },
+      "editor.station.zoomSlider": { description: "Screen-reader name of the Station's zoom slider." },
+      "editor.station.zoomSliderTip": { description: "Tooltip of the Station's zoom slider, naming the gestures.", placeholders: { mod: "⌘ on a Mac, Ctrl elsewhere." } },
+      "editor.station.zoomSamples": { description: "The Station's zoom readout when only a few audio samples are shown.", placeholders: { n: "A count, like 48." } },
+      "editor.station.zoomMs": { description: "The Station's zoom readout in milliseconds.", placeholders: { n: "A number, like 400." } },
+      "editor.station.zoomSec": { description: "The Station's zoom readout in seconds.", placeholders: { n: "A number, like 6.58." } },
+      "editor.station.zoomFit": { description: "Button after the Station's zoom: show the whole take.", maxLength: 10 },
+      "editor.station.zoomFitTip": { description: "Tooltip of the Fit button; 0 is its key." },
+      "editor.station.snap": { description: "Before 'off' in the Station's transport: snapping of dragged times.", maxLength: 10 },
+      "editor.station.snapOff": { description: "After 'Snap' in the Station's transport, when zoomed so far in that dragged times no longer snap.", maxLength: 8 },
+      "editor.station.snapOffTip": { description: "Tooltip of 'Snap off' in the Station's transport." },
       "editor.station.hintCalm": {
         description: "One quiet line under the Station's controls, shown when nothing is selected.",
       },
@@ -4002,6 +4135,16 @@ export const editor = defineNamespace({
       "editor.station.loopTip": {
         description: "Tooltip of the Loop button; L is its shortcut.",
       },
+      "editor.station.curve": {
+        description: "Button after Loop: the volume line's Curve tool. While on, dragging the line between two points bends it instead of moving it.",
+      },
+      "editor.station.curveTip": {
+        description: "Tooltip of the Curve button.",
+        placeholders: { mod: "⌘ on a Mac, Ctrl elsewhere: the key held to use the tool for a moment." },
+      },
+      "editor.station.curveLineTip": {
+        description: "Tooltip on the volume line while the Curve tool is on.",
+      },
       "editor.station.removeNoise": {
         description: "Item in the Station's ⋯ menu: clean the recording's background noise.",
       },
@@ -4030,7 +4173,7 @@ export const editor = defineNamespace({
       },
       "editor.station.hint": {
         description: "One quiet line under the Station's controls when nothing is selected, naming the shortcuts.",
-        placeholders: { mod: "⌘ on a Mac, 'Ctrl+' elsewhere." },
+        placeholders: { mod: "⌘ on a Mac, 'Ctrl+' elsewhere.", hold: "⌘ on a Mac, Ctrl elsewhere: the key held to curve the volume line." },
       },
       "editor.station.fromLibrary": {
         description: "First choice in the Insert menu: insert another recording. Until the project has a recordings library it lists this file's other recordings.",
@@ -4089,6 +4232,15 @@ export const editor = defineNamespace({
       },
       "editor.station.kindNoise": {
         description: "What changed, in 'Not saved: …' under the recording's name. Lowercase.",
+      },
+      "editor.station.discard": {
+        description: "Quiet button beside Save under the Station's waveform while changes are unsaved: drops them (the message it leaves can bring them back).",
+      },
+      "editor.station.discarded": {
+        description: "Message after Discard changes, with an Undo action that brings the changes back.",
+      },
+      "editor.station.discardUndo": {
+        description: "Action on the 'Unsaved changes discarded.' message: bring the discarded changes back.",
       },
       "editor.station.notSaved": {
         description: "Amber text at the end of the line under the recording's name, after a change to its sound that is not saved yet.",
@@ -4231,8 +4383,19 @@ export const editor = defineNamespace({
         },
       },
       "editor.station.volumeDragTip": {
-        description: "Tooltip of the clip's volume line.",
+        description: "Tooltip of the clip's volume line: a click adds a point, a drag changes the volume.",
       },
+      "editor.station.volumePoint": { description: "Screen-reader name of one point on the take's volume line.", placeholders: { n: "The point's number, from the left.", db: "Its level, like −3.5 dB or −∞ dB." } },
+      "editor.station.volumePointTip": { description: "Tooltip of a point on the take's volume line." },
+      "editor.station.deletePoint": { description: "Right-click menu item on a volume point: removes this point.", maxLength: 28 },
+      "editor.station.removeAllPoints": { description: "Right-click menu item on a volume point: removes every point, so the take has one volume again.", maxLength: 28 },
+      "editor.station.lineQuieter": { description: "Screen-reader name of the minus button that lowers the whole volume line." },
+      "editor.station.lineQuieterTip": { description: "Tooltip of the minus button that lowers every point of the volume line by 3 dB." },
+      "editor.station.lineLouder": { description: "Screen-reader name of the plus button that raises the whole volume line." },
+      "editor.station.lineLouderTip": { description: "Tooltip of the plus button that raises every point of the volume line by 3 dB." },
+      "editor.station.yourVolumeLine": { description: "In the Station's evening-out line, when the take's volume is a shaped line: the take's own volume works on top of evening out. Lowercase, after a dot." },
+      "editor.station.pointsAfterSave": { description: "Small note on the Station's waveform while cuts or inserts are unsaved: the volume line's points are locked until the cuts and inserts are saved or discarded." },
+      "editor.station.sampleAt": { description: "Tooltip of a dragged volume point's time at the deepest zoom: which audio sample it is at.", placeholders: { n: "A sample number, like 246 003." } },
       "editor.station.quieter": {
         description: "Screen-reader name of the volume's minus button.",
       },
@@ -4445,6 +4608,14 @@ export const editor = defineNamespace({
         description:
           "The one short line at the top of the Panels menu while a panel is full screen, " +
           "beside its Restore button. Its (i) opens editor.dock.fullNote beneath it.",
+        maxLength: 24,
+      },
+      "editor.dock.stillFolded": {
+        description:
+          "In place of editor.dock.fullOn, the same short line at the top of the Panels menu " +
+          "once full screen has ended but some of what it hid is still hidden (one panel was " +
+          "shown again by hand, or the page was reloaded). Beside the same Restore button; its (i) " +
+          "opens editor.dock.fullNote, which lists what is still hidden.",
         maxLength: 24,
       },
       "editor.dock.restoreShort": {
@@ -7603,6 +7774,10 @@ export const editor = defineNamespace({
         },
       },
       "editor.history.currentBadge": { description: "Badge on the revision used by the cell." },
+      "editor.history.validatedOnImport": {
+        description:
+          "Badge on a revision in a cell's history. The text was brought in by an import that marked it validated as it arrived, so no person validated it by hand. Shown in place of the plain \"Validated\" badge. Two or three words.",
+      },
       "editor.history.justNow": { description: "Edit made within the last minute today." },
       "editor.history.yesterday": { description: "Edit made on the previous local calendar day." },
       "editor.history.currentMarker": {
@@ -8299,6 +8474,140 @@ export const editor = defineNamespace({
       "editor.batchFile.wholeBook": {
         description: "Chapter dropdown option that keeps every chapter of the open book.",
         maxLength: 24,
+      },
+      "editor.batchAudio.title": {
+        description:
+          "Title of the dialog that validates the open file's recordings, shown "
+          + "when the current choices select none. Matches the menu item that "
+          + "opens it. Beside 'Batch validate text', never the same action.",
+        maxLength: 40,
+      },
+      "editor.batchAudio.validateCountTitle": {
+        description:
+          "Title of that dialog when the current ticks will sign off at least "
+          + "one recording. A line can hold several recordings, so this counts "
+          + "recordings and not cells.",
+        maxLength: 40,
+        placeholders: {
+          count: "How many recordings this click will validate. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.includeUnsigned": {
+        description:
+          "Checkbox in the batch audio dialog when the project needs one "
+          + "signature. Checked by default. Recordings no other person has validated.",
+        maxLength: 56,
+      },
+      "editor.batchAudio.includeUnsignedHelp": {
+        description: "Help under that checkbox. Names how many recordings it covers.",
+        placeholders: {
+          count: "How many recordings nobody else has validated. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.includeSignedByOthers": {
+        description:
+          "Checkbox in the batch audio dialog when the project needs one "
+          + "signature. Checked by default. Recordings a teammate has already validated.",
+        maxLength: 60,
+      },
+      "editor.batchAudio.includeSignedByOthersHelp": {
+        description: "Help under that checkbox. Names how many recordings it covers.",
+        placeholders: {
+          count: "How many recordings someone else has validated. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.includeStillShort": {
+        description:
+          "Checkbox in the batch audio dialog when the project needs more than "
+          + "one signature. Checked by default. Recordings that do not yet have "
+          + "enough signatures, including ones a teammate has started.",
+        maxLength: 60,
+      },
+      "editor.batchAudio.includeStillShortHelp": {
+        description: "Help under that checkbox. Names how many recordings it covers.",
+        placeholders: {
+          count: "How many recordings still need a signature. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.includeEnough": {
+        description:
+          "Checkbox in the batch audio dialog when the project needs more than "
+          + "one signature. Checked by default. Recordings that already have "
+          + "enough signatures; adding yours is an extra sign-off.",
+        maxLength: 68,
+      },
+      "editor.batchAudio.includeEnoughHelp": {
+        description: "Help under that checkbox. Names how many recordings it covers.",
+        placeholders: {
+          count: "How many recordings already have enough signatures. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.generatedVoices": {
+        description:
+          "Checkbox label in the batch audio dialog for recordings made by text "
+          + "to speech instead of a person. Off unless a reviewer or project "
+          + "lead turns it on.",
+        placeholders: {
+          count: "How many generated voices the chapter or file has. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.generatedVoicesNoneHelp": {
+        description:
+          "Help under that checkbox when the chapter or file has no generated "
+          + "voices, so the box is disabled. Says what the box is for.",
+      },
+      "editor.batchAudio.generatedVoicesHelp": {
+        description: "Help under that checkbox when the reader may turn it on.",
+      },
+      "editor.batchAudio.generatedVoicesLocked": {
+        description:
+          "Help under that checkbox when the reader is a contributor and cannot "
+          + "bulk-validate generated voices.",
+      },
+      "editor.batchAudio.noRecordings": {
+        description:
+          "The line under 'Nothing to validate in GEN 1' when that chapter, or "
+          + "the whole file, has no recordings at all.",
+      },
+      "editor.batchAudio.allAlreadyValidated": {
+        description:
+          "The line under that headline when this reader has signed off every "
+          + "recording in the chapter or file.",
+        placeholders: {
+          count: "How many recordings this reader has validated. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.skip.alreadyMine": {
+        description:
+          "One item in the list under that headline: recordings this reader has "
+          + "already signed off. A fragment, not a sentence.",
+        placeholders: {
+          count: "How many recordings this reader has already validated. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.skip.ownRecording": {
+        description:
+          "One item in that list: recordings this reader made, on a project that "
+          + "does not let people validate their own. A fragment, not a sentence.",
+        placeholders: {
+          count: "How many of the recordings are this reader's own. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.skip.outOfScope": {
+        description:
+          "One item in that list: recordings outside the files or target "
+          + "languages this member is assigned to. A fragment, not a sentence.",
+        placeholders: {
+          count: "How many recordings are outside this member's assignment. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.skip.notAllowed": {
+        description:
+          "One item in that list: recordings the project's role or named-validator "
+          + "settings stop this reader from validating. A fragment, not a sentence.",
+        placeholders: {
+          count: "How many recordings the project settings keep from this reader. Selects the plural form.",
+        },
       },
       "editor.batchBooks.section": {
         description:

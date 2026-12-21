@@ -15,13 +15,13 @@ name: Dependency audit
 # This audit replaced Dependabot version updates. Upgrades are now done by hand
 # in a pull request that cites docs/DEPENDENCY-RULES.md. A failure used to show
 # only as a red run in the Actions tab (it went unread for five weeks), so each
-# scheduled run now files one Linear ticket per (directory, package) in Triage,
-# via scripts/audit-tickets.ts. It reuses the Jev nightly's Linear client and
+# scheduled run now files one Leisure ticket per (directory, package) in Triage,
+# via scripts/audit-tickets.ts. It reuses the Jev nightly's Leisure client and
 # fingerprint marker: an existing ticket is updated when its advisory set
 # changes, and never moved, reopened or closed. Held packages get the HITL
 # label (the list is read from docs/DEPENDENCY-RULES.md).
 #
-# LINEAR_API_KEY lives only in the `adversarial-nightly` environment, which is
+# LEISURE_TOKEN lives only in the `adversarial-nightly` environment, which is
 # restricted to the dev branch, so the job runs in that environment and no new
 # secret exists. Scheduled runs come from the default branch (dev), so the
 # branch rule passes. A manual run must also be started from dev, and files
@@ -35,7 +35,7 @@ on:
   workflow_dispatch:
     inputs:
       file_tickets:
-        description: "File Linear tickets (default: dry run, print only)"
+        description: "File Leisure tickets (default: dry run, print only)"
         type: boolean
         default: false
 
@@ -89,10 +89,11 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
       # Tickets are filed only by scheduled runs, or by a manual run that sets
       # file_tickets. Everything else is a dry run.
-      - name: File Linear tickets
+      - name: File Leisure tickets
         if: ${{ always() && steps.node-audit.outcome != 'skipped' }}
         env:
-          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          LEISURE_TOKEN: ${{ secrets.LEISURE_TOKEN }}
+          LEISURE_API_URL: ${{ vars.LEISURE_API_URL || 'https://aquilla-leisure.blue-darkness-7674.workers.dev' }}
           FILE_TICKETS: ${{ github.event_name == 'schedule' || inputs.file_tickets }}
         run: |
           flags=(--report "$RUNNER_TEMP/audit-report.json" --cargo "$RUNNER_TEMP/cargo-audit.json")

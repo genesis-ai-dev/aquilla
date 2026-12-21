@@ -155,7 +155,7 @@ down in this routine.** The ratchet is what makes the improvement permanent.
 
 ## Step 8 — Escalate rarely
 
-Escalation is a comment on the standing Linear issue, and nothing else. Escalate only when:
+Escalation is a comment on the standing Leisure issue, and nothing else. Escalate only when:
 
 - a budget is breached and the cause is an intended product change;
 - the same target has failed Step 6 on three runs (say what was tried);

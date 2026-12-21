@@ -1,3 +1,5 @@
+import { hintSyncTransport } from "../offline/network-hints"
+
 // Passive, tab-local sync telemetry. No probes, retained payloads, or timers.
 // Rates are recent application payload activity, not available link bandwidth.
 // Everything shown as "now" is the average of the last three signals (three
@@ -147,6 +149,7 @@ export async function observedSyncFetch(
   } catch (error) {
     // Intentional navigation/caller cancellation isn't a connection failure.
     if (!(error instanceof Error && error.name === "AbortError")) {
+      hintSyncTransport("sync-failure")
       const bucket = currentBucket(performance.now())
       bucket.requests++
       bucket.failures++

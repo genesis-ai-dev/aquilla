@@ -31,7 +31,8 @@ import {
   canonicalEvent,
   holdConflict,
 } from "./outbox-recovery"
-import { planOfflineRouting } from "./offline-routing"
+import { parentsFirst } from "./queue-order"
+import { dependencyIds, planOfflineRouting } from "./offline-routing"
 import {
   anyUnconfirmableAwaitingPersist,
   holdJournalUntilPersisted,
@@ -577,6 +578,13 @@ export async function enqueueOutboxEvent(event: CqrsRawEvent, scope?: OutboxOwne
   // pagehide cannot await the offline store, openDb or a transaction. Persist
   // the same event synchronously first, preserving the account that
   // initiated this write.
+  if (event.kind !== "target.cell.commit") {
+    // A single validation, comment or other small write needs the same
+    // teardown protection as a multi-event edit. Retain the existing bounded
+    // batch format so older readers can recover it too.
+    await writeJournaledBatch([rec], ownerKey, !scope && isTauriRuntime())
+    return
+  }
   const clearEntry = ownerKey === undefined ? undefined : journalTargetCommit(rec)
   // Tauri desktop offline routing (Phase 4): eligible kinds on a
   // ready-for-offline project bypass IndexedDB entirely — LiveStore's
@@ -1140,22 +1148,49 @@ export async function peekPendingOutboxBatch(
       const pending: OutboxRecord[] = []
       const tx = db.transaction(STORE, "readonly")
       tx.onerror = () => reject(tx.error ?? new Error("pending outbox peek failed"))
-      const request = tx.objectStore(STORE).index("enqueuedAt").openCursor()
+      const store = tx.objectStore(STORE)
+      const eligible = (record: OutboxRecord) =>
+        belongsToOwner(record, ownerKey) &&
+        (record.status ?? "pending") === "pending" &&
+        !heldIds.has(record.id) &&
+        !skip?.(record)
+
+      // Only the flusher needs dependency order. If the peek window cuts
+      // through a chain, follow its missing parents by primary key in this
+      // same snapshot. Never scan the rest of a large backlog to find them.
+      function finish(more: boolean) {
+        if (!skip || !pending.length) return resolve(pending)
+        const deps = (record: OutboxRecord) => dependencyIds(record.event)
+        const done = () => resolve(parentsFirst(pending, deps).filter(row => !skip!(row)).slice(0, limit))
+        if (!more) return done()
+        const seen = new Set(pending.map(row => row.id))
+        let outstanding = 0
+        function findParents(row: OutboxRecord) {
+          for (const id of deps(row)) {
+            if (seen.has(id)) continue
+            seen.add(id)
+            outstanding++
+            const lookup = store.get(id)
+            lookup.onsuccess = () => {
+              const parent = lookup.result as OutboxRecord | undefined
+              if (parent && eligible(parent)) {
+                pending.push(parent)
+                findParents(parent)
+              }
+              if (--outstanding === 0) done()
+            }
+          }
+        }
+        for (const row of pending) findParents(row)
+        if (!outstanding) done()
+      }
+
+      const request = store.index("enqueuedAt").openCursor()
       request.onsuccess = () => {
         const cursor = request.result
-        if (!cursor || pending.length >= limit) {
-          resolve(pending)
-          return
-        }
+        if (!cursor || pending.length >= limit) return finish(!!cursor)
         const record = cursor.value as OutboxRecord
-        if (
-          belongsToOwner(record, ownerKey) &&
-          (record.status ?? "pending") === "pending" &&
-          !heldIds.has(record.id) &&
-          !skip?.(record)
-        ) {
-          pending.push(record)
-        }
+        if (eligible(record)) pending.push(record)
         cursor.continue()
       }
     })

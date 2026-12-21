@@ -1,4 +1,4 @@
-import { onDeployment } from "@/lib/release-hints"
+import { scheduleDeploymentChecks } from "@/lib/release-hints"
 import { useScheduledUpdateCheck } from "@/hooks/useScheduledUpdateCheck"
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "@/components/ui/toast"
@@ -70,14 +70,7 @@ export function useStagedHotBundle({
   const [deployment, setDeployment] = useState(0)
   useEffect(() => {
     if (!coordinated || !isTauriRuntime()) return
-    let followUp: ReturnType<typeof setTimeout> | undefined
-    const request = () => setDeployment(value => value + 1)
-    const unsubscribe = onDeployment(() => {
-      request()
-      clearTimeout(followUp)
-      followUp = setTimeout(request, 12 * 60_000)
-    })
-    return () => { unsubscribe(); clearTimeout(followUp) }
+    return scheduleDeploymentChecks(() => setDeployment(value => value + 1), 12 * 60_000)
   }, [coordinated])
 
   useScheduledUpdateCheck({

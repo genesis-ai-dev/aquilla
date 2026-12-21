@@ -1,12 +1,12 @@
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { useSyncExternalStore } from "react"
 import { parseContentHash, servedBuildIdentity } from "@/lib/build-identity"
-import { onDeployment, RELEASE_FALLBACK_MS } from "@/lib/release-hints"
+import { readPublishedBuild } from "@/lib/published-build"
+import { scheduleDeploymentChecks, RELEASE_FALLBACK_MS } from "@/lib/release-hints"
 
 let unsubscribe: (() => void) | undefined
 let lastCheck = -Infinity
-let checking: AbortController | undefined
-let followUp: ReturnType<typeof setTimeout> | undefined
+let checking: symbol | undefined
 
 // One poller for the whole app, however many places show the indicator
 // (the left-rail VersionTag, the floating VersionBadge, the navigation
@@ -22,7 +22,7 @@ let timer: ReturnType<typeof setInterval> | null = null
 let skippedWhileHidden = false
 
 function tick() {
-  if (available) return
+  if (available || navigator.onLine === false) return
   if (typeof document !== "undefined" && document.hidden) {
     skippedWhileHidden = true
     return
@@ -33,7 +33,6 @@ function tick() {
 
 function onOffline() {
   // A failed launch check must not suppress a quick reconnect.
-  checking?.abort()
   checking = undefined
   lastCheck = -Infinity
 }
@@ -72,23 +71,19 @@ export function isNewBuildPublished(
 }
 
 async function check() {
-  const controller = new AbortController()
-  checking = controller
+  const token = Symbol()
+  checking = token
   lastCheck = Date.now()
-  const timeout = setTimeout(() => controller.abort(), 10_000)
   try {
-    const res = await fetch(`/version.json?_=${Date.now()}`, { cache: "no-store", redirect: "error", signal: controller.signal })
-    if (!res.ok) return
-    const published = (await res.json()) as PublishedBuild
-    if (!controller.signal.aborted && !available && isNewBuildPublished(servedBuildIdentity(), published)) {
+    const published = await readPublishedBuild(true)
+    if (published && checking === token && !available && isNewBuildPublished(servedBuildIdentity(), published)) {
       available = true
       for (const listener of listeners) listener()
     }
   } catch {
     /* retry on the next hint or fallback */
   } finally {
-    clearTimeout(timeout)
-    if (checking === controller) checking = undefined
+    if (checking === token) checking = undefined
   }
 }
 
@@ -103,12 +98,8 @@ function subscribe(listener: () => void) {
 
 function startPolling() {
   timer = setInterval(tick, RELEASE_FALLBACK_MS)
-  unsubscribe = onDeployment(() => {
-    tick()
-    // The web asset deploy may finish after the worker switch.
-    clearTimeout(followUp)
-    followUp = setTimeout(tick, 2 * 60_000)
-  })
+  // The web asset deploy may finish after the worker switch.
+  unsubscribe = scheduleDeploymentChecks(tick, 2 * 60_000)
   window.addEventListener("online", tick)
   window.addEventListener("offline", onOffline)
   tick()
@@ -119,7 +110,6 @@ function stopPolling() {
   if (timer) clearInterval(timer)
   timer = null
   unsubscribe?.()
-  clearTimeout(followUp)
   window.removeEventListener("online", tick)
   window.removeEventListener("offline", onOffline)
   onOffline()

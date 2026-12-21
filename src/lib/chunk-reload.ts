@@ -1,3 +1,4 @@
+import { readPublishedBuild } from "./published-build"
 /**
  * AQU-1405: recovery from stale lazy-route chunks after a redeploy.
  * AQU-1966: plus the one tagged event that makes the failure rate monitorable.
@@ -242,32 +243,10 @@ let hostProbe: Promise<boolean> | undefined
 export function probeChunkHost(): Promise<boolean> {
   if (isKnownOffline()) return Promise.resolve(false)
   if (hostProbe) return hostProbe
-  hostProbe = (async () => {
-    const controller = new AbortController()
-    let timeout: ReturnType<typeof setTimeout> | undefined
-    try {
-      return await Promise.race([
-        Promise.resolve().then(async () => {
-          // A captive portal or the SPA fallback can answer HEAD with 200.
-          // Require the same-origin build stamp before abandoning this document.
-          const response = await fetch("/version.json", {
-            cache: "no-store", redirect: "error", mode: "same-origin", signal: controller.signal,
-          })
-          if (response.status !== 200 || response.redirected ||
-              (response.url && response.url !== new URL("/version.json", location.href).href) ||
-              response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return false
-          const identity = await response.json()
-          return typeof identity?.sha === "string" && /^[0-9a-f]{7,40}$/i.test(identity.sha)
-        }).catch(() => false),
-        new Promise<boolean>(resolve => {
-          timeout = setTimeout(() => { controller.abort(); resolve(false) }, 5_000)
-        }),
-      ])
-    } finally {
-      clearTimeout(timeout)
-      hostProbe = undefined
-    }
-  })()
+  hostProbe = readPublishedBuild().then(stamp => {
+    hostProbe = undefined
+    return stamp !== null && !isKnownOffline()
+  })
   return hostProbe
 }
 

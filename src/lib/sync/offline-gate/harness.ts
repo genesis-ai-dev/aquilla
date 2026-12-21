@@ -293,7 +293,7 @@ export class GateServer {
   readonly log: AcceptedEvent[] = []
   readonly deliveries = new Map<string, number>()
   /** id → status of the permanent rejection the server answered (a 4xx other
-   *  than 401/403). The one answer that makes removing an event legal. */
+   *  than auth holds, timeouts, early data and rate limits). The one answer that makes removing an event legal. */
   readonly permanentlyRejected = new Map<string, number>()
   readonly validJwts = new Set<string>(["jwt-1"])
   readonly eventsFaults: EventsFault[] = []
@@ -395,7 +395,7 @@ export class GateServer {
       if (named && fault.type === "silent") continue
       if (named && fault.type === "reject" && !this.accepted.has(event.id)) {
         body.rejected.push({ id: event.id, status: fault.status, reason: fault.reason })
-        const permanent = fault.status >= 400 && fault.status < 500 && fault.status !== 401 && fault.status !== 403
+        const permanent = fault.status >= 400 && fault.status < 500 && ![401, 403, 408, 425, 429].includes(fault.status)
         if (permanent) this.permanentlyRejected.set(event.id, fault.status)
         continue
       }

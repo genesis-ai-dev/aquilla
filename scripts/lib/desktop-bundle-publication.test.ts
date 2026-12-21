@@ -232,14 +232,22 @@ it("refuses partial inventories and repeated cursors", async () => {
   expect((await inventory(async () => ({ ...page, IsTruncated: false, NextContinuationToken: undefined }))).size).toBe(1)
 })
 
-it("uses only a disposable bucket for conditional probes and refuses unmanaged deletions", async () => {
+it.each([3, 4])("uses only a disposable bucket and refuses unmanaged deletions (winner %i)", async winner => {
   const requests: Request[] = []
   const missing = () => new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 })
   const responses = [missing(), new Response(), new Response('{"value":1}', { headers: { etag: '"a"' } }),
     new Response(null, { status: 412 }), new Response(), new Response(null, { status: 412 }),
-    new Response('{"value":2}', { headers: { etag: '"b"' } }), new Response(), new Response(null, { status: 412 }),
-    new Response('{"value":3}', { headers: { etag: '"c"' } }), new Response(null, { status: 204 }), missing()]
-  vi.stubGlobal("fetch", async (request: Request) => { requests.push(request); return responses.shift()! })
+    new Response('{"value":2}', { headers: { etag: '"b"' } }),
+    Response.json({ value: winner }, { headers: { etag: '"c"' } }), new Response(null, { status: 204 }), missing()]
+  vi.stubGlobal("fetch", async (request: Request) => {
+    requests.push(request)
+    // Signing runs asynchronously. Either contender can reach fetch first.
+    if (request.method === "PUT" && request.headers.get("if-match") === '"b"') {
+      const candidate = await request.json() as { value: number }
+      return new Response(null, { status: candidate.value === winner ? 200 : 412 })
+    }
+    return responses.shift()!
+  })
   const account = "a".repeat(32)
   await expect(desktopStorage(account, "id", "secret").remove(latest)).rejects.toThrow("unmanaged")
   await expect(probeStorage(account, "id", "secret", "production")).rejects.toThrow("disposable")

@@ -64,9 +64,6 @@ export interface Scenario {
   drain: "http" | "hook" | "ws"
   events: Record<string, EventSpec>
   steps: readonly Step[]
-  /** Events this scenario is KNOWN to lose, each with why. A loss that is not
-   *  listed fails the gate; so does a listed event that is no longer lost. */
-  knownLoss?: Record<string, string>
 }
 
 const ROLE_DOWNGRADED = "role downgraded since token was issued"
@@ -159,7 +156,7 @@ export const SCENARIOS: readonly Scenario[] = [
     ],
   },
   {
-    name: "sync token rejected by the server (401) until its client-side expiry passes",
+    name: "revoked sync token (401) replaced before its client-side expiry",
     drain: "http",
     events: THREE,
     steps: [
@@ -282,9 +279,6 @@ export const SCENARIOS: readonly Scenario[] = [
       { do: "enqueue", events: ["E1", "E2"] },
       { do: "cycle", times: 2 },
     ],
-    knownLoss: {
-      E1: "FINDING: flushOutboxBatch deletes a non-comment event that has no fileId without sending it and without telling anyone",
-    },
   },
   {
     name: "project-scoped comment with no fileId is posted",
@@ -433,9 +427,6 @@ export const SCENARIOS: readonly Scenario[] = [
       { do: "mount", tab: "B" },
       { do: "advance", ms: 5_000 },
     ],
-    knownLoss: {
-      E2: "KNOWN GAP: a single event that is not a target.cell.commit is not journaled (outbox-recovery.ts journalTargetCommit), so a page that dies before IndexedDB stores it loses it",
-    },
   },
   {
     name: "second tab opens while the first is still writing: its journal entry is not replayed",

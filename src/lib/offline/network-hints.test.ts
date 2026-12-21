@@ -31,3 +31,20 @@ it("preserves identity responses when the desktop bridge fails", async () => {
     expect(await fetchIdentity("/identity", {})).toBe(response)
   } finally { stop(); vi.unstubAllGlobals() }
 })
+
+it("coalesces transport failures across projects without treating cancellations or HTTP errors as offline", async () => {
+  const { observedSyncFetch } = await import("../sync/connection-activity")
+  const report = vi.fn()
+  const stop = watchNetworkHints(report)
+  try {
+    await observedSyncFetch("/events", {}, async () => new Response("", { status: 503 }))
+    await observedSyncFetch("/events", {}, async () => { throw new DOMException("closed", "AbortError") }).catch(() => {})
+    expect(report).not.toHaveBeenCalled()
+    const dropped = () => observedSyncFetch("/events", {}, async () => { throw new TypeError("lost") }).catch(() => {})
+    await Promise.all([dropped(), dropped(), dropped()])
+    expect(report.mock.calls.flat()).toEqual(["sync-failure"])
+    window.dispatchEvent(new Event("online"))
+    await dropped()
+    expect(report.mock.calls.flat()).toEqual(["sync-failure", "network", "sync-failure"])
+  } finally { stop() }
+})

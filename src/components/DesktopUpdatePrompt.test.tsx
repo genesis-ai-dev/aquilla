@@ -186,6 +186,7 @@ describe("DesktopUpdatePrompt", () => {
     const commands = fakeCommands(null)
     renderPrompt(commands)
     await waitFor(() => expect(commands.checkBundle).toHaveBeenCalledOnce())
+    vi.spyOn(Math, "random").mockReturnValue(0)
     act(() => observeDeployment("001122aabb11"))
     await waitFor(() => expect(commands.checkBundle).toHaveBeenCalledTimes(2))
     act(() => observeDeployment("001122aabb11"))

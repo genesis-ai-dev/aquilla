@@ -20,7 +20,7 @@ function modules(version) {
   const hash = createHash("sha256")
   const files = ["sync/outbox", "sync/outbox-recovery", "offline/is-tauri", "storage/storage-pressure"]
   if (version !== "0.2.0") files.push("sync/offline-routing")
-  if (!commit) files.push("sync/outbox-types", "sync/offline-stall-rescue")
+  if (!commit) files.push("sync/outbox-types", "sync/offline-stall-rescue", "sync/queue-order")
   const scripts = new Map()
   for (const file of files) {
     const path = "src/lib/" + file + ".ts"

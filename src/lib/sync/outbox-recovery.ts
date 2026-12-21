@@ -77,8 +77,8 @@ async function claimJournalKey(key: string): Promise<boolean> {
  * The record is the SAME account-scoped event envelope, not a second draft.
  * Per-event keys avoid cross-tab read/modify/write races. Server event IDs
  * make replay idempotent if a crash happens after IDB commits but before the
- * journal entry is removed. Single events journal only target commits;
- * `journalBatch` covers bulk writes small enough to fit.
+ * journal entry is removed. Other event kinds use the size-limited
+ * `journalBatch` format, including single-event writes.
  */
 export function journalTargetCommit(record: OutboxRecord): ((hold?: boolean) => void) | undefined {
   if (record.event.kind !== "target.cell.commit") return

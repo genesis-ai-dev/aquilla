@@ -12,7 +12,7 @@ import { ELEVATION_HOLD_REASON } from "./outbox-types"
  *   - Network throw / non-2xx: networkError=true, outbox unchanged
  *   - Auth failures stay in outbox so a fresh token / restored role can retry
  *   - Per-file batching: only oldest-file events are sent per call
- *   - Records without fileId: dropped from outbox
+ *   - Records without fileId: held for inspection unless project-scoped
  *   - Body parse failure: treated as network error
  */
 
@@ -30,6 +30,7 @@ import { CellStore } from "@/hooks/useActiveCellStore"
 import type { CellRow } from "./cells-read-types"
 import {
   enqueueOutboxEvent,
+  enqueueOutboxEvents,
   outboxPendingCount,
   readOutboxCounts,
   peekOutboxBatch,
@@ -717,12 +718,27 @@ describe("flushOutboxBatch", () => {
         fetchImpl: fetchMock as unknown as typeof fetch,
       })
 
-      // Matches transient network error behavior — same as 500 or fetch throw
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      // A second refusal must not loop or consume the edit.
       expect(result.networkError).toBe(true)
       expect(result.accepted).toBe(0)
       expect(await outboxPendingCount()).toBe(1)
     },
   )
+
+  it("replaces a revoked sync token once without waiting for its cached expiry", async () => {
+    await enqueueOutboxEvent(makeEvent("e1", "f1"))
+    const mint = vi.fn().mockResolvedValueOnce({ token: "revoked", status: 200 })
+      .mockResolvedValueOnce({ token: "fresh", status: 200 })
+    const send = vi.fn().mockResolvedValueOnce(new Response("", { status: 401 }))
+      .mockResolvedValueOnce(jsonResponse({ accepted: [{ id: "e1" }] }))
+    const result = await flushOutboxBatch({ getTokenForFile: mint, fetchImpl: send })
+    expect(mint).toHaveBeenLastCalledWith("proj", "f1", { forceRefresh: true })
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls[1][1].headers.Authorization).toBe("Bearer fresh")
+    expect(result.accepted).toBe(1)
+    expect(await outboxPendingCount()).toBe(0)
+  })
 
   // -- Per-file batching -----------------------------------------------------
 
@@ -800,7 +816,7 @@ describe("flushOutboxBatch", () => {
 
   // -- Records without fileId ------------------------------------------------
 
-  it("drops records without fileId so they cannot poison the outbox", async () => {
+  it("preserves records without fileId outside the retry queue", async () => {
     // An event with no fileId ends up as the only / first record
     const noFileEvent = makeEvent("no-file", undefined)
     await enqueueOutboxEvent(noFileEvent)
@@ -813,7 +829,10 @@ describe("flushOutboxBatch", () => {
 
     expect(result).toMatchObject({ posted: 0, accepted: 0, networkError: false })
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(await outboxPendingCount()).toBe(0)
+    expect(result.quarantined).toBe(1)
+    expect(await outboxPendingCount()).toBe(1)
+    expect(await peekPendingOutboxBatch(10)).toEqual([])
+    expect(await peekOutboxBatch(10)).toMatchObject([{ status: "failed", lastError: { status: 422 } }])
   })
 
   // -- Body parse failure ----------------------------------------------------
@@ -1006,7 +1025,9 @@ describe("flushOutboxBatch", () => {
     // Reproduces the prod wedge: an old cross-project waive is the OLDEST record;
     // a fresh edit sits behind it. Pre-fix, the flusher retried the waive forever
     // and never reached the edit.
-    await enqueueOutboxEvent(makeEvent("old-waive", "fileA", { projectId: "project-A" }))
+    // Separate the two enqueues even on clocks with millisecond resolution.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 1000)
+    try { await enqueueOutboxEvent(makeEvent("old-waive", "fileA", { projectId: "project-A" })) } finally { clock.mockRestore() }
     await enqueueOutboxEvent(makeEvent("new-edit", "fileB", { projectId: "project-B" }))
 
     const fetchMock = vi
@@ -1109,8 +1130,7 @@ describe("flushOutboxBatch", () => {
     expect(await outboxPendingCount()).toBe(0)
   })
 
-  it("AQU-228: non-comment events without fileId are still dropped (existing behaviour)", async () => {
-    // target.cell.commit with no fileId — this is a programmer error and should still be dropped.
+  it("AQU-228: a missing file does not authorize a project-wide cell write", async () => {
     const badCellEvent = makeEvent("bad-cell", undefined)
     await enqueueOutboxEvent(badCellEvent)
 
@@ -1122,7 +1142,10 @@ describe("flushOutboxBatch", () => {
 
     expect(fetchMock).not.toHaveBeenCalled()
     expect(result).toMatchObject({ posted: 0, accepted: 0 })
-    expect(await outboxPendingCount()).toBe(0)
+    expect(result.quarantined).toBe(1)
+    expect(await outboxPendingCount()).toBe(1)
+    expect(await peekPendingOutboxBatch(10)).toEqual([])
+    expect(await peekOutboxBatch(10)).toMatchObject([{ status: "failed", lastError: { status: 422 } }])
   })
 
   // ── BLOCKER 2: mixed-batch quarantine regression ──────────────────────────
@@ -1192,6 +1215,67 @@ describe("flushOutboxBatch", () => {
   })
 
   // ── RES-2/M1-4: transient failures must NOT burn the retry budget ─────────
+
+  it("never batches matching file IDs from different projects under one token", async () => {
+    await enqueueOutboxEvents([
+      makeEvent("a", "common", { projectId: "one" }), makeEvent("b", "common", { projectId: "two" }),
+    ])
+    const result = await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: async () =>
+      jsonResponse({ accepted: [{ id: "a" }] }) })
+    expect(result.posted).toBe(1)
+    expect(await peekPendingOutboxBatch(10)).toMatchObject([{ id: "b" }])
+  })
+
+  it("posts parents before dependent edits even when IndexedDB sorts equal timestamps by id", async () => {
+    await enqueueOutboxEvents([makeEvent("z", "f"), makeEvent("a", "f", { parentId: "z" })])
+    const sent: string[] = []
+    await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: async (_, init) => {
+      sent.push(...JSON.parse(String(init?.body)).events.map((event: { id: string }) => event.id))
+      return jsonResponse({ accepted: [{ id: "z" }, { id: "a" }] })
+    } })
+    expect(sent).toEqual(["z", "a"])
+  })
+
+  it.each([null, { accepted: "no" }, { accepted: [null] },
+    { accepted: [{ id: "e1" }], rejected: [{ id: "e1", status: 422, reason: "bad" }] },
+    { rejected: [{ id: "e1", status: "403" }] },
+  ])("retains edits after a malformed or contradictory receipt %j", async body => {
+    await enqueueOutboxEvent(makeEvent("e1", "f1"))
+    const result = await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: async () => Response.json(body) })
+    expect(result.networkError).toBe(true)
+    expect(await peekPendingOutboxBatch(10)).toMatchObject([{ id: "e1", attempts: 0 }])
+  })
+
+  it("finds a queued parent beyond the peek window before splitting a long chain", async () => {
+    const ids = Array.from({ length: 230 }, (_, i) => String(999 - i))
+    await enqueueOutboxEvents(ids.map((id, i) => makeEvent(id, "f", { parentId: ids[i - 1] })))
+    const sent: string[] = []
+    const fetchImpl: typeof fetch = async (_, init) => {
+      const batch = JSON.parse(String(init?.body)).events.map((event: { id: string }) => event.id)
+      sent.push(...batch)
+      return jsonResponse({ accepted: batch.map((id: string) => ({ id })) })
+    }
+    for (let i = 0; i < 3; i++) await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl })
+    expect(sent).toEqual(ids)
+  })
+
+  it("never removes a queued edit outside the posted batch on an unrelated receipt", async () => {
+    // Separate the two enqueues even on clocks with millisecond resolution.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 1000)
+    try { await enqueueOutboxEvent(makeEvent("sent", "f1")) } finally { clock.mockRestore() }
+    await enqueueOutboxEvent(makeEvent("other", "f2"))
+    await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: async () =>
+      jsonResponse({ accepted: [{ id: "other" }], rejected: [] }) })
+    expect((await peekPendingOutboxBatch(10)).map(row => row.id).sort()).toEqual(["other", "sent"])
+  })
+
+  it.each([408, 429])("keeps HTTP %i retryable both in a batch and at request level", async status => {
+    await enqueueOutboxEvent(makeEvent("e1", "f1"))
+    await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: async () => new Response("", { status }) })
+    await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: async () =>
+      jsonResponse({ accepted: [], rejected: [{ id: "e1", status, reason: "later" }] }) })
+    expect(await peekPendingOutboxBatch(10)).toMatchObject([{ id: "e1", attempts: 0 }])
+  })
 
   it("RES-2: network throw (status 0) stamps error but does NOT increment attempts", async () => {
     await enqueueOutboxEvent(makeEvent("e1", "f1"))

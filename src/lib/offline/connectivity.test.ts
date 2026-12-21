@@ -9,7 +9,7 @@ vi.mock("./is-tauri", () => ({
 
 const invoke = vi.fn(async (_cmd: string) => true)
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string) => invoke(cmd),
+  invoke: (cmd: string) => cmd === "set_connectivity_probe_url" ? Promise.resolve(true) : invoke(cmd),
 }))
 
 let eventHandler: ((event: { payload: { online: boolean } }) => void) | undefined
@@ -56,6 +56,28 @@ describe("useConnectivity", () => {
       eventHandler?.({ payload: { online: false } })
     })
     expect(result.current).toBe(false)
+  })
+
+  it("shares one listener and reading, and ignores an initial value overtaken by a change", async () => {
+    tauriRuntime = true
+    let finish!: (value: boolean) => void
+    const pending = new Promise<boolean>(resolve => { finish = resolve })
+    invoke.mockImplementationOnce(() => pending)
+    const left = renderHook(() => useConnectivity())
+    const right = renderHook(() => useConnectivity())
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_connectivity"))
+    await act(async () => {
+      eventHandler?.({ payload: { online: false } })
+      finish(true)
+    })
+    expect(left.result.current).toBe(false)
+    expect(right.result.current).toBe(false)
+    expect(listen).toHaveBeenCalledOnce()
+    expect(invoke).toHaveBeenCalledOnce()
+    left.unmount()
+    expect(unlisten).not.toHaveBeenCalled()
+    right.unmount()
+    expect(unlisten).toHaveBeenCalledOnce()
   })
 
   it("unlistens on unmount", async () => {

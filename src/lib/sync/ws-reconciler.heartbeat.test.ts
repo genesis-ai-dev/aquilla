@@ -169,3 +169,64 @@ it("coalesces deployment hints on pongs without changing heartbeat delivery", as
     expect(onMessage).not.toHaveBeenCalled()
   } finally { rec.close(); stop() }
 })
+
+it("ignores delayed frames and a late close from a replaced socket", async () => {
+  const onClose = vi.fn()
+  const onError = vi.fn()
+  const rec = makeReconciler({ onClose, onError })
+  try {
+    const first = await openFirstSocket()
+    const delayedClose = first.onclose!
+    const delayedMessage = first.onmessage!
+    rec.reconnect()
+    await vi.advanceTimersByTimeAsync(0)
+    FakeWebSocket.instances[1].open()
+    delayedMessage({ data: "stale" } as MessageEvent)
+    delayedClose({ code: 1006 } as CloseEvent)
+    expect(rec.isConnected()).toBe(true)
+    expect(onError).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(FakeWebSocket.instances).toHaveLength(2)
+  } finally { rec.close() }
+})
+
+it("cannot create a second socket from a late token after reconnect", async () => {
+  let finish!: (value: string) => void
+  const first = new Promise<string>(resolve => { finish = resolve })
+  const getToken = vi.fn().mockReturnValueOnce(first).mockResolvedValue("fresh")
+  const rec = createWsReconciler({ projectId: "p", baseUrl: "https://sync.example.com", getToken, webSocketCtor: FakeWsCtor })
+  try {
+    await vi.advanceTimersByTimeAsync(0)
+    rec.reconnect()
+    await vi.advanceTimersByTimeAsync(0)
+    finish("old")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(FakeWebSocket.instances).toHaveLength(1)
+    expect(FakeWebSocket.instances[0].url).toContain("fresh")
+  } finally { rec.close() }
+})
+
+it("detects a dead socket even when the system clock moves backwards", async () => {
+  const rec = makeReconciler()
+  try {
+    const ws = await openFirstSocket()
+    ws.receive({ t: "pong" })
+    vi.setSystemTime(Date.now() - 3600_000)
+    await vi.advanceTimersByTimeAsync(INTERVAL + TIMEOUT)
+    expect(ws.closedWith?.code).toBe(4000)
+  } finally { rec.close() }
+})
+
+it("does not schedule an extra reconnect when onClose reconnects immediately", async () => {
+  const rec = makeReconciler({ onClose: () => rec.reconnect() })
+  try {
+    const first = await openFirstSocket()
+    first.onclose!({ code: 1006 } as CloseEvent)
+    await vi.advanceTimersByTimeAsync(0)
+    FakeWebSocket.instances[1].open()
+    await vi.advanceTimersByTimeAsync(35_000)
+    expect(FakeWebSocket.instances).toHaveLength(2)
+    expect(rec.isConnected()).toBe(true)
+  } finally { rec.close() }
+})

@@ -46,6 +46,10 @@ import {
   type ProjectWsServerMessage,
   type WsReconciler,
 } from "@/lib/sync/ws-reconciler"
+import { parentsFirst } from "@/lib/sync/queue-order"
+import { dependencyIds } from "@/lib/sync/offline-routing"
+import { permanentClientError, validFlushReceipt } from "@/lib/sync/flush-receipt"
+import { observedSyncFetch } from "@/lib/sync/connection-activity"
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { anyRescuedFromOfflineQueue, isRescuedFromOfflineQueue } from "@/lib/sync/offline-stall-rescue"
 import type { OutboxEventKind, OutboxPayloadFor, OutboxRawEvent } from "@/lib/sync/outbox-types"
@@ -179,6 +183,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   const isOffline = (): boolean => connectivity.current() === false
 
   let closed = false
+  let activeUpload: AbortController | null = null
   let flushInFlight = false
   let flushTimer: ReturnType<typeof setTimeout> | null = null
   let flushRetryDelay = minFlushRetryMs
@@ -293,7 +298,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     // flush response already resolved) has nothing to dequeue.
     const dequeued = frames
       .map((f) => f.id)
-      .filter((id) => store.query(tables.eventQueue.select("id").where({ id }).first()) !== undefined)
+      .filter((id) => store.query(tables.eventQueue.select("id").where({ id, projectId }).first()) !== undefined)
     return { dequeued, frames }
   }
 
@@ -311,7 +316,9 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   }
 
   function handleMessage(msg: ProjectWsServerMessage): void {
+    if (closed) return
     if (msg.t === "event.applied") {
+      if (msg.project !== projectId) return
       bufferedFrames.push(msg)
       frameTimer ??= setTimeout(landBufferedFrames, frameCoalesceMs)
       return
@@ -319,7 +326,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     if (msg.t === "event.stale") {
       // Keep frames in arrival order.
       landBufferedFrames()
-      const queued = store.query(tables.eventQueue.select().where({ id: msg.id }).first())
+      const queued = store.query(tables.eventQueue.select().where({ id: msg.id, projectId }).first())
       if (!queued) return
       store.commit(events.eventDequeued({ id: msg.id }))
       markRowConflict(queued)
@@ -394,7 +401,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     // other file with 403 "token scoped to different file". So each file's
     // rows go up in their own POSTs under their own token.
     const byFile = new Map<string, EventQueueRow[]>()
-    for (const r of pending) {
+    for (const r of parentsFirst(pending, row => dependencyIds(toRawEvent(row)))) {
       const fileId = r.fileId ?? file.id
       const group = byFile.get(fileId)
       if (group) group.push(r)
@@ -418,38 +425,43 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   async function flushFileRows(fileId: string, pending: readonly EventQueueRow[]): Promise<FlushOutcome> {
     const ids = pending.map((r) => r.id)
 
-    const mint = await mintToken(projectId, fileId)
-    if (!mint.token) return "retry"
-
-    const rawEvents = pending.map(toRawEvent)
-    let res: Response
-    try {
-      res = await fetchFn(`${baseUrl}/events`, {
+    const controller = new AbortController()
+    const { signal } = controller
+    activeUpload = controller
+    // Bound the entire exchange, including token mint and response body. An
+    // interrupted POST can safely replay the same event ids on reconnect.
+    const timeout = setTimeout(() => controller.abort(), 30_000)
+    const cancelled = new Promise<null>((resolve) => {
+      signal.addEventListener("abort", () => resolve(null), { once: true })
+    })
+    async function upload(): Promise<FlushResponseBody | null> {
+      const mint = await mintToken(projectId, fileId)
+      if (!mint.token || closed || signal.aborted || isOffline()) return null
+      const res = await observedSyncFetch(`${baseUrl}/events`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${mint.token}` },
-        body: JSON.stringify({ events: rawEvents }),
-      })
-    } catch {
-      return "retry"
+        body: JSON.stringify({ events: pending.map(toRawEvent) }),
+        signal,
+      }, fetchFn)
+      if (!res.ok || signal.aborted) return null
+      return res.json()
     }
-    if (!res.ok) return "retry"
-
-    let body: FlushResponseBody
+    let body: FlushResponseBody | null
     try {
-      body = (await res.json()) as FlushResponseBody
+      body = await Promise.race([upload(), cancelled])
     } catch {
       return "retry"
+    } finally {
+      clearTimeout(timeout)
+      activeUpload = null
     }
-    // Closed while the POST was out (offline copy removed): landing its rows
-    // now would bring cells back. The server has the writes either way.
-    if (closed) return "retry"
+    if (closed || signal.aborted || !body || !validFlushReceipt(body, ids)) return "retry"
 
     const acceptedIds = new Set((body.accepted ?? []).map((a) => a.id))
-    // 403 and every other 4xx but 401 (schema, unknown lane, …) won't
-    // succeed on a retry.
+    // Only deterministic refusals need intervention.
     const refused = new Map(
       (body.rejected ?? [])
-        .filter((r) => r.status >= 400 && r.status < 500 && r.status !== 401)
+        .filter((r) => permanentClientError(r.status))
         .map((r) => [r.id, r] as const),
     )
     const staleById = new Map((body.stale ?? []).map((s) => [s.id, s]))
@@ -459,6 +471,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     // and a handful of batched events rather than one per write and per row.
     const dequeued: string[] = []
     const failed: string[] = []
+    let retry = false
     let accepted = 0
     for (const id of ids) {
       // Check stale FIRST: per CLAUDE.md's AD-2 head-CAS contract, a stale
@@ -493,13 +506,15 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       }
       // 401 / 5xx / unacknowledged — transient: still "pending", so the next
       // reconnect or flushNow() sends it again.
+      retry = true
     }
 
     // Land the server's projected rows for our own accepted writes directly,
     // rather than waiting for the WS echo of each event.applied — the flush
     // already has them and the round trip may be slower than this response.
     const frames = Array.isArray(body.applied)
-      ? body.applied.map(parseAppliedEventFrame).filter((f): f is AppliedFrame => f !== null)
+      ? body.applied.map(parseAppliedEventFrame).filter((f): f is AppliedFrame =>
+          f !== null && f.project === projectId && (!f.file || f.file === fileId) && acceptedIds.has(f.id))
       : []
 
     // Live frames still buffered land in the same commit; syncedRowsEvents
@@ -514,7 +529,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     if (toCommit.length > 0) store.commit(...toCommit)
     if (accepted > 0) recordOfflineUpload(projectId)
     if (needsCatchUp([...buffered.frames, ...frames])) void catchUpNow()
-    return "ok"
+    return retry ? "retry" : "ok"
   }
 
   // Rescued rows don't count: flushQueue skips them, and counting them would
@@ -550,6 +565,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
 
   /** One flush attempt, plus the decision about when to try again. */
   async function runFlush(): Promise<void> {
+    if (closed) return
     flushInFlight = true
     let outcome: FlushOutcome
     try {
@@ -557,6 +573,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     } finally {
       flushInFlight = false
     }
+    if (closed) return
     // flushQueue's own status commits fire the queue subscription; whether
     // that lands synchronously or on a microtask is LiveStore's business, so
     // drop anything it armed rather than reasoning about the timing. The
@@ -589,9 +606,9 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
 
   async function runCatchUp(): Promise<void> {
     if (closed) return
-    const token = await getToken()
-    if (!token || closed) return
     try {
+      const token = await getToken()
+      if (!token || closed) return
       await catchUpProject(store, projectId, token, options.catchUpDeps)
     } catch (err) {
       // Best-effort: the next reconnect retries. Reads stay on the local copy.
@@ -645,7 +662,13 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   // clean backoff. (The socket's onOpen does the same once it reconnects;
   // flushes are serialized, so the second finds less or nothing to send.)
   const unsubscribeConnectivity = connectivity.subscribe((online) => {
-    if (closed || online !== true) return
+    if (closed) return
+    if (online === false) {
+      cancelFlushTimer()
+      activeUpload?.abort()
+      return
+    }
+    if (online !== true) return
     flushRetryDelay = minFlushRetryMs
     cancelFlushTimer()
     void flushNow()
@@ -666,6 +689,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     catchUpNow,
     close: (): void => {
       closed = true
+      activeUpload?.abort()
       // Removed offline copy (or manager teardown): stop warning about it.
       markProjectAvailable(projectId)
       cancelFlushTimer()

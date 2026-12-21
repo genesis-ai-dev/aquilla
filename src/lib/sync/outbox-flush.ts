@@ -22,6 +22,7 @@ import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { syncWorkerHttpOrigin } from "./sync-worker-url"
 import { parseAppliedEventFrame } from "./ws-reconciler"
 import type { AppliedEventFrame } from "./live-apply"
+import { permanentClientError, validFlushReceipt } from "./flush-receipt"
 import { timeoutSignal } from "./fetch-timeout"
 import { observedSyncFetch, readSyncJson } from "./connection-activity"
 import posthog from "@/lib/posthog"
@@ -293,7 +294,7 @@ function groupOldestFileFirst(records: OutboxRecord[]): OutboxRecord[] {
   // `attempts > 0` is the right trigger because of who bumps it. Transient
   // failures — offline, 5xx, a stale token, a timeout — go through
   // `stampOutboxError`, which deliberately does NOT burn the budget. Only a
-  // deterministic refusal (a non-401 4xx, a malformed response, or a
+  // deterministic refusal (a permanent 4xx or a
   // server-rejected event inside a 200) reaches `markOutboxAttempt`. So a
   // non-zero count means the server saw this record and would not take it,
   // and batching it with anything else only spreads the damage.
@@ -310,10 +311,11 @@ function groupOldestFileFirst(records: OutboxRecord[]): OutboxRecord[] {
   // the file-scoped siblings to 403 ("token scoped to different file") and get
   // permanently quarantined even though they were perfectly valid events.
   if (!fid) {
+    if (!records[0].event.kind.startsWith("comment.")) return [records[0]]
     const headProjectId = records[0].event.projectId
     const batch: OutboxRecord[] = []
     for (const r of records) {
-      if (!r.event.fileId && r.event.projectId === headProjectId && batch.length < MAX_BATCH) {
+      if (!r.event.fileId && r.event.projectId === headProjectId && r.event.kind.startsWith("comment.") && batch.length < MAX_BATCH) {
         batch.push(r)
       }
     }
@@ -321,7 +323,7 @@ function groupOldestFileFirst(records: OutboxRecord[]): OutboxRecord[] {
   }
   const same: OutboxRecord[] = []
   for (const r of records) {
-    if (r.event.fileId === fid && same.length < MAX_BATCH) same.push(r)
+    if (r.event.projectId === records[0].event.projectId && r.event.fileId === fid && same.length < MAX_BATCH) same.push(r)
   }
   return same
 }
@@ -548,13 +550,11 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps, ownerVersion: numbe
     // dropped here, silently discarding resolves/edits/deletes. For comment.*
     // kinds without a fileId we use a project-sentinel so the token fetcher
     // can mint a project-scoped sync-token — the server only checks projectId
-    // for comment auth, not fileId. All other no-fileId events (legacy cell
-    // events without an envelope fileId) are still dropped as before to prevent
-    // them from wedging the queue.
-    const isCommentKind = batch[0].event.kind.startsWith('comment.')
-    if (!isCommentKind) {
-      await removeOutboxEvents([batch[0].id], outboxScope)
-      return { posted: 0, accepted: 0, networkError: false, authError: false, quarantined: 0, staleSiblingCount: 0, staleSourceCount: 0 }
+    // for comment auth, not fileId. A cell without a file cannot be safely
+    // assigned one. Preserve it for inspection and let other edits proceed.
+    if (!batch[0].event.kind.startsWith("comment.")) {
+      await quarantineOutboxEvents([batch[0].id], { status: 422, reason: "Missing fileId" }, outboxScope)
+      return { posted: 0, accepted: 0, networkError: false, authError: false, quarantined: 1, staleSiblingCount: 0, staleSourceCount: 0 }
     }
     // Fall through with a sentinel fileId so the flusher can mint a token.
     // The sentinel is never sent to the server — it's only for /sync-token.
@@ -669,6 +669,9 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps, ownerVersion: numbe
     // the edits survive to the next cycle, and treats a mint-403 (access to
     // the project itself is gone) exactly as it does on a first mint.
     if (!remint.token) return handleMintFailure(remint)
+    if (isPlatformViewToken(remint)) {
+      return handleMintFailure({ token: null, status: 403, elevationRequired: true })
+    }
     return attemptPost(remint.token, false)
   }
 
@@ -714,6 +717,9 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps, ownerVersion: numbe
     }
 
     if (!res.ok) {
+      // A revoked cached token can still have minutes left on its clock.
+      // Retry the unchanged batch once under a fresh, owner-checked token.
+      if (res.status === 401 && mayRemint && await isCredentialCurrent()) return remintAndRetry()
       // A whole-batch 403 is non-retryable (wrong project scope / role too low):
       // quarantine so the flusher advances to the next file instead of looping
       // on this one forever. 401 and 5xx are transient (token re-mint / server
@@ -743,11 +749,11 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps, ownerVersion: numbe
         )
         return { posted: events.length, accepted: 0, networkError: false, authError: false, quarantined: batch.length, staleSiblingCount: 0, staleSourceCount: 0 }
       }
-      // N1: any other whole-request 4xx (400/404/413/422…) is deterministic —
+      // N1: a permanent whole-request 4xx (400/404/413/422…) is deterministic —
       // the same batch fails the same way forever, so it must burn the retry
       // budget (markOutboxAttempt) and surface as `failed` at the cap instead
       // of looping invisibly. 401 stays transient: a fresh token can fix it.
-      if (res.status >= 400 && res.status < 500 && res.status !== 401) {
+      if (permanentClientError(res.status)) {
         await markOutboxAttempt(
           batch.map((r) => r.id),
           { error: { status: res.status, reason: `HTTP ${res.status}` } },
@@ -755,7 +761,7 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps, ownerVersion: numbe
         )
         return { posted: events.length, accepted: 0, networkError: true, authError: false, quarantined: 0, staleSiblingCount: 0, staleSourceCount: 0 }
       }
-      // RES-2: 5xx and 401 are transient — stamp without burning budget.
+      // RES-2: 5xx and transient 4xx — stamp without burning budget.
       await stampOutboxError(
         batch.map((r) => r.id),
         { status: res.status, reason: `HTTP ${res.status}` },
@@ -767,10 +773,11 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps, ownerVersion: numbe
     let body: PostBody
     try {
       body = await readSyncJson<PostBody>(res)
+      if (!validFlushReceipt(body, batch.map((row) => row.id))) throw new Error("invalid receipt")
     } catch {
-      await markOutboxAttempt(
+      await stampOutboxError(
         batch.map((r) => r.id),
-        { error: { status: 0, reason: "malformed server response" } },
+        { status: 0, reason: "malformed server response" },
         outboxScope,
       )
       return { posted: events.length, accepted: 0, networkError: true, authError: false, quarantined: 0, staleSiblingCount: 0, staleSourceCount: 0 }
@@ -832,7 +839,8 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps, ownerVersion: numbe
       const frames: AppliedEventFrame[] = []
       for (const raw of body.applied) {
         const frame = parseAppliedEventFrame(raw)
-        if (frame) frames.push(frame)
+        if (frame && frame.project === projectId && acceptedIds.has(frame.id) &&
+            (!fileId || !frame.file || frame.file === fileId)) frames.push(frame)
       }
       if (frames.length > 0) {
         const sent = new Map(batch.map((record) => [record.id, record]))
@@ -850,12 +858,12 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps, ownerVersion: numbe
       accepted: acceptedIds,
       stale: (body.stale ?? []).map((s) => s.id),
       refused: (body.rejected ?? [])
-        .filter((r) => r.status >= 400 && r.status < 500 && r.status !== 401 && !acceptedIds.has(r.id))
+        .filter((r) => permanentClientError(r.status) && !acceptedIds.has(r.id))
         .map((r) => ({ id: r.id, status: r.status })),
     })
     const permanentlyRejectedIds = new Set(
       (body.rejected ?? [])
-        .filter((r) => r.status >= 400 && r.status < 500 && r.status !== 401 && r.status !== 403)
+        .filter((r) => permanentClientError(r.status) && r.status !== 403)
         .map((r) => r.id),
     )
     if (permanentlyRejectedIds.size > 0) {
@@ -941,7 +949,7 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps, ownerVersion: numbe
     for (const r of batch) {
       if (acceptedIds.has(r.id)) continue
       if (permanentlyRejectedIds.has(r.id)) continue
-      if (forbiddenSet.has(r.id)) continue
+      if (forbiddenSet.has(r.id) || handedBack.has(r.id)) continue
       keptBackIds.push(r.id)
       keptBackUpdates.push([r.id, rejectionByid.get(r.id) ?? null])
     }
@@ -958,14 +966,19 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps, ownerVersion: numbe
         bucket.ids.push(id)
       }
       for (const { err, ids } of byErr.values()) {
-        await markOutboxAttempt(ids, { error: err }, outboxScope)
+        if (err && err.status >= 500) {
+          // Preserve isolation of repeatedly failing DB writes.
+          await markOutboxAttempt(ids, { error: err }, outboxScope)
+        } else {
+          await stampOutboxError(ids, err ?? { status: 0, reason: "missing acknowledgement" }, outboxScope)
+        }
       }
     }
 
     return {
       posted: events.length,
       accepted: acceptedIds.size,
-      networkError: false,
+      networkError: keptBackUpdates.some(([, err]) => !err || [408, 425, 429].includes(err.status)),
       authError: false,
       quarantined: forbiddenIds.length,
       staleSiblingCount: body.stale?.length ?? 0,

@@ -494,7 +494,7 @@ describe("cqrs outbox", () => {
     expect(peek[0].lastError).toBe(null)
   })
 
-  it("flushOutboxBatch records auth quarantine on 401 rejected rows", async () => {
+  it("flushOutboxBatch preserves the retry budget and records the error on 401 rejected rows", async () => {
     await enqueueOutboxEvent(sample)
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
@@ -509,10 +509,10 @@ describe("cqrs outbox", () => {
       getTokenForFile: async () => ({ token: "tok", status: 200 }),
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
-    // The 401-rejected event stays in the outbox (auth quarantine).
+    // Match a whole-request 401. Re-authentication can still deliver it.
     expect(await outboxPendingCount()).toBe(1)
-    const peek = await peekOutboxBatch(10)
-    expect(peek[0].attempts).toBe(1)
+    const peek = await peekPendingOutboxBatch(10)
+    expect(peek[0].attempts).toBe(0)
     expect(peek[0].lastError).toEqual({ status: 401, reason: "unauth" })
   })
 

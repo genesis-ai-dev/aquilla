@@ -55,8 +55,11 @@ pub fn connectivity_hint(kind: String) {
             return;
         }
         "focus" if online && recent_within(Duration::from_secs(60)) => return,
-        "failure" if !online => return, // Already backing off.
-        "success" | "failure" | "focus" | "network" => WAKE.notify_one(),
+        "failure" | "sync-failure" if !online => return, // Already backing off.
+        "sync-open" if online => return,
+        "success" | "failure" | "focus" | "network" | "sync-failure" | "sync-open" => {
+            WAKE.notify_one()
+        }
         _ => (),
     }
 }
@@ -67,24 +70,47 @@ fn recent_within(duration: Duration) -> bool {
         .is_ok_and(|last| last.is_some_and(|at| at.elapsed() < duration))
 }
 
+// A successful identity request moves the next check to five minutes
+// after that request. Skipping a whole interval could nearly double the gap.
+fn next_check(failures: u32, recent_age: Option<Duration>) -> Duration {
+    if failures == 0 {
+        if let Some(age) = recent_age {
+            return HEALTH_INTERVAL.saturating_sub(age);
+        }
+    }
+    retry_delay(failures)
+}
+
+fn recent_age() -> Option<Duration> {
+    RECENT
+        .read()
+        .ok()
+        .and_then(|last| last.map(|at| at.elapsed()))
+}
+
 fn probe_url() -> Option<String> {
     PROBE_URL.read().ok().and_then(|u| u.clone())
 }
 
 /// Called by the SPA at boot with the API base from `VITE_AUTH_BASE`.
 /// Idempotent — re-setting the same URL is a no-op for the loop.
+/// True advertises that the loop verifies identity JSON, so the webview
+/// can reuse the result for background AI availability checks.
 #[tauri::command]
-pub fn set_connectivity_probe_url(url: String) {
+pub fn set_connectivity_probe_url(url: String) -> bool {
     let trimmed = url.trim().trim_end_matches('/').to_string();
     if trimmed.is_empty() {
-        return;
+        return false;
     }
     if let Ok(mut slot) = PROBE_URL.write() {
         if slot.as_ref() != Some(&trimmed) {
             *slot = Some(trimmed);
+            STATE.store(UNKNOWN, Ordering::Relaxed);
             WAKE.notify_one();
         }
+        return true;
     }
+    false
 }
 
 pub async fn check_connectivity_once(url: &str) -> bool {
@@ -157,7 +183,7 @@ pub fn start_connectivity_loop(app: tauri::AppHandle) {
             // Notify retains one permit even when the SPA boots first.
             tokio::select! {
                 _ = WAKE.notified() => (),
-                _ = tokio::time::sleep(retry_delay(failures)) => {
+                _ = tokio::time::sleep(next_check(failures, recent_age())) => {
                     if failures == 0 && recent_within(HEALTH_INTERVAL) { continue }
                 }
             }
@@ -168,7 +194,10 @@ pub fn start_connectivity_loop(app: tauri::AppHandle) {
             let Some(url) = probe_url() else { continue };
             last_attempt = Some(Instant::now());
             let online = check_connectivity_once(&url).await;
-            if probe_url().as_ref() != Some(&url) {
+            let Ok(configured) = PROBE_URL.read() else {
+                continue;
+            };
+            if configured.as_ref() != Some(&url) {
                 continue;
             }
             failures = if online {
@@ -180,7 +209,11 @@ pub fn start_connectivity_loop(app: tauri::AppHandle) {
                 *recent = online.then(Instant::now);
             }
             let prev = STATE.swap(state_for(online), Ordering::Relaxed);
+            drop(configured);
             if state_changed(prev, state_for(online)) {
+                if online {
+                    crate::update_activity::refresh_cost(&app);
+                }
                 let _ = app.emit(
                     "connectivity://changed",
                     serde_json::json!({ "online": online }),
@@ -197,6 +230,22 @@ pub fn start_connectivity_loop(app: tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn traffic_postpones_only_the_remaining_health_interval() {
+        assert_eq!(
+            next_check(0, Some(Duration::from_secs(299))),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            next_check(0, Some(Duration::from_secs(301))),
+            Duration::ZERO
+        );
+        assert_eq!(
+            next_check(1, Some(Duration::from_secs(1))),
+            Duration::from_secs(5)
+        );
+    }
 
     #[test]
     fn healthy_fallback_is_infrequent_and_failed_checks_back_off() {

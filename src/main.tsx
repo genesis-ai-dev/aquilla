@@ -1,3 +1,6 @@
+// AQU-2836: first, so every later module finds AbortSignal.timeout and .any
+// on Safari 15 and 16.
+import "./lib/net/abort-signal-polyfill"
 import "./lib/frontier/google-return"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"

@@ -32,6 +32,26 @@ export function isApplePlatform(): boolean {
   return /mac|iphone|ipad|ipod/i.test(navigator.userAgent ?? "")
 }
 
+/**
+ * AQU-2471 (Sam, Nov 9): is this a phone or a tablet, rather than a computer?
+ *
+ * Playback sizes its limits by it: phones and iPads start pausing or refusing
+ * audio players, and run out of memory, far sooner than a computer does.
+ *
+ * iPadOS asks for the desktop site, so its browser reports itself as a Mac.
+ * A Mac has no touch screen, though, so a "Mac" with several touch points is
+ * an iPad. Defaults to FALSE when nothing can be read (a headless run, the
+ * unit suite): a computer's limits are the ones that held before this.
+ */
+export function isHandheldDevice(): boolean {
+  if (typeof navigator === "undefined") return false
+  const withData = navigator as Navigator & { userAgentData?: { mobile?: boolean } }
+  if (withData.userAgentData?.mobile === true) return true
+  const ua = navigator.userAgent ?? ""
+  if (/iphone|ipad|ipod|android|mobile/i.test(ua)) return true
+  return /macintosh|mac os x/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1
+}
+
 /** Keycap name for the modifier that seeks karaoke playback (MouseEvent.altKey). */
 export function altClickModifierLabel(): "Option" | "Alt" {
   return isApplePlatform() ? "Option" : "Alt"

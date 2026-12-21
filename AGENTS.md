@@ -227,11 +227,12 @@ agent) can see exactly where each issue stands.
 **How agents talk to Leisure:**
 - **Leisure MCP server** (configured in `.mcp.json` via `../leisure/leisure/mcp.mjs`):
   exposes `get_issue`, `list_issues`, `save_issue`, `save_comment`, `list_comments`,
-  `get_next_issue`, `list_issue_statuses`, `list_issue_labels`, `list_projects`,
+  `get_next_issue`, `claim_issue`, `list_issue_statuses`, `list_issue_labels`, `list_projects`,
   `list_cycles`, `save_cycle`, `list_folders`, `save_folder`.
 - **Leisure CLI** (`aq` or `node ../leisure/leisure/aq.mjs`): uses the shared Leisure API
   whenever `LEISURE_TOKEN` or `~/.local/share/leisure-example/device.token` is configured
-  (`aq create`, `aq ticket update`, `aq ticket comment`, `aq brief`, `aq list`, `aq next`).
+  (`aq create`, `aq ticket update`, `aq ticket comment`, `aq brief`, `aq list`, `aq next`,
+  `aq claim`).
 - All tickets — both newly created Leisure tickets and historical `AQU-###` tickets — are
   editable directly in Leisure.
 
@@ -239,7 +240,7 @@ agent) can see exactly where each issue stands.
 validating, or QA-testing in this repo, run it instead of touching the board by hand —
 it resolves the issue's current status and does the next right transition:
 
-- `/issue next` — pick up the top `Todo` and start working it.
+- `/issue next` — claim the top `Todo` and start working it.
 - `/issue AQU-123` — act on a specific issue from wherever it currently sits.
 - `/issue debug "thing is broken"` — file a new bug in Leisure, then start it.
 - `/issue improve "make X nicer"` — file a new improvement in Leisure, then start it.
@@ -330,19 +331,31 @@ Status pipeline:
 | **Triage** | Human queue — needs review/decision, or not yet vetted. **New issues are created here (except `to-issues` AFK slices); work awaiting a human decision lives here.** | agents NEVER pick up from here |
 | **Backlog** | Captured & agent-ready, but deferred | promote to `Todo` to release it |
 | **Todo** | Pickup lane for humans and agents — fully specified w/ acceptance criteria. `HITL`-labelled issues here wait for a human. Entered by human promotion, or at creation only as a `to-issues` AFK slice | the ONLY queue `/issue next` & `/swarm` pull from; agents skip `HITL` |
-| **Dispatched** | Dev/AI has **begun work** on the task | set when you pick the issue up |
+| **Dispatched** | Dev/AI has **begun work** on the task | set by the claim when you pick the issue up (rule 1), never by hand |
 | **Fixed** | Fix committed on the ticket branch and verified locally; **not on `dev` yet** | set the moment the fix is committed |
 | **Ready for QA** | PR open against **`dev`** with a bot walk **PASS** at its head sha | set when the walk passes |
 | **Awaiting Deployment** | PR **merged into `dev`**; rides the next `release/YYYY/MM/DD[-NN]` cut | set when you merge |
 | **Deployed** / **Done** | The commit is in a **production calver tag** (`YYYY.MM.DD.NN`) | set by whoever deploys the release, or after `/issue-audit` flags it |
 | **Canceled** / **Duplicate** | invalid / superseded | as needed |
 
+The lifecycle bot in `aquilla-bots` also moves a ticket as its pull request into `dev`
+progresses, matching the ticket by the `AQU-###` in the PR title or branch: PR open → `Fixed`,
+preview walk PASS → `Ready for QA`, merged and on `dev` → `Awaiting Deployment`, production
+release → `Deployed`. It only moves a ticket forward, so a status you already set under rules
+2 to 4 is left as it is. The statuses mean what the table says either way.
+
 Rules:
 
-1. **Pick up work from `Todo`** → set **`Dispatched`** (work begun). **Keep the existing
-   assignee** — whoever held the issue in `Todo` owns it through the whole lifecycle; never
-   reassign it to yourself/the runner. Only if it's unassigned, assign it to your name so
-   the claim is visible.
+1. **Pick up work from `Todo` by claiming it** — the `claim_issue` MCP tool or
+   `aq claim AQU-###` (no id = the head of the queue). The claim moves the issue to
+   **`Dispatched`** (work begun) in one guarded write; do not set that status yourself. It
+   succeeds only while the ticket is still `Todo`, is not `HITL` and is not blocked, so two
+   agents can never both take the same ticket. With an id, a lost claim fails with a conflict
+   that names the ticket's current status; without an id the result is
+   `{ claimed: false, reason }`. **On a lost claim, pick another ticket — never force the
+   status.** **Keep the existing assignee** — whoever held the issue in `Todo` owns it
+   through the whole lifecycle, and the claim keeps it; never reassign it to yourself/the
+   runner. Pass `assignee` (your name) only so an unassigned ticket shows who took it.
 2. When the fix is committed on the ticket branch → **`Fixed`**.
 3. Open the PR against **`dev`** (`main` is retired — never target it). When the PR bot walk
    is PASS at its head sha → **`Ready for QA`**.

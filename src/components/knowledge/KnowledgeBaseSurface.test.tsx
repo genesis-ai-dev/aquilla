@@ -138,7 +138,7 @@ describe("KnowledgeBaseSurface", () => {
 
     fireEvent.change(input, { target: { files: [file] } })
 
-    await waitFor(() => expect(api.upload).toHaveBeenCalledWith({ kind: "org", id: 7 }, "jwt", file))
+    await waitFor(() => expect(api.upload).toHaveBeenCalledWith({ kind: "org", id: 7 }, "jwt", file, { onPdfProgress: expect.any(Function) }))
     expect(await screen.findByText("new.md")).toBeInTheDocument()
     expect(screen.getByText("Indexing…")).toBeInTheDocument()
   })

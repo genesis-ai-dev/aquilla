@@ -21,7 +21,11 @@ vi.mock("./StationRecorder", () => ({
   useStationRecorder: () => ({ ...mocks.rec, recording: mocks.rec.phase.kind === "recording", count: null, elapsedMs: 0, start() {}, stop() {}, keep() {}, again() {}, drop() {} }),
   StationRecordBar: () => null,
 }))
-vi.mock("@/lib/station/load", () => ({
+vi.mock("@/lib/station/load", async (orig) => ({
+  // AQU-2835: every export the real loader has (its limits, its refusal), with
+  // the loading itself replaced below.
+  ...(await orig<typeof import("@/lib/station/load")>()),
+  assertStationCanOpen: () => {},
   // Five seconds of a ramp, so every sample says where it came from.
   loadStationPcm: async ({ url }: { url: string }) => {
     if (mocks.unreachable.has(url)) throw new Error("offline")
@@ -33,7 +37,8 @@ vi.mock("@/lib/station/load", () => ({
   putStationPcm: (_k: string, data: Float32Array, rate = 48000) => ({ data, rate, peak: 1, duration: data.length / rate }),
 }))
 vi.mock("@/lib/station/save", () => ({ saveStationVersion: mocks.save }))
-vi.mock("@/lib/audio/bytes-cache", () => ({
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: (id: string) => (mocks.slow.has(id) ? new Promise(() => {}) : Promise.resolve(mocks.cached.get(id) ?? null)),
   audioCachePutBlob: async () => {},
 }))
@@ -54,6 +59,7 @@ vi.mock("@/lib/station/preview", () => ({
 }))
 
 const { StationPanel } = await import("./StationPanel")
+const { isStationSaving } = await import("@/lib/station/saving")
 const { StationMenuItems } = await import("./StationHistory")
 const { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } = await import("@/components/ui/dropdown-menu")
 
@@ -138,6 +144,26 @@ describe("the Station's Save with inserted audio that can't be loaded again (fin
         scope: "clip",
       }),
     )
+
+  it("Sam, Nov 30: while changes are unsaved, the transport says what and offers Discard and a solid Save; the header has none", async () => {
+    draftWithInsert()
+    await open(makeTake())
+    const transport = screen.getByTestId("station-transport")
+    const unsaved = screen.getByTestId("station-unsaved")
+    expect(transport.contains(unsaved)).toBe(true)
+    expect(unsaved.textContent).toMatch(/Not saved: audio inserted/)
+    expect(unsaved.contains(screen.getByTestId("station-save"))).toBe(true)
+    expect(screen.getByTestId("station-save").closest(".solid-primary")).toBeTruthy()
+    expect(screen.getByTestId("station-header").contains(screen.getByTestId("station-save"))).toBe(false)
+    // Discard drops them; the message it leaves brings them back.
+    fireEvent.click(screen.getByTestId("station-discard"))
+    await act(async () => {})
+    expect(screen.queryByTestId("station-unsaved")).toBeNull()
+    expect(screen.getByTestId("station-message").textContent).toMatch(/Unsaved changes discarded/)
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }))
+    await act(async () => {})
+    expect(screen.getByTestId("station-unsaved")).toBeTruthy()
+  })
 
   it("refuses to save silence in its place, and says why", async () => {
     draftWithInsert()
@@ -429,5 +455,58 @@ describe("while Record now is running, the ⋯ menu's Remove noise and Change th
     fireEvent.click(noise)
     await act(async () => {})
     expect(removeNoise).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Sam (Nov 30): on a slow connection a Save takes seconds to upload. An edit
+// made meanwhile was thrown away when the Station started afresh on the saved
+// version, the timeline gave no sign that the take was being replaced, and a
+// failed upload offered nothing but its message.
+describe("while a Save uploads (Sam, Nov 30)", () => {
+  const unsavedDelete = () =>
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ ops: [{ kind: "del", a: 2, b: 3 }], trim: null, sources: {}, undo: [{ ops: [], trim: null }], scope: "clip" }))
+  const draftOps = () => (JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "{}") as { ops?: unknown[] }).ops ?? []
+
+  it("the recording waits: an edit made during the upload is refused, not lost after it", async () => {
+    unsavedDelete()
+    let finish: (v: { audioIds: string[]; url: string; durationMs: number }) => void = () => {}
+    mocks.save.mockImplementationOnce(() => new Promise((res) => { finish = res }))
+    const { lane } = await open(makeTake())
+    fireEvent.click(screen.getByTestId("station-save"))
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1))
+    const before = draftOps().length
+    selectRange(lane, 0.2, 0.6)
+    fireEvent.keyDown(screen.getByTestId("station"), { key: "Delete", code: "Delete" })
+    await act(async () => {})
+    expect(draftOps().length).toBe(before)
+    await act(async () => finish({ audioIds: ["new.wav"], url: "frontier-audio://new.wav", durationMs: 4000 }))
+  })
+
+  it("the timeline marks the take being saved over until the save is done", async () => {
+    unsavedDelete()
+    let finish: (v: { audioIds: string[]; url: string; durationMs: number }) => void = () => {}
+    mocks.save.mockImplementationOnce(() => new Promise((res) => { finish = res }))
+    await open(makeTake())
+    expect(isStationSaving("c331", "t2.webm")).toBe(false)
+    fireEvent.click(screen.getByTestId("station-save"))
+    await waitFor(() => expect(isStationSaving("c331", "t2.webm")).toBe(true))
+    await act(async () => finish({ audioIds: ["new.wav"], url: "frontier-audio://new.wav", durationMs: 4000 }))
+    expect(isStationSaving("c331", "t2.webm")).toBe(false)
+  })
+
+  // (Merged with AQU-2836: its "Not saved, your edits are kept." wording.)
+  it("a failed upload says so and offers to try again, which saves again", async () => {
+    unsavedDelete()
+    mocks.save.mockImplementationOnce(async () => {
+      throw new Error("audio upload failed (503)")
+    })
+    await open(makeTake())
+    fireEvent.click(screen.getByTestId("station-save"))
+    await waitFor(() => expect(screen.getByTestId("station-message").textContent).toMatch(/Not saved, your edits are kept\. audio upload failed \(503\)/))
+    expect(isStationSaving("c331", "t2.webm")).toBe(false)
+    // The edit is still there to save.
+    expect(screen.getByTestId("station-not-saved")).toBeTruthy()
+    fireEvent.click(screen.getByTestId("station-message-action"))
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2))
   })
 })

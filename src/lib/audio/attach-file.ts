@@ -17,6 +17,7 @@ import { buildAudioId, deleteCellAudio, uploadCellAudio } from "@/lib/audio/uplo
 import { audioCachePutBlob } from "@/lib/audio/bytes-cache"
 import { RECORDING_SLOT } from "@/lib/timeline/track-slots"
 import { emitCellAudioAttach, emitCellAudioGain } from "@/lib/sync/events-emit"
+import type { TakeLevel } from "@/lib/history/take-steps"
 import { injectOptimisticAudioAttachment, notifyAudioAttachmentsChanged } from "@/lib/audio/audio-attachments-bus"
 import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import { markProjectHasAudioDataSoon } from "@/lib/audio/project-audio-state"
@@ -248,8 +249,10 @@ export interface AttachUploadedTakeArgs {
   /** AQU-2525 (review, Nov 11): its volume and fades, sent right after the
    *  attach as the `cell.audio.gain` the Station's Save also sends (a take's
    *  level is its own event, never part of the attach). A recording placed on
-   *  another line plays as it did where the person heard it. */
-  level?: { gainDb: number | null; fadeInMs: number | null; fadeOutMs: number | null }
+   *  another line plays as it did where the person heard it. AQU-2668: and its
+   *  volume line; "Join into one recording" gives the joined take its pieces'
+   *  stitched level. */
+  level?: TakeLevel | null
   /** Runs when the attach event could not be queued, before the error is
    *  re-thrown — the caller decides whether the uploaded bytes may go. */
   onEmitFailed?: () => void
@@ -301,7 +304,7 @@ export async function attachUploadedTake(args: AttachUploadedTakeArgs): Promise<
     ...(args.targetLang ? { targetLang: args.targetLang } : {}),
     author: username,
   })
-  const level = args.level && (args.level.gainDb != null || args.level.fadeInMs != null || args.level.fadeOutMs != null) ? args.level : null
+  const level = args.level && (args.level.gainDb != null || args.level.fadeInMs != null || args.level.fadeOutMs != null || args.level.gainPoints?.length) ? args.level : null
   // Its level, after its attach, as the Station's Save sends it; the paint
   // waits for that last event.
   const levelEventId = level
@@ -333,6 +336,7 @@ export async function attachUploadedTake(args: AttachUploadedTakeArgs): Promise<
     ...(level?.gainDb != null ? { gainDb: level.gainDb } : {}),
     ...(level?.fadeInMs != null ? { fadeInMs: level.fadeInMs } : {}),
     ...(level?.fadeOutMs != null ? { fadeOutMs: level.fadeOutMs } : {}),
+    ...(level?.gainPoints?.length ? { gainPoints: level.gainPoints } : {}),
   }, levelEventId ?? placeEventId ?? attachEventId)
   return attachEventId
 }

@@ -35,6 +35,14 @@ export {
     applyStructureSwapToStudyXml,
 } from "./structureSwap";
 
+export {
+    applyStreamSwap,
+    applyStreamSwapToStudyXml,
+    buildBibleStream,
+    StreamSwapError,
+} from "./streamSwap";
+export type { BibleStream } from "./streamSwap";
+
 export { buildChapterBlockIndex } from "./chapterBlocks";
 export { keepStudyBoxesTogether } from "./studyBoxKeeps";
 
@@ -43,6 +51,8 @@ export {
     mergeBibleHeadingStylesIntoStudyStylesXml,
     mergeBibleSmallCapsCharacterStylesIntoStudyStylesXml,
     stampPortugueseHyphenationLanguage,
+    applyTranslatedBibleTypography,
+    applyTranslatedBiblePreferences,
     retargetFootnoteCharacterFonts,
 } from "./headingStyleMerge";
 export {
@@ -112,6 +122,7 @@ import {
     buildBibleChapterBlockIndex,
 } from "./structureSwap";
 import { keepStudyBoxesTogether } from "./studyBoxKeeps";
+import { applyStreamSwapToStudyXml, buildBibleStream, type BibleStream } from "./streamSwap";
 import type { VersificationPlan } from "./versificationPlan";
 import { buildVersificationPlanFromIndices } from "./versificationPlan";
 import {
@@ -124,6 +135,8 @@ import {
 export interface BibleSwapSharedResources {
     bibleVerseIndex: BibleVerseIndex;
     bibleChapterIndex?: ChapterBlockIndex;
+    /** Built on first use by a strategy whose Structure engine is `"stream"`. */
+    bibleStream?: BibleStream;
 }
 
 export function buildBibleSwapSharedResources(
@@ -159,12 +172,22 @@ export function applyBibleSwapWithShared(
         studyVolume?: string;
     }
 ): { xml: string; stats: SwapStats } {
-    const studyScan = options?.studyScan ?? scanStudyStoryForSwap(studyStoryXml);
     const strategy = getBibleSwapLanguageStrategy(options?.language);
     const volume = options?.studyVolume ?? "";
     const effectiveMode = volume
         ? resolveSwapModeForLanguage(strategy, volume, mode)
         : mode;
+
+    if (effectiveMode === "structure" && strategy.structureEngine === "stream") {
+        // The Bible's own order decides the scripture, so no plan is built.
+        // A swap that fails its own check throws; the export then falls back
+        // to notes-only with the reason.
+        shared.bibleStream ??= buildBibleStream(bibleStoryXml);
+        const swapped = applyStreamSwapToStudyXml(studyStoryXml, shared.bibleStream);
+        return { xml: keepStudyBoxesTogether(swapped.xml), stats: swapped.stats };
+    }
+
+    const studyScan = options?.studyScan ?? scanStudyStoryForSwap(studyStoryXml);
 
     let versificationPlan =
         options?.versificationPlan ??

@@ -29,16 +29,18 @@ describe("the media view's playback strip stays left to right in a right-to-left
   const renderStrip = () =>
     renderWithTooltips(<VoicePlaybackBar variant="strip" cells={[cell]} projectId="p" session={null} settings={undefined} />)
 
-  it("pins the time, previous · play · next, speed and volume left to right", () => {
+  it("pins the volume, previous · play · next, the time and settings left to right", () => {
     renderStrip()
     const strip = screen.getByTestId("media-play-strip")
     expect(strip.getAttribute("dir")).toBe("ltr")
     // Nothing inside sets a direction of its own.
     expect(strip.querySelectorAll("[dir]")).toHaveLength(0)
-    // In a left-to-right strip the first child is on the left: the time, then
-    // the transport, then speed and volume at the right end.
-    expect(strip.firstElementChild).toBe(screen.getByTestId("transport-time"))
-    expect(strip.lastElementChild).toContainElement(screen.getByTestId("transport-volume"))
+    // In a left-to-right strip the first child is on the left: the volume
+    // (Sam, Dec 7), then the transport, then the time and the settings
+    // (speed, Play through) at the right end.
+    expect(strip.firstElementChild).toContainElement(screen.getByTestId("transport-volume"))
+    expect(strip.lastElementChild).toContainElement(screen.getByTestId("transport-time"))
+    expect(strip.lastElementChild).toContainElement(screen.getByTestId("transport-settings"))
     // Tailwind's `rtl:` matches anything under `<html dir="rtl">`, this strip
     // included, so a class like that would still flip an icon in here.
     for (const el of strip.querySelectorAll("*")) {
@@ -46,16 +48,16 @@ describe("the media view's playback strip stays left to right in a right-to-left
     }
   })
 
-  it("opens the tooltips and the speed menu outside the strip, in the interface's direction", async () => {
+  it("opens the tooltips and the settings (speed) outside the strip, in the interface's direction", async () => {
     renderStrip()
     const strip = screen.getByTestId("media-play-strip")
-    await expectTooltip(screen.getByTestId("transport-speed"), "Playback speed")
+    await expectTooltip(screen.getByTestId("transport-settings"), "Play settings")
     const tip = screen.getByRole("tooltip")
     expect(strip.contains(tip)).toBe(false)
     expect(tip.closest("[dir]")).toBe(document.documentElement)
 
-    fireEvent.click(screen.getByTestId("transport-speed"))
-    const speed = await screen.findByRole("button", { name: "0.5x" })
+    fireEvent.click(screen.getByTestId("transport-settings"))
+    const speed = await screen.findByTestId("transport-speed-slider")
     expect(strip.contains(speed)).toBe(false)
     expect(speed.closest("[dir]")).toBe(document.documentElement)
   })

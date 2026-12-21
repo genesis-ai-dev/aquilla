@@ -790,7 +790,9 @@ CREATE TABLE IF NOT EXISTS cell_audio_cut_votes (
     archived_ts   BIGINT NOT NULL,
     gain_db       REAL,
     fade_in_ms    BIGINT,
-    fade_out_ms   BIGINT
+    fade_out_ms   BIGINT,
+    -- AQU-2668 (0233): the take's volume line, kept with its level.
+    gain_points_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_cell_audio_cut_votes_cut
     ON cell_audio_cut_votes (project_id, file_id, cell_id, piece_id, kind);
@@ -1288,6 +1290,11 @@ CREATE TABLE cell_audio (
     loudness_from_ms   BIGINT,
     loudness_to_ms     BIGINT,
     even_target_lufs   REAL,
+    -- AQU-2668 (0233): the take's volume LINE — JSON points [{atMs, db}] on its
+    -- recording's clock, straight in dB between them; NULL = no line (flat at
+    -- gain_db, which then holds the line's average for older copies). Written
+    -- by cell.audio.gain (absent keeps it) and split by cell.audio.cut.
+    gain_points_json   TEXT,
     PRIMARY KEY (project_id, file_id, cell_id, audio_id)
 );
 
@@ -3359,14 +3366,14 @@ CREATE TABLE IF NOT EXISTS checking_links (
 CREATE INDEX IF NOT EXISTS checking_links_project ON checking_links(project_id);
 
 -- 0229_published_bibles.sql
--- Prototype: one translated file served publicly in the Free Use Bible API
--- format, so Seed Bible can open it. Rows are credentials (the token is the
--- public address) and confer no project membership. The route is off unless
+-- Migration 0234 allows a publication to span multiple files. Keep file_id
+-- nullable here because the drift check reads this declaration directly.
+-- The public token grants no project membership. The route is off unless
 -- PUBLISHED_BIBLES_ENABLED is "true" (sync-worker/src/published/route.ts).
 CREATE TABLE IF NOT EXISTS published_bibles (
   token TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  file_id TEXT NOT NULL,
+  file_id TEXT,
   lane_id TEXT NOT NULL,
   created_by BIGINT NOT NULL REFERENCES users(id),
   name TEXT NOT NULL,
@@ -3524,26 +3531,29 @@ CREATE TABLE IF NOT EXISTS course_certificates (
 CREATE INDEX IF NOT EXISTS idx_course_certificates_user_id
     ON course_certificates (user_id);
 
--- 0231_org_files.sql: org-level source files tree and project subscriptions.
+-- 0231_org_files.sql + 0232_org_file_versions_and_archive.sql: org-level source files tree, versions, and project subscriptions.
 CREATE TABLE IF NOT EXISTS org_file_nodes (
-    id                 TEXT PRIMARY KEY,
-    org_id             BIGINT NOT NULL,
-    parent_id          TEXT,
-    kind               TEXT NOT NULL CHECK (kind IN ('folder', 'file')),
-    name               TEXT NOT NULL,
-    source_provider    TEXT CHECK (source_provider IS NULL OR source_provider IN ('google_drive', 'dropbox', 'box', 'local_folder')),
-    source_external_id TEXT,
-    source_status      TEXT NOT NULL DEFAULT 'connected' CHECK (source_status IN ('connected', 'lost')),
-    save_back          BOOLEAN NOT NULL DEFAULT TRUE,
-    admins_only        BOOLEAN NOT NULL DEFAULT FALSE,
-    r2_key             TEXT,
-    byte_size          BIGINT,
-    content_sha256     TEXT,
-    mime_type          TEXT,
-    created_by         BIGINT NOT NULL,
-    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at         TIMESTAMPTZ
+    id                     TEXT PRIMARY KEY,
+    org_id                 BIGINT NOT NULL,
+    parent_id              TEXT,
+    kind                   TEXT NOT NULL CHECK (kind IN ('folder', 'file')),
+    name                   TEXT NOT NULL,
+    source_provider        TEXT CHECK (source_provider IS NULL OR source_provider IN ('google_drive', 'dropbox', 'box', 'local_folder')),
+    source_external_id     TEXT,
+    source_status          TEXT NOT NULL DEFAULT 'connected' CHECK (source_status IN ('connected', 'lost')),
+    save_back              BOOLEAN NOT NULL DEFAULT TRUE,
+    admins_only            BOOLEAN NOT NULL DEFAULT FALSE,
+    r2_key                 TEXT,
+    byte_size              BIGINT,
+    content_sha256         TEXT,
+    mime_type              TEXT,
+    current_version_number INTEGER NOT NULL DEFAULT 1,
+    created_by             BIGINT NOT NULL,
+    updated_by             BIGINT,
+    created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    archived_at            TIMESTAMPTZ,
+    deleted_at             TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_parent
@@ -3553,6 +3563,29 @@ CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_parent
 CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_active
     ON org_file_nodes (org_id, updated_at DESC)
     WHERE deleted_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_archived
+    ON org_file_nodes (org_id, archived_at DESC)
+    WHERE deleted_at IS NULL AND archived_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS org_file_versions (
+    id             TEXT PRIMARY KEY,
+    node_id        TEXT NOT NULL,
+    org_id         BIGINT NOT NULL,
+    version_number INTEGER NOT NULL CHECK (version_number >= 1),
+    name           TEXT NOT NULL,
+    r2_key         TEXT NOT NULL,
+    byte_size      BIGINT NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    mime_type      TEXT,
+    uploaded_by    BIGINT NOT NULL,
+    uploaded_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    diff_summary   JSONB,
+    UNIQUE (node_id, version_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_file_versions_node
+    ON org_file_versions (org_id, node_id, version_number DESC);
 
 CREATE TABLE IF NOT EXISTS org_file_project_uses (
     node_id    TEXT NOT NULL,
@@ -3568,3 +3601,30 @@ CREATE INDEX IF NOT EXISTS idx_org_file_project_uses_org
 
 CREATE INDEX IF NOT EXISTS idx_org_file_project_uses_project
     ON org_file_project_uses (project_id);
+-- AQU-3003. NULL selection follows the project. Preserve every legacy scope.
+ALTER TABLE published_bibles ALTER COLUMN file_id DROP NOT NULL;
+ALTER TABLE published_bibles ADD COLUMN IF NOT EXISTS selection JSONB;
+ALTER TABLE published_bibles ADD COLUMN IF NOT EXISTS annotation_key TEXT;
+UPDATE published_bibles SET selection = jsonb_build_array(file_id)
+  WHERE file_id IS NOT NULL AND selection IS NULL;
+
+-- Cache only the table of contents. Text stays in the live projection.
+CREATE TABLE IF NOT EXISTS published_book_index (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  lane_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  books JSONB NOT NULL,
+  PRIMARY KEY (project_id, lane_id, file_id)
+);
+
+-- One increment per chapter response. Store the exact set of verse numbers
+-- returned so a newly translated verse never inherits earlier loads.
+CREATE TABLE IF NOT EXISTS published_chapter_loads (
+  token TEXT NOT NULL REFERENCES published_bibles(token) ON DELETE CASCADE,
+  book TEXT NOT NULL,
+  chapter INTEGER NOT NULL,
+  verses TEXT NOT NULL,
+  loads BIGINT NOT NULL DEFAULT 1,
+  PRIMARY KEY (token, book, chapter, verses)
+);

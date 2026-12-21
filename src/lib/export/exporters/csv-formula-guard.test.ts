@@ -19,7 +19,15 @@ import { progressRowsToCsv } from "@/lib/progress/progress-csv"
 import { planRowsToCsv } from "@/lib/progress/plan-csv"
 import { analysisReportToCsv } from "@/lib/analysis/analysis-csv"
 import { analyzeFile, buildAnalysisReport } from "@/lib/analysis/report"
-import { buildManifestCsv } from "@/lib/export/audio-per-line"
+import { manifestCsv, type ManifestRow } from "@/lib/export/as-heard/write"
+
+/** One row of the audio exports' manifest.csv (as-heard/write), for the guard. */
+function manifestRow(file: string, character: string, track: string): ManifestRow {
+  return {
+    file, line: 1, reference: null, character, track, piece: null,
+    startSec: 0, endSec: 1, take: "t1", approved: null, note: "", lineId: "q1",
+  }
+}
 import { orgAccessCsv } from "@/components/org/access/org-access-data"
 
 const LEADERS = ["=", "+", "-", "@", "\t", "\r"] as const
@@ -175,11 +183,11 @@ const WRITERS: { name: string; delimiter: string; write: (value: string) => stri
     name: "per-line audio manifest.csv",
     delimiter: ",",
     write: (v) =>
-      buildManifestCsv(
+      manifestCsv(
         // The file column is the name the export itself generated ([\w.-/] only), so
         // the typed text goes in the track and character columns.
-        [{ name: "Genesis_es_L0001_X.wav", clip: { cellId: "q1", lineNumber: 1, character: v, trackName: v, startSec: 0, endSec: 1 } as never }],
-        true,
+        [manifestRow("Genesis_es_L0001_X.wav", v, v)],
+        { trackColumn: true },
       ),
   },
   {
@@ -231,8 +239,8 @@ describe("every CSV/TSV writer guards a leading formula character (AQU-2593)", (
 describe("AQU-2593 (review): what the guard leaves alone", () => {
   it("the audio manifest guards its file column like every other cell, typed language or not", () => {
     const rows = ["-_Prologue_es_L0001_JESUS.wav", "-_Prologue_1+cmd|x_L0001_JESUS.wav", "@SUM(1+1)_L0001_JESUS.wav", "Genesis_es_L0001_X.wav"].map((name) =>
-      ({ name, clip: { cellId: "q1", lineNumber: 1, character: "Jesus", trackName: "Main", startSec: 0, endSec: 1 } as never }))
-    const files = parseRows(buildManifestCsv(rows, true), ",").slice(1).map((r) => r[0])
+      manifestRow(name, "Jesus", "Main"))
+    const files = parseRows(manifestCsv(rows, { trackColumn: true }), ",").slice(1).map((r) => r[0])
     expect(files).toEqual(["'-_Prologue_es_L0001_JESUS.wav", "'-_Prologue_1+cmd|x_L0001_JESUS.wav", "'@SUM(1+1)_L0001_JESUS.wav", "Genesis_es_L0001_X.wav"])
   })
 

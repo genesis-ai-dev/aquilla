@@ -51,6 +51,7 @@ import {
 import { resetSkipSilentLinesPrefCacheForTests, setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { nextChapterForPlayAll } from "@/lib/timeline/chapter-pick"
 import { videoSyncAction } from "@/components/timeline/video-sync"
+import { HOLD_SAYS_LOADING_MS } from "./hold-rules"
 import { chapterOfCell, scopeCells, type TimelineChapter } from "@/lib/timeline/sequence-timeline"
 import type { CellData } from "@/hooks/useCells"
 
@@ -1440,18 +1441,25 @@ describe("Skip lines with nothing to play lands only where there is nothing at a
       expect(getQueueProgress().filmClock).toBe(false)
     })
 
-    it("a hidden line with nothing left to play there is crossed with the film too, its take silent", async () => {
+    // Question 273 (Sam, Dec 8): "if it does not have timestamps, then the
+    // space is removed. it has nothing to do with whether or not a film is
+    // linked." These lines have no times, so a hidden one takes no time: the
+    // line after it plays straight after the line before, with or without a
+    // film behind them, and nothing of the hidden line sounds.
+    it.each([
+      ["with no film", false],
+      ["with a linked film", true],
+    ])("a hidden line among lines with no times has its space removed, %s", async (_label, withFilm) => {
       const hidden = { ...line("b2", 4_000), hidden: true } as CellData
       const cells = [line("b1", 2_000), hidden, line("b3", 1_000)]
-      linkFilm(12, cells)
+      if (withFilm) linkFilm(12, cells)
       startQueue(ctxFor(cells), 0)
       await wait()
       el("b1")!.tick(2)
       await wait()
-      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
       expect(getQueueProgress().currentTime).toBeCloseTo(2, 1)
-      await wait(1_000)
-      expect(getQueueProgress().currentTime).toBeCloseTo(3, 1)
+      expect(el("b3")!.paused).toBe(false)
       expect(el("b2")).toBeUndefined()
     })
 
@@ -2015,8 +2023,13 @@ describe("a line under the film whose take gives up is crossed with the film, ne
     await wait()
     el("b1")!.tick(1)
     await wait()
+    // AQU-2501's one "loading" rule: a hold says "playing" (held) for its
+    // first HOLD_SAYS_LOADING_MS, then "loading", naming b2.
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    expect(getQueueProgress().held).toBe(true)
+    await wait(HOLD_SAYS_LOADING_MS)
     expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "b2" })
-    await wait(5_900)
+    await wait(5_900 - HOLD_SAYS_LOADING_MS)
     expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "b2" })
     expect(getQueueProgress().currentTime).toBeCloseTo(1, 2)
     await wait(200)
@@ -2184,6 +2197,27 @@ describe("an unrecorded line under the film is a line: Play selected, and the qu
     expect(film.sec).toBeCloseTo(5.5, 0)
   })
 
+  // Question 57 with the film bundle: a run of chosen lines over the file's
+  // list speaks the file's clock, so a seek onto a line not chosen starts
+  // ordinary Play there (the timeline hands its own lines as `ordinary`); a
+  // seek onto a chosen line stays in the run.
+  it("a seek onto a line not chosen plays from there as ordinary Play; onto a chosen line, stays in the run", async () => {
+    const cells = [line("b1", 2_000), line("b2", 3_000), line("b3", 1_500)]
+    linkFilm(20, cells)
+    startQueue(ctxFor(cells, only("b1", "b3")), 0, true)
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
+    // Onto b3 (chosen, [5, 6.5)): still the run.
+    seekQueueToTime(5.5, { ordinary: ctxFor(cells) })
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    // Back onto b2 ([2, 5), not chosen): ordinary Play from there, then on into b3.
+    seekQueueToTime(3, { ordinary: ctxFor(cells) })
+    await wait()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    expect(el("b2")!.paused).toBe(false)
+  })
+
   it("stops at the end of the last chosen line: no run on to the film's end, and the panel lets go", async () => {
     const cells = [line("b1", 2_000), line("b2"), line("b3", 1_000)]
     linkFilm(20, cells)
@@ -2286,14 +2320,17 @@ describe("an unrecorded line under the film is a line: Play selected, and the qu
   // keeps the picture still under it; crossing an unrecorded line there was
   // silence over a still picture. "Play selected" on a film file is always a
   // run of the lines Play plays (`only`), so such a run is the old one.
-  it("a run of lines on their own has no film behind it: an unrecorded line is skipped, as with no film", async () => {
+  // Question 151 (Sam, Nov 29): Play selected plays every chosen line, so the
+  // unrecorded one is played in silence, as on a file with no film.
+  it("a run of lines on their own has no film behind it: an unrecorded line is played in silence, as with no film", async () => {
     const cells = chosen()
     linkFilm(10, cells)
     startQueue(ctxFor(cells, { snapshot: true }), 0, true)
     await wait()
     el("b1")!.tick(2)
     await wait()
-    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    expect(el("b3")?.paused ?? true).toBe(true)
   })
 
   // The review (Nov 12): what Play selected counts, and Previous while stopped
@@ -2333,13 +2370,14 @@ describe("an unrecorded line under the film is a line: Play selected, and the qu
   })
 
   describe("on a file with no film nothing changes: an unrecorded line has nothing to play", () => {
-    it("Play selected skips it", async () => {
+    // Question 151 (Sam, Nov 29): Play selected plays it in silence all the same.
+    it("Play selected plays it in silence, whatever Skip says", async () => {
       const cells = chosen()
       startQueue(ctxFor(cells, { snapshot: true }), 0, true)
       await wait()
       el("b1")!.tick(2)
       await wait()
-      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
     })
 
     it("it is not a line playback stops at", () => {

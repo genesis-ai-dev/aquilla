@@ -138,7 +138,7 @@ export interface EditorActionsContextValue {
    * noise. Context rather than a row prop: rows only forward it, and it is
    * identity-stable in the workspace.
    */
-  onTakeSaved?: (cellId: string) => void
+  onTakeSaved?: (cellId: string, audioId?: string) => void
   /**
    * AQU-2432 (review, Nov 9): the number the text table's # column shows for
    * a line (null: it numbers it nothing), so the timeline's marker for a line
@@ -234,7 +234,9 @@ export interface EditorActionsContextValue {
    * "Edit text": Project Lead and up on a cloud project whose source is neither
    * live-linked nor DCS-pinned).
    */
-  onSetCellHidden?: (cellId: string, hidden: boolean) => void
+  /** AQU-2503: showing asks first when there is a choice to make, unless
+   *  `ask` is false (the extension API: it shows with the default). */
+  onSetCellHidden?: (cellId: string, hidden: boolean, opts?: { ask?: boolean }) => void
   /**
    * AQU-2308: open "Set a new milestone…" with this cell as the range's start.
    *

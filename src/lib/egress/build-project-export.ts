@@ -15,7 +15,11 @@ import { loadProjectCellFiles } from "@/hooks/useProjectCells"
 import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { fetchFileAudioAttachments } from "@/lib/sync/cell-audio-read"
 import type { FileAudioAttachmentsResponse } from "@/lib/sync/cell-audio-read-types"
-import type { ProjectTtsSettings } from "@/lib/parsers/types"
+import { resolveFileTimingMode, type AudioTimingMode, type ProjectTtsSettings } from "@/lib/parsers/types"
+import { asHeardTracks, exportTimingOf } from "@/lib/export/as-heard/list"
+import { hasNothingToFollow } from "@/lib/timeline/stand-in"
+import { deriveTracksForFile } from "@/lib/timeline/tracks"
+import { uploadedFilmLengthSec } from "@/lib/timeline/film-length"
 import {
   fetchInjectedSourceText,
   fetchRawOriginalSource,
@@ -23,6 +27,8 @@ import {
   SourceExportError,
 } from "@/lib/sync/source-export"
 import { exportFileCells, type TextExportFormat } from "@/lib/export/project-zip-export"
+import { entryKey, safeNamePart } from "@/lib/export/safe-names"
+import { digestOf } from "./freshness"
 import { exportVttStructured } from "@/lib/export/exporters/vtt-structured"
 import {
   assembleAudioEntries,
@@ -54,6 +60,10 @@ export interface BuildProjectExportResult {
    *  sidecar, 403 policy, no audio). The orchestrator must not cache a zip
    *  built with transient holes — a retry could fill them. */
   hadTransientFailures: boolean
+  /** AQU-2488 (second review, Nov 9): the digest of everything this build
+   *  wrote from (`projectInputsDigest`, of the inputs this build itself
+   *  read), for the cache key the zip is stored under. */
+  inputsDigest?: string
 }
 
 /** Injected exporters use the structural minimum of the real result shapes. */
@@ -69,6 +79,14 @@ export interface BuildProjectExportDeps {
   /** TTS cast settings the orchestrator fetched (voice names for audio entry
    *  naming). Undefined degrades to preset voices — never fatal. */
   ttsSettings?: ProjectTtsSettings
+  /** AQU-2488 (review, Nov 9): the project's old project-wide timing setting
+   *  (Project Settings, before files had their own choice). A file that never
+   *  chose plays by it in the workspace, so it is exported by it too. */
+  projectAudioTimingMode?: AudioTimingMode | null
+  /** AQU-2488 (second review, Nov 9): how many approvals a take needs, as the
+   *  project's settings say (`audioValidationRequirementOf`): what the list's
+   *  `approved` column means, as it does in the app. */
+  approvalsNeeded?: number
   /** Audio-attachments listings the orchestrator pre-fetched for its
    *  freshness digest, keyed by {@link audioListingKey} — entries absent here
    *  are fetched via fetchAudioAttachments so standalone callers still work. */
@@ -86,7 +104,65 @@ export interface BuildProjectExportDeps {
   exportDocxFn?: SidecarInjector
   exportPptxFn?: SidecarInjector
   exportIdmlFn?: SidecarInjector
+  /** AQU-2488 (third review, Nov 10): the lines the cache key's probe already
+   *  read this run (`projectInputsDigest` keeps them here): the build takes
+   *  each unit's from here instead of reading them a second time. */
+  linesRead?: LinesReadOnce
 }
+
+/**
+ * AQU-2488 (third review, Nov 10): ONE READ OF A PROJECT'S LINES WHEN IT IS
+ * REBUILT. The cache key's probe reads every unit's lines to digest them
+ * (`projectInputsDigest`); a project that is then rebuilt read them all again.
+ * The probe keeps each unit's lines here and the build takes them, each unit's
+ * once, letting them go as it does. What is kept is bounded: up to
+ * `maxCells` lines in all, the units past that read again by the build as
+ * before, so a very large project never holds more than that between the two.
+ * (A project that replays still reads its lines once, in the probe: that read
+ * is what says nothing changed.)
+ */
+export class LinesReadOnce {
+  private readonly byUnit = new Map<string, CellData[]>()
+  private held = 0
+  private readonly maxCells: number
+
+  constructor(maxCells = HANDED_OVER_CELLS) {
+    this.maxCells = maxCells
+  }
+
+  /** Kept for the build, while everything kept stays within `maxCells`. */
+  keep(fileId: string, lane: string, cells: CellData[]): void {
+    const key = audioListingKey(fileId, lane)
+    if (this.byUnit.has(key) || this.held + cells.length > this.maxCells) return
+    this.byUnit.set(key, cells)
+    this.held += cells.length
+  }
+
+  /** The unit's lines, once: they are let go here. */
+  take(fileId: string, lane: string): CellData[] | undefined {
+    const key = audioListingKey(fileId, lane)
+    const cells = this.byUnit.get(key)
+    if (cells) {
+      this.byUnit.delete(key)
+      this.held -= cells.length
+    }
+    return cells
+  }
+
+  /** How many lines are kept now. */
+  get cells(): number {
+    return this.held
+  }
+
+  clear(): void {
+    this.byUnit.clear()
+    this.held = 0
+  }
+}
+
+/** The most lines the probe hands to the build (`LinesReadOnce`): a whole
+ *  New Testament in two languages, or a season of episodes. */
+const HANDED_OVER_CELLS = 20_000
 
 /** FileType → native round-trip plan (mirrors ExportDialog's
  *  NATIVE_EXPORT_BY_FILE_TYPE). Types absent here (ebible, helloao, obs,
@@ -136,12 +212,97 @@ export function audioListingKey(fileId: string, lane: string): string {
 }
 
 export function egressSlug(raw: string, fallback: string): string {
-  const slug = raw.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "")
-  return !slug || /^\.+$/.test(slug) ? fallback : slug
+  // AQU-2488 (review, Nov 9): IN ITS OWN SCRIPT, by the same rule as every
+  // other export's names (lib/export/safe-names): an Arabic file's folder is
+  // its Arabic name, no longer "file". Latin names come out as before
+  // ("My Project" → "My-Project"). A Windows device name gets "_" before it,
+  // trailing dots and spaces go, and a name is cut to 120 UTF-8 bytes on a
+  // letter boundary.
+  return safeNamePart(raw, { separator: "-", keep: "_", fallback, maxBytes: 120 })
 }
 
 const fileBaseSlug = (name: string): string =>
   egressSlug(name.replace(/\.[^.]+$/, ""), "file")
+
+/** How a file's text is written, and the note when "original" has no native
+ *  exporter for its type. */
+function textPlanOf(options: EgressOptions, file: EgressFileRef): { plan: NativeTextPlan; note?: string } {
+  const native = options.textMode === "original" ? NATIVE_TEXT_BY_FILE_TYPE[file.type] : undefined
+  if (native) return { plan: native }
+  return {
+    plan: { kind: "structured", format: options.convertFormat, ext: options.convertFormat },
+    ...(options.textMode === "original"
+      ? { note: `no native round-trip exporter for type "${file.type}" — converted to ${options.convertFormat}` }
+      : {}),
+  }
+}
+
+/** The language a unit's text and audio are written in, and its folder. */
+function laneOf(selection: EgressProjectSelection, lane: string): { laneSlug: string; laneLang: string } {
+  return { laneSlug: egressSlug(lane || selection.targetLanguage, "target"), laneLang: lane || selection.targetLanguage || "und" }
+}
+
+/**
+ * AQU-2488 (second review, Nov 9): one file's audio inputs in one language
+ * (`AudioUnitInputs`), from its lines and its takes as the server sends them.
+ * The ONE place they are put together: the build writes from this and the
+ * cache key is a digest of it.
+ */
+export function audioUnitInputs(args: {
+  selection: EgressProjectSelection
+  options: EgressOptions
+  deps: Pick<BuildProjectExportDeps, "ttsSettings" | "projectAudioTimingMode" | "approvalsNeeded">
+  file: EgressFileRef
+  lane: string
+  cells: CellData[]
+  listing: FileAudioAttachmentsResponse
+}): AudioUnitInputs {
+  const { selection, options, deps, file, lane } = args
+  const mode = options.audioMode === "none" ? null : options.audioMode
+  if (!mode) throw new Error("audio inputs asked for an export with no audio")
+  // AQU-2664 re-check S5: each take carries its track's volume, which the
+  // one gain helper (export/clip-level.ts exportGainDb) applies: a track at
+  // −∞ is silent here as in every editor export.
+  const cells = withTrackVolumes(mergeCellsWithAudio(args.cells, new Map(Object.entries(args.listing.cells))), file.trackOverrides)
+  // AQU-2488 (Sam, Nov 9): an export is what Play plays. The file's own
+  // Timing choice (a file with nothing to follow follows its recordings), and
+  // its own tracks, as the workspace reads them.
+  // AQU-2488 (review, Nov 9): through the workspace's own resolver with
+  // everything the workspace hands it: the project's old project-wide
+  // setting, which a file that never chose plays by, and whether the file
+  // carries an audio cue file (timed to the film, which outranks that
+  // setting).
+  const timing = exportTimingOf(
+    resolveFileTimingMode(
+      { timingMode: file.timingMode ?? undefined, coreMediaUrl: file.coreMediaUrl ?? undefined } as Parameters<typeof resolveFileTimingMode>[0],
+      { audioTimingMode: deps.projectAudioTimingMode ?? undefined },
+      // AQU-2488 (second review, Nov 9): known from the projects list, as the
+      // workspace knows it (`EgressFileRef.hasAudioCues`).
+      { nothingToFollow: hasNothingToFollow(cells), hasAudioCues: file.hasAudioCues === true },
+    ),
+  )
+  return {
+    cells,
+    settings: deps.ttsSettings,
+    projectId: selection.projectId,
+    fileSlug: fileBaseSlug(file.name),
+    langCode: laneOf(selection, lane).laneLang,
+    mode,
+    timing,
+    tracks: asHeardTracks(deriveTracksForFile(file)),
+    audioFormat: options.audioFormat,
+    approvalsNeeded: deps.approvalsNeeded ?? 1,
+    // AQU-2488 (second review, Nov 9): the film's length as its file stores
+    // it, read as the Export window reads it (none for a film linked from
+    // the web: then the Mix and the stems end at the last line, there too).
+    clockLengthSec: timing === "source" ? uploadedFilmLengthSec(cells, file.coreMediaUrl) : null,
+  }
+}
+
+/** The digest of one unit's inputs: its text's and its audio's. */
+function unitDigest(lane: string, file: EgressFileRef, text: TextUnitInputs | null, audio: AudioUnitInputs | null): Promise<string> {
+  return digestOf({ lane, fileId: file.id, text, audio })
+}
 
 /** Human reason for a failed /source fetch — the two policy-relevant statuses
  *  get the design's fixed copy, everything else surfaces the error verbatim. */
@@ -184,8 +345,33 @@ const FILE_LANE_FETCH_CONCURRENCY = 4
 type PlannedEntry = { path: string; data: EgressZipEntry["data"] }
 type PlannedSkip = { scope: string; reason: string }
 
+/**
+ * AQU-2488 (second review, Nov 9): EVERYTHING ONE FILE'S AUDIO IN ONE
+ * LANGUAGE IS WRITTEN FROM — exactly what `assembleAudio` is handed, minus
+ * how it reads audio. Built in one place (`audioUnitInputs`), which the build
+ * writes from and the cache key is a digest of, so no input can be added to
+ * the export without moving the key.
+ */
+export type AudioUnitInputs = Omit<AudioAssemblyArgs, "fetchBytes" | "decode" | "onProgress" | "signal">
+
+/** …and what its text in that language is written from, beside what the
+ *  server makes (USFM, a document's original package), whose freshness is the
+ *  files listing's. */
+interface TextUnitInputs {
+  plan: NativeTextPlan
+  sourceLanguage: string
+  laneLang: string
+  /** The lines, when the text is made from them here. */
+  cells: CellData[] | null
+}
+
+/** A (file, lane) unit's inputs could not be read: a digest no good build has. */
+const unreadableInputs = (fileId: string, lane: string) => `unreadable\u0000${fileId}\u0000${lane}`
+
 interface FileLaneOutcome {
   file: EgressFileRef
+  /** The digest of what this unit was written from (`unitDigest`). */
+  digest: string
   notes: string[]
   textEntries: PlannedEntry[]
   textSkips: PlannedSkip[]
@@ -249,8 +435,6 @@ export async function buildProjectExport(
   options: EgressOptions,
   deps: BuildProjectExportDeps,
 ): Promise<BuildProjectExportResult> {
-  const loadCellFiles = deps.loadCellFiles ?? loadProjectCellFiles
-  const fetchAudioAttachments = deps.fetchAudioAttachments ?? fetchFileAudioAttachments
   const fetchSidecar = deps.fetchSidecar ?? fetchSourceSidecar
   const fetchRawSource = deps.fetchRawSource ?? fetchRawOriginalSource
   const fetchInjectedText = deps.fetchInjectedText ?? fetchInjectedSourceText
@@ -296,10 +480,13 @@ export async function buildProjectExport(
   const reportFor = (file: EgressFileRef): EgressFileReport => fileReports.get(file.id)!
 
   // Path dedupe within the project — same _2/_3 convention as audio-assembly.
+  // AQU-2488 (review, Nov 9): blind to case and to how accents are encoded,
+  // as macOS and Windows are when the zip is unpacked.
   const usedPaths = new Map<string, number>()
   const claimPath = (path: string): string => {
-    const seen = usedPaths.get(path) ?? 0
-    usedPaths.set(path, seen + 1)
+    const key = entryKey(path)
+    const seen = usedPaths.get(key) ?? 0
+    usedPaths.set(key, seen + 1)
     if (seen === 0) return path
     const dot = path.lastIndexOf(".")
     const slash = path.lastIndexOf("/")
@@ -317,39 +504,8 @@ export async function buildProjectExport(
     options.audioMode === "none" ? null : options.audioMode
   const wantText = options.textMode !== "none"
 
-  // Cells from loadProjectCellFiles NEVER carry attachments/selected slots
-  // (buildCellData doesn't populate them — the workspace merges the per-file
-  // audio read separately), so audio modes must fetch the listings and fold
-  // them in with mergeCellsWithAudio or every cell reads as "no audio".
-  //
-  // AQU-1591: memoized per (file, LANE), not per file. Listings used to be
-  // lane-independent because `cell_audio` had no lane at all — one listing
-  // served every unit, which meant a three-language export wrote the same takes
-  // into `audio/fra/`, `audio/swh/` and `audio/por/` whoever had voiced them.
-  // A take belongs to one lane now, so each unit reads its own, and the shared
-  // programme audio comes back in all of them (the read always returns
-  // `role = 'source'`). Pre-fetched ones from the orchestrator (its freshness
-  // digest) are reused under the same key, not fetched twice.
-  const listingByFileLane = new Map<string, Promise<FileAudioAttachmentsResponse>>()
-  const getAudioListing = (
-    file: EgressFileRef,
-    lane: string,
-  ): Promise<FileAudioAttachmentsResponse> => {
-    const key = audioListingKey(file.id, lane)
-    let promise = listingByFileLane.get(key)
-    if (!promise) {
-      const prefetched = deps.audioListings?.get(key)
-      promise = prefetched
-        ? Promise.resolve(prefetched)
-        : (async () => {
-            const token = await deps.getToken(file.id)
-            if (!token) throw new Error(`Couldn't get a read token for ${file.name}.`)
-            return fetchAudioAttachments(selection.projectId, file.id, token, lane)
-          })()
-      listingByFileLane.set(key, promise)
-    }
-    return promise
-  }
+  // AQU-2488 (third review, Nov 10): the lines the probe read, where it kept them.
+  const { listing: getAudioListing, cells: loadCells } = unitLoaders(selection, deps, "build")
 
   const lanes = wantText || audioMode !== null ? options.lanes : []
   const unitTotal = lanes.length * selection.files.length
@@ -361,16 +517,36 @@ export async function buildProjectExport(
     for (const file of selection.files) units.push({ lane, file })
   }
 
+  // AQU-2488 (second review, Nov 9): EACH FILE'S AUDIO IS A FOLDER OF ITS
+  // OWN. Two files whose names make the same folder ("Sermon 12.vtt" and
+  // "Sermon 12.srt"; "Intro" and "intro", one folder once unpacked) used to
+  // share it, and the second file's entries were renamed one by one
+  // (`manifest_2.csv`, `…_2.wav`) after its list was written, so its list
+  // named the first file's recordings. The second file's folder is
+  // `Sermon-12_2/` instead, chosen in the order the files are listed, blind to
+  // case and accents (`entryKey`), so nothing inside a folder is renamed.
+  const audioFolderOf = new Map<string, string>()
+  for (const lane of lanes) {
+    const used = new Set<string>()
+    for (const file of selection.files) {
+      const base = fileBaseSlug(file.name)
+      let folder = base
+      for (let n = 2; used.has(entryKey(folder)); n++) folder = `${base}_${n}`
+      used.add(entryKey(folder))
+      audioFolderOf.set(audioListingKey(file.id, lane), folder)
+    }
+  }
+
   // Fetches run FILE_LANE_FETCH_CONCURRENCY at a time. Outcomes stay in
   // lane/file order and are committed afterwards so path dedupe and archive
   // entry order match the sequential walk.
   const outcomes = await mapWithConcurrency(units, FILE_LANE_FETCH_CONCURRENCY, async ({ lane, file }) => {
     throwIfAborted()
-    const laneSlug = egressSlug(lane || selection.targetLanguage, "target")
-    const laneLang = lane || selection.targetLanguage || "und"
+    const { laneSlug } = laneOf(selection, lane)
     const fileBase = fileBaseSlug(file.name)
     const outcome: FileLaneOutcome = {
       file,
+      digest: "",
       notes: [],
       textEntries: [],
       textSkips: [],
@@ -382,30 +558,19 @@ export async function buildProjectExport(
 
     // Cells load lazily and once per (lane, file): usfm-only text runs never
     // pay for them; text + audio share one load.
-    let cellsPromise: Promise<CellData[]> | null = null
-    const getCells = (): Promise<CellData[]> => {
-      cellsPromise ??= loadCellFiles({
-        projectId: selection.projectId,
-        projectFiles: [file],
-        getToken: deps.getToken,
-        lane,
-      }).then(([loaded]) => loaded.cells)
-      return cellsPromise
-    }
+    const getCells = loadCells(file, lane)
+    // AQU-2488 (second review, Nov 9): what this unit is written from, for
+    // the cache key; a part that could not be read leaves it unreadable.
+    let textInputs: TextUnitInputs | null = null
+    let audioInputs: AudioUnitInputs | null = null
+    let unreadable = false
 
     if (wantText) {
-      let plan: NativeTextPlan | undefined =
-        options.textMode === "original" ? NATIVE_TEXT_BY_FILE_TYPE[file.type] : undefined
-      if (!plan) {
-        if (options.textMode === "original") {
-          outcome.notes.push(
-            `no native round-trip exporter for type "${file.type}" — converted to ${options.convertFormat}`,
-          )
-        }
-        plan = { kind: "structured", format: options.convertFormat, ext: options.convertFormat }
-      }
+      const { plan, note } = textPlanOf(options, file)
+      if (note) outcome.notes.push(note)
       const path = `${laneSlug}/${fileBase}.${plan.ext}`
       try {
+        textInputs = await textUnitInputs(selection, plan, lane, getCells)
         if (plan.kind === "usfm") {
           const text = await fetchInjectedText({
             projectId: selection.projectId,
@@ -421,25 +586,29 @@ export async function buildProjectExport(
             getToken: deps.getToken,
             targetLang: lane || undefined,
           })
-          const cells = await getCells()
           const inject =
             plan.format === "docx" ? exportDocxFn : plan.format === "pptx" ? exportPptxFn : exportIdmlFn
-          const result = await inject(raw, withoutHiding(cells))
+          const result = await inject(raw, withoutHiding(textInputs.cells!))
           outcome.textEntries.push({ path, data: result.blob })
         } else if (plan.kind === "vtt") {
-          outcome.textEntries.push({ path, data: exportVttStructured(await getCells()) })
+          outcome.textEntries.push({ path, data: exportVttStructured(textInputs.cells!) })
         } else {
-          const blob = exportFileCells(
-            await getCells(),
-            plan.format,
-            selection.sourceLanguage || "und",
-            laneLang,
-          )
+          const blob = exportFileCells(textInputs.cells!, plan.format, textInputs.sourceLanguage, textInputs.laneLang)
           outcome.textEntries.push({ path, data: blob })
         }
       } catch (err) {
         rethrowIfAborted(err)
-        if (isTransientFailure(err)) outcome.textTransient = true
+        // AQU-2488 (third review, Nov 10): only a failure that could go the
+        // other way next time leaves the unit unreadable. A document with no
+        // original package stored (404) or one the organization's policy
+        // blocks (403) is skipped the same way on every run, so the cache
+        // replays it; it used to be rebuilt, audio and all, on every run.
+        // AQU-2488 (fifth review, Nov 10): …until either changes: both are
+        // in the key, from what the run already holds (org-egress).
+        if (isTransientFailure(err)) {
+          unreadable = true
+          outcome.textTransient = true
+        }
         outcome.textSkips.push({
           scope: `${file.name} (${laneSlug})`,
           reason: sourceFetchReason(err),
@@ -452,30 +621,18 @@ export async function buildProjectExport(
     if (audioMode !== null) {
       try {
         const [bareCells, listing] = await Promise.all([getCells(), getAudioListing(file, lane)])
-        // AQU-2664 re-check S5: each take carries its track's volume, which the
-        // one gain helper (export/clip-level.ts exportGainDb) applies: a track
-        // at −∞ is silent here as in every editor export.
-        const cells = withTrackVolumes(mergeCellsWithAudio(bareCells, new Map(Object.entries(listing.cells))), file.trackOverrides)
-        const result = await assembleAudio({
-          cells,
-          settings: deps.ttsSettings,
-          projectId: selection.projectId,
-          fileSlug: fileBase,
-          langCode: laneLang,
-          mode: audioMode,
-          audioFormat: options.audioFormat,
-          fetchBytes: fetchAudioBytes,
-          decode: decodeAudio,
-          signal: deps.signal,
-        })
+        audioInputs = audioUnitInputs({ selection, options, deps, file, lane, cells: bareCells, listing })
+        const result = await assembleAudio({ ...audioInputs, fetchBytes: fetchAudioBytes, decode: decodeAudio, signal: deps.signal })
         // AQU-1862: one heap sample per file×lane while the mem sampler runs
         // (window.startMemSampler()), carrying what the assembler retained —
         // the number the "peak memory stays bounded" check records.
         memMark(
-          `egress audio ${fileBase}/${laneSlug} peak pcm ${(result.peakPcmBytes / 1048576).toFixed(1)}MB`,
+          `egress audio ${fileBase}/${laneSlug} peak pcm ${(result.peakPcmBytes / 1048576).toFixed(1)}MB` +
+            ` stored ${((result.peakStoredBytes ?? 0) / 1048576).toFixed(1)}MB`,
         )
+        const folder = audioFolderOf.get(audioListingKey(file.id, lane)) ?? fileBase
         for (const e of result.entries) {
-          outcome.audioEntries.push({ path: `audio/${laneSlug}/${fileBase}/${e.name}`, data: e.data })
+          outcome.audioEntries.push({ path: `audio/${laneSlug}/${folder}/${e.name}`, data: e.data })
         }
         const allSilent =
           result.entries.length === 0 &&
@@ -500,6 +657,7 @@ export async function buildProjectExport(
         }
       } catch (err) {
         rethrowIfAborted(err)
+        unreadable = true
         // Listing fetch / cell load / assembly crashes are all retryable.
         outcome.audioTransient = true
         outcome.audioSkips.push({
@@ -511,6 +669,7 @@ export async function buildProjectExport(
       deps.onProgress?.("audio", audioDone, unitTotal)
     }
 
+    outcome.digest = unreadable ? unreadableInputs(file.id, lane) : await unitDigest(lane, file, textInputs, audioInputs)
     return outcome
   })
 
@@ -577,5 +736,129 @@ export async function buildProjectExport(
     files: selection.files.map((f) => fileReports.get(f.id)!),
     errors,
   }
-  return { entries, report, hadTransientFailures }
+  return { entries, report, hadTransientFailures, inputsDigest: await digestOf(outcomes.map((o) => o.digest)) }
+}
+
+/**
+ * The per-unit reads every part of an export shares: a (file, lane)'s lines,
+ * once per unit, and its takes' listing, once per (file, lane) for the run.
+ *
+ * AQU-2488 (third review, Nov 10): for the cache key's probe, each unit's
+ * lines are kept as they are read (`deps.linesRead`); for the build, a unit's
+ * kept lines are taken instead of read again.
+ */
+function unitLoaders(selection: EgressProjectSelection, deps: BuildProjectExportDeps, role: "probe" | "build"): {
+  cells: (file: EgressFileRef, lane: string) => () => Promise<CellData[]>
+  listing: (file: EgressFileRef, lane: string) => Promise<FileAudioAttachmentsResponse>
+} {
+  const loadCellFiles = deps.loadCellFiles ?? loadProjectCellFiles
+  const fetchAudioAttachments = deps.fetchAudioAttachments ?? fetchFileAudioAttachments
+  // Cells from loadProjectCellFiles NEVER carry attachments/selected slots
+  // (buildCellData doesn't populate them — the workspace merges the per-file
+  // audio read separately), so audio modes must fetch the listings and fold
+  // them in with mergeCellsWithAudio or every cell reads as "no audio".
+  //
+  // AQU-1591: memoized per (file, LANE), not per file. Listings used to be
+  // lane-independent because `cell_audio` had no lane at all — one listing
+  // served every unit, which meant a three-language export wrote the same takes
+  // into `audio/fra/`, `audio/swh/` and `audio/por/` whoever had voiced them.
+  // A take belongs to one lane now, so each unit reads its own, and the shared
+  // programme audio comes back in all of them (the read always returns
+  // `role = 'source'`). Pre-fetched ones from the orchestrator (its freshness
+  // digest) are reused under the same key, not fetched twice.
+  const listingByFileLane = new Map<string, Promise<FileAudioAttachmentsResponse>>()
+  const listing = (file: EgressFileRef, lane: string): Promise<FileAudioAttachmentsResponse> => {
+    const key = audioListingKey(file.id, lane)
+    let promise = listingByFileLane.get(key)
+    if (!promise) {
+      const prefetched = deps.audioListings?.get(key)
+      promise = prefetched
+        ? Promise.resolve(prefetched)
+        : (async () => {
+            const token = await deps.getToken(file.id)
+            if (!token) throw new Error(`Couldn't get a read token for ${file.name}.`)
+            return fetchAudioAttachments(selection.projectId, file.id, token, lane)
+          })()
+      listingByFileLane.set(key, promise)
+    }
+    return promise
+  }
+  const cells = (file: EgressFileRef, lane: string) => {
+    let cellsPromise: Promise<CellData[]> | null = null
+    return (): Promise<CellData[]> => {
+      if (!cellsPromise) {
+        const kept = role === "build" ? deps.linesRead?.take(file.id, lane) : undefined
+        cellsPromise = kept
+          ? Promise.resolve(kept)
+          : loadCellFiles({ projectId: selection.projectId, projectFiles: [file], getToken: deps.getToken, lane }).then(([loaded]) => {
+              if (role === "probe") deps.linesRead?.keep(file.id, lane, loaded.cells)
+              return loaded.cells
+            })
+      }
+      return cellsPromise
+    }
+  }
+  return { cells, listing }
+}
+
+/** A unit's text inputs: its plan, its languages, and its lines when the
+ *  text is made from them here. */
+async function textUnitInputs(
+  selection: EgressProjectSelection,
+  plan: NativeTextPlan,
+  lane: string,
+  getCells: () => Promise<CellData[]>,
+): Promise<TextUnitInputs> {
+  return {
+    plan,
+    sourceLanguage: selection.sourceLanguage || "und",
+    laneLang: laneOf(selection, lane).laneLang,
+    // USFM is made by the server from what it holds (the files listing's
+    // counters and last edit time say when that changed).
+    cells: plan.kind === "usfm" ? null : await getCells(),
+  }
+}
+
+/**
+ * AQU-2488 (second review, Nov 9): THE CACHE KEY'S DIGEST OF EVERYTHING AN
+ * EXPORT IS BUILT FROM — every (file, lane) unit's lines and takes as the
+ * build will read them, put together by the same functions the build uses
+ * (`textUnitInputs`, `audioUnitInputs`). So a line moved on the timeline, a
+ * character given to a line, a line's timing in one language, an empty line's
+ * room, a hidden line, a chapter's references, and anything later added to
+ * what the export reads, all move the key; nothing is picked by hand.
+ *
+ * It costs one read of each unit's lines before the cache is asked. Units are
+ * read a few at a time. AQU-2488 (third review, Nov 10): each unit's lines are
+ * kept for the build in `deps.linesRead` when it is given (`LinesReadOnce`,
+ * bounded), so a project that does not replay is built from the lines read
+ * here, not read twice; past that bound only the digests are kept and the
+ * build reads those units again. A unit that cannot be read gives a digest no
+ * good build has: the cache is not replayed for it.
+ */
+export async function projectInputsDigest(
+  selection: EgressProjectSelection,
+  options: EgressOptions,
+  deps: BuildProjectExportDeps,
+): Promise<string> {
+  const audioMode = options.audioMode === "none" ? null : options.audioMode
+  const wantText = options.textMode !== "none"
+  const lanes = wantText || audioMode !== null ? options.lanes : []
+  const units = lanes.flatMap((lane) => selection.files.map((file) => ({ lane, file })))
+  const { listing, cells: loadCells } = unitLoaders(selection, deps, "probe")
+  const digests = await mapWithConcurrency(units, FILE_LANE_FETCH_CONCURRENCY, async ({ lane, file }) => {
+    if (deps.signal?.aborted) throw (deps.signal.reason as unknown) ?? new DOMException("Aborted", "AbortError")
+    const getCells = loadCells(file, lane)
+    try {
+      const text = wantText ? await textUnitInputs(selection, textPlanOf(options, file).plan, lane, getCells) : null
+      const audio = audioMode
+        ? audioUnitInputs({ selection, options, deps, file, lane, cells: await getCells(), listing: await listing(file, lane) })
+        : null
+      return await unitDigest(lane, file, text, audio)
+    } catch (err) {
+      if (deps.signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) throw err
+      return unreadableInputs(file.id, lane)
+    }
+  })
+  return digestOf(digests)
 }

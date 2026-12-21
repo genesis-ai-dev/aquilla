@@ -28,7 +28,8 @@ success state. **Do not manufacture work.**
   - **`Todo`** = the pickup lane for humans and agents, the
     swarm's only intake. `HITL`-labelled issues in it are a human's; the swarm skips them.
   - **`Dispatched`** = "Dev/AI has begun work; if it
-    stalls it may be eligible to be picked up again." It is the swarm's **claim/lock**: an issue in
+    stalls it may be eligible to be picked up again." It is the swarm's **claim/lock**, taken with
+    Leisure's guarded claim (`claim_issue` / `aq claim`, Step 5) and never by setting the status: an issue in
     `Dispatched` is owned by a live agent and MUST NOT be picked up by another agent or a `/swarm` re-run
     — **unless it is stale** (see Step 0.5). `Dispatched` is never a parking status: nothing may sit
     there without a live owner, and every `/swarm` run sweeps the whole board for stale claims.
@@ -183,11 +184,18 @@ the LIVE integration tip — NOT `isolation:worktree`** (that pins to session-st
 already-merged work; this is a recorded field lesson). Up to `--max` concurrent; always keep the
 live-UI verification slot (Step 6) reserved.
 
-**Claim the issue BEFORE spawning its agent.** The orchestrator moves the issue to **`Dispatched`**,
-**keeps the existing assignee** (assign to me only if it is unassigned), and records the agent id + branch in §3.
-This claim is the lock that stops any other agent or `/swarm` re-run from double-grabbing it. Only
-after the status flip do you spawn the agent. (The agent then advances `Dispatched → Fixed` itself on
-success, per `/issue`.)
+**Claim the issue BEFORE spawning its agent.** The orchestrator claims it with `claim_issue`
+(`id: "AQU-###"`; or `aq claim AQU-### --json`), which moves it `Todo` → **`Dispatched`** in one guarded
+write and **keeps the existing assignee** (pass `assignee` with your name only so an unassigned issue shows
+who took it). Do not set `Dispatched` with `save_issue`. Record the agent id + branch in §3.
+This claim is the lock that stops any other agent or `/swarm` re-run from double-grabbing it: it succeeds
+only while the issue is still `Todo`, is not `HITL` and is not blocked. Only after a successful claim do you
+spawn the agent. (The agent then advances `Dispatched → Fixed` itself on success, per `/issue`.)
+
+**Lost claim.** If the claim fails with a conflict, it names the issue's current status: another agent or a
+person took it first, or it is now held. Do not force it to `Dispatched` and do not spawn an agent for it.
+Drop the issue from this wave, record it in §EXCLUDED with the status the conflict named, and fill the
+slot with the next eligible issue from the wave plan (claim that one the same way).
 
 Per-agent worktree:
 ```bash
@@ -198,7 +206,7 @@ ln -sfn "$ROOT/node_modules" "$ROOT/.worktrees/aqu-###/node_modules"
 **Each brief MUST be fully self-contained** (the agent has no memory of this conversation) and include:
 - **Worktree path** (work ONLY here; `cd` here first) and its branch.
 - **The task = run the `/issue` lifecycle for AQU-###**: read `.claude/commands/issue.md` and follow it
-  for this issue. The orchestrator has already moved it to **`Dispatched`** (the `Todo` assignee is
+  for this issue. The orchestrator has already claimed it, so it is in **`Dispatched`** (the `Todo` assignee is
   kept) — do not re-claim or reassign; just restate repro/acceptance, fix surgically (systematic-debugging for bugs /
   brainstorming for improvements), verify, reconcile the spec (Step 2.5), then move the issue
   **`Dispatched → Fixed`** and post a Leisure comment. A user-facing change without its corresponding journey

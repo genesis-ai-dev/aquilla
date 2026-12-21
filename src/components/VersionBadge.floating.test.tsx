@@ -36,6 +36,15 @@ describe("floating VersionBadge", () => {
     expect(copyButtons()).toHaveLength(1)
   })
 
+  it("sits above the playback bar, so it never covers Play/Pause on a phone (question 123)", () => {
+    renderApp(null)
+    // The floating label's own box: today's 0.75rem from the bottom plus the
+    // room the playback bar publishes (usePlaybackBarClearance).
+    const box = copyButtons()[0].closest("div.fixed")
+    expect(box?.className).toContain("bottom-[calc(var(--playback-bar-clearance,0px)_+_0.75rem)]")
+    expect(box?.className).not.toMatch(/(^|\s)bottom-3(\s|$)/)
+  })
+
   it("stands down while a rail VersionTag is mounted, whatever the route", () => {
     renderApp(<VersionTag />)
     // Only the rail's own copy button remains.
@@ -61,7 +70,7 @@ describe("floating VersionBadge", () => {
       </MemoryRouter>,
     )
     expect(copyButtons()).toHaveLength(1)
-    expect(document.querySelector(".fixed.bottom-3")).not.toBeNull()
+    expect(document.querySelector(".fixed.start-3")).not.toBeNull()
   })
 
   it("renders without a provider (standalone tests of VersionTag)", () => {

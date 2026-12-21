@@ -73,6 +73,16 @@ describe("the window's scopes", () => {
   })
 })
 
+describe("the takes too quiet to bring all the way up (question 129)", () => {
+  it("are counted in each scope that holds them", () => {
+    // n1 is evened but 14 dB short: the +12 dB cap holds it back.
+    const cells = [CELLS[0], { id: "c2", attachments: { s1: a("simon", { evenTargetLufs: -16, loudnessLufs: -18, truePeakDb: -3 }), n1: a("narr", { evenTargetLufs: -16, loudnessLufs: -30, truePeakDb: -20 }) } }] as unknown as CellData[]
+    const s = evenOutScopes(cells, TRACKS, { trackIds: ["narr"], selection: ["simon", "narr"], from: "narr" })
+    expect(s.scopes.map((x) => [x.pick, x.short])).toEqual([["file", 1], ["track", 1], ["sel", 1]])
+    expect(evenOutScopes(cells, TRACKS, { trackIds: ["simon"], selection: [] }).scopes.map((x) => x.short)).toEqual([1, 0])
+  })
+})
+
 describe("each track's ≈", () => {
   it("is in the map only for tracks that hold takes, with its state", () => {
     const m = evenOutTrackStates(CELLS, TRACKS)

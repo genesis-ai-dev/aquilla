@@ -8,9 +8,9 @@ import type { EvenOutScope } from "@/lib/audio/even-out-scopes"
 import type { EvenOutResult, TakeRef } from "@/lib/audio/even-out"
 
 const refs = (n: number, p = "a"): TakeRef[] => Array.from({ length: n }, (_, i) => ({ cellId: `c${i}`, audioId: `${p}${i}` }))
-const FILE: EvenOutScope = { pick: "file", names: [], trackCount: 5, takes: refs(212), evened: [] }
-const TRACK: EvenOutScope = { pick: "track", names: ["Jesus"], trackCount: 1, takes: refs(93), evened: [] }
-const SEL: EvenOutScope = { pick: "sel", names: ["Jesus", "Simon", "Narrator"], trackCount: 3, takes: refs(179), evened: [] }
+const FILE: EvenOutScope = { pick: "file", names: [], trackCount: 5, takes: refs(212), evened: [], short: 0 }
+const TRACK: EvenOutScope = { pick: "track", names: ["Jesus"], trackCount: 1, takes: refs(93), evened: [], short: 0 }
+const SEL: EvenOutScope = { pick: "sel", names: ["Jesus", "Simon", "Narrator"], trackCount: 3, takes: refs(179), evened: [], short: 0 }
 
 const result = (over: Partial<EvenOutResult> = {}): EvenOutResult => ({
   targetLufs: -16, evened: 0, skipped: 0, unmeasured: 0, silent: 0, gone: 0, held: [], failed: 0, stepId: "s1", ...over,
@@ -52,6 +52,15 @@ describe("the Even out window", () => {
     expect(screen.getByRole("button", { name: "Even out 93 takes" })).toBeInTheDocument()
     fireEvent.click(screen.getByRole("radio", { name: /The whole file/ }))
     expect(screen.getByRole("button", { name: "Even out 212 takes" })).toBeInTheDocument()
+  })
+
+  it("says quietly when the chosen scope has takes too quiet to bring all the way up (question 129)", () => {
+    setup({ start: "track", scopes: [FILE, { ...TRACK, evened: refs(93), short: 2 }] })
+    const note = screen.getByTestId("even-out-short-note")
+    expect(note).toHaveTextContent("Some takes were too quiet to bring all the way up, so they may need recording again.")
+    expect(note.className).toContain("text-muted-foreground")
+    fireEvent.click(screen.getByRole("radio", { name: /The whole file/ }))
+    expect(screen.queryByTestId("even-out-short-note")).toBeNull()
   })
 
   it("says the target, and its (i) opens the explanation in place", () => {

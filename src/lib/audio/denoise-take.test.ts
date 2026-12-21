@@ -17,7 +17,9 @@ vi.mock("./upload", async (importOriginal) => {
     deleteCellAudio: vi.fn(async () => {}),
   }
 })
-vi.mock("./bytes-cache", () => ({ audioCachePutBlob: vi.fn(async () => {}) }))
+vi.mock("./bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCachePutBlob: vi.fn(async () => {}) }))
 vi.mock("./decode-mono", () => ({
   TARGET_RATE: 48000,
   decodeToMono48k: vi.fn(async () => new Float32Array(480)),

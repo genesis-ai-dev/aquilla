@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { handleCorsPreflight, withCors } from "../cors"
 import { handlePublishedRequest, type PublishedEnv } from "../published/route"
 import { makeTestToken } from "./helpers/auth"
@@ -161,4 +161,75 @@ describe("published Bibles", () => {
     expect(handleCorsPreflight(request)?.status).toBe(204)
     expect(withCors(Response.json({}), request).headers.get("Access-Control-Allow-Origin")).toBe("*")
   })
+})
+
+it("keeps the URL on upgrade, follows new files and counts only delivered verses", async () => {
+  const token = await publishedToken()
+  const path = "/" + token
+  const api = path + "/api/aq_" + token.slice(0, 8)
+  const load = () => call(api + "/MRK/1.json")
+  const create = (selection: string[] | null) =>
+    call("", owner, { projectId: "p", selection, laneId: MALAY, name: "Bible" })
+  expect(await (await call("?projectId=p", owner)).json()).toMatchObject({
+    files: [{ fileId: "f", name: "Mark" }],
+  })
+  expect((await create([])).status).toBe(400)
+  expect((await create(["f", "foreign"])).status).toBe(404)
+  expect((await create(["f"])).status).toBe(201)
+  expect((await create(null)).status).toBe(201)
+  expect((await call(path + "/upgrade", undefined, {})).status).toBe(404)
+  expect((await load()).status).toBe(200)
+  expect((await call(path + "/upgrade", owner, {})).status).toBe(200)
+  await sql("INSERT INTO files (project_id,id,event_id,name) VALUES ('p','gen','g','Genesis')")
+  await sql(`INSERT INTO cells
+    (project_id,file_id,cell_id,side,lane_id,value,canonical_ref,event_id,last_edit_at)
+    VALUES ('p','gen','g1','source','aaaa0000','Private','GEN 1:1','gs',1),
+           ('p','gen','g1','target','aaaa0001','Beginning','GEN 1:1','gt',1),
+           ('p','f','b','target','aaaa0001','Two','MRK 1:2','bt',1)`)
+  const books = await (await call(api + "/books.json")).json() as { books: { id: string }[] }
+  expect(books.books.map(b => b.id)).toEqual(["GEN", "MRK"])
+  expect(await (await load()).json()).toMatchObject({
+    previousChapterApiLink: "/sync/published" + api + "/GEN/1.json", numberOfVerses: 3,
+  })
+  expect((await call(api + "/MRK/9.json")).status).toBe(404)
+  expect((await call(path + "/loads")).status).toBe(404)
+  const stats = await (await call(path + "/loads", owner)).json()
+  expect(stats).toEqual([
+    { book: "MRK", chapter: 1, verses: "[1,2,3]", loads: expect.anything() },
+    { book: "MRK", chapter: 1, verses: "[1,3]", loads: expect.anything() },
+  ])
+  await sql("DELETE FROM cells WHERE file_id = 'gen' OR (cell_id = 'b' AND event_id = 'bt')")
+  await sql("DELETE FROM files WHERE id = 'gen'")
+})
+
+it("isolates the shared review key and maps only notes on this translation to visible cells", async () => {
+  const token = await publishedToken()
+  const path = "/" + token
+  const key = "vRK2.dGVhbQ==.cmV2aWV3.subjectless"
+  const note = (id: string, verseNumber: number, translationId = "aq_" + token.slice(0, 8)) => ({
+    address: id, data: { id, verseNumber, translationId, bookId: "MRK", chapterNumber: 1,
+      data: { type: "comment", html: "<p>Check wording</p>" } },
+  })
+  const remote = vi.fn()
+    .mockResolvedValueOnce(Response.json({ success: true, items: [
+      note("x", 1), note("y", 4), note("z", 3, "other"),
+    ] }))
+    .mockResolvedValueOnce(Response.json({ success: true, items: [] }))
+  vi.stubGlobal("fetch", remote)
+  try {
+    expect((await call(path + "/review", undefined, { key })).status).toBe(404)
+    expect((await call(path + "/review", owner, { key: "session" })).status).toBe(400)
+    for (let i = 0; i < 2; i++) {
+      expect(await (await call(path + "/review", owner, i ? {} : { key })).json()).toEqual({ key })
+    }
+    expect(await (await catalog(token)).text()).not.toContain(key)
+    const notes = await call(path + "/notes", owner, {})
+    expect(await notes.json()).toEqual([{
+      id: "x", ref: "MRK 1:1", fileId: "f", cellId: "c", replyTo: null, html: "<p>Check wording</p>",
+    }])
+    expect(remote).toHaveBeenCalledTimes(2)
+    expect(remote.mock.calls[0][1].headers).not.toHaveProperty("Authorization")
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

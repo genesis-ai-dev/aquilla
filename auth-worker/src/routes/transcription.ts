@@ -6,6 +6,7 @@ import type { Context } from "hono"
 import type { Env, Variables } from "../types"
 import { authMiddleware } from "../middleware/auth"
 import { resolveProjectRole } from "../services/project-permissions"
+import { resolveProjectWriteRole } from "../services/elevation-gate"
 import { resolveProjectRoleShared } from "../../../db/shared/project-roles"
 import { secureCompare } from "../utils/secure-compare"
 import { ASR_MODEL_CHOICES } from "../../../db/shared/asr-models"
@@ -52,7 +53,11 @@ transcription.post("/transcriptions", authMiddleware,
   zValidator("json", requestSchema), async c => {
     const user = c.get("user")
     const request = c.req.valid("json")
-    const role = await resolveProjectRole(c.env, user, request.projectId)
+    // OPS-65: a transcription is a paid "gpu" call billed to the org read off
+    // the PROJECT, so platform power is stripped unless elevated. The refusal
+    // body stays this route's own `forbidden` — the internal twin below
+    // answers `permission_denied` and the two must not homogenise.
+    const role = await resolveProjectWriteRole(c, user, request.projectId)
     if (!role || role.level < TRANSCRIBE_MIN_ROLE) return c.json({ error: "forbidden" }, 403)
     return respond(c, await transcribe(c.env, {
       userId: user.id, projectId: request.projectId, audio: request.input_audio,
@@ -183,22 +188,33 @@ async function status(c: AppContext, projectId: string, model: OmniModel) {
 const warmSchema = z.object({ projectId: z.string().min(1).max(200), model: omniModelParam })
 const statusQuerySchema = z.object({ projectId: z.string().min(1).max(200), model: omniModelParam.default("zs") })
 
-async function memberMay(c: AppContext, projectId: string) {
-  const role = await resolveProjectRole(c.env, c.get("user"), projectId)
+/**
+ * OPS-65: this helper serves one write and one read, so the elevation
+ * decision cannot live inside it unconditionally. A warm-up starts a GPU
+ * container and passes the entitlement check on the paid `gpu` rail, so it
+ * resolves as a write — platform power stripped unless the session is
+ * elevated. `/status` is a read and keeps bare `resolveProjectRole`, as
+ * AQU-2003 priced un-elevated platform reads.
+ */
+async function memberMay(c: AppContext, projectId: string, opts: { write: boolean }) {
+  const user = c.get("user")
+  const role = opts.write
+    ? await resolveProjectWriteRole(c, user, projectId)
+    : await resolveProjectRole(c.env, user, projectId)
   return Boolean(role && role.level >= TRANSCRIBE_MIN_ROLE)
 }
 
 transcription.post("/transcriptions/warm", authMiddleware,
   zValidator("json", warmSchema), async c => {
     const { projectId, model } = c.req.valid("json")
-    if (!(await memberMay(c, projectId))) return c.json({ error: "forbidden" }, 403)
+    if (!(await memberMay(c, projectId, { write: true }))) return c.json({ error: "forbidden" }, 403)
     return warm(c, projectId, model, c.get("user").id)
   })
 
 transcription.get("/transcriptions/status", authMiddleware,
   zValidator("query", statusQuerySchema), async c => {
     const { projectId, model } = c.req.valid("query")
-    if (!(await memberMay(c, projectId))) return c.json({ error: "forbidden" }, 403)
+    if (!(await memberMay(c, projectId, { write: false }))) return c.json({ error: "forbidden" }, 403)
     return status(c, projectId, model)
   })
 

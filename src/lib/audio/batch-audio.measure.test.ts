@@ -16,7 +16,8 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
 
-vi.mock("./bytes-cache", () => ({
+vi.mock("./bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: vi.fn(async () => null),
   audioCachePut: vi.fn(async () => {}),
 }))

@@ -6,8 +6,9 @@
  * content stream full of tiny positioned text pieces.
  */
 
-import { describe, expect, it } from "vitest"
-import { extractPdfImport, PdfReadError } from "./pdf"
+import { describe, expect, it, vi } from "vitest"
+import { buildPdf } from "./__fixtures__/build-pdf"
+import { extractPdfImport, PAGE_BUDGET_MS, PdfReadError, READ_BUDGET_CAP_MS, readBudgetMs } from "./pdf"
 import { readPdfImport } from "@/lib/import/pdf-import"
 
 /** One content stream, drawn by every page: `pieces` one-letter text pieces. */
@@ -42,14 +43,60 @@ describe("a PDF too complex to read in time", () => {
     expect(took).toBeLessThan(2_000)
   })
 
-  it("tells the person to save it again or import the original", async () => {
+  // AQU-2838: a slow device can run out of time too, so it is named.
+  it("says the PDF may be too complex or this device too slow", async () => {
     await expect(readPdfImport(manyPiecesPdf(400, 20_000), { budgetMs: 150 })).rejects.toThrow(
-      "This PDF is too complex to read. Save it again from the program that made it, or import the original document.",
+      "This PDF took too long to read. It may be very complex, or this device may be too slow for it. Try it on a faster computer, or save it again from the program that made it.",
     )
   })
 
   it("reads an ordinary PDF well inside the default budget", async () => {
     const read = await extractPdfImport(manyPiecesPdf(1, 50), {})
     expect(read.strings.length).toBeGreaterThan(0)
+  })
+})
+
+// AQU-2838 (slow machines): the budget follows the read's progress. An old
+// iPad is often 5–8× slower than a Mac, so a fixed 20 s refused ordinary long
+// books there. The whole read now has 20 s plus 0.5 s a page (at most 3
+// minutes), and each page its own 8 s, so a hostile file that stalls on one
+// page is still stopped.
+const twoPages = () =>
+  buildPdf({ pages: [{ runs: [{ text: "First page.", x: 72, y: 700 }] }, { runs: [{ text: "Second page.", x: 72, y: 700 }] }] })
+
+describe("the PDF read budget (AQU-2838)", () => {
+  it("is 20 s plus half a second a page, at most 3 minutes", () => {
+    expect(readBudgetMs(0)).toBe(20_000)
+    expect(readBudgetMs(1)).toBe(20_500)
+    expect(readBudgetMs(58)).toBe(49_000)
+    expect(readBudgetMs(300)).toBe(170_000)
+    expect(readBudgetMs(320)).toBe(READ_BUDGET_CAP_MS)
+    expect(readBudgetMs(5_000)).toBe(180_000)
+    expect(PAGE_BUDGET_MS).toBe(8_000)
+  })
+
+  it("says which page it is reading, of how many", async () => {
+    const seen: [number, number][] = []
+    await extractPdfImport(twoPages(), { onProgress: (page, pages) => seen.push([page, pages]) })
+    expect(seen).toEqual([[1, 2], [2, 2]])
+  })
+
+  it("refuses a PDF whose one page takes longer than a page's limit", async () => {
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs")
+    const task = pdfjs.getDocument({ data: new Uint8Array(twoPages()) })
+    const proto = Object.getPrototypeOf(await (await task.promise).getPage(1)) as { getTextContent: () => Promise<unknown> }
+    await task.destroy()
+    const spy = vi.spyOn(proto, "getTextContent").mockImplementation(() => new Promise(() => {}))
+    try {
+      const started = performance.now()
+      const err = await extractPdfImport(twoPages(), { pageBudgetMs: 150 }).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(PdfReadError)
+      expect((err as PdfReadError).code).toBe("too-complex")
+      expect((err as PdfReadError).message).toMatch(/page took over 150 ms/)
+      // stopped by the page's limit, long before the whole read's 21 s
+      expect(performance.now() - started).toBeLessThan(5_000)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

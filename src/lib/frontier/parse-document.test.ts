@@ -16,6 +16,9 @@ let fetchMock: ReturnType<typeof vi.fn>
 beforeEach(() => {
   fetchMock = vi.fn()
   vi.stubGlobal("fetch", fetchMock)
+  // AQU-2836: an upload goes by XHR where it exists, to time it on its
+  // progress; these tests watch fetch, the fallback.
+  vi.stubGlobal("XMLHttpRequest", undefined)
 })
 
 afterEach(() => {

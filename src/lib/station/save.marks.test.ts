@@ -10,7 +10,9 @@ vi.mock("@/lib/audio/upload", () => ({
   uploadCellAudio: vi.fn(async (a: { audioId: string }) => ({ audioId: a.audioId, ext: "wav", url: `frontier-audio://${a.audioId}.wav` })),
   deleteCellAudio: vi.fn(async () => {}),
 }))
-vi.mock("@/lib/audio/bytes-cache", () => ({ audioCachePutBlob: vi.fn(async () => {}) }))
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCachePutBlob: vi.fn(async () => {}) }))
 vi.mock("@/lib/audio/audio-attachments-bus", () => ({
   injectOptimisticAudioAttachment: vi.fn((_f: string, _c: string, att: Record<string, unknown>) => { calls.painted.push(att) }),
   notifyAudioAttachmentsChanged: vi.fn(),

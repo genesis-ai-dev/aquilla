@@ -130,6 +130,9 @@ const UNCOVERED: Record<string, string> = {
   // context, so 0034's per-user policy shape cannot apply (as mcp_oauth_codes).
   checking_links: "never granted to app_runtime — rows are credentials, redeemed by token with no user context (0162)",
   published_bibles: "never granted to app_runtime — rows are credentials, read by token with no user context (0229)",
+  // Only the sync worker uses this cache after checking the publication token
+  // or publisher permissions. Anonymous chapter requests have no user context.
+  published_book_index: "never granted to app_runtime — publication metadata cache (0234)",
   project_brief_history: "never granted to app_runtime",
   project_brief_proposals: "never granted to app_runtime",
   project_briefs: "never granted to app_runtime",

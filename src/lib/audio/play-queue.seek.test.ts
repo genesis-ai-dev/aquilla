@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest"
 import { findCellAtTime, planSeek, planAdvance } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
 
+// (AQU-2501, stage 3: pure planners — nothing here plays, on a player or from memory.)
+
 const CLIP = "frontier-audio://clip-1.mp3"
 const OTHER = "frontier-audio://take-9.webm"
 

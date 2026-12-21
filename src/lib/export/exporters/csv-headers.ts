@@ -52,11 +52,29 @@ export const COMMENTS_CSV_HEADER = [
   "Comment",
 ] as const
 
-/** Per-line audio export's manifest, one track (export/audio-per-line.ts). */
+/** Per-line audio export's manifest, one track, as exports before AQU-2488
+ *  wrote it (still recognised, so an older zip's list reads back). */
 export const AUDIO_MANIFEST_HEADER = ["file", "line", "character", "start", "end", "start_seconds", "end_seconds", "cell_id"] as const
 
-/** Per-line audio export's manifest when the archive has a folder per track. */
+/** …and when that archive had a folder per track. */
 export const AUDIO_MANIFEST_FOLDERED_HEADER = ["file", "track", "line", "character", "start", "end", "start_seconds", "end_seconds", "cell_id"] as const
+
+/** AQU-2488: every audio export's manifest.csv (export/as-heard/write.ts,
+ *  `manifestCsv`): the `track` column when the files are in a folder per
+ *  track, `also_lines` on a Clips export. */
+export function audioManifestHeader(layout: { trackColumn?: boolean; alsoLines?: boolean }): string[] {
+  return [
+    "file", ...(layout.trackColumn ? ["track"] : []), "line", "character", "start", "end", "start_seconds", "end_seconds",
+    "source_start", "source_end", "source_start_seconds", "source_end_seconds", "cell_id",
+    "reference", "piece", "take", "approved", "note", ...(layout.alsoLines ? ["also_lines"] : []),
+  ]
+}
+
+/** AQU-2488: the audio exports' shared-lines.csv. */
+export const AUDIO_SHARED_LINES_HEADER = ["line", "cell_id", "file", "note"] as const
+
+/** AQU-2488: the audio exports' not-exported.csv. */
+export const AUDIO_NOT_EXPORTED_HEADER = ["line", "character", "reason", "track", "reference", "take", "cell_id"] as const
 
 /** Every header above: a file whose first row is one of these is ours. */
 export const OUR_EXPORT_HEADERS: ReadonlyArray<readonly string[]> = [
@@ -68,4 +86,7 @@ export const OUR_EXPORT_HEADERS: ReadonlyArray<readonly string[]> = [
   COMMENTS_CSV_HEADER,
   AUDIO_MANIFEST_HEADER,
   AUDIO_MANIFEST_FOLDERED_HEADER,
+  ...[false, true].flatMap((trackColumn) => [false, true].map((alsoLines) => audioManifestHeader({ trackColumn, alsoLines }))),
+  AUDIO_SHARED_LINES_HEADER,
+  AUDIO_NOT_EXPORTED_HEADER,
 ]

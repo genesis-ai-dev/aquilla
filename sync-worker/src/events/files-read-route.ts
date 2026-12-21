@@ -23,6 +23,7 @@
 // project-membership check (identity mints tokens only for members).
 
 import { readFileExtension, type FileExtensionMeta } from '../../../shared/tools/file-extension'
+import { parseOrgFileLink, type OrgFileLinkMeta } from '../../../shared/org-files'
 import { verifyTokenForProject, type SyncTokenClaims } from "../auth"
 import { resolveCorpusMarker } from "./corpus-marker"
 import { usableSortIndex } from "./sort-index"
@@ -168,6 +169,7 @@ interface FileSummary {
   /** AQU-2549: in the Recently deleted list only — the project's own file this
    *  copy was joined into. Such a copy cannot be restored (joined-copies.ts). */
   joinedInto?: JoinedInto
+  orgFileLink?: OrgFileLinkMeta | null
 }
 
 /** Shape-check the recorded correction. `scale` is the only field that must be
@@ -195,7 +197,7 @@ function mapRow(row: FileRowRaw): FileSummary {
     coreMediaUrl?: string
     timingMode?: string
     trackOverrides?: unknown
-    aquillaImport?: { audioVtt?: { timebase?: unknown } }
+    aquillaImport?: { audioVtt?: { timebase?: unknown }; origin?: unknown }
     corpusMarker?: unknown
     parserVersion?: unknown
     sortIndex?: unknown
@@ -237,6 +239,7 @@ function mapRow(row: FileRowRaw): FileSummary {
     revisioned: row.head_revision_n != null,
     sourceVirtual: Boolean(row.source_virtual),
     extension: readFileExtension(meta),
+    orgFileLink: parseOrgFileLink(meta.aquillaImport?.origin) ?? null,
   }
 }
 

@@ -23,6 +23,8 @@ vi.mock("@/lib/audio/upload", () => ({
   parseFrontierAudioUrl: vi.fn(), fetchCellAudio: vi.fn(), getCellAudioStreamUrl: vi.fn(),
   // The Clone voice tab's recorder reads the upload ceiling at import.
   MAX_AUDIO_UPLOAD_BYTES: 95 * 1024 * 1024,
+  // take-bytes (AQU-2835) reads the whole-take download limits at import.
+  WHOLE_TAKE_LIMITS: { stallMs: 20_000, totalMs: 900_000, retryDelaysMs: [] },
 }))
 // Every picked file "lasts" 3 minutes.
 vi.mock("@/lib/import", async (orig) => ({

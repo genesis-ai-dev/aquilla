@@ -18,15 +18,18 @@ export function formatStationLength(x: number): string {
 
 /**
  * What someone typed, as seconds rounded to 0.01: "1:02.35", "62.35",
- * "0:04.2" and "4.2" all read. Null when it isn't a time.
+ * "0:04.2" and "4.2" all read. Null when it isn't a time. With `ms` (q193:
+ * zoomed in to the millisecond) it rounds to 0.001 instead, so "0:01.611"
+ * lands on 1.611 and the hundredth forms still read.
  */
-export function parseStationTime(input: string): number | null {
+export function parseStationTime(input: string, ms = false): number | null {
   const t = String(input ?? "").trim()
   const m = t.match(/^(?:(\d+):)?(\d+(?:[.,]\d+)?)$/)
   if (!m) return null
   const secs = parseFloat(m[2].replace(",", "."))
   if (m[1] && secs >= 60) return null
-  return Math.round(((m[1] ? parseInt(m[1], 10) * 60 : 0) + secs) * 100) / 100
+  const scale = ms ? 1000 : 100
+  return Math.round(((m[1] ? parseInt(m[1], 10) * 60 : 0) + secs) * scale) / scale
 }
 
 /**

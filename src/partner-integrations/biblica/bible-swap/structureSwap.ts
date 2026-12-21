@@ -269,7 +269,8 @@ function appendRemoveVerseSplices(
             para.appliedParagraphStyle,
             para.bodyStart,
             para.bodyEnd,
-            currentBook
+            currentBook,
+            currentChapter
         );
         if (chapterInPara) currentChapter = chapterInPara;
 
@@ -1079,7 +1080,8 @@ export function buildStructureSwapSplices(
                 para.appliedParagraphStyle,
                 para.bodyStart,
                 para.bodyEnd,
-                currentBook
+                currentBook,
+                currentChapter
             );
             if (chapterInPara) currentChapter = chapterInPara;
 

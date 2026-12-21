@@ -252,22 +252,35 @@ accident and call it a fix.
    argued this was "indistinguishable from a docs-only diff that genuinely had
    no UI claim"; it no longer has to be argued.
 
-   **And the reason the walker gave is wrong, which is what makes it look
-   benign.** [FACT] It reported "Backend-only auth-worker change … no
-   user-visible SPA or named screen effect to walk", and marked claim 4
-   ("saved-rules `canKeep` mirrors the gate") as *"documentation and test-only
-   changes; no screen effect"*. `canKeep` is precisely a screen effect: it
-   decides whether the recording-names preview renders "Forget this naming for
-   the team". That claim **did** have a walkable surface. The walker could not
-   have walked it either way — it still needs the platform-admin fixture — so
-   the verdict stands, but the stated reason does not. **[JUDGMENT** that this
-   sharpens 12-14's framing rather than repeating it: the failure is not only
-   that "cannot check" reports as "nothing to check", but that the walker
-   *reaches for a reason* and supplies a plausible wrong one. A walker that
-   said BLOCKED — the way `docs/security/preview-access.md` says a sign-in hard
-   stop does — would have been correct; one that explains away a claim it
-   cannot reach is worse than one that stays silent, because the explanation is
-   what a reviewer reads.**]**
+   **Two walks ran, at two heads, and the second one is the better evidence —
+   because it got its reasoning right and the gate went green anyway.** [FACT]
+
+   | Head | Walk's stated reason | `qa-walk` status |
+   |---|---|---|
+   | `a8307ae4` | "Backend-only auth-worker change … no user-visible SPA or named screen effect to walk", with the `canKeep` row marked *"documentation and test-only changes; no screen effect"* — **wrong**: `canKeep` decides whether the recording-names preview renders "Forget this naming for the team" | `success :: No UI claim to walk` |
+   | `5a7e70cf` | "`AQUILLA_QA_ADMIN_PASSWORD` is unset and the signed-in QA account is not a platform admin, so none of those rows could be walked" — **right**, and it now names the `canKeep` affordance as its own screen-visible claim | `success :: No UI claim to walk` |
+
+   So the second walk **said in plain words that the rows could not be
+   walked** — `GET /api/v2/admin/me` returns 403 for the QA account, it
+   reported — and the gate still rendered *nothing to walk* and went green,
+   leaving the PR `mergeable_state: clean`. That isolates the defect exactly
+   where 12-14 put it: in `release-plan-walk.mjs`'s mapping of `NOT CHECKED` →
+   `"none"` → a success status, **not** in the walker's judgment. A walker that
+   reported BLOCKED — the way `docs/security/preview-access.md` says a sign-in
+   hard stop does — would have been correct, and this one had the right
+   diagnosis in hand to do it.
+
+   **Two honest caveats on the table above, so the next pass does not
+   over-read it.** [JUDGMENT] First, the wrong reason at `a8307ae4` is a
+   one-off observation and **must not be generalised** — the same walker gave
+   the correct reason on the next head, so "the walker explains away claims it
+   cannot reach" is not a property of the walker and this document should not
+   be read as saying so. Second, the second walk ran at the head that contains
+   *this very residual*, which states both corrections in the diff it reads, so
+   the improvement may be the walker having read it rather than independent
+   judgment. Which of those it is cannot be told from here, and it does not
+   matter to the finding: the mapping went green on both, for a change that is
+   nothing but cross-tenant authorization.
 
 ---
 

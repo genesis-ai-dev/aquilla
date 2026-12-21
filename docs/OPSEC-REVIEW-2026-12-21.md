@@ -366,9 +366,22 @@ accident and call it a fix.
    trust, and a green `qa-walk` on a change like this should not be read as a
    second opinion.**]**
 
-   No further heads were pushed to collect samples: four is enough to show the
-   variance, and each push costs a full CI run. A later pass wanting a fifth
-   should re-run the walk on an existing head rather than make a new one.
+   **A FIFTH sample arrived, and it is why this stops here.** [FACT] The
+   commit that recorded the four-walk table above was itself a new head
+   (`38a5307b`), and it drew a fifth walk: `NOT CHECKED`, **0/5**, "backend
+   only" again — a fifth distinct claim count (6, 6, 11, 2, 5), verdict
+   `NOT CHECKED` four times out of five, gate green four times out of five.
+
+   So the tally is **n=5: four green, one red, five different claim counts, on
+   one unchanged diff.** The finding is confirmed, and the regress is now the
+   point: *recording the n-th walk pushes a head that produces the n+1-th.*
+   Any further amendment here would be false the moment it landed, so this
+   residual is closed at n=5 by construction, and later walks on this PR are
+   expected, are more of the same, and are deliberately **not** recorded. A
+   pass wanting more samples should re-run the walk on an existing head —
+   which costs nothing and perturbs nothing — rather than push a head to say
+   so. **[JUDGMENT** that a measurement which cannot be written down without
+   changing itself has been measured enough.**]**
 
    **Two honest caveats on the first two rows, so the next pass does not
    over-read them.** [JUDGMENT] First, the wrong reason at `a8307ae4` is a

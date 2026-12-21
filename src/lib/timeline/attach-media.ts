@@ -15,6 +15,9 @@ import { v7 as uuidv7 } from "uuid"
 import { mediaSegmentSpecsFromSpeech, wholeRecordingSpecs } from "@/lib/import"
 import { recordMediaImportSeed, buildMediaSeedCells } from "@/lib/audio/auto-transcribe"
 import { buildAudioId, deleteCellAudio, MAX_AUDIO_OBJECT_BYTES, uploadCellAudio } from "@/lib/audio/upload"
+import type { MultipartUploadProgress } from "@/lib/audio/multipart-upload"
+import { weakNetworkPartRequest } from "@/lib/audio/part-request"
+import { keepForTranscription } from "@/lib/audio/transcribe-on-import"
 import { mediaFileTooLargeMessage } from "@/lib/audio/media-limit"
 import { emitCellAudioAttach, emitSourceCellCreate, InsufficientRoleError } from "@/lib/sync/events-emit"
 import { getCqrsOutboxBridge } from "@/lib/sync/cqrs-bridge"
@@ -50,6 +53,9 @@ export interface AttachMediaFileOptions {
   signal?: AbortSignal
   /** Called as the stored copy is uploaded, then as the rows are made. */
   onPhase?: (phase: "save" | "rows") => void
+  /** AQU-2837: a big file's upload, part by part: bytes sent, speed, time
+   *  left, and whether it is waiting for the connection. */
+  onUploadProgress?: (progress: MultipartUploadProgress) => void
   /** The file has no film yet, so a video's picture becomes its film, as an
    *  Upload files import's does: the result's `film` is the stored upload,
    *  for the caller to set as the file's film. Off when a film is already
@@ -93,7 +99,12 @@ export async function attachMediaFileToTimeline(
     blob: file,
     getSyncToken: (_p, f) => ctx.getToken(f),
     ...(opts.signal ? { signal: opts.signal } : {}),
+    ...(opts.onUploadProgress ? { onProgress: opts.onUploadProgress } : {}),
+    request: weakNetworkPartRequest,
   })
+  // AQU-2837: Import and transcribe… reads it straight back: kept on this
+  // device so it is never downloaded again.
+  if (opts.mode === "transcribe" && !opts.analysis?.pcm16k) await keepForTranscription(file, upload, durationMs)
   opts.onPhase?.("rows")
   // Keyed the way transcription names a shared clip: its stored object.
   if (opts.analysis?.pcm16k) primeSharedClipPcm(`${upload.audioId}.${upload.ext}`, opts.analysis.pcm16k)
@@ -139,10 +150,11 @@ export async function attachMediaFileToTimeline(
     }
   } catch (err) {
     // The bytes landed but an event failed → clean up the orphan blob.
+    // AQU-2837: the stored name, which a resumed upload keeps from before.
     await deleteCellAudio({
       projectId: ctx.projectId,
       fileId: ctx.fileId,
-      audioId,
+      audioId: upload.audioId,
       ext,
       getSyncToken: (_p, f) => ctx.getToken(f),
     })

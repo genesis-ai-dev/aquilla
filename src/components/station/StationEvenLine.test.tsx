@@ -40,11 +40,32 @@ describe("the Station's evening-out line", () => {
     expect(screen.getByTestId("station-even-amount").className).toContain("text-sky-700")
   })
 
-  it("is amber on a take that couldn't go all the way", () => {
+  it("adds a quiet note, not a warning, on a take too quiet to bring all the way up (question 129)", () => {
     render(<StationEvenLine host={host()} take={makeTake({ loudnessLufs: -30.4, truePeakDb: -14, evenTargetLufs: -16 })} target={target} ownDb={0} editable />)
-    expect(screen.getByTestId("station-even-amount").textContent).toBe("Evened +12.0 dB, not all the way")
-    expect(screen.getByTestId("station-even-amount").className).toContain("text-amber-700")
+    const amount = screen.getByTestId("station-even-amount")
+    expect(amount.textContent).toBe("Evened +12.0 dB")
+    expect(amount.className).toContain("text-sky-700")
+    expect(amount.className).not.toContain("amber")
     expect(screen.getByTestId("station-even-line").textContent).toContain("your volume 0 dB")
+    const note = screen.getByTestId("station-even-note")
+    expect(note.className).toContain("text-muted-foreground")
+    expect(note.textContent).toContain("Too quiet to bring all the way up, so it may need recording again.")
+    // The why sits behind a click (i), shut until asked.
+    const why = screen.getByTestId("station-even-note-why")
+    expect(why).toHaveAttribute("data-open", "false")
+    expect(why.textContent).toContain("2.4 dB")
+    fireEvent.click(screen.getByRole("button", { name: "Why it wasn’t brought all the way up" }))
+    expect(why).toHaveAttribute("data-open", "true")
+  })
+
+  it("has no note on a take evened all the way, or one held only coming down", () => {
+    const { unmount } = render(<StationEvenLine host={host()} take={makeTake(EVENED)} target={target} ownDb={0} editable />)
+    expect(screen.queryByTestId("station-even-note")).toBeNull()
+    unmount()
+    // −20 dB is as far as it cuts: this hot take is held coming down.
+    render(<StationEvenLine host={host()} take={makeTake({ loudnessLufs: 8, truePeakDb: -0.5, evenTargetLufs: -16 })} target={target} ownDb={0} editable />)
+    expect(screen.getByTestId("station-even-amount").textContent).toBe("Evened −20.0 dB")
+    expect(screen.queryByTestId("station-even-note")).toBeNull()
   })
 
   it("Clear takes off only the evening out, and the line stays with “Even out again”", async () => {

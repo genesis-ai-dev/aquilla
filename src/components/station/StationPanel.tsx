@@ -29,13 +29,15 @@ import { draftKey, readDraft } from "@/lib/station/drafts"
 import { lineThroughEdits, mapWindow, type EditOp } from "@/lib/station/edit-list"
 import { settledLevel, withFlatEdit } from "@/lib/audio/volume-line"
 import type { VersionChanges } from "@/lib/sync/outbox-types"
-import { loadStationPcm, pcmKey, putStationPcm } from "@/lib/station/load"
+import { assertStationCanOpen, loadStationPcm, pcmKey, putStationPcm, StationTooLongError } from "@/lib/station/load"
 import { renderSegments } from "@/lib/station/render"
 import { formatStationTime } from "@/lib/station/time"
 import { spacebarShouldToggle } from "@/lib/audio/playback-keys"
 import { isApplePlatform } from "@/lib/platform"
 import { versionOfId } from "@/lib/station/version"
 import { saveStationVersion, type VersionPlacement } from "@/lib/station/save"
+import { isNetworkFailure } from "@/lib/sync/fetch-timeout"
+import { markStationSaving } from "@/lib/station/saving"
 import {
   clearStationMessage,
   openInStation,
@@ -169,6 +171,37 @@ export function approvalState(att: StationTake["att"], needed: number): { approv
 }
 
 /** The kinds of change a version holds, each once, in the order they happened. */
+/** The placements the person sees, named and counted: every one whose line
+ *  is not hidden, and the open take's own, which is on screen here even when
+ *  its line was hidden while the Station was open on it (second review,
+ *  Nov 10, finding 7). */
+export function seenPlacements(placements: readonly StationTake[], take: StationTake): StationTake[] {
+  return placements.filter((p) => !p.hidden || p.cell.id === take.cell.id)
+}
+
+/**
+ * AQU-2503 (Sam's call, review Nov 10, finding 11): which placements a save
+ * reaches (`targets`) and which are named to the person (`shown`). A save
+ * that reaches every line the person can see — "Everywhere", or a recording
+ * they see used once — reaches the hidden lines that play it too, so a line
+ * shown again never plays an old version; those are never named or counted.
+ * "For this clip only", of several they can see, leaves the hidden ones alone.
+ */
+export function stationSaveReach(args: {
+  placements: readonly StationTake[]
+  /** The open take (its line's placement). */
+  take: StationTake
+  scope: SaveHow["scope"]
+}): { targets: StationTake[]; shown: StationTake[] } {
+  const { placements, take, scope } = args
+  const seen = seenPlacements(placements, take)
+  const hidden = placements.filter((p) => !seen.includes(p))
+  const everywhere = scope === "all" && seen.length > 1
+  const shown = everywhere ? seen.map((p) => (p.cell.id === take.cell.id ? take : p)) : [take]
+  const reachesAllSeen = everywhere || seen.length <= 1
+  return { targets: [...shown, ...(reachesAllSeen ? hidden : [])], shown }
+}
+
 export function versionKinds(ops: readonly EditOp[]): VersionChanges["kinds"] {
   return changedKinds(ops).filter((k): k is "deleted" | "inserted" => k === "deleted" || k === "inserted")
 }
@@ -203,6 +236,14 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
   const [hovering, setHovering] = useState(false)
   const [insertOpen, setInsertOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  // AQU-2836: Save's Cancel, while the recording uploads.
+  const saveAbort = useRef<AbortController | null>(null)
+  // Sam (Nov 30): Save keeps the recording's edits from the moment it was
+  // pressed, uploads them (seconds on a slow connection), then starts the
+  // Station afresh on the saved version. An edit or a recording made while it
+  // uploaded was thrown away with no word. So the recording waits, as it does
+  // while Record now runs, until the save is done.
+  const changeable = editable && !saving
   const [saveMenu, setSaveMenu] = useState(false)
   const changedText = useChangedText()
   const unsaved = ed.ops.length > 0
@@ -210,7 +251,10 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
   const evenLineShown = useEvenLineShown(take, target)
   const tooLong = (ed.pcm?.duration ?? 0) > STATION_EDIT_MAX_SEC
   const line = host.lineName(target.cellId)
-  const places = host.placementsOf(take.fileId, take.att.url)
+  // AQU-2503 (finding 11): the places named and counted are the ones the
+  // person can see; a hidden line on the same recording only follows.
+  const allPlaces = host.placementsOf(take.fileId, take.att.url)
+  const places = seenPlacements(allPlaces, take)
   const placeLines = places.length > 1 ? places.map((p) => host.lineName(p.cell.id)) : [line]
 
   // Item 2 / slice 9: the ⋯ menu's Remove noise and Change the voice, each
@@ -256,7 +300,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     setInsertOpen(false)
     void loadStationPcm({ url: c.url, projectId: host.project.id, fileId: c.fileId, getSyncToken: host.getSyncToken })
       .then((pcm) => edRef.current.insertAudio(pcmKey(c.url), pcm, { kind: "take", url: c.url, fileId: c.fileId, label: c.label }))
-      .catch(() => setMessage(t("editor.station.loadFailed")))
+      .catch((e: unknown) => setMessage(t(e instanceof StationTooLongError ? "editor.station.tooLongToInsert" : "editor.station.loadFailed")))
   }
   const insertFile = (file: File) => {
     setInsertOpen(false)
@@ -265,8 +309,20 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     const cacheId = `station-insert-${Date.now().toString(36)}`
     void file
       .arrayBuffer()
-      .then((ab) => decodeToMono48k(new Uint8Array(ab)))
+      .then((ab) => {
+        // AQU-2835: the same limit as opening a recording (this device's
+        // memory, on a phone or an iPad).
+        const bytes = new Uint8Array(ab)
+        try {
+          assertStationCanOpen(bytes)
+        } catch {
+          setMessage(t("editor.station.tooLongToInsert"))
+          return null
+        }
+        return decodeToMono48k(bytes)
+      })
       .then((data) => {
+        if (!data) return
         void audioCachePutBlob(cacheId, ext, file)
         const pcm = putStationPcm(cacheId, data)
         edRef.current.insertAudio(cacheId, pcm, { kind: "file", cacheId, ext, label: t("editor.station.fileLabel", { name }) })
@@ -286,7 +342,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
   }, [recording, t])
   const insertRecording = () => {
     setInsertOpen(false)
-    if (ed.sel) rec.start(ed.sel.a)
+    if (ed.sel && !saving) rec.start(ed.sel.a)
   }
   const recPart =
     rec.phase.kind === "idle"
@@ -360,11 +416,14 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     setSaving(true)
     setSaveMenu(false)
     ed.pause()
+    const abort = new AbortController()
+    saveAbort.current = abort
+    let unmark: (() => void) | null = null
     try {
       const samples = renderSegments(ed.placed, ed.lookup, ed.pcm.rate)
       const L = samples.length / ed.pcm.rate
       const everywhere = how.scope === "all" && places.length > 1
-      const targets = everywhere ? places.map((p) => (p.cell.id === target.cellId ? take : p)) : [take]
+      const { targets, shown } = stationSaveReach({ placements: allPlaces, take, scope: how.scope })
       // Q6: a piece of a split take is replaced in place, as a piece.
       const atts = take.cell.attachments ?? {}
       const isPiece = Boolean(take.att.pieceOf) || Object.values(atts).some((a) => !a.isDeleted && a.pieceOf === target.audioId)
@@ -434,6 +493,8 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
           replacedStretch: pieceStretchOf(isOpen ? target.audioId : fromAudioId, p.att),
         }
       })
+      // The timeline marks the takes this save replaces until it is done.
+      unmark = markStationSaving(placements.map((p) => ({ cellId: p.cellId, audioId: p.fromAudioId })))
       const res = await saveStationVersion({
         projectId: host.project.id,
         samples,
@@ -444,8 +505,9 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
         getSyncToken: host.getSyncToken,
         where: { fileId: take.fileId, fileName: host.fileName(take.fileId) },
         // Item 30: what changed and where it went, for its History row.
-        changes: { kinds: versionKinds(ed.ops), usedOn: targets.map((p) => p.cell.id) },
+        changes: { kinds: versionKinds(ed.ops), usedOn: shown.map((p) => p.cell.id) },
         mode: how.mode,
+        signal: abort.signal,
       })
       const n = versionOf(take) + 1
       ed.clearDraft()
@@ -461,11 +523,28 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
       const openIdx = targets.findIndex((p) => p.cell.id === target.cellId)
       openInStation({ fileId: take.fileId, cellId: target.cellId, audioId: res.audioIds[Math.max(0, openIdx)] }, { message: text })
     } catch (e) {
-      setMessage(t("editor.station.saveFailed", { message: e instanceof Error ? e.message : String(e) }))
+      // AQU-2836: the draft is untouched on any failure; say so. A dropped or
+      // stalled connection, or Cancel, needs no technical reason after it.
+      // Sam (Nov 30): a save that failed (the upload, most often, on a weak
+      // connection) offers to try again; the edits are all still here. A
+      // Save the person cancelled offers no Retry: they chose to stop it.
+      const text = abort.signal.aborted
+        ? t("editor.station.notSavedKept")
+        : isNetworkFailure(e)
+          ? t("editor.station.notSavedConnection")
+          : t("editor.station.notSavedReason", { message: e instanceof Error ? e.message : String(e) })
+      setMessage(text)
+      if (!abort.signal.aborted) setMessageAction({ text, label: t("common.retry"), run: () => void saveRef.current(how) })
     } finally {
+      unmark?.()
+      if (saveAbort.current === abort) saveAbort.current = null
       setSaving(false)
     }
   }
+
+  // Retry runs the Save of the render it is pressed in, with every edit made since.
+  const saveRef = useRef(save)
+  saveRef.current = save
 
   // A button pressed in the Station that goes away when pressed (Insert ›
   // Record now, Keep, Record again, Delete this, the message's Close), or is
@@ -550,13 +629,13 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
     // is what transcription reads as the speech bounds) and nothing for
     // someone who may not change takes. The key still stops here.
     else if (letter === "k") {
-      if (editable) void ed.keepSelection()
+      if (changeable) void ed.keepSelection()
     }
     // AQU-2668 (board 75 E): with a volume point selected, ⌫ removes the
     // point and never the audio (picking a point clears the audio selection).
-    else if ((k === "Backspace" || k === "Delete") && editable && ed.selPoint != null) void ed.deletePoint(ed.selPoint)
-    else if ((k === "Backspace" || k === "Delete") && editable && !tooLong) ed.deleteSelection()
-    else if (letter === "i" && editable && !tooLong && ed.sel) setInsertOpen(true)
+    else if ((k === "Backspace" || k === "Delete") && changeable && ed.selPoint != null) void ed.deletePoint(ed.selPoint)
+    else if ((k === "Backspace" || k === "Delete") && changeable && !tooLong) ed.deleteSelection()
+    else if (letter === "i" && changeable && !tooLong && ed.sel) setInsertOpen(true)
     // AQU-2493 (review, Nov 9): the source recording shows no Approve button
     // (it is never approved), so A does nothing on it either.
     else if (letter === "a") {
@@ -624,12 +703,12 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
         </p>
       ) : null}
       {ed.status === "error" ? (
-        <StationNote>{t("editor.station.loadFailed")}</StationNote>
+        <StationNote>{t(ed.loadError === "tooLong" ? "editor.station.tooLongToOpen" : "editor.station.loadFailed")}</StationNote>
       ) : (
         <>
           <StationLane
             ed={ed}
-            editable={editable && !rec.busy}
+            editable={changeable && !rec.busy}
             {...(recPart ? { recording: recPart } : {})}
             trackVars={host.trackVars(take.fileId, take.att.slot)}
             // AQU-2235 (merged in): the one rule every surface asks before it
@@ -641,7 +720,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
             // someone who may change takes gets its points and controls.
             {...(levelsShown() ? { hoverLayer: (h: boolean, lane: HTMLElement | null) => <StationLevels ed={ed} lane={lane} hover={h} editable={editable} /> } : {})}
             {...(editable && tooLong ? { editNote: t("editor.station.tooLong") } : {})}
-            {...(editable && !tooLong
+            {...(changeable && !tooLong
               ? {
                   onDelete: ed.deleteSelection,
                   onInsert: () => setInsertOpen((o) => !o),
@@ -660,14 +739,14 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
           <StationOverview ed={ed} trackVars={host.trackVars(take.fileId, take.att.slot)} />
           <StationTransport
             ed={ed}
-            editable={editable && !recording}
+            editable={changeable && !recording}
             locked={recording}
             {...(rec.busy ? { status: <StationRecordBar rec={rec} /> } : {})}
             calm={calm}
             hint={editable ? t("editor.station.hint", { mod: modKey(), hold: isApplePlatform() ? "⌘" : "Ctrl" }) : t("editor.station.hintListen")}
             // AQU-2664 (board 72, evidence 72D): the Even out line, right under
             // the transport in the hint's place.
-            {...(evenLineShown ? { lead: <StationEvenLine host={host} take={take} target={target} ownDb={ed.level.gainDb} editable={editable && !recording} /> } : {})}
+            {...(evenLineShown ? { lead: <StationEvenLine host={host} take={take} target={target} ownDb={ed.level.gainDb} editable={changeable && !recording} /> } : {})}
             onMessage={setMessage}
             // Sam, Nov 30: "nothing tells me the insert is unsaved, and there
             // are no buttons to save with." While changes wait, what is not
@@ -691,6 +770,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
                           saving={saving}
                           locked={recording}
                           onSave={(how) => void save(how)}
+                          onCancelSave={() => saveAbort.current?.abort()}
                           menuOpen={saveMenu}
                           onMenuOpen={setSaveMenu}
                         />

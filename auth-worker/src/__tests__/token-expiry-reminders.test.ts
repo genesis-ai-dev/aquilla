@@ -18,18 +18,19 @@ beforeEach(async () => {
 })
 
 it("sends once in each reminder window, including overlapping sweeps", async () => {
-  for (const days of [15,14,13,8,7,6,5,4,3,2,1,0]) {
+  for (const days of [15,14,13,8,7,6,5,4,3,2,1,0,-1]) {
     await db.prepare("UPDATE api_credentials SET expires_at = now() + (? || ' days')::interval").bind(String(days)).run()
     send.mockClear()
     await Promise.all([run(), run()])
     await run()
-    if ([14,7,3,2,1].includes(days)) {
+    if ([14,7,3,2,1,0].includes(days)) {
       expect(send).toHaveBeenCalledOnce()
       const message = send.mock.calls[0][0]
       expect(message.to).toEqual([email])
-      expect(message.subject).toContain(`within ${days} ${days === 1 ? "day" : "days"}`)
+      expect(message.subject).toContain(days === 0 ? "token expired" : `within ${days} ${days === 1 ? "day" : "days"}`)
       expect(message.text).toContain("aqk_display")
       expect(message.text).toContain("New token")
+      expect(message.text).toContain("/preferences/api-tokens")
       expect(message.text).not.toContain("private-hash")
     } else expect(send).not.toHaveBeenCalled()
   }

@@ -1991,6 +1991,8 @@ CREATE TABLE IF NOT EXISTS api_credentials (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at   TIMESTAMPTZ,
     acknowledged_at TIMESTAMPTZ,
+    expiry_dismissed_at TIMESTAMPTZ,
+    expiry_failed_at TIMESTAMPTZ,
     reminder_days SMALLINT,
     reminder_retry_at TIMESTAMPTZ,
     last_used_at TIMESTAMPTZ,
@@ -2023,25 +2025,6 @@ CREATE INDEX IF NOT EXISTS idx_api_credentials_reminders ON api_credentials(expi
   WHERE revoked_at IS NULL AND expires_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_api_credentials_user ON api_credentials(user_id);
 CREATE INDEX IF NOT EXISTS idx_api_credentials_token_hash ON api_credentials(token_hash);
-
--- No rows by default. A scope alone never opts a credential into escalation.
-CREATE TABLE IF NOT EXISTS token_notice_projects (
-  credential_id UUID NOT NULL REFERENCES api_credentials(id) ON DELETE CASCADE,
-  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  org_id BIGINT,
-  affected JSONB NOT NULL,
-  PRIMARY KEY (credential_id, project_id)
-);
-
-CREATE TABLE IF NOT EXISTS token_notice_deliveries (
-  credential_id UUID NOT NULL,
-  project_id TEXT NOT NULL,
-  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  days SMALLINT NOT NULL,
-  retry_at TIMESTAMPTZ,
-  PRIMARY KEY (credential_id, project_id, user_id, days),
-  FOREIGN KEY (credential_id, project_id) REFERENCES token_notice_projects ON DELETE CASCADE
-);
 
 -- AQU-1180 (0091): agent read trail — one row per agent-facing read CALL (not
 -- per cell), so a leak surfacing later can be traced to the credential that

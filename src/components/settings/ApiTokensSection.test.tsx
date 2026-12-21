@@ -43,12 +43,6 @@ vi.mock("@/lib/sync/cloud-projects", async (importActual) => ({
 }))
 
 import { useFrontierSession } from "@/hooks/useFrontierSession"
-vi.mock("@/lib/frontier/members", () => ({
-  listProjectMembers: vi.fn(async () => [
-    { userId: 3, username: "translator", role: { level: 400 } },
-    { userId: 4, username: "manager", role: { level: 600 } },
-  ]),
-}))
 import { listCredentials, mintCredential, revokeCredential, updateTokenNotice } from "@/lib/sync/credentials"
 import { listUncollectedGrants, revokeUncollectedGrant, type UncollectedGrant } from "@/lib/sync/agent-connect"
 import { listMyOrgs } from "@/lib/frontier/orgs"
@@ -737,23 +731,17 @@ describe("ApiTokensSection", () => {
   })
 })
 
-it("requires explicit acknowledgement and lets an owner name only affected members", async () => {
-  const due = { ...ASK_CREDENTIAL, projectId: PROJECT_MAINTAINER.id, expiresAt: new Date(Date.now() + 86400_000).toISOString() }
-  mockListCredentials.mockResolvedValue([due])
+it("lets owners hide advance reminders and directs them to replace expired credentials", async () => {
+  const due = { ...ASK_CREDENTIAL, expiresAt: new Date(Date.now() + 86400_000).toISOString() }
+  const expired = { ...ASK_CREDENTIAL, id: "old", name: "Expired import", expiresAt: new Date(Date.now() - 86400_000).toISOString() }
+  mockListCredentials.mockResolvedValue([due, expired])
   render(<ApiTokensSection />)
-  fireEvent.click(await screen.findByText(/Private · Set up shared/))
-  fireEvent.click(screen.getByText("Maintainer Project", { selector: "summary" }))
-  const translator = await screen.findByRole("checkbox", { name: "translator" })
-  fireEvent.click(translator)
-  await waitFor(() => expect(translator).toBeChecked())
-  expect(screen.queryByRole("checkbox", { name: "manager" })).toBeNull()
-  expect(updateTokenNotice).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole("button", { name: "Enable project alerts" }))
-  expect(updateTokenNotice).toHaveBeenCalledWith("test-jwt", due.id, { projectId: due.projectId, affected: [3] })
-  await waitFor(() => expect(mockListCredentials).toHaveBeenCalledTimes(2))
-  mockListCredentials.mockResolvedValue([{ ...due, acknowledged: true }])
-  fireEvent.click(await screen.findByRole("button", { name: "I’ll handle this" }))
-  expect(updateTokenNotice).toHaveBeenCalledWith("test-jwt", due.id, { acknowledged: true })
-  fireEvent.click(await screen.findByRole("button", { name: "Withdraw acknowledgement" }))
-  expect(updateTokenNotice).toHaveBeenCalledWith("test-jwt", due.id, { acknowledged: false })
+  const old = (await screen.findByText("Expired import")).closest("li")!
+  expect(within(old).getByText(/Choose New token/)).toBeInTheDocument()
+  expect(within(old).queryByRole("button", { name: "Agent setup" })).toBeNull()
+  mockListCredentials.mockResolvedValue([{ ...due, acknowledged: true }, expired])
+  fireEvent.click(screen.getByRole("button", { name: "Hide reminder until expiry" }))
+  expect(updateTokenNotice).toHaveBeenCalledWith("test-jwt", { id: due.id, acknowledged: true })
+  fireEvent.click(await screen.findByRole("button", { name: "Show reminder again" }))
+  expect(updateTokenNotice).toHaveBeenCalledWith("test-jwt", { id: due.id, acknowledged: false })
 })

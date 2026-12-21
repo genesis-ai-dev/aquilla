@@ -606,3 +606,40 @@ it("directs seven-day reminders to the contributor who owns the token, not the p
   expect(await reminder("viewer")).toEqual({ next: null })
   expect(await reminder("contributor")).toMatchObject({ next: { prefix: credential.tokenPrefix } })
 })
+
+it("keeps expiry notices owner-only and resurfaces dismissed notices on actual failed use, at most daily", async () => {
+  await seedUser(1, "owner")
+  await seedUser(2, "other")
+  const expiresAt = new Date(Date.now() + 86400_000).toISOString()
+  const { token, credential } = await (await mint("owner", { name: "private", mode: "ask", expiresAt })).json() as CreateResponse
+  const db = env.AQUILLA_PG
+  const request = async (who: string, path: string, body?: unknown) => app.request(
+    "/api/v2/credentials/" + path, { headers: authHeader(await jwtFor(who)),
+      ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) }, env,
+  )
+  const read = async (who = "owner") => (await request(who, "next-expiry")).json()
+  const dismiss = (who = "owner") => request(who, "dismiss-expired", { ids: [credential.id] })
+  const acknowledged = { acknowledged: true }
+  expect((await request("other", credential.id + "/acknowledgement", acknowledged)).status).toBe(404)
+  expect((await request("owner", credential.id + "/acknowledgement", acknowledged)).status).toBe(200)
+  expect(await read()).toEqual({ next: null })
+  await db.prepare("UPDATE api_credentials SET expires_at = now() - interval '1 hour'").run()
+  await dismiss("other")
+  expect(await read("other")).toEqual({ next: null })
+  expect(await read()).toEqual({ next: null, expired: [
+    { id: credential.id, prefix: credential.tokenPrefix, oauth: false, retried: false },
+  ] })
+  expect((await dismiss()).status).toBe(200)
+  expect(await read()).toEqual({ next: null })
+  expect(await validateApiCredential(db, token)).toBeNull()
+  expect(await read()).toMatchObject({ expired: [{ retried: true }] })
+  await dismiss()
+  expect(await validateApiCredential(db, token)).toBeNull()
+  expect(await read()).toEqual({ next: null })
+  await db.prepare("UPDATE api_credentials SET expiry_failed_at = now() - interval '25 hours'").run()
+  expect(await validateApiCredential(db, token)).toBeNull()
+  expect(await read()).toMatchObject({ expired: [{ retried: true }] })
+  await db.prepare("UPDATE api_credentials SET revoked_at = now()").run()
+  expect(await validateApiCredential(db, token)).toBeNull()
+  expect(await read()).toEqual({ next: null })
+})

@@ -14,8 +14,8 @@ export interface TokenExpiry {
   oauth: boolean
 }
 
-export type SharedExpiry = { project: string; expiresAt: string; manager: boolean }
-export type ExpiryNotices = { next: TokenExpiry | null; shared?: SharedExpiry[] }
+export type ExpiredToken = { id: string; prefix: string; oauth: boolean; retried: boolean }
+export type ExpiryNotices = { next: TokenExpiry | null; expired?: ExpiredToken[] }
 
 export async function nextTokenExpiry(jwt: string): Promise<ExpiryNotices> {
   const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/credentials/next-expiry`, {
@@ -25,11 +25,9 @@ export async function nextTokenExpiry(jwt: string): Promise<ExpiryNotices> {
   return response.json()
 }
 
-export async function updateTokenNotice(jwt: string, id: string,
-  action: { acknowledged: boolean } | { projectId: string; affected: number[] | null },
-): Promise<void> {
-  const path = "acknowledged" in action ? "acknowledgement" : "notice-project"
-  const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/credentials/${encodeURIComponent(id)}/${path}`, {
+export async function updateTokenNotice(jwt: string, action: { id: string; acknowledged: boolean } | { ids: string[] }) {
+  const path = "ids" in action ? "dismiss-expired" : `${encodeURIComponent(action.id)}/acknowledgement`
+  const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/credentials/${path}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
     body: JSON.stringify(action),
@@ -73,7 +71,6 @@ export interface ApiCredential {
    *  auth-worker omits it, and treating that as a plain token is harmless. */
   oauth?: boolean
   acknowledged?: boolean
-  noticeProjects?: { projectId: string; affected: string[] }[]
 }
 
 export interface MintCredentialInput {

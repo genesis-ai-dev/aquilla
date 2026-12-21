@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { afterEach, expect, it, vi } from "vitest"
-import { nextTokenExpiry } from "@/lib/sync/credentials"
+import { nextTokenExpiry, updateTokenNotice } from "@/lib/sync/credentials"
 import { TokenExpiryBanner } from "./TokenExpiryBanner"
 
-vi.mock("@/lib/sync/credentials", () => ({ nextTokenExpiry: vi.fn() }))
+vi.mock("@/lib/sync/credentials", () => ({ nextTokenExpiry: vi.fn(), updateTokenNotice: vi.fn() }))
 const lookup = vi.mocked(nextTokenExpiry)
 const hour = 3600_000
 function notice(hours: number, oauth = false) {
@@ -16,6 +16,7 @@ function app(account = "alice") {
 
 afterEach(() => {
   lookup.mockReset()
+  vi.mocked(updateTokenNotice).mockReset()
   vi.useRealTimers()
 })
 
@@ -60,12 +61,31 @@ it("stays quiet offline and checks again on reconnect", async () => {
   expect(await screen.findByRole("status")).toBeInTheDocument()
 })
 
-it("shows affected members only project information and no token controls", async () => {
-  lookup.mockResolvedValue({ next: null, shared: [
-    { project: "Book", expiresAt: notice(30).next.expiresAt, manager: false },
-  ] })
+const expired = { id: "cred1", prefix: "aqk_example", retried: false, oauth: false }
+
+it("shows one dismissal for expired tokens, links to settings, and saves only the displayed IDs", async () => {
+  lookup.mockResolvedValue({ next: null, expired: [expired, { ...expired, id: "cred2", oauth: true }] })
   render(app())
-  expect(await screen.findByRole("status")).toHaveTextContent(/Book.*Contact your project administrator/)
-  expect(screen.queryByRole("link")).toBeNull()
-  expect(screen.queryByText(/aqk_|API token/)).toBeNull()
+  expect(await screen.findByRole("status")).toHaveTextContent(/expired API tokens.*New token.*Reconnect/)
+  expect(screen.getByRole("link", { name: "Manage API tokens" })).toHaveAttribute("href", "/preferences/api-tokens")
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+  await waitFor(() => expect(screen.queryByRole("status")).toBeNull())
+  expect(updateTokenNotice).toHaveBeenCalledWith("alice", { ids: ["cred1", "cred2"] })
+})
+
+it("switches to the expired message at the deadline and reports a later failed use", async () => {
+  vi.useFakeTimers()
+  const deadline = Date.now() + hour
+  lookup.mockImplementation(async () => Date.now() < deadline ? notice((deadline - Date.now()) / hour) : { next: null, expired: [expired] })
+  render(app())
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(hour + 200) })
+  expect(screen.getByRole("status")).toHaveTextContent(/has expired/)
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(screen.queryByRole("status")).toBeNull()
+  lookup.mockResolvedValue({ next: null, expired: [{ ...expired, retried: true }] })
+  await act(async () => { await vi.advanceTimersByTimeAsync(hour) })
+  expect(screen.getByRole("status")).toHaveTextContent(/request failed/)
 })

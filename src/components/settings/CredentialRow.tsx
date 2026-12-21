@@ -6,6 +6,7 @@
 // at all) has to be legible at a glance, which is display logic with its own
 // rules, not list plumbing.
 
+import { useState } from "react"
 import { Building2, Eye, Folder, Globe, Pencil } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { fmtShortCalendarDate } from "@/lib/format-date"
@@ -14,8 +15,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import type { OrgSummary } from "@/lib/frontier/orgs"
 import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
-import type { ApiCredential, CredentialMode } from "@/lib/sync/credentials"
-import { TokenNoticeControls } from "./TokenNoticeControls"
+import { updateTokenNotice, type ApiCredential, type CredentialMode } from "@/lib/sync/credentials"
 import { scopeLabel, type CredentialScope } from "./credential-scope"
 
 /** The scope chip: an icon for the KIND of reach (whole org / one project /
@@ -73,9 +73,11 @@ export function CredentialRow({
 }) {
   const t = useT()
   const { locale } = useI18n()
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
   const revoked = Boolean(credential.revokedAt)
   const expired =
-    !revoked && Boolean(credential.expiresAt) && new Date(credential.expiresAt!).getTime() < Date.now()
+    !revoked && Boolean(credential.expiresAt) && new Date(credential.expiresAt!).getTime() <= Date.now()
   // AQU-1242: on a read-only token the mode badge would be a lie by omission —
   // `mode` is never consulted, so showing "ask" suggests writes are merely
   // gated rather than impossible. One badge, the true one.
@@ -127,13 +129,30 @@ export function CredentialRow({
             </>
           ) : null}
         </p>
-        {!expired && !revoked && credential.expiresAt && (
-          <TokenNoticeControls jwt={jwt} credential={credential} projects={projects} refresh={refresh} />
+        {expired && <p className="text-xs text-muted-foreground">
+          {t(credential.oauth ? "onboarding.apiTokens.reconnect" : "onboarding.apiTokens.replace")}
+        </p>}
+        {!revoked && !expired && credential.expiresAt && Date.parse(credential.expiresAt) <= Date.now() + 14 * 86400_000 && (
+          <Button size="sm" variant="outline" disabled={saving} onClick={async () => {
+            setSaving(true)
+            setFailed(false)
+            try {
+              await updateTokenNotice(jwt, { id: credential.id, acknowledged: !credential.acknowledged })
+              refresh()
+            } catch {
+              setFailed(true)
+            } finally {
+              setSaving(false)
+            }
+          }}>
+            {t(credential.acknowledged ? "onboarding.apiTokens.resume" : "onboarding.apiTokens.acknowledge")}
+          </Button>
         )}
+        {failed && <p role="alert">{t("onboarding.apiTokens.noticeFailed")}</p>}
       </div>
       {!revoked && (
         <div className="flex shrink-0 items-center gap-1">
-          {!credential.oauth && (
+          {!expired && !credential.oauth && (
             <Button size="sm" variant="ghost" onClick={onShowInstructions}>
               {t("onboarding.apiTokens.agentSetupButton")}
             </Button>

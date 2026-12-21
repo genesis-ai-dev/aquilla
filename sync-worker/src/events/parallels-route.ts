@@ -20,7 +20,14 @@
 import { verifyTokenForProject } from "../auth"
 import { canReadRequestedLane, visibleLanesForRead } from "./lane-read-wall"
 import { loadCorpus } from "../lib/branching-search/corpus"
-import { findParallels, PARALLEL_DEFAULTS, type ParallelMatch } from "../lib/parallels/find-parallels"
+import {
+  findParallels,
+  PARALLEL_DEFAULTS,
+  prepareParallels,
+  type ParallelCorpusCell,
+  type ParallelMatch,
+  type PreparedParallels,
+} from "../lib/parallels/find-parallels"
 
 export interface ParallelsEnv {
   AQUILLA_PG?: AquillaDb
@@ -38,6 +45,38 @@ export const MAX_PARALLEL_CELLS = 500
 export interface ParallelsResponse {
   /** cellId → its parallels, best first. A cell with none is absent. */
   parallels: Record<string, ParallelMatch[]>
+}
+
+// The index of a project's source text, kept in this isolate between requests.
+// A file asks about its verses over several requests and each one would
+// otherwise index the whole project again, which for a whole Bible is most of
+// the request. The key moves with the source (its cell count and its newest
+// event), so an import or a source edit builds a new one. Only source text is
+// kept; translations come from the corpus each request reads.
+const KEPT_INDEXES = 2
+const indexes = new Map<string, PreparedParallels>()
+
+function preparedFor(key: string, cells: readonly ParallelCorpusCell[]): PreparedParallels {
+  const kept = indexes.get(key)
+  if (kept) {
+    // Most recently used last.
+    indexes.delete(key)
+    indexes.set(key, kept)
+    return kept
+  }
+  const built = prepareParallels(cells)
+  indexes.set(key, built)
+  while (indexes.size > KEPT_INDEXES) {
+    const oldest = indexes.keys().next().value
+    if (oldest === undefined) break
+    indexes.delete(oldest)
+  }
+  return built
+}
+
+/** Test seam. */
+export function clearParallelIndexesForTest(): void {
+  indexes.clear()
 }
 
 export async function handleParallelsRequest(
@@ -100,10 +139,14 @@ export async function handleParallelsRequest(
     return new Response("corpus load failed", { status: 500 })
   }
 
+  const indexKey = [
+    projectId, corpus.upstreamProjectId ?? "", corpus.cells.length, corpus.corpusEventMax ?? "",
+  ].join("\0")
   const found = findParallels(
     corpus.cells,
     cellIds.map((cellId) => ({ fileId, cellId })),
     PARALLEL_DEFAULTS,
+    preparedFor(indexKey, corpus.cells),
   )
   const parallels: ParallelsResponse["parallels"] = {}
   for (const [cellId, matches] of found) parallels[cellId] = matches

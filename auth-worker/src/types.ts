@@ -1,39 +1,13 @@
 // Shared types for the aquilla-identity worker.
-// Browser integration tests import Env without the worker's ambient globals.
-import type { DurableObjectNamespace, Hyperdrive, KVNamespace, R2Bucket } from "@cloudflare/workers-types"
-import type { AquillaDb } from "../../db/shim/postgres"
+//
 import type { RequestMemo } from "./lib/request-memo"
+import type { EmailService } from "./services/email"
 //
 // A single Postgres database (Neon) owns everything codex-web touches —
 // identity, orgs, projects, members, invites, plus the file/cell projections
 // the sync worker writes. Schema lives in `db/postgres/schema.sql`.
 
-/**
- * Minimal surface of the Cloudflare Email Service `send_email` binding
- * (public beta 2026-04). The pinned @cloudflare/workers-types predates
- * Email Service — its legacy `SendEmail` type only accepts an
- * `EmailMessage` — so just the object-form `send()` we call is typed here.
- */
-export interface EmailService {
-  send(message: {
-    from: string
-    to: string[]
-    subject: string
-    html?: string
-    text?: string
-    /** Where replies go. Our `from` is an unmonitored `noreply@`, so set this
-     *  to a routed inbox (support@…) or a reply lands nowhere. Workers-binding
-     *  field is camelCase `replyTo` (REST is `reply_to`). */
-    replyTo?: string
-    /** Files sent with the message. The whole message may not pass 5 MiB. */
-    attachments?: {
-      content: string | ArrayBuffer | ArrayBufferView
-      filename: string
-      type: string
-      disposition: "attachment" | "inline"
-    }[]
-  }): Promise<{ messageId: string }>
-}
+export type { EmailService }
 
 export interface Env {
   /** The Postgres (Neon) handle, served by the shim in db/shim/postgres.ts.

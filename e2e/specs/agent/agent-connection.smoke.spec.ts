@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto"
 import { makePostgres } from "../../../db/shim/postgres"
-import { sendTokenExpiryReminders } from "../../../auth-worker/src/lib/token-expiry-reminders"
-import type { Env } from "../../../auth-worker/src/types"
+import { sendTokenExpiryReminders, type TokenExpiryReminderEnv } from "../../../auth-worker/src/lib/token-expiry-reminders"
 import { test, expect } from "../../helpers/multi-user"
 import { jwtFor, seedProjectWithFile } from "../../helpers/seed-project"
 import { AgentConnectionPage } from "../../helpers/page-objects/AgentConnectionPage"
@@ -217,13 +216,13 @@ test("token reminders record the whole digest and do not repeat across UTC days"
   try {
     const { later, upcoming, expired } = await seedReminders(db, alice.username)
     const messages: string[] = []
-    const env = {
+    const env: TokenExpiryReminderEnv = {
       AQUILLA_PG: db, ENVIRONMENT: "production", WRANGLER_LOCAL: "0",
-      EMAIL: { send: async (mail: { text: string }) => {
-        messages.push(mail.text)
+      EMAIL: { send: async (mail) => {
+        messages.push(mail.text ?? "")
         return { messageId: "local-fixture" }
       } },
-    } as unknown as Env
+    }
     await sendTokenExpiryReminders(env)
     expect(messages).toHaveLength(1)
     expect(messages[0]).toContain(upcoming.tokenPrefix)

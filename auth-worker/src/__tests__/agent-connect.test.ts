@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test"
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import app from "../index"
 import { seedUser, jwtFor, authHeader } from "./helpers/db"
 import { sha256Hex, validateApiCredential } from "../../../db/shared/api-credentials"
@@ -34,7 +34,7 @@ describe("browser authorization → existing credential consumer", () => {
     const jwt = await seed(); const request = await start()
     expect(request.verification_uri_complete).toContain("/connect-agent#user_code=")
     expect(request.verification_uri_complete).not.toContain(request.device_code)
-    expect(await (await post("request", { user_code: request.user_code }, jwt)).json()).toMatchObject({ agentName: "Test agent", mode: "ask" })
+    expect(await (await post("request", { user_code: request.user_code }, jwt)).json()).toMatchObject({ serverTime: expect.any(Number), agentName: "Test agent", mode: "ask" })
     expect(await (await approve(request.user_code, jwt)).json()).toEqual({ status: "approved" })
     const response = await poll(request.device_code)
     expect(response.status).toBe(200)
@@ -97,6 +97,8 @@ describe("browser authorization → existing credential consumer", () => {
     expect(await grants(jwt)).toEqual([])
     await approve(request.user_code, jwt)
     const [grant] = await grants(jwt)
+    expect(await (await app.request("/api/v2/agent-connect/grants", { headers: authHeader(jwt) }, env)).json())
+      .toMatchObject({ serverTime: expect.any(Number) })
     expect(grant).toMatchObject({ agentName: "Test agent", mode: "ask", projectId: "p", orgId: null })
     // The listed id must not work as the device code.
     expect((await poll(grant.id)).status).toBe(400)
@@ -241,4 +243,19 @@ describe("browser authorization → existing credential consumer", () => {
     expect(response.status).toBe(200)
     expect((await post("device_authorization", { client_id: "unknown", agent_name: "CLI" })).status).toBe(400)
   })
+})
+
+it("still returns a usable device request when old authorization cleanup fails", async () => {
+  const jwt = await seed()
+  const db = env.AQUILLA_PG
+  const prepare = db.prepare.bind(db)
+  const spy = vi.spyOn(db, "prepare").mockImplementation(sql => {
+    if (sql.includes("DELETE FROM agent_authorizations WHERE expires_at")) throw new Error("pruning unavailable")
+    return prepare(sql)
+  })
+  try {
+    const request = await start()
+    expect((await approve(request.user_code, jwt)).status).toBe(200)
+    expect((await poll(request.device_code)).status).toBe(200)
+  } finally { spy.mockRestore() }
 })

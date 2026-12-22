@@ -264,6 +264,35 @@ describe("file.timing.set projection (pre-merge round: file-level timing mode)",
   })
 })
 
+// COMEANDSEE slice 2 (Q84): a Dub's own Delivers, one files.meta key.
+describe("file.delivers.set projection (COMEANDSEE slice 2)", () => {
+  it("is project-lead-gated and non-chain-mutating", async () => {
+    const { REQUIRED_ROLE } = await import("../events/role-policy")
+    const { isChainMutatingKind } = await import("../events/event-projection")
+    expect(REQUIRED_ROLE["file.delivers.set"]).toBe(500)
+    expect(isChainMutatingKind("file.delivers.set")).toBe(false)
+  })
+
+  it("merges delivers into files.meta and advances event_id", () => {
+    const { db, recorded } = makeRecordingDb()
+    const touches = buildEventProjectionStmts(
+      db,
+      makeEvent("file.delivers.set", { delivers: "text_and_audio" }, { cellId: null }),
+      [],
+    )
+    expect(touches).toEqual(["files"])
+    expect(recorded[0].sql).toContain("jsonb_build_object('delivers'")
+    expect(recorded[0].args).toEqual(["text_and_audio", "evt-1", "f1", "p1"])
+  })
+
+  it("removes the key when null — a Dub delivers Audio again", () => {
+    const { db, recorded } = makeRecordingDb()
+    buildEventProjectionStmts(db, makeEvent("file.delivers.set", { delivers: null }, { cellId: null }), [])
+    expect(recorded[0].sql).toContain("- 'delivers'")
+    expect(recorded[0].args).toEqual(["evt-1", "f1", "p1"])
+  })
+})
+
 // Stage 1 (first-class timeline tracks). These drive buildEventProjectionStmts
 // directly, which IS the rebuild path — rebuild.ts replays history through the
 // same function — so a separate rebuild test would assert the same call twice.

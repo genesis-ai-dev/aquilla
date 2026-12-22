@@ -2,7 +2,7 @@ import * as passwordUtil from "../utils/password"
 import { env } from "cloudflare:test"
 import { describe, it, expect, vi } from "vitest"
 import app from "../index"
-import { sha256Hex } from "../../../db/shared/api-credentials"
+import { mintApiToken, sha256Hex, validateApiCredential } from "../../../db/shared/api-credentials"
 
 // End-to-end coverage for the account-recovery path. The /reset-password PAGE
 // (AQU-270) and the SPA edge fallback already make the email link reachable;
@@ -289,7 +289,7 @@ describe("password reset — verify", () => {
     await seedToken(credentials.username, credentials.token, soon())
     const prepare = env.AQUILLA_PG.prepare.bind(env.AQUILLA_PG)
     const spy = vi.spyOn(env.AQUILLA_PG, "prepare").mockImplementation(sql => {
-      if (sql.includes("SELECT expires_at FROM password_reset_tokens")) throw new Error("simulated database outage")
+      if (sql.includes("FROM password_reset_tokens") && sql.includes("SELECT expires_at")) throw new Error("simulated database outage")
       return prepare(sql)
     })
     try {
@@ -513,4 +513,168 @@ it("rolls back password, generation and reset-link consumption when a recovery s
   } finally { await env.AQUILLA_PG.prepare("ALTER TABLE activity_logs DROP CONSTRAINT audit_reject_reset").run() }
   expect((await reqJson("/api/v2/auth/password-reset/reset", { token:"rollback-link", username:"rollbackreset", new_password:"replacement-password-1" })).status).toBe(200)
   expect(await env.AQUILLA_PG.prepare("SELECT revoked_at IS NOT NULL AS revoked FROM api_credentials WHERE token_hash='audit-reset-hash'").first()).toEqual({revoked:true})
+})
+
+it("confirms a successful reset once and accepts only credentials minted afterwards", async () => {
+  const username = "resetnotice"
+  const email = "resetnotice@example.com"
+  await register(username, email, "original-password-1")
+  await seedToken(username, "notice-link", soon())
+  async function issueToken() {
+    const minted = await mintApiToken()
+    await env.AQUILLA_PG.prepare(
+      `INSERT INTO api_credentials(id,user_id,name,token_prefix,token_hash,mode)
+       SELECT ?,id::text,'notice',?,?,'ask' FROM users WHERE username=?`,
+    ).bind(crypto.randomUUID(), minted.tokenPrefix, minted.tokenHash, username).run()
+    return minted.token
+  }
+  const old = await issueToken()
+  expect(await validateApiCredential(env.AQUILLA_PG, old)).not.toBeNull()
+  const send = vi.fn(async () => ({ messageId: "confirmation" }))
+  const reset = (token: string) => app.request("/api/v2/auth/password-reset/reset", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, token, new_password: "replacement-password-1" }),
+  }, { ...env, EMAIL: { send } })
+  expect((await reset("wrong-link")).status).toBe(400)
+  expect(send).not.toHaveBeenCalled()
+  expect((await reset("notice-link")).status).toBe(200)
+  expect(send).toHaveBeenCalledOnce()
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({
+    to: [email],
+    text: expect.stringMatching(/revoked all your API tokens.*Reconnect.*Preferences → API tokens/s),
+  }))
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({
+    text: expect.stringContaining("https://aquilla.app/login?next=%2Fpreferences%2Fapi-tokens"),
+  }))
+  expect(await validateApiCredential(env.AQUILLA_PG, old)).toBeNull()
+  expect(await validateApiCredential(env.AQUILLA_PG, await issueToken())).not.toBeNull()
+})
+
+it("reports first-password setup only for verified account setup links", async () => {
+  await register("origincheck", "origincheck@example.com", "old-password-1")
+  await seedToken("origincheck", "validtoken1234567890", soon())
+  const verify = async () => (await reqJson("/api/v2/auth/password-reset/verify", {
+    token: "validtoken1234567890", username: "origincheck",
+  })).json()
+  expect(await verify()).toMatchObject({ setup: false })
+  await env.AQUILLA_PG.prepare("UPDATE password_reset_tokens SET origin = 'account_setup'").run()
+  expect(await verify()).toMatchObject({ setup: true, hasActiveTokens: false })
+})
+
+it.each(["verify", "reset"])("preserves a newer recovery link when an expired link reaches %s", async action => {
+  const username = "freshlink"
+  await register(username, "freshlink@aquilla.app", "old-password-1")
+  await seedToken(username, "expired-old-link", "2000-01-01T00:00:00Z")
+  await seedToken(username, "newer-working-link", soon())
+  expect((await reqJson("/api/v2/auth/password-reset/" + action, {
+    username, token: "expired-old-link", new_password: "replacement-password-1",
+  })).status).toBe(400)
+  expect((await reqJson("/api/v2/auth/password-reset/verify", {
+    username, token: "newer-working-link",
+  })).status).toBe(200)
+})
+
+it("warns and confirms when first password setup actually revokes an existing integration", async () => {
+  const username = "setupowner"
+  await register(username, "setupowner@aquilla.app", "old-password-1")
+  const token = "setup-owner-link"
+  await seedToken(username, token, soon())
+  const db = env.AQUILLA_PG
+  await db.prepare("UPDATE password_reset_tokens SET origin = 'account_setup'").run()
+  await db.prepare(`INSERT INTO api_credentials(id,user_id,name,token_prefix,token_hash,mode)
+    SELECT gen_random_uuid(),id::text,'existing','display','setup-test','ask' FROM users WHERE username=?`).bind(username).run()
+  const verify = await reqJson("/api/v2/auth/password-reset/verify", { username, token })
+  expect.soft(await verify.json()).toMatchObject({ setup: true, hasActiveTokens: true })
+  const send = vi.fn(async () => ({ messageId: "sent" }))
+  const response = await app.request("/api/v2/auth/password-reset/reset", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, token, new_password: "replacement-password-1" }),
+  }, { ...env, EMAIL: { send } })
+  expect(await response.json()).toMatchObject({ tokensRevoked: true })
+  expect(send).toHaveBeenCalledOnce()
+  expect(await db.prepare("SELECT email_verified_at IS NOT NULL AS verified FROM users WHERE username=?").bind(username).first()).toEqual({ verified: true })
+})
+
+it("preserves the last working link when saving a replacement fails", async () => {
+  const db = env.AQUILLA_PG
+  await register("linkrollback", "linkrollback@aquilla.app", "old-password-1")
+  await seedToken("linkrollback", "working-link", soon())
+  await db.prepare("ALTER TABLE password_reset_tokens ADD CONSTRAINT reject_new_link CHECK (email_at_issue IS NULL)").run()
+  try {
+    const response = await reqJson("/api/v2/auth/password-reset/request", { email: "linkrollback@aquilla.app" })
+    expect(response.status).toBe(200)
+    expect((await reqJson("/api/v2/auth/password-reset/verify", {
+      username: "linkrollback", token: "working-link",
+    })).status).toBe(200)
+  } finally {
+    await db.prepare("ALTER TABLE password_reset_tokens DROP CONSTRAINT reject_new_link").run()
+  }
+})
+
+it.each(["address", "password method", "session version"])("discards queued recovery work when the %s changes before the lock", async change => {
+  const db = env.AQUILLA_PG
+  const email = "queued@aquilla.app"
+  expect((await register("queued", email, "old-password-1")).status).toBe(200)
+  const send = vi.fn(async () => ({ messageId: "mock" }))
+  const transaction = db.transaction!.bind(db)
+  const spy = vi.spyOn(db, "transaction").mockImplementationOnce(async work => {
+    await db.prepare(change === "address"
+      ? "UPDATE users SET email = 'updated@aquilla.app' WHERE username = 'queued'"
+      : change === "password method"
+        ? "UPDATE users SET password_login_disabled = true WHERE username = 'queued'"
+        : "UPDATE users SET session_version = session_version + 1 WHERE username = 'queued'").run()
+    await seedToken("queued", "newer-link", new Date(Date.now() + 3600000).toISOString())
+    return transaction(work)
+  })
+  try {
+    const response = await app.request("/api/v2/auth/password-reset/request", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }),
+    }, { ...env, EMAIL: { send } })
+    expect(response.status).toBe(200)
+    expect(spy).toHaveBeenCalled()
+    expect(await db.prepare("SELECT token_hash FROM password_reset_tokens").all().then(r => r.results))
+      .toEqual([{ token_hash: await sha256Hex("newer-link") }])
+    expect(send).not.toHaveBeenCalled()
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+it("keeps a more recent recovery link when an older job runs late for the same mailbox", async () => {
+  const db = env.AQUILLA_PG
+  const email = "delayed@aquilla.app"
+  expect((await register("delayed", email, "old-password-1")).status).toBe(200)
+  const send = vi.fn(async () => ({ messageId: "mock" }))
+  const transaction = db.transaction!.bind(db)
+  const spy = vi.spyOn(db, "transaction").mockImplementationOnce(async work => {
+    await seedToken("delayed", "latest-link", soon())
+    return transaction(work)
+  })
+  try {
+    const response = await app.request("/api/v2/auth/password-reset/request", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }),
+    }, { ...env, EMAIL: { send } })
+    expect(response.status).toBe(200)
+    expect(spy).toHaveBeenCalled()
+    expect(await db.prepare("SELECT token_hash FROM password_reset_tokens").first())
+      .toEqual({ token_hash: await sha256Hex("latest-link") })
+    expect(send).not.toHaveBeenCalled()
+  } finally { spy.mockRestore() }
+})
+
+it.each(["suppression", "provider failure"])("does not record successful reset delivery after %s", async outcome => {
+  const email = "undelivered@aquilla.app"
+  expect((await register("undelivered", email, "old-password-1")).status).toBe(200)
+  const send = vi.fn(async () => {
+    if (outcome === "provider failure") throw new Error("unavailable")
+    return { messageId: "" }
+  })
+  const response = await app.request("/api/v2/auth/password-reset/request", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }),
+  }, { ...env, EMAIL: { send } })
+  expect(response.status).toBe(200)
+  expect(send).toHaveBeenCalledOnce()
+  expect(await env.AQUILLA_PG.prepare("SELECT description FROM activity_logs WHERE activity_type = 'password_reset_requested'").first())
+    .toEqual({ description: "Password reset email delivery unconfirmed" })
 })

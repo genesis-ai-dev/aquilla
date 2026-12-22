@@ -36,15 +36,22 @@ interface OrgDefaultSourceProps {
   disabled?: boolean
   /** true → follow the organization (clear the project's value). */
   onChange: (inherit: boolean) => void
+  /** The other choice's text, when it is not "Set for this project" — a
+   *  file's own Delivers over its language's reads "Set for this file"
+   *  (question 276, Sam, Dec 10). */
+  customOptionLabel?: string
+  /** The menu's accessible name, when it is not about a project setting. */
+  ariaLabel?: string
+  triggerClassName?: string
 }
 
 export function OrgDefaultSource({
-  id, settingLabel, inherited, orgOptionLabel, disabled, onChange,
+  id, settingLabel, inherited, orgOptionLabel, disabled, onChange, customOptionLabel, ariaLabel, triggerClassName,
 }: OrgDefaultSourceProps) {
   const t = useT()
   const items = [
     { value: "inherit", label: orgOptionLabel },
-    { value: "custom", label: t("projectSettings.validation.customOption") },
+    { value: "custom", label: customOptionLabel ?? t("projectSettings.validation.customOption") },
   ]
   const current = inherited ? "inherit" : "custom"
   return (
@@ -60,8 +67,8 @@ export function OrgDefaultSource({
       <SelectTrigger
         id={id}
         data-testid={id}
-        className="w-56 bg-background"
-        aria-label={t("projectSettings.mediaDefaults.sourceAria", { setting: settingLabel })}
+        className={triggerClassName ?? "w-56 bg-background"}
+        aria-label={ariaLabel ?? t("projectSettings.mediaDefaults.sourceAria", { setting: settingLabel })}
       >
         <SelectValue />
       </SelectTrigger>

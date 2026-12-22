@@ -1,4 +1,4 @@
--- Migration 0234: an organization's own uploaded image (q307).
+-- Migration 0241: an organization's own uploaded image (q307).
 --
 -- `image_key` names the image's object in the SNAPSHOTS R2 bucket under
 -- `org-images/<orgId>/<image_key>`: a random id plus the file's extension

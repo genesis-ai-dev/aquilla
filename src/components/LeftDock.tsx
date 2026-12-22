@@ -250,7 +250,7 @@ export function LeftDock({
   // only seen in the overlay that slides out over the page, so it renders open
   // there on the last-used tab. A tab picked in the overlay is shown without
   // pinning (for the rest of this collapse); Keep open pins the tab on show.
-  // The panel stays mounted from the first slide-out until the dock is pinned.
+  // The panel stays mounted once it has been seen.
   const dockStrip = useDockStrip()
   const stripMode = Boolean(dockStrip?.strip) && activeTab === null
   const [peekTab, setPeekTab] = useState<DockTab | null>(null)

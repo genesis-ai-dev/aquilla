@@ -260,12 +260,11 @@ export function AppShell({
   const [peekWanted, setPeekWanted] = useState(false)
   if (!stripMode && peekWanted) setPeekWanted(false)
   const peeking = stripMode && peekWanted
-  // The overlay's panel is mounted the first time it slides out and then
-  // stays until the dock is pinned, so a search, a filter or a window opened
-  // from it (New voice, recording) survives the sidebar sliding back.
+  // The panel is mounted the first time it is seen, open or slid out, and
+  // then stays, so a search, a filter or a window opened from it (New voice,
+  // recording) survives the sidebar sliding back or being closed.
   const [peekContent, setPeekContent] = useState(false)
-  if (peeking && !peekContent) setPeekContent(true)
-  if (!stripMode && peekContent) setPeekContent(false)
+  if ((peeking || !stripMode) && !peekContent) setPeekContent(true)
   const overlayRef = useRef<HTMLDivElement | null>(null)
   const expandRef = useRef<HTMLButtonElement | null>(null)
   const peekTimer = useRef<ReturnType<typeof setTimeout> | null>(null)

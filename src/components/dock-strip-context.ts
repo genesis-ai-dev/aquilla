@@ -13,8 +13,8 @@ export interface DockStripValue {
   /** The dock is closed (not the sheet of a narrow window). LeftDock is then shown
    *  only inside the overlay, so it renders open there. */
   strip: boolean
-  /** The overlay's panel content should be mounted: from the first time it
-   *  slides out until the dock is pinned. */
+  /** The overlay's panel content should be mounted: from the first time
+   *  it is seen, open or slid out, so what was typed in it is kept. */
   contentShown: boolean
   /** LeftDock registers how to pin the dock open (`null` on unmount). */
   setPin: (pin: (() => void) | null) => void

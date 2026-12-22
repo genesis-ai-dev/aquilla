@@ -74,6 +74,27 @@ describe("AppShell collapsed strip overlay", () => {
     window.matchMedia = originalMatchMedia
   })
 
+  it("keeps what was typed in a panel when the sidebar is closed with its button", () => {
+    const shell = (closed: boolean) => (
+      <MemoryRouter initialEntries={["/project/p1/editor"]}>
+        <AppShell
+          header={<div>header</div>}
+          statusBar={null}
+          leftDock={<LeftDock activeTab={closed ? null : "files"} restoreTab="files" onActiveTabChange={vi.fn()} filesPanel={<input aria-label="Filter" />} agentPanel={<div />} searchPanel={<div />} />}
+          railCollapsed={closed}
+          dockStorageKey="p1"
+          main={<div data-testid="page">page</div>}
+        />
+      </MemoryRouter>
+    )
+    const { rerender } = render(shell(false))
+    fireEvent.change(screen.getByLabelText("Filter"), { target: { value: "Sea" } })
+    rerender(shell(true))
+    expect(screen.getByLabelText("Filter")).toHaveValue("Sea")
+    rerender(shell(false))
+    expect(screen.getByLabelText("Filter")).toHaveValue("Sea")
+  })
+
   it("opens only after the pointer rests on the strip, so passing over does nothing", () => {
     renderStrip()
     enter(strip())

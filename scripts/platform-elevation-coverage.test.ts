@@ -416,6 +416,7 @@ const LEDGER: Record<string, LedgerState> = {
   "org-access-lanes.ts": "decides", // AQU-2322 (one lane grant row at a time; projectElevationDenial after the visibility gate)
   "org-access.ts": "decides", // AQU-2318 follow-up (pending invites on the access tree, gated like the invite lists)
   "org-files.ts": "decides", // orgLevelWithoutUnelevatedAdmin + roleWithoutUnelevatedAdmin on org files tree & project subscriptions
+  "org-image.ts": "decides", // AQU-3014 (upload and remove the org picture; orgLevelWithoutUnelevatedAdmin). The GET is public by design.
   "org-settings.ts": "decides", // D7 (the org's live vendor keys)
   "orgs.ts": "decides",
   "project-members.ts": "decides", // AQU-1322's original eleven

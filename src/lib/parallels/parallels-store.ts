@@ -203,6 +203,12 @@ export function useActiveParallelCell(): ActiveParallelCell | null {
   return useSyncExternalStore(subscribeActive, () => activeCell)
 }
 
+/** The address of the verse the panel is about, and nothing else: a component
+ *  reading this is not re-rendered as that verse is typed in. */
+export function useActiveParallelLabel(): string | null {
+  return useSyncExternalStore(subscribeActive, () => activeCell?.label ?? null)
+}
+
 /** Whether this row is the verse the panel is about. Re-renders only the two
  *  rows whose answer changes. */
 export function useIsActiveParallelCell(cellId: string): boolean {

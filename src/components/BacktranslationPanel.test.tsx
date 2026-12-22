@@ -1,8 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import type { ComponentProps } from "react"
 import { I18nProvider } from "@/lib/i18n/I18nProvider"
 import { BacktranslationPanel } from "./BacktranslationPanel"
+import { LiveBacktranslationPanel } from "./LiveBacktranslationPanel"
+import type { FastBtReading, GlossQuery } from "@/lib/completion/fastbt"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { expectClickNote, expectDisabledNote } from "@/test-utils/tooltip"
 import type { CellData } from "@/hooks/useCells"
@@ -53,6 +55,38 @@ function renderPanel(over: Partial<ComponentProps<typeof BacktranslationPanel>> 
 }
 
 describe("BacktranslationPanel", () => {
+  it("ignores a late prediction after the draft changes and keeps the correction visible", async () => {
+    const panel = (query: GlossQuery, text: string) => (
+      <I18nProvider>
+        <TooltipProvider delay={0}>
+          <LiveBacktranslationPanel
+            cell={cell()} visibleTranslated={text} query={query}
+            editable alignmentOpen={false} onAlignmentOpenChange={vi.fn()}
+            alignmentModel={null} showAlignment={false}
+          />
+        </TooltipProvider>
+      </I18nProvider>
+    )
+    const reading = (text: string): FastBtReading => ({
+      text, semantic: text, sentences: [], words: [], phrases: [],
+    })
+    let finish!: (value: FastBtReading) => void
+    const first = vi.fn(() => new Promise<FastBtReading>(resolve => { finish = resolve }))
+    const view = render(panel({ text: "", corrected: false, predict: first }, "maison"))
+    await waitFor(() => expect(first).toHaveBeenCalledOnce())
+    view.rerender(panel({
+      text: "my dwelling", corrected: true, stale: true,
+      predict: async () => reading("my house"),
+    }, "ma maison"))
+    expect(screen.getByText("my dwelling")).toBeTruthy()
+    const explore = await screen.findByRole("button", { name: /alternative readings/i })
+    await act(async () => finish(reading("obsolete")))
+    fireEvent.click(explore)
+    expect(screen.getByText("my house")).toBeTruthy()
+    expect(screen.queryByText("obsolete")).toBeNull()
+    expect(screen.getByText("my dwelling")).toBeTruthy()
+  })
+
   it("offers Generate back-translation when there is a translation and no reading", () => {
     renderPanel()
     expect(screen.getByRole("button", { name: /generate back-translation/i })).toBeTruthy()
@@ -68,6 +102,74 @@ describe("BacktranslationPanel", () => {
     renderPanel({ statisticalGloss: "house of him" })
     expect(screen.getByRole("heading", { name: /statistical gloss/i })).toBeTruthy()
     expect(screen.getByText("house of him")).toBeTruthy()
+  })
+
+  it.each([
+    { props: { glossLoading: true }, role: "status" },
+    { props: { glossError: true }, role: "alert" },
+  ])("announces the gloss $role separately from too little evidence", ({ props, role }) => {
+    renderPanel(props)
+    expect(screen.getByRole(role)).toBeTruthy()
+    expect(screen.queryByText(/translate a few more lines/i)).toBeNull()
+    expect(screen.queryByRole("button", { name: /alternative readings/i })).toBeNull()
+  })
+
+  it("shows local suggestions on request and keeps the saved correction in the editor", () => {
+    const onSaveGloss = vi.fn()
+    const onSaveBacktranslation = vi.fn()
+    renderPanel({
+      statisticalGloss: "his dwelling",
+      glossCorrected: true,
+      glossStale: true,
+      isBacktranslationConfigured: false,
+      onSaveGloss,
+      onSaveBacktranslation,
+      fastBt: {
+        text: "house of him",
+        semantic: "his house",
+        sentences: ["his house", "his home", "his home", "house of him"],
+        words: [{ input: "maison", selected: "house", alternatives: ["house", "home"] }],
+        phrases: [
+          { input: "de lui", output: "his", pairedRows: 3, inputRows: 5, state: "sparse" },
+          { input: "de lui", output: "his", pairedRows: 3, inputRows: 5, state: "sparse" },
+          { input: "maison … lui", output: "his house", pairedRows: 2, inputRows: 6, state: "sparse" },
+        ],
+      },
+    })
+    const toggle = screen.getByRole("button", { name: /alternative readings/i, expanded: false })
+    expect(screen.queryByText("his home")).toBeNull()
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    expect(screen.getByText("his dwelling")).toBeTruthy()
+    expect(screen.getByText(/earlier version/i)).toBeTruthy()
+    expect(screen.getByText("his home")).toBeTruthy()
+    expect(screen.getAllByText("his house")).toHaveLength(2)
+    expect(screen.getByText("maison … lui")).toBeTruthy()
+    expect(screen.getByText(/ellipsis/i)).toBeTruthy()
+    expect(screen.getByText("de lui")).toBeTruthy()
+    expect(screen.getByText(/together in 3 of 5 examples/i)).toBeTruthy()
+    expect(screen.getByRole("rowheader", { name: "maison" })).toBeTruthy()
+    expect(screen.getByText("house")).toBeTruthy()
+    expect(screen.getByText("home")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Correct the statistical gloss" }))
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("his dwelling")
+    expect(onSaveGloss).not.toHaveBeenCalled()
+    expect(onSaveBacktranslation).not.toHaveBeenCalled()
+  })
+
+  it("reports an unchanged semantic prediction without repeating the gloss", () => {
+    renderPanel({
+      editable: false,
+      statisticalGloss: "house of him",
+      fastBt: {
+        text: "house of him", semantic: "house of him",
+        words: [], phrases: [], sentences: ["house of him"],
+      },
+    })
+    fireEvent.click(screen.getByRole("button", { name: /alternative readings/i }))
+    expect(screen.getByText(/matches the gloss above/i)).toBeTruthy()
+    expect(screen.getByText("house of him")).toBeTruthy()
+    expect(screen.queryByRole("table")).toBeNull()
   })
 
   // AQU-1408 §3: the order is the point. The gloss is the project's own

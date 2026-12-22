@@ -106,7 +106,7 @@ describe("adding captions as a linked video's rows", () => {
 // AQU-2197: a caption file added as a reference gets the same frames-as-hundredths warning,
 // choice and conversion as every other VTT import.
 describe("adding captions whose times are frame numbers in hundredths (AQU-2197)", () => {
-  it("warns, and saves the times converted at the suggested 24 fps", async () => {
+  it("warns, and saves the times converted at the suggested 23.976 fps", async () => {
     const vtt = framesAsHundredthsVtt()
     vi.mocked(prepareImportFile).mockResolvedValueOnce({
       fileType: "vtt", results: [{ name: "ep101.vtt", strings: extractVttStrings(vtt), rawBytes: new TextEncoder().encode(vtt).buffer }],
@@ -122,7 +122,7 @@ describe("adding captions whose times are frame numbers in hundredths (AQU-2197)
     await waitFor(() => expect(confirm).toHaveBeenCalled())
     const { prepared } = (confirm.mock.calls[0] as unknown as [{ prepared: { results: { strings: { original: string; start: number }[] }[] } }])[0]
     const cue = prepared.results[0].strings.find((c) => c.original === SAMPLE_CUE.text)!
-    expect(cue.start).toBeCloseTo(SAMPLE_CUE.startAt24, 6)
+    expect(cue.start).toBeCloseTo(SAMPLE_CUE.startAt23976, 6)
   })
 
   it("converts at the linked film's own rate", async () => {

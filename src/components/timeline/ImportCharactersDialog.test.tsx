@@ -60,13 +60,21 @@ describe("what it will do, before it does it", () => {
     ])
   })
 
-  it("says how many rows are unspoken text and skipped", async () => {
-    await pick(CSV(row("00:00:10.000", ""), row("00:00:20.000", "MARY")))
-    await waitFor(() =>
-      expect(screen.getByTestId("import-characters-summary")).toHaveTextContent(
-        "1 rows have no character",
-      ),
-    )
+  it("names the rows that have no character, with their words", async () => {
+    await pick(CSV(row("00:00:10.000", "").replace("text", "Now is your chance."), row("00:00:20.000", "MARY")))
+    const blank = await screen.findByTestId("import-characters-blank")
+    expect(blank).toHaveTextContent("1 row has no character")
+    expect(blank).toHaveTextContent("Row 2: Now is your chance.")
+    expect(blank).not.toHaveTextContent("more")
+  })
+
+  it("names three rows with no character and counts the rest", async () => {
+    await pick(CSV(...["10", "11", "12", "13", "14"].map((s) => row(`00:00:${s}.000`, "")), row("00:00:20.000", "MARY")))
+    const blank = await screen.findByTestId("import-characters-blank")
+    expect(blank).toHaveTextContent("5 rows have no character")
+    expect(blank).toHaveTextContent("Row 4:")
+    expect(blank).not.toHaveTextContent("Row 5:")
+    expect(blank).toHaveTextContent("and 2 more")
   })
 
   it("says how many lines the sheet does not cover — which is fine", async () => {

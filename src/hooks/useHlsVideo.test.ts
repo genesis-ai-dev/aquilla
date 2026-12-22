@@ -585,17 +585,17 @@ describe("how far ahead the Film panel loads", () => {
     expect(ahead(hls)).toEqual([30, 300])
   })
 
-  it("loads a short window even while playing on a slow link", async () => {
+  it("keeps the library's buffering while playing on a slow link, which needs more in hand, not less", async () => {
     conn = Object.assign(new EventTarget(), { effectiveType: "3g" })
     const { ref, video } = elementRef()
     const { loader, instances } = makeFakeHls()
     renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
     await waitFor(() => expect(instances).toHaveLength(1))
     act(() => void video.play())
-    expect(ahead(instances[0]!)).toEqual([12, 12])
+    expect(ahead(instances[0]!)).toEqual([30, 600])
   })
 
-  it("follows the link as it changes, without rebuilding the player", async () => {
+  it("follows the browser's Save data hint as it changes, without rebuilding the player", async () => {
     conn = Object.assign(new EventTarget(), { effectiveType: "4g" })
     const { ref, video } = elementRef()
     const { loader, instances } = makeFakeHls()
@@ -607,7 +607,7 @@ describe("how far ahead the Film panel loads", () => {
       conn!.saveData = true
       conn!.dispatchEvent(new Event("change"))
     })
-    expect(ahead(instances[0]!)).toEqual([12, 12])
+    expect(ahead(instances[0]!)).toEqual([30, 30])
     act(() => {
       conn!.saveData = false
       conn!.dispatchEvent(new Event("change"))
@@ -616,7 +616,7 @@ describe("how far ahead the Film panel loads", () => {
     expect(instances).toHaveLength(1)
   })
 
-  it("treats the app's Save data switch as a metered link (Safari says nothing itself)", async () => {
+  it("follows the app's Save data switch (Safari says nothing itself)", async () => {
     const { ref, video } = elementRef()
     const { loader, instances } = makeFakeHls()
     renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
@@ -624,7 +624,7 @@ describe("how far ahead the Film panel loads", () => {
     act(() => void video.play())
     expect(ahead(instances[0]!)).toEqual([30, 600])
     act(() => setSaveData(true))
-    expect(ahead(instances[0]!)).toEqual([12, 12])
+    expect(ahead(instances[0]!)).toEqual([30, 30])
   })
 
   it("leaves a frame grabber's own buffer alone through play and pause", async () => {
@@ -658,15 +658,43 @@ describe("how far ahead the Film panel loads", () => {
     expect(ahead(instances[0]!)).toEqual([8, 8])
   })
 
-  it("pausing on a slow link gives the paused window, not the slow-link one", async () => {
-    conn = Object.assign(new EventTarget(), { effectiveType: "3g" })
+  const fire = (video: HTMLVideoElement, ...types: string[]) =>
+    act(() => { for (const t of types) video.dispatchEvent(new Event(t)) })
+
+  it("lets a film that ran dry load ahead while paused, so a weak link can build a head start", async () => {
     const { ref, video } = elementRef()
     const { loader, instances } = makeFakeHls()
     renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
     await waitFor(() => expect(instances).toHaveLength(1))
     act(() => void video.play())
-    expect(ahead(instances[0]!)).toEqual([12, 12])
+    fire(video, "playing", "waiting")
     act(() => video.pause())
+    expect(ahead(instances[0]!)).toEqual([30, 600])
+  })
+
+  it("does not take the wait after Play, or after a jump, for running dry", async () => {
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    // The order a browser sends them in; happy-dom's play() says "playing" at once.
+    const paused = vi.spyOn(video, "paused", "get").mockReturnValue(false)
+    fire(video, "play", "waiting", "playing", "seeking", "waiting", "playing")
+    expect(ahead(instances[0]!)).toEqual([30, 600])
+    paused.mockReturnValue(true)
+    fire(video, "pause")
+    expect(ahead(instances[0]!)).toEqual([8, 8])
+  })
+
+  it("narrows when a decoder rebuild leaves the film paused without saying so", async () => {
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    act(() => void video.play())
+    expect(ahead(instances[0]!)).toEqual([30, 600])
+    vi.spyOn(video, "paused", "get").mockReturnValue(true)
+    fire(video, "emptied")
     expect(ahead(instances[0]!)).toEqual([8, 8])
   })
 
@@ -691,8 +719,8 @@ describe("how far ahead the Film panel loads", () => {
     expect(instances[0]!.calls.length).toBe(first)
   })
 
-  it("the recording screen keeps the library's buffering, paused or on a slow link", async () => {
-    conn = Object.assign(new EventTarget(), { effectiveType: "2g" })
+  it("the recording screen keeps the library's buffering, paused or with Save data on", async () => {
+    conn = Object.assign(new EventTarget(), { saveData: true })
     const { ref, video } = elementRef()
     const { loader, instances } = makeFakeHls()
     renderHook(() => useHlsVideo(ref, HLS_SRC, { loader, narrowBuffer: false }))

@@ -9,15 +9,18 @@
 // One rule, two inputs:
 // - paused: load only the segment under the playhead and a few seconds after
 //   it (at least 8 s, or a segment plus 2 s), so a seek or a press of Play starts at once without the rest;
-// - playing: the library's own buffering, or a short window on a link the
-//   browser says is metered or slow.
+// - playing: the library's own buffering, or half a minute with Save data on.
+//
+// A slow link is NOT a reason to load less. It needs more in hand, not less, so
+// only Save data (the browser's or the app's own) narrows a playing film. And
+// once a film has stalled, pausing it lets it load ahead as it always did:
+// that is how someone on a weak link gets through it.
 //
 // Changed on the running player (hls.js reads these from its config on every
 // tick), never by rebuilding it — a rebuild would drop what is loaded and stall.
 //
-// Fallback: where the browser says nothing about the link (Safari, Firefox),
-// playing keeps the library's buffering, exactly as before. The app's own Save
-// data switch (Preferences) counts as a metered link, as it does everywhere.
+// Fallback: where the browser says nothing about Save data (Safari, Firefox),
+// the app's own switch (Preferences) is what counts.
 
 import type { NetworkConditions } from "@/lib/net/prefetch-policy"
 
@@ -34,10 +37,10 @@ export function pausedAheadSec(targetDuration: number | null | undefined): numbe
   return Math.max(PAUSED_MIN_AHEAD_SEC, targetDuration + 2)
 }
 
-/** Playing on a metered or slow link: enough to ride out a short dip, not
- *  minutes of film the person may never watch. In FILM seconds, as all of the
- *  library's buffer settings are, so at 2x speed it covers 6 s of real time. */
-export const CONSTRAINED_AHEAD_SEC = 12
+/** Playing with Save data on: enough to ride out a dip, not minutes of film the
+ *  person may never watch. In FILM seconds, as all of the library's buffer
+ *  settings are, so at 2x speed it covers 15 s of real time. */
+export const SAVE_DATA_AHEAD_SEC = 30
 
 /** The two settings that bound the forward buffer. Both are needed:
  *  `maxBufferLength` is only the floor the 60 MB rule grows from. */
@@ -46,27 +49,27 @@ export interface ForwardBuffer {
   maxMaxBufferLength: number
 }
 
-/** Same link buckets the take warmer treats as constrained (warm-policy.ts). */
-const SLOW_LINKS = new Set(["slow-2g", "2g", "3g"])
-
-/** Is this a link to go easy on? Unknown (no API) is not constrained. */
-export function linkIsConstrained(conditions: NetworkConditions | null | undefined, saveDataSwitch: boolean): boolean {
-  if (saveDataSwitch) return true
-  if (!conditions) return false
-  if (conditions.saveData === true) return true
-  return conditions.effectiveType != null && SLOW_LINKS.has(conditions.effectiveType)
+/** Save data, from the browser's hint or the app's own switch. */
+export function savesData(conditions: NetworkConditions | null | undefined, saveDataSwitch: boolean): boolean {
+  return saveDataSwitch || conditions?.saveData === true
 }
 
 /**
  * The forward buffer to use now. `normal` is what the player had before we
- * narrowed it — the library's own settings — and is what playing on an
- * ordinary link returns to.
+ * narrowed it — the library's own settings — and is what playing returns to.
+ * `stalled`: this film has already run dry while playing, so a pause is a
+ * chance to load ahead, not a reason to stop.
  */
 export function forwardBuffer(
-  { paused, constrained, targetDuration = null }: { paused: boolean; constrained: boolean; targetDuration?: number | null },
+  { paused, saveData, stalled = false, targetDuration = null }: {
+    paused: boolean
+    saveData: boolean
+    stalled?: boolean
+    targetDuration?: number | null
+  },
   normal: ForwardBuffer,
 ): ForwardBuffer {
-  const ahead = paused ? pausedAheadSec(targetDuration) : constrained ? CONSTRAINED_AHEAD_SEC : null
+  const ahead = paused && !stalled ? pausedAheadSec(targetDuration) : saveData ? SAVE_DATA_AHEAD_SEC : null
   if (ahead == null) return normal
   // Never wider than normal: a caller that already asked for less keeps it.
   return {

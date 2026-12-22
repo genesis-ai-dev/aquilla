@@ -33,6 +33,8 @@ import type { CameraState } from "@/lib/sync/cells-read-types"
 import { parseTimestampRange } from "@/lib/video/vtt-generator"
 import {
   FRAME_RATES,
+  detectFramesAsHundredths,
+  framesAsHundredthsToTimecode,
   parseTimecode,
   timecodeToSeconds,
   type FrameRateLabel,
@@ -299,6 +301,44 @@ export interface PlanCharacterAssignmentsArgs {
  *  frame rate before the sheet's timecode is read at that rate. */
 export const TIMECODE_MIN_SHARE = 0.5
 
+/** How many rows land on a line of their own at these times, and how far off
+ *  they are in total. `starts` is sorted, in ms. */
+function lineUp(
+  rows: readonly CharacterRow[],
+  secondsByRow: ReadonlyMap<number, number>,
+  starts: readonly number[],
+  toleranceMs: number,
+): { matches: number; errorMs: number } {
+  const claimed = new Set<number>()
+  let matches = 0
+  let errorMs = 0
+  for (const row of rows) {
+    const want = Math.round(secondsByRow.get(row.rowNumber)! * 1000)
+    // Find the first start within reach, then the nearest free one inside
+    // the window.
+    let lo = 0
+    let hi = starts.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (starts[mid] < want - toleranceMs) lo = mid + 1
+      else hi = mid
+    }
+    let best = -1
+    let bestD = Infinity
+    for (let i = lo; i < starts.length && starts[i] <= want + toleranceMs; i++) {
+      if (claimed.has(i)) continue
+      const d = Math.abs(starts[i] - want)
+      if (d < bestD) { best = i; bestD = d }
+    }
+    if (best >= 0) {
+      claimed.add(best)
+      matches++
+      errorMs += bestD
+    }
+  }
+  return { matches, errorMs }
+}
+
 interface RateTrial {
   label: FrameRateLabel
   matches: number
@@ -325,9 +365,9 @@ function settleTimecodeRate(
   rows: readonly CharacterRow[],
   timed: readonly { startMs: number }[],
   toleranceMs: number,
-): { rate: FrameRateLabel | null; seconds: Map<number, number>; rows: number } {
+): { rate: FrameRateLabel | null; seconds: Map<number, number>; rows: number; matches: number } {
   const tcRows = rows.filter((r) => r.castName !== "" && r.startSec === undefined && r.startTimecode)
-  if (tcRows.length === 0) return { rate: null, seconds: new Map(), rows: 0 }
+  if (tcRows.length === 0) return { rate: null, seconds: new Map(), rows: 0, matches: 0 }
   const starts = timed.map((c) => c.startMs)
   const trials: RateTrial[] = []
   for (const rate of FRAME_RATES) {
@@ -339,41 +379,47 @@ function settleTimecodeRate(
       secondsByRow.set(row.rowNumber, sec)
     }
     if (!possible) continue
-    const claimed = new Set<number>()
-    let matches = 0
-    let errorMs = 0
-    for (const row of tcRows) {
-      const want = Math.round(secondsByRow.get(row.rowNumber)! * 1000)
-      // `starts` is sorted: find the first start within reach, then the
-      // nearest free one inside the window.
-      let lo = 0
-      let hi = starts.length
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1
-        if (starts[mid] < want - toleranceMs) lo = mid + 1
-        else hi = mid
-      }
-      let best = -1
-      let bestD = Infinity
-      for (let i = lo; i < starts.length && starts[i] <= want + toleranceMs; i++) {
-        if (claimed.has(i)) continue
-        const d = Math.abs(starts[i] - want)
-        if (d < bestD) { best = i; bestD = d }
-      }
-      if (best >= 0) {
-        claimed.add(best)
-        matches++
-        errorMs += bestD
-      }
-    }
+    const { matches, errorMs } = lineUp(tcRows, secondsByRow, starts, toleranceMs)
     trials.push({ label: rate.label, matches, errorMs, secondsByRow })
   }
   trials.sort((a, b) => b.matches - a.matches || a.errorMs - b.errorMs)
   const winner = trials[0]
   if (!winner || winner.matches === 0 || winner.matches < Math.ceil(tcRows.length * TIMECODE_MIN_SHARE)) {
-    return { rate: null, seconds: new Map(), rows: tcRows.length }
+    return { rate: null, seconds: new Map(), rows: tcRows.length, matches: 0 }
   }
-  return { rate: winner.label, seconds: winner.secondsByRow, rows: tcRows.length }
+  return { rate: winner.label, seconds: winner.secondsByRow, rows: tcRows.length, matches: winner.matches }
+}
+
+/**
+ * A sheet whose clock times are frame numbers written as hundredths
+ * (`00:00:51.210` for frame 21) reads as timecode when that is what lines it up
+ * with the file. (The Chosen 603-605, 2026-12-22.)
+ *
+ * The subtitle import already corrects such times (AQU-2197), and the sheet
+ * comes from the same tool with the same mistake: once the subtitles were
+ * right, the sheet no longer fitted them and was refused. A file imported
+ * with its times kept as written still matches the sheet as written, so the
+ * rows change only when a frame rate lines up more of them than that.
+ */
+function readFramesAsHundredths(
+  rows: readonly CharacterRow[],
+  timed: readonly { startMs: number }[],
+  toleranceMs: number,
+): readonly CharacterRow[] {
+  const clock = rows.filter((r) => r.castName !== "" && r.startSec !== undefined)
+  if (!detectFramesAsHundredths(clock.map((r) => ({ start: r.startSec, end: r.startSec })))) return rows
+  const asWritten = lineUp(
+    clock,
+    new Map(clock.map((r) => [r.rowNumber, r.startSec!])),
+    timed.map((c) => c.startMs),
+    toleranceMs,
+  )
+  if (asWritten.matches === clock.length) return rows
+  const asTimecode = rows.map((r) => r.startSec === undefined
+    ? r
+    : { ...r, startSec: undefined, startTimecode: framesAsHundredthsToTimecode(r.startSec) })
+  const settled = settleTimecodeRate(asTimecode, timed, toleranceMs)
+  return settled.rate && settled.matches > asWritten.matches ? asTimecode : rows
 }
 
 /**
@@ -384,7 +430,7 @@ function settleTimecodeRate(
  * first. A cell is claimed once — two rows cannot both take it.
  */
 export function planCharacterAssignments({
-  rows: sheetRows,
+  rows: givenRows,
   cells,
   toleranceMs = MATCH_TOLERANCE_MS,
 }: PlanCharacterAssignmentsArgs): CharacterAssignmentPlan {
@@ -400,6 +446,7 @@ export function planCharacterAssignments({
   // AQU-2197: rows written in video timecode get their seconds here, at the
   // frame rate that lines them up with this file — or stay without a time,
   // for the word pass, when no rate does.
+  const sheetRows = readFramesAsHundredths(givenRows, timed, toleranceMs)
   const settled = settleTimecodeRate(sheetRows, timed, toleranceMs)
   const rows = settled.rate
     ? sheetRows.map((r) => (settled.seconds.has(r.rowNumber) ? { ...r, startSec: settled.seconds.get(r.rowNumber) } : r))

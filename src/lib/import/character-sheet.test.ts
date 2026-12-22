@@ -503,3 +503,43 @@ describe("a sheet whose times are video timecode, read at its frame rate (AQU-21
     expect(p.unmatchedRows).toHaveLength(7)
   })
 })
+
+// ── A sheet whose clock times are frame numbers written as hundredths ─────
+// The Chosen 603-605 (2026-12-22): the subtitle file and its character sheet
+// carry the same mistake. The subtitle import corrects its half, and the sheet
+// must then still fit the corrected lines, by time and not only by words.
+describe("a sheet whose times are frames written as hundredths", () => {
+  const HEAD = ["ID", "startTime", "Character Label"]
+  const cols = guessCharacterColumns(HEAD)!
+  // Forty lines across most of an hour, so 24 and 23.976 come apart.
+  const times = Array.from({ length: 40 }, (_, i) => ({ whole: 51 + i * 88, frame: (i * 7 + 3) % 24 }))
+  const written = ({ whole, frame }: { whole: number; frame: number }) =>
+    `00:${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}.${String(frame * 10).padStart(3, "0")}`
+  const sheet = readCharacterRows([HEAD, ...times.map((t, i) => [String(i + 1), written(t), `PERSON ${i} (ON)`])], cols)
+  const cells = (at: (t: { whole: number; frame: number }) => number) =>
+    times.map((t, i) => ({ id: `c${i}`, startTime: at(t) }))
+  const inOrder = times.map((_, i) => `c${i}`)
+
+  it.each([["24", 24], ["23.976", 24000 / 1001]] as const)(
+    "fits the lines once they are corrected at %s",
+    (label, fps) => {
+      const p = planCharacterAssignments({ rows: sheet, cells: cells((t) => (t.whole * 24 + t.frame) / fps) })
+      expect(p.unmatchedRows).toEqual([])
+      expect(p.assignments.map((a) => a.cellId)).toEqual(inOrder)
+      expect(p.timecode).toEqual({ rows: 40, frameRate: label })
+    },
+  )
+
+  it("still fits lines whose times were kept as written", () => {
+    const p = planCharacterAssignments({ rows: sheet, cells: cells((t) => t.whole + t.frame / 100) })
+    expect(p.unmatchedRows).toEqual([])
+    expect(p.assignments.map((a) => a.cellId)).toEqual(inOrder)
+    expect(p.timecode).toBeUndefined()
+  })
+
+  it("is still refused by a file it does not belong to", () => {
+    const p = planCharacterAssignments({ rows: sheet, cells: cells((t) => t.whole + 40) })
+    expect(p.unmatchedRows).toHaveLength(40)
+    expect(p.timecode).toBeUndefined()
+  })
+})

@@ -188,19 +188,21 @@ export function convertFramesAsHundredthsSeconds(t: number, label: FrameRateLabe
   return framesAsHundredthsToSeconds(t, frameRateFor(label))
 }
 
-function framesAsHundredthsToSeconds(t: number, rate: FrameRate): number {
+/** The timecode such a time was written from: `66.15` is `00:01:06:15`. */
+export function framesAsHundredthsToTimecode(t: number): Timecode {
   const whole = Math.floor(t + 1e-9)
-  const frames = Math.round((t - whole) * 100)
-  return timecodeToSeconds(
-    {
-      hours: Math.floor(whole / 3600),
-      minutes: Math.floor((whole % 3600) / 60),
-      seconds: whole % 60,
-      frames: Math.min(frames, rate.nominal - 1),
-      dropFrame: false,
-    },
-    rate,
-  )!
+  return {
+    hours: Math.floor(whole / 3600),
+    minutes: Math.floor((whole % 3600) / 60),
+    seconds: whole % 60,
+    frames: Math.round((t - whole) * 100),
+    dropFrame: false,
+  }
+}
+
+function framesAsHundredthsToSeconds(t: number, rate: FrameRate): number {
+  const tc = framesAsHundredthsToTimecode(t)
+  return timecodeToSeconds({ ...tc, frames: Math.min(tc.frames, rate.nominal - 1) }, rate)!
 }
 
 function pad(n: number, width = 2): string {

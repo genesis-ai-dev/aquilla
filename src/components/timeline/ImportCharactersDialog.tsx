@@ -102,6 +102,9 @@ interface Picked {
   dropped?: boolean
 }
 
+/** How many rows with no character the summary names before "and N more". */
+const BLANK_ROWS_NAMED = 3
+
 export function ImportCharactersDialog(props: Props) {
   return (
     <Dialog open={props.open} onOpenChange={(next) => { if (!next) props.onCancel() }}>
@@ -216,6 +219,9 @@ function ImportCharactersContent({
   // episode's — going ahead would put hundreds of characters on lines they do
   // not belong to, silently. A CELL with no row is the opposite and is fine.
   const mismatched = active != null && active.unmatchedRows.length > 0
+  // Named, not only counted: a blank row is usually screen text, but it can be
+  // a spoken line somebody forgot, and only the words tell which.
+  const blankRows = useMemo(() => (rows ?? []).filter((r) => r.castName === ""), [rows])
 
   const handleFile = async (file: File, kind: CharacterSheetKind, dropped = false) => {
     const generation = ++readGeneration.current
@@ -363,12 +369,25 @@ function ImportCharactersContent({
                     }}
                   />
                 </p>
-                {(plan ?? audioPlan)!.blankRows > 0 && (
-                  <p className="mt-1 text-muted-foreground">
-                    {t("editor.timeline.charactersBlankRows", {
-                      count: (plan ?? audioPlan)!.blankRows,
-                    })}
-                  </p>
+                {blankRows.length > 0 && (
+                  <div data-testid="import-characters-blank" className="mt-1 text-muted-foreground">
+                    <p>{t("editor.timeline.charactersBlankRows", { count: blankRows.length })}</p>
+                    <ul>
+                      {blankRows.slice(0, BLANK_ROWS_NAMED).map((r) => (
+                        <li key={r.rowNumber} className="truncate" title={r.text || undefined}>
+                          {t("editor.timeline.charactersBlankRow", { row: r.rowNumber })}
+                          {r.text && <> <bdi>{r.text}</bdi></>}
+                        </li>
+                      ))}
+                      {blankRows.length > BLANK_ROWS_NAMED && (
+                        <li>
+                          {t("editor.timeline.charactersBlankRowsMore", {
+                            count: blankRows.length - BLANK_ROWS_NAMED,
+                          })}
+                        </li>
+                      )}
+                    </ul>
+                  </div>
                 )}
                 {(plan?.cellsWithoutRow ?? audioPlan?.cuesWithoutRow ?? 0) > 0 && (
                   <p className="mt-1 text-muted-foreground">

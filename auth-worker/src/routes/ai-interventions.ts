@@ -14,14 +14,21 @@
 // Recording is best-effort from the client's side (it never blocks a draft),
 // so this route validates hard and stores nothing partial: the trace is put
 // before the rows, and a failed put degrades to rows with trace_key NULL.
+//
+// The trail holds a lane's drafted text, so all three routes honour the lane
+// read wall (LANE_READ_WALL). A stored trace is never replaced: a callId that
+// already has one is refused, so nobody can rewrite the prompt behind another
+// person's draft, or point their own row at a trace they could not read.
 
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import type { Env, Variables } from "../types"
 import { ROLE } from "../types"
 import { authMiddleware } from "../middleware/auth"
 import { resolveProjectRole } from "../services/project-permissions"
+import { resolveLaneIdOrTag } from "../../../db/shared/lane-ref"
+import { callerMayReadLane } from "../../../db/shared/lane-visibility"
 
 type AppEnv = { Bindings: Env; Variables: Variables }
 const aiInterventions = new Hono<AppEnv>()
@@ -136,6 +143,23 @@ export function traceKey(projectId: string, callId: string): string {
   return `ai-interventions/${encodeURIComponent(projectId)}/${encodeURIComponent(callId)}.json`
 }
 
+/** 403 when the lane read wall hides this lane. `lane` is a lane id or a legacy tag. */
+async function laneRefusal(
+  c: Context<AppEnv>,
+  projectId: string,
+  roleLevel: number,
+  lane: string,
+): Promise<Response | null> {
+  const db = c.env.AQUILLA_PG
+  const resolved = await resolveLaneIdOrTag(db, projectId, lane)
+  const allowed = await callerMayReadLane(
+    db, c.env.LANE_READ_WALL, projectId, c.get("user").id, roleLevel, resolved,
+  )
+  return allowed
+    ? null
+    : c.json({ error: "permission_denied", message: "you do not have access to that lane" }, 403)
+}
+
 aiInterventions.post(
   "/:projectId/ai-interventions",
   authMiddleware,
@@ -150,16 +174,25 @@ aiInterventions.post(
     if (!role || role.level < ROLE.CONTRIBUTOR) {
       return c.json({ error: "permission_denied", message: "Contributor access is required." }, 403)
     }
+    const refusal = await laneRefusal(c, projectId, role.level, input.lane)
+    if (refusal) return refusal
 
     let storedKey: string | null = null
     if (c.env.SNAPSHOTS) {
       const key = traceKey(projectId, input.callId)
       try {
-        await c.env.SNAPSHOTS.put(
+        const stored = await c.env.SNAPSHOTS.put(
           key,
           JSON.stringify({ messages: input.messages, output: input.rawOutput }),
-          { httpMetadata: { contentType: "application/json" } },
+          {
+            httpMetadata: { contentType: "application/json" },
+            // Create only. R2 answers null when the key is already taken.
+            onlyIf: new Headers({ "If-None-Match": "*" }),
+          },
         )
+        if (stored === null) {
+          return c.json({ error: "conflict", message: "That call is already recorded." }, 409)
+        }
         storedKey = key
       } catch (err) {
         console.warn("[ai-interventions] trace put failed:", err)
@@ -211,6 +244,8 @@ aiInterventions.get("/:projectId/cells/:cellId/ai-interventions", authMiddleware
   if (!role || role.level < ROLE.VIEWER) {
     return c.json({ error: "permission_denied", message: "Project access is required." }, 403)
   }
+  const refusal = await laneRefusal(c, projectId, role.level, lane)
+  if (refusal) return refusal
   const { results } = await c.env.AQUILLA_PG.prepare(
     `SELECT id, call_id, lane, file_id, cell_id, kind, mode, outcome, model, provider,
             based_on_event_id, output, example_cell_ids, trace_key, user_id, created_at
@@ -233,11 +268,13 @@ aiInterventions.get("/:projectId/ai-interventions/:id/trace", authMiddleware, as
   // The key comes from the row, never from the request: a viewer of one
   // project cannot name another project's object.
   const row = await c.env.AQUILLA_PG.prepare(
-    "SELECT trace_key FROM ai_interventions WHERE project_id = ? AND id = ?",
+    "SELECT trace_key, lane FROM ai_interventions WHERE project_id = ? AND id = ?",
   )
     .bind(projectId, c.req.param("id") ?? "")
-    .first<{ trace_key: string | null }>()
+    .first<{ trace_key: string | null; lane: string }>()
   if (!row) return c.json({ error: "not_found", message: "No such intervention." }, 404)
+  const refusal = await laneRefusal(c, projectId, role.level, row.lane)
+  if (refusal) return refusal
   if (!row.trace_key || !c.env.SNAPSHOTS) {
     return c.json({ error: "trace_unavailable", message: "The prompt for this intervention was not stored." }, 404)
   }

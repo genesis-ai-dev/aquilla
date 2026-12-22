@@ -21,9 +21,6 @@ export interface DockStripValue {
   contentShown: boolean
   /** LeftDock registers how to pin the dock open (`null` on unmount). */
   setPin: (pin: (() => void) | null) => void
-  /** LeftDock reports the tab the overlay shows, so AppShell can size the
-   *  overlay as the pinned dock would be on that tab. */
-  setShownTab: (tab: string | null) => void
 }
 
 export const DockStripContext = createContext<DockStripValue | null>(null)

@@ -12,6 +12,7 @@ import { createPortal } from "react-dom"
 import { MemoryRouter, useNavigate } from "react-router-dom"
 import { AppShell } from "./AppShell"
 import { LeftDock } from "./LeftDock"
+import { DOCK_PINNED_FINE_POINTER_QUERY } from "@/hooks/useIsLgUp"
 
 vi.mock("@/components/AccountSwitcher", () => ({ AccountSwitcher: () => null }))
 vi.mock("@/hooks/useDockRailPosition", () => ({ useDockRailPosition: () => ({ position: "top" }) }))
@@ -20,7 +21,7 @@ const originalMatchMedia = window.matchMedia
 
 function stubLgUp(matches: boolean) {
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-    matches: query === "(min-width: 1024px)" ? matches : false,
+    matches: query === DOCK_PINNED_FINE_POINTER_QUERY ? matches : false,
     media: query,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -39,7 +40,6 @@ function NavigateButton() {
 function renderStrip(props: {
   onDockSnap?: (closed: boolean) => void
   leftDock?: React.ReactNode
-  overlayDockSize?: (tab: string | null) => { storageKey?: string; defaultWidth?: number }
 } = {}) {
   return render(
     <MemoryRouter initialEntries={["/project/p1/editor"]}>
@@ -52,7 +52,6 @@ function renderStrip(props: {
         railCollapsed
         onDockSnap={props.onDockSnap}
         dockStorageKey="p1"
-        overlayDockSize={props.overlayDockSize}
         main={<div data-testid="page">page</div>}
       />
     </MemoryRouter>,
@@ -250,12 +249,10 @@ describe("AppShell collapsed strip overlay", () => {
     expect(peek()).toBe("closed")
   })
 
-  it("opens at the width the pinned dock would have on the tab it shows", () => {
+  it("opens at the pinned dock's width and keeps it on every tab", () => {
     localStorage.setItem("left-dock-width:p1", "300")
-    localStorage.setItem("left-dock-width:p1:voices", "420")
     try {
       renderStrip({
-        overlayDockSize: (tab) => (tab === "voices" ? { storageKey: "p1:voices", defaultWidth: 380 } : { storageKey: "p1" }),
         leftDock: (
           <LeftDock
             activeTab={null}
@@ -271,10 +268,9 @@ describe("AppShell collapsed strip overlay", () => {
       enter(strip())
       act(() => { vi.advanceTimersByTime(260) })
       fireEvent.click(screen.getByRole("button", { name: "Voices" }))
-      expect(sidebar().style.width).toBe("420px")
+      expect(sidebar().style.width).toBe("300px")
     } finally {
       localStorage.removeItem("left-dock-width:p1")
-      localStorage.removeItem("left-dock-width:p1:voices")
     }
   })
 

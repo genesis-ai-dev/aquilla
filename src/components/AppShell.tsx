@@ -120,10 +120,6 @@ interface Props {
   leftDock?: ReactNode
   /** Persist dock width per project (`left-dock-width:${key}`). */
   dockStorageKey?: string
-  /** Width the dock opens at until one is stored under `dockStorageKey`
-   *  (default 256). A tab whose panel needs more room passes its own key and
-   *  width, so widening it leaves the other tabs alone (AQU-2577). */
-  dockDefaultWidth?: number
   /** @deprecated Use `leftDock` for ProjectWorkspace. Other pages still use
    * this for OrgSidebar until they migrate. */
   sidebar?: ReactNode
@@ -164,16 +160,11 @@ interface Props {
    *  panel"): below lg the dock lives in a sheet, so a tab change alone shows
    *  nothing. */
   dockOpenRequest?: number
-  /** Collapsed strip: the width key and default for the tab the overlay is
-   *  showing (the pinned dock's own come from `dockStorageKey` /
-   *  `dockDefaultWidth`, which follow the pinned tab). */
-  overlayDockSize?: (tab: string | null) => { storageKey?: string; defaultWidth?: number }
 }
 
 export function AppShell({
   leftDock,
   dockStorageKey,
-  dockDefaultWidth,
   sidebar,
   logoSlot,
   logoAccessory,
@@ -188,7 +179,6 @@ export function AppShell({
   onDockSnap,
   railCollapsed,
   dockOpenRequest = 0,
-  overlayDockSize,
 }: Props) {
   const dockContent = leftDock ?? sidebar
   const useDockResize = Boolean(leftDock)
@@ -219,7 +209,7 @@ export function AppShell({
   // Changing defaultSize re-registers the panel and ends an active drag.
   const [initialDockWidth] = useState(() => railCollapsed
     ? DOCK_COLLAPSED_WIDTH
-    : readStoredDockWidth(dockStorageKey, dockDefaultWidth))
+    : readStoredDockWidth(dockStorageKey))
   /** The dock's last reported width, to tell a reopening clamp from a drag. */
   const snappedState = useRef<boolean | null>(null)
   const dockSizeRef = useRef<number | null>(null)
@@ -278,9 +268,6 @@ export function AppShell({
   }, [peeking, peekContent])
   const overlayRef = useRef<HTMLDivElement | null>(null)
   const expandRef = useRef<HTMLButtonElement | null>(null)
-  // The tab LeftDock shows in the overlay, for the width the pinned dock
-  // would open at on that tab (Voices keeps its own).
-  const [overlayTab, setOverlayTab] = useState<string | null>(null)
   const peekTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pinRef = useRef<(() => void) | null>(null)
   /** Set by a press inside the strip or overlay (React tree, so portalled
@@ -363,13 +350,8 @@ export function AppShell({
     peeking,
     contentShown: stripMode && peekContent,
     setPin: (pin) => { pinRef.current = pin },
-    setShownTab: setOverlayTab,
   }), [stripMode, peeking, peekContent])
-  const overlaySize = stripMode ? overlayDockSize?.(overlayTab) : undefined
-  const overlayWidth = readStoredDockWidth(
-    overlaySize?.storageKey ?? dockStorageKey,
-    overlaySize?.defaultWidth ?? dockDefaultWidth,
-  )
+  const overlayWidth = readStoredDockWidth(dockStorageKey)
 
   // A pick inside the sheet can navigate by query alone — choosing an Agent
   // conversation while already on /agent only changes ?conversation=. The
@@ -409,9 +391,9 @@ export function AppShell({
       panel.resize(DOCK_COLLAPSED_WIDTH)
       return
     }
-    const width = readStoredDockWidth(dockStorageKey, dockDefaultWidth)
+    const width = readStoredDockWidth(dockStorageKey)
     panel.resize(width)
-  }, [railCollapsed, useDockResize, dockStorageKey, dockDefaultWidth, dockPanelRef, mobileNav])
+  }, [railCollapsed, useDockResize, dockStorageKey, dockPanelRef, mobileNav])
 
   // Status / playback sit at the bottom of the MAIN column (not under `aside`)
   // so the transport/volume share the editor's right edge when drawers/sidebars

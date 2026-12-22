@@ -255,16 +255,11 @@ export function LeftDock({
   const shownTab: DockTab | null = activeTab ?? (stripMode && dockStrip?.contentShown ? peekShownTab : null)
   const pinTab = activeTab ?? peekShownTab
   const setStripPin = dockStrip?.setPin
-  const reportShownTab = dockStrip?.setShownTab
   useLayoutEffect(() => {
     if (!setStripPin) return
     setStripPin(() => { if (pinTab) setActiveTab(pinTab) })
     return () => setStripPin(null)
   }, [setStripPin, pinTab, setActiveTab])
-  useLayoutEffect(() => {
-    if (!reportShownTab) return
-    reportShownTab(stripMode ? peekShownTab : null)
-  }, [reportShownTab, stripMode, peekShownTab])
 
   const isOpen = shownTab !== null
 

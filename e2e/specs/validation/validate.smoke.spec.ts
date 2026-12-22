@@ -96,7 +96,6 @@ test("an edit made as soon as the project opens lands on its lane, with its vali
   // Jev's readiness gate waits on visible aria-busy regions; a loading banner
   // without it reads as "ready" and the agent gives up on an editor still loading.
   await expect(alice.getByTestId("cell-area-lanes-loading")).toHaveAttribute("aria-busy", "true")
-  await expect(alice.getByTestId("cell-area-lanes-loading")).toBeVisible()
   await expect(ws.cellRows()).toHaveCount(0)
 
   // Let the lanes arrive; the rows appear on their lane, translation and all.

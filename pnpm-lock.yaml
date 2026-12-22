@@ -147,6 +147,9 @@ importers:
       dompurify:
         specifier: ^3.4.17
         version: 3.4.17
+      fast-backtranslation:
+        specifier: ^1.0.0
+        version: 1.0.0
       hls.js:
         specifier: ^1.7.4
         version: 1.7.4
@@ -4290,6 +4293,9 @@ packages:
   fake-indexeddb@6.2.7:
     resolution: {integrity: sha512-g0ghQ+BmU3CSZaHup5FigEAAtCmtNyxkrmID7OAeK2qONHghw1aQ2l2T1RxmfhP1H1tEXVRWArUTGVCk5832ww==}
     engines: {node: '>=18'}
+
+  fast-backtranslation@1.0.0:
+    resolution: {integrity: sha512-Ka5cbAUh4ks4oyCqIjS2AfTE+8UCDXzPWkFwRcmx9x3sXXVxNYKbUROfwXFQp0pXE7NrgVuqwBRZEDMUqbO1NQ==}
 
   fast-check@3.23.2:
     resolution: {integrity: sha512-h5+1OzzfCC3Ef7VbtKdcv7zsstUQwUDlYpUTvjeUsJAssPgLn7QzbboPtL5ro04Mq0rPOsMzl7q5hIbRs2wD1A==}
@@ -11021,6 +11027,8 @@ snapshots:
   extend@3.0.2: {}
 
   fake-indexeddb@6.2.7: {}
+
+  fast-backtranslation@1.0.0: {}
 
   fast-check@3.23.2:
     dependencies:

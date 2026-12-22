@@ -533,11 +533,11 @@ import {
   type RightRailPanel,
 } from "@/lib/editor/right-rail-panels"
 import { ScriptureSideRail } from "./ScriptureSideRail"
-import { ReferenceBibles, parseCanonicalRef } from "./parallel-bibles/ReferenceBibles"
+import { PanelReferenceBibles } from "./parallel-bibles/PanelReferenceBibles"
 import { ParallelsSidebar } from "./parallels/ParallelsSidebar"
 import { useParallelsFeature, type ApplyParallelOutcome } from "./parallels/useParallelsFeature"
 import { useParallelsOpen, writeParallelsOpen } from "@/lib/parallels/open-state"
-import { onParallelsPanelRequested, useActiveParallelCell } from "@/lib/parallels/parallels-store"
+import { onParallelsPanelRequested } from "@/lib/parallels/parallels-store"
 import type { ParallelMatch } from "@/lib/sync/parallels-read"
 import type { EditorParallelBiblesConfig } from "./parallel-bibles/EditorBibleColumns"
 import { VerseResourcesSidebar, readVerseResourcesOpen, writeVerseResourcesOpen } from "./VerseResourcesSidebar"
@@ -705,7 +705,6 @@ import {
   glossesReadQuery,
   resolveGloss,
   writeLocalGloss,
-  type GlossReading,
   type GlossRecord,
 } from "@/lib/completion/gloss-record"
 import {
@@ -728,7 +727,7 @@ import { resolveTermbaseEditFloor } from "@/lib/terminology/glossary-view"
 import { conceptsForLaneTag } from "@/lib/terminology/rendering-lane"
 import type { ConceptDraft } from "@/lib/terminology/types"
 import type { EntityLinkRequest } from "@/components/bible-data/entity-term-context"
-import { buildGlosser, type Glosser } from "@/lib/completion/bt-glosser"
+import { createFastBtClient, type FastBtClient, type GlossQuery } from "@/lib/completion/fastbt"
 import { memMark } from "@/lib/perf-log"
 import { buildAlignmentModel, type AlignmentModel } from "@/lib/completion/interlinear"
 import { resolveBtTargetEventId } from "@/lib/completion/bt-auto"
@@ -2823,8 +2822,12 @@ export function ProjectWorkspace() {
     // too, so they belong in the cache key — otherwise a confirmation hands
     // back the stale pre-confirmation glosser.
     alignmentSeeds: ProjectRecord["alignmentSeeds"] | undefined
-    glosser: Glosser
+    glosser: FastBtClient
   } | null>(null)
+  useEffect(() => () => {
+    glosserCacheRef.current?.glosser.dispose()
+    glosserCacheRef.current = null
+  }, [project?.id, activeLane])
   const alignmentModelCacheRef = useRef<{
     corpusCells: readonly CellSummary[]
     alignmentSeeds: ProjectRecord["alignmentSeeds"] | undefined
@@ -8568,7 +8571,7 @@ export function ProjectWorkspace() {
   // Generation strategy:
   //  1. The BT of record is LLM-generated, and ONLY when the user asks for it
   //     (the Generate/Refresh buttons in the BT tab). Nothing auto-runs on commit.
-  //  2. The statistical Markov glosser is a live, local-only check (shown
+  //  2. The FastBT glosser is a live, local-only check (shown
   //     while typing, and as a disagreement card against the AI reading).
   //     Human-corrected BTs re-seed it and few-shot the next LLM call.
   //
@@ -8755,7 +8758,7 @@ export function ProjectWorkspace() {
   // workspace open after corpusCells settled, allocating a large temporary
   // target-ngram x source-ngram graph even when the user only wanted to scroll.
   // Keep it cached for feature paths that actually need BT generation.
-  const getGlosser = useCallback((): Glosser => {
+  const getGlosser = useCallback((): FastBtClient => {
     // AQU-1006 follow-up: from the concepts projection, not the retired
     // `project.terminology` settings key.
     const terminology = laneLocalConcepts
@@ -8783,7 +8786,8 @@ export function ProjectWorkspace() {
       terminology,
       alignmentSeeds,
     })
-    const g = buildGlosser(pairs, seeds)
+    cached?.glosser.dispose()
+    const g = createFastBtClient({ pairs, seeds })
     memMark(`glosser.build(${pairs.length}p)`)
     glosserCacheRef.current = {
       corpusCells,
@@ -8973,9 +8977,11 @@ export function ProjectWorkspace() {
         corpusByCellId,
         currentCellId: cell.id,
       })
-      const glossRaw = getGlosser().gloss(cell.translated, { excludeId: cell.id }).trim()
-      const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
-      const projectPairsGloss = norm(glossRaw) === norm(cell.translated) ? "" : glossRaw
+      // Only the literal gloss is an AI prompt hint. A local worker failure
+      // must not block an explicit request for an AI back-translation.
+      const hint = await getGlosser().predict(cell.translated, cell.id, false)
+        .catch(() => null)
+      const projectPairsGloss = hint?.text ?? ""
       const btText = await generateBacktranslation({
         // Same precedence as the AI-completion path: project settings when
         // customized, Frontier defaults otherwise. complete() layers the
@@ -9116,23 +9122,18 @@ export function ProjectWorkspace() {
    * demand. `corrected` says which, because the reader is being asked to
    * trust one of them.
    */
-  const getStatisticalBt = useCallback((translatedText: string, cellId: string): GlossReading => {
+  const getStatisticalBt = useCallback((translatedText: string, cellId: string): GlossQuery => {
     if (!translatedText.trim()) return { text: "", corrected: false }
-    // Leave-one-out: the cell's own pair is in the corpus, and glossing it with
-    // a model that has memorized it just replays its source.
-    const gloss = getGlosser().gloss(translatedText, { excludeId: cellId }).trim()
-    // A gloss that only echoes the translation back is the glosser's
-    // no-corpus fallback (unknown tokens pass through) — return "" so the
-    // BT tab can say "not enough pairs yet" instead of presenting the
-    // translation as its own reading.
-    const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
-    const computed = norm(gloss) === norm(translatedText) ? "" : gloss
-    return resolveGloss({
+    const saved = resolveGloss({
       record: glossCache.get(cellId),
-      computed,
+      computed: "",
       visibleTranslated: translatedText,
       committedTargetEventId: getCorpusCell(cellId)?.targetEventId,
     })
+    return {
+      ...saved,
+      predict: () => getGlosser().predict(translatedText, cellId),
+    }
   }, [getGlosser, glossCache, getCorpusCell])
 
   // Add-from-selection: create a concept from a source-side selection in the
@@ -10357,7 +10358,6 @@ export function ProjectWorkspace() {
   // AQU-2995: parallel passages compare source text, so the panel is offered
   // on any file in the editor's text view, scripture or not.
   const parallelsOpen = useParallelsOpen(projectId)
-  const activeParallelCell = useActiveParallelCell()
   const parallelsAvailable = centerSurface === "editor" && !!activeFileId && lens === "text"
   // A row's parallel chip opens the panel through this; the handler itself is
   // assigned where the rail's panels are switched, further down.
@@ -23010,13 +23010,9 @@ export function ProjectWorkspace() {
                 <ParallelsSidebar
                   showProjectParallels={parallelsAvailable}
                   referenceBibles={parallelBiblesPanelActive ? (
-                    <ReferenceBibles
+                    <PanelReferenceBibles
                       key={`${activeFile!.id}-bibles`}
-                      trackedRef={
-                        activeParallelCell?.label && parseCanonicalRef(activeParallelCell.label)
-                          ? activeParallelCell.label
-                          : trackedCellRef
-                      }
+                      trackedRef={trackedCellRef}
                       projectId={projectId}
                       projectDefaults={parallelBibleDefaults}
                       canSetProjectDefaults={canSetParallelBibleDefaults}

@@ -1,6 +1,5 @@
 import type { CSSProperties } from "react"
 import {
-  TRAFFIC_LIGHTS_HEIGHT,
   TRAFFIC_LIGHTS_WIDTH,
   titlebarInsets,
   useMacTitlebarOverlay,
@@ -31,17 +30,13 @@ export interface AppShellTitlebar {
 export function useAppShellTitlebar(layout: Omit<TitlebarInsetInput, "inset">): AppShellTitlebar {
   const { inset } = useMacTitlebarOverlay()
   const drag = useTitlebarDrag(inset)
-  const { insetSidebarRow, insetRail, headerInset } = titlebarInsets({ ...layout, inset })
+  const { insetSidebarRow, headerInset } = titlebarInsets({ ...layout, inset })
   return {
     insetSidebarRow,
     sidebarChromeProps: {
       // In the sheet the row isn't at the window's top edge: no drag there.
       ...(layout.mobileNav ? {} : drag),
-      style: insetSidebarRow
-        ? { paddingLeft: TRAFFIC_LIGHTS_WIDTH }
-        : insetRail
-          ? { paddingTop: TRAFFIC_LIGHTS_HEIGHT }
-          : undefined,
+      style: insetSidebarRow ? { paddingLeft: TRAFFIC_LIGHTS_WIDTH } : undefined,
     },
     headerProps: {
       ...drag,

@@ -10,7 +10,8 @@
  *   the OrgSidebar footer button.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, useLayoutEffect } from "react"
+import { holdSidebarOpen } from "@/lib/sidebar-open"
 import { createPortal } from "react-dom"
 import { X, ChevronRight, ChevronLeft } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -443,6 +444,12 @@ export function ProductTour({ open, onClose, roleLevel = null }: ProductTourProp
     })
     setVisibleSteps(resolved)
   }, [roleLevel])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    holdSidebarOpen(true)
+    return () => holdSidebarOpen(false)
+  }, [open])
 
   // Resize observer keeps spotlight in sync with layout changes.
   useEffect(() => {

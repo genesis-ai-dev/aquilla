@@ -7,7 +7,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { DOCK_PINNED_FINE_POINTER_QUERY } from "@/hooks/useIsLgUp"
+import { DOCK_PINNED_QUERY } from "@/hooks/useIsLgUp"
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom"
 import { render, screen, fireEvent, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -20,7 +20,7 @@ const originalMatchMedia = window.matchMedia
 function stubLgUp(matches: boolean) {
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
     // A mouse screen: the dock is pinned from lg up (q332 query included).
-    matches: query === "(min-width: 1024px)" || query === DOCK_PINNED_FINE_POINTER_QUERY ? matches : false,
+    matches: query === "(min-width: 1024px)" || query === DOCK_PINNED_QUERY ? matches : false,
     media: query,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -70,7 +70,7 @@ function renderShell(main: React.ReactNode, initialEntries = ["/a"]) {
 }
 
 describe("AppShell main-content error containment", () => {
-  it("stacks history and footer controls in a collapsed project rail", () => {
+  it("closes the project dock to one button in the top bar, beside history", () => {
     render(
       <MemoryRouter initialEntries={["/project/p1/editor"]}>
         <I18nProvider>
@@ -87,13 +87,17 @@ describe("AppShell main-content error containment", () => {
         </I18nProvider>
       </MemoryRouter>,
     )
-    expect(screen.getByRole("group", { name: "Page history" })).toHaveClass("flex-col")
-    const back = screen.getByRole("button", { name: "Back" })
-    expect(back.closest("[data-slot=button-group]")).toHaveAttribute("data-orientation", "vertical")
-    const language = screen.getByRole("button", { name: "Quick language switch" })
-    expect(language.parentElement).toHaveClass("flex-col")
-    expect(language.closest('[data-slot="app-shell-sidebar-footer"]')).toHaveClass("flex-col")
-    expect(screen.getByRole("button", { name: "Copy build info" }).closest('[data-slot="app-shell-sidebar-release-row"]')).toHaveClass("max-w-full")
+    const expand = screen.getByRole("button", { name: "Expand sidebar" })
+    expect(expand.closest('[data-slot="app-shell-header"]')).not.toBeNull()
+    // History sits in the header, horizontal, not in the sidebar.
+    const history = screen.getByRole("group", { name: "Page history" })
+    expect(history.closest('[data-slot="app-shell-header"]')).not.toBeNull()
+    expect(history).not.toHaveClass("flex-col")
+    // The sidebar is mounted once, as the hidden overlay, laid out full width.
+    const sidebar = document.querySelector<HTMLElement>('[data-slot="app-shell-dock-sidebar"]')!
+    expect(sidebar).toHaveAttribute("data-peek", "closed")
+    expect(sidebar).toHaveClass("fixed", "invisible")
+    expect(sidebar.querySelector('[data-slot="app-shell-sidebar-footer"]')).not.toHaveClass("w-10")
   })
 
   it("renders main content normally when nothing throws", () => {
@@ -157,7 +161,7 @@ describe("AppShell main-content error containment", () => {
     expect(container.querySelector('[data-slot="app-shell-header"]')).toHaveClass("h-[52px]", "min-h-[52px]", "items-center")
   })
 
-  it("stacks sidebar chrome in a 40px column when the dock rail is collapsed", () => {
+  it("leads the overlay's chrome row with Keep open, at the button's own spot", () => {
     const { container } = render(
       <MemoryRouter>
         <AppShell
@@ -171,9 +175,31 @@ describe("AppShell main-content error containment", () => {
       </MemoryRouter>,
     )
 
-    const chrome = container.querySelector('[data-slot="app-shell-sidebar-chrome"]')
-    expect(chrome).toHaveClass("flex-col", "w-10")
-    expect(chrome).not.toHaveClass("px-2")
+    const chrome = container.querySelector('[data-slot="app-shell-sidebar-chrome"]')!
+    expect(chrome).toHaveClass("ps-3", "justify-between")
+    expect(chrome).not.toHaveClass("flex-col", "w-10")
+    expect(within(chrome as HTMLElement).getAllByRole("button", { hidden: true })[0]).toHaveAttribute("aria-label", "Keep sidebar open")
+  })
+
+  it("puts the pinned dock's own toggle first and its history in the top bar", () => {
+    render(
+      <MemoryRouter>
+        <NavHistoryProvider>
+          <AppShell
+            header={<div>header</div>}
+            statusBar={null}
+            leftDock={<div>dock</div>}
+            logoSlot={<span>logo</span>}
+            main={<div>main</div>}
+          />
+        </NavHistoryProvider>
+      </MemoryRouter>,
+    )
+    const chrome = document.querySelector<HTMLElement>('[data-slot="app-shell-sidebar-chrome"]')!
+    expect(within(chrome).getAllByRole("button")[0]).toHaveAttribute("aria-label", "Hide sidebar panel")
+    expect(within(chrome).queryByRole("group", { name: "Page history" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Expand sidebar" })).toBeNull()
+    expect(document.querySelector('[data-slot="app-shell-dock-sidebar"]')).toHaveClass("h-full", "w-full")
   })
 
   it("sits the floating content card flush under the header (no top margin)", () => {
@@ -402,10 +428,11 @@ describe("AppShell main-content error containment", () => {
       </MemoryRouter>,
     )
 
-    const help = await screen.findByRole("button", { name: /help & community/i })
+    // The footer lives in the (hidden) overlay now, laid out full width.
+    const help = await screen.findByRole("button", { name: /help & community/i, hidden: true })
     const footer = container.querySelector('[data-slot="app-shell-sidebar-footer"]')
     expect(footer).toContainElement(help)
-    expect(footer).toHaveClass("w-10", "flex-col")
+    expect(footer).not.toHaveClass("w-10")
     expect(screen.queryByRole("button", { name: "Feedback" })).not.toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: "Send feedback to the Aquilla team" }),
@@ -446,9 +473,9 @@ describe("AppShell mobile sidebar sheet", () => {
     expect(sheet.querySelector('[data-testid="sidebar"]')).toHaveTextContent("sidebar")
   })
 
-  it("q332: a touch screen below 1280px (an iPad sideways) opens the editor leftDock as a sheet, though it is lg-wide", async () => {
+  it("an iPad held upright docks the sidebar like any wide window (Sam, Dec 22)", async () => {
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === "(min-width: 1024px)",
+      matches: query === DOCK_PINNED_QUERY || query === "(pointer: coarse)",
       media: query,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
@@ -457,21 +484,15 @@ describe("AppShell mobile sidebar sheet", () => {
       dispatchEvent: vi.fn(),
       onchange: null,
     })) as unknown as typeof window.matchMedia
-    render(
-      <MemoryRouter>
-        <AppShell
-          header={<div data-testid="header">header</div>}
-          statusBar={null}
-          leftDock={<div data-testid="left-dock">dock</div>}
-          logoSlot={<span>logo</span>}
-          main={<div data-testid="content">content</div>}
-        />
-      </MemoryRouter>,
-    )
-    expect(screen.queryByTestId("left-dock")).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: "Open sidebar" }))
-    const sheet = await screen.findByRole("dialog", { name: "Navigation" })
-    expect(sheet.querySelector('[data-testid="left-dock"]')).toHaveTextContent("dock")
+    renderShell(<div data-testid="content">content</div>)
+    const sidebar = () => document.querySelector<HTMLElement>('[data-slot="app-shell-dock-sidebar"]')!
+    expect(sidebar()).not.toHaveAttribute("data-peek")
+    await userEvent.click(screen.getByRole("button", { name: "Hide sidebar panel" }))
+    expect(sidebar()).toHaveAttribute("data-peek", "closed")
+    expect(localStorage.getItem("aquilla:sidebarOpen")).toBe("0")
+    await userEvent.click(screen.getByRole("button", { name: "Expand sidebar" }))
+    expect(sidebar()).not.toHaveAttribute("data-peek")
+    expect(localStorage.getItem("aquilla:sidebarOpen")).toBe("1")
   })
 
   it("opens the editor leftDock in a left sheet from a PanelLeft control beside the header", async () => {
@@ -483,7 +504,6 @@ describe("AppShell mobile sidebar sheet", () => {
           statusBar={null}
           leftDock={<div data-testid="left-dock">dock</div>}
           logoSlot={<span>logo</span>}
-          logoAccessory={<button type="button">Collapse sidebar</button>}
           railCollapsed
           main={<div data-testid="content">content</div>}
         />

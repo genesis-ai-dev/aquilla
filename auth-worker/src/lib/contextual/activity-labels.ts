@@ -114,15 +114,9 @@ export async function loadCellDisplayIndex(
   fileId: string,
   r2?: ManifestR2Bucket,
 ): Promise<CellDisplayIndex> {
-  const { results } = await db
-    .prepare(
-      `SELECT cell_id, canonical_ref, sequence_index, anchor_cell_id, ${cellMetadataWireSql()} AS metadata, start_ms, end_ms
-         FROM cells
-        WHERE project_id = ? AND file_id = ? AND side = 'source'`,
-    )
-    .bind(projectId, fileId)
-    .all<CellLabelRow>()
-  if (results.length === 0 && r2) {
+  // AQU-2459: asked first. A virtual file has `cells` rows for its edited lines
+  // only, so finding some rows does not mean they are the file.
+  if (r2) {
     const vFile = await loadVirtualSourceFile(db, r2, projectId, fileId)
     if (vFile) {
       const vRows: CellLabelRow[] = vFile.rows
@@ -139,6 +133,14 @@ export async function loadCellDisplayIndex(
       return indexFromRows(vRows)
     }
   }
+  const { results } = await db
+    .prepare(
+      `SELECT cell_id, canonical_ref, sequence_index, anchor_cell_id, ${cellMetadataWireSql()} AS metadata, start_ms, end_ms
+         FROM cells
+        WHERE project_id = ? AND file_id = ? AND side = 'source'`,
+    )
+    .bind(projectId, fileId)
+    .all<CellLabelRow>()
   return indexFromRows(results)
 }
 

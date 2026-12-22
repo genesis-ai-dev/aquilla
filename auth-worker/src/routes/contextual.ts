@@ -1434,7 +1434,12 @@ async function readinessCellCounts(
           WHERE s.project_id = ? AND s.side = 'source'
             -- AQU-1424: a parked cell is not untranslated work waiting for
             -- autopilot, so it leaves both of these counts.
-            AND ${visibleSourceSql('s')}`,
+            AND ${visibleSourceSql('s')}
+            -- AQU-2459: a virtual file is counted whole from its manifest
+            -- below, so its edited lines' rows must not count here too.
+            AND NOT EXISTS (SELECT 1 FROM files vf
+                             WHERE vf.project_id = s.project_id AND vf.id = s.file_id
+                               AND vf.source_virtual)`,
       )
       .bind(laneId, projectId)
       .first<{ validated: number; untranslated: number }>()

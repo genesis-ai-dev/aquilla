@@ -31,6 +31,7 @@ import {
   loadFileSourceLines,
   matchLinkedFileLines,
   summarizeLinkFileMatch,
+  type FileSourceLine,
   type LinkFileMatchSummary,
 } from "../../../db/shared/link-file-match"
 import {
@@ -592,6 +593,14 @@ async function loadStagedImportFileIds(
   return staged
 }
 
+/** A file's source lines, from its R2 manifest when that is where they are (AQU-2459). */
+async function sourceLinesOf(env: Env, projectId: string, fileId: string): Promise<FileSourceLine[]> {
+  const virtualFile = env.SNAPSHOTS
+    ? await loadVirtualSourceFile(env.AQUILLA_PG, env.SNAPSHOTS, projectId, fileId)
+    : null
+  return loadFileSourceLines(env.AQUILLA_PG, projectId, fileId, virtualFile)
+}
+
 /**
  * AQU-1679: how each of the project's files compares with the upstream file it
  * would follow — the numbers the confirm step shows before a replace, and the
@@ -647,8 +656,8 @@ export async function matchFilesForReplace(
       })
       continue
     }
-    const upstreamLines = await loadFileSourceLines(env.AQUILLA_PG, args.sourceProjectId, pair.upstreamFileId)
-    const ownLines = await loadFileSourceLines(env.AQUILLA_PG, args.projectId, pair.fileId)
+    const upstreamLines = await sourceLinesOf(env, args.sourceProjectId, pair.upstreamFileId)
+    const ownLines = await sourceLinesOf(env, args.projectId, pair.fileId)
     matches.push({
       ...pair,
       missing: false,

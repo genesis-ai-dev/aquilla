@@ -2160,7 +2160,37 @@ const portfolioCtes = (candidates: string, planFileScope: string, summary: boole
          LEFT JOIN org_settings os ON os.org_id = p.org_id
         WHERE p.id IN (SELECT id FROM candidates)
      ), ${uncountedAudioFilesCteSql('SELECT project_id FROM policy')},
-     structural_cells AS (
+     virtual_files AS MATERIALIZED (
+       -- AQU-2459: files whose source text is in R2. The cells table has a source row
+       -- only for their edited lines, so the two sets below cannot find their
+       -- headings there. The projection already counted those headings' takes on
+       -- the file's progress row, and virtual_structural_audio reads them.
+       SELECT f.project_id, f.id AS file_id
+         FROM files f
+        WHERE f.project_id = ANY(ARRAY(
+                SELECT pol.project_id FROM policy pol WHERE pol.excluded))
+          AND f.source_virtual
+     ), virtual_structural_audio AS MATERIALIZED (
+       SELECT v.project_id, SUM(v.cells) AS cells, SUM(v.validated) AS validated
+         FROM (
+           -- One lane's count per file, the largest: a take is counted once
+           -- here however many languages the project has. A project with two or
+           -- more shows its languages' own audio instead of this number.
+           SELECT fsp.project_id, fsp.file_id,
+                  MAX(fsp.structural_audio_count) AS cells,
+                  MAX((SELECT COALESCE(SUM(h.value::int), 0)
+                         FROM jsonb_each_text(fsp.structural_audio_validator_histogram) h
+                        WHERE h.key::int >= pol.audio_threshold)) AS validated
+             FROM virtual_files vf
+             JOIN policy pol ON pol.project_id = vf.project_id
+             JOIN file_section_progress fsp
+               ON fsp.project_id = vf.project_id AND fsp.file_id = vf.file_id
+              AND fsp.scope = 'file' AND fsp.section_key = ''
+            WHERE ${inAudioCountedFileSetSql('vf')}
+            GROUP BY fsp.project_id, fsp.file_id
+         ) v
+        GROUP BY v.project_id
+     ), structural_cells AS (
        -- AQU-1626: scoped to counted files, because this set is a SUBTRACTOR
        -- and has to describe the same files the totals it is taken off do. A
        -- heading inside a deleted file is no longer in the numerator, so
@@ -2177,6 +2207,11 @@ const portfolioCtes = (candidates: string, planFileScope: string, summary: boole
                 SELECT pol.project_id FROM policy pol WHERE pol.excluded))
           AND c.side = 'source' AND c.type IN ('heading', 'paratext')
           AND ${inAudioCountedFileSetSql('c')}
+          -- AQU-2459: virtual_structural_audio takes these files' headings
+          -- off. A hidden line is the exception: the projection does not
+          -- count it, so its row still has to.
+          AND (c.hidden_at IS NOT NULL
+               OR (c.project_id, c.file_id) NOT IN (SELECT vf.project_id, vf.file_id FROM virtual_files vf))
      ), au_cells AS MATERIALIZED (
        -- AQU-490, level one: one row per CELL, carrying the minimum vote count
        -- across its selected dub takes. Two tracks sound together, so a cell is
@@ -2227,14 +2262,15 @@ const portfolioCtes = (candidates: string, planFileScope: string, summary: boole
        -- the timeout, and it must not come back through this door.
        SELECT c.project_id,
               ${summary
-                ? "SUM(c.audio_cells) AS audio_cells, 0 AS validated_audio_cells, 0 AS recorded_ms"
-                : `COUNT(*) FILTER (WHERE NOT c.structural) AS audio_cells,
+                ? "SUM(c.audio_cells) - COALESCE(MAX(vs.cells), 0) AS audio_cells, 0 AS validated_audio_cells, 0 AS recorded_ms"
+                : `COUNT(*) FILTER (WHERE NOT c.structural) - COALESCE(MAX(vs.cells), 0) AS audio_cells,
                    COUNT(*) FILTER (
                      WHERE NOT c.structural AND c.dub_votes >= pol.audio_threshold
-                   ) AS validated_audio_cells,
+                   ) - COALESCE(MAX(vs.validated), 0) AS validated_audio_cells,
                    COALESCE(SUM(c.recorded_ms), 0) AS recorded_ms`}
          FROM au_cells c
          ${summary ? "" : "JOIN policy pol ON pol.project_id = c.project_id"}
+         LEFT JOIN virtual_structural_audio vs ON vs.project_id = c.project_id
         GROUP BY c.project_id
      ), af AS MATERIALIZED (
        -- AQU-1954: the files that carry a recording, one row each, so the
@@ -2327,12 +2363,21 @@ async function aiDraftedByLane(
          LEFT JOIN project_settings ps ON ps.project_id = p.id
          LEFT JOIN org_settings os ON os.org_id = p.org_id
         WHERE p.id IN (${placeholders})
-     ), ${uncountedFilesCteSql('SELECT project_id FROM pol')}
-     SELECT c.project_id AS project_id,
-            COALESCE(l.legacy_tag, '') AS target_lang,
-            COUNT(*)::int AS n
+     ), ${uncountedFilesCteSql('SELECT project_id FROM pol')},
+     drafted AS (
+     SELECT c.project_id, c.file_id, c.lane_id, pol.excluded,
+            -- What the project leaves out, by the draft's own source row: NULL
+            -- for ordinary text, else whether that heading is hidden.
+            CASE WHEN pol.excluded THEN (
+              SELECT src.hidden_at IS NOT NULL FROM cells src
+               WHERE src.project_id = c.project_id
+                 AND src.file_id = c.file_id
+                 AND src.cell_id = c.cell_id
+                 AND src.side = 'source'
+                 AND src.type IN ('heading', 'paratext')
+               LIMIT 1
+            ) END AS hidden_heading
        FROM cells c
-       JOIN public.lanes l ON l.project_id = c.project_id AND l.id = c.lane_id
        JOIN pol ON pol.project_id = c.project_id
       WHERE c.project_id = ANY(ARRAY(SELECT project_id FROM pol))
         -- These two literals are idx_cells_ai_drafted's predicate. Postgres
@@ -2344,17 +2389,32 @@ async function aiDraftedByLane(
         -- caption track machine-drafted on import would otherwise push the
         -- share past 100% against a denominator that no longer includes it.
         AND ${inCountedFileSetSql('c')}
-        AND NOT (
-          pol.excluded AND EXISTS (
-            SELECT 1 FROM cells src
-             WHERE src.project_id = c.project_id
-               AND src.file_id = c.file_id
-               AND src.cell_id = c.cell_id
-               AND src.side = 'source'
-               AND src.type IN ('heading', 'paratext')
-          )
-        )
-      GROUP BY c.project_id, l.id, COALESCE(l.legacy_tag, '')`,
+     ), by_file AS (
+     SELECT d.project_id, d.file_id, d.lane_id, d.excluded,
+            COUNT(*) AS n,
+            COUNT(d.hidden_heading) AS headings,
+            COUNT(*) FILTER (WHERE d.hidden_heading) AS hidden_headings,
+            COUNT(*) OVER (PARTITION BY d.project_id, d.file_id) AS lanes
+       FROM drafted d
+      GROUP BY d.project_id, d.file_id, d.lane_id, d.excluded
+     )
+     SELECT b.project_id AS project_id,
+            COALESCE(l.legacy_tag, '') AS target_lang,
+            SUM(b.n - CASE
+              WHEN NOT b.excluded THEN 0
+              -- AQU-2459: a virtual file's headings have no source rows to find,
+              -- but the file row already counts the drafts on them. That count
+              -- is not split by language, so it is used only where one language
+              -- holds all of the file's drafts. Otherwise the headings that do
+              -- have a row come off, and the rest stay counted.
+              WHEN f.source_virtual AND b.lanes = 1
+                THEN f.structural_ai_drafted_count + b.hidden_headings
+              ELSE b.headings
+            END)::int AS n
+       FROM by_file b
+       JOIN public.lanes l ON l.project_id = b.project_id AND l.id = b.lane_id
+       LEFT JOIN files f ON f.project_id = b.project_id AND f.id = b.file_id
+      GROUP BY b.project_id, l.id, COALESCE(l.legacy_tag, '')`,
   ).bind(...projectIds).all<{ project_id: string; target_lang: string; n: number }>()
   for (const row of results ?? []) {
     let lanes = byProject.get(row.project_id)

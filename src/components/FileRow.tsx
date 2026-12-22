@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { fileDisplayName } from "@/lib/file-display-name"
-import { ChevronRight, MoreHorizontal, Sparkles } from "lucide-react"
+import { ChevronRight, Link2, MoreHorizontal, Sparkles } from "lucide-react"
 import type { FileReference } from "@/lib/parsers/types"
 import { fileHasSections } from "@/lib/parsers/types"
 import { cn } from "@/lib/utils"
+import { useOverflowTitle } from "@/hooks/useOverflowTitle"
 import { AppTooltip } from "@/components/ui/tooltip"
 import {
   ContextMenu,
@@ -126,6 +127,7 @@ export function FileRow(props: FileRowProps) {
   // AQU-1937: an extension's display label is what the row shows; the hover
   // keeps the stored (imported) name reachable.
   const shownName = fileDisplayName(file)
+  const { ref: nameRef, title: clippedName } = useOverflowTitle(shownName)
   const baseNameTooltip = shownName !== file.name
     ? t("nav.fileRow.importedAsTooltip", { name: shownName, originalName: file.name })
     : file.originalName && file.originalName !== file.name
@@ -173,6 +175,7 @@ export function FileRow(props: FileRowProps) {
               data-showcase="sidebar.file"
               data-showcase-name={shownName}
               data-unassigned={unassigned ? "true" : undefined}
+              data-org-linked={file.orgFileLink ? "true" : undefined}
               className={cn(
                 "group relative flex h-7 items-center gap-1 rounded-lg px-2 text-[13px] transition-colors",
                 active ? "bg-accent text-foreground" : "hover:bg-accent",
@@ -217,7 +220,15 @@ export function FileRow(props: FileRowProps) {
           {unassigned && (
             <span className="sr-only">{t("nav.fileRow.notAssignedToYou")}</span>
           )}
-          <div className="flex-1 min-w-0">
+          <div className="flex flex-1 min-w-0 items-center gap-1">
+            {file.orgFileLink && !editing && (
+              <AppTooltip content={t("nav.fileRow.linkedFromOrgFiles")} side="bottom">
+                <Link2
+                  className="size-3 shrink-0 text-muted-foreground"
+                  aria-label={t("nav.fileRow.linkedFromOrgFiles")}
+                />
+              </AppTooltip>
+            )}
             {editing ? (
               <input
                 ref={inputRef}
@@ -235,9 +246,10 @@ export function FileRow(props: FileRowProps) {
               />
             ) : (
               // Keep the name tooltip clear of the adjacent file-actions button.
-              <AppTooltip content={fileNameTooltip} side="bottom" align="start">
+              <AppTooltip content={fileNameTooltip} disabled={!clippedName && fileNameTooltip === shownName} side="bottom" align="start">
                 <button
                   type="button"
+                  ref={nameRef}
                   className="block w-full truncate text-left"
                   onClick={(e) => {
                     e.stopPropagation()

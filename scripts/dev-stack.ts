@@ -44,7 +44,7 @@
 // Stop with Ctrl+C. The cleanup handler kills every spawned child tree
 // and removes `.env.development.local`.
 
-import { spawn, spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "./lib/spawn-command"
 import {
   existsSync,
   copyFileSync,
@@ -385,8 +385,9 @@ function backfillMissingLocalProgress(): void {
     },
   )
   if (result.status !== 0) {
+    const detail = result.stderr || result.stdout || result.error?.message
     throw new Error(
-      `[dev-stack] local progress backfill failed:\n${result.stderr || result.stdout}`,
+      `[dev-stack] local progress backfill failed:\n${detail || "(no output)"}`,
     )
   }
   const output = result.stdout?.trim()
@@ -710,7 +711,7 @@ async function main(): Promise<void> {
     // routes/dev-seed.ts) so /admin is reachable locally — wrangler.toml's
     // list only carries the real company emails. The email step-up gate is
     // already bypassed under WRANGLER_LOCAL=1 (middleware/platform-admin.ts).
-    // Mirrors e2e-up.ts, which allowlists alice@example.test the same way.
+    // Mirrors e2e-up.ts, which allowlists alice@mail.aquilla-e2e.internal the same way.
     // AQU-346: SYNC_WORKER_URL + ENVIRONMENT used to be passed via `env:`
     // (process env) like WRANGLER_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE
     // above — but unlike that Hyperdrive var, these two ARE read from

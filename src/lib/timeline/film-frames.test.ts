@@ -3,7 +3,9 @@ import {
   FILM_FRAME_BLANK_RETRIES,
   FILM_FRAME_CACHE_MAX,
   FilmFrameQueue,
+  FrameTimeoutError,
   FrameUnavailableError,
+  type FilmFrameStore,
   drawnFrameKind,
   drawUntilPictured,
   resetFilmFramesForTests,
@@ -114,6 +116,82 @@ describe("FilmFrameQueue", () => {
     for (let i = 0; i < 4; i++) await flush()
     expect(capture).toHaveBeenCalledOnce()
     expect(q.unavailable).toBe(true)
+  })
+
+  it("AQU-2837: fetches nothing while something plays, and carries on after", async () => {
+    const q = new FilmFrameQueue("film.webm")
+    const { capture, calls } = deferredCapture()
+    q.attach(capture)
+    q.setPaused(true)
+    q.want([1, 2])
+    expect(calls).toHaveLength(0)
+    q.setPaused(false)
+    expect(calls.map((c) => c.sec)).toEqual([1])
+  })
+
+  it("AQU-2837: a seek that timed out is asked again later, and never ends the frames", async () => {
+    const timers: Array<{ fn: () => void; ms: number }> = []
+    const q = new FilmFrameQueue("film.webm", undefined, { retryDelaysMs: [2_000, 5_000], setTimer: (fn, ms) => timers.push({ fn, ms }) })
+    const { capture, calls } = deferredCapture()
+    q.attach(capture)
+    q.want([1, 2])
+    for (let i = 0; i < 4; i++) {
+      calls.at(-1)!.reject(new FrameTimeoutError())
+      await flush()
+    }
+    expect(q.unavailable).toBe(false)
+    // Both moments wait their first turn; nothing else is fetched meanwhile.
+    expect(timers.map((t) => t.ms)).toEqual([2_000, 2_000])
+    expect(calls).toHaveLength(2)
+    timers[0]!.fn()
+    expect(calls.map((c) => c.sec)).toEqual([1, 2, 1])
+    calls[2]!.resolve("data:1")
+    await flush()
+    expect(q.get(1)).toBe("data:1")
+    expect(q.stats().failed).toBe(0)
+  })
+
+  it("AQU-2837: a moment scrolled out of view while it waited is not asked again", async () => {
+    const timers: Array<() => void> = []
+    const q = new FilmFrameQueue("film.webm", undefined, { setTimer: (fn) => timers.push(fn) })
+    const { capture, calls } = deferredCapture()
+    q.attach(capture)
+    q.want([1])
+    calls[0]!.reject(new FrameTimeoutError())
+    await flush()
+    q.want([9])
+    calls[1]!.resolve("data:9")
+    await flush()
+    timers[0]!()
+    expect(calls.map((c) => c.sec)).toEqual([1, 9])
+  })
+
+  it("AQU-2837: a film at its cap fetches no more; a tile shows the nearest frame", async () => {
+    const q = new FilmFrameQueue("film.mp4", undefined, { maxFrames: 2 })
+    const capture = vi.fn(async (sec: number) => `data:${sec}`)
+    q.attach(capture)
+    q.want([10, 20, 30, 40])
+    for (let i = 0; i < 6; i++) await flush()
+    expect(capture).toHaveBeenCalledTimes(2)
+    expect(q.get(10)).toBe("data:10")
+    expect(q.get(30)).toBe("data:20")
+    // Below the cap, a moment not yet fetched has no picture.
+    q.setMaxFrames(null)
+    expect(q.get(30)).toBeNull()
+  })
+
+  it("AQU-2837: frames kept on the device are used first and never fetched; new ones are kept", async () => {
+    const put = vi.fn()
+    const store: FilmFrameStore = { load: async () => new Map([["1.00", "data:kept-1"]]), put }
+    const q = new FilmFrameQueue("film.webm", undefined, { store })
+    const capture = vi.fn(async (sec: number) => `data:${sec}`)
+    q.attach(capture)
+    q.want([1, 2])
+    expect(capture).not.toHaveBeenCalled()
+    for (let i = 0; i < 4; i++) await flush()
+    expect(q.get(1)).toBe("data:kept-1")
+    expect(capture.mock.calls.map(([sec]) => sec)).toEqual([2])
+    expect(put).toHaveBeenCalledWith("film.webm", "2.00", "data:2")
   })
 
   it("waits for an element to capture with", async () => {

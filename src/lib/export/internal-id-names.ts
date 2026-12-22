@@ -16,10 +16,11 @@
 // strips ids wherever a name becomes a filename segment, which is cheap, and
 // leaves the readable part of the name intact.
 //
-// NOT A SANITISER. `characterKey` still does the character-class work; this only
-// removes id-shaped runs, and a name with no id in it comes back byte-identical
-// — which is what keeps every export that already produced readable names
-// unchanged.
+// NOT A SANITISER. `safeNamePart` (lib/export/safe-names) does the
+// character-class work (AQU-2488, second review, Nov 9: this used to name
+// `characterKey`, which is gone); this only removes id-shaped runs, and a name
+// with no id in it comes back byte-identical — which is what keeps every export
+// that already produced readable names unchanged.
 
 /**
  * A UUID in any version, which is the shape every internal id we mint has:

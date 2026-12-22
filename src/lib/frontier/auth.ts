@@ -293,22 +293,23 @@ export async function requestAccountPasswordReset(jwt: string): Promise<void> {
  * Returns normally on success; throws FrontierAuthError on invalid/expired.
  *
  * Server contract: POST /api/v2/auth/password-reset/verify { token, username }
- *   200 → { message: "Token is valid" }
+ *   200 → { message: "Token is valid", setup: boolean }
  *   400 → { error: "Invalid token" | "Token expired" }
  */
-export async function verifyResetToken(token: string, username: string): Promise<void> {
+export async function verifyResetToken(token: string, username: string): Promise<{ setup: boolean; hasActiveTokens?: boolean }> {
   const res = await recoveryFetch(`${AUTH_BASE}/api/v2/auth/password-reset/verify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token, username }),
   });
   if (!res.ok) {
-    // AQU-820: the caller (ResetPassword.tsx) only ever branches on
-    // success/failure here, never reads .message — but drop the raw
+    // AQU-820: drop the raw
     // { error: "Invalid token" | "Token expired" } body anyway so this
     // never becomes a second, inconsistent source of unlocalized text.
     throw new FrontierAuthError(t("auth.resetPassword.tokenNoLongerValid"), res.status);
   }
+  const result = await res.json() as { setup?: boolean; hasActiveTokens?: boolean };
+  return { setup: result.setup === true, ...(result.hasActiveTokens ? { hasActiveTokens: true } : {}) };
 }
 
 /**
@@ -385,7 +386,7 @@ export async function resetPassword(
   newPassword: string,
   factorCode?: string,
   recovery?: boolean,
-): Promise<void> {
+): Promise<{ tokensRevoked: boolean } | undefined> {
   const res = await recoveryFetch(`${AUTH_BASE}/api/v2/auth/password-reset/reset`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -404,6 +405,9 @@ export async function resetPassword(
         : t("auth.resetPassword.failedToReset");
     throw new FrontierAuthError(message, res.status);
   }
+  // A successful reset has spent the link, even with an older or empty response.
+  const result = await res.json().catch(() => null) as { tokensRevoked?: boolean } | null;
+  return typeof result?.tokensRevoked === "boolean" ? { tokensRevoked: result.tokensRevoked } : undefined;
 }
 
 /**

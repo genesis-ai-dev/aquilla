@@ -23,7 +23,8 @@ describe("envelopePoints", () => {
     // A silent stretch inside a take is the gap between words; drawing nothing
     // there reads as the take having stopped.
     const pts = envelopePoints(new Float32Array([0, 0]), 40)
-    expect(pts.every((p) => p.y === 0.5)).toBe(true)
+    // Sam, Nov 30: 1.5 px tall, never thinner (MIN_WAVE_PX).
+    expect(pts.every((p) => p.y === 0.75)).toBe(true)
   })
 
   it("scales with the height it is given, so every surface shares one shape", () => {

@@ -48,6 +48,50 @@ export async function projectElevationDenial(
 }
 
 /**
+ * May the caller name THEMSELF as the target of a membership grant?
+ *
+ * Nobody may raise their own role, with one exception: a platform admin. Their
+ * power already reaches every org and project, so they could hand any other
+ * account any role; refusing their own account protected nothing and sent them
+ * to a second account to do the same thing with a murkier audit trail. Like
+ * the rest of that power it applies only while elevated (AQU-1322), whatever
+ * genuine role the admin also holds at the place:
+ *
+ *   "allowed"  a platform admin with an active elevation
+ *   "elevate"  a platform admin without one. Answer SELF_GRANT_ELEVATION_ERROR
+ *              (403) so the client raises the admin-code prompt.
+ *   "refused"  everyone else, as before
+ *
+ * Teams never asked this question: whoever may add members to a team may add
+ * themself. Removing your own access is a separate rule and is unchanged.
+ */
+export type SelfGrantRule = "allowed" | "elevate" | "refused"
+
+export const SELF_GRANT_ELEVATION_ERROR =
+  "elevation required to change your own access with platform-admin access"
+
+export async function selfGrantRule(c: Context<AuthHonoEnv>): Promise<SelfGrantRule> {
+  if (!(await isPlatformAdmin(c))) return "refused"
+  return (await hasActiveElevation(c)) ? "allowed" : "elevate"
+}
+
+/**
+ * The per-target refusal the org and project member routes return for a grant
+ * whose target is the caller, or null when {@link selfGrantRule} lets it
+ * through. `self_grant` keeps its original code, message and 400;
+ * `self_grant_elevation` is a 403 the client turns into the admin-code prompt.
+ */
+export type SelfGrantDenial = { code: "self_grant" | "self_grant_elevation"; message: string }
+
+export async function selfGrantDenial(c: Context<AuthHonoEnv>): Promise<SelfGrantDenial | null> {
+  const rule = await selfGrantRule(c)
+  if (rule === "allowed") return null
+  return rule === "elevate"
+    ? { code: "self_grant_elevation", message: SELF_GRANT_ELEVATION_ERROR }
+    : { code: "self_grant", message: "cannot grant role to self" }
+}
+
+/**
  * OPS-44: `callerRole` with cross-tenant platform-admin power removed, unless
  * this session is elevated.
  *

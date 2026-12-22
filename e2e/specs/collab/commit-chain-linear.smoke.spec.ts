@@ -338,6 +338,14 @@ test("a second tab of the same user sees the first tab's commit and chains on it
   const ws2 = new Workspace(tab2)
   await ws2.waitForEditor(cellId)
 
+  // Keep the first write in the shared outbox until tab two has edited
+  // its visible value. Fast local servers otherwise hide a stale parent.
+  let releaseFirst!: () => void
+  const pending = new Promise<void>(resolve => { releaseFirst = resolve })
+  await alice.route(/\/events$/, async route => {
+    if (commitEventsIn(route.request(), cellId).some(e => e.value === "from tab one")) await pending
+    await route.continue()
+  })
   await ws1.activateTargetCell(CELL_INDEX)
   const first = waitForCommitSent(alice, cellId, "from tab one")
   await ws1.replaceActiveTargetText(CELL_INDEX, "from tab one")
@@ -353,6 +361,7 @@ test("a second tab of the same user sees the first tab's commit and chains on it
   const second = waitForCommitSent(tab2, cellId, "from tab two")
   await ws2.replaceActiveTargetText(CELL_INDEX, "from tab two")
   await ws2.blurEditor()
+  releaseFirst()
   await second
 
   await expectLinearChain(jwt, seeded, cellId, ["from tab one", "from tab two"])

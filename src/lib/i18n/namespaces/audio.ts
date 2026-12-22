@@ -209,6 +209,24 @@ export const audio = defineNamespace({
     "audio.playbackBar.playbackSpeed": "Playback speed",
     "audio.playbackBar.unmute": "Unmute",
     "audio.playbackBar.mute": "Mute",
+    // Sam, Dec 7: the play bar's settings button (speed and "Play through").
+    "audio.playbackBar.playSettings": "Play settings",
+    "audio.playbackBar.speedBackToNormal": "Back to 1×",
+    "audio.playbackBar.playThroughChapters": "Play through chapters",
+    "audio.playbackBar.playThroughChaptersOn": "When a chapter ends, Play carries on into the next one.",
+    "audio.playbackBar.playThroughChaptersOff": "Play stops at the end of each chapter.",
+    "audio.playbackBar.playThroughMilestones": "Play through milestones",
+    "audio.playbackBar.playThroughMilestonesOn": "When a milestone ends, Play carries on into the next one.",
+    "audio.playbackBar.playThroughMilestonesOff": "Play stops at the end of each milestone.",
+    // AQU-2434 (review, Nov 9): the speaker's tooltip, one whole sentence for
+    // each thing it can silence. It was the verb above with English words
+    // glued on after it, which no translation could reach. The two bare verbs
+    // above are no longer shown; they stay because the translated catalogs
+    // carry them.
+    "audio.playbackBar.mutePlayback": "Mute playback",
+    "audio.playbackBar.unmutePlayback": "Unmute playback",
+    "audio.playbackBar.muteFilmSound": "Mute the film's own sound",
+    "audio.playbackBar.unmuteFilmSound": "Unmute the film's own sound",
 
     // CombinedBoundaryEditor — split a multi-line "Voice together" clip.
     "audio.boundaryEditor.title": "Split the combined clip by line",
@@ -423,6 +441,8 @@ export const audio = defineNamespace({
     "audio.library.customEngineLabel": "Custom",
     "audio.library.trainingEngineLabel": "Training",
     "audio.library.trainingFailedLabel": "Training failed",
+    // AQU-3007: export a voice's settings to a .txt file.
+    "audio.library.exportSettings": "Export settings…",
 
     // A plain "Replace" button (GenerateOverwriteDialog, onboarding's saved
     // key, the Clone voice tab's clip).
@@ -469,6 +489,8 @@ export const audio = defineNamespace({
     // AQU-1681: hosted transcription allows 60 requests per 15 minutes; a
     // batch that reaches it waits and carries on by itself.
     "audio.bulkProgress.waitingForLimit": "Transcription limit reached, continuing at {time}",
+    // AQU-2836: the connection went; the batch goes on by itself when it is back.
+    "audio.bulkProgress.waitingForConnection": "Waiting for connection…",
     // AQU-2375: the end of a transcription run says how many rows landed and
     // how many did not, and a run a page reload stopped is carried on.
     "audio.transcribeRun.progressSections": plural({
@@ -530,6 +552,12 @@ export const audio = defineNamespace({
     }),
     "audio.lineWords.staysWhole": "It stays one line, with the words it has, until every minute is transcribed.",
     "audio.lineWords.stopping": "Stopping \"{name}\" after this minute…",
+    // AQU-2837: before the first minute is sent, the recording (often a
+    // film) is read: downloaded when it is not on this device, then decoded.
+    "audio.lineWords.reading": "Reading \"{name}\"…",
+    "audio.lineWords.readingBytes": "{received} of {total}",
+    "audio.lineWords.preparing": "Getting the sound ready…",
+    "audio.lineWords.readStopped": "Stopped. \"{name}\" is still one line.",
     "audio.lineWords.stopped": plural({
       one: "Stopped transcribing \"{name}\" — {done} of {count} minute done.",
       other: "Stopped transcribing \"{name}\" — {done} of {count} minutes done.",
@@ -723,6 +751,9 @@ export const audio = defineNamespace({
     "audio.elevenLabs.pausePreviewAriaLabel": "Pause the preview of {name}",
     "audio.elevenLabs.selectVoiceAriaLabel": "Use {name}",
     "audio.elevenLabs.modelLabel": "Model",
+    "audio.elevenLabs.modelProject": "Project's model ({model})",
+    "audio.elevenLabs.projectModelLabel": "ElevenLabs model",
+    "audio.elevenLabs.projectModelHelp": "Every ElevenLabs voice in this project speaks with this model. A voice can choose its own under Adjust.",
     "audio.elevenLabs.modelMultilingualV2": "Most natural; best for long narration",
     "audio.elevenLabs.modelV4": "Most emotive; reads tags like [whispers]",
     "audio.elevenLabs.modelV3": "Expressive delivery; reads tags like [whispers]",
@@ -766,6 +797,8 @@ export const audio = defineNamespace({
     "audio.inspector.scopeVoice": "All {name} lines",
     "audio.inspector.expressiveness": "Expressiveness",
     "audio.inspector.closeness": "Stay close to voice",
+    "audio.inspector.characterVoice": "{name}'s voice",
+    "audio.inspector.characterVoiceNote": "Used whenever a line is changed into {name}'s voice. Regenerate to hear it on this line.",
     "audio.inspector.tags": "Tags on this line",
     "audio.inspector.otherTag": "Other…",
     "audio.inspector.otherTagAriaLabel": "A tag of your own",
@@ -892,6 +925,11 @@ export const audio = defineNamespace({
 
     // play-queue — multi-cell playback queue error, shown in VoicePlaybackBar.
     "audio.error.queueLoadFailed": "Audio failed to load",
+    // play-queue — AQU-2501: playback waited for part of a line that never
+    // arrived (or will not play), and carried on without it.
+    "audio.hold.skipped": "Part of {line} didn't load in time, so playback went on without it.",
+    "audio.hold.lineNumber": "line {n}",
+    "audio.hold.tapToHear": "Your device paused the sound. Press Play to carry on.",
 
     // transcribe.ts — guard-clause errors before a per-cell transcription
     // attempt starts, categorized and shown via CellTranscribeBadge.
@@ -1843,8 +1881,8 @@ export const audio = defineNamespace({
       },
       "audio.playbackBar.playbackSpeed": {
         description:
-          "Tooltip for the speed control button (labelled e.g. '1x', '1.5x') that " +
-          "opens a menu of playback speeds.",
+          "Label of the playback speed slider in the play bar's settings panel " +
+          "(and its accessible name).",
       },
       "audio.playbackBar.unmute": {
         description:
@@ -1855,6 +1893,65 @@ export const audio = defineNamespace({
         description:
           "Tooltip and accessible name for the volume button when audio is " +
           "currently audible (pressing it mutes).",
+      },
+      "audio.playbackBar.playSettings": {
+        description:
+          "Tooltip and accessible name of the play bar's settings button (a sliders " +
+          "icon). It opens a small panel with the playback speed and the 'Play through' switch.",
+      },
+      "audio.playbackBar.speedBackToNormal": {
+        description:
+          "Small link in the play settings panel, beside the speed, shown when the speed " +
+          "is not normal. It sets the playback speed back to normal (1×). Keep the '×'.",
+      },
+      "audio.playbackBar.playThroughChapters": {
+        description:
+          "Label of a switch in the play settings panel, on a book of the Bible: when on, " +
+          "playback continues from the end of one chapter into the next.",
+      },
+      "audio.playbackBar.playThroughChaptersOn": {
+        description: "Explanation under the 'Play through chapters' switch while it is on.",
+      },
+      "audio.playbackBar.playThroughChaptersOff": {
+        description: "Explanation under the 'Play through chapters' switch while it is off.",
+      },
+      "audio.playbackBar.playThroughMilestones": {
+        description:
+          "Label of a switch in the play settings panel, on a file divided into milestones " +
+          "(sections a person marks in the file): when on, playback continues from one milestone into the next.",
+      },
+      "audio.playbackBar.playThroughMilestonesOn": {
+        description: "Explanation under the 'Play through milestones' switch while it is on.",
+      },
+      "audio.playbackBar.playThroughMilestonesOff": {
+        description: "Explanation under the 'Play through milestones' switch while it is off.",
+      },
+      "audio.playbackBar.mutePlayback": {
+        description:
+          "Tooltip and accessible name for the playback bar's speaker button " +
+          "while the sound is on, on a file whose recordings are what is " +
+          "playing: pressing it silences all of the playback. Verb plus " +
+          "what goes quiet, as one sentence.",
+      },
+      "audio.playbackBar.unmutePlayback": {
+        description:
+          "The opposite of audio.playbackBar.mutePlayback: the same speaker " +
+          "button while the playback is silent, so pressing it brings the " +
+          "sound back.",
+      },
+      "audio.playbackBar.muteFilmSound": {
+        description:
+          "Tooltip and accessible name for the playback bar's speaker button " +
+          "while the sound is on, on a file with a film: pressing it silences " +
+          "only the sound that came with the film (its original soundtrack), " +
+          "not the recordings playing over the picture. Verb plus what goes " +
+          "quiet, as one sentence.",
+      },
+      "audio.playbackBar.unmuteFilmSound": {
+        description:
+          "The opposite of audio.playbackBar.muteFilmSound: the same speaker " +
+          "button while the film's original soundtrack is silent, so pressing " +
+          "it brings that sound back.",
       },
       "audio.boundaryEditor.title": {
         description:
@@ -3020,6 +3117,18 @@ export const audio = defineNamespace({
           "being transcribed a minute at a time. The minute already sent finishes, then it stops.",
         placeholders: { name: "The recording's file name." },
       },
+      "audio.lineWords.reading": {
+        description: "Progress toast title while a recording (often a film) is downloaded and prepared, before it is transcribed.",
+        placeholders: { name: "The recording's file name." },
+      },
+      "audio.lineWords.readingBytes": {
+        description: "Under that toast title: how much of the recording has been downloaded.",
+        placeholders: { received: "Amount downloaded, already formatted with its unit (e.g. 12.0 MB).", total: "The recording's size, already formatted with its unit." },
+      },
+      "audio.lineWords.readStopped": {
+        description: "Toast after someone pressed Cancel while the recording was still being read: nothing was transcribed and it was not split.",
+        placeholders: { name: "The recording's file name." },
+      },
       "audio.lineWords.stopped": {
         description:
           "Toast title after someone cancelled the transcription of a recording part-way. " +
@@ -3395,6 +3504,18 @@ export const audio = defineNamespace({
       "audio.inspector.closeness": {
         description: "Label of a slider in the clip inspector: how closely the speech sticks to the original voice (ElevenLabs 'similarity').",
       },
+      "audio.inspector.characterVoice": {
+        description: "Section title in the clip inspector, shown for a take that was changed into a character's voice: the sliders under it tune that character's voice.",
+        placeholders: {
+          "name": "The character voice's name in the project, e.g. 'Chip'.",
+        },
+      },
+      "audio.inspector.characterVoiceNote": {
+        description: "Note under the character voice's sliders in the clip inspector. 'Regenerate' is the button below that speaks the line again; match its translation.",
+        placeholders: {
+          "name": "The character voice's name in the project, e.g. 'Chip'.",
+        },
+      },
       "audio.inspector.tags": {
         description: "Label above the row of tag chips in the clip inspector. A tag is a delivery direction such as 'whispers' or 'sighs' that the voice performs; it is not part of the translation.",
       },
@@ -3711,6 +3832,18 @@ export const audio = defineNamespace({
       "audio.elevenLabs.modelLabel": {
         description: "Label of the select choosing which ElevenLabs speech model reads the lines.",
       },
+      "audio.elevenLabs.modelProject": {
+        description: "First option of a voice's model select: the voice has no model of its own and speaks with the one chosen for the whole project.",
+        placeholders: {
+          "model": "The project's ElevenLabs model, by product name, e.g. 'Eleven v3'. Not translated.",
+        },
+      },
+      "audio.elevenLabs.projectModelLabel": {
+        description: "Label of the select in the Voices panel that chooses one ElevenLabs speech model for the whole project. 'ElevenLabs' is a product name.",
+      },
+      "audio.elevenLabs.projectModelHelp": {
+        description: "Help line under the project's ElevenLabs model select. 'Adjust' is the name of the button in a voice's settings that opens its own model and sliders; match its translation.",
+      },
       "audio.elevenLabs.modelMultilingualV2": {
         description: "One-line description under the 'Multilingual v2' model option (product name, not translated).",
       },
@@ -3942,6 +4075,27 @@ export const audio = defineNamespace({
         description:
           "Internal error message on a thrown AudioError when both the streamed " +
           "playback URL and the full-bytes fallback fail to play.",
+      },
+      "audio.hold.skipped": {
+        description:
+          "Toast after timeline playback waited about six seconds for part of a line " +
+          "(its take, a take on another track, or the original recording under it) " +
+          "that did not arrive, and then carried on without it. {line} is the line's " +
+          "own label (for example a verse reference) or audio.hold.lineNumber.",
+        placeholders: { line: "The line's own label, e.g. 'Ruth 1:8', or 'line 12' (audio.hold.lineNumber)." },
+      },
+      "audio.hold.lineNumber": {
+        description:
+          "How a line is named inside audio.hold.skipped when it has no label of its " +
+          "own: the number the editor's table shows for it (or its position in the " +
+          "file, counting from 1). Lowercase, mid-sentence.",
+        placeholders: { n: "The number the table shows for the line, e.g. '12' (or its position, counting from 1)." },
+      },
+      "audio.hold.tapToHear": {
+        description:
+          "Toast when the device stopped the app's sound (a phone call, the tab " +
+          "sent to the background) and timeline playback is waiting: pressing Play " +
+          "lets the browser start the sound again.",
       },
       "audio.error.queueLoadFailed": {
         description:

@@ -52,6 +52,7 @@ pub fn set_connectivity_probe_url(url: String) {
 }
 
 pub async fn check_connectivity_once(url: &str) -> bool {
+    crate::install_default_tls_provider();
     let client = match reqwest::Client::builder().timeout(Duration::from_secs(3)).build() {
         Ok(c) => c,
         Err(_) => return false,

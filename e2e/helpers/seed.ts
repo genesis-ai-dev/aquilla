@@ -10,7 +10,7 @@ export interface SeedUser {
 }
 
 export const SEED_USERS: SeedUser[] = [
-  { username: "alice", email: "alice@example.test", password: "alice-test-pw" },
+  { username: "alice", email: "alice@mail.aquilla-e2e.internal", password: "alice-test-pw" },
   { username: "bob",   email: "bob@example.test",   password: "bob-test-pw" },
   { username: "carol", email: "carol@example.test", password: "carol-test-pw" },
 ]

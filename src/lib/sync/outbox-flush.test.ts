@@ -1,3 +1,4 @@
+import { ELEVATION_HOLD_REASON } from "./outbox-types"
 /**
  * Unit tests for outbox-flush.ts
  *
@@ -17,7 +18,6 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import {
-  ELEVATION_HOLD_REASON,
   flushOutboxBatch,
   flushOutboxUntilSettled,
   releaseElevationHolds,
@@ -31,6 +31,7 @@ import type { CellRow } from "./cells-read-types"
 import {
   enqueueOutboxEvent,
   outboxPendingCount,
+  readOutboxCounts,
   peekOutboxBatch,
   peekPendingOutboxBatch,
   removeOutboxEvents,
@@ -38,6 +39,8 @@ import {
   setActiveOutboxOwner,
   OUTBOX_MAX_ATTEMPTS,
 } from "./outbox"
+import { forgetStallRescueForTests, markRescuedFromOfflineQueue } from "./offline-stall-rescue"
+import { __resetLeaderStalledForTests, setLeaderStalled } from "@/lib/offline/leader-watchdog"
 import type { CqrsRawEvent } from "./outbox-types"
 import { CQRS_SCHEMA_VERSION } from "./outbox-types"
 
@@ -511,6 +514,65 @@ describe("flushOutboxBatch", () => {
     // ...and it's not in the retryable-pending set.
     const pending = await peekPendingOutboxBatch(10)
     expect(pending.map((r) => r.id)).not.toContain("e1")
+  })
+
+  it("quarantines a 403-refused rescued copy while the leader is stalled (the offline queue can't keep it)", async () => {
+    // A stalled leader's queue row lives only in page memory: handing the
+    // refusal back to it would lose the edit on restart. IndexedDB has to keep
+    // it, quarantined, exactly as it would any other 403.
+    setLeaderStalled(true)
+    markRescuedFromOfflineQueue([{ id: "e1", projectId: "proj" }])
+    try {
+      await enqueueOutboxEvent(makeEvent("e1", "f1"))
+      const onForbidden = vi.fn()
+      const fetchMock = vi.fn().mockResolvedValue(
+        jsonResponse({ accepted: [], rejected: [{ id: "e1", status: 403, reason: "role too low" }] }),
+      )
+      await flushOutboxBatch({
+        getTokenForFile: TOKEN_FN,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        onForbidden,
+      })
+
+      expect(onForbidden).toHaveBeenCalledWith([expect.objectContaining({ id: "e1", status: 403 })])
+      const rec = (await peekOutboxBatch(10)).find((r) => r.id === "e1")
+      expect(rec?.status).toBe("failed")
+    } finally {
+      __resetLeaderStalledForTests()
+      forgetStallRescueForTests()
+    }
+  })
+
+  it("doesn't report a refused rescued copy as dropped when it's handed back to the offline queue", async () => {
+    // Healthy leader: the offline queue keeps it as refused (Retry/Discard),
+    // so IndexedDB's "rejected and removed" report would be wrong.
+    markRescuedFromOfflineQueue([{ id: "e1", projectId: "proj" }])
+    try {
+      await enqueueOutboxEvent(makeEvent("e1", "f1"))
+      await enqueueOutboxEvent(makeEvent("e2", "f1"))
+      const onRejected = vi.fn()
+      const fetchMock = vi.fn().mockResolvedValue(
+        jsonResponse({
+          accepted: [],
+          rejected: [
+            { id: "e1", status: 422, reason: "bad payload" },
+            { id: "e2", status: 422, reason: "bad payload" },
+          ],
+        }),
+      )
+      await flushOutboxBatch({
+        getTokenForFile: TOKEN_FN,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        onRejected,
+      })
+
+      // e2 is an ordinary record and still reported; e1 isn't.
+      expect(onRejected).toHaveBeenCalledTimes(1)
+      expect(onRejected.mock.calls[0][0]).toEqual([expect.objectContaining({ id: "e2" })])
+      expect((await peekOutboxBatch(10)).map((r) => r.id)).toEqual([])
+    } finally {
+      forgetStallRescueForTests()
+    }
   })
 
   // -- Token-mint failures (head-of-line wedge regression) -------------------
@@ -1933,6 +1995,25 @@ describe("OPS-44 elevation-required mint", () => {
 
     expect(result).toMatchObject({ accepted: 1 })
     expect(await outboxPendingCount()).toBe(0)
+  })
+
+  it("rechecks a held project in the background after membership changes", async () => {
+    await enqueueOutboxEvent(makeEvent("e1", "f1", { projectId: "project" }))
+    const mint = vi.fn().mockResolvedValueOnce(ELEVATION_403).mockResolvedValue({ token: "member", status: 200 })
+    const post = vi.fn().mockResolvedValue(jsonResponse({ accepted: [{ id: "e1" }], rejected: [] }))
+    const deps = { getTokenForFile: mint, fetchImpl: post }
+    const now = vi.spyOn(Date, "now")
+    try {
+      await flushOutboxBatch(deps)
+      expect(await readOutboxCounts()).toMatchObject({ verificationHold: { projectId: "project" } })
+      expect(post).not.toHaveBeenCalled()
+      now.mockReturnValue(Date.now() + 301_000)
+      await flushOutboxBatch(deps)
+      expect(post).toHaveBeenCalledTimes(1)
+      expect(await readOutboxCounts()).toEqual({ count: 0, failed: 0 })
+    } finally {
+      now.mockRestore()
+    }
   })
 
   it("re-holds after a release when the session is still not elevated (one mint, no loop)", async () => {

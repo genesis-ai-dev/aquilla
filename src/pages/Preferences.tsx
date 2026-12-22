@@ -50,6 +50,7 @@ import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import type { DockRailPosition } from "@/lib/dock-rail-position"
 import { useSkipReplaceConfirm, setSkipReplaceConfirm } from "@/lib/store/replace-confirm-pref"
+import { setSaveData, useSaveData } from "@/lib/net/save-data"
 import {
   LOCAL_AUTHOR_NAME_SETTING_ID,
   setLocalAuthorName,
@@ -310,6 +311,7 @@ function GeneralSection({
           }
         />
       </div>
+      <SaveDataSetting />
       {/* AQU-2263: the one Share usage data setting, as onboarding shows it. */}
       <ShareUsageDataSetting enabled={enabled} onEnabledChange={setEnabled} disabled={sharingDisabled} />
       {sharingError && <div role="alert"><p className="text-sm text-destructive">{t("onboarding.privacy.saveFailed")}</p><Button variant="outline" size="sm" onClick={() => void retrySharing()}>{t("common.retry")}</Button></div>}
@@ -330,6 +332,23 @@ function GeneralSection({
           : t("settings.preferences.recording.hint.thisDevice")}
       />
     </SettingsGroup>
+  )
+}
+
+/**
+ * AQU-2836: Save data. Kept on this device (a connection belongs to the
+ * device). When the app turned it on for this session after a slow upload,
+ * the line under it says so; switching it off wins for the session.
+ */
+function SaveDataSetting() {
+  const { t } = useI18n()
+  const saveData = useSaveData()
+  return (
+    <SettingsRow
+      label={<label htmlFor="save-data">{t("settings.preferences.saveData.label")}</label>}
+      description={t(saveData.auto ? "settings.preferences.saveData.autoDescription" : "settings.preferences.saveData.description")}
+      control={<Switch id="save-data" checked={saveData.on} onCheckedChange={(on) => setSaveData(on)} />}
+    />
   )
 }
 
@@ -505,6 +524,12 @@ const PREFERENCE_SECTIONS: PreferenceSection[] = [
 /** Nested nav groups after the inline General card. */
 const PREFERENCE_GROUPS = ["AI & personalization", "Account"] as const
 
+/** The heading each group shows. The names above are ids the sections match on, not copy. */
+const PREFERENCE_GROUP_LABEL_KEYS: Record<(typeof PREFERENCE_GROUPS)[number], MessageKey> = {
+  "AI & personalization": "onboarding.preferences.group.aiPersonalization",
+  Account: "onboarding.preferences.group.account",
+}
+
 const preferenceIndexScroll = new Map<string, number>()
 
 /** The index: inline General card + grouped navigation rows for nested sections. */
@@ -544,7 +569,7 @@ function PreferencesIndex({ modal = false, backgroundLocation }: { modal?: boole
       <div className="flex flex-col gap-12">
         <GeneralSection workspaceHint={hints.workspace} backgroundLocation={backgroundLocation} />
         {PREFERENCE_GROUPS.map((group) => (
-          <NavList key={group} label={group}>
+          <NavList key={group} label={t(PREFERENCE_GROUP_LABEL_KEYS[group])}>
             {PREFERENCE_SECTIONS.filter((s) => s.group === group && (!s.tauriOnly || isTauriRuntime())).map((s) => (
               <NavRow
                 key={s.slug}

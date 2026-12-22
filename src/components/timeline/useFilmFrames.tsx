@@ -2,20 +2,23 @@
 // ever seeked, that draws each tile's moment into a small picture. See
 // lib/timeline/film-frames for why frames come from here and what they cost.
 
+import { isTouchDevice } from "@/lib/audio/decode-budget"
 import { createContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { readAtVersion } from "@/hooks/useActiveCellStore"
 import { useHlsVideo } from "@/hooks/useHlsVideo"
 import { useMediaPictureUrl } from "@/hooks/useMediaPictureUrl"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { referencePrefetchAllowed } from "@/lib/net/prefetch-policy"
+import { useSaveData } from "@/lib/net/save-data"
 import {
   drawnFrameKind,
   drawUntilPictured,
   FilmFrameQueue,
+  FrameTimeoutError,
   FrameUnavailableError,
   type CaptureFrame,
   type DrawnFrame,
 } from "@/lib/timeline/film-frames"
+import { filmFrameStore } from "@/lib/timeline/film-frame-store"
 import { setVideoDurationSec } from "@/lib/timeline/video-duration"
 import { youTubeVideoId } from "@/lib/video/youtube"
 
@@ -34,6 +37,17 @@ const SEEK_PATIENCE_MS = 8000
 const PRESENT_PATIENCE_MS = 250
 /** How long the one-time play before the first frame may take. */
 const PRIME_PATIENCE_MS = 2000
+/** AQU-2837: frames for a film that is not a stream. Each one seeks the
+ *  original file (1080p, say), not a 240p rendition, so it costs far more;
+ *  past this many, a tile shows the nearest frame there is. */
+export const NON_STREAM_MAX_FRAMES = 40
+/** q238: a computer has the memory and the decoder for twice as many. */
+export const NON_STREAM_MAX_FRAMES_COMPUTER = 80
+
+/** Is this address an HLS stream (its frames come from the 240p rendition)? */
+export function isStreamSrc(src: string): boolean {
+  return /\.m3u8(?:[?#]|$)/i.test(src)
+}
 
 function waitFor(video: HTMLVideoElement, event: string, ms: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -145,9 +159,17 @@ export function videoFrameCapture(video: HTMLVideoElement): CaptureFrame {
       video.currentTime = at
       const ok = await landed
       await shown(ok ? PRESENT_PATIENCE_MS : 0)
-      if (!ok) return null
+      // AQU-2837: on a slow link a seek can outlast its patience. That is the
+      // connection, not the film: asked again later, never a failure.
+      if (!ok) {
+        if (video.error) return null
+        throw new FrameTimeoutError()
+      }
     }
-    if (video.readyState < 2 && !(await waitFor(video, "loadeddata", SEEK_PATIENCE_MS))) return null
+    if (video.readyState < 2 && !(await waitFor(video, "loadeddata", SEEK_PATIENCE_MS))) {
+      if (video.error) return null
+      throw new FrameTimeoutError()
+    }
     const vw = video.videoWidth
     const vh = video.videoHeight
     if (!vw || !vh) return null
@@ -168,11 +190,17 @@ export function videoFrameCapture(video: HTMLVideoElement): CaptureFrame {
 }
 
 export interface FilmFrames {
-  /** The picture for a tile's moment, or null while there is none. A fresh
-   *  function each time a frame arrives, so the strip redraws. */
+  /** The picture for a tile's moment, or null while there is none. The same
+   *  function always: a strip redraws on `subscribe` (AQU-2837), so a frame
+   *  arriving redraws the lane alone, not the editor around it. */
   frameFor(sec: number): string | null
   /** The moments in view, in the order to fetch them. */
   want(secs: readonly number[]): void
+  /** Told when a frame arrives; `version` moves with each. */
+  subscribe(listener: () => void): () => void
+  version(): number
+  /** AQU-2837: fetch nothing while something plays. */
+  setPaused(on: boolean): void
   /** The hidden element, to be rendered once somewhere in the lane. */
   grabber: ReactNode
 }
@@ -197,7 +225,9 @@ export function useFilmFrames({
   // same rule the app's other speculative fetches follow.
   const youTube = youTubeVideoId(storedSrc) != null
   const [allowed] = useState(() => referencePrefetchAllowed())
-  const active = enabled && allowed && !youTube && Boolean(storedSrc)
+  // AQU-2836: and the app's Save data switch, live (Safari gives no hint).
+  const saveData = useSaveData().on
+  const active = enabled && allowed && !saveData && !youTube && Boolean(storedSrc)
   const src = useMediaPictureUrl({ src: storedSrc, projectId, fileId, session, retryKey: 0 }) ?? ""
   const stream = useHlsVideo(videoRef, active ? src : null, {
     maxHeight: GRABBER_MAX_HEIGHT,
@@ -206,9 +236,13 @@ export function useFilmFrames({
   })
   // Not disposed on unmount: its frames live in the per-film cache, and the
   // capture is detached below, so a queue left behind simply goes quiet.
-  const queue = useMemo(() => new FilmFrameQueue(storedSrc), [storedSrc])
-  const [version, setVersion] = useState(0)
-  useEffect(() => queue.subscribe(() => setVersion((v) => v + 1)), [queue])
+  // AQU-2837: with the frames kept on this device, so a reload fetches none.
+  const queue = useMemo(() => new FilmFrameQueue(storedSrc, undefined, { store: filmFrameStore }), [storedSrc])
+  // AQU-2837: a film that is not a stream gives each frame from its original.
+  const isStream = stream.pipeline === "hls" || isStreamSrc(src) || isStreamSrc(storedSrc)
+  useEffect(() => {
+    queue.setMaxFrames(isStream ? null : isTouchDevice() ? NON_STREAM_MAX_FRAMES : NON_STREAM_MAX_FRAMES_COMPUTER)
+  }, [queue, isStream])
 
   // The capture is attached once the hidden film can say how big it is.
   const [ready, setReady] = useState(false)
@@ -245,11 +279,11 @@ export function useFilmFrames({
     }
   }, [queue, storedSrc, stream.pipeline, active])
 
-  const frameFor = useMemo(
-    () => readAtVersion(version, () => (sec: number) => queue.get(sec)),
-    [queue, version],
-  )
-  const want = useMemo(() => (secs: readonly number[]) => queue.want(secs), [queue])
+  const frameFor = useCallback((sec: number) => queue.get(sec), [queue])
+  const want = useCallback((secs: readonly number[]) => queue.want(secs), [queue])
+  const subscribe = useCallback((listener: () => void) => queue.subscribe(listener), [queue])
+  const version = useCallback(() => queue.version(), [queue])
+  const setPaused = useCallback((on: boolean) => queue.setPaused(on), [queue])
 
   const grabber = active && src ? (
     <video
@@ -279,7 +313,7 @@ export function useFilmFrames({
     />
   ) : null
 
-  return { frameFor, want, grabber }
+  return { frameFor, want, subscribe, version, setPaused, grabber }
 }
 
 /**
@@ -296,13 +330,16 @@ export interface FilmFrameSource {
   frameFor(sec: number): string | null
   /** This copy's moments in view, replacing its last; none, when it goes. */
   wantFor(owner: object, secs: readonly number[]): void
+  /** AQU-2837: each lane subscribes itself, so a frame redraws the lanes. */
+  subscribe(listener: () => void): () => void
+  version(): number
 }
 
 export const FilmFramesContext = createContext<FilmFrameSource | null>(null)
 
 export function useSharedFilmFrames(frames: FilmFrames): FilmFrameSource {
   const ownersRef = useRef(new Map<object, readonly number[]>())
-  const { frameFor, want } = frames
+  const { frameFor, want, subscribe, version } = frames
   const wantFor = useCallback(
     (owner: object, secs: readonly number[]) => {
       const owners = ownersRef.current
@@ -312,5 +349,5 @@ export function useSharedFilmFrames(frames: FilmFrames): FilmFrameSource {
     },
     [want],
   )
-  return useMemo(() => ({ frameFor, wantFor }), [frameFor, wantFor])
+  return useMemo(() => ({ frameFor, wantFor, subscribe, version }), [frameFor, wantFor, subscribe, version])
 }

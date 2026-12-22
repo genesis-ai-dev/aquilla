@@ -25,7 +25,7 @@ import { z } from "zod"
 import type { Env, Variables } from "../types"
 import { ROLE } from "../types"
 import { authMiddleware } from "../middleware/auth"
-import { resolveProjectRole } from "../services/project-permissions"
+import { resolveProjectWriteRole } from "../services/elevation-gate"
 import { runAiGuard } from "../lib/ai-budget"
 import { creditGuard, recordCredit } from "../lib/credits"
 import { countWords } from "../lib/billing/plans"
@@ -37,6 +37,7 @@ import { admitPaidCall } from "../lib/billing/paid-call"
 import { getPlatformSettingsCached } from "../lib/platform-settings"
 import { openRouterExtras, streamUsageOptions } from "../lib/llm-vendor"
 import { DEFAULT_LLM_MODEL_ID } from "../lib/model-defaults"
+import { projectChatModel } from "../lib/project-models"
 import {
   buildCleanupMessages,
   CLEANUP_MAX_CONTEXT,
@@ -153,7 +154,10 @@ function resolveOpenRouterUrl(env: Env): string {
 aiTranscriptCleanup.post("/", authMiddleware, zValidator("json", cleanupSchema), async (c) => {
   const input = c.req.valid("json")
   const user = c.get("user")
-  const role = await resolveProjectRole(c.env, user, input.projectId)
+  // OPS-64: the same paid rail as ai-smart-edits' POST /llm, billed to the
+  // PROJECT's org (`orgId` below), so platform power is stripped unless the
+  // session is elevated.
+  const role = await resolveProjectWriteRole(c, user, input.projectId)
   if (!role || role.level < ROLE.CONTRIBUTOR) {
     return c.json({ error: "permission_denied", message: "Contributor access is required." }, 403)
   }
@@ -161,7 +165,11 @@ aiTranscriptCleanup.post("/", authMiddleware, zValidator("json", cleanupSchema),
 
   const db = c.env.AQUILLA_PG
   const settings = await getPlatformSettingsCached(c.env)
-  const model = settings.defaultLlmModel || c.env.DEFAULT_LLM_MODEL || DEFAULT_LLM_MODEL_ID
+  const model =
+    projectChatModel(settings, input.projectId) ||
+    settings.defaultLlmModel ||
+    c.env.DEFAULT_LLM_MODEL ||
+    DEFAULT_LLM_MODEL_ID
   const aiGuard = await runAiGuard(model, user.id, db, c.env)
   if (!aiGuard.ok) return c.json(aiGuard.body, aiGuard.status)
 

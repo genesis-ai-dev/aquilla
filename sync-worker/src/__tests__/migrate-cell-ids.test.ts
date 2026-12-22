@@ -129,4 +129,11 @@ describe("handleMigrateCellIdsRequest", () => {
     expect((await handleMigrateCellIdsRequest(req("projectId=proj-a"), env))?.status).toBe(400)
     expect(await handleMigrateCellIdsRequest(new Request("https://sync.example/x"), env)).toBeNull()
   })
+
+  it("takes the operator credential like /migrate/ingest: ADMIN_SECRET once it is set", async () => {
+    const env = { AQUILLA_PG: t.db, SYNC_SECRET_KEY: SECRET, ADMIN_SECRET: "admin-secret" }
+    const q = "projectId=proj-a&fileId=file-x"
+    expect((await handleMigrateCellIdsRequest(req(q, "Bearer admin-secret"), env))?.status).toBe(200)
+    expect((await handleMigrateCellIdsRequest(req(q, `Bearer ${SECRET}`), env))?.status).toBe(401)
+  })
 })

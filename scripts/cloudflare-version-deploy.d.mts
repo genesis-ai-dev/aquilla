@@ -48,4 +48,5 @@ export function runVerifiedDeployment(options?: {
   verifyDeployment?: (...args: unknown[]) => Promise<string>
   verifyArtifacts?: (directory: string) => unknown
   verifyWebPreview?: (environment: DeploymentEnvironment, previewOrigin: string) => Promise<void>
+  poll?: (delay: number) => Promise<unknown>
 }): Promise<VerifiedDeploymentResult>

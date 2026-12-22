@@ -75,7 +75,9 @@ vi.mock("@/lib/audio/upload", async (importOriginal) => ({
   uploadCellAudio: (...args: unknown[]) => uploadSpy(...(args as [])),
   deleteCellAudio: vi.fn(async () => {}),
 }))
-vi.mock("@/lib/audio/bytes-cache", () => ({ audioCacheGet: vi.fn(async () => null), audioCachePutBlob: vi.fn(async () => {}) }))
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCacheGet: vi.fn(async () => null), audioCachePutBlob: vi.fn(async () => {}) }))
 vi.mock("@/lib/audio/project-audio-state", () => ({ markProjectHasAudioDataSoon: vi.fn() }))
 vi.mock("@/lib/audio/transcribe-status", () => ({ setTranscribeStatus: vi.fn(), waitAtTranscribeLimit: () => async () => {} }))
 vi.mock("@/lib/audio/transcribe", () => ({ transcribeCell: vi.fn(async () => {}) }))
@@ -200,7 +202,10 @@ describe("AudioRecordingModal — upload a file", () => {
     })
     // The workspace hears about it exactly as it does for a recorded take, so a
     // text-less line still gets the target row that makes it countable work.
-    await waitFor(() => expect(onTakeSaved).toHaveBeenCalledWith("c1"))
+    // It also names the take just attached (onTakeSaved passes
+    // the new take's id so the Station moves to it).
+    const attachedId = (emitAttach.mock.calls[0][0] as { audioId: string }).audioId
+    await waitFor(() => expect(onTakeSaved).toHaveBeenCalledWith("c1", attachedId))
   })
 
   // AQU-1572: an upload is `audio attached`, never `audio recorded`.

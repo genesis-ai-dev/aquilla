@@ -23,6 +23,7 @@
 // `c.env.AQUILLA_PG` no-op gracefully if the binding is absent (test envs).
 
 import { parseFileLabel } from "../../../shared/tools/file-extension"
+import { parseOrgFileLink, type OrgFileLinkMeta } from "../../../shared/org-files"
 import { Hono } from "hono"
 import { roleRequiredBody } from "../lib/role-denial"
 import { zValidator } from "@hono/zod-validator"
@@ -86,12 +87,16 @@ import {
 import { loadTeamsInOrg, TEAM_ATTACH_DEFAULT_ROLE, TEAM_CREATE_MIN_ROLE } from "../services/team-roles"
 import { loadLaneMateIds, selectMentionCandidates } from "../services/mention-candidates"
 import { hasActiveElevation, isPlatformAdminEmail } from "../middleware/platform-admin"
-import { projectElevationDenial } from "../services/elevation-gate"
+import { projectElevationDenial, selfGrantDenial, type SelfGrantDenial } from "../services/elevation-gate"
 import { resolveInviteToken } from "../services/invite-ref"
 import { lookupUserByUsernameOrEmail } from "../services/user-lookup"
 import { looksLikeEmail, maskEmail } from "../../../db/shared/mask-email"
 import { auditMembershipChange, isAdminActor, priorMembershipRole } from "../services/admin-audit"
-import { sendProjectInviteEmail } from "../services/email"
+import {
+  DEFAULT_INVITE_TTL_DAYS,
+  emailProjectInvite,
+  insertProjectInvite,
+} from "../services/project-invite-create"
 import {
   MAX_INVITE_SCOPE_LANES,
   MAX_LANE_VALUE_LENGTH,
@@ -197,6 +202,7 @@ interface FileProjection {
    *  string here on purpose, so a kind persisted by a newer client survives the
    *  round trip instead of being narrowed away. */
   trackOverrides?: Record<string, { kind?: string; name?: string; order?: number; groupId?: string }>
+  orgFileLink?: OrgFileLinkMeta
 }
 
 /**
@@ -262,6 +268,7 @@ export async function loadFilesByProject(
     let audioVttTimebase: FileProjection["audioVttTimebase"]
     let trackOverrides: FileProjection["trackOverrides"]
     let displayLabel: string | undefined
+    let orgFileLink: OrgFileLinkMeta | undefined
     if (f.meta) {
       try {
         const m = JSON.parse(f.meta) as {
@@ -276,6 +283,7 @@ export async function loadFilesByProject(
           aquillaImport?: {
             hasScriptureContent?: unknown
             audioVtt?: { timebase?: unknown }
+            origin?: unknown
           }
           corpusMarker?: unknown
           parserVersion?: unknown
@@ -283,6 +291,7 @@ export async function loadFilesByProject(
           extension?: { label?: unknown }
         }
         displayLabel = parseFileLabel(m.extension?.label) ?? undefined
+        orgFileLink = parseOrgFileLink(m.aquillaImport?.origin)
         if (m.orderedBy) orderedBy = m.orderedBy
         // AQU-1596: read through the declared-languages contract, which
         // prefers the canonical keys and still accepts the legacy spellings
@@ -357,6 +366,7 @@ export async function loadFilesByProject(
       ...(audioVttTimebase ? { audioVttTimebase } : {}),
       ...(trackOverrides ? { trackOverrides } : {}),
       ...(displayLabel ? { displayLabel } : {}),
+      ...(orgFileLink ? { orgFileLink } : {}),
     })
     byProject.set(f.project_id, list)
   }
@@ -1738,6 +1748,7 @@ const PROJECT_GRANT_ERROR_STATUS: Record<string, 400 | 403 | 404 | 409> = {
   role_above_caller: 403,
   user_not_found: 404,
   self_grant: 400,
+  self_grant_elevation: 403,
   target_outranks_caller: 403,
   lane_choice_required: 400,
   lane_choice_conflict: 400,
@@ -1756,6 +1767,11 @@ type ProjectGrantOutcome =
  * outrank them) so that in a batch one ineligible person never rolls back the
  * valid grants. Returns a discriminated outcome; the caller shapes it into
  * either the legacy single response or a batch `results` entry.
+ *
+ * The self-grant guard has one way through: `selfDenial` answers null for an
+ * elevated platform admin (services/elevation-gate.ts selfGrantRule). It is
+ * only asked when the target is the caller, and every other check here (the
+ * role cap, the last-owner rule, the lane choice) still runs on that grant.
  */
 async function grantProjectMemberOne(
   env: Env,
@@ -1764,6 +1780,7 @@ async function grantProjectMemberOne(
   callerUserId: number,
   entry: { username: string; role: number; allCurrentLanes?: boolean; scopeLanes?: string[] },
   actor: AuthUser,
+  selfDenial: () => Promise<SelfGrantDenial | null>,
 ): Promise<ProjectGrantOutcome> {
   const { username, role } = entry
   // Caller cannot grant a role higher than their own level.
@@ -1800,7 +1817,8 @@ async function grantProjectMemberOne(
     }
   }
   if (target.id === callerUserId) {
-    return { ok: false, username, code: "self_grant", message: "cannot grant role to self" }
+    const denial = await selfDenial()
+    if (denial) return { ok: false, username, ...denial }
   }
 
   const existing = await env.AQUILLA_PG.prepare(
@@ -1950,7 +1968,7 @@ projects.post(
         { username: string; ok: true } | { username: string; ok: false; error: { code: string; message: string } }
       > = []
       for (const entry of entries) {
-        const outcome = await grantProjectMemberOne(c.env, projectId, callerRole, user.id, entry, user)
+        const outcome = await grantProjectMemberOne(c.env, projectId, callerRole, user.id, entry, user, () => selfGrantDenial(c))
         if (outcome.ok) {
           notifyRoleChangeBestEffort(c, projectId, {
             userId: outcome.userId,
@@ -1968,7 +1986,7 @@ projects.post(
     }
 
     // Single-user mode — response + error statuses preserved exactly.
-    const outcome = await grantProjectMemberOne(c.env, projectId, callerRole, user.id, body, user)
+    const outcome = await grantProjectMemberOne(c.env, projectId, callerRole, user.id, body, user, () => selfGrantDenial(c))
     if (!outcome.ok) {
       if (outcome.code === "last_owner") {
         return c.json({ error: "last_owner", message: outcome.message }, 409)
@@ -2312,13 +2330,12 @@ projects.post(
       grantedRole = LINK_ROLE_CAP
     }
 
-    const token = crypto.randomUUID().replace(/-/g, "")
     // Honor client-requested TTL. null = no expiry; undefined = server default (30 days).
     const expiresAt =
       expires_in_days === null
         ? null
         : new Date(
-            Date.now() + (expires_in_days !== undefined ? expires_in_days : 30) * 24 * 60 * 60 * 1000
+            Date.now() + (expires_in_days ?? DEFAULT_INVITE_TTL_DAYS) * 24 * 60 * 60 * 1000
           ).toISOString()
 
     // AQU-1607: stored as lane ids. A legacy tag naming exactly one of this
@@ -2345,48 +2362,26 @@ projects.post(
     }
     const scopeLanesJson = serializeScopeLanes(laneChoice.kind === "lanes" ? laneChoice.laneIds : [])
 
+    let token: string
     try {
-      await c.env.AQUILLA_PG.prepare(
-        `INSERT INTO project_invites
-           (token, project_id, role_level, created_by, expires_at, email, scope_lanes)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-        .bind(token, projectId, grantedRole, user.id, expiresAt, email ?? null, scopeLanesJson)
-        .run()
+      token = await insertProjectInvite(c.env, {
+        projectId,
+        inviter: user,
+        role: grantedRole,
+        expiresAt,
+        email: email ?? null,
+        scopeLanesJson,
+      })
     } catch (err) {
       console.error("[invites] create failed:", err)
       return c.json({ error: "Failed to create invite" }, 500)
     }
-    await auditMembershipChange(c.env, user, {
-      action: "project.invite.create",
-      where: { scope: "project", projectId },
-      roleBefore: null,
-      roleAfter: grantedRole,
-      email: email ?? null,
-    })
 
     // Deliver the invite link by email (best-effort; no-op without the EMAIL binding).
     if (email) {
-      const baseUrl = c.env.BASE_URL || "https://aquilla.app"
-      const joinUrl = `${baseUrl}/join/${token}`
-      // AQU-471: also resolve the org name so the invite email can read
-      // "{inviter} invited you to {project} in {org}". LEFT JOIN so a
-      // personal (org-less) project still returns the project row.
-      const proj = await c.env.AQUILLA_PG.prepare(
-        `SELECT p.name AS name, o.name AS org_name
-           FROM projects p
-           LEFT JOIN organizations o ON o.id = p.org_id
-          WHERE p.id = ?`,
+      const emailPromise = emailProjectInvite(c.env, { projectId, inviter: user, email, token }).catch(
+        (err) => console.warn("[invites] invite email failed:", err),
       )
-        .bind(projectId)
-        .first<{ name: string; org_name: string | null }>()
-      const emailPromise = sendProjectInviteEmail(
-        c.env,
-        email,
-        joinUrl,
-        proj?.name ?? "a project",
-        { invitedBy: user.username, orgName: proj?.org_name ?? null },
-      ).catch((err) => console.warn("[invites] invite email failed:", err))
       // waitUntil only exists with a real ExecutionContext (prod); the test
       // harness has none and the getter throws, so fall back to letting the
       // best-effort promise settle on its own.

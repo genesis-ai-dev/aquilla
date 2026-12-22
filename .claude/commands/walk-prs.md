@@ -42,7 +42,10 @@ List open pull requests with base `dev`. Keep a PR when all of these hold:
 - It is not a draft, and it does not carry the `on hold` label.
 - Its `qa-walk` commit status at the current head is `pending` (no walk at this head, or a walk at
   test level only). `success` and `failure` mean this head was already walked: one comment per head
-  (`PR-BOT.md`, "One comment per HEAD").
+  (`PR-BOT.md`, "One comment per HEAD"). So does a `pending` status whose description starts
+  `Needs a person`: that head was walked, left an item for the real desktop app, and waits for a
+  person's check, which no second walk can give (`PR-BOT.md`, "An item left for the desktop app
+  waits for a person"). Skip it.
 - It is not in `PR-BOT.md`'s "Do not pick up" list.
 
 If arguments name PR numbers, walk exactly those and skip the status filter.

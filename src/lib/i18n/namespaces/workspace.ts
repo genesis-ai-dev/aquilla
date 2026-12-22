@@ -43,6 +43,9 @@ export const workspace = defineNamespace({
     // Tauri offline mode: the local store's leader worker stopped persisting
     // writes (src/lib/offline/leader-watchdog.ts). Restarting the app fixes it.
     "workspace.offline.leaderStalledToast": "Your recent changes aren't being saved on this device. Restart the app to fix this — changes made since it started may be lost.",
+    // Same, once the edits it hadn't saved were moved to the upload queue
+    // (rescueUnpersistedOfflineWrites in src/lib/sync/outbox.ts).
+    "workspace.offline.leaderStalledBackedUpToast": "This device stopped saving changes to your offline copy, so your edits are being kept in the upload queue instead. They're safe and will upload when you're online. Restart the app to fix offline saving.",
     "workspace.offline.leaderStalledRestart": "Restart app",
     "workspace.offline.slowBootToast": "Your offline projects are taking a while to open. This can take a few minutes after an update. If it doesn't finish, restart the app.",
     // Tauri: the offline store's leader stopped before it opened (src/lib/offline/store.ts).
@@ -60,9 +63,10 @@ export const workspace = defineNamespace({
     // Calm headline (readyToast) on top; the caveat is a secondary line so it reads
     // as an explanation, not an alarm (2026-11-05 desktop hot-bundle review).
     "workspace.update.stuckDetail": plural({
-      one: "{count} change hasn't reached the server yet. It stays saved on this device and sends after the restart.",
-      other: "{count} changes haven't reached the server yet. They stay saved on this device and send after the restart.",
+      one: "{count} change hasn't reached the server yet. It stays saved on this device.",
+      other: "{count} changes haven't reached the server yet. They stay saved on this device.",
     }),
+    "workspace.update.verificationDetail": "Admin verification is required to finish syncing. Restarting won't clear that requirement.",
     // Refused rows never resend, so don't promise they will.
     "workspace.update.refusedDetail": plural({
       one: "{count} change hasn't reached the server — it was refused, so it won't send on its own. It stays saved on this device.",
@@ -660,6 +664,15 @@ export const workspace = defineNamespace({
           "Two full sentences with periods. Plain language — no 'worker', 'store' " +
           "or 'sync' jargon.",
       },
+      "workspace.offline.leaderStalledBackedUpToast": {
+        description:
+          "Replaces workspace.offline.leaderStalledToast in the Tauri desktop app " +
+          "once the edits the on-device storage hadn't saved were moved to the " +
+          "queue that uploads them to the server. Reassures that nothing is lost " +
+          "and that restarting fixes offline saving. Paired with a 'Restart app' " +
+          "action (workspace.offline.leaderStalledRestart). Three full sentences " +
+          "with periods. Plain language — no 'worker', 'store' or 'sync' jargon.",
+      },
       "workspace.offline.leaderStalledRestart": {
         description:
           "Action button on the 'changes aren't being saved' toast; quits and " +
@@ -739,6 +752,9 @@ export const workspace = defineNamespace({
         description:
           "Action button on the 'update ready' toast; quits the desktop app, " +
           "installs the update and relaunches. Short imperative.",
+      },
+      "workspace.update.verificationDetail": {
+        description: "Additional update notice when queued edits need admin verification.",
       },
       "workspace.update.stuckDetail": {
         description:

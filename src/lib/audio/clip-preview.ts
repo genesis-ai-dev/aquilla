@@ -232,6 +232,45 @@ export function stopClipPreview(): void {
   previous?.stop()
 }
 
+/** One step of a preview window's gain: set, or a ramp to `v` at `t`. */
+export interface WindowRamp { t: number; v: number; kind: "set" | "lin" | "exp" }
+
+/**
+ * The gain plan for one preview window, on the context's clock: from a real
+ * zero at `t0`, a short linear fade in, the take's level at each of its keys,
+ * a short linear fade out to zero at `t1`. The keys are its fade edges and
+ * (review S1, AQU-2668) every point of its volume line, each at the level
+ * rule's value (`levelAt`). Between two line points outside the take's own
+ * fades the ramp is exponential — straight in dB, as the mixer plays the line
+ * — and linear wherever a fade shapes it or a value is 0 (silence), which an
+ * exponential ramp can't reach.
+ */
+export function windowRamps(lv: ClipLevel | null, offsetSec: number, t0: number, t1: number, fade: number, peak: number): WindowRamp[] {
+  const at = (sec: number) => peak * (lv ? levelAt(offsetSec + (sec - t0), lv) : 1)
+  const clipAt = (sec: number) => offsetSec + (sec - t0)
+  const inFades = (a: number, b: number) =>
+    !lv || clipAt(a) < lv.startSec + lv.fadeInSec - 1e-9 || (lv.endSec != null && clipAt(b) > lv.endSec - lv.fadeOutSec + 1e-9)
+  const out: WindowRamp[] = [{ t: t0, v: 0, kind: "set" }]
+  const head = t0 + fade
+  const tail = Math.max(head, t1 - fade)
+  out.push({ t: head, v: at(head), kind: "lin" })
+  if (lv) {
+    const keys = [lv.startSec + lv.fadeInSec, ...(lv.endSec != null ? [lv.endSec - lv.fadeOutSec] : []), ...(lv.line ?? []).map((p) => p.atMs / 1000)]
+      .map((k) => t0 + (k - offsetSec))
+      .filter((k) => k > head && k < tail)
+      .sort((a, b) => a - b)
+      .filter((k, i, all) => i === 0 || k - all[i - 1] > 1e-9)
+    for (const k of [...keys, tail]) {
+      const prev = out[out.length - 1]
+      const v = at(k)
+      const exp = Boolean(lv.line?.length) && v > 0 && prev.v > 0 && !inFades(prev.t, k)
+      if (k > prev.t + 1e-9) out.push({ t: k, v, kind: exp ? "exp" : "lin" })
+    }
+  } else if (tail > head + 1e-9) out.push({ t: tail, v: at(tail), kind: "lin" })
+  out.push({ t: t1, v: 0, kind: "lin" })
+  return out
+}
+
 /** One trimmed clip, played as scheduled. */
 function playWindow(
   ctx: AudioContext,
@@ -260,20 +299,11 @@ function playWindow(
   // would have been. Sam's standing rule for this surface is "no special rules —
   // go with how the timeline already works".
   const peak = mixed || opts.volume == null ? 1 : Math.min(1, Math.max(0, opts.volume))
-  const lv = opts.level ?? null
-  // The take's own level at a moment of the window (its volume, its fades).
-  const at = (sec: number) => peak * (lv ? levelAt(offsetSec + (sec - t0), lv) : 1)
-  gain.gain.setValueAtTime(0, t0)
-  gain.gain.linearRampToValueAtTime(at(t0 + fade), t0 + fade)
-  if (lv) {
-    const keys = [lv.startSec + lv.fadeInSec, ...(lv.endSec != null ? [lv.endSec - lv.fadeOutSec] : [])]
-      .map((k) => t0 + (k - offsetSec))
-      .filter((k) => k > t0 + fade && k < t1 - fade)
-      .sort((a, b) => a - b)
-    for (const k of keys) gain.gain.linearRampToValueAtTime(at(k), k)
+  for (const r of windowRamps(opts.level ?? null, offsetSec, t0, t1, fade, peak)) {
+    if (r.kind === "set") gain.gain.setValueAtTime(r.v, r.t)
+    else if (r.kind === "exp") gain.gain.exponentialRampToValueAtTime(r.v, r.t)
+    else gain.gain.linearRampToValueAtTime(r.v, r.t)
   }
-  gain.gain.linearRampToValueAtTime(at(Math.max(t0 + fade, t1 - fade)), Math.max(t0 + fade, t1 - fade))
-  gain.gain.linearRampToValueAtTime(0, t1)
 
   let done = false
   const cleanup = () => {

@@ -14,7 +14,7 @@
  * SPA's write path (the vast majority of real traffic) is unaffected.
  */
 
-import type { CqrsRawEvent } from "./outbox-types"
+import { ELEVATION_HOLD_REASON, type CqrsRawEvent } from "./outbox-types"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import {
   journalTargetCommit,
@@ -31,6 +31,13 @@ import {
   type JournalContents,
 } from "./outbox-recovery"
 import { planOfflineRouting } from "./offline-routing"
+import {
+  anyUnconfirmableAwaitingPersist,
+  holdJournalUntilPersisted,
+  rescueUnpersistedOfflineWrites as rescueStalledOfflineWrites,
+  untilJournalClearedOrStalled,
+  type WhenPersisted,
+} from "./offline-stall-rescue"
 import { purgeCellsCacheForQuota } from "./cells-cache"
 import { withStorageQuotaRecovery } from "@/lib/storage/storage-pressure"
 
@@ -96,7 +103,8 @@ export function setActiveOutboxOwner(ownerKey: string | null): void {
   if (activeOwnerKey === ownerKey) return
   activeOwnerKey = ownerKey
   activeOwnerVersion += 1
-  notifyOutboxChanged()
+  // This tab's account changed, not the outbox: nothing for other tabs to hear.
+  fireOutboxListeners()
 }
 
 /** Monotonic fence for async work that must not span an account switch. */
@@ -150,17 +158,58 @@ export async function claimLegacyOutboxEvents(ownerKey: string | null): Promise<
 }
 
 /**
- * Subscribers fired whenever the outbox contents change (enqueue or remove).
+ * Subscribers fired whenever the outbox contents change (enqueue or remove),
+ * in this tab or in another tab of this browser (see `openCrossTabChannel`).
  * Used by overlay hooks to refresh pending-event views without polling. The
- * IDB write itself is the durable record; this is just an in-process notify.
+ * IDB write itself is the durable record; this is just a notify.
  */
 type OutboxListener = () => void
 const listeners = new Set<OutboxListener>()
 
 export function subscribeToOutbox(cb: OutboxListener): () => void {
+  openCrossTabChannel()
   listeners.add(cb)
   return () => {
     listeners.delete(cb)
+  }
+}
+
+const CROSS_TAB_CHANNEL = "aquilla-cqrs-outbox-changed"
+/** `undefined` until first use; `null` when this browser has no channel to give. */
+let crossTabChannel: BroadcastChannel | null | undefined
+
+/**
+ * AQU-2932: every tab of a browser shares this outbox, and only the tab that
+ * holds the flush lock sends it. Told nothing about each other's writes, the
+ * tab that queued three edits went on showing "Queued 3" after the lock
+ * holder had sent them, and a wait for sync (`holdBatchForSync`) ran out its
+ * minute; the lock holder, for its part, did not hear that work had arrived.
+ *
+ * So each change here is announced on this channel, and a change announced by
+ * another tab fires this tab's subscribers. The message carries nothing:
+ * subscribers re-read IndexedDB, as they do for a change of this tab's own.
+ * It is posted at once, never from a timer, because the lock holder is often
+ * a background tab and a browser holds a background tab's timers back.
+ */
+function openCrossTabChannel(): BroadcastChannel | null {
+  if (crossTabChannel !== undefined) return crossTabChannel
+  crossTabChannel = null
+  if (typeof BroadcastChannel === "undefined") return null
+  try {
+    const channel = new BroadcastChannel(CROSS_TAB_CHANNEL)
+    channel.addEventListener("message", () => fireOutboxListeners())
+    crossTabChannel = channel
+  } catch {
+    // No channel in this profile: the tab still hears its own changes.
+  }
+  return crossTabChannel
+}
+
+function announceToOtherTabs(): void {
+  try {
+    openCrossTabChannel()?.postMessage(null)
+  } catch {
+    /* a channel that will not post must not impair the writer */
   }
 }
 
@@ -189,16 +238,25 @@ export function holdOutboxNotifications(): () => void {
     clearTimeout(watchdog)
     if (--notifyHolds > 0 || !notifyWhileHeld) return
     notifyWhileHeld = false
-    notifyOutboxChanged()
+    // Other tabs heard about each write when it happened; only this tab waited.
+    fireOutboxListeners()
   }
   const watchdog = setTimeout(release, NOTIFY_HOLD_MAX_MS)
   return release
 }
 
-/** Advances on every in-process outbox write, held or not (see peekOutboxShared). */
+/** Advances on every outbox write this tab knows of, its own or another
+ *  tab's, held or not (see peekOutboxShared). */
 let outboxChangeVersion = 0
 
+/** This tab changed the outbox: tell the other tabs, then this tab's subscribers. */
 function notifyOutboxChanged(): void {
+  announceToOtherTabs()
+  fireOutboxListeners()
+}
+
+/** For a change of this tab's own, or one another tab announced. */
+function fireOutboxListeners(): void {
   outboxChangeVersion++
   if (notifyHolds > 0) {
     notifyWhileHeld = true
@@ -216,7 +274,12 @@ function notifyOutboxChanged(): void {
 /** Closes the singleton connection (tests only). */
 export async function resetOutboxConnectionForTests(): Promise<void> {
   heldIds.clear()
+  clearTimeout(shutDownRescueRetry)
+  shutDownRescueRetry = undefined
+  shutDownRescueRetryMs = SHUT_DOWN_RESCUE_RETRY_MS
   forgetInFlightJournalForTests()
+  crossTabChannel?.close()
+  crossTabChannel = undefined
   if (!dbPromise) return
   try {
     const db = await dbPromise
@@ -312,8 +375,8 @@ async function openDb(): Promise<IDBDatabase> {
   return dbPromise
 }
 
-/** Which of `ids` are in the outbox, in any status and for any account. */
-async function lookupOutboxIds(ids: readonly string[]): Promise<ReadonlySet<string>> {
+/** Which of `ids` are in the IndexedDB outbox, in any status (any owner). */
+export async function lookupOutboxIds(ids: readonly string[]): Promise<ReadonlySet<string>> {
   if (ids.length === 0) return new Set()
   // An id whose write is still running may be on its way into IndexedDB:
   // wait for where it went rather than miss it (a write only ever waits on
@@ -379,20 +442,75 @@ async function recoverIntoQueues(db: IDBDatabase, { records, keys }: JournalCont
       : null
     const routedIds = new Set(routing?.routed.map((event) => event.id))
     await addOutboxRecords(db, STORE, pending.filter((record) => !routedIds.has(record.id)))
+    let whenPersisted: WhenPersisted | null = null
     if (routing && routedIds.size > 0) {
       try {
-        routing.commit()
+        whenPersisted = routing.commit()
       } catch (error) {
         console.warn("[outbox] Offline queue refused recovered edits; using the HTTP outbox", error)
         await addOutboxRecords(db, STORE, pending.filter((record) => routedIds.has(record.id)))
       }
     }
-    clearJournal(keys)
+    if (whenPersisted) {
+      holdJournalUntilPersisted(pending.filter((record) => routedIds.has(record.id)), whenPersisted, () => clearJournal(keys), rescueNow)
+    } else {
+      clearJournal(keys)
+    }
     if (pending.length > 0) notifyOutboxChanged()
   } catch (error) {
     releaseJournal(keys)
     console.warn("[outbox] Couldn't recover journaled edits; will retry on next launch", error)
   }
+}
+
+/**
+ * The offline store's leader has stopped persisting (OfflineLeaderWatchdog):
+ * copies every edit it hasn't confirmed into the IndexedDB outbox, so a
+ * restart, or the page dying, can't lose it, and it uploads over HTTP when
+ * online. See offline-stall-rescue.ts.
+ */
+export async function rescueUnpersistedOfflineWrites(): Promise<boolean> {
+  let copied = false
+  const safe = await rescueStalledOfflineWrites(async (records) => {
+    // Add-not-put: an id already in IndexedDB keeps its state.
+    await addRecordsWithQuotaRecovery(records)
+    copied = true
+  })
+  if (copied) notifyOutboxChanged()
+  return safe
+}
+
+// A store that shut down reports no stall, so OfflineLeaderWatchdog's retry
+// loop never runs for its edits: a copy that fails (a full disk) is retried
+// here until it lands. Their journal entries keep them safe meanwhile.
+const SHUT_DOWN_RESCUE_RETRY_MS = 10_000
+let shutDownRescueRetryMs = SHUT_DOWN_RESCUE_RETRY_MS
+let shutDownRescueRetry: ReturnType<typeof setTimeout> | undefined
+
+function retryShutDownRescue(): void {
+  if (shutDownRescueRetry !== undefined || !anyUnconfirmableAwaitingPersist()) return
+  shutDownRescueRetry = setTimeout(() => {
+    shutDownRescueRetry = undefined
+    rescueNow()
+  }, shutDownRescueRetryMs)
+}
+
+/** For a commit its store can't confirm: copied to IndexedDB now, and retried until that works. */
+const rescueNow = (): void => {
+  rescueUnpersistedOfflineWrites().then(
+    (safe) => {
+      if (!safe) retryShutDownRescue()
+    },
+    (error: unknown) => {
+      console.warn("[outbox] Couldn't rescue edits from an offline store that shut down; trying again", error)
+      retryShutDownRescue()
+    },
+  )
+}
+
+/** Test-only: how long a failed rescue for a shut-down store waits before trying again. */
+export function setShutDownRescueRetryMsForTests(ms: number): void {
+  shutDownRescueRetryMs = ms
 }
 
 /**
@@ -490,8 +608,21 @@ export async function enqueueOutboxEvents(
     return
   }
   // In order, each run its own transaction, offline commit and journal
-  // entry, so at most one run's worth sits in localStorage at a time.
-  for (const run of splitForJournal(records)) await writeJournaledBatch(run, ownerKey)
+  // entry, so at most one run's worth sits in localStorage at a time: an
+  // offline run's entry is held until the leader persists it, so the next
+  // run waits for that — briefly. A leader that doesn't confirm in time may
+  // be dead, and the runs not yet written are journaled nowhere: the rest
+  // go to IndexedDB, which holds them as soon as it's written (the flusher
+  // keeps them behind their parents still in the offline queue).
+  // The last run has nothing after it to hold back.
+  const runs = splitForJournal(records)
+  let routeOffline = isTauriRuntime()
+  for (const [i, run] of runs.entries()) {
+    const { journalCleared } = await writeJournaledBatch(run, ownerKey, routeOffline)
+    if (routeOffline && i < runs.length - 1 && !(await untilJournalClearedOrStalled(journalCleared))) {
+      routeOffline = false
+    }
+  }
 }
 
 export interface EnqueueBatchOptions {
@@ -505,10 +636,21 @@ export interface EnqueueBatchOptions {
   splitToJournal?: boolean
 }
 
+const noJournalEntry = (): void => {}
+
 /** One batch write, journaled whole when it fits (or, for a target commit
- *  too big for a batch entry, under its own per-commit entry). */
-async function writeJournaledBatch(records: OutboxRecord[], ownerKey: OutboxRecord["ownerKey"] | undefined): Promise<void> {
-  let clearEntry = () => {}
+ *  too big for a batch entry, under its own per-commit entry).
+ *  Resolves once written, with a promise of the journal entry clearing. */
+async function writeJournaledBatch(
+  records: OutboxRecord[],
+  ownerKey: OutboxRecord["ownerKey"] | undefined,
+  routeOffline = isTauriRuntime(),
+): Promise<{ journalCleared: Promise<void> }> {
+  let markCleared = () => {}
+  const cleared = new Promise<void>((resolve) => {
+    markCleared = resolve
+  })
+  let clearEntry = noJournalEntry
   if (ownerKey !== undefined) {
     const journalKey = journalBatch(records)
     const commit = journalKey ? null : commitJournaledAlone(records)
@@ -519,7 +661,17 @@ async function writeJournaledBatch(records: OutboxRecord[], ownerKey: OutboxReco
       clearEntry = () => clearJournalRecord(commit.id)
     }
   }
-  await writeOutboxRecords(records, { routeOffline: isTauriRuntime(), clearJournal: clearEntry })
+  // Nothing journaled, so nothing can pile up in localStorage: the next run
+  // needn't wait on this one's leader.
+  if (clearEntry === noJournalEntry) markCleared()
+  await writeOutboxRecords(records, {
+    routeOffline,
+    clearJournal: () => {
+      clearEntry()
+      markCleared()
+    },
+  })
+  return { journalCleared: cleared }
 }
 
 /**
@@ -553,6 +705,9 @@ async function writeOutboxRecords(
   const toRecords = (list: readonly CqrsRawEvent[]) => list.map((event) => byEvent.get(event)!)
 
   let wrote: boolean
+  // Set once the offline queue took the routed events: their journal entry
+  // then waits for the leader to persist them (holdJournalUntilPersisted).
+  let offlineCommit: { routed: readonly OutboxRecord[]; whenPersisted: WhenPersisted } | null = null
   // Ids this call added to IndexedDB. A record that was already queued before
   // it (a re-enqueue) isn't ours to remove on failure.
   let added: string[] = []
@@ -577,7 +732,7 @@ async function writeOutboxRecords(
     const inIndexedDb = new Set(toWrite.map((rec) => rec.id))
     if (routing && routing.routed.length > 0) {
       try {
-        routing.commit()
+        offlineCommit = { routed: toRecords(routing.routed), whenPersisted: routing.commit() }
       } catch (error) {
         // The offline store refused them (shut down, a materializer error):
         // send them over HTTP instead, so the batch still lands whole.
@@ -606,7 +761,8 @@ async function writeOutboxRecords(
       if (writeDestinations.get(rec.id) === destination) writeDestinations.delete(rec.id)
     }
   }
-  clearJournal()
+  if (offlineCommit) holdJournalUntilPersisted(offlineCommit.routed, offlineCommit.whenPersisted, clearJournal, rescueNow)
+  else clearJournal()
   if (wrote) notifyOutboxChanged()
 }
 
@@ -1202,8 +1358,15 @@ export async function removeOutboxEvents(
   notifyOutboxChanged()
 }
 
+// Verification applies to the session. One affected project is enough to
+// request it, even if the first hold is beyond the inspector's row limit.
+export interface VerificationHold {
+  ownerKey?: string | null
+  projectId: string
+}
+
 /** Throws when IndexedDB is unreadable (unlike `outboxPendingCount`), so unreadable ≠ empty. */
-export async function readOutboxCounts(scope?: OutboxOwnerScope): Promise<{ count: number; failed: number }> {
+export async function readOutboxCounts(scope?: OutboxOwnerScope): Promise<{ count: number; failed: number; verificationHold?: VerificationHold }> {
   const ownerKey = ownerForScope(scope)
   const db = await openDb()
   return await new Promise((resolve, reject) => {
@@ -1211,14 +1374,21 @@ export async function readOutboxCounts(scope?: OutboxOwnerScope): Promise<{ coun
     tx.onerror = () => reject(tx.error ?? new Error("count tx failed"))
     let count = 0
     let failed = 0
+    let verificationHold: VerificationHold | undefined
     const req = tx.objectStore(STORE).openCursor()
     req.onsuccess = () => {
       const cursor = req.result
-      if (!cursor) { resolve({ count, failed }); return }
+      if (!cursor) {
+        resolve({ count, failed, verificationHold })
+        return
+      }
       const record = cursor.value as OutboxRecord
       if (belongsToOwner(record, ownerKey)) {
         count++
         if (record.status === "failed") failed++
+        if (!verificationHold && isAdminVerificationHold(record)) {
+          verificationHold = { ownerKey: record.ownerKey, projectId: record.event.projectId }
+        }
       }
       cursor.continue()
     }
@@ -1260,4 +1430,8 @@ export async function outboxRecordCountAllOwners(): Promise<number> {
   } catch {
     return 0
   }
+}
+
+export function isAdminVerificationHold(record: OutboxRecord): boolean {
+  return record.status === "pending" && record.lastError?.status === 403 && record.lastError.reason === ELEVATION_HOLD_REASON
 }

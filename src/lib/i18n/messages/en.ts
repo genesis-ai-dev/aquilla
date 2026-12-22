@@ -62,6 +62,7 @@ import { recordingsUpload } from "../namespaces/recordingsUpload"
 import { paratextBridge } from "../namespaces/paratextBridge"
 import { bibleDocument } from "../namespaces/bibleDocument"
 import { documentPreview } from "../namespaces/documentPreview"
+import { parallels } from "../namespaces/parallels"
 import type { MessageValue } from "../plurals"
 
 export const en = {
@@ -108,6 +109,7 @@ export const en = {
   ...paratextBridge.keys,
   ...bibleDocument.keys,
   ...documentPreview.keys,
+  ...parallels.keys,
 } as const
 
 export type MessageKey = keyof typeof en

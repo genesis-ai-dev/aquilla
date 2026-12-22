@@ -23,6 +23,7 @@ import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
 import type { DraftingSettings } from "../../../db/shared/drafting-settings"
 import { milestoneFloorLevel } from "../../../db/shared/milestone-floor"
 import type { SourceTextTier } from "../../../db/shared/source-text-floor"
+import type { TtsOp } from "../../../db/shared/tts-ops"
 
 export type { SourceTextTier }
 
@@ -325,6 +326,13 @@ export interface ProjectWideSettings {
    * (routes/ai-smart-edits.ts) from the project's own commit history.
    */
   smartEditsEnabled?: boolean
+  /**
+   * AQU-2969: whether this project may publish a book at a public link that
+   * Seed Bible can open. Absent / false = no new links, and existing ones stop
+   * working until it is on again. Maintainer (600)+, the ordinary settings
+   * floor; sync-worker enforces it (sync-worker/src/published/route.ts).
+   */
+  publishedBiblesEnabled?: boolean
   /**
    * AQU-186: minimum role level required to trigger a harmonization sweep on
    * this project. Default (absent) = project_lead (500). Configurable up to
@@ -738,22 +746,14 @@ export type RenameLaneResult =
   | { kind: "ok"; lane: ProjectLaneView }
   | { kind: "duplicate" }
   /** AQU-1592: the code override is not a well-formed BCP 47 tag. */
-  | { kind: "malformed_code" }
+  | { kind: "malformed_code" | "too_long" | "forbidden" }
   | { kind: "error"; message: string }
 
-/**
- * AQU-1592: a 400 from the lane endpoints names which field the server
- * rejected. Only `malformed_code` gets its own message on the screen; every
- * other problem stays the generic invalid-name path the UI already had.
- */
-async function isMalformedCode(res: Response): Promise<boolean> {
-  if (res.status !== 400) return false
-  try {
-    const body = (await res.json()) as { error?: unknown }
-    return body.error === "malformed_code"
-  } catch {
-    return false
-  }
+async function laneValidationFailure(res: Response): Promise<"malformed_code" | "too_long" | "forbidden" | null> {
+  if (res.status === 403) return "forbidden"
+  if (res.status !== 400) return null
+  const body = await res.json().catch(() => null) as { error?: unknown } | null
+  return body?.error === "malformed_code" || body?.error === "too_long" ? body.error : null
 }
 
 /**
@@ -789,7 +789,8 @@ export async function renameProjectLane(
     return { kind: "error", message: e instanceof Error ? e.message : String(e) }
   }
   if (res.status === 409) return { kind: "duplicate" }
-  if (await isMalformedCode(res)) return { kind: "malformed_code" }
+  const failure = await laneValidationFailure(res)
+  if (failure) return { kind: failure }
   if (!res.ok) {
     return { kind: "error", message: `rename failed (${res.status})` }
   }
@@ -801,7 +802,7 @@ export type CreateLaneResult =
   | { kind: "ok"; lane: ProjectLaneView }
   | { kind: "duplicate" }
   /** AQU-1592: the code override is not a well-formed BCP 47 tag. */
-  | { kind: "malformed_code" }
+  | { kind: "malformed_code" | "too_long" | "forbidden" }
   | { kind: "error"; message: string }
 
 /** POST /api/v2/projects/:id/lanes. Language-edit floor. */
@@ -840,7 +841,8 @@ export async function createProjectLane(
     return { kind: "error", message: e instanceof Error ? e.message : String(e) }
   }
   if (res.status === 409) return { kind: "duplicate" }
-  if (await isMalformedCode(res)) return { kind: "malformed_code" }
+  const failure = await laneValidationFailure(res)
+  if (failure) return { kind: failure }
   if (!res.ok) return { kind: "error", message: `create failed (${res.status})` }
   const body = (await res.json()) as { lane: ProjectLaneView }
   return { kind: "ok", lane: body.lane }
@@ -1158,6 +1160,80 @@ async function sendProjectSettingsPatch(
  * `refused` — the server rejected the body or the role. Same: leave local alone.
  */
 export type SplitCastCopyStatus = "saved" | "unsaved" | "refused"
+
+/** What the per-item voice route made of an edit (AQU-2940). */
+export type TtsOpsResult =
+  | { kind: "ok"; version: number; changed: boolean }
+  /**
+   * The server cannot take per-item edits: an older worker without the route,
+   * or one whose voice tables are not there yet. Save the whole value instead.
+   */
+  | { kind: "unsupported" }
+  | { kind: "forbidden"; required: number; role: number }
+  | { kind: "error"; status: number; message: string }
+
+const TTS_OPS_ATTEMPTS = 2
+
+/**
+ * AQU-2940: send one voice or cast edit as the ops it amounts to. The server
+ * writes only the rows the ops name, so a rename costs one voice however
+ * large the cast is, and two people casting different lines both keep their
+ * change. No version is sent: each op is a set, not a delta.
+ */
+export async function postProjectTtsOps(
+  jwt: string,
+  projectId: string,
+  ops: readonly TtsOp[],
+  apiUrl: string = FRONTIER_API_URL,
+): Promise<TtsOpsResult> {
+  // Before the request and after it, as for the whole-document save: a read in
+  // flight across this write may hold the row from before it.
+  noteProjectSettingsWrite(projectId)
+  try {
+    let last: TtsOpsResult = { kind: "error", status: 0, message: "" }
+    for (let attempt = 0; attempt < TTS_OPS_ATTEMPTS; attempt++) {
+      last = await sendProjectTtsOps(jwt, projectId, ops, apiUrl)
+      // 409 is "the settings changed while this was being written". The ops
+      // are still what the person meant, so they are sent once more as they are.
+      if (last.kind !== "error" || last.status !== 409) return last
+    }
+    return last
+  } finally {
+    noteProjectSettingsWrite(projectId)
+  }
+}
+
+async function sendProjectTtsOps(
+  jwt: string,
+  projectId: string,
+  ops: readonly TtsOp[],
+  apiUrl: string,
+): Promise<TtsOpsResult> {
+  let res: Response
+  try {
+    res = await fetch(
+      `${apiUrl}/api/v2/projects/${encodeURIComponent(projectId)}/settings/tts`,
+      { method: "POST", headers: authHeaders(jwt), body: JSON.stringify({ ops }) },
+    )
+  } catch (e) {
+    return { kind: "error", status: 0, message: e instanceof Error ? e.message : String(e) }
+  }
+  if (res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { version?: unknown; changed?: unknown }
+    return {
+      kind: "ok",
+      version: typeof body.version === "number" ? body.version : 0,
+      changed: body.changed !== false,
+    }
+  }
+  if (res.status === 404 || res.status === 405 || res.status === 501) return { kind: "unsupported" }
+  if (res.status === 403) {
+    const body = (await res.json().catch(() => ({}))) as { required?: number; role?: number }
+    return { kind: "forbidden", required: body.required ?? 500, role: body.role ?? 0 }
+  }
+  const text = await res.text().catch(() => "")
+  return { kind: "error", status: res.status, message: errorMessageFrom(text) }
+}
 
 const SPLIT_CAST_ATTEMPTS = 3
 

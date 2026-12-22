@@ -1,4 +1,4 @@
-import { BookMarked, FileSearch, Shapes, UsersRound, type LucideIcon } from "lucide-react"
+import { ArrowLeftRight, FileSearch, Shapes, UsersRound, type LucideIcon } from "lucide-react"
 import { useT } from "@/lib/i18n/I18nProvider"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { RightRailPanel } from "@/lib/editor/right-rail-panels"
@@ -8,10 +8,10 @@ const TAB: Record<
   RightRailPanel,
   { icon: LucideIcon; label: MessageKey; testId: string }
 > = {
-  bibles: {
-    icon: BookMarked,
-    label: "editor.bibles.edgeTab",
-    testId: "bibles-edge-tab",
+  parallels: {
+    icon: ArrowLeftRight,
+    label: "parallels.title",
+    testId: "parallels-edge-tab",
   },
   resources: {
     icon: Shapes,

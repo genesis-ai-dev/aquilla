@@ -90,6 +90,15 @@ describe("captureReportProblem", () => {
       }),
     )
   })
+
+  it("does not forward contactEmail PII to PostHog", () => {
+    vi.spyOn(analyticsConsent, "isAnalyticsEnabled").mockReturnValue(true)
+
+    captureReportProblem({ ...basePayload, contactEmail: "real@church.org" })
+
+    const props = vi.mocked(posthog.capture).mock.calls[0]?.[1] as Record<string, unknown>
+    expect(JSON.stringify(props)).not.toContain("real@church.org")
+  })
 })
 
 describe("buildReportText", () => {
@@ -108,7 +117,13 @@ describe("buildReportText", () => {
     const text = buildReportText({ whatHappened: "bug", context: { route: "/dashboard" } })
     expect(text).not.toContain("Project:")
     expect(text).not.toContain("File:")
+    expect(text).not.toContain("Reply email:")
     expect(text).toContain("Route: /dashboard")
+  })
+
+  it("includes Reply email when contactEmail is provided", () => {
+    const text = buildReportText({ ...basePayload, contactEmail: "  alice@church.org  " })
+    expect(text).toContain("Reply email: alice@church.org")
   })
 })
 

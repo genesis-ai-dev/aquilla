@@ -12,7 +12,7 @@
 
 import { describe, expect, it, vi, beforeEach } from "vitest"
 import { act, render, screen, waitFor } from "@testing-library/react"
-import { MemoryRouter, Route, Routes } from "react-router-dom"
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import type { ReactNode } from "react"
 
 const createCloudProject = vi.fn()
@@ -31,6 +31,10 @@ let lastChoiceProps: {
 } | null = null
 
 vi.mock("@/lib/offline/is-tauri", () => ({ isTauriRuntime: () => true }))
+vi.mock("@/lib/import", () => ({
+  importedBookIdsForValidation: (refs: { id: string }[]) =>
+    getValidateOnImport() ? [] : refs.map((ref) => ref.id),
+}))
 vi.mock("@/lib/paratext-bridge/tauri", () => ({
   paratextTauri: {
     discover: async () => ({
@@ -62,6 +66,11 @@ vi.mock("@/lib/store/project-index", () => ({ createProject: async () => {} }))
 vi.mock("@/lib/sync/cqrs-bridge", () => ({ buildFileScopedTokenFetcher: () => async () => null }))
 vi.mock("@/hooks/useFrontierSession", () => ({ useFrontierSession: () => ({ session: { jwt: "jwt", username: "karl" } }) }))
 vi.mock("@/context/OrgContext", () => ({ useActiveOrgOptional: () => org }))
+vi.mock("@/components/ProjectDestinationPicker", () => ({
+  ProjectDestinationPicker: ({ onChange }: { onChange: (d: unknown) => void }) => (
+    <button onClick={() => onChange({ orgId: 12, role: 600 })}>Choose org 12</button>
+  ),
+}))
 vi.mock("@/components/AppShell", () => ({ AppShell: ({ main }: { main: ReactNode }) => <div>{main}</div> }))
 vi.mock("@/components/org/OrgSidebar", () => ({ OrgSidebar: () => null }))
 vi.mock("@/components/org/OrgBreadcrumb", () => ({ OrgBreadcrumb: () => null }))
@@ -85,15 +94,21 @@ vi.mock("@/components/import/ParatextChoice", () => ({
 
 import { ParatextOpenPage } from "./ParatextOpenPage"
 import { resetPendingParatextImportsForTests } from "@/lib/paratext-bridge/pending-import"
+import { getValidateOnImport, setValidateOnImport } from "@/lib/import/validate-on-import"
 
 const PATH = "/Users/karl/Paratext9Projects/TPP1"
 const SETTINGS = `<ScriptureText><Guid>abc</Guid><Name>TPP1</Name><FullName>Test Project</FullName><Language>English</Language><Encoding>65001</Encoding><FileNamePrePart></FileNamePrePart><FileNamePostPart>TPP1.SFM</FileNamePostPart><FileNameBookNameForm>41MAT</FileNameBookNameForm></ScriptureText>`
+
+function EditorDestination() {
+  const { state } = useLocation()
+  return <div data-testid="left">{state?.importedBooks?.ids.join(",")}</div>
+}
 
 const page = () => (
   <MemoryRouter initialEntries={[`/paratext/open?project=${encodeURIComponent(PATH)}`]}>
     <Routes>
       <Route path="/paratext/open" element={<ParatextOpenPage />} />
-      <Route path="*" element={<div data-testid="left" />} />
+      <Route path="*" element={<EditorDestination />} />
     </Routes>
   </MemoryRouter>
 )
@@ -111,17 +126,24 @@ beforeEach(() => {
   lastChoiceProps = null
 })
 
+async function confirmDestination() {
+  const choose = await screen.findByText("Choose org 12")
+  await act(async () => { choose.click() })
+  await act(async () => { screen.getByRole("button", { name: /continue/i }).click() })
+}
+
 describe("ParatextOpenPage", () => {
-  it("reaches the import, in the right org, when the org finishes loading after the page opens", async () => {
+  it("creates only after confirmation in the chosen org even when another org is active", async () => {
     const view = render(page())
     // Nothing is created while the org is still unknown: it would land in the wrong place.
-    await new Promise((r) => setTimeout(r, 20))
+    await screen.findByText("Choose org 12")
     expect(createCloudProject).not.toHaveBeenCalled()
     org = { activeOrgId: 7, isLoading: false }
     view.rerender(page())
+    await confirmDestination()
     await screen.findByTestId("choice")
     expect(createCloudProject).toHaveBeenCalledTimes(1)
-    expect(createCloudProject.mock.calls[0][1]).toMatchObject({ orgId: 7 })
+    expect(createCloudProject.mock.calls[0][1]).toMatchObject({ orgId: 12 })
     await act(async () => { screen.getByText("import").click() })
     await waitFor(() => expect(putLink).toHaveBeenCalledTimes(1))
     expect(putLink.mock.calls[0][0]).toMatchObject({ projectPath: PATH, books: { MAT: { fileId: "f-mat", fileName: "41MATTPP1.SFM" } } })
@@ -132,6 +154,7 @@ describe("ParatextOpenPage", () => {
     let release: () => void = () => {}
     createCloudProject.mockImplementation(() => new Promise<void>((r) => { release = r }))
     const view = render(page())
+    await confirmDestination()
     await waitFor(() => expect(createCloudProject).toHaveBeenCalled())
     org = { activeOrgId: 7, isLoading: false } // a fresh context value, same org
     view.rerender(page())
@@ -142,6 +165,7 @@ describe("ParatextOpenPage", () => {
   it("reuses the Aquilla project it made when the user leaves at the source step and opens again", async () => {
     org = { activeOrgId: 7, isLoading: false }
     const first = render(page())
+    await confirmDestination()
     const projectId = (await screen.findByTestId("choice")).getAttribute("data-project")
     first.unmount()
     render(page())
@@ -152,10 +176,12 @@ describe("ParatextOpenPage", () => {
   it("makes a new project if the remembered one is gone", async () => {
     org = { activeOrgId: 7, isLoading: false }
     const first = render(page())
+    await confirmDestination()
     const projectId = (await screen.findByTestId("choice")).getAttribute("data-project")
     first.unmount()
     fetchProjectSettingsResult.mockResolvedValue({ ok: false, status: 404, message: "gone" })
     render(page())
+    await confirmDestination()
     expect((await screen.findByTestId("choice")).getAttribute("data-project")).not.toBe(projectId)
     expect(createCloudProject).toHaveBeenCalledTimes(2)
   })
@@ -163,6 +189,7 @@ describe("ParatextOpenPage", () => {
   it("forgets the remembered project once it is linked", async () => {
     org = { activeOrgId: 7, isLoading: false }
     render(page())
+    await confirmDestination()
     await screen.findByTestId("choice")
     await act(async () => { screen.getByText("import").click() })
     await waitFor(() => expect(putLink).toHaveBeenCalled())
@@ -173,8 +200,10 @@ describe("ParatextOpenPage", () => {
     org = { activeOrgId: 7, isLoading: false }
     bookFiles = ["01GENTPP1.SFM", "41MATTPP1.SFM"]
     render(page())
+    await confirmDestination()
     await screen.findByTestId("choice")
     const bsb = { id: "eng-engbsb", title: "Berean Standard Bible", languageCode: "eng" }
+    await act(async () => { screen.getByRole("checkbox").click() })
 
     await act(async () => {
       lastChoiceProps?.onSourceSelected?.(bsb)
@@ -216,13 +245,16 @@ describe("ParatextOpenPage", () => {
       },
     })
     expect(setMirrorBase).toHaveBeenCalledTimes(2)
+    expect(screen.getByTestId("left")).toHaveTextContent("f-mat,f-gen")
   })
 
   it("lets the user continue to the editor with the books that succeeded (AQU-2896)", async () => {
     org = { activeOrgId: 7, isLoading: false }
     bookFiles = ["01GENTPP1.SFM", "41MATTPP1.SFM"]
     render(page())
+    await confirmDestination()
     await screen.findByTestId("choice")
+    await act(async () => { screen.getByRole("checkbox").click() })
 
     await act(async () => {
       await lastChoiceProps?.onImported(
@@ -234,11 +266,13 @@ describe("ParatextOpenPage", () => {
     await screen.findByTestId("paratext-partial-import")
     await act(async () => { screen.getByRole("button", { name: /open project anyway/i }).click() })
     await waitFor(() => expect(screen.getByTestId("left")).toBeInTheDocument())
+    expect(screen.getByTestId("left")).toHaveTextContent("f-mat")
   })
 
   it("does not write an empty link or clear pending import when every book fails (AQU-2896)", async () => {
     org = { activeOrgId: 7, isLoading: false }
     render(page())
+    await confirmDestination()
     await screen.findByTestId("choice")
 
     await act(async () => {
@@ -248,5 +282,20 @@ describe("ParatextOpenPage", () => {
     expect(putLink).not.toHaveBeenCalled()
     expect(Object.keys(localStorage).filter((k) => k.startsWith("aq.paratext-pending-import")).length).toBe(1)
     expect(screen.queryByRole("button", { name: /open project anyway/i })).toBeNull()
+  })
+
+  // AQU-2997: the text Paratext already holds lands validated by default.
+  it("opens with validate-on-import on, even after an import dialog opt-out, and lets the user clear it", async () => {
+    setValidateOnImport(false)
+    org = { activeOrgId: 7, isLoading: false }
+    render(page())
+    await confirmDestination()
+    await screen.findByTestId("choice")
+    const box = screen.getByRole("checkbox")
+    expect(getValidateOnImport()).toBe(true)
+    expect(box.getAttribute("aria-checked") ?? String((box as HTMLInputElement).checked)).toBe("true")
+    await act(async () => { box.click() })
+    expect(getValidateOnImport()).toBe(false)
+    setValidateOnImport(true)
   })
 })

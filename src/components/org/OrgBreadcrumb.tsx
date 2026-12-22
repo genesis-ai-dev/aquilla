@@ -13,7 +13,6 @@ import {
 } from "@/components/ui/breadcrumb"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { useT } from "@/lib/i18n/I18nProvider"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
 
 interface OrgBreadcrumbParent {
   label: string
@@ -109,7 +108,7 @@ function CrumbSeparator() {
 function renderCrumbItem(crumb: Crumb, key: string) {
   return (
     <BreadcrumbItem key={key} className="shrink-0">
-      {crumb.pending ? <LoadingCursor plain data-testid="org-breadcrumb-pending" /> : <CrumbLink crumb={crumb} />}
+      {crumb.pending ? <span data-testid="org-breadcrumb-pending" aria-hidden="true" /> : <CrumbLink crumb={crumb} />}
     </BreadcrumbItem>
   )
 }

@@ -9,7 +9,6 @@ import { CloudOff, FileText, FolderOpen, RefreshCw, Sparkles, Upload } from "luc
 import { Button } from "@/components/ui/button"
 import { LoadingTemplate } from "@/components/ui/loading-overlay"
 import { EmptyState } from "@/components/ui/page"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
 import type { CellAreaState } from "@/lib/editor/cell-area-state"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { roleNameKey } from "@/lib/frontier/roles"
@@ -80,11 +79,7 @@ export function CellRowsLoadStatus({
   return (
     <div className="shrink-0 border-t" data-testid="cell-rows-load-status">
       {loading ? (
-        <LoadingTemplate label={t("editor.file.loadingFromCloud")} statusDetail={<CellLoadingProgress progress={progress ?? null} />}>
-          <div className="px-4 py-3">
-            <LoadingCursor />
-          </div>
-        </LoadingTemplate>
+        <LoadingTemplate label={t("editor.file.loadingFromCloud")} statusDetail={<CellLoadingProgress progress={progress ?? null} />} lineClassName="px-6 py-3" />
       ) : <LoadError onRetryClick={onRetryClick} compact />}
     </div>
   )
@@ -133,23 +128,8 @@ function LanesLoading() {
     <LoadingTemplate
       label={t("editor.file.loadingLanguages")}
       className="h-full min-h-64"
-      templateClassName="min-h-64"
       data-testid="cell-area-lanes-loading"
-    >
-      <SkeletonGrid />
-    </LoadingTemplate>
-  )
-}
-
-function SkeletonGrid() {
-  return (
-    <div className="flex h-full min-h-64 flex-col">
-      <div className="flex flex-1 flex-col gap-2 overflow-hidden p-4">
-        <div className="px-4 py-3">
-          <LoadingCursor className="text-xl" />
-        </div>
-      </div>
-    </div>
+    />
   )
 }
 
@@ -164,11 +144,8 @@ function SkeletonRows({ progress }: { progress?: UseActiveCellStoreResult["loadP
       label={t("editor.file.loadingFromCloud")}
       statusDetail={<CellLoadingProgress progress={progress ?? null} />}
       className="h-full min-h-64"
-      templateClassName="min-h-64"
       data-testid="cell-area-loading"
-    >
-      <SkeletonGrid />
-    </LoadingTemplate>
+    />
   )
 }
 

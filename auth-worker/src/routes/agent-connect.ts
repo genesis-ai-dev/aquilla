@@ -3,6 +3,7 @@
 import { Hono, type Context } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { z } from "zod"
+import { credentialMutation } from "../lib/account-mutation"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { ROLE, type AuthUser } from "../types"
 import { resolveProjectRole } from "../services/project-permissions"
@@ -186,14 +187,14 @@ routes.post("/decision", authMiddleware, async (c) => {
   }
   // Approval restarts the 24-hour window so an agent whose polling gave up
   // can still redeem once the human pastes it the "approved" message.
-  const changed = await c.env.AQUILLA_PG.prepare(
+  const changed = await credentialMutation(c.env.AQUILLA_PG, c.get("user"), tx => tx.prepare(
     `UPDATE agent_authorizations SET status = ?, user_id = ?, project_id = ?, org_id = ?, mode = ?,
        expires_at = GREATEST(expires_at, now() + interval '${REQUEST_TTL_SECONDS} seconds')
-     WHERE user_code_hash = ? AND status = 'pending' AND expires_at > now()
+     WHERE user_code_hash = ? AND status = 'pending' AND expires_at > statement_timestamp()
      RETURNING status`,
   ).bind(input.approve ? "approved" : "denied", String(c.get("user").id),
     input.approve ? (input.project_id ?? null) : null,
-    input.approve ? (input.org_id ?? null) : null, mode, hash).first()
+    input.approve ? (input.org_id ?? null) : null, mode, hash).first())
   if (!changed) return c.json({ error: "expired_token" }, 400)
   return c.json({ status: input.approve ? "approved" : "denied" })
 })
@@ -264,8 +265,8 @@ routes.post("/token", async (c) => {
     .bind(grant.user_id).first<AuthUser>()
   // Re-check at mint time, not just at approval: the approver's role may have
   // been lowered in between.
-  const level = user
-    ? await scopeLevel(c.env, user, grant.project_id, grant.org_id) : null
+  if (!user) return c.json({ error: "access_denied" }, 400)
+  const level = await scopeLevel(c.env, user, grant.project_id, grant.org_id)
   if (level == null || level < (grant.mode === "act" ? ROLE.MAINTAINER : ROLE.CONTRIBUTOR)) {
     return c.json({ error: "access_denied" }, 400)
   }
@@ -274,16 +275,16 @@ routes.post("/token", async (c) => {
   // Consume and mint in ONE Postgres statement. Failure rolls back both.
   // No expires_at: the credential lasts until revoked on the API tokens page
   // (which shows last_used_at), so an agent's MCP setup never silently breaks.
-  const credential = await c.env.AQUILLA_PG.prepare(
+  const credential = await credentialMutation(c.env.AQUILLA_PG, user, tx => tx.prepare(
     `WITH claimed AS (
        UPDATE agent_authorizations SET status = 'consumed'
-       WHERE device_hash = ? AND status = 'approved' AND expires_at > now()
+       WHERE device_hash = ? AND status = 'approved' AND expires_at > statement_timestamp()
        RETURNING user_id, agent_name, mode, org_id, project_id
      ) INSERT INTO api_credentials
        (id, user_id, name, token_prefix, token_hash, mode, org_id, project_id, expires_at)
        SELECT ?, user_id, agent_name, ?, ?, mode, org_id, project_id, NULL
        FROM claimed RETURNING id`,
-  ).bind(hash, id, minted.tokenPrefix, minted.tokenHash).first()
+  ).bind(hash, id, minted.tokenPrefix, minted.tokenHash).first())
   if (!credential) return c.json({ error: "expired_token" }, 400)
   return c.json({ access_token: minted.token, token_type: "Bearer",
     scope: grant.mode, project_id: grant.project_id,

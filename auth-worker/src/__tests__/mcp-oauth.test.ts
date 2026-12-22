@@ -10,7 +10,7 @@ import { env } from "cloudflare:test"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import app from "../index"
 import { seedUser, jwtFor, authHeader } from "./helpers/db"
-import { OAUTH_ORG_ALLOWLIST_FLOOR, validateApiCredential } from "../../../db/shared/api-credentials"
+import { OAUTH_ORG_ALLOWLIST_FLOOR, sha256Hex, validateApiCredential } from "../../../db/shared/api-credentials"
 import { ROLE } from "../types"
 
 import { listOrgsForCredential } from "../../../sync-worker/src/external/orgs-list"
@@ -783,4 +783,41 @@ describe("AQU-2504 connector support access", () => {
     const withoutOrgs = await consent("decision", { ...(await authorizeParams()), approve: true }, jwt)
     expect(withoutOrgs.status).toBe(400)
   })
+})
+
+async function resetAlice() {
+  await env.AQUILLA_PG.prepare(
+    "INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES (1, ?, now() + interval '1 hour')",
+  ).bind(await sha256Hex("reset-link")).run()
+  const response = await app.request("/api/v2/auth/password-reset/reset", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "alice", token: "reset-link", new_password: "Replacement-password-123!" }),
+  }, env)
+  expect(response.status).toBe(200)
+}
+
+it("withdraws both an existing OAuth connection and an uncollected code during recovery", async () => {
+  const jwt = await seed()
+  const issued = await approveFor(jwt)
+  const token = await (await redeem(tokenFields(issued.code))).json() as { access_token: string }
+  const pending = await approveFor(jwt)
+  expect(await validateApiCredential(env.AQUILLA_PG, token.access_token, undefined, RESOURCE)).not.toBeNull()
+  await resetAlice()
+  expect(await validateApiCredential(env.AQUILLA_PG, token.access_token, undefined, RESOURCE)).toBeNull()
+  expect(await (await redeem(tokenFields(pending.code))).json()).toEqual({ error: "invalid_grant" })
+})
+
+it("cancels in-flight consent when account recovery invalidates its session", async () => {
+  const jwt = await seed()
+  // Complete the reset while the approval is waiting on client metadata.
+  fetchSpy.mockImplementationOnce(async () => {
+    await resetAlice()
+    return Response.json(clientDocument)
+  })
+  const response = await consent("decision", {
+    ...(await authorizeParams()), approve: true, org_ids: ["10"],
+  }, jwt)
+  expect(fetchSpy).toHaveBeenCalled()
+  expect(await env.AQUILLA_PG.prepare("SELECT status FROM mcp_oauth_codes WHERE user_id = '1'").first()).toBeNull()
+  expect(response.status).toBe(401)
 })

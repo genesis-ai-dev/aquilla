@@ -28,6 +28,7 @@
 import { Hono } from "hono"
 import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
+import { credentialMutation } from "../lib/account-mutation"
 import { authMiddleware } from "../middleware/auth"
 import type { AuthHonoEnv } from "../middleware/auth"
 import { ROLE } from "../types"
@@ -272,7 +273,7 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
   const { token, tokenHash, tokenPrefix } = await mintApiToken()
   const id = crypto.randomUUID()
 
-  const row = await c.env.AQUILLA_PG.prepare(
+  const row = await credentialMutation(c.env.AQUILLA_PG, user, tx => tx.prepare(
     `INSERT INTO api_credentials
         (id, user_id, name, token_prefix, token_hash, mode, org_id, project_id, expires_at, pii, access, can_create_projects)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -293,9 +294,9 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
       accessValue,
       wantsCanCreateProjects,
     )
-    .first<CredentialRow>()
+    .first<CredentialRow>())
 
-  if (!row) return c.json({ error: "internal", message: "Failed to create credential." }, 500)
+  if (!row) return c.json({ error: "invalid_token" }, 401)
 
   // Plaintext token is returned exactly once — it is never stored or retrievable.
   return c.json({ token, credential: toDto(row) }, 201)

@@ -10,7 +10,7 @@
 // Panels button above the view is the way back.
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react"
-import { AudioWaveform, Expand, FileText, Film, Minus, MoreHorizontal, Shrink } from "lucide-react"
+import { AudioWaveform, Expand, FileText, Film, Link2, Minus, MoreHorizontal, Shrink } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -42,10 +42,10 @@ export function dockKeys() {
   }
 }
 
-export const PANEL_ICON: Record<DockPanel, typeof Film> = { film: Film, text: FileText, station: AudioWaveform }
+export const PANEL_ICON: Record<DockPanel, typeof Film> = { film: Film, text: FileText, station: AudioWaveform, references: Link2 }
 
 /** ⌥n for each panel (⌥1 is the timeline). */
-export const PANEL_KEY: Record<DockPanel, number> = { film: 2, text: 3, station: 4 }
+export const PANEL_KEY: Record<DockPanel, number> = { film: 2, text: 3, station: 4, references: 5 }
 
 /**
  * A panel's own items for its area's ⋯ menu, under the heading and Move to
@@ -65,7 +65,9 @@ export function usePanelNames() {
           ? t("editor.dock.film")
           : p === "station"
             ? t("editor.station.title")
-            : t("editor.timeline.textPaneTitle"),
+            : p === "references"
+              ? t("editor.references.title")
+              : t("editor.timeline.textPaneTitle"),
     area: (a: DockArea) => (a === "ll" ? t("editor.dock.bottomLeft") : t("editor.dock.bottomRight")),
   }
 }
@@ -403,7 +405,7 @@ export function useAreaDrop(dock: MediaDock, area: DockArea) {
     const onDrop = (e: DragEvent) => {
       setOver(false)
       const panel = e.dataTransfer?.getData(DRAG_TYPE)
-      if (panel !== "film" && panel !== "text" && panel !== "station") return
+      if (panel !== "film" && panel !== "text" && panel !== "station" && panel !== "references") return
       e.preventDefault()
       move.current(panel, area)
     }

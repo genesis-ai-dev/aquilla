@@ -87,17 +87,11 @@ export interface ImportTimelineTextTrackArgs {
   onProgress?: (uploaded: number, total: number) => void
 }
 
-/** Validate the reviewed cues before writes. Preserve the original caption
- * export separately from the edited cue values, then publish the parent track
+/** Validate the reviewed cues before writes. Preserve the original export
+ * separately from the edited cue values, then publish the parent track
  * reference and child reveal together. Other tracks keep their own content.
- */
-export async function importTimelineTextTrack(args: ImportTimelineTextTrackArgs): Promise<{
-  fileId: string; trackId: string; cellCount: number
-}> {
-  return createTimelineTextTrackImporter(args)()
-}
-
-/** Keep publication identity across user retries and concurrent confirmations. */
+ * Align script's track (AQU-1480). Keeps publication identity across user
+ * retries and concurrent confirmations. */
 export function createTimelineTextTrackImporter(args: ImportTimelineTextTrackArgs) {
   if (!args.name.trim() || args.name.length > 120) throw new Error("Enter a track name.")
   if (args.overwrite && !args.trackId) throw new Error("Choose the track to overwrite.")

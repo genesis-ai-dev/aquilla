@@ -26,7 +26,7 @@
  */
 
 import { parseArgs } from "node:util"
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import path from "node:path"
@@ -49,6 +49,7 @@ import {
   type ProbeReading,
   type RequestTally,
 } from "./lib/interaction-probe"
+import { uncompiledComponents } from "./lib/compiled-components"
 import { holdResponses } from "./lib/serial-responses"
 import { resetScenarioCells, shortEdit, TYPED_SENTENCE } from "./lib/scenario-reset"
 
@@ -221,6 +222,13 @@ function buildApp(target: PerfTarget): void {
     },
   })
   if (built.status !== 0) throw new Error("vite build failed")
+}
+
+/** The hot components the React Compiler skipped in the build being measured. */
+function skippedByCompiler(): string[] {
+  const assets = path.join(DIST_DIR, "assets")
+  const chunks = readdirSync(assets).filter((name) => name.endsWith(".js"))
+  return uncompiledComponents(chunks.map((name) => readFileSync(path.join(assets, name), "utf8")))
 }
 
 async function servePreview(): Promise<{ base: string; stop: () => void }> {
@@ -562,9 +570,12 @@ async function main(): Promise<void> {
   const options = parseOptions(process.argv.slice(2))
   let stopPreview: (() => void) | null = null
   let appBase = options.appBase
+  let uncompiled: string[] = []
   try {
     if (!appBase) {
       if (options.build || !existsSync(path.join(DIST_DIR, "index.html"))) buildApp(options.target)
+      uncompiled = skippedByCompiler()
+      for (const line of uncompiled) console.error(`[perf] ${line} — see scripts/perf/README.md, "Compiled components"`)
       const preview = await servePreview()
       appBase = preview.base
       stopPreview = preview.stop
@@ -618,7 +629,7 @@ async function main(): Promise<void> {
     if (!partial && evaluation.unmeasured.length > 0) {
       console.error(`[perf] budgeted but never measured: ${evaluation.unmeasured.join(", ")}`)
     }
-    if (evaluation.breaches.length > 0 || (!partial && evaluation.unmeasured.length > 0)) {
+    if (uncompiled.length > 0 || evaluation.breaches.length > 0 || (!partial && evaluation.unmeasured.length > 0)) {
       process.exitCode = 1
       return
     }

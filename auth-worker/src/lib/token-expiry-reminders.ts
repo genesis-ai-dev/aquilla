@@ -1,7 +1,13 @@
 import { z } from "zod"
 import { isReservedEmailDomain } from "../../../db/shared/email-suppressions"
-import { isReplyableEmail, sendTokenExpiryEmail, type TokenReminder } from "../services/email"
-import type { Env } from "../types"
+import type { AquillaDb } from "../../../db/shim/postgres"
+import { isReplyableEmail, sendTokenExpiryEmail, type EmailEnv, type TokenReminder } from "../services/email"
+
+export interface TokenExpiryReminderEnv extends EmailEnv {
+  AQUILLA_PG: AquillaDb
+  ENVIRONMENT?: string
+  WRANGLER_LOCAL?: string
+}
 
 // Reuse the eligibility rules when claiming owners and again immediately
 // before each send. Earlier sends may take time while accounts change.
@@ -32,7 +38,7 @@ const eligible = `
 // Group BEFORE limiting work so even an owner with many credentials gets
 // a single digest. Claim the owner, not individual tokens. Remember each
 // delivered milestone so the same 24-hour window cannot repeat at midnight.
-export async function sendTokenExpiryReminders(env: Env): Promise<void> {
+export async function sendTokenExpiryReminders(env: TokenExpiryReminderEnv): Promise<void> {
   // Dev can contain a copy of production users and has a live mail binding.
   if (env.ENVIRONMENT !== "production" || env.WRANGLER_LOCAL === "1" || !env.EMAIL) return
   const { results } = await env.AQUILLA_PG.prepare(`
@@ -87,7 +93,7 @@ export async function sendTokenExpiryReminders(env: Env): Promise<void> {
   }
 }
 
-async function deliverOwnerReminders(env: Env, ownerId: number, claim: string): Promise<void> {
+async function deliverOwnerReminders(env: TokenExpiryReminderEnv, ownerId: number, claim: string): Promise<void> {
   // Keep the exact database timestamp as text to preserve microseconds. A
   // delayed invocation must never borrow or release a newer worker's claim.
   // Read eligibility and reserve delivery together in the same snapshot.
@@ -141,6 +147,8 @@ async function deliverOwnerReminders(env: Env, ownerId: number, claim: string): 
   // A successful send cannot be rolled back. Retry only the idempotent
   // database write, keeping the delivery day stable across UTC midnight.
   const sentOn = new Date().toISOString().slice(0, 10)
+  // Bind the serialized array as text. Direct jsonb binding with postgres.js
+  // would give jsonb_to_recordset a scalar string instead of an array.
   const delivered = JSON.stringify(items.map(({ id, days }) => ({ id, days })))
   const recordDelivery = () => env.AQUILLA_PG.prepare(`
     WITH completed AS (
@@ -148,7 +156,7 @@ async function deliverOwnerReminders(env: Env, ownerId: number, claim: string): 
       WHERE user_id = ? AND retry_at = ?::timestamptz RETURNING user_id
     )
     UPDATE api_credentials c SET reminder_days = item.days
-    FROM completed, jsonb_to_recordset(?::jsonb) AS item(id uuid, days smallint)
+    FROM completed, jsonb_to_recordset(?::text::jsonb) AS item(id uuid, days smallint)
     WHERE c.user_id = completed.user_id::text AND c.id = item.id
   `).bind(sentOn, ownerId, reservation, delivered).run()
   try {

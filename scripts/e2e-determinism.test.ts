@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { builtinModules } from "node:module"
 import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -268,5 +269,91 @@ describe("E2E backend-reset transport retry", () => {
     expect(spawnSource).toContain("WRANGLER_REGISTRY_PATH")
     expect(spawnSource).toContain("MINIFLARE_REGISTRY_PATH")
     expect(spawnSource).toContain("defaultWranglerRegistryDir")
+  })
+
+  it("keeps worker files imported by e2e free of worker-only packages (root-only tsc -b)", () => {
+    // Release verify, Tauri builds, and SPA deploys run `pnpm install` only at
+    // the repo root before `tsc -b`, so `auth-worker/node_modules` and
+    // `sync-worker/node_modules` do not exist there. Anything `e2e/` pulls in
+    // from a worker must therefore resolve exclusively against root packages.
+    const rootPkg = JSON.parse(
+      readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"),
+    ) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
+    const rootPackages = new Set([
+      ...Object.keys(rootPkg.dependencies ?? {}),
+      ...Object.keys(rootPkg.devDependencies ?? {}),
+    ])
+    const builtins = new Set([
+      ...builtinModules,
+      ...builtinModules.map((mod) => `node:${mod}`),
+    ])
+    const workerRoots = [
+      path.join(REPO_ROOT, "auth-worker") + path.sep,
+      path.join(REPO_ROOT, "sync-worker") + path.sep,
+      path.join(REPO_ROOT, "agent-worker") + path.sep,
+    ]
+    const isWorkerFile = (file: string) => workerRoots.some((root) => file.startsWith(root))
+
+    function resolveRelative(fromFile: string, specifier: string): string | null {
+      const base = path.resolve(path.dirname(fromFile), specifier)
+      for (const candidate of [base, `${base}.ts`, `${base}.tsx`, path.join(base, "index.ts")]) {
+        if (existsSync(candidate) && /\.(?:ts|tsx)$/.test(candidate)) return candidate
+      }
+      return null
+    }
+
+    function packageName(specifier: string): string {
+      if (specifier.startsWith("@")) {
+        const [scope, name] = specifier.split("/")
+        return name ? `${scope}/${name}` : specifier
+      }
+      return specifier.split("/")[0]
+    }
+
+    const importSpecifiers = /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g
+    const e2eFiles = sourceFiles(path.join(REPO_ROOT, "e2e")).filter(
+      (file) => !file.startsWith(path.join(REPO_ROOT, "e2e/tauri") + path.sep),
+    )
+
+    const visitedWorkerFiles = new Set<string>()
+    const queue: string[] = []
+    for (const file of e2eFiles) {
+      const source = readFileSync(file, "utf8")
+      for (const match of source.matchAll(importSpecifiers)) {
+        const spec = match[1]
+        if (!spec.startsWith(".")) continue
+        const target = resolveRelative(file, spec)
+        if (target && isWorkerFile(target) && !visitedWorkerFiles.has(target)) {
+          visitedWorkerFiles.add(target)
+          queue.push(target)
+        }
+      }
+    }
+
+    const violations: string[] = []
+    while (queue.length > 0) {
+      const file = queue.shift()!
+      const source = readFileSync(file, "utf8")
+      for (const match of source.matchAll(importSpecifiers)) {
+        const spec = match[1]
+        if (spec.startsWith(".")) {
+          const target = resolveRelative(file, spec)
+          if (target && isWorkerFile(target) && !visitedWorkerFiles.has(target)) {
+            visitedWorkerFiles.add(target)
+            queue.push(target)
+          }
+          continue
+        }
+        if (spec.startsWith("@/") || builtins.has(spec)) continue
+        const pkg = packageName(spec)
+        if (!rootPackages.has(pkg)) {
+          violations.push(`${path.relative(REPO_ROOT, file)}: imports "${spec}" (not in root package.json)`)
+        }
+      }
+    }
+
+    expect(visitedWorkerFiles.has(path.join(REPO_ROOT, "auth-worker/src/lib/token-expiry-reminders.ts"))).toBe(true)
+    expect(visitedWorkerFiles.has(path.join(REPO_ROOT, "auth-worker/src/lib/billing/workspace-entitlements.ts"))).toBe(true)
+    expect(violations).toEqual([])
   })
 })

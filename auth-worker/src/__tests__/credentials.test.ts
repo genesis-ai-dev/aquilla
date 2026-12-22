@@ -831,7 +831,7 @@ it("matches the owner banner and digest to each credential's lifecycle and deliv
       CASE WHEN state = 'revoked' THEN now() END, CASE WHEN state = 'acknowledged' THEN now() END,
       CASE state WHEN 'dismiss7' THEN 7 WHEN 'dismiss1' THEN 1 END,
       CASE WHEN state = 'dismissExpired' THEN now() END,previous
-    FROM jsonb_to_recordset(?::jsonb) AS sample(id uuid, hours int, state text, previous int, prefix text)`)
+    FROM jsonb_to_recordset(?::text::jsonb) AS sample(id uuid, hours int, state text, previous int, prefix text)`)
     .bind(JSON.stringify(cases)).run()
   const headers = authHeader(await jwtFor("matrix"))
   const response = await app.request("/api/v2/credentials/next-expiry", { headers }, env)

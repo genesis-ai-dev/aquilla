@@ -5,7 +5,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { DOCK_PINNED_FINE_POINTER_QUERY } from "@/hooks/useIsLgUp"
+import { DOCK_PINNED_QUERY } from "@/hooks/useIsLgUp"
 import { MemoryRouter } from "react-router-dom"
 import { act, render, screen, fireEvent, within, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -42,7 +42,7 @@ const originalMatchMedia = window.matchMedia
 function stubLgUp(matches: boolean) {
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
     // A mouse screen: the dock is pinned from lg up (q332 query included).
-    matches: query === "(min-width: 1024px)" || query === DOCK_PINNED_FINE_POINTER_QUERY ? matches : false,
+    matches: query === "(min-width: 1024px)" || query === DOCK_PINNED_QUERY ? matches : false,
     media: query,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -95,8 +95,8 @@ describe("AppShell macOS overlay title bar", () => {
   it.each([
     // [layout, lgUp, railCollapsed, inset, header padding, sidebar row padding, rail top padding, logo shown]
     ["expanded sidebar", true, false, true, "", "76px", "", false],
-    // The strip's Expand drops below the lights; the overlay's row clears them.
-    ["collapsed strip", true, true, true, "28px", "76px", "", false],
+    // Closed, the header starts at the window's edge; the overlay's row clears them too.
+    ["closed sidebar", true, true, true, "76px", "76px", "", false],
     ["narrow window, sidebar in sheet", false, false, true, "76px", null, null, null],
     ["native fullscreen (lights hidden)", true, false, false, "", "", "", true],
   ] as const)("keeps the traffic-light corner clear: %s", (_, lgUp, railCollapsed, inset, headerPad, rowPad, railTop, logoShown) => {
@@ -115,11 +115,9 @@ describe("AppShell macOS overlay title bar", () => {
     expect(row!.style.paddingTop).toBe(railTop)
     expect(screen.queryByTestId("logo") !== null).toBe(logoShown)
     if (railCollapsed && lgUp) {
-      const expand = screen.getByRole("button", { name: "Expand sidebar" })
-      // The strip's full-width top band is its share of the title bar.
-      const band = expand.parentElement!.parentElement!
-      expect(band.style.paddingTop).toBe(inset ? "40px" : "")
-      expect(band).toHaveClass("w-full")
+      // Its own inset steps aside for the lights', so it lands on the overlay's button.
+      const start = screen.getByRole("button", { name: "Expand sidebar" }).closest(".gap-2")!
+      expect(start.classList.contains("ps-3")).toBe(!inset)
     }
   })
 
@@ -128,7 +126,7 @@ describe("AppShell macOS overlay title bar", () => {
   it.each([
     // [layout, railCollapsed, header padding, rail top padding]
     ["expanded sidebar", false, "76px", ""],
-    ["collapsed strip", true, "76px", ""],
+    ["closed sidebar", true, "76px", ""],
   ] as const)("keeps the traffic-light corner clear in an RTL locale: %s", (_, railCollapsed, headerPad, railTop) => {
     stubLgUp(true)
     titlebar.value = { overlay: true, inset: true }
@@ -190,14 +188,6 @@ describe("AppShell macOS overlay title bar", () => {
     renderOverlayShell()
     const row = document.querySelector<HTMLElement>('[data-slot="app-shell-sidebar-chrome"]')!
     expect(within(row).queryByText(/beta/i)).toBeNull()
-  })
-
-  it("does not pad the header for a collapsed org aside, which stays full width", () => {
-    stubLgUp(true)
-    titlebar.value = { overlay: true, inset: true }
-    renderOverlayShell({ railCollapsed: true, leftDock: false })
-    const header = document.querySelector<HTMLElement>('[data-slot="app-shell-header"]')!
-    expect(header.style.paddingLeft).toBe("")
   })
 
   it("drags the window from empty header space without swallowing the press", () => {

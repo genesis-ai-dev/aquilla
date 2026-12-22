@@ -3,6 +3,19 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { useWorkspaceDockTabs } from "./useWorkspaceDockTabs"
 
 describe("workspace dock navigation", () => {
+  // Whether the sidebar is open is remembered on the device.
+  beforeEach(() => localStorage.clear())
+
+  it("stays closed in the next project, on that project's own tab", () => {
+    localStorage.setItem("aquilla:dockTab:p2", "voices")
+    const { result, rerender } = renderHook(({ id }) => useWorkspaceDockTabs(false, id), { initialProps: { id: "p1" } })
+    act(() => result.current.setActiveTab(null))
+    rerender({ id: "p2" })
+    expect(result.current.activeTab).toBeNull()
+    expect(result.current.lastOpenTab).toBe("voices")
+    expect(renderHook(() => useWorkspaceDockTabs(false, "p1")).result.current.activeTab).toBeNull()
+  })
+
   it("keeps a hidden sidebar closed when entering and leaving Agent", () => {
     const { result, rerender } = renderHook(
       ({ agent }) => useWorkspaceDockTabs(agent),

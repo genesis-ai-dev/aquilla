@@ -1,8 +1,7 @@
 /**
- * q262 / q284 (Sam, Dec 10 and 12): on lg+ a collapsed project dock is only an
- * Expand strip. Resting on it slides the sidebar out over the page after a
- * short pause; leaving puts it back after a short pause; Expand and Keep open
- * pin it. Touch: a tap on the strip opens it, a tap outside closes it.
+ * Sam, Dec 22: one button opens the sidebar beside the page and closes it.
+ * Closed, resting a mouse on the button or on the page's far edge slides the
+ * sidebar out over the page (q262 / q284). Touch only ever uses the button.
  * Split from AppShell.test.tsx for size.
  */
 
@@ -12,7 +11,7 @@ import { createPortal } from "react-dom"
 import { MemoryRouter, useNavigate } from "react-router-dom"
 import { AppShell } from "./AppShell"
 import { LeftDock } from "./LeftDock"
-import { DOCK_PINNED_FINE_POINTER_QUERY } from "@/hooks/useIsLgUp"
+import { DOCK_PINNED_QUERY } from "@/hooks/useIsLgUp"
 
 vi.mock("@/components/AccountSwitcher", () => ({ AccountSwitcher: () => null }))
 vi.mock("@/hooks/useDockRailPosition", () => ({ useDockRailPosition: () => ({ position: "top" }) }))
@@ -21,7 +20,7 @@ const originalMatchMedia = window.matchMedia
 
 function stubLgUp(matches: boolean) {
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-    matches: query === DOCK_PINNED_FINE_POINTER_QUERY ? matches : false,
+    matches: query === DOCK_PINNED_QUERY ? matches : false,
     media: query,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -58,7 +57,7 @@ function renderStrip(props: {
   )
 }
 
-const strip = () => document.querySelector<HTMLElement>('[data-slot="app-shell-dock-strip"]')!
+const strip = () => document.querySelector<HTMLElement>('[data-slot="app-shell-sidebar-edge"]')!
 const sidebar = () => document.querySelector<HTMLElement>('[data-slot="app-shell-dock-sidebar"]')!
 const peek = () => sidebar().getAttribute("data-peek")
 // React's pointer enter/leave are built from pointerover/pointerout.
@@ -120,20 +119,22 @@ describe("AppShell collapsed strip overlay", () => {
     expect(peek()).toBe("closed")
   })
 
-  it("opens on a tap with touch, ignoring touch enter/leave, and a tap outside closes it", () => {
-    renderStrip()
+  it("docks from a touch tap on the button, and never slides out for touch", () => {
+    const onDockSnap = vi.fn()
+    renderStrip({ onDockSnap })
     enter(strip(), "touch")
-    act(() => { vi.advanceTimersByTime(500) })
+    act(() => { vi.advanceTimersByTime(600) })
     expect(peek()).toBe("closed")
-    fireEvent.pointerDown(strip(), { pointerType: "touch" })
-    fireEvent.click(strip())
-    expect(peek()).toBe("open")
-    leave(strip(), "touch")
-    act(() => { vi.advanceTimersByTime(500) })
-    expect(peek()).toBe("open")
-    fireEvent.pointerDown(screen.getByTestId("page"), { pointerType: "touch" })
-    act(() => { vi.advanceTimersByTime(10) })
+    fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }))
+    expect(onDockSnap).toHaveBeenCalledWith(false)
     expect(peek()).toBe("closed")
+  })
+
+  it("slides out from the button as well as the edge", () => {
+    renderStrip()
+    enter(document.querySelector<HTMLElement>('[data-slot="app-shell-sidebar-button"]')!)
+    act(() => { vi.advanceTimersByTime(260) })
+    expect(peek()).toBe("open")
   })
 
   it("closes when something in it navigates (picking a file)", () => {
@@ -141,18 +142,6 @@ describe("AppShell collapsed strip overlay", () => {
     enter(strip())
     act(() => { vi.advanceTimersByTime(260) })
     fireEvent.click(screen.getByRole("button", { name: "Open another file" }))
-    expect(peek()).toBe("closed")
-  })
-
-  it("holds the overlay back while the pointer is on the not-production dot", () => {
-    renderStrip()
-    const dot = document.querySelector<HTMLElement>('[data-slot="environment-dot"]')
-    // The test build is not production, so the dot is there.
-    expect(dot).not.toBeNull()
-    expect(dot).toHaveAccessibleName(/this is not the real site/)
-    enter(strip())
-    enter(dot!.parentElement!)
-    act(() => { vi.advanceTimersByTime(500) })
     expect(peek()).toBe("closed")
   })
 
@@ -249,12 +238,11 @@ describe("AppShell collapsed strip overlay", () => {
     expect(peek()).toBe("closed")
   })
 
-  it("ignores a pen lifting off (a leave), like touch", () => {
+  it("ignores a pen, like touch", () => {
     renderStrip()
-    fireEvent.click(strip())
-    leave(sidebar(), "pen")
+    enter(strip(), "pen")
     act(() => { vi.advanceTimersByTime(600) })
-    expect(peek()).toBe("open")
+    expect(peek()).toBe("closed")
   })
 
   it("leaves an Escape someone else handled alone, and hands focus back to Expand", () => {
@@ -348,7 +336,7 @@ describe("AppShell collapsed strip overlay", () => {
   it("leaves the below-lg sheet as it was: no strip, no top-bar history slot", () => {
     stubLgUp(false)
     renderStrip()
-    expect(document.querySelector('[data-slot="app-shell-dock-strip"]')).toBeNull()
+    expect(document.querySelector('[data-slot="app-shell-sidebar-edge"]')).toBeNull()
     expect(document.querySelector('[data-slot="app-shell-header-history"]')).toBeNull()
     expect(screen.getByRole("button", { name: "Open sidebar" })).toBeInTheDocument()
   })

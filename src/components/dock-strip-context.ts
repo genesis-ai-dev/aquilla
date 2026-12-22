@@ -1,17 +1,16 @@
 import { createContext, useContext } from "react"
 
 /**
- * q262 / q284 (Sam, Dec 10 and Dec 12): on lg+ screens a collapsed project
- * dock is only a 48px strip holding Expand. Resting the pointer on the strip
- * slides the whole sidebar out OVER the page; Expand (or Keep open in the
- * overlay) pins it open and pushes the page over.
+ * The project's sidebar while it is closed (Sam, Dec 10, 12 and 22). Resting a
+ * mouse on its button, or on the page's far edge, slides the whole sidebar out
+ * OVER the page; clicking the button opens it beside the page.
  *
- * AppShell owns the strip, the overlay and its timers. LeftDock, which knows
+ * AppShell owns the button, the overlay and its timers. LeftDock, which knows
  * the tabs, reads this to render itself open inside the overlay and hands back
  * how to pin the dock on the tab it is showing.
  */
 export interface DockStripValue {
-  /** The dock is collapsed to the strip (lg+ only). LeftDock is then shown
+  /** The dock is closed (not the sheet of a narrow window). LeftDock is then shown
    *  only inside the overlay, so it renders open there. */
   strip: boolean
   /** The overlay's panel content should be mounted: from the first time it

@@ -537,7 +537,7 @@ import { useComments } from "@/hooks/useComments"
 import { useFileAttachments } from "@/hooks/useFileAttachments"
 import { removeAttachmentFromCell } from "@/lib/attachments/attach-file"
 import type { CellAttachmentRecord } from "@/lib/sync/cell-attachments-read-types"
-import { Archive, CheckSquare, MessagesSquare, Settings as SettingsIcon, Lock, ClipboardList, Trash2, Undo2, Sparkles, BookOpen, Users, UserCheck, ArrowRight, PanelLeftClose, Mic, Plus, Pencil, FolderInput, Download, SplitSquareVertical, BarChart3, Blocks, Loader2, RefreshCw, Info, ArrowDownToLine, Link2, UserRound, ClipboardCheck, Captions } from "lucide-react"
+import { Archive, CheckSquare, MessagesSquare, Settings as SettingsIcon, Lock, ClipboardList, Trash2, Undo2, Sparkles, BookOpen, Users, UserCheck, ArrowRight, Mic, Plus, Pencil, FolderInput, Download, SplitSquareVertical, BarChart3, Blocks, Loader2, RefreshCw, Info, ArrowDownToLine, Link2, UserRound, ClipboardCheck, Captions } from "lucide-react"
 import { toast } from "@/components/ui/toast"
 import { SplitIntoLinesDialog, type SplitMode } from "@/components/timeline/SplitIntoLinesDialog"
 import { NotSplitNoticeClip } from "@/components/timeline/NotSplitNotice"
@@ -727,7 +727,7 @@ import { useSetupChecklist } from "@/hooks/useSetupChecklist"
 import { SystemPromptNudge as SystemPromptNudgeImpl } from "./onboarding/SystemPromptNudge"
 import { CompletionBulkProgressBanner } from "./CompletionBulkProgressBanner"
 import { RecordingsUploadBanner } from "./RecordingsUploadBanner"
-import { AppTooltip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useNextUnfinished } from "@/hooks/useNextUnfinished"
 import { AiSetupDialog as AiSetupDialogImpl } from "./AiSetupDialog"
 import {
@@ -22165,22 +22165,6 @@ export function ProjectWorkspace() {
     )
   }
 
-  const hideDockButton = dockTab !== null && dockPinned ? (
-    <AppTooltip content={t("nav.dock.hidePanel")} side="bottom">
-      {/* Same size and spot as the strip's Expand (q284). */}
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        aria-label={t("nav.dock.hidePanel")}
-        className="shrink-0 text-muted-foreground hover:text-foreground"
-        onClick={() => setDockTab(null)}
-      >
-        <PanelLeftClose className="size-4" />
-      </Button>
-    </AppTooltip>
-  ) : null
-
   // AQU-1325: while the project record loads, paint the real chrome (rail,
   // account switcher, breadcrumb) around a main-area skeleton. None of the
   // chrome depends on the record, so blanking it behind a whole-page template
@@ -22194,7 +22178,6 @@ export function ProjectWorkspace() {
         railCollapsed={dockTab === null}
         onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
         dockStorageKey={projectId}
-        logoAccessory={hideDockButton}
         leftDock={
           <LeftDock
             activeTab={shownDockTab}
@@ -22749,7 +22732,6 @@ export function ProjectWorkspace() {
         railCollapsed={dockTab === null}
         onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
         dockStorageKey={projectId}
-        logoAccessory={hideDockButton}
         leftDock={
           <LeftDock
             activeTab={shownDockTab}

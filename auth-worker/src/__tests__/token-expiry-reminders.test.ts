@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test"
 import { beforeEach, expect, it, vi } from "vitest"
 import { sendTokenExpiryReminders } from "../lib/token-expiry-reminders"
+import app from "../index"
 import { seedUser } from "./helpers/db"
 
 const email = "owner@aquilla.app"
@@ -54,7 +55,7 @@ it("sends once in each reminder window, including overlapping sweeps", async () 
       expect(message.subject).toContain(days === 0 ? "token expired" : `within ${days} ${days === 1 ? "day" : "days"}`)
       expect(message.text).toContain("aqk_display")
       expect(message.text).toContain("New token")
-      expect(message.text).toContain("/preferences/api-tokens")
+      expect(message.text).toContain("https://aquilla.app/login?next=%2Fpreferences%2Fapi-tokens")
       expect(message.text).not.toContain("private-hash")
     } else expect(send).not.toHaveBeenCalled()
   }
@@ -201,4 +202,54 @@ it("protects the rest of the UTC day when delivery succeeds but recording it kee
   expect(state).toEqual({ protected: true })
   await run()
   expect(send).toHaveBeenCalledOnce()
+})
+
+it("runs scheduled reminders even when the unrelated integration queue fails", async () => {
+  const prepare = db.prepare.bind(db)
+  let queueFailed = false
+  const spy = vi.spyOn(db, "prepare").mockImplementation(sql => {
+    if (sql.includes("FROM integration_links")) {
+      queueFailed = true
+      throw new Error("integration queue unavailable")
+    }
+    return prepare(sql)
+  })
+  try {
+    await app.scheduled({ cron: "*/5 * * * *" } as ScheduledController, {
+      ...env, ENVIRONMENT: "production", WRANGLER_LOCAL: "0",
+      DEPLOYMENT_WORKER_NAME: "aquilla-identity",
+      SYNC_WORKER_URL: "https://api.aquilla.app/sync", EMAIL: { send },
+    }, { waitUntil: vi.fn() } as unknown as ExecutionContext)
+  } finally {
+    spy.mockRestore()
+  }
+  expect(queueFailed).toBe(true)
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0][0].to).toEqual([email])
+})
+
+it("continues delivering other owners' reminders when a single digest cannot load", async () => {
+  await seedUser(2, "second")
+  await db.prepare("UPDATE users SET email = 'second@aquilla.app', email_verified_at = now() WHERE id = 2").run()
+  await db.prepare(`INSERT INTO api_credentials (id,user_id,name,token_prefix,token_hash,mode,expires_at)
+    VALUES (gen_random_uuid(),'2','agent','other','other-hash','ask',now() + interval '2 minutes')`).run()
+  const prepare = db.prepare.bind(db)
+  let interrupted = false
+  const spy = vi.spyOn(db, "prepare").mockImplementation(sql => {
+    if (!interrupted && sql.includes("jsonb_agg(jsonb_build_object")) {
+      interrupted = true
+      throw new Error("one digest unavailable")
+    }
+    return prepare(sql)
+  })
+  try {
+    await run()
+  } finally {
+    spy.mockRestore()
+  }
+  expect(interrupted).toBe(true)
+  expect(send).toHaveBeenCalledOnce()
+  await db.prepare("UPDATE token_reminder_state SET retry_at = now() WHERE sent_on IS NULL").run()
+  await run()
+  expect(send.mock.calls.map(([message]) => message.to[0]).sort()).toEqual([email, "second@aquilla.app"])
 })

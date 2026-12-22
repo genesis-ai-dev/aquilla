@@ -544,6 +544,9 @@ it("confirms a successful reset once and accepts only credentials minted afterwa
     to: [email],
     text: expect.stringMatching(/revoked all your API tokens.*Reconnect.*Preferences → API tokens/s),
   }))
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({
+    text: expect.stringContaining("https://aquilla.app/login?next=%2Fpreferences%2Fapi-tokens"),
+  }))
   expect(await validateApiCredential(env.AQUILLA_PG, old)).toBeNull()
   expect(await validateApiCredential(env.AQUILLA_PG, await issueToken())).not.toBeNull()
 })

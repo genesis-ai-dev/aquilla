@@ -769,11 +769,21 @@ export async function sendAccountLinkEmail(
   }
 }
 
+// A user opening mail may be signed out, especially after a password reset.
+// Login forwards active sessions directly to settings and keeps this
+// destination through sign-in without putting account or token data in mail URLs.
+function tokenSettingsLink(env: Env): string {
+  const link = new URL("/login", env.BASE_URL || "https://aquilla.app")
+  link.searchParams.set("next", "/preferences/api-tokens")
+  return link.href
+}
+
 export async function sendPasswordResetConfirmation(env: Env, email: string): Promise<void> {
   if (!env.EMAIL || !isReplyableEmail(email)) return
   const text = [
     "Your Aquilla password was reset. We revoked all your API tokens.",
     "Reconnect any agents you use. To replace a personal token, open Preferences → API tokens and create a new token.",
+    tokenSettingsLink(env),
     "If you didn’t reset your password, contact Aquilla support immediately.",
   ].join("\n\n")
   try {
@@ -1030,7 +1040,6 @@ export interface TokenReminder {
 }
 
 export async function sendTokenExpiryEmail(env: Env, email: string, items: TokenReminder[]): Promise<boolean> {
-  const settings = new URL("/preferences/api-tokens", env.BASE_URL || "https://aquilla.app")
   const lines = items.map(item => {
     const when = item.days === 0 ? "expired" : "expires"
     const kind = item.oauth ? "Agent connection" : "Personal token"
@@ -1048,7 +1057,7 @@ export async function sendTokenExpiryEmail(env: Env, email: string, items: Token
     replyTo: env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO,
     to: [email],
     subject,
-    text: [lines.join("\n"), ...actions, settings.href, "No action is needed for tokens you no longer use."].join("\n\n"),
+    text: [lines.join("\n"), ...actions, tokenSettingsLink(env), "No action is needed for tokens you no longer use."].join("\n\n"),
   })
   // The suppression wrapper returns an empty ID if it dropped the recipient.
   return Boolean(result.messageId)

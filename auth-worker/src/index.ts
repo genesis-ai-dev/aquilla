@@ -649,8 +649,14 @@ const scheduled = async (
       console.log(`[retention cron] ${controller.cron}: ${recap}`)
       return
     }
-    const flushed = await flushDirtyLinks(runEnv, 20)
-    if (flushed > 0) console.log(`[monday cron] flushed ${flushed} dirty link(s)`)
+    // A failure listing integration links must not prevent the independent
+    // cleanup, token reminder and automation jobs on the same schedule.
+    try {
+      const flushed = await flushDirtyLinks(runEnv, 20)
+      if (flushed > 0) console.log(`[monday cron] flushed ${flushed} dirty link(s)`)
+    } catch {
+      console.error("[integrations] queue flush failed, retrying next tick")
+    }
     // revoked_tokens hygiene lives here now, off the request path (it used to
     // be a random 2%-of-logouts DELETE). Non-throwing.
     await pruneExpiredRevokedTokens(runEnv.AQUILLA_PG)

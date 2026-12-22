@@ -489,7 +489,7 @@ describe("bounded password recovery", () => {
       await vi.advanceTimersByTimeAsync(15_000);
       expect(await result).toMatchObject({status:0});
       fetcher.mockResolvedValueOnce(new Response("{}",{status:200}));
-      await expect(action()).resolves.toBeUndefined();
+      await expect(action()).resolves.toEqual(_name === "verify" ? { setup: false } : undefined);
     } finally { vi.useRealTimers(); fetcher.mockRestore(); }
   });
 });

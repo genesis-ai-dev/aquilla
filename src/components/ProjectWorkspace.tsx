@@ -576,11 +576,11 @@ import {
   type RightRailPanel,
 } from "@/lib/editor/right-rail-panels"
 import { ScriptureSideRail } from "./ScriptureSideRail"
-import { ReferenceBibles, parseCanonicalRef } from "./parallel-bibles/ReferenceBibles"
+import { PanelReferenceBibles } from "./parallel-bibles/PanelReferenceBibles"
 import { ParallelsSidebar } from "./parallels/ParallelsSidebar"
 import { useParallelsFeature, type ApplyParallelOutcome } from "./parallels/useParallelsFeature"
 import { useParallelsOpen, writeParallelsOpen } from "@/lib/parallels/open-state"
-import { onParallelsPanelRequested, useActiveParallelCell } from "@/lib/parallels/parallels-store"
+import { onParallelsPanelRequested } from "@/lib/parallels/parallels-store"
 import type { ParallelMatch } from "@/lib/sync/parallels-read"
 import type { EditorParallelBiblesConfig } from "./parallel-bibles/EditorBibleColumns"
 import { VerseResourcesSidebar, readVerseResourcesOpen, writeVerseResourcesOpen } from "./VerseResourcesSidebar"
@@ -10643,7 +10643,6 @@ export function ProjectWorkspace() {
   // AQU-2995: parallel passages compare source text, so the panel is offered
   // on any file in the editor's text view, scripture or not.
   const parallelsOpen = useParallelsOpen(projectId)
-  const activeParallelCell = useActiveParallelCell()
   const parallelsAvailable = centerSurface === "editor" && !!activeFileId && lens === "text"
   // A row's parallel chip opens the panel through this; the handler itself is
   // assigned where the rail's panels are switched, further down.
@@ -24218,13 +24217,9 @@ export function ProjectWorkspace() {
                 <ParallelsSidebar
                   showProjectParallels={parallelsAvailable}
                   referenceBibles={parallelBiblesPanelActive ? (
-                    <ReferenceBibles
+                    <PanelReferenceBibles
                       key={`${activeFile!.id}-bibles`}
-                      trackedRef={
-                        activeParallelCell?.label && parseCanonicalRef(activeParallelCell.label)
-                          ? activeParallelCell.label
-                          : trackedCellRef
-                      }
+                      trackedRef={trackedCellRef}
                       projectId={projectId}
                       projectDefaults={parallelBibleDefaults}
                       canSetProjectDefaults={canSetParallelBibleDefaults}

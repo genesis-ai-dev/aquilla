@@ -8,13 +8,14 @@
 
 import type { ReactNode } from "react"
 import { ArrowLeftRight, CheckCheck, X } from "lucide-react"
+import { Switch } from "@/components/ui/switch"
 import { Button } from "@/components/ui/button"
 import { RightSidebarPanel } from "@/components/RightSidebarPanel"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { cn } from "@/lib/utils"
 import type { ParallelMatch } from "@/lib/sync/parallels-read"
+import { useParallelsTranslatedOnly, writeParallelsTranslatedOnly } from "@/lib/parallels/open-state"
 import {
-  PARALLEL_FLOOR,
   comparableTranslation,
   parallelRefLabel,
   similarityPercent,
@@ -53,7 +54,8 @@ export function ParallelsSidebar({
   const t = useT()
   const active = useActiveParallelCell()
   const matches = useCellParallels(active?.cellId ?? "", !!active)
-  const { parallels, similar } = splitParallels(active ? matches : [])
+  const translatedOnly = useParallelsTranslatedOnly()
+  const { parallels, similar } = splitParallels(active ? matches : [], { translatedOnly })
   const loading = !!active && matches.length === 0 && !hasAskedParallels(active.cellId)
 
   return (
@@ -87,6 +89,19 @@ export function ParallelsSidebar({
           </Button>
         </div>
 
+        {showProjectParallels && (
+          <div className="flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs text-muted-foreground">
+            <span id="parallels-translated-only-label">{t("parallels.translatedOnly")}</span>
+            <Switch
+              size="sm"
+              aria-labelledby="parallels-translated-only-label"
+              data-testid="parallels-translated-only"
+              checked={translatedOnly}
+              onCheckedChange={(checked) => writeParallelsTranslatedOnly(checked === true)}
+            />
+          </div>
+        )}
+
         <div className="flex-1 overflow-y-auto">
           {showProjectParallels && referenceBibles && (
             <h3 className="px-3 pt-3 pb-1 text-xs font-semibold text-muted-foreground">
@@ -99,7 +114,7 @@ export function ParallelsSidebar({
             <p className="p-4 text-xs text-muted-foreground">{t("common.loading")}</p>
           ) : parallels.length === 0 && similar.length === 0 ? (
             <p className="p-4 text-xs text-muted-foreground" data-testid="parallels-none">
-              {t("parallels.empty.shared")}
+              {t(translatedOnly && matches.length > 0 ? "parallels.empty.translated" : "parallels.empty.shared")}
             </p>
           ) : (
             <div className="divide-y">
@@ -154,16 +169,11 @@ export function ParallelsSidebar({
                 const translated = comparableTranslation(match.targetText) !== ""
                 return (
                   <div key={`${match.fileId}:${match.cellId}`} className="px-3 py-3" data-testid="parallel-related">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium">
-                        {parallelRefLabel(match, fileNameFor, t("parallels.elsewhere"))}
-                      </span>
-                      <span className="shrink-0 rounded border border-sky-600/50 px-1.5 py-0.5 text-[11px] leading-none text-sky-700 dark:text-sky-400">
-                        {t("parallels.related")}
-                      </span>
+                    <div className="truncate font-medium">
+                      {parallelRefLabel(match, fileNameFor, t("parallels.elsewhere"))}
                     </div>
                     <p className="mt-2 text-muted-foreground">
-                      <SharedWords text={match.sourceText} shared={match.sharedTerms ?? []} />
+                      <SharedWords text={match.sourceText} spans={match.sharedSpans ?? []} />
                     </p>
                     {translated ? (
                       <p className="mt-1.5 text-foreground">{match.targetText}</p>
@@ -185,9 +195,8 @@ export function ParallelsSidebar({
           )}
         </div>
 
-        {showProjectParallels && (
-        <div className="space-y-2 border-t px-3 py-2">
-          {onCheckFile && (
+        {showProjectParallels && onCheckFile && (
+          <div className="border-t px-3 py-2">
             <Button
               type="button"
               size="sm"
@@ -203,11 +212,7 @@ export function ParallelsSidebar({
                 </span>
               )}
             </Button>
-          )}
-          <p className="text-xs text-muted-foreground">
-            {t("parallels.footer.ranked", { percent: Math.round(PARALLEL_FLOOR * 100) })}
-          </p>
-        </div>
+          </div>
         )}
       </div>
     </RightSidebarPanel>

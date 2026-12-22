@@ -89,6 +89,7 @@ import orgAccountsRoutes from "./routes/org-accounts"
 import orgAccessLaneRoutes from "./routes/org-access-lanes"
 import orgAccessPersonRoutes from "./routes/org-access-person"
 import orgFilesRoutes from "./routes/org-files"
+import orgImageRoutes from "./routes/org-image"
 import accessAuditRoutes from "./routes/access-audit"
 import adminRoutes from "./routes/admin"
 import testResetRoutes from "./routes/test-reset"
@@ -342,6 +343,10 @@ app.route("/api/v2/sync-token", syncTokenRoutes)
 app.route("/api/v2/users", usersRoutes)
 app.route("/api/v2/users", accessRoutes)
 app.route("/api/v2/me", meRoutes)
+// An org's own image (q307). First at this prefix: its GET is public (an
+// <img> sends no Authorization) and the routers below put authMiddleware on
+// /api/v2/orgs/* with use("*").
+app.route("/api/v2/orgs", orgImageRoutes)
 app.route("/api/v2/orgs", orgCommentsRoutes)
 app.route("/api/v2/orgs", orgAccessRoutes)
 app.route("/api/v2/orgs", orgAccountsRoutes)

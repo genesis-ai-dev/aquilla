@@ -514,6 +514,10 @@ export const workspace = defineNamespace({
     "workspace.chipStrip.sourceLabel": "Source:",
     "workspace.chipStrip.targetLabel": "Target:",
     "workspace.chipStrip.diffLabel": "Diff:",
+    // COMEANDSEE batch 1 (board 9): a line's readout, and its paired reference lines'.
+    "workspace.chipStrip.heardRange": "Line {number}: {range}",
+    "workspace.chipStrip.subtitleRange": "Paired {first}: {range}",
+    "workspace.chipStrip.subtitlesRange": "Paired {first}–{last}: {range}",
     "workspace.chipStrip.startOverlapTooltip": "This target audio starts during the previous verse's target audio",
     "workspace.chipStrip.startOverlapValue": "Start overlap: −{sec}s",
     "workspace.chipStrip.endOverlapTooltip": "This target audio runs into the next verse's target audio",
@@ -2195,6 +2199,28 @@ export const workspace = defineNamespace({
         description:
           "Empty-state prompt in the per-chip stats strip under the " +
           "timeline lanes, shown when no clip is selected/playing/touched.",
+      },
+      "workspace.chipStrip.heardRange": {
+        description:
+          "Timing readout under the timeline on a file lined up with a reference: the selected line's number " +
+          "and its time range, e.g. 'Line 19: 5:23.0–5:27.3'.",
+        placeholders: { number: "The line's number.", range: "Its time range, already formatted." },
+      },
+      "workspace.chipStrip.subtitleRange": {
+        description:
+          "Second pill of that readout: the one line of the reference file (another file shown beside this " +
+          "one) the selected line is paired with, its number and time range.",
+        placeholders: { first: "That line's number in the reference file.", range: "Its time range, already formatted." },
+      },
+      "workspace.chipStrip.subtitlesRange": {
+        description:
+          "Second pill of that readout when the selected line is paired with several reference lines: the " +
+          "first and last of their numbers, and the range from the first's start to the last's end.",
+        placeholders: {
+          first: "The first paired line's number.",
+          last: "The last paired line's number.",
+          range: "The time range, already formatted.",
+        },
       },
       "workspace.chipStrip.sourceLabel": {
         description:

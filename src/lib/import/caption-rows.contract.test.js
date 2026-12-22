@@ -5,8 +5,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createCaptionRowsImporter,
+  createTimelineTextTrackImporter,
   createTrackRowsPromoter,
-  importTimelineTextTrack,
   isRowsAlreadyThereRefusal,
 } from './timeline-text'
 import { createYouTubeCaptionCommit } from './youtube-caption-commit'
@@ -232,10 +232,10 @@ describe('a caption track already on an empty linked video becomes its rows', ()
       const linked = await createYouTubeCaptionCommit(prepareYouTubePictureImport({
         url: URL_, name: 'Episode one' }), h.ctx)()
       // The old client's attach: a timeline-only track on a file with no rows.
-      const track = await importTimelineTextTrack({
+      const track = await createTimelineTextTrackImporter({
         projectId: 'p', anchorFileId: linked.ref.id, name: 'Episode captions',
         source: srtSource().source, getToken: h.getToken, fetchImpl: h.fetchImpl,
-      })
+      })()
       await h.store.pg.query(`UPDATE project_settings SET settings = '{}'`)
 
       const promote = createTrackRowsPromoter({ projectId: 'p', fileId: linked.ref.id,

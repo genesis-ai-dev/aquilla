@@ -760,12 +760,42 @@ export async function sendAccountLinkEmail(
   const replyTo = env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO
   const { subject, html, text } = buildAccountLinkEmail(kind, link, details)
   try {
-    await env.EMAIL.send({ from, replyTo, to: [toEmail], subject, html, text })
-    return true
+    const receipt = await env.EMAIL.send({ from, replyTo, to: [toEmail], subject, html, text })
+    return Boolean(receipt.messageId)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     console.warn("[org-accounts] account link email failed:", message)
     return false
+  }
+}
+
+// A user opening mail may be signed out, especially after a password reset.
+// Login forwards active sessions directly to settings and keeps this
+// destination through sign-in without putting account or token data in mail URLs.
+function tokenSettingsLink(env: Env): string {
+  const link = new URL("/login", env.BASE_URL || "https://aquilla.app")
+  link.searchParams.set("next", "/preferences/api-tokens")
+  return link.href
+}
+
+export async function sendPasswordResetConfirmation(env: Env, email: string): Promise<void> {
+  if (!env.EMAIL || !isReplyableEmail(email)) return
+  const text = [
+    "Your Aquilla password was reset. We revoked all your API tokens.",
+    "Reconnect any agents you use. To replace a personal token, open Preferences → API tokens and create a new token.",
+    tokenSettingsLink(env),
+    "If you didn’t reset your password, contact Aquilla support immediately.",
+  ].join("\n\n")
+  try {
+    await env.EMAIL.send({
+      from: env.EMAIL_FROM || "noreply@support.aquilla.app",
+      replyTo: env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO,
+      to: [email],
+      subject: "Your Aquilla password was reset",
+      text,
+    })
+  } catch {
+    console.warn("[password-reset] Could not send reset confirmation")
   }
 }
 
@@ -782,7 +812,7 @@ export async function sendPasswordResetEmail(
   const html = buildPasswordResetHtml(resetUrl)
   const text = `Reset your password: ${resetUrl}`
   try {
-    await env.EMAIL.send({
+    const receipt = await env.EMAIL.send({
       from,
       replyTo,
       to: [toEmail],
@@ -790,6 +820,7 @@ export async function sendPasswordResetEmail(
       html,
       text,
     })
+    if (!receipt.messageId) throw new Error("Delivery unconfirmed")
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     throw new Error(`Failed to send email: ${message}`)
@@ -999,4 +1030,36 @@ export async function sendFeedbackRouteEmail(
     console.warn("[feedback-routes] email failed:", message)
     return "failed"
   }
+}
+
+export interface TokenReminder {
+  id: string
+  days: number
+  prefix: string
+  expiresAt: string
+  oauth: boolean
+}
+
+export async function sendTokenExpiryEmail(env: Env, email: string, items: TokenReminder[]): Promise<boolean> {
+  const lines = items.map(item => {
+    const when = item.days === 0 ? "expired" : "expires"
+    const kind = item.oauth ? "Agent connection" : "Personal token"
+    return `${kind} (${item.prefix}…) ${when} on ${new Date(item.expiresAt).toUTCString()}.`
+  })
+  const first = items[0]
+  const subject = items.length > 1 ? `${items.length} Aquilla API tokens need attention`
+    : first.days === 0 ? "Your Aquilla API token expired"
+    : `Your Aquilla API token expires within ${first.days} ${first.days === 1 ? "day" : "days"}`
+  const actions = []
+  if (items.some(item => !item.oauth)) actions.push("Open Preferences → API tokens → New token. Replace personal tokens in the integrations that use them.")
+  if (items.some(item => item.oauth)) actions.push("Reconnect your agent from its app to keep using Aquilla.")
+  const result = await env.EMAIL!.send({
+    from: env.EMAIL_FROM || "noreply@support.aquilla.app",
+    replyTo: env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO,
+    to: [email],
+    subject,
+    text: [lines.join("\n"), ...actions, tokenSettingsLink(env), "No action is needed for tokens you no longer use."].join("\n\n"),
+  })
+  // The suppression wrapper returns an empty ID if it dropped the recipient.
+  return Boolean(result.messageId)
 }

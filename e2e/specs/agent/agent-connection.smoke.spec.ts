@@ -99,7 +99,8 @@ test("OAuth browser consent grants Act to selected current organizations only (A
     }),
   })
   expect(tokenResponse.status).toBe(200)
-  const credential = await tokenResponse.json() as { access_token: string; scope: string }
+  const credential = await tokenResponse.json() as { access_token: string; scope: string; expires_in: number }
+  expect(credential.expires_in).toBe(90 * 86400)
   expect(credential.scope).toBe("act")
   const headers = { Authorization: `Bearer ${credential.access_token}` }
   const future = await createOrganization("OAuth future membership")

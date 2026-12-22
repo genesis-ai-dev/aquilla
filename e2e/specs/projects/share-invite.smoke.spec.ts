@@ -104,6 +104,7 @@ test("org invitation survives password recovery in a fresh browser session", asy
   try {
     const recovery = await fresh.newPage()
     await recovery.goto(`${resetUrl!.pathname}${resetUrl!.search}`)
+    await expect(recovery.getByText(/resetting your password revokes all your API tokens/i)).toBeVisible()
     await recovery.getByLabel("New password", { exact: true }).fill("RecoveredPassword123!")
     await recovery.getByRole("button", { name: /set new password/i }).click()
     await expect(recovery).toHaveURL(new RegExp(`${returnTo}$`))

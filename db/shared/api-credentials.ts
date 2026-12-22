@@ -301,7 +301,23 @@ export async function validateApiCredential(
     .bind(tokenHash)
     .first<CredentialRow>()
 
-  if (!row || !credentialRowUsable(row, expectedResource)) return fail()
+  if (!row || row.revoked_at || !credentialAudienceMatches(row, expectedResource)) return fail()
+  if (credentialExpired(row)) {
+    // An actual presentation of the expired secret can reopen a dismissed
+    // notice. A polling integration must not keep interrupting the owner.
+    try {
+      await db.prepare(`
+        UPDATE api_credentials SET expiry_failed_at = now(), expiry_dismissed_at = NULL
+        WHERE id = ? AND revoked_at IS NULL AND expires_at <= now()
+          AND expiry_dismissed_at IS NOT NULL
+          AND (expiry_failed_at IS NULL OR expiry_failed_at <= now() - interval '24 hours')
+      `).bind(row.id).run()
+    } catch {
+      // A notification failure must never change the authentication result.
+      console.warn("[api-credentials] Could not reopen expiry notice")
+    }
+    return fail()
+  }
 
   // Throttled last-used bump: only when the row hasn't been touched in 5min.
   // Single set-based UPDATE — no read-modify-write. Fire-and-forget: a failed
@@ -326,10 +342,15 @@ export async function validateApiCredential(
 
 /** Revoked, expired or wrong-audience rows never authenticate. */
 function credentialRowUsable(row: CredentialRow, expectedResource: string | undefined): boolean {
-  if (row.revoked_at) return false
-  if (row.oauth_resource != null && !oauthResourceAccepted(row.oauth_resource, expectedResource)) return false
-  if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) return false
-  return true
+  return !row.revoked_at && credentialAudienceMatches(row, expectedResource) && !credentialExpired(row)
+}
+
+function credentialAudienceMatches(row: CredentialRow, expectedResource: string | undefined): boolean {
+  return row.oauth_resource == null || oauthResourceAccepted(row.oauth_resource, expectedResource)
+}
+
+function credentialExpired(row: CredentialRow): boolean {
+  return row.expires_at != null && new Date(row.expires_at).getTime() <= Date.now()
 }
 
 async function credentialContext(db: AquillaDb, row: CredentialRow): Promise<ApiCredentialContext> {

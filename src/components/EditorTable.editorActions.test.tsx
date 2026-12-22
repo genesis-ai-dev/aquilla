@@ -248,6 +248,8 @@ function renderTable(
     onOptimisticEdit?: (cellId: string, patch: { value: string; valueHtml?: string }) => void
     audioOnlyLane?: boolean
     languagesLoading?: boolean
+    showFootnotesInline?: boolean
+    footnoteViewMode?: "off" | "inline" | "tray"
   },
 ) {
   const qc = new QueryClient()
@@ -274,6 +276,8 @@ function renderTable(
           onOptimisticEdit={options?.onOptimisticEdit}
           audioOnlyLane={options?.audioOnlyLane}
           languagesLoading={options?.languagesLoading}
+          showFootnotesInline={options?.showFootnotesInline}
+          footnoteViewMode={options?.footnoteViewMode}
           healthMap={new Map()}
           lineNumbersEnabled={false}
           cellLabelsEnabled={false}
@@ -287,6 +291,10 @@ function renderTable(
 }
 
 describe("EditorTable — EditorActionsContext wiring", () => {
+  afterEach(() => {
+    localStorage.clear()
+  })
+
   /**
    * AQU-200: the rail keeps only AI-generate (and, since AQU-2287, record) as
    * direct buttons; comments, history, play, TTS and footnote live behind a
@@ -568,6 +576,120 @@ describe("EditorTable — EditorActionsContext wiring", () => {
     const committed = onOptimisticEdit.mock.calls.at(-1)![1].value as string
     expect(committed).toContain("\\f c ")
     expect(committed).toContain("\\ft note c\\f*")
+  })
+
+  it("AQU-3004: opening Add Footnote in a new chapter resets letter to a while preserving Lettered style (fresh session & persisted preference)", async () => {
+    const store = new CellStore()
+    store.setRuntime({
+      projectId: project.id,
+      fileId: "file-1",
+      username: "tester",
+      requiredValidations: 1,
+      auditStats: new Map(),
+    })
+    const ch1v1 = makeRows("cell-1").map((row) =>
+      row.side === "target" ? { ...row, value: "premier\\f a \\fr 1:1 \\ft note a\\f*" } : row,
+    )
+    const ch2v1 = makeRows("cell-2").map((row) => ({
+      ...row,
+      canonicalRef: "GEN 2:1",
+      anchorCellId: "cell-1",
+      value: row.side === "target" ? "chapitre deux" : "chapter two",
+    }))
+    store.replaceRows([...ch1v1, ...ch2v1], { full: true, maxServerSeq: 1 })
+
+    const onOptimisticEdit = vi.fn((cellId: string, patch: { value: string; valueHtml?: string }) => {
+      store.applyOptimisticTargetEdit(cellId, patch)
+    })
+    renderTable({ onOpenComments: vi.fn() }, new Map(), {
+      cellStore: store,
+      onOptimisticEdit,
+    })
+
+    await screen.findByText("chapitre deux")
+    const rows = document.querySelectorAll("[data-grid-row]")
+    const row2 = rows[1] as HTMLElement
+    const openDialogForRow = async (row: HTMLElement) => {
+      const trigger = within(row).getByRole("button", { name: /^More actions · Translation for/ })
+      fireEvent.pointerDown(trigger, { pointerType: "mouse", button: 0 })
+      fireEvent.mouseDown(trigger, { button: 0 })
+      fireEvent.pointerUp(trigger, { pointerType: "mouse", button: 0 })
+      fireEvent.mouseUp(trigger, { button: 0 })
+      fireEvent.click(trigger, { detail: 1 })
+      const addFootnoteMenu = await screen.findByRole("button", { name: "Add footnote" })
+      fireEvent.mouseDown(addFootnoteMenu)
+      fireEvent.click(addFootnoteMenu)
+    }
+
+    // Fresh session (empty localStorage): chapter 2 defaults to Lettered ("a") from chapter 1's lettered footnote.
+    await openDialogForRow(row2)
+    const letteredOption = await screen.findByRole("button", { name: /Lettering/i })
+    expect(letteredOption).toHaveAttribute("aria-pressed", "true")
+    expect(letteredOption).toHaveTextContent(/^a/)
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Footnote text" }), { target: { value: "ch2 note a" } })
+    fireEvent.click(screen.getByRole("button", { name: "Add footnote" }))
+
+    await waitFor(() => {
+      expect(onOptimisticEdit).toHaveBeenCalledTimes(1)
+    })
+    expect(onOptimisticEdit.mock.calls[0][1].value).toContain("\\f a ")
+    expect(localStorage.getItem(`aquilla:footnoteMarkerStyle:${project.id}`)).toBe("lettered")
+
+    // Explicitly switching to Numbering persists that preference on subsequent opens.
+    await openDialogForRow(row2)
+    const numberedOption = await screen.findByRole("button", { name: /Numbering/i })
+    fireEvent.click(numberedOption)
+    expect(numberedOption).toHaveAttribute("aria-pressed", "true")
+    fireEvent.change(screen.getByRole("textbox", { name: "Footnote text" }), { target: { value: "explicit num" } })
+    fireEvent.click(screen.getByRole("button", { name: "Add footnote" }))
+
+    await waitFor(() => {
+      expect(onOptimisticEdit).toHaveBeenCalledTimes(2)
+    })
+    expect(onOptimisticEdit.mock.calls[1][1].value).toContain("\\f + ")
+    expect(localStorage.getItem(`aquilla:footnoteMarkerStyle:${project.id}`)).toBe("numbered")
+
+    await openDialogForRow(row2)
+    expect(await screen.findByRole("button", { name: /Numbering/i })).toHaveAttribute("aria-pressed", "true")
+  })
+
+  it("AQU-3004: creating a target footnote from a lettered source footnote defaults to Lettered with the next chapter letter", async () => {
+    const store = new CellStore()
+    store.setRuntime({
+      projectId: project.id,
+      fileId: "file-1",
+      username: "tester",
+      requiredValidations: 1,
+      auditStats: new Map(),
+    })
+    const v1 = makeRows("cell-1").map((row) =>
+      row.side === "target" ? { ...row, value: "premier\\f a \\fr 1:1 \\ft note a\\f*" } : row,
+    )
+    const v2 = makeRows("cell-2").map((row) => ({
+      ...row,
+      canonicalRef: "GEN 1:2",
+      anchorCellId: "cell-1",
+      value: row.side === "source"
+        ? "second\\f b \\fr 1:2 \\ft source note b\\f*"
+        : "deuxieme",
+    }))
+    store.replaceRows([...v1, ...v2], { full: true, maxServerSeq: 1 })
+    // Even if the saved preference is numbered, copying a lettered source footnote defaults to Lettered.
+    localStorage.setItem(`aquilla:footnoteMarkerStyle:${project.id}`, "numbered")
+
+    renderTable({ onOpenComments: vi.fn() }, new Map(), {
+      cellStore: store,
+      showFootnotesInline: true,
+      footnoteViewMode: "inline",
+    })
+
+    const addTargetButton = await screen.findByRole("button", { name: "Add target footnote" })
+    fireEvent.click(addTargetButton)
+
+    const letteredOption = await screen.findByRole("button", { name: /Lettering/i })
+    expect(letteredOption).toHaveAttribute("aria-pressed", "true")
+    expect(letteredOption).toHaveTextContent(/^b/)
   })
 
   it("clicking the row's comment affordance calls the context's onOpenComments with the cell id", async () => {

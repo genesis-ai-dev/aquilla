@@ -397,6 +397,14 @@ import {
   type UsfmNoteSegment,
 } from "@/lib/parsers/usfm-display"
 import { extractUsfmFootnotes, type ExtractedFootnote } from "@/lib/footnotes/extract"
+import {
+  countLetteredFootnotes,
+  countNumericFootnotes,
+  footnoteMarkerStyleFromCaller,
+  readFootnoteMarkerStylePreference,
+  resolveDefaultFootnoteMarkerStyle,
+  writeFootnoteMarkerStylePreference,
+} from "@/lib/footnotes/marker-style-pref"
 import { createUsfmFootnoteMarker } from "@/lib/footnotes/insert"
 import { defaultFootnoteRef } from "@/lib/footnotes/refs"
 import { toast } from "@/components/ui/toast"
@@ -3301,6 +3309,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         {(cell) => {
           const untimedInTimeLens = isTimeOrdered && !hasTiming(cell)
           const footnoteOffsets = cellStore.getFootnoteOffsets(cell.id)
+          const fileTargetFootnoteStyle = cellStore.getFileTargetFootnoteStyle()
           // AQU: paragraph-boundary visuals (p1-paragraph-ui-wiring). Only the
           // FIRST cell of a paragraph carries paragraphStart; the file header
           // already delimits the first paragraph of a file, so suppress the
@@ -3573,6 +3582,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           sourceFootnoteNumberOffset={footnoteOffsets.source}
           targetFootnoteNumberOffset={footnoteOffsets.target}
           targetFootnoteLetterOffset={footnoteOffsets.targetLetter}
+          fileTargetFootnoteStyle={fileTargetFootnoteStyle}
         />
         {/* AQU-1716: the verse badge sits at the row's FOOT, not its top-right
             corner — that corner belongs to the row's "…" menu, and the two
@@ -5106,6 +5116,8 @@ interface MemoizedRowProps {
   targetFootnoteNumberOffset: number
   /** AQU-3004: how many lettered footnotes precede this cell in the chapter scope. */
   targetFootnoteLetterOffset: number
+  /** AQU-3004: dominant target footnote style across the file, for fresh-session defaults in new chapters. */
+  fileTargetFootnoteStyle: FootnoteMarkerStyle | null
   /** Scripture files number verse rows by canonical ref and leave headings unnumbered. */
   scriptureNumbering: boolean
 }
@@ -5270,6 +5282,7 @@ const MemoizedRow = React.memo(function MemoizedRow(props: MemoizedRowProps) {
     sourceFootnoteNumberOffset,
     targetFootnoteNumberOffset,
     targetFootnoteLetterOffset,
+    fileTargetFootnoteStyle,
   } = props
 
   const cellId = cell.id
@@ -5467,6 +5480,7 @@ const MemoizedRow = React.memo(function MemoizedRow(props: MemoizedRowProps) {
         sourceFootnoteNumberOffset={sourceFootnoteNumberOffset}
         targetFootnoteNumberOffset={targetFootnoteNumberOffset}
         targetFootnoteLetterOffset={targetFootnoteLetterOffset}
+        fileTargetFootnoteStyle={fileTargetFootnoteStyle}
         detailOpen={detailOpen}
         detailHasPrev={detailHasPrev}
         detailHasNext={detailHasNext}
@@ -5690,6 +5704,9 @@ interface EditorRowProps {
    *  first footnote in the chapter scope, so the letter sequence continues
    *  across verses. */
   targetFootnoteLetterOffset: number
+  /** AQU-3004: dominant target footnote style across the file, so opening Add
+   *  Footnote in a new chapter preserves Lettered ("a") even in a fresh session. */
+  fileTargetFootnoteStyle: FootnoteMarkerStyle | null
 }
 
 // SelectionTermActions was replaced by SourceSelectionToolbar (./SourceSelectionToolbar),
@@ -5871,11 +5888,6 @@ function footnoteMarkerOptions(
       description: t("editor.footnote.markerLetteredDesc"),
     },
   }
-}
-
-function footnoteMarkerStyleFromCaller(caller: string | undefined): FootnoteMarkerStyle {
-  const trimmed = caller?.trim().toLowerCase() ?? ""
-  return /^[a-z]+$/.test(trimmed) ? "lettered" : "numbered"
 }
 
 /** Returns the next lettered caller after both the chapter-scoped `letterOffset`
@@ -6560,6 +6572,7 @@ function EditorRow({
   sourceFootnoteNumberOffset,
   targetFootnoteNumberOffset,
   targetFootnoteLetterOffset,
+  fileTargetFootnoteStyle,
 }: EditorRowProps) {
   // AQU-1118: this row's line is the one playing, so its "Play from this
   // cue" button shows Pause and stops playback.
@@ -7924,20 +7937,21 @@ function EditorRow({
   const openAddFootnoteDialog = useCallback((defaults?: AddFootnoteDialogDefaults) => {
     if (!pendingFootnoteAnchorRef.current) captureFootnoteAnchor()
     const anchor = pendingFootnoteAnchorRef.current
-    const markerOptions = footnoteMarkerOptions(visibleTranslated ?? "", anchor, targetFootnoteNumberOffset, targetFootnoteLetterOffset, t)
-    // AQU-3004: when no explicit style is given (button press, not a source-copy),
-    // default to lettered if either (a) this cell already contains a lettered
-    // caller, or (b) the chapter scope already has lettered footnotes before this
-    // cell, so the sequence continues rather than restarting at "1".
-    let markerStyle = defaults?.markerStyle ?? footnoteMarkerStyleFromCaller(defaults?.caller)
-    if (!defaults?.markerStyle && !defaults?.caller) {
-      const cellLetterCallers = extractUsfmFootnotes(visibleTranslated ?? "")
-        .map((fn) => fn.caller.trim().toLowerCase())
-        .filter((c) => /^[a-z]+$/.test(c))
-      if (cellLetterCallers.length > 0 || targetFootnoteLetterOffset > 0) {
-        markerStyle = "lettered"
-      }
-    }
+    const translatedText = visibleTranslated ?? ""
+    const markerOptions = footnoteMarkerOptions(translatedText, anchor, targetFootnoteNumberOffset, targetFootnoteLetterOffset, t)
+    // AQU-3004: preserve the translator's marker style across verses and across
+    // chapters (where targetFootnoteLetterOffset resets to 0 so the new chapter
+    // begins at "a") via the project preference + file-level fallback.
+    const markerStyle = resolveDefaultFootnoteMarkerStyle({
+      explicitStyle: defaults?.markerStyle,
+      explicitCaller: defaults?.caller,
+      savedPreference: readFootnoteMarkerStylePreference(project.id),
+      cellLetterCount: countLetteredFootnotes(translatedText),
+      cellNumericCount: countNumericFootnotes(translatedText),
+      chapterLetterOffset: targetFootnoteLetterOffset,
+      chapterNumericOffset: targetFootnoteNumberOffset,
+      fileTargetFootnoteStyle,
+    })
     setAddFootnoteDefaults({
       caller: defaults?.caller ?? (markerStyle === "lettered" ? markerOptions.lettered.caller : "+"),
       ref: defaults?.ref ?? defaultFootnoteRef(cell),
@@ -7953,9 +7967,10 @@ function EditorRow({
       markerOptions,
     })
     setAddFootnoteOpen(true)
-  }, [captureFootnoteAnchor, cell, visibleTranslated, targetFootnoteNumberOffset, targetFootnoteLetterOffset, t])
+  }, [captureFootnoteAnchor, cell, visibleTranslated, targetFootnoteNumberOffset, targetFootnoteLetterOffset, fileTargetFootnoteStyle, project.id, t])
 
   const handleAddFootnote = useCallback((value: AddFootnoteDialogValue) => {
+    writeFootnoteMarkerStylePreference(project.id, value.markerStyle)
     const marker = createUsfmFootnoteMarker(value)
     const inserted = translatedEditorRef.current?.insertFootnoteMarker(
       marker,
@@ -7978,7 +7993,7 @@ function EditorRow({
     pendingFootnoteAnchorRef.current = null
     onFootnoteCreated?.()
     setAddFootnoteOpen(false)
-  }, [visibleTranslated, handleEditorCommit, onFootnoteCreated])
+  }, [project.id, visibleTranslated, handleEditorCommit, onFootnoteCreated])
 
   const handleCreateTargetFootnote = useCallback((sourceFootnote: ExtractedFootnote) => {
     pendingFootnoteAnchorRef.current = null

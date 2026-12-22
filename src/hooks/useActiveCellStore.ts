@@ -16,6 +16,8 @@ import { peekOutboxShared, subscribeToOutbox } from "@/lib/sync/outbox"
 import { isStructuralCell } from "@/lib/cells/structural"
 import { isHiddenCell } from "@/lib/cells/hidden"
 import { extractUsfmFootnotes, type ExtractedFootnote } from "@/lib/footnotes/extract"
+import { countLetteredFootnotes, countNumericFootnotes } from "@/lib/footnotes/marker-style-pref"
+import type { FootnoteMarkerStyle } from "@/lib/footnotes/types"
 import { sortByLens } from "@/lib/timeline/derive"
 import { splitLineOrigin } from "@/lib/timeline/user-line-origin"
 import type { OrderedBy, RuleWaiver } from "@/lib/parsers/types"
@@ -585,6 +587,7 @@ export class CellStore {
   private fileProgressSnapshot: FileProgressResponse | null = null
   private sectionLabelById = new Map<string, string>()
   private footnoteOffsets = new Map<string, { source: number; target: number; sourceLetter: number; targetLetter: number }>()
+  private fileTargetFootnoteStyle: FootnoteMarkerStyle | null = null
   private footnoteCache = new Map<string, {
     sourceText: string
     targetText: string
@@ -1120,6 +1123,11 @@ export class CellStore {
   getFootnoteOffsets(cellId: string): { source: number; target: number; sourceLetter: number; targetLetter: number } {
     this.ensureDerivedIndexes()
     return this.footnoteOffsets.get(cellId) ?? { source: 0, target: 0, sourceLetter: 0, targetLetter: 0 }
+  }
+
+  getFileTargetFootnoteStyle(): FootnoteMarkerStyle | null {
+    this.ensureDerivedIndexes()
+    return this.fileTargetFootnoteStyle
   }
 
   getCellFootnotes(cellId: string): CellFootnoteDetails {
@@ -2915,6 +2923,8 @@ export class CellStore {
     const navigation = this.buildNavigationIndex(this.order)
     const footnoteOffsets = new Map<string, { source: number; target: number; sourceLetter: number; targetLetter: number }>()
     const countsByScope = new Map<string, { source: number; target: number; sourceLetter: number; targetLetter: number }>()
+    let fileTargetNumericNotes = 0
+    let fileTargetLetterNotes = 0
     const progressThreshold = Math.min(15, Math.max(1, this.ctx.requiredValidations))
     const emptyProgressCounts = (): ProgressCounts => ({
       totalCount: 0,
@@ -2992,6 +3002,8 @@ export class CellStore {
       const targetNotes = countNumericFootnotes(target?.value ?? "")
       const sourceLetterNotes = countLetteredFootnotes(source?.value ?? "")
       const targetLetterNotes = countLetteredFootnotes(target?.value ?? "")
+      fileTargetNumericNotes += targetNotes
+      fileTargetLetterNotes += targetLetterNotes
       if (sourceNotes || targetNotes || sourceLetterNotes || targetLetterNotes) {
         countsByScope.set(scopeKey, {
           source: (counts?.source ?? 0) + sourceNotes,
@@ -3016,6 +3028,11 @@ export class CellStore {
       [...navigation.milestoneByCellId].map(([cellId, milestone]) => [cellId, milestone.key]),
     )
     this.footnoteOffsets = footnoteOffsets
+    this.fileTargetFootnoteStyle = fileTargetLetterNotes > 0 && fileTargetLetterNotes >= fileTargetNumericNotes
+      ? "lettered"
+      : fileTargetNumericNotes > 0
+        ? "numbered"
+        : null
   }
 
   /** Health and target-text edits change progress, not milestone assignments.
@@ -4247,22 +4264,6 @@ function parseFootnoteChapterScope(value: string): string | null {
   const chapterOnly = value.match(/\b(\d+):\d+\b/)
   if (chapterOnly) return `chapter:${chapterOnly[1]}`
   return null
-}
-
-function countNumericFootnotes(text: string): number {
-  if (!text.includes("\\f")) return 0
-  return extractUsfmFootnotes(text).filter((footnote) => {
-    const caller = footnote.caller.trim()
-    return caller === "" || caller === "+" || caller === "-" || /^\d+$/.test(caller)
-  }).length
-}
-
-function countLetteredFootnotes(text: string): number {
-  if (!text.includes("\\f")) return 0
-  return extractUsfmFootnotes(text).filter((footnote) => {
-    const caller = footnote.caller.trim().toLowerCase()
-    return /^[a-z]+$/.test(caller)
-  }).length
 }
 
 function roughBytes(value: string | null | undefined): number {

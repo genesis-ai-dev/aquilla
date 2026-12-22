@@ -400,19 +400,32 @@ describe("CellStore progress selectors", () => {
     store.reset("p", "another-file")
     expect(store.getFootnoteOffsets("b")).toEqual({ source: 0, target: 0, sourceLetter: 0, targetLetter: 0 })
   })
-  it("AQU-3004: lettered footnote offsets accumulate across verses in the same chapter", () => {
+  it("AQU-3004: lettered footnote offsets accumulate within a chapter, reset across chapters, and derive fileTargetFootnoteStyle", () => {
     const store = new CellStore()
     const context = { projectId: "p", fileId: "f", username: "alice", requiredValidations: 1, auditStats: new Map() }
     store.setRuntime(context)
-    // verse 1 has one lettered target footnote (a), verse 2 has none yet
+    // verse 1 has one lettered target footnote (a), verse 2 has none, chapter 2 verse 1 starts a new chapter
     const v1src = row("v1", "source", "plain", "GEN 1:1")
     const v2src = { ...row("v2", "source", "plain", "GEN 1:2"), anchorCellId: "v1" }
+    const ch2v1src = { ...row("ch2v1", "source", "plain", "GEN 2:1"), anchorCellId: "v2" }
     const v1tgt = row("v1", "target", "Text \\f a \\ft note a\\f*", "GEN 1:1")
-    store.replaceRows([v1src, v2src, v1tgt])
+    store.replaceRows([v1src, v2src, ch2v1src, v1tgt])
     // v1 offset is 0 (no prior lettered footnotes before it in the chapter)
     expect(store.getFootnoteOffsets("v1").targetLetter).toBe(0)
     // v2 offset is 1 (verse 1 had one lettered footnote, so verse 2 continues with b)
     expect(store.getFootnoteOffsets("v2").targetLetter).toBe(1)
+    // chapter 2 verse 1 resets the letter sequence to 0 ("a") while file style stays lettered
+    expect(store.getFootnoteOffsets("ch2v1").targetLetter).toBe(0)
+    expect(store.getFileTargetFootnoteStyle()).toBe("lettered")
+    // Removing the only lettered footnote clears the derived file style and chapter offset
+    store.applyOptimisticTargetEdit("v1", { value: "Text" })
+    expect(store.getFootnoteOffsets("v2").targetLetter).toBe(0)
+    expect(store.getFileTargetFootnoteStyle()).toBeNull()
+    // Adding a numeric footnote switches the derived file style to numbered
+    store.applyOptimisticTargetEdit("v1", { value: "Text \\f + \\ft numeric\\f*" })
+    expect(store.getFileTargetFootnoteStyle()).toBe("numbered")
+    store.reset("p", "another-file")
+    expect(store.getFileTargetFootnoteStyle()).toBeNull()
   })
   it("derives compact file/section counts and applies optimistic target edits", () => {
     const store = new CellStore()

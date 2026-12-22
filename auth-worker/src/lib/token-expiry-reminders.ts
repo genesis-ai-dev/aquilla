@@ -141,6 +141,8 @@ async function deliverOwnerReminders(env: Env, ownerId: number, claim: string): 
   // A successful send cannot be rolled back. Retry only the idempotent
   // database write, keeping the delivery day stable across UTC midnight.
   const sentOn = new Date().toISOString().slice(0, 10)
+  // Bind the serialized array as text. Direct jsonb binding with postgres.js
+  // would give jsonb_to_recordset a scalar string instead of an array.
   const delivered = JSON.stringify(items.map(({ id, days }) => ({ id, days })))
   const recordDelivery = () => env.AQUILLA_PG.prepare(`
     WITH completed AS (
@@ -148,7 +150,7 @@ async function deliverOwnerReminders(env: Env, ownerId: number, claim: string): 
       WHERE user_id = ? AND retry_at = ?::timestamptz RETURNING user_id
     )
     UPDATE api_credentials c SET reminder_days = item.days
-    FROM completed, jsonb_to_recordset(?::jsonb) AS item(id uuid, days smallint)
+    FROM completed, jsonb_to_recordset(?::text::jsonb) AS item(id uuid, days smallint)
     WHERE c.user_id = completed.user_id::text AND c.id = item.id
   `).bind(sentOn, ownerId, reservation, delivered).run()
   try {

@@ -1,5 +1,7 @@
 // Shared types for the aquilla-identity worker.
-//
+// Browser integration tests import Env without the worker's ambient globals.
+import type { DurableObjectNamespace, Hyperdrive, KVNamespace, R2Bucket } from "@cloudflare/workers-types"
+import type { AquillaDb } from "../../db/shim/postgres"
 import type { RequestMemo } from "./lib/request-memo"
 //
 // A single Postgres database (Neon) owns everything codex-web touches —

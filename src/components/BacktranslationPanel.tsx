@@ -30,7 +30,9 @@ import { InfoNote } from "@/components/ui/info-note"
 import { cn } from "@/lib/utils"
 import { useT } from "@/lib/i18n/I18nProvider"
 import type { CellData } from "@/hooks/useCells"
+import { FastBtReview } from "@/components/FastBtReview"
 import { InterlinearAlignmentPanel } from "@/components/InterlinearAlignmentPanel"
+import type { FastBtReading } from "@/lib/completion/fastbt"
 import {
   readingsDisagree, replacesHandCorrectedReading, sameTargetText, type BacktranslationActionSource,
 } from "@/lib/completion/bt-record"
@@ -45,6 +47,9 @@ export interface BacktranslationPanelProps {
   isBacktranslating?: boolean
   backtranslationError?: string
   statisticalGloss: string
+  fastBt?: FastBtReading
+  glossLoading?: boolean
+  glossError?: boolean
   /** AQU-1408 §1: true when `statisticalGloss` is a saved human correction
    *  rather than the corpus-derived computation. */
   glossCorrected?: boolean
@@ -79,6 +84,9 @@ export function BacktranslationPanel({
   isBacktranslating,
   backtranslationError,
   statisticalGloss,
+  fastBt,
+  glossLoading,
+  glossError,
   glossCorrected,
   glossStale = false,
   alignmentOpen,
@@ -274,11 +282,22 @@ export function BacktranslationPanel({
                   {t("editor.bt.glossStaleWarning")}
                 </p>
               )}
-              <p className="mt-1.5 text-[13px] leading-relaxed text-foreground/80">{gloss}</p>
+              <p dir="auto" className="mt-1.5 text-[13px] leading-relaxed text-foreground/80">{gloss}</p>
             </>
-          ) : (
+          ) : !glossLoading && !glossError && (
             <p className="mt-1.5 text-[11px] italic text-muted-foreground">
               {t("editor.bt.glossNotEnoughPairs")}
+            </p>
+          )}
+          {!glossEditing && glossLoading && (
+            <p role="status" className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <Spinner aria-hidden className="size-3" />
+              {t("editor.bt.glossLoading")}
+            </p>
+          )}
+          {!glossEditing && !glossLoading && glossError && (
+            <p role="alert" className="mt-1.5 text-[11px] text-destructive">
+              {t("editor.bt.glossError")}
             </p>
           )}
           {disagree && !glossEditing && (
@@ -304,6 +323,9 @@ export function BacktranslationPanel({
             <p className="mt-1.5 text-[10px] leading-relaxed text-muted-foreground/70">
               {t("editor.bt.glossDisclaimer")}
             </p>
+          )}
+          {fastBt && !glossLoading && !glossError && !glossEditing && (
+            <FastBtReview reading={fastBt} visibleGloss={gloss} />
           )}
         </section>
       )}

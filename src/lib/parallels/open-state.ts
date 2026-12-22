@@ -48,3 +48,44 @@ export function useParallelsOpen(projectId: string | null | undefined): boolean 
     () => false,
   )
 }
+
+// ─── Only verses that have a translation ─────────────────────────────────
+//
+// A choice about how this person reads the panel, so it is kept per device and
+// not per project.
+
+const TRANSLATED_ONLY_KEY = "aquilla:parallels:translated-only"
+
+export function readParallelsTranslatedOnly(): boolean {
+  try {
+    return window.localStorage.getItem(TRANSLATED_ONLY_KEY) === "true"
+  } catch {
+    return false
+  }
+}
+
+export function writeParallelsTranslatedOnly(value: boolean): void {
+  try {
+    window.localStorage.setItem(TRANSLATED_ONLY_KEY, value ? "true" : "false")
+  } catch {
+    // Without localStorage the choice lasts until the page is left.
+  }
+  translatedOnly = value
+  for (const listener of listeners) listener()
+}
+
+let translatedOnly: boolean | null = null
+
+/** Whether the panel lists only the verses that have a translation. */
+export function useParallelsTranslatedOnly(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => (translatedOnly ??= readParallelsTranslatedOnly()),
+    () => false,
+  )
+}
+
+/** Test seam. */
+export function resetParallelsTranslatedOnlyForTest(): void {
+  translatedOnly = null
+}

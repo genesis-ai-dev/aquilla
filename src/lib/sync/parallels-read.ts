@@ -22,8 +22,9 @@ export interface ParallelMatch {
   /** How much of the verse's distinctive wording the match shares. [0, 1].
    *  Absent from a server that predates the ranking. */
   relevance?: number
-  /** The words the two sources share, most distinctive first. */
-  sharedTerms?: string[]
+  /** Where the shared wording is in `sourceText`: half-open ranges of its NFC
+   *  form, in order. Absent from a server that predates them. */
+  sharedSpans?: [number, number][]
 }
 
 export interface ParallelsResponse {

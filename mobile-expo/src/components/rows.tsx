@@ -40,6 +40,8 @@ export function GroupLabel({ children }: { children: ReactNode }) {
 
 type RowProps = {
   icon?: LucideIcon
+  /** Drawn where the icon goes, in its place (an organization's own mark). */
+  lead?: ReactNode
   /** Draws the icon in a soft round tint of this colour (tasks, notifications): what kind of thing it is at a glance. */
   badge?: 'accent' | 'success' | 'ai' | 'audio' | 'danger' | 'warning'
   title: string
@@ -56,11 +58,13 @@ type RowProps = {
   onPress?: () => void
 }
 
-export function Row({ icon, badge, title, sub, right, trailing, next, tone, disabledWhy, onPress }: RowProps) {
+export function Row({ icon, lead, badge, title, sub, right, trailing, next, tone, disabledWhy, onPress }: RowProps) {
   const off = disabledWhy !== undefined
   return (
     <ListGroup.Item onPress={off ? () => notify(disabledWhy) : onPress} disabled={!onPress && !off}>
-      {icon ? (
+      {lead ? (
+        <ListGroup.ItemPrefix>{lead}</ListGroup.ItemPrefix>
+      ) : icon ? (
         <ListGroup.ItemPrefix>
           {badge ? <IconBadge icon={icon} tone={badge} /> : <Icon icon={icon} tone={off ? 'muted' : (tone ?? toneOf(icon))} />}
         </ListGroup.ItemPrefix>

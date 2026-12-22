@@ -5,8 +5,10 @@
 // The correction depends on the recording and the target ALONE, so a user's
 // volume reads relative to the evened level: 0 dB means "as evened".
 import { describe, expect, it } from "vitest"
-import { DEFAULT_EVEN_TARGET_LUFS, MAX_EVEN_CUT_DB, MAX_EVEN_RAISE_DB, MONO_METER_OFFSET_DB, PEAK_CEILING_DBTP, takeGain, takeGainDb, waveLevelScale } from "./take-gain"
+import { lineDbAt } from "./volume-line"
+import { DEFAULT_EVEN_TARGET_LUFS, MAX_EVEN_CUT_DB, MAX_EVEN_RAISE_DB, MONO_METER_OFFSET_DB, PEAK_CEILING_DBTP, takeGain, takeGainDb, takeFlatDb, takeGainAt, takeLineDbAt, waveLevelScale } from "./take-gain"
 import { SILENT_LUFS } from "./loudness"
+import { lineAverageDb } from "./volume-line"
 
 describe("a take's gain", () => {
   it("is its own volume when it isn't evened out", () => {
@@ -100,6 +102,57 @@ describe("a take's gain", () => {
 
   it("reads stored nulls as absent", () => {
     expect(takeGainDb({ gainDb: null, loudnessLufs: null, truePeakDb: null, evenTargetLufs: null })).toBe(0)
+  })
+})
+
+// AQU-2668: the take's volume is a line. The helper gives the gain at any
+// moment of the take: the evening-out correction, plus the line, with the
+// fades on top — the one rule the mixer, every export and the Station read.
+describe("a take's volume line", () => {
+  const line = [{ atMs: 1000, db: 0 }, { atMs: 2000, db: -10 }]
+
+  it("without points is the flat volume, exactly as before", () => {
+    expect(takeLineDbAt({ gainDb: -3 }, 1500)).toBe(-3)
+    expect(takeGainAt({ gainDb: -6 }, 500)).toBeCloseTo(Math.pow(10, -6 / 20), 9)
+    expect(takeFlatDb({ gainDb: -6 })).toBe(-6)
+  })
+
+  it("with points plays the line, and the stored flat volume is only for copies that can't", () => {
+    expect(takeLineDbAt({ gainDb: -3, gainPoints: line }, 1500)).toBeCloseTo(lineDbAt(line, 1500), 9)
+    expect(takeLineDbAt({ gainDb: -3, gainPoints: line }, 0)).toBe(0)
+  })
+
+  it("adds the evening-out correction before the line, which it never changes", () => {
+    const evened = { loudnessLufs: -24, truePeakDb: -12, evenTargetLufs: -16, gainPoints: line }
+    expect(takeLineDbAt(evened, 1500)).toBeCloseTo(8 + lineDbAt(line, 1500), 9)
+    expect(takeLineDbAt(evened, 2500)).toBeCloseTo(8 - 10, 9)
+    expect(takeGain(evened).correctionDb).toBeCloseTo(8, 9)
+  })
+
+  it("puts the fades on top, inside the kept part", () => {
+    const att = { gainPoints: line, trimStartMs: 1000, trimEndMs: 3000, fadeInMs: 500, fadeOutMs: 1000 }
+    expect(takeGainAt(att, 1000)).toBe(0)
+    expect(takeGainAt(att, 1250)).toBeCloseTo(0.5 * Math.pow(10, lineDbAt(line, 1250) / 20), 9)
+    expect(takeGainAt(att, 2500)).toBeCloseTo(0.5 * Math.pow(10, -10 / 20), 9)
+    expect(takeGainAt(att, 3000)).toBe(0)
+  })
+
+  it("falls back to the line's average over the kept part, correction included", () => {
+    // Sam, Nov 19: the average of the GAIN, so silence counts without sinking it.
+    expect(takeFlatDb({ gainPoints: line, trimStartMs: 1000, trimEndMs: 2000 })).toBeCloseTo(lineAverageDb(line, 1000, 2000), 9)
+    expect(takeFlatDb({ gainPoints: line, trimStartMs: 0, trimEndMs: 2000, loudnessLufs: -24, truePeakDb: -12, evenTargetLufs: -16 })).toBeCloseTo(8 + lineAverageDb(line, 0, 2000), 9)
+    // A silent line falls back to silence, not to a flat volume.
+    expect(takeFlatDb({ gainPoints: [{ atMs: 0, db: null }], trimEndMs: 1000 })).toBe(-Infinity)
+    // Its end unknown: from its start to the line's last point.
+    expect(takeFlatDb({ gainPoints: line })).toBeCloseTo(lineAverageDb(line, 0, 2000), 9)
+  })
+
+  it("reports the line and its average as the take's own volume stage", () => {
+    const g = takeGain({ gainPoints: line, trimStartMs: 1000, trimEndMs: 2000 })
+    expect(g.line).toEqual(line)
+    expect(g.ownDb).toBeCloseTo(lineAverageDb(line, 1000, 2000), 9)
+    expect(g.stages[1]).toEqual({ stage: "ownVolume", db: g.ownDb })
+    expect(takeGain({ gainDb: -2 }).line).toBeNull()
   })
 })
 

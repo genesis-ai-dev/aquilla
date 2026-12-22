@@ -46,9 +46,11 @@ How Zapier differs from the MCP hosts:
 - **The organization floor is unchanged.** Only organizations where the user
   is a maintainer or above appear on the consent page, the same as ChatGPT.
   This means contributors cannot connect Zapier yet.
-- **Tokens have no expiry and no refresh token.** The connection works until
-  the user revokes it in Preferences → API tokens. The list labels it as a
-  "connected app", and the user's live role is checked on every call.
+- **New OAuth access tokens last 90 days.** Reconnect Aquilla in Zapier
+  when the token expires or is revoked. Aquilla issues no refresh token.
+  Existing tokens keep their original expiry settings. Users can revoke
+  a connected app in Preferences → API tokens. Aquilla checks the user's
+  current role on every call.
 - **Collaborator identity is withheld** (`pii` is off), so feeds show
   pseudonymous authors.
 

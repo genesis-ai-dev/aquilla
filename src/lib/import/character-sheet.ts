@@ -33,6 +33,9 @@ import type { CameraState } from "@/lib/sync/cells-read-types"
 import { parseTimestampRange } from "@/lib/video/vtt-generator"
 import {
   FRAME_RATES,
+  couldBeFramesAsHundredths,
+  frameRateFor,
+  framesAsHundredthsToTimecode,
   parseTimecode,
   timecodeToSeconds,
   type FrameRateLabel,
@@ -299,6 +302,44 @@ export interface PlanCharacterAssignmentsArgs {
  *  frame rate before the sheet's timecode is read at that rate. */
 export const TIMECODE_MIN_SHARE = 0.5
 
+/** How many rows land on a line of their own at these times, and how far off
+ *  they are in total. `starts` is sorted, in ms. */
+function lineUp(
+  rows: readonly CharacterRow[],
+  secondsByRow: ReadonlyMap<number, number>,
+  starts: readonly number[],
+  toleranceMs: number,
+): { matches: number; errorMs: number } {
+  const claimed = new Set<number>()
+  let matches = 0
+  let errorMs = 0
+  for (const row of rows) {
+    const want = Math.round(secondsByRow.get(row.rowNumber)! * 1000)
+    // Find the first start within reach, then the nearest free one inside
+    // the window.
+    let lo = 0
+    let hi = starts.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (starts[mid] < want - toleranceMs) lo = mid + 1
+      else hi = mid
+    }
+    let best = -1
+    let bestD = Infinity
+    for (let i = lo; i < starts.length && starts[i] <= want + toleranceMs; i++) {
+      if (claimed.has(i)) continue
+      const d = Math.abs(starts[i] - want)
+      if (d < bestD) { best = i; bestD = d }
+    }
+    if (best >= 0) {
+      claimed.add(best)
+      matches++
+      errorMs += bestD
+    }
+  }
+  return { matches, errorMs }
+}
+
 interface RateTrial {
   label: FrameRateLabel
   matches: number
@@ -315,66 +356,108 @@ interface RateTrial {
  * tolerance within a minute: 24 against 23.976 drifts 0.1%, which is 60 ms a
  * minute and about 3.6 s an hour. So each common rate is tried, every row read
  * at it and keyed to the nearest free line within tolerance, and the rate that
- * lines up the most rows wins. A rate whose frame count a row exceeds (frame 24
- * at 24 fps) is out. The winner is used only when it lines up at least half the
+ * lines up the most rows wins. A row whose frame a rate never reaches (frame 24
+ * at 24 fps) counts against that rate as a row that found no line; it does not
+ * rule the rate out, or one odd row would. The winner is used only when it lines up at least half the
  * timecode rows; otherwise the times are not this file's clock at any rate (the
  * file may have been re-timed, or converted wrongly), and the rows are left for
  * the word pass to place, as before.
  */
 function settleTimecodeRate(
   rows: readonly CharacterRow[],
-  timed: readonly { startMs: number }[],
+  starts: readonly number[],
   toleranceMs: number,
-): { rate: FrameRateLabel | null; seconds: Map<number, number>; rows: number } {
+): { rate: FrameRateLabel | null; seconds: Map<number, number>; rows: number; matches: number } {
   const tcRows = rows.filter((r) => r.castName !== "" && r.startSec === undefined && r.startTimecode)
-  if (tcRows.length === 0) return { rate: null, seconds: new Map(), rows: 0 }
-  const starts = timed.map((c) => c.startMs)
+  if (tcRows.length === 0) return { rate: null, seconds: new Map(), rows: 0, matches: 0 }
   const trials: RateTrial[] = []
   for (const rate of FRAME_RATES) {
     const secondsByRow = new Map<number, number>()
-    let possible = true
     for (const row of tcRows) {
       const sec = timecodeToSeconds(row.startTimecode!, rate)
-      if (sec === undefined) { possible = false; break }
-      secondsByRow.set(row.rowNumber, sec)
+      if (sec !== undefined) secondsByRow.set(row.rowNumber, sec)
     }
-    if (!possible) continue
-    const claimed = new Set<number>()
-    let matches = 0
-    let errorMs = 0
-    for (const row of tcRows) {
-      const want = Math.round(secondsByRow.get(row.rowNumber)! * 1000)
-      // `starts` is sorted: find the first start within reach, then the
-      // nearest free one inside the window.
-      let lo = 0
-      let hi = starts.length
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1
-        if (starts[mid] < want - toleranceMs) lo = mid + 1
-        else hi = mid
-      }
-      let best = -1
-      let bestD = Infinity
-      for (let i = lo; i < starts.length && starts[i] <= want + toleranceMs; i++) {
-        if (claimed.has(i)) continue
-        const d = Math.abs(starts[i] - want)
-        if (d < bestD) { best = i; bestD = d }
-      }
-      if (best >= 0) {
-        claimed.add(best)
-        matches++
-        errorMs += bestD
-      }
-    }
+    const readable = tcRows.filter((r) => secondsByRow.has(r.rowNumber))
+    const { matches, errorMs } = lineUp(readable, secondsByRow, starts, toleranceMs)
     trials.push({ label: rate.label, matches, errorMs, secondsByRow })
   }
   trials.sort((a, b) => b.matches - a.matches || a.errorMs - b.errorMs)
   const winner = trials[0]
   if (!winner || winner.matches === 0 || winner.matches < Math.ceil(tcRows.length * TIMECODE_MIN_SHARE)) {
-    return { rate: null, seconds: new Map(), rows: tcRows.length }
+    return { rate: null, seconds: new Map(), rows: tcRows.length, matches: 0 }
   }
-  return { rate: winner.label, seconds: winner.secondsByRow, rows: tcRows.length }
+  return { rate: winner.label, seconds: winner.secondsByRow, rows: tcRows.length, matches: winner.matches }
 }
+
+/**
+ * Give every row whose time depends on a frame rate its seconds, at the rate
+ * that lines the sheet up with the file: rows written as timecode (AQU-2197),
+ * and rows whose clock times are frame numbers written as hundredths,
+ * `00:00:51.210` for frame 21. (The Chosen 603-605, 2026-12-22.)
+ *
+ * The second kind comes from the same tool as subtitle files with the same
+ * mistake. The subtitle import corrects its half, and the sheet then no longer
+ * fitted the file and was refused. Such times also read as ordinary clock
+ * times, so they change only when most of the sheet's times have that shape
+ * and a frame rate lines up more of them than reading them as written: a file
+ * whose times were kept as written still matches the sheet as written.
+ */
+export function settleRowTimes(
+  given: readonly CharacterRow[],
+  lineStartsMs: readonly number[],
+  toleranceMs: number = MATCH_TOLERANCE_MS,
+  /** The lines' words, where known: they settle a time that fits both ways. */
+  lines: readonly { startMs: number; text: string }[] = [],
+): { rows: readonly CharacterRow[]; timecode?: { rows: number; frameRate: FrameRateLabel | null } } {
+  const starts = [...lineStartsMs].sort((a, b) => a - b)
+  const tc = settleTimecodeRate(given, starts, toleranceMs)
+  const tcRate = tc.rate ? frameRateFor(tc.rate) : null
+  // Rows with no character get their time too: it is what keeps them, and the
+  // rows beside them, on their own lines.
+  const rows = tcRate
+    ? given.map((r) => (r.startSec === undefined && r.startTimecode
+      ? { ...r, startSec: timecodeToSeconds(r.startTimecode, tcRate) }
+      : r))
+    : given
+  const timecode = tc.rows > 0 ? { timecode: { rows: tc.rows, frameRate: tc.rate } } : {}
+
+  const clock = given.filter((r) => r.castName !== "" && r.startSec !== undefined)
+  const framed = clock.filter((r) => couldBeFramesAsHundredths(r.startSec!))
+  if (framed.length === 0 || framed.length * 2 < clock.length) return { rows, ...timecode }
+  const asWritten = lineUp(framed, new Map(framed.map((r) => [r.rowNumber, r.startSec!])), starts, toleranceMs)
+  const asFrames = settleTimecodeRate(
+    framed.map((r) => ({ ...r, startSec: undefined, startTimecode: framesAsHundredthsToTimecode(r.startSec!) })),
+    starts,
+    toleranceMs,
+  )
+  if (!asFrames.rate || asFrames.matches <= asWritten.matches) return { rows, ...timecode }
+  const rate = frameRateFor(asFrames.rate)
+  const saysIt = (sec: number, text: string) => {
+    const words = normalizeCueText(text)
+    return words !== "" && lines.some((l) => Math.abs(l.startMs - Math.round(sec * 1000)) <= toleranceMs && normalizeCueText(l.text) === words)
+  }
+  const hasLine = (sec: number) => starts.some((s) => Math.abs(s - Math.round(sec * 1000)) <= toleranceMs)
+  return {
+    // By `given`: a row already settled from timecode is not one of these. A
+    // row with no character is converted too, for the audio sheet's order.
+    rows: rows.map((r, i) => {
+      const t = given[i].startSec
+      if (t === undefined || !couldBeFramesAsHundredths(t)) return r
+      const sec = timecodeToSeconds(framesAsHundredthsToTimecode(t), rate)
+      // A time someone already corrected by hand can end in .250 or .200 and
+      // look like the rest. It fits a line as written and not as a frame.
+      if (sec === undefined || (!hasLine(sec) && hasLine(t))) return r
+      // When it fits a line both ways, the one with its own words is right.
+      if (saysIt(t, r.text) && !saysIt(sec, r.text)) return r
+      return { ...r, startSec: sec }
+    }),
+    timecode: { rows: tc.rows + asFrames.rows, frameRate: asFrames.rate },
+  }
+}
+
+/** How far a row can stand from its line and still be pinned there by its
+ *  neighbours: the two frames of episode 101 (84 ms), rounded up. */
+const DRIFT_MS = 100
 
 /**
  * Key the sheet's rows onto the file's cells by timestamp. Pure; no I/O.
@@ -400,50 +483,82 @@ export function planCharacterAssignments({
   // AQU-2197: rows written in video timecode get their seconds here, at the
   // frame rate that lines them up with this file — or stay without a time,
   // for the word pass, when no rate does.
-  const settled = settleTimecodeRate(sheetRows, timed, toleranceMs)
-  const rows = settled.rate
-    ? sheetRows.map((r) => (settled.seconds.has(r.rowNumber) ? { ...r, startSec: settled.seconds.get(r.rowNumber) } : r))
-    : sheetRows
+  const { rows, timecode } = settleRowTimes(sheetRows, timed.map((c) => c.startMs), toleranceMs, timed)
 
   const assignments: CharacterAssignment[] = []
-  const unmatchedRows: number[] = []
   const claimed = new Set<string>()
-  let blankRows = 0
-  let cameraDisagreements = 0
 
-  for (const row of rows) {
-    if (row.cameraDisagrees) cameraDisagreements++
-    // A row with no character is the screen text — nothing to assign, and not
-    // a failure. Counted so the report can say so.
-    if (row.castName === "") {
-      blankRows++
-      continue
-    }
-    if (row.startSec === undefined) {
-      unmatchedRows.push(row.rowNumber)
-      continue
-    }
-    const wantMs = Math.round(row.startSec * 1000)
-    let best: { id: string; d: number } | null = null
-    for (const cell of timed) {
-      if (claimed.has(cell.id)) continue
-      const d = Math.abs(cell.startMs - wantMs)
-      if (d > toleranceMs) continue
-      if (!best || d < best.d) best = { id: cell.id, d }
-    }
-    if (!best) {
-      unmatchedRows.push(row.rowNumber)
-      continue
-    }
-    claimed.add(best.id)
+  const wordsOf = (x: { text: string }) => normalizeCueText(x.text)
+  /** The free lines at a row's time, the nearest first. */
+  const freeAt = (startSec: number) => {
+    const wantMs = Math.round(startSec * 1000)
+    return timed
+      .filter((c) => !claimed.has(c.id) && Math.abs(c.startMs - wantMs) <= toleranceMs)
+      .sort((a, b) => Math.abs(a.startMs - wantMs) - Math.abs(b.startMs - wantMs))
+  }
+  const assign = (row: CharacterRow, cellId: string) => {
+    claimed.add(cellId)
+    if (row.castName === "") return
     assignments.push({
-      cellId: best.id,
+      cellId,
       castName: row.castName,
       cameraState: row.cameraState,
       rowNumber: row.rowNumber,
       ...(row.lineNumber ? { lineNumber: row.lineNumber } : {}),
     })
   }
+
+  // ── Time pass. Two people can start speaking at the same moment, so a time
+  // can fit several lines (The Chosen 606, 2026-12-22). The rows whose own
+  // words stand at their time go first, then the rest in the sheet's order.
+  //
+  // A row with no character has nothing to assign and is not a failure, but it
+  // holds its own line, so a neighbour's character cannot land there. A named
+  // row always comes first: one with no character takes a line only when there
+  // are more than the named rows still waiting at that moment need. (Screen
+  // text may have no line in the file at all.)
+  let waiting = [...rows]
+  const pass = (linesFor: (row: CharacterRow) => typeof timed, rival: (row: CharacterRow, other: CharacterRow) => boolean) => {
+    const placed = new Set<CharacterRow>()
+    for (const row of waiting) {
+      const lines = linesFor(row)
+      if (lines.length === 0) continue
+      if (row.castName === "") {
+        const rivals = waiting.filter((r) => r.castName !== "" && !placed.has(r) && rival(row, r))
+        if (lines.length <= rivals.length) continue
+      }
+      assign(row, lines[0].id)
+      placed.add(row)
+    }
+    waiting = waiting.filter((r) => !placed.has(r))
+  }
+  const near = (a: CharacterRow, b: CharacterRow, ms: number) =>
+    a.startSec !== undefined && b.startSec !== undefined && Math.abs(a.startSec - b.startSec) * 1000 <= ms
+  pass(
+    (row) => {
+      const words = wordsOf(row)
+      return row.startSec === undefined || words === "" ? [] : freeAt(row.startSec).filter((c) => wordsOf(c) === words)
+    },
+    (row, r) => near(row, r, toleranceMs) && wordsOf(r) === wordsOf(row),
+  )
+  // A named row a frame or two off (see the last pass) counts as waiting here
+  // too, and so does one anywhere that says exactly what the line says.
+  const linesWanted = new Set(waiting.filter((r) => r.castName !== "").map(wordsOf).filter(Boolean))
+  pass(
+    (row) => {
+      if (row.startSec === undefined) return []
+      const lines = freeAt(row.startSec)
+      return row.castName === "" ? lines.filter((c) => !linesWanted.has(wordsOf(c))) : lines
+    },
+    // Lines 84 ms apart are ordinary, so a row that far off is waiting for a
+    // line here only when its own moment has none.
+    (row, r) => near(row, r, toleranceMs) || (near(row, r, DRIFT_MS) && freeAt(r.startSec!).length === 0),
+  )
+
+  const blankRows = rows.filter((r) => r.castName === "").length
+  const cameraDisagreements = rows.filter((r) => r.cameraDisagrees).length
+  const unmatchedRows = waiting.filter((r) => r.castName !== "").map((r) => r.rowNumber)
+  const homelessBlanks = waiting.filter((r) => r.castName === "")
 
   // ── Word pass: rows whose TIME missed, matched by their WORDS. (AQU-2193,
   // 2026-10-26, from Come and See's re-delivered episode 101.)
@@ -461,9 +576,17 @@ export function planCharacterAssignments({
   // nothing, and its unmatched rows still refuse it.
   let matchedByWords = 0
   if (unmatchedRows.length > 0 && rows.some((r) => r.text !== "") && timed.some((c) => c.text !== "")) {
-    const waiting = new Set(unmatchedRows)
-    const wanting = rows.filter((r) => waiting.has(r.rowNumber))
+    const left = new Set(unmatchedRows)
     const free = timed.filter((c) => !claimed.has(c.id))
+    // A row with no character lines up too, and keeps its line for itself,
+    // where the file has a line for each of the rows that say the same.
+    const saying = (list: readonly { text: string }[], words: string) => list.filter((x) => wordsOf(x) === words).length
+    const missedRows = rows.filter((r) => left.has(r.rowNumber))
+    const blanks = new Set(homelessBlanks.filter((r) => {
+      const words = wordsOf(r)
+      return words !== "" && saying(free, words) >= saying(missedRows, words) + saying(homelessBlanks, words)
+    }))
+    const wanting = rows.filter((r) => left.has(r.rowNumber) || blanks.has(r))
     // An empty line never matches anything, including another empty line.
     const rowKeys = wanting.map((r, i) => normalizeCueText(r.text) || `\u0000row${i}`)
     const cellKeys = free.map((c, j) => normalizeCueText(c.text) || `\u0001cell${j}`)
@@ -476,20 +599,10 @@ export function planCharacterAssignments({
     for (const [ri, ci] of pairs) {
       const row = wanting[ri]
       const cell = free[ci]
-      claimed.add(cell.id)
-      waiting.delete(row.rowNumber)
-      assignments.push({
-        cellId: cell.id,
-        castName: row.castName,
-        cameraState: row.cameraState,
-        rowNumber: row.rowNumber,
-        ...(row.lineNumber ? { lineNumber: row.lineNumber } : {}),
-      })
-      matchedByWords++
+      assign(row, cell.id)
+      if (left.delete(row.rowNumber)) matchedByWords++
     }
-    const left = unmatchedRows.filter((n) => waiting.has(n))
-    unmatchedRows.length = 0
-    unmatchedRows.push(...left)
+    unmatchedRows.splice(0, unmatchedRows.length, ...left)
   }
 
   // ── Second pass: recover rows that DRIFTED but are pinned by their
@@ -532,16 +645,8 @@ export function planCharacterAssignments({
       if (free.length !== 1) { stillUnmatched.push(rowNumber); continue }
 
       const row = rows.find((r) => r.rowNumber === rowNumber)!
-      const cell = timed[free[0]]
-      claimed.add(cell.id)
       takenIndexFor.set(rowNumber, free[0])
-      assignments.push({
-        cellId: cell.id,
-        castName: row.castName,
-        cameraState: row.cameraState,
-        rowNumber,
-        ...(row.lineNumber ? { lineNumber: row.lineNumber } : {}),
-      })
+      assign(row, timed[free[0]].id)
       filledByPosition++
     }
     unmatchedRows.length = 0
@@ -559,6 +664,6 @@ export function planCharacterAssignments({
     filledByPosition,
     matchedByWords,
     distinctCharacters: new Set(assignments.map((a) => a.castName)).size,
-    ...(settled.rows > 0 ? { timecode: { rows: settled.rows, frameRate: settled.rate } } : {}),
+    ...(timecode ? { timecode } : {}),
   }
 }

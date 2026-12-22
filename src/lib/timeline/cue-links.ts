@@ -27,6 +27,8 @@
 // e.g. "No! No!" against "What is that?". The five dropped after it are a
 // different animal and are the subject of `claimWords`.
 
+import { applyTimebaseScale, planTimebaseCorrection } from "@/lib/import/timebase"
+
 /** The minimum a cell must carry to take part. `CellData` satisfies it. */
 export interface LinkableCue {
   id: string
@@ -522,6 +524,27 @@ function claimWords(
  * O(text x audio) in the worst case, but the inner loop breaks out as soon as
  * a subtitle starts after the cue ends, so on real files it is near-linear.
  */
+type TimedCue = LinkableCue & { startTime: number; endTime: number }
+
+/** The heard lines on the subtitles' timebase, when the words show they run at
+ *  another speed; unchanged otherwise (already corrected, or unmeasurable). */
+function onTimebaseOf(cues: TimedCue[], texts: readonly TimedCue[]): TimedCue[] {
+  if (cues.length === 0 || texts.length === 0) return cues
+  const verdict = planTimebaseCorrection({
+    cueTimes: cues.flatMap((c) => [c.startTime, c.endTime]),
+    referenceTimes: texts.flatMap((c) => [c.startTime, c.endTime]),
+    lastCueSec: cues.reduce((m, c) => Math.max(m, c.endTime), 0),
+    cueLines: cues.map((c) => ({ startTime: c.startTime, original: pairingWords(c) })),
+    referenceLines: texts.map((c) => ({ startTime: c.startTime, original: pairingWords(c) })),
+  })
+  if (verdict.kind !== "correct") return cues
+  return cues.map((c) => ({
+    ...c,
+    startTime: applyTimebaseScale(c.startTime, verdict.scale),
+    endTime: applyTimebaseScale(c.endTime, verdict.scale),
+  }))
+}
+
 export function planCueLinks({ textCells, audioCues }: PlanCueLinksArgs): CueLinkPlan[] {
   const timed = (cells: readonly LinkableCue[]) =>
     cells
@@ -536,7 +559,13 @@ export function planCueLinks({ textCells, audioCues }: PlanCueLinksArgs): CueLin
       .sort((a, b) => a.startTime - b.startTime)
 
   const texts = timed(textCells)
-  const cues = timed(audioCues)
+  // Sam, Dec 11: a heard file brought in on its own (not through "Import an
+  // audio VTT", which corrects its timebase) can still run at the wrong speed:
+  // The Chosen's audio VTTs are authored at 24 fps against a 23.976 master, so
+  // by 15 minutes a short line no longer overlaps its subtitle at all. The
+  // same check that import runs, by the words, measures it here, and the lines
+  // are compared on corrected times. Nothing is moved: only the comparison.
+  const cues = onTimebaseOf(timed(audioCues), texts)
   const candidates: Candidate[] = []
   const push = (
     plan: CueLinkPlan,

@@ -16,6 +16,7 @@ import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from "@/components/ui/context-menu"
 import { cn } from "@/lib/utils"
+import { referenceCardText } from "@/lib/dub/reference-lane"
 import { TRACK_HOVER_FILL_CLASS } from "@/lib/timeline/track-colors"
 import { secToPx, pxToSec, clampRange, chipRadiusPx } from "@/lib/timeline/scale"
 import {
@@ -33,7 +34,6 @@ import { readSelectMods, type SelectMods } from "./selection"
 import { fmtClock, fmtDragTime } from "./format"
 import { DragTimeChip } from "./DragTimeChip"
 import type { CellData } from "@/hooks/useCells"
-import { isHiddenCell } from "@/lib/cells/hidden"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { dragSlopPx } from "@/lib/timeline/drag-slop"
 import { useTimelineOriginPx } from "./timeline-origin"
@@ -101,7 +101,7 @@ export interface TimelineCardProps {
    *  tells the two subtitle-shaped rows apart, and because this component stays
    *  the single home of per-variant text policy (see `labelText`). It borrows
    *  the subtitle look wholesale — only the words differ. */
-  variant: "subtitle" | "dialogue" | "target-subtitle"
+  variant: "subtitle" | "dialogue" | "target-subtitle" | "reference"
   selected: boolean
   /** AQU-928: in the selection, but not the primary chip — a batch-scope
    *  member. Rung more lightly so "the chip the strip describes" stays
@@ -343,8 +343,13 @@ export function TimelineCard({
   // AQU-646: a media cell rendered in the SUBTITLE lane is the mirror card of
   // an audio block — it shows the translation once translated, else the
   // transcript (never the filename-ish `original`).
+  // COMEANDSEE batch 1 (M1, board 9): a reference card reads "85 · ni se…",
+  // its number, then its translation, else its English.
+  const isReference = variant === "reference"
   const labelText =
-    variant === "target-subtitle"
+    isReference
+      ? referenceCardText(cell)
+      : variant === "target-subtitle"
       ? cell.translated
       : isDialogue
         ? cell.transcription || cell.original
@@ -367,8 +372,6 @@ export function TimelineCard({
   // The em-dash placeholder reads as content. A line nobody has written yet
   // shows its timecode and nothing else, in either track.
   const label = blank ? "" : labelText || cell.cellLabel || "—"
-  // A hidden line's text card, not the source-audio region it sits on.
-  const hiddenLine = isHiddenCell(cell) && !isDialogue
   const castName =
     cell.metadata && typeof cell.metadata.cast_name === "string"
       ? (cell.metadata.cast_name as string)
@@ -384,7 +387,6 @@ export function TimelineCard({
       // honors this opt-in) — a card's activation is selection, already done.
       data-spacebar-transport=""
       data-multi-selected={multiSelected ? "" : undefined}
-      data-hidden-line={hiddenLine ? "" : undefined}
       data-stand-in={standIn ? "" : undefined}
       data-tl-drag={drag ? "" : undefined}
       onClick={(e) => {
@@ -461,6 +463,9 @@ export function TimelineCard({
         // The Source track reserves it for the opposite — audio with no cell —
         // so a blank cell there is an ordinary chip with nothing written on it.
         blank && !isDialogue && "border-dashed bg-transparent",
+        // COMEANDSEE batch 1 (M1, board 9): another file's line, read-only —
+        // dashed, faint, in muted text, whatever it holds.
+        isReference && "border-dashed bg-card/55 text-muted-foreground opacity-85",
         // AQU-2204: a stand-in length is not a real time — dashed, like the
         // app's other placeholders, so it never reads as a measured span.
         standIn && "border-dashed",
@@ -482,10 +487,6 @@ export function TimelineCard({
         // .24 → .12 on source audio, which is where it was obvious enough to
         // report (2026-08-27).
         !selected && !multiSelected && !drag && (isDialogue ? TRACK_HOVER_FILL_CLASS : "hover:bg-muted/30"),
-        // Sam's decision: a hidden line is drawn where it sits, faded the way
-        // the table fades a revealed hidden row. Its source-audio card is not:
-        // the recording under it still plays.
-        hiddenLine && "opacity-60",
       )}
       style={{ left: `${left}px`, width: `${width}px`, borderRadius: `${radiusPx}px` }}
     >

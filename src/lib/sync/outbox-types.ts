@@ -16,6 +16,7 @@
  */
 
 import type { CameraState } from "@/lib/sync/cells-read-types"
+import type { GainPoint } from "@/lib/audio/volume-line"
 import type { ConceptExternalIds, ConceptPronunciation, TermRendering, TermMatchOptions } from "@/lib/terminology/types"
 
 // ── Kind union (must mirror sync-worker/src/events/types.ts) ──────────────
@@ -146,6 +147,14 @@ export type OutboxEventKind =
   // Timeline editor: set/clear a file's core video URL (stored in files.meta).
   | "file.video.set"
   | "file.timing.set"
+  // COMEANDSEE slice 2 (Q84): a file's own Delivers (a Dub), in files.meta.
+  | "file.delivers.set"
+  // A file's added references (References panel), the whole list, in files.meta.
+  | "file.references.set"
+  // Sam, Dec 11: the timebase correction a file's line times carry, at
+  // files.meta.aquillaImport.audioVtt.timebase (where the audio VTT import
+  // records it). Written with a correction's retimes, when a file is linked.
+  | "file.timebase.set"
   // Stage 1 (first-class timeline tracks): one track's presentation overrides
   // — rename, reorder, group — also in files.meta. DORMANT on arrival: the
   // pipeline ships complete, but nothing emits this kind until stage 3 puts
@@ -299,6 +308,13 @@ export interface OutboxEventPayloads {
     /** AQU-2459 Phase B: 122-bit source content hash observed at commit time. */
     sourceContentHash?: string | null
     /**
+     * AQU-2997: set by an import of an existing translation. The projection
+     * records one validation by the importer on this commit, in the same
+     * transaction (events/import-validation.ts). The perimeter strips it when
+     * the importer may not validate on this project.
+     */
+    validatedOnImport?: true
+    /**
      * AQU-177 / search-and-replace: when true, the cell-service projector
      * re-anchors prior validations to the new head rather than dropping them
      * (Q25 event-anchoring override). Only set by the replace-all path.
@@ -317,6 +333,16 @@ export interface OutboxEventPayloads {
      * tag is always one the user did not type in this cell.
      */
     propagated_from_cell_id?: string
+    /**
+     * COMEANDSEE slice 2 (board 80 I) / pull provenance: the Subtitles file a
+     * Dub line's "Pull linked text" (its Redo, "Pull again") pulled from, and
+     * the exact text pulled. The server keeps `text` on the line
+     * (`cells.pulled_text`, read back as `pulledText`); a commit of an empty
+     * value (the pull's Undo) clears it; any other commit keeps it, which is
+     * how "you edited it" is told from "the subtitle changed". An older server
+     * ignores it.
+     */
+    pulled_from?: { fileId: string; text: string }
     /**
      * AQU-292 / AI provenance: when true, tags this commit as machine-drafted
      * (the `cell.commit.llm-accept` variant per AD-2). Set by the AI completion
@@ -530,6 +556,10 @@ export interface OutboxEventPayloads {
     gainDb: number | null
     fadeInMs: number | null
     fadeOutMs: number | null
+    /** AQU-2668: the volume line (lib/audio/volume-line.ts); null/[] clears
+     *  it, ABSENT keeps it (an older client's edit). With points, `gainDb`
+     *  is their average, for copies that predate the line. */
+    gainPoints?: GainPoint[] | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
@@ -602,6 +632,13 @@ export interface OutboxEventPayloads {
     newAudioId: string
     newLabel?: string
     firstLabel?: string
+    /** AQU-2668: the volume line split at the cut (`splitLineAt`); absent =
+     *  the first piece keeps the line and the new piece gets a copy. */
+    firstGainPoints?: GainPoint[] | null
+    secondGainPoints?: GainPoint[] | null
+    /** Review N2: the line the halves were split from; they land only while
+     *  the take still has it. */
+    splitFromGainPoints?: readonly GainPoint[] | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
@@ -953,6 +990,20 @@ export interface OutboxEventPayloads {
   // it replaces in Project Settings.
   "file.timing.set": {
     timingMode: "dubbing" | "audioFirst" | null
+  }
+  // COMEANDSEE slice 2 (Q84): what this file delivers when it has a choice of
+  // its own (a Dub: Audio until a lead switches it). Null clears it.
+  "file.delivers.set": {
+    delivers: "text" | "audio" | "text_and_audio" | null
+  }
+  // The other files this file shows beside its own lines as read-only rows,
+  // the whole list in the order they were added; [] removes them all.
+  "file.references.set": {
+    references: string[]
+  }
+  // The file's recorded timebase correction; null removes it (Undo).
+  "file.timebase.set": {
+    timebase: { fromFps?: string; toFps?: string; scale: number } | null
   }
   // Stage 1: ONE track's presentation delta, merged per-field into
   // files.meta.trackOverrides[trackId]. `patch: null` deletes the entry —

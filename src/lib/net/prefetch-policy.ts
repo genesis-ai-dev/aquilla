@@ -9,7 +9,11 @@
 //
 // So preloads are opt-out by link quality, via the Network Information API
 // hints the browser already gives us. Unsupported browsers (Safari, Firefox)
-// report nothing and get the default: prefetch on.
+// report nothing and get the default: prefetch on — unless the app's own Save
+// data switch is on (AQU-2836, src/lib/net/save-data.ts), which counts as the
+// browser's Data Saver.
+
+import { saveDataOn } from "./save-data"
 
 export interface NetworkConditions {
   /** Data Saver / "reduce data usage" is on — an explicit user preference. */
@@ -49,5 +53,6 @@ export function readNetworkConditions(): NetworkConditions | null {
 /** `shouldPrefetchReferences` against the live link. Call per prefetch batch —
  *  conditions change mid-session, which is the whole point. */
 export function referencePrefetchAllowed(): boolean {
+  if (saveDataOn()) return false
   return shouldPrefetchReferences(readNetworkConditions())
 }

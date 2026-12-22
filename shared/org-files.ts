@@ -8,6 +8,62 @@ export type OrgFileSourceProvider = "google_drive" | "dropbox" | "box" | "local_
 export type OrgFileSourceStatus = "connected" | "lost"
 export type OrgFileKind = "folder" | "file"
 
+export interface OrgFileDiffSummary {
+  added: number
+  updated: number
+  removed: number
+  unitCount: number
+  byteDelta: number
+  unchanged: boolean
+}
+
+export interface OrgFileVersionDto {
+  id: string
+  nodeId: string
+  versionNumber: number
+  name: string
+  byteSize: number
+  contentSha256: string
+  mimeType: string | null
+  uploadedBy: number
+  uploadedByName: string
+  uploadedAt: string
+  diffSummary: OrgFileDiffSummary | null
+}
+
+export interface OrgFileExportPreviewCellDto {
+  id: string
+  source: string
+  sourceHtml: string | null
+  translated: string
+  translatedHtml: string | null
+  type: string | null
+  canonicalRef: string | null
+  hidden: boolean
+  metadata: Record<string, unknown> | null
+}
+
+export interface OrgFileExportPreviewRemovedDto {
+  cellId: string
+  canonicalRef: string | null
+  metadata: Record<string, unknown> | null
+}
+
+export interface OrgFileExportPreviewPayload {
+  linked: boolean
+  projectId: string
+  projectName: string
+  fileId: string | null
+  fileName: string
+  fileType: string | null
+  targetLanguage: string | null
+  laneName: string | null
+  translatedCount: number
+  totalCount: number
+  cells: OrgFileExportPreviewCellDto[]
+  removedCells: OrgFileExportPreviewRemovedDto[]
+}
+
 export interface OrgFileNodeDto {
   id: string
   parentId: string | null
@@ -18,7 +74,11 @@ export interface OrgFileNodeDto {
   saveBack: boolean
   adminsOnly: boolean
   byteSize: number | null
+  mimeType: string | null
+  versionNumber: number
   updatedAt: string
+  updatedByName: string | null
+  archivedAt: string | null
   uses: string[]
 }
 
@@ -33,6 +93,7 @@ export interface OrgFilesPayload {
   nodes: OrgFileNodeDto[]
   projects: OrgFileProjectDto[]
   canManage: boolean
+  archivedCount: number
 }
 
 export type MoveRefusal =
@@ -281,4 +342,67 @@ export function sanitizeOrgFileName(raw: string): string {
   const trimmed = leaf.trim()
   if (trimmed === "." || trimmed === "..") return "file"
   return trimmed.slice(0, 200)
+}
+
+/** Lowercased filename without its final extension (used to match project files). */
+export function orgFileStem(fileName: string): string {
+  const leaf = fileName.split(/[\\/]/).pop() ?? fileName
+  const trimmed = leaf.trim()
+  const dot = trimmed.lastIndexOf(".")
+  const stem = dot > 0 ? trimmed.slice(0, dot) : trimmed
+  return stem.toLowerCase()
+}
+
+/** Lowercased file extension without leading dot, or null if absent. */
+export function fileExtension(fileName: string): string | null {
+  const leaf = fileName.split(/[\\/]/).pop() ?? fileName
+  const dot = leaf.lastIndexOf(".")
+  if (dot <= 0 || dot === leaf.length - 1) return null
+  return leaf.slice(dot + 1).toLowerCase()
+}
+
+/** Human-readable byte size for file headers and version history rows. */
+export function formatOrgFileBytes(bytes: number | null): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return "—"
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  const kb = bytes / 1024
+  if (kb < 1024) {
+    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`
+  }
+  const mb = kb / 1024
+  return `${mb.toFixed(1)} MB`
+}
+
+/** Provenance stamp written to `files.meta.aquillaImport.origin` when an org file is linked into a project. */
+export interface OrgFileLinkMeta {
+  orgId: number
+  nodeId: string
+  versionNumber?: number
+}
+
+/** Extract validated org-file link metadata from `aquillaImport.origin`, or undefined if absent/invalid. */
+export function parseOrgFileLink(origin: unknown): OrgFileLinkMeta | undefined {
+  if (!origin || typeof origin !== "object" || Array.isArray(origin)) {
+    return undefined
+  }
+  const rec = origin as Record<string, unknown>
+  if (rec.kind !== "org-file") return undefined
+  const orgId =
+    typeof rec.orgId === "number" && Number.isInteger(rec.orgId) && rec.orgId > 0
+      ? rec.orgId
+      : null
+  const nodeId =
+    typeof rec.nodeId === "string" && rec.nodeId.trim() ? rec.nodeId.trim() : null
+  if (orgId == null || !nodeId) return undefined
+  const versionNumber =
+    typeof rec.versionNumber === "number" &&
+    Number.isInteger(rec.versionNumber) &&
+    rec.versionNumber >= 1
+      ? rec.versionNumber
+      : undefined
+  return {
+    orgId,
+    nodeId,
+    ...(versionNumber !== undefined ? { versionNumber } : {}),
+  }
 }

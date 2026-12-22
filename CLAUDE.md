@@ -10,7 +10,7 @@ behaviour you cannot read off a single file — parser version stamps, byte-iden
 exports, the inline-tag ladder, the partner seam, the event log's head compare-and-swap.
 Claims there are *pinned* to a file (and an exported symbol), never a line number, and
 `pnpm run check:doc-pins` fails when a pin stops resolving. New architecture decisions go
-there rather than into a Linear issue quoted in a code comment.
+there rather than into a Leisure ticket quoted in a code comment.
 
 ## Layout — flat single-SPA trunk
 

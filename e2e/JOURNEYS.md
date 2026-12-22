@@ -14,6 +14,7 @@ not a micro-spec farm.
 
 | Area | Journey | Spec |
 | --- | --- | --- |
+| Publishing | Public Scripture links serve new translations, count loads and stop after revocation | `e2e/specs/projects/published-bible.smoke.spec.ts` |
 | Projects | Create project, appears on dashboard | `e2e/specs/projects/create.smoke.spec.ts` |
 | Projects | Open / delete / restore from trash | `e2e/specs/projects/project-trash.smoke.spec.ts` |
 | Projects | App shell still routes | `e2e/specs/projects/route-health.smoke.spec.ts` |
@@ -398,6 +399,7 @@ UI chrome that used to be one smoke file per click is covered under
 - Comments export and the org-wide comments view (AQU-1958): the project Comments page's **Export as CSV** writes exactly the threads on screen — filters and sort included — with project/file names rather than uuids, formula-injection neutralized per AQU-1281 (`comments-csv.test.ts`, `comments-export-threads.test.ts`, `CommentsPage.test.tsx`). `/orgs/:orgId/comments` is the same list across the org's projects: maintainer-gated surface, project badge per thread, jump-to-cell into that thread's own project, and a named banner when one project's read fails (`OrgCommentsPage.test.tsx`, `useOrgComments.test.tsx`, `org-comments.test.ts`). UI-only: the view is a client fan-out over the existing per-project project-list and comments reads, so access stays where the server already enforces it — a project the viewer lacks is absent from the list and its token cannot be minted (`useOrgComments.test.tsx` pins one read per listed project), and a regression here cannot lose data, access or a committed artifact.
 - Living-memory empty states and section IA (index → brief/instructions/quality/knowledge/examples panes, collapsed prediction prompt, role gates — RTL in `LivingMemoryPage.component.test.tsx`; entry points and legacy settings redirects in `ProjectSettings.subMenuIA.test.tsx` + `shell-routing.test.ts`)
 - Back-translation generation, editing, stale/provenance, statistical-pairs comparison, and — AQU-1408 — the two-reading order (statistical gloss above the AI reading) plus each section's visible descriptor (`BacktranslationPanel.test.tsx`); the cross-user edit lock remains in the smoke keep-list. The gloss *correction* affordance and its rules — the editable gloss with no corpus, the withdrawal, the corrected marker, the role floor — are RTL in the same file, and the resolver's precedence and fall-back-on-retranslation in `gloss-record.test.ts` (which also runs the read route's own row shape through hydration into the resolver); what is in the smoke keep-list is the one thing RTL cannot answer — whether a correction actually reached the server and another member's browser (AQU-1408 §1)
+- FastBT review (AQU-1351) has RTL coverage in `BacktranslationPanel.test.tsx`. Reviewers can inspect word, phrase and sentence suggestions without changing a saved gloss.
 - Admin console tab clicks, formatting Ctrl+B alone, breadcrumb-only nav
 - Milestone split-view (one whole division at a time vs continuous file): the switch lives in ⋯ → Editor settings; the pager stays on the editor (`ViewSettingsMenu.test.tsx`, `EditorTable.splitMilestones.test.tsx`, `ChapterNavigator.test.tsx`). Jumps into the paged view — an Assigned-to-me entry and a recording-modal cell change turning to the milestone that holds the target cell (`EditorTable.milestoneJumpTargets.test.tsx`, `milestone-jump-targets.test.ts`); a Files-panel chapter row or a contextual-run range chip turning to the milestone that contains the target cell (`ScrollToGroupHandler.test.tsx`)
 - Milestone picker legibility (AQU-1485): a division title wins the dropdown's width over the per-row progress readout, which is a marker plus a percentage rather than spelled-out words; a title still clipped, and the trigger's collapsed label, reveal themselves on hover (`ChapterNavigator.compactProgress.test.tsx`)
@@ -524,8 +526,9 @@ UI chrome that used to be one smoke file per click is covered under
 - Caption tracks becoming a linked video's rows (AQU-1566, Sam's option b). The
   attach-as-rows journey itself is smoke row 31 above. What is RTL/unit only: the
   rows-mode decision (`lib/editor/linked-video-empty-state.test.ts`: only once the
-  rows have loaded cleanly), the dialog's rows mode and the destinations it stops
-  offering once the file has rows (`import/ImportTimelineTextDialog.test.tsx`, `lib/import/caption-destinations.test.ts`), the
+  rows have loaded cleanly), the dialog's rows mode and its reference mode (a file
+  with rows takes a caption file as a reference, Sam Dec 11;
+  `import/ImportTimelineTextDialog.test.tsx`), the
   empty state's Attach captions and one "Use (track) as this file's rows" button per
   source caption track for maintainers, and a Viewer keeping only Open Media view
   (`EditorTable.mediaEmptyState.test.tsx`), the track menu's "Use as this file's rows"
@@ -617,7 +620,7 @@ When you change one of these surfaces, update the matching `*.test.tsx`. If RTL
 is missing, add it — then delete any leftover smoke, do not park it as non-smoke.
 
 Parallel Bibles missing-reference empty state is covered in RTL:
-`src/components/ParallelBiblesSidebar.test.tsx` (absent/book-only references,
+`src/components/parallel-bibles/ReferenceBibles.test.tsx` (absent/book-only references,
 version picker access, and recovery when a valid reference appears).
 AQU-1249: `e2e/specs/collab/cross-user-comment.smoke.spec.ts` also covers a named anonymous guest joining a PIN checking link and saving feedback visible to the project owner. Default-off experimental discovery and hierarchical selection are covered in RTL (`ExperimentalFlagsSection.test.tsx`, `CheckingScopePicker.test.tsx`).
 

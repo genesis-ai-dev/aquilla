@@ -34,16 +34,21 @@ import {
 } from "../../../src/lib/lanes/read-wall"
 import {
   emptyPortfolioAggregate,
+  laneCountedByFile,
   summarizePortfoliosByOrg,
+  type LaneFileCounted,
   type OrgPortfolioAggregate,
   type PortfolioAggregate,
 } from "../../../src/lib/frontier/portfolio-metrics"
 import { effectiveThresholdSql } from "../../../db/shared/validation-threshold"
 import {
   bothApprovedFromHistogram,
+  effectiveDelivers,
+  fileOwnDeliversSql,
   laneCountsAudio,
   parseLaneDelivers,
   type LaneDelivers,
+  type LaneTallies,
 } from "../../../src/lib/lanes/lane-delivers"
 import {
   loadOrgProjectVisibilityOverrides,
@@ -1045,15 +1050,6 @@ export async function listOrgGroupsPage(
 }
 
 /** Groups in an org, with counts and whether the viewer is a member. */
-export async function listOrgGroups(
-  env: Env,
-  orgId: number,
-  viewerId: number,
-): Promise<OrgGroupSummary[]> {
-  const { groups } = await listOrgGroupsPage(env, orgId, viewerId, null, { memberOnly: false })
-  return groups
-}
-
 /** ISO-8601 for JSON; Hyperdrive may hand back a Date or a timestamp string. */
 function timestampIso(value: string | Date | null | undefined): string | null {
   if (value == null) return null
@@ -1363,6 +1359,12 @@ export interface PortfolioLane {
    * `validatedCells`.
    */
   bothValidatedCells: number
+  /**
+   * Question 276: the language counted file by file, each file by its own
+   * Delivers over the language's. Sent only when one of its files counts
+   * differently; the client reads it through `laneFigures`.
+   */
+  byFile?: LaneFileCounted
 }
 
 export interface PortfolioRow { id: string; name: string; totalCells: number; validatedCells: number; filledCells: number; lastEditAt: number | null; audioTotalCells: number; recordsAudio: boolean; audioCells: number; validatedAudioCells: number; recordedMs: number; deadlineAt: string | null; aiDraftedCells: number; lanes: PortfolioLane[]; unitsTotal: number; unitsDone: number; unitsOverdue: number; /** AQU-2105: set on a LangQuest-linked project — the followed language and whether its sync is healthy. */ langquest?: ProjectLangQuestState | null }
@@ -1528,6 +1530,8 @@ interface LaneDbRow {
   file_id: string
   file_role: string | null
   anchor_file_id: string | null
+  /** Question 276: the row's file's own Delivers (files.meta), or null. */
+  file_delivers: string | null
 }
 
 interface PortfolioSettingsDbRow {
@@ -1612,7 +1616,8 @@ async function fetchPortfolioLanes(
               fsp.text_audio_validator_histogram AS text_audio_validator_histogram,
               fsp.structural_text_audio_validator_histogram AS structural_text_audio_validator_histogram,
               CASE WHEN ${inCountedFileSql('fsp')} THEN 1 ELSE 0 END AS text_counted,
-              fsp.file_id AS file_id, fr.role AS file_role, fr.anchor_file_id AS anchor_file_id
+              fsp.file_id AS file_id, fr.role AS file_role, fr.anchor_file_id AS anchor_file_id,
+              ${fileOwnDeliversSql("fr.meta")} AS file_delivers
          FROM file_section_progress fsp
          JOIN projects p ON p.id = fsp.project_id
          JOIN lanes l ON l.project_id = fsp.project_id AND l.id = fsp.lane_id
@@ -1698,6 +1703,33 @@ async function fetchPortfolioLanes(
   // sheet, and per language the files it has recorded in. A recording on a cue
   // sheet belongs to the file the sheet is anchored to.
   const fileCells = new Map<string, Map<string, number>>()
+  // Question 276: each file's own Delivers, per project, read before the loop
+  // so a cue sheet's row (which may come first) knows its anchor's.
+  const fileOwn = new Map<string, Map<string, LaneDelivers>>()
+  for (const row of laneRows.results ?? []) {
+    const own = parseLaneDelivers(row.file_delivers)
+    if (!own) continue
+    let files = fileOwn.get(row.project_id)
+    if (!files) { files = new Map(); fileOwn.set(row.project_id, files) }
+    files.set(row.file_id, own)
+  }
+  /** What a file delivers in a language: its own over the language's. */
+  const deliversIn = (projectId: string, lane: string, fileId: string): LaneDelivers | null =>
+    effectiveDelivers(fileOwn.get(projectId)?.get(fileId), deliversOf.get(`${projectId}\u0000${lane}`))
+  // Question 276: each language's tallies per file (a cue sheet's recordings on
+  // the file it is anchored to), for the languages a file delivers differently in.
+  const fileTallies = new Map<string, Map<string, Omit<LaneTallies, "audioTotal">>>()
+  const fileTally = (projectId: string, lane: string, fileId: string): Omit<LaneTallies, "audioTotal"> => {
+    const key = `${projectId}\u0000${lane}`
+    let files = fileTallies.get(key)
+    if (!files) { files = new Map(); fileTallies.set(key, files) }
+    let tally = files.get(fileId)
+    if (!tally) {
+      tally = { total: 0, filled: 0, validated: 0, recorded: 0, audioApproved: 0, bothApproved: 0 }
+      files.set(fileId, tally)
+    }
+    return tally
+  }
   const cueSheetOf = new Map<string, Map<string, string>>()
   const audioFiles = new Map<string, Set<string>>()
   const recordedIn = new Map<string, Map<string, Set<string>>>()
@@ -1784,7 +1816,8 @@ async function fetchPortfolioLanes(
     const structuralAudioValidated = drop
       ? validatedFromHistogram(row.structural_audio_validator_histogram, audioThreshold)
       : 0
-    audioEntry.audioCells += Math.max(0, (Number(row.audio_count) || 0) - structuralAudio)
+    const recordedHere = Math.max(0, (Number(row.audio_count) || 0) - structuralAudio)
+    audioEntry.audioCells += recordedHere
     if ((Number(row.audio_count) || 0) > 0) {
       let homes = recordedIn.get(row.project_id)
       if (!homes) { homes = new Map(); recordedIn.set(row.project_id, homes) }
@@ -1792,15 +1825,21 @@ async function fetchPortfolioLanes(
       if (!recorded) { recorded = new Set(); homes.set(lane, recorded) }
       recorded.add(audioHome)
     }
-    audioEntry.validatedAudioCells += Math.max(
+    const approvedHere = Math.max(
       0,
       validatedFromHistogram(row.audio_validator_histogram, audioThreshold) - structuralAudioValidated,
     )
+    audioEntry.validatedAudioCells += approvedHere
+    {
+      const tally = fileTally(row.project_id, lane, audioHome)
+      tally.recorded += recordedHere
+      tally.audioApproved += approvedHere
+    }
     // Media redesign slice 1: recording and approving are activity. A dubbing
     // project records on its cue sheet, whose rows the text clock below never
-    // reads, so a language that counts its recordings reads them here. A Text
-    // language's clock is exactly what it was.
-    if (laneCountsAudio(deliversOf.get(`${row.project_id}\u0000${lane}`))) {
+    // reads, so a file that counts its recordings reads them here (question
+    // 276: by what the FILE delivers). A Text file's clock is exactly what it was.
+    if (laneCountsAudio(deliversIn(row.project_id, lane, audioHome))) {
       const audioUpdated = row.updated_at == null ? null : Number(row.updated_at)
       if (audioUpdated != null && Number.isFinite(audioUpdated)) {
         audioEntry.lastEditAt = audioEntry.lastEditAt == null ? audioUpdated : Math.max(audioEntry.lastEditAt, audioUpdated)
@@ -1823,19 +1862,30 @@ async function fetchPortfolioLanes(
     const structuralValidated = drop
       ? validatedFromHistogram(row.structural_validator_histogram, threshold)
       : 0
-    entry.totalCells += Math.max(0, (Number(row.total_count) || 0) - structuralTotal)
-    entry.filledCells += Math.max(0, (Number(row.filled_count) || 0) - structuralFilled)
-    entry.validatedCells += Math.max(
+    const totalHere = Math.max(0, (Number(row.total_count) || 0) - structuralTotal)
+    const filledHere = Math.max(0, (Number(row.filled_count) || 0) - structuralFilled)
+    const validatedHere = Math.max(
       0,
       validatedFromHistogram(row.validator_histogram, threshold) - structuralValidated,
     )
     const structuralBoth = drop
       ? bothApprovedFromHistogram(row.structural_text_audio_validator_histogram, threshold, audioThreshold)
       : 0
-    entry.bothValidatedCells += Math.max(
+    const bothHere = Math.max(
       0,
       bothApprovedFromHistogram(row.text_audio_validator_histogram, threshold, audioThreshold) - structuralBoth,
     )
+    entry.totalCells += totalHere
+    entry.filledCells += filledHere
+    entry.validatedCells += validatedHere
+    entry.bothValidatedCells += bothHere
+    {
+      const tally = fileTally(row.project_id, lane, row.file_id)
+      tally.total += totalHere
+      tally.filled += filledHere
+      tally.validated += validatedHere
+      tally.bothApproved += bothHere
+    }
     const updatedAt = row.updated_at == null ? null : Number(row.updated_at)
     if (updatedAt != null && Number.isFinite(updatedAt)) {
       entry.lastEditAt = entry.lastEditAt == null ? updatedAt : Math.max(entry.lastEditAt, updatedAt)
@@ -1875,6 +1925,21 @@ async function fetchPortfolioLanes(
     const borrowed = role === "target" && !progress ? laneIndependentTotal(row.project_id) : 0
     const delivers = role === "target" ? parseLaneDelivers(row.delivers) : null
     const recordings = role === "target" ? audioAcc.get(row.project_id)?.get(tag) : undefined
+    // Question 276: counted file by file when a file delivers differently. A
+    // file's recordings are measured against its cue sheet where it has one.
+    const byFile = role === "target" && fileOwn.has(row.project_id)
+      ? laneCountedByFile(
+          delivers,
+          [...(fileTallies.get(`${row.project_id}\u0000${tag}`) ?? new Map<string, Omit<LaneTallies, "audioTotal">>())]
+            .map(([fileId, tally]) => ({
+              own: fileOwn.get(row.project_id)?.get(fileId),
+              tallies: {
+                ...tally,
+                audioTotal: fileCells.get(row.project_id)?.get(cueSheetOf.get(row.project_id)?.get(fileId) ?? fileId) ?? tally.total,
+              },
+            })),
+        )
+      : null
     const entry: PortfolioLane = {
       lane: tag,
       role,
@@ -1884,15 +1949,15 @@ async function fetchPortfolioLanes(
       totalCells: progress?.totalCells ?? borrowed,
       filledCells: progress?.filledCells ?? 0,
       validatedCells: progress?.validatedCells ?? 0,
-      lastEditAt: laneCountsAudio(delivers)
-        ? laterEdit(progress?.lastEditAt ?? null, recordings?.lastEditAt ?? null)
-        : progress?.lastEditAt ?? null,
+      // The recordings' clock is only set where a file counts its recordings.
+      lastEditAt: laterEdit(progress?.lastEditAt ?? null, recordings?.lastEditAt ?? null),
       delivers,
       bothValidatedCells: progress?.bothValidatedCells ?? 0,
       audioCells: role === "target" ? audioAcc.get(row.project_id)?.get(tag)?.audioCells ?? 0 : 0,
       validatedAudioCells: role === "target" ? audioAcc.get(row.project_id)?.get(tag)?.validatedAudioCells ?? 0 : 0,
       audioTotalCells: role === "target" ? laneAudioTotal(row.project_id, tag, row.records_audio === true) : 0,
       recordsAudio: role === "target" && row.records_audio === true,
+      ...(byFile ? { byFile } : {}),
       ...(row.archived_at != null && row.archived_at !== "" ? { archived: true } : {}),
     }
     let lanes = listed.get(row.project_id)
@@ -2988,11 +3053,6 @@ export const DEFAULT_TERMBASE_EDIT_MIN_ROLE = 500 // ROLE.PROJECT_LEAD
  * only translated content opts out, and a project may still override it.
  */
 export const DEFAULT_COUNT_STRUCTURAL_CELLS = true
-
-export async function getOrgCountStructuralCells(env: Env, orgId: number): Promise<boolean> {
-  const settings = await loadOrgSettingsBlob(env, orgId)
-  return countStructuralCellsFromSettings(settings)
-}
 
 function countStructuralCellsFromSettings(settings: Record<string, unknown>): boolean {
   const raw = settings.countStructuralCells

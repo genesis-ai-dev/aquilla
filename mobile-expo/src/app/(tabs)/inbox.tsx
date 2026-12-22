@@ -22,6 +22,9 @@ import { notify } from '../../components/toast'
 import { ROLE_NAME, type Notice, type NoticeKind } from '../../data/server'
 import { useApp, useSession } from '../../state/app'
 import { openPlace } from '../../state/open'
+import { useIslandSpace } from '../../components/IslandTabs'
+import { holdMenu } from '../../components/hold'
+import { ListStateLine, RowsSkeleton } from '../../components/Skeletons'
 
 const KIND: Record<NoticeKind, { icon: LucideIcon; tone: 'accent' | 'success' | 'audio'; words: string }> = {
   mention: { icon: AtSign, tone: 'accent', words: 'Mentions' },
@@ -34,6 +37,7 @@ type Show = 'all' | 'unread'
 type Kind = 'any' | NoticeKind
 
 export default function Inbox() {
+  const islandSpace = useIslandSpace()
   const session = useSession()
   const real = usePullRefresh()
   const { ui } = useApp()
@@ -73,7 +77,7 @@ export default function Inbox() {
         recycleItems
         refreshing={real.refreshing}
         onRefresh={() => void real.refresh()}
-        contentContainerStyle={{ paddingBottom: 96 }}
+        contentContainerStyle={{ paddingBottom: islandSpace + 56 }}
         ListHeaderComponent={
           <View className="gap-2 px-4 pb-2">
             {invitations.length > 0 ? (
@@ -82,7 +86,7 @@ export default function Inbox() {
               </Group>
             ) : null}
             <Text className="px-1 font-sans text-sm leading-5 text-muted">
-              {`${show === 'unread' ? 'Unread' : 'Everything'}${kind !== 'any' ? ` · ${KIND[kind].words}` : ''} · ${session.unreadCount} unread`}
+              {`${show === 'unread' ? 'Unread' : 'Everything'}${kind !== 'any' ? ` · ${KIND[kind].words}` : ''}${session.noticesState === 'known' ? ` · ${session.unreadCount} unread` : ''}`}
             </Text>
           </View>
         }
@@ -90,7 +94,21 @@ export default function Inbox() {
           const k = KIND[n.kind]
           return (
             <View className="mx-4 mb-3 flex-row items-start rounded-3xl bg-surface shadow-surface">
-              <Pressable accessibilityRole="button" onPress={() => openNotice(n)} className="min-w-0 flex-1 flex-row gap-3 py-4 pl-4 active:opacity-70">
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => openNotice(n)}
+                // Hold for the notification's actions (q302: no ⋯ on rows)
+                onLongPress={() => {
+                  setNoticeId(n.id)
+                  void noticeSheet.current?.present()
+                }}
+                accessibilityHint="Hold for its actions"
+                {...holdMenu(() => {
+                  setNoticeId(n.id)
+                  void noticeSheet.current?.present()
+                })}
+                className="min-w-0 flex-1 flex-row gap-3 rounded-3xl py-4 pl-4 pr-4 active:bg-default"
+              >
                 <IconBadge icon={k.icon} tone={k.tone} />
                 <View className="min-w-0 flex-1">
                   <Text className={`font-sans text-base leading-6 text-foreground ${n.read ? '' : 'font-semibold'}`}>{n.text}</Text>
@@ -105,21 +123,14 @@ export default function Inbox() {
                   </View>
                 </View>
               </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Notification actions"
-                onPress={() => {
-                  setNoticeId(n.id)
-                  void noticeSheet.current?.present()
-                }}
-                className="mr-1 mt-2 h-11 w-11 items-center justify-center active:opacity-60"
-              >
-                <Icon icon={Ellipsis} />
-              </Pressable>
             </View>
           )
         }}
         ListEmptyComponent={
+          // Not "all caught up" before the server has answered
+          session.noticesState !== 'known' ? (
+            session.noticesState === 'loading' ? <View className="px-4"><RowsSkeleton rows={3} /></View> : <ListStateLine state={session.noticesState} what="Notifications" />
+          ) : (
           <View className="items-center gap-3">
             <Empty>{all.length === 0 ? 'You’re all caught up. Mentions, replies and work handed to you show up here.' : 'Nothing here with these filters.'}</Empty>
             {on > 0 ? (
@@ -134,11 +145,12 @@ export default function Inbox() {
               </Button>
             ) : null}
           </View>
+          )
         }
       />
 
-      {/* Thumb zone: Filters and the Inbox's ⋯ */}
-      <View className="absolute inset-x-0 bottom-0 flex-row gap-3 bg-background px-4 pb-3 pt-2">
+      {/* Thumb zone: Filters and the Inbox's ⋯, floating just above the tab island (q292) */}
+      <View className="absolute inset-x-0 flex-row gap-3 px-4" style={{ bottom: islandSpace - 8 }}>
         <Button variant="secondary" className="flex-1" onPress={() => void filterSheet.current?.present()}>
           <Icon icon={ListFilter} tone="accent" size={18} />
           <Button.Label>{on > 0 ? `Filters (${on} on)` : 'Filters'}</Button.Label>

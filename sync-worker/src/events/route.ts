@@ -91,6 +91,12 @@ import {
 import { effectiveMediaSettings } from './media-settings'
 import { makeRequestCache } from './request-cache'
 import type { WritePathSettings } from './write-path-settings'
+import {
+  buildImportValidationStmts,
+  importValidationRefusal,
+  isValidatedOnImport,
+  withoutImportValidation,
+} from './import-validation'
 import { dbFailureInfo, reportServerRejections } from './rejection-telemetry'
 import { reportStaleSiblings } from './stale-sibling-telemetry'
 import { loadOrgValidationDefaults, type OrgValidationDefaults } from '../../../db/shared/validation-threshold'
@@ -378,21 +384,29 @@ interface CellKey {
   cellId: string
 }
 
-function cellKeyOf(projectId: string, fileId: string, cellId: string): string {
-  return `${projectId}\0${fileId}\0${cellId}`
+/**
+ * AQU-2459 Phase B: the kinds whose projection UPDATEs the cell's
+ * `side = 'source'` row, so on a virtual source file (no source rows until
+ * one is touched) the row must be seeded from the manifest first. A character
+ * (`cast.assign`, from a character sheet, a Dub taking its subtitles'
+ * characters, or the cast picker) and a typed label (`cell.label.set`) write
+ * that row too; without the seed they were accepted and then lost.
+ */
+export function seedsVirtualSourceRow(kind: string): boolean {
+  if (kind.startsWith('source.cell.')) return kind !== 'source.cell.create'
+  return (
+    kind === 'cell.audio.attach' ||
+    kind === 'cast.assign' ||
+    kind === 'cell.label.set' ||
+    // Timing edits write the source-side row too: without it a moved line
+    // (or one lane's timing) on a freshly imported file is lost on reload.
+    kind === 'cell.retime' ||
+    kind === 'cell.lane.retime'
+  )
 }
 
-/**
- * Kinds whose projection writes `UPDATE cells ... WHERE side = 'source'`.
- * On a virtual source file that row is not in Postgres until this request
- * seeds it from the manifest. `cast.assign` and `cell.label.set` do not
- * start with `source.cell.`, so they used to match zero rows: the event
- * was logged, the cast was saved, and the line stayed unassigned (AQU-2876).
- */
-function eventSeedsVirtualSourceRow(kind: string): boolean {
-  if (kind === 'source.cell.create') return false
-  if (kind.startsWith('source.cell.')) return true
-  return kind === 'cell.audio.attach' || kind === 'cast.assign' || kind === 'cell.label.set'
+function cellKeyOf(projectId: string, fileId: string, cellId: string): string {
+  return `${projectId}\0${fileId}\0${cellId}`
 }
 
 /**
@@ -1200,10 +1214,10 @@ export async function handleEventsWriteRequest(
       chainCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
     }
     // AQU-2459 Phase B: non-chained source mutations (e.g. source.cell.visibility.set,
-    // source.cell.metadata.patch, source.cell.reanchor, cell.audio.attach,
-    // cast.assign, cell.label.set) still UPDATE cells WHERE side = 'source'
-    // and must materialize a sparse overlay row when the file is virtual.
-    if (typeof e.kind === 'string' && eventSeedsVirtualSourceRow(e.kind)) {
+    // source.cell.metadata.patch, source.cell.reanchor, cell.audio.attach) still
+    // UPDATE cells WHERE side = 'source' and must materialize a sparse overlay
+    // row when the file is virtual.
+    if (typeof e.kind === 'string' && seedsVirtualSourceRow(e.kind)) {
       virtualSeedCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
     }
     // FRO-476: local source.cell.commit is the kind the live-mode lock
@@ -2122,6 +2136,21 @@ export async function handleEventsWriteRequest(
     }
 
     if (rawEvent.kind === 'target.cell.commit' && candidate.fileId && candidate.cellId) {
+      // AQU-2997: an import's commit may ask to be validated as it lands. The
+      // validation role floor and the named-validator list decide that here;
+      // a refused flag is removed before the event is stored, so the commit
+      // still saves and simply arrives unvalidated. Self-validation is not
+      // consulted (see events/import-validation.ts for why).
+      let importValidated = isValidatedOnImport(candidate.payload)
+      if (importValidated) {
+        const settings = await readProjectSettings(rawEvent.projectId)
+        if (importValidationRefusal(settings, callerRole, callerUsername) !== null) {
+          importValidated = false
+          const stripped = withoutImportValidation(authResult.event.event.payload)
+          candidate.payload = stripped
+          authResult.event.event.payload = stripped
+        }
+      }
       const targetEvent = candidate as PersistedEvent<'target.cell.commit'>
       const laneTag = laneOfEvent(targetEvent.kind, targetEvent.payload)
       const chainSlot =
@@ -2152,7 +2181,13 @@ export async function handleEventsWriteRequest(
         dirtyEntry: {
           project: targetEvent.projectId,
           file: targetEvent.fileId!,
-          tables: new Set<ProjectionTable>(updateProjection ? ['events', 'cells', 'files'] : ['events']),
+          tables: new Set<ProjectionTable>(
+            !updateProjection
+              ? ['events']
+              : importValidated
+                ? ['events', 'cells', 'files', 'cell_validators']
+                : ['events', 'cells', 'files'],
+          ),
         },
         author: authResult.event.claims.username,
         viaExternal: authResult.event.claims.src === 'external',
@@ -2211,7 +2246,7 @@ export async function handleEventsWriteRequest(
       updateProjection &&
       rawEvent.fileId &&
       rawEvent.cellId &&
-      eventSeedsVirtualSourceRow(rawEvent.kind)
+      seedsVirtualSourceRow(rawEvent.kind)
     ) {
       const ck = cellKeyOf(rawEvent.projectId, rawEvent.fileId, rawEvent.cellId)
       if (unmaterializedVirtualSources.has(ck)) {
@@ -2531,6 +2566,11 @@ export async function handleEventsWriteRequest(
             db,
             projected.map((g) => g.bulkTargetCommit!.event),
           ),
+        )
+        // AQU-2997: validate the import's commits in this same transaction.
+        // Appended last so `bulkMeta`'s statement indexes above stay true.
+        bulkStmts.push(
+          ...buildImportValidationStmts(db, projected.map((g) => g.bulkTargetCommit!.event)),
         )
       }
 

@@ -8,6 +8,7 @@ export const audio = defineNamespace({
     // NewVoiceModal — create/edit a voice (TTS engine config, a ready-made
     // character, or a voice trained from a real person's recordings).
     "audio.newVoice.createLabel": "New voice",
+    "audio.voices.importCharacterSheet": "Import character sheet",
     "audio.newVoice.titleEdit": "Edit voice",
     "audio.newVoice.tabTts": "TTS voice",
     "audio.newVoice.tabClone": "Clone voice",
@@ -209,6 +210,15 @@ export const audio = defineNamespace({
     "audio.playbackBar.playbackSpeed": "Playback speed",
     "audio.playbackBar.unmute": "Unmute",
     "audio.playbackBar.mute": "Mute",
+    // Sam, Dec 7: the play bar's settings button (speed and "Play through").
+    "audio.playbackBar.playSettings": "Play settings",
+    "audio.playbackBar.speedBackToNormal": "Back to 1×",
+    "audio.playbackBar.playThroughChapters": "Play through chapters",
+    "audio.playbackBar.playThroughChaptersOn": "When a chapter ends, Play carries on into the next one.",
+    "audio.playbackBar.playThroughChaptersOff": "Play stops at the end of each chapter.",
+    "audio.playbackBar.playThroughMilestones": "Play through milestones",
+    "audio.playbackBar.playThroughMilestonesOn": "When a milestone ends, Play carries on into the next one.",
+    "audio.playbackBar.playThroughMilestonesOff": "Play stops at the end of each milestone.",
     // AQU-2434 (review, Nov 9): the speaker's tooltip, one whole sentence for
     // each thing it can silence. It was the verb above with English words
     // glued on after it, which no translation could reach. The two bare verbs
@@ -256,6 +266,10 @@ export const audio = defineNamespace({
     "audio.recordingModal.readAloudLabel": "Read aloud",
     "audio.recordingModal.editTextTooltip": "Edit this text",
     "audio.recordingModal.notTranslated": "not translated",
+    // COMEANDSEE slice 2 (board 81 C): a line with no text and none paired.
+    "audio.recordingModal.generateWith": "Generate with {voice}",
+    "audio.recordingModal.originPulled": "pulled from a reference",
+    "audio.recordingModal.originTrimmed": "pulled from a reference, then trimmed",
     "audio.recordingModal.countingHint": "Recording starts in…",
     "audio.recordingModal.countingGo": "GO",
     "audio.recordingModal.recordingStatus": "Recording",
@@ -305,20 +319,20 @@ export const audio = defineNamespace({
     "audio.recordingModal.lineCounterVeryShort":
       "{index} / {total} · window {seconds}s · very short",
     "audio.tts.voicedSeveral": plural({
-      one: "Voiced {count} heard line",
-      other: "Voiced {count} heard lines",
+      one: "Voiced {count} paired line",
+      other: "Voiced {count} paired lines",
     }),
     "audio.tts.voicedSeveralDetail":
-      "This subtitle is performed by several heard lines, so each one was given the whole subtitle. Trim them to fit.",
+      "This line is paired with several lines, so each one was given its whole text. Trim them to fit.",
     "audio.tts.mixedCharacters": plural({
-      one: "{count} heard line had more than one character",
-      other: "{count} heard lines had more than one character",
+      one: "{count} paired line had more than one character",
+      other: "{count} paired lines had more than one character",
     }),
     "audio.tts.mixedCharactersDetail":
       "Each was voiced as the character on its first line. Check them if the wrong voice would matter.",
     "audio.tts.siblingFailed": plural({
-      one: "{count} heard line could not be voiced",
-      other: "{count} heard lines could not be voiced",
+      one: "{count} paired line could not be voiced",
+      other: "{count} paired lines could not be voiced",
     }),
     "audio.tts.siblingFailedDetail":
       "The clip you played was saved. Delete it and press the button again to retry the rest.",
@@ -432,6 +446,8 @@ export const audio = defineNamespace({
     "audio.library.customEngineLabel": "Custom",
     "audio.library.trainingEngineLabel": "Training",
     "audio.library.trainingFailedLabel": "Training failed",
+    // AQU-3007: export a voice's settings to a .txt file.
+    "audio.library.exportSettings": "Export settings…",
 
     // A plain "Replace" button (GenerateOverwriteDialog, onboarding's saved
     // key, the Clone voice tab's clip).
@@ -478,6 +494,8 @@ export const audio = defineNamespace({
     // AQU-1681: hosted transcription allows 60 requests per 15 minutes; a
     // batch that reaches it waits and carries on by itself.
     "audio.bulkProgress.waitingForLimit": "Transcription limit reached, continuing at {time}",
+    // AQU-2836: the connection went; the batch goes on by itself when it is back.
+    "audio.bulkProgress.waitingForConnection": "Waiting for connection…",
     // AQU-2375: the end of a transcription run says how many rows landed and
     // how many did not, and a run a page reload stopped is carried on.
     "audio.transcribeRun.progressSections": plural({
@@ -539,6 +557,12 @@ export const audio = defineNamespace({
     }),
     "audio.lineWords.staysWhole": "It stays one line, with the words it has, until every minute is transcribed.",
     "audio.lineWords.stopping": "Stopping \"{name}\" after this minute…",
+    // AQU-2837: before the first minute is sent, the recording (often a
+    // film) is read: downloaded when it is not on this device, then decoded.
+    "audio.lineWords.reading": "Reading \"{name}\"…",
+    "audio.lineWords.readingBytes": "{received} of {total}",
+    "audio.lineWords.preparing": "Getting the sound ready…",
+    "audio.lineWords.readStopped": "Stopped. \"{name}\" is still one line.",
     "audio.lineWords.stopped": plural({
       one: "Stopped transcribing \"{name}\" — {done} of {count} minute done.",
       other: "Stopped transcribing \"{name}\" — {done} of {count} minutes done.",
@@ -906,6 +930,11 @@ export const audio = defineNamespace({
 
     // play-queue — multi-cell playback queue error, shown in VoicePlaybackBar.
     "audio.error.queueLoadFailed": "Audio failed to load",
+    // play-queue — AQU-2501: playback waited for part of a line that never
+    // arrived (or will not play), and carried on without it.
+    "audio.hold.skipped": "Part of {line} didn't load in time, so playback went on without it.",
+    "audio.hold.lineNumber": "line {n}",
+    "audio.hold.tapToHear": "Your device paused the sound. Press Play to carry on.",
 
     // transcribe.ts — guard-clause errors before a per-cell transcription
     // attempt starts, categorized and shown via CellTranscribeBadge.
@@ -1062,6 +1091,7 @@ export const audio = defineNamespace({
           "the filled-star button in the voice editor's footer (no visible label). " +
           "Noun, not a verb.",
       },
+      "audio.voices.importCharacterSheet": { description: "Link-style button under 'New voice' in the Voices panel: imports a spreadsheet that says which character speaks each line (and whether the camera is on them), matched to the file's lines by time.", maxLength: 32 },
       "audio.newVoice.createLabel": {
         description:
           "Label meaning 'start creating a new voice'. Used twice with the same " +
@@ -1857,8 +1887,8 @@ export const audio = defineNamespace({
       },
       "audio.playbackBar.playbackSpeed": {
         description:
-          "Tooltip for the speed control button (labelled e.g. '1x', '1.5x') that " +
-          "opens a menu of playback speeds.",
+          "Label of the playback speed slider in the play bar's settings panel " +
+          "(and its accessible name).",
       },
       "audio.playbackBar.unmute": {
         description:
@@ -1869,6 +1899,38 @@ export const audio = defineNamespace({
         description:
           "Tooltip and accessible name for the volume button when audio is " +
           "currently audible (pressing it mutes).",
+      },
+      "audio.playbackBar.playSettings": {
+        description:
+          "Tooltip and accessible name of the play bar's settings button (a sliders " +
+          "icon). It opens a small panel with the playback speed and the 'Play through' switch.",
+      },
+      "audio.playbackBar.speedBackToNormal": {
+        description:
+          "Small link in the play settings panel, beside the speed, shown when the speed " +
+          "is not normal. It sets the playback speed back to normal (1×). Keep the '×'.",
+      },
+      "audio.playbackBar.playThroughChapters": {
+        description:
+          "Label of a switch in the play settings panel, on a book of the Bible: when on, " +
+          "playback continues from the end of one chapter into the next.",
+      },
+      "audio.playbackBar.playThroughChaptersOn": {
+        description: "Explanation under the 'Play through chapters' switch while it is on.",
+      },
+      "audio.playbackBar.playThroughChaptersOff": {
+        description: "Explanation under the 'Play through chapters' switch while it is off.",
+      },
+      "audio.playbackBar.playThroughMilestones": {
+        description:
+          "Label of a switch in the play settings panel, on a file divided into milestones " +
+          "(sections a person marks in the file): when on, playback continues from one milestone into the next.",
+      },
+      "audio.playbackBar.playThroughMilestonesOn": {
+        description: "Explanation under the 'Play through milestones' switch while it is on.",
+      },
+      "audio.playbackBar.playThroughMilestonesOff": {
+        description: "Explanation under the 'Play through milestones' switch while it is off.",
       },
       "audio.playbackBar.mutePlayback": {
         description:
@@ -2127,6 +2189,22 @@ export const audio = defineNamespace({
           "caption. Clicking it closes the recorder and puts the cursor in this line's " +
           "translation in the editor, so a mistake in the script can be fixed right away.",
       },
+      "audio.recordingModal.generateWith": {
+        description:
+          "Button beside Upload in the recording window: make this line's take with a synthetic voice instead " +
+          "of recording it, reading the text shown above.",
+        placeholders: { voice: "The voice's name, e.g. Hadi" },
+      },
+      "audio.recordingModal.originPulled": {
+        description:
+          "Small note under the text to read in the recording window: the line's own words were pulled (copied) " +
+          "from the paired lines of a reference file (another file shown beside this one) and not changed since.",
+      },
+      "audio.recordingModal.originTrimmed": {
+        description:
+          "Small note under the text to read in the recording window: the line's own words were pulled (copied) " +
+          "from the paired lines of a reference file and then edited, usually shortened to fit the line.",
+      },
       "audio.recordingModal.notTranslated": {
         description:
           "Italic placeholder shown instead of the read-aloud script when the line " +
@@ -2259,8 +2337,8 @@ export const audio = defineNamespace({
       "audio.tts.voicedSeveral": {
         description:
           "Toast title after one press of a line's voice button generated more " +
-          "than one clip, which happens when the subtitle is performed by " +
-          "several heard lines (about 8% of lines). Only one clip can be played " +
+          "than one clip, which happens when the line is paired with " +
+          "several lines of another file. Only one clip can be played " +
           "back, so without this the rest are invisible work. The count is how " +
           "many were actually written, not how many were attempted.",
         placeholders: { count: "How many clips were generated. Always 2 or more." },
@@ -2268,18 +2346,18 @@ export const audio = defineNamespace({
       "audio.tts.voicedSeveralDetail": {
         description:
           "Toast body for the above: why there is more than one clip, and what " +
-          "to do about it — each clip says the whole subtitle rather than just " +
+          "to do about it — each clip says the whole line rather than just " +
           "its own line's share, so they need trimming.",
       },
       "audio.tts.mixedCharacters": {
         description:
-          "Toast title after a bulk voice generation, when a heard line was " +
-          "performed by subtitle lines with DIFFERENT characters assigned. " +
-          "Measured on the client's own episode: 96 heard lines cover two or " +
-          "more subtitles, of which 5 disagree about the character. The run " +
+          "Toast title after a bulk voice generation, when a paired line was " +
+          "paired with lines of another file that have DIFFERENT characters assigned. " +
+          "Measured on a real episode: 96 such lines cover two or " +
+          "more lines, of which 5 disagree about the character. The run " +
           "generates in the first line's character (Sam's ruling) and reports " +
           "the rest here rather than silently choosing.",
-        placeholders: { count: "How many heard lines had disagreeing characters." },
+        placeholders: { count: "How many paired lines had disagreeing characters." },
       },
       "audio.tts.mixedCharactersDetail": {
         description:
@@ -2289,11 +2367,11 @@ export const audio = defineNamespace({
       "audio.tts.siblingFailed": {
         description:
           "Error toast after one press of a line's voice button, when the " +
-          "subtitle is performed by several heard lines and some of the extra " +
+          "line is paired with several lines of another file and some of the extra " +
           "clips failed to generate. The primary clip succeeded (the user just " +
           "heard it), so without this the failure is invisible and those lines " +
-          "stay silent in the dub.",
-        placeholders: { count: "How many heard lines failed." },
+          "stay silent.",
+        placeholders: { count: "How many paired lines failed." },
       },
       "audio.tts.siblingFailedDetail": {
         description:
@@ -3059,6 +3137,18 @@ export const audio = defineNamespace({
         description:
           "Progress toast title right after someone pressed Cancel on a recording that is " +
           "being transcribed a minute at a time. The minute already sent finishes, then it stops.",
+        placeholders: { name: "The recording's file name." },
+      },
+      "audio.lineWords.reading": {
+        description: "Progress toast title while a recording (often a film) is downloaded and prepared, before it is transcribed.",
+        placeholders: { name: "The recording's file name." },
+      },
+      "audio.lineWords.readingBytes": {
+        description: "Under that toast title: how much of the recording has been downloaded.",
+        placeholders: { received: "Amount downloaded, already formatted with its unit (e.g. 12.0 MB).", total: "The recording's size, already formatted with its unit." },
+      },
+      "audio.lineWords.readStopped": {
+        description: "Toast after someone pressed Cancel while the recording was still being read: nothing was transcribed and it was not split.",
         placeholders: { name: "The recording's file name." },
       },
       "audio.lineWords.stopped": {
@@ -4007,6 +4097,27 @@ export const audio = defineNamespace({
         description:
           "Internal error message on a thrown AudioError when both the streamed " +
           "playback URL and the full-bytes fallback fail to play.",
+      },
+      "audio.hold.skipped": {
+        description:
+          "Toast after timeline playback waited about six seconds for part of a line " +
+          "(its take, a take on another track, or the original recording under it) " +
+          "that did not arrive, and then carried on without it. {line} is the line's " +
+          "own label (for example a verse reference) or audio.hold.lineNumber.",
+        placeholders: { line: "The line's own label, e.g. 'Ruth 1:8', or 'line 12' (audio.hold.lineNumber)." },
+      },
+      "audio.hold.lineNumber": {
+        description:
+          "How a line is named inside audio.hold.skipped when it has no label of its " +
+          "own: the number the editor's table shows for it (or its position in the " +
+          "file, counting from 1). Lowercase, mid-sentence.",
+        placeholders: { n: "The number the table shows for the line, e.g. '12' (or its position, counting from 1)." },
+      },
+      "audio.hold.tapToHear": {
+        description:
+          "Toast when the device stopped the app's sound (a phone call, the tab " +
+          "sent to the background) and timeline playback is waiting: pressing Play " +
+          "lets the browser start the sound again.",
       },
       "audio.error.queueLoadFailed": {
         description:

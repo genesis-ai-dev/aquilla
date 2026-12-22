@@ -377,8 +377,6 @@
     --lg-s-ink: oklch(0.25 0.03 90);
     --lg-ev: oklch(0.58 0.15 252);
     --lg-ev-ink: #ffffff;
-    --lg-part: oklch(0.80 0.14 75);
-    --lg-part-ink: oklch(0.28 0.05 60);
     --lg-groove: oklch(0.86 0.004 264);
     --lg-fill: oklch(0.55 0.01 264);
     --lg-thumb: #ffffff;
@@ -471,8 +469,6 @@
     --lg-s-ink: oklch(0.22 0.03 90);
     --lg-ev: oklch(0.62 0.14 252);
     --lg-ev-ink: #ffffff;
-    --lg-part: oklch(0.78 0.14 75);
-    --lg-part-ink: oklch(0.22 0.05 60);
     --lg-groove: oklch(0.22 0.008 264);
     --lg-fill: oklch(0.72 0.01 264);
     --lg-thumb: oklch(0.82 0.005 264);
@@ -662,6 +658,13 @@
   html[data-app-frame],
   html[data-app-frame] body {
     overflow: hidden;
+  }
+  /* Let wrapped notices take their natural height. Only the full-screen
+     shell shrinks into the remaining space. Document routes scroll normally. */
+  html[data-app-frame="true"] #root:has(> [data-slot="app-banners"]:not(:empty)) {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
   }
   html.dark {
     color-scheme: dark;

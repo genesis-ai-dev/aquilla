@@ -9,6 +9,7 @@
 // at runtime in Safari/Firefox: undefined must mean "warm normally".
 
 import { getQueueState } from "./play-queue"
+import { saveDataOn } from "@/lib/net/save-data"
 
 export type WarmGate =
   | { kind: "stop"; reason: "metered" | "slow" } // give up the sweep
@@ -45,7 +46,8 @@ function connection(): NetworkInformationLike | null {
  */
 export function warmGate(): WarmGate {
   const conn = connection()
-  if (conn?.saveData === true) return { kind: "stop", reason: "metered" }
+  // AQU-2836: the app's Save data switch counts as the browser's Data Saver.
+  if (conn?.saveData === true || saveDataOn()) return { kind: "stop", reason: "metered" }
   const et = conn?.effectiveType
   if (et === "slow-2g" || et === "2g") return { kind: "stop", reason: "slow" }
   const queue = getQueueState()

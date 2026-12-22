@@ -13,6 +13,7 @@ export type {
 } from "./core-types"
 // Also needed in local type positions below, not just re-exported.
 import type { CellUnit } from "./core-types"
+import type { OrgFileLinkMeta } from "../../../shared/org-files"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { PersistedTrackOverrides } from "@/lib/timeline/tracks"
 import type { CameraState } from "@/lib/sync/cells-read-types"
@@ -1082,6 +1083,21 @@ export interface FileReference {
    */
   timingMode?: AudioTimingMode | null
   /**
+   * The file's OWN Delivers, overriding its language's for this file only
+   * (question 276, Sam, Dec 10: as a project overrides its organization's
+   * defaults). Stored in files.meta JSON (`file.delivers.set`). Absent or
+   * null ⇒ the file delivers its language's choice; see `fileDelivers` in
+   * src/lib/lanes/file-delivers.ts.
+   */
+  delivers?: import("@/lib/lanes/lane-delivers").LaneDelivers | null
+  /**
+   * The other files of the project this file shows beside its own lines, as
+   * read-only reference rows, added in the References panel. Stored in
+   * files.meta JSON (`file.references.set`). Separate from `anchorFileId`,
+   * the import's dubbing link. See src/lib/files/file-references.ts.
+   */
+  references?: string[]
+  /**
    * What the audio-VTT import did about drift, for an audio-cue sibling:
    * `scale` 1.001 means the cues were stretched to match the reference, and the
    * fps labels are present only when both rates could actually be named. Read
@@ -1108,6 +1124,8 @@ export interface FileReference {
    * (audio/video, Codex-migrated, pre-sidecar).
    */
   hasOriginalSource?: boolean
+  /** Provenance when this project file was linked and imported from Organization files. */
+  orgFileLink?: OrgFileLinkMeta
   /**
    * The files-table `role` column. `"source"` for every ordinary import — the
    * value that matters is `"audio-cues"` (see `AUDIO_CUES_ROLE`), which marks a
@@ -1181,9 +1199,42 @@ export function isAudioCueFile(file: Pick<FileReference, "role"> | null | undefi
   return file?.role === AUDIO_CUES_ROLE
 }
 
+/**
+ * AQU-2488 (second review, Nov 9): does the file `fileId` carry an audio cue
+ * file? Read off the project's own file list — the projects read
+ * (`/api/v2/projects`), which alone sends the hidden cue files, with their
+ * role and the file they time — the way the workspace learns it, and the way
+ * Data egress now learns it too. (The files listing leaves cue files out.)
+ */
+export function hasAudioCueFile(
+  files: readonly { role?: string | null; anchorFileId?: string | null }[] | null | undefined,
+  fileId: string | null | undefined,
+): boolean {
+  return Boolean(fileId) && (files ?? []).some((f) => isAudioCueFile({ role: f.role ?? undefined }) && f.anchorFileId === fileId)
+}
+
 /** Internal cue files appear as tracks in their parent media timeline. */
 export function isHiddenTimelineFile(file: Pick<FileReference, "role"> | null | undefined): boolean {
   return isAudioCueFile(file) || file?.role === TIMELINE_CONTENT_ROLE || isExtensionDataFile(file)
+}
+
+/**
+ * Whether the workspace's file list shows this file. (COMEANDSEE slice 1;
+ * review Dec 8)
+ *
+ * Everything `isHiddenTimelineFile` hides stays hidden — the "Import Source
+ * cues" companion (AQU-646) above all, whose lines and takes its file draws
+ * as its own. The one exception is in the data, not in a kind of file: an
+ * audio cue file that has been given references (an older dubbing episode's
+ * Dub, which the conversion gives its Subtitles file as a reference) is a
+ * file of its own, listed and opened like any file.
+ *
+ * Only the workspace's own list uses this. The org-level surfaces (overview,
+ * zip export, search, trash, project card) keep `isHiddenTimelineFile`.
+ */
+export function isListedFile(file: Pick<FileReference, "role" | "references"> | null | undefined): boolean {
+  if (isAudioCueFile(file)) return (file?.references?.length ?? 0) > 0
+  return !isHiddenTimelineFile(file)
 }
 
 /** Smart Extensions apiRev 7: an extension's own data file — hidden like the
@@ -1395,6 +1446,9 @@ export interface CellHistoryEntry {
   source: "human" | "llm"
   author: string
   validated: boolean
+  /** AQU-2997: `validated` because the import that wrote this text validated
+   *  it as it landed, and nobody has changed that decision since. */
+  validatedOnImport?: boolean
   /**
    * Example cells used at generation time. Legacy entries store `string[]`
    * (cell IDs, unweighted); new entries store `WeightedExample[]`. The
@@ -1478,16 +1532,6 @@ export interface ProjectSnapshot {
   schemaVersion?: number  // NEW — omitted/1 = pre-M9, 2 = M9+
   files: SnapshotFile[]
   projectRecord: ProjectRecord
-}
-
-export interface VideoAttachment {
-  videoUrl?: string
-  videoLocalFileId?: string
-  videoFileName?: string
-  // Seconds to shift cue-space relative to raw video time. Example: if the
-  // video has 5s of intro before subtitles should start, set to 5 — a cue at
-  // "00:00:01" will display at video time 6s.
-  videoStartOffset?: number
 }
 
 export interface ProjectOrigin {

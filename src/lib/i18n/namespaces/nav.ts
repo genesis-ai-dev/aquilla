@@ -315,6 +315,9 @@ export const nav = defineNamespace({
     "nav.tabStrip.closeTab": "Close {label}",
     "nav.tabStrip.untitledFile": "Untitled file",
 
+    // -- FileRow --
+    "nav.fileRow.linkedFromOrgFiles": "Linked from organization files",
+
     // -- sidebar/FileSectionGrid: per-section rows under an expanded file --
     "nav.fileSectionGrid.progressUnavailable": "Progress unavailable.",
     "nav.fileSectionGrid.sectionProgressTooltip":
@@ -379,6 +382,8 @@ export const nav = defineNamespace({
     "nav.fileRow.collapse": "Collapse",
     "nav.fileRow.expand": "Expand",
     "nav.fileRow.importedAsTooltip": "{name} (imported as {originalName})",
+    "nav.fileRow.linksTo": "Links to {name}",
+    "nav.fileRow.linkedFrom": "Linked from {name}",
     "nav.fileRow.progressAriaLabel": "{translated}% translated, {validated}% validated",
     "nav.fileRow.audioProgressAriaLabel": "{recorded}% recorded, {audioValidated}% audio validated",
     "nav.fileRow.progressWithAudioAriaLabel":
@@ -401,6 +406,7 @@ export const nav = defineNamespace({
     "nav.fileList.noFilesImported": "No files imported yet.",
     "nav.fileList.expandGroup": "Expand {group}",
     "nav.fileList.collapseGroup": "Collapse {group}",
+    "nav.fileList.joinedCount": plural({ one: "{count} file", other: "{count} files" }),
     "nav.fileList.renameGroup": "Rename {group}",
     "nav.fileList.ungroupedLabel": "Ungrouped",
     "nav.fileList.jumpToTestament": "Jump to testament",
@@ -1551,6 +1557,19 @@ export const nav = defineNamespace({
       "nav.fileRow.expand": {
         description: "Accessible name for the chevron toggle in its collapsed state.",
       },
+      "nav.fileRow.linksTo": {
+        description:
+          "Tooltip on the small link mark after a subtitle file's name in the sidebar: " +
+          "this subtitle file is linked to a dub file (the dubbing workflow; the dub file " +
+          "takes its text and characters from it). Short.",
+        placeholders: { name: "The linked dub file's name (user content)." },
+      },
+      "nav.fileRow.linkedFrom": {
+        description:
+          "Tooltip on the small link mark after a dub file's name in the sidebar: this dub " +
+          "file is linked from a subtitle file (the dubbing workflow). Short.",
+        placeholders: { name: "The subtitle file's name (user content)." },
+      },
       "nav.fileRow.importedAsTooltip": {
         description:
           "Tooltip on a file's name showing both its current (possibly renamed) name " +
@@ -1618,6 +1637,10 @@ export const nav = defineNamespace({
           "meaning the dimming carries visually. Both sentences matter: the second one " +
           "is what keeps it from being heard as a locked file.",
       },
+      "nav.fileRow.linkedFromOrgFiles": {
+        description:
+          "Tooltip and accessible label on a small link icon shown beside a file in the project sidebar when the file was linked from Organization files.",
+      },
       "nav.fileRow.notAssignedTooltip": {
         description:
           "Tooltip on a dimmed file row (AQU-894): this project uses assignments, the " +
@@ -1657,6 +1680,13 @@ export const nav = defineNamespace({
       "nav.fileList.collapseGroup": {
         description: "Mirrors nav.fileList.expandGroup for the currently-expanded state.",
         placeholders: { group: "The corpus/group's own label." },
+      },
+      "nav.fileList.joinedCount": {
+        description:
+          "Muted count at the right end of the row that groups files joined by a reference in the " +
+          "files sidebar (for example a dub file and its subtitles file). Says how many files the group holds.",
+        placeholders: { count: "How many files are in the group, usually 2." },
+        maxLength: 14,
       },
       "nav.fileList.renameGroup": {
         description:

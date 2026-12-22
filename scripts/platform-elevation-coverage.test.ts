@@ -390,7 +390,7 @@ const TARGET_LOOKUPS: Record<string, { fn: string; resolver: string; calls: numb
  * next pass reads them before re-deciding anything.
  */
 const LEDGER: Record<string, LedgerState> = {
-  // ── decides (20) ───────────────────────────────────────────────────────
+  // ── decides (36) ───────────────────────────────────────────────────────
   "_integration-helpers.ts": "decides", // OPS-49, for all three routers below
   "_contextual-helpers.ts": "decides", // OPS-60, for all five contextual/team routers below
   "access-links.ts": "decides",
@@ -399,6 +399,11 @@ const LEDGER: Record<string, LedgerState> = {
   "agent-connect.ts": "decides",
   "ai-smart-edits.ts": "decides", // OPS-64 (the feedback row that steers the scorer, at a VIEWER floor, and the paid /llm call billed to the PROJECT's org)
   "ai-transcript-cleanup.ts": "decides", // OPS-64 (a line-for-line copy of /llm's paid preamble, closed in the same pass)
+  "agent.ts": "decides", // OPS-65 (the run start: stages changesets, spends the "agent" rail, and carries role.level into the loop as stageCtx.roleLevel. GET /runs stays a read)
+  "chat.ts": "decides", // OPS-65 (the ONE that de-attributes rather than refusing: the role decides who pays, so stripping it drops the spend to org 0 instead of a tenant ledger)
+  "import-classify.ts": "decides", // OPS-65 (the paid classifier /llm call the smart-edits preamble was copied FROM)
+  "import-recording-names.ts": "decides", // OPS-65 (both halves: the paid ask, and the saved-rule writes whose project floor AND org-member check were each platform-winnable)
+  "transcription.ts": "decides", // OPS-65 (the paid "gpu" rail: POST /transcriptions and the warm-up. /status is the read, split inside memberMay — see PAID_RAIL_GATES)
   "changeset-approvals.ts": "decides", // OPS-47
   "email-change.ts": "decides", // AQU-957: moving an admin email grant requires active elevation; bootstrap grants require operator coordination.
   "credentials.ts": "decides", // OPS-44 (a PAT outlives the session)
@@ -440,7 +445,7 @@ const LEDGER: Record<string, LedgerState> = {
   "team.ts": "delegates", // 1 write: POST /team/messages
   "team-handoffs.ts": "delegates", // 2 writes: raise + assign/answer/resume
 
-  // ── undecided (30) — the open queue, not a clean bill ──────────────────
+  // ── undecided (18) — the open queue, not a clean bill ──────────────────
   // OPS-48's ranked remainder, with its write counts. source-linking.ts was
   // the head of this list and is now decided (OPS-51), then
   // termbase-subscriptions.ts (OPS-53), then member-scopes.ts (OPS-56), then
@@ -515,24 +520,19 @@ const LEDGER: Record<string, LedgerState> = {
   // ledger exists to keep visible, not a judgment that they are fine.
   "access-audit.ts": "undecided",
   "agent-sessions.ts": "undecided",
-  "agent.ts": "undecided",
   "ai-harmonize.ts": "undecided",
   "ai-passage-tags.ts": "undecided",
   "ai-seams.ts": "undecided",
   "aquifer.ts": "undecided",
   "billing-workspace.ts": "undecided",
   "billing.ts": "undecided",
-  "chat.ts": "undecided",
   "edit-history.ts": "undecided",
   "feedback.ts": "undecided",
-  "import-classify.ts": "undecided",
-  "import-recording-names.ts": "undecided", // #1763 (AQU-2302): resolves project + org roles, decides nothing
   "import-sandbox.ts": "undecided",
   "org-comments.ts": "undecided", // Read-only. Org and project roles can include platform power.
   "tools-build.ts": "undecided",
   "tools-web.ts": "undecided",
   "tools.ts": "undecided",
-  "transcription.ts": "undecided",
   "usage.ts": "undecided",
   "users.ts": "undecided",
 }
@@ -769,6 +769,69 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
     expect(sibling).not.toMatch(/\bresolveProjectRole\s*\(/)
   })
 
+  /**
+   * OPS-65: the same split across the five paid AI rails OPS-64 handed
+   * forward, pinned together because they are one CLASS and not five
+   * coincidences. Every one of them reads the payer off the project
+   * (`SELECT org_id FROM projects` → `admitPaidCall`/`creditGuard`) while the
+   * authority came from a resolver that hands a platform operator 700, so the
+   * two facts met in each of them.
+   *
+   * What this guard is for: a sixth paid rail added to any of these modules on
+   * the bare read resolver fails here, in the pass that adds it, instead of
+   * being found by the next grep. A changed count is not automatically a bug —
+   * a new genuine read moves `reads` — it is a prompt to say which resolver the
+   * new call site wanted.
+   *
+   * Two of the five keep a deliberate bare `resolveProjectRole`:
+   *   * agent.ts — GET /runs, a read-only acceptance rollup.
+   *   * transcription.ts — the read branch of `memberMay`, which serves BOTH
+   *     `POST …/warm` (starts a paid GPU container: a write) and
+   *     `GET …/status` (a read). That helper is why the decision could not
+   *     simply be moved inside it.
+   *
+   * transcription.ts also holds two `resolveProjectRoleShared` call sites for
+   * its SYNC_SECRET_KEY-authenticated internal twins. Those resolve a role for
+   * a userId the internal caller supplies, with no session that could be
+   * elevated, so they are outside this rule rather than exempt from it — which
+   * is why this pass gated two sites in that file and not the "four" the
+   * handed-forward note counted.
+   */
+  const PAID_RAIL_GATES: Record<string, { reads: number; writes: number }> = {
+    "import-classify.ts": { reads: 0, writes: 1 },
+    "import-recording-names.ts": { reads: 1, writes: 2 },
+    "transcription.ts": { reads: 1, writes: 2 },
+    "agent.ts": { reads: 1, writes: 1 },
+    "chat.ts": { reads: 0, writes: 1 },
+  }
+
+  it("the paid AI rails keep OPS-65's read/write resolver split", () => {
+    const actual: Record<string, { reads: number; writes: number }> = {}
+    for (const name of Object.keys(PAID_RAIL_GATES)) {
+      const src = sources.get(name)
+      expect(src, `${name} is pinned but not on disk`).toBeDefined()
+      const count = (symbol: string) =>
+        ((src as string).match(new RegExp(`\\b${symbol}\\s*\\(`, "g")) ?? []).length
+      actual[name] = {
+        reads: count("resolveProjectRole"),
+        writes: count("resolveProjectWriteRole"),
+      }
+    }
+    expect(actual).toEqual(PAID_RAIL_GATES)
+
+    // import-recording-names.ts is the one whose gate has TWO platform-winnable
+    // halves, and stripping only the project floor leaves it open: an operator
+    // who genuinely holds Project Lead on a tenant project clears that floor,
+    // and `getEffectiveOrgRole` then answers max(membership ?? 0, 700) for the
+    // org-member check that was supposed to stop them.
+    const names = sources.get("import-recording-names.ts") as string
+    expect(names).toContain("orgLevelWithoutUnelevatedAdmin(")
+
+    // And `canKeep` on the saved-rule READ must keep asking the write gate
+    // itself rather than mirroring its logic — mirroring is what let it drift.
+    expect(names).toMatch(/canKeep\s*=\s*\(await mayChangeSaved\(/)
+  })
+
 
   it("project-settings.ts keeps OPS-62's read/write gate split", () => {
     const src = sources.get("project-settings.ts") as string
@@ -847,8 +910,18 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
     // writes one voice or cast item at a time, and takes the de-escalated role
     // before the gates the settings PATCH applies to ttsSettings; 38 of 61.
     // 12-16: org-files.ts added, deciding on arrival (orgLevelWithoutUnelevatedAdmin + roleWithoutUnelevatedAdmin); 39 of 62.
+    // 12-21: OPS-65 closes the CLASS OPS-64 found rather than the next module
+    // by ranking — the five remaining paid AI rails that read the payer off
+    // `SELECT org_id FROM projects` while resolving authority with a bare
+    // `resolveProjectRole`: import-classify.ts, import-recording-names.ts,
+    // transcription.ts, agent.ts and chat.ts. Three were not floor swaps:
+    // chat.ts never refuses on the role (it decides WHO PAYS, so the strip
+    // de-attributes to org 0), import-recording-names.ts needed its ORG half
+    // stripped too (`getEffectiveOrgRole` answers max(membership, 700) for an
+    // operator, so gating only the project floor left the gate open), and
+    // transcription.ts's `memberMay` serves one write and one read; 44 of 62.
     expect({ decides: tally("decides"), delegates: tally("delegates"), undecided: tally("undecided") })
-      .toEqual({ decides: 31, delegates: 8, undecided: 23 })
+      .toEqual({ decides: 36, delegates: 8, undecided: 18 })
     expect(tally("decides") + tally("delegates") + tally("undecided")).toBe(
       Object.keys(LEDGER).length,
     )

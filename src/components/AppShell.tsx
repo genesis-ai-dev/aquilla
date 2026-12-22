@@ -25,12 +25,12 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
-import { useIsLgUp } from "@/hooks/useIsLgUp"
+import { useIsDockPinned } from "@/hooks/useIsLgUp"
 import { useAppFrame } from "@/hooks/useAppFrame"
 import { usePhoneTyping } from "@/hooks/usePhoneTyping"
 import { useAppShellTitlebar } from "@/hooks/useAppShellTitlebar"
 
-export { useIsLgUp } from "@/hooks/useIsLgUp"
+export { useIsDockPinned, useIsLgUp } from "@/hooks/useIsLgUp"
 
 // Project-wide z-index scale (Tailwind v4 dynamic):
 //   (no z) — in-flow chrome (workspace header, status bar, sidebar). It sits
@@ -41,7 +41,7 @@ export { useIsLgUp } from "@/hooks/useIsLgUp"
 //   z-20 — in-content floats (action rails, expansion glyphs)
 //   z-30 — fixed bottom action chips/bars (SelectionBar, AudioBulkProgressBanner)
 //          that float over the editor. AI model download/load uses a toast.
-//   z-40 — fixed overlay banners (PrivateMode, SyncFreeze), popovers, menus,
+//   z-40 — sticky app banners, popovers, menus,
 //          dropdowns, tooltips, autocomplete
 //   z-50 — modals, sheets, dialogs (+ their backdrops)
 //   z-60 — toasts / transient notices that must beat everything
@@ -207,10 +207,10 @@ export function AppShell({
   const snappedState = useRef<boolean | null>(null)
   const dockSizeRef = useRef<number | null>(null)
   const [videoHeight] = useState(() => readStoredVideoHeight())
-  const lgUp = useIsLgUp()
-  // Below lg (1024px), both org chrome and the editor dock hide in-flow and
-  // open from a PanelLeft control beside the breadcrumbs.
-  const mobileNav = Boolean(dockContent) && !lgUp
+  // Below lg (1024px), and on touch screens below 1280px (q332), the editor
+  // dock hides in-flow and opens from a PanelLeft control beside the breadcrumbs.
+  const dockPinned = useIsDockPinned()
+  const mobileNav = Boolean(dockContent) && !dockPinned
   const chromeCollapsed = Boolean(railCollapsed) && !mobileNav
   const [navOpen, setNavOpen] = useState(false)
   useEffect(() => {
@@ -248,8 +248,8 @@ export function AppShell({
   const phoneTyping = usePhoneTyping(frameRef)
 
   useEffect(() => {
-    if (lgUp) setNavOpen(false)
-  }, [lgUp])
+    if (dockPinned) setNavOpen(false)
+  }, [dockPinned])
 
   // Keep the resizable dock panel in sync with tab collapse/expand.
   useEffect(() => {

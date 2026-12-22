@@ -781,6 +781,7 @@ export const editor = defineNamespace({
     }),
     "editor.history.author": "by {author}",
     "editor.history.currentBadge": "Current",
+    "editor.history.validatedOnImport": "Validated on import",
     "editor.history.justNow": "Just now",
     "editor.history.yesterday": "Yesterday",
     "editor.history.currentMarker": "· current",
@@ -1172,6 +1173,54 @@ export const editor = defineNamespace({
     "editor.timeline.laneSourceAudioSub": "original speech",
     "editor.timeline.laneTargetAudio": "Target audio",
     "editor.timeline.laneTargetAudioSub": "takes · generated",
+    // COMEANDSEE batch 1 (board 9): a Dub file's rows, and the reference lane
+    // that shows its Subtitles file's lines under them.
+    "editor.timeline.referenceLaneSub": "from {file} · reference",
+    "editor.timeline.lineUpWith": "Link with {file}",
+    "editor.timeline.cueLinkTitleFiles": "Pairings · {open} ← {reference}",
+    // COMEANDSEE batch 3 (M2, board 18): the References panel in the media
+    // view's dock. One-way: a file shows the files it refers to.
+    "editor.references.title": "References",
+    "editor.references.statusReading": "Reading…",
+    "editor.references.statusUpdated": "Updated {time}",
+    "editor.references.statusError": "Couldn't read it",
+    "editor.references.refresh": "Refresh",
+    "editor.references.statusRefreshFailed": "Couldn't refresh · updated {time}",
+    "editor.references.lineUp": "Link lines",
+    "editor.references.check": "Check",
+    "editor.references.empty": "No references.",
+    "editor.references.addedHint": "Shown read-only as its own row on the timeline, while it follows the source.",
+    "editor.references.add": "Add a reference",
+    "editor.references.addNone": "No other files to add",
+    "editor.references.remove": "Remove",
+    "editor.references.removeNamed": "Remove {file}",
+    "editor.references.removeConfirmTitle": "Remove {file} as a reference?",
+    "editor.references.removeConfirmBody": "Its row leaves this file's timeline. The pairings between the two files are kept, and come back if you add it again. Lines you pulled from it keep their text.",
+    "editor.references.referredByHeading": "Referred to by",
+    "editor.references.laneSub": "reference",
+    "editor.references.writeFailed": "Couldn't change this file's references. Try again when you're back online.",
+    "editor.references.addStep": "Add a reference",
+    "editor.references.removeStep": "Remove a reference",
+    // Sam, Dec 11: linking a file with a reference runs "Import an audio
+    // VTT"'s old timebase check, and corrects the file's line times when they
+    // run at another speed. One notice, with no frame-rate talk (Sam, Aug 21):
+    // which way the lines drifted, and by how much at the end.
+    "editor.references.timebaseCorrected": "Timings corrected to match \"{fileName}\"",
+    "editor.references.timebaseRanFast": "This file's lines ran fast and would have been about {seconds} seconds early by the end. Undo puts them back.",
+    "editor.references.timebaseRanSlow": "This file's lines ran slow and would have been about {seconds} seconds late by the end. Undo puts them back.",
+    "editor.history.stepTimebase": "Correct line timings",
+    // Sam, Dec 11: a reference's card says when it moved on since the pull
+    // or the pairing. Pulling and pairing stay a person's click.
+    "editor.references.changedSincePull": plural({
+      one: "{count} line changed in {file} since your pull",
+      other: "{count} lines changed in {file} since your pull",
+    }),
+    "editor.references.notPaired": plural({ one: "{count} line can be paired", other: "{count} lines can be paired" }),
+    "editor.references.repair": "Re-pair",
+    "editor.references.pullAgainDone": plural({
+      one: "Pulled {count} line again from {file}.",
+      other: "Pulled {count} lines again from {file}.",
+    }),
     "editor.timeline.laneUntimed": "Untimed",
     "editor.timeline.laneUntimedSub": "no timecode yet",
     // AQU-2252 (Sam, Oct 29): an added track made a layer — music, sound
@@ -1241,6 +1290,73 @@ export const editor = defineNamespace({
       "{line} isn't recorded yet. It has no room here. Drag the next take later to give it room.",
     "editor.timeline.lineMarkerNarrowRoom":
       "{line} isn't recorded yet. It has only {seconds} s of room here. Drag the next take later to give it room.",
+    // AQU-2503 (Sam, Nov 9): a recorded line brought back with no room — the
+    // next take plays over its take — drawn as the same marker.
+    "editor.timeline.lineMarkerOverlapped":
+      "{line} has no room here: the next take plays over its take. Drag the next take later to give it room.",
+    // AQU-2503 (browser pass, Nov 10): which take, of which line, on a hover.
+    "editor.timeline.takeOfLine": "{take}, {line}",
+    // AQU-2503 (Sam, Nov 9): the window "Show cell" opens when bringing a hidden
+    // line back needs a choice of what happens around it.
+    "editor.showLine.title": "Show {line} again",
+    "editor.showLine.titleNumbered": "Show line {number} again",
+    "editor.showLine.closedUp": "The lines after it closed up while it was hidden.",
+    "editor.showLine.across": "{line} now runs across its time.",
+    "editor.showLine.acrossMany": "Other lines now run across its time.",
+    "editor.showLine.makeRoom": "Make room for it",
+    "editor.showLine.withoutRoom": "Bring it back without room",
+    "editor.showLine.oldTime": "Give it its old time back",
+    "editor.showLine.fit": "Fit it into the space that's left",
+    "editor.showLine.confirm": "Show line",
+    "editor.showLine.changed": "Something changed while this was open. Check again before you show the line.",
+    "editor.showLine.infoAria": "More about this choice",
+    "editor.showLine.movesOneLater": "{line} moves {seconds} s later.",
+    "editor.showLine.movesTwoLater": "{first} and {last} move {seconds} s later.",
+    "editor.showLine.movesTwoLaterNumbered": "Lines {first} and {last} move {seconds} s later.",
+    "editor.showLine.movesManyLater": "{first} to {last} move {seconds} s later.",
+    "editor.showLine.movesManyLaterNumbered": "Lines {first} to {last} move {seconds} s later.",
+    "editor.showLine.movesOneEarlier": "{line} moves {seconds} s earlier.",
+    "editor.showLine.movesTwoEarlier": "{first} and {last} move {seconds} s earlier.",
+    "editor.showLine.movesTwoEarlierNumbered": "Lines {first} and {last} move {seconds} s earlier.",
+    "editor.showLine.movesManyEarlier": "{first} to {last} move {seconds} s earlier.",
+    "editor.showLine.movesManyEarlierNumbered": "Lines {first} to {last} move {seconds} s earlier.",
+    "editor.showLine.movesUnevenTwo": "{first} and {last} move by different amounts.",
+    "editor.showLine.movesUnevenTwoNumbered": "Lines {first} and {last} move by different amounts.",
+    "editor.showLine.movesUnevenMany": "{first} to {last} move by different amounts.",
+    "editor.showLine.movesUnevenManyNumbered": "Lines {first} to {last} move by different amounts.",
+    "editor.showLine.over": "Nothing moves. Its take plays over {line}'s.",
+    "editor.showLine.overNumbered": "Nothing moves. Its take plays over line {number}'s.",
+    "editor.showLine.marker": "Nothing moves. It shows as a marker between the lines.",
+    "editor.showLine.narrows": "{line} gets {seconds} s less room. Nothing else moves.",
+    "editor.showLine.trimsEnd": "{line} is trimmed to end where {returning} starts.",
+    "editor.showLine.trimsEndNumbered": "{line} is trimmed to end where line {number} starts.",
+    "editor.showLine.trimsStart": "{line} is trimmed to start where {returning} ends.",
+    "editor.showLine.trimsStartNumbered": "{line} is trimmed to start where line {number} ends.",
+    "editor.showLine.trimsBoth": "The lines across its time are trimmed to make room for it.",
+    "editor.showLine.shorter": "It comes back shorter: {seconds} s instead of {oldSeconds} s.",
+    "editor.showLine.shorterTakeOver": "Its take plays {seconds} s over {line}'s.",
+    "editor.showLine.shorterTakeOverNumbered": "Its take plays {seconds} s over line {number}'s.",
+    "editor.showLine.comesBackOver": "It comes back over {line}.",
+    "editor.showLine.comesBackOverNumbered": "It comes back over line {number}.",
+    // AQU-2503 (Sam, Nov 10): with one way to bring it back, the confirmation
+    // says how it comes back, then what that does around it.
+    "editor.showLine.backWithRoom": "It comes back with its own room.",
+    "editor.showLine.backAtOwnTime": "It comes back at its own time.",
+    "editor.showLine.backInSpaceLeft": "It fits into the space that's left.",
+    "editor.showLine.makeRoomInfo":
+      "The lines after it move later by its length, so everything, music included, lines up as it did before it was hidden.",
+    "editor.showLine.withoutRoomTakeInfo":
+      "Its take comes in over the next line's take, which turns red the way a dragged overlap does. Drag the takes apart yourself to give it room.",
+    "editor.showLine.withoutRoomNarrowsInfo":
+      "Nothing you hear moves. The next line has no recording to come in over this one, so it gives up the room instead. With none left, it shows as a dashed marker between the lines.",
+    "editor.showLine.withoutRoomEmptyInfo":
+      "It shows as a dashed marker between the lines, ready to be recorded, or given room by dragging the next take later.",
+    "editor.showLine.oldTimeInfo":
+      "It comes back at its own time. A line moved across that time while it was hidden is trimmed back to where it starts or ends.",
+    "editor.showLine.fitInfo":
+      "The line moved across its time keeps its new length. This line takes the time that is still free, so it is shorter than it was.",
+    // AQU-2503 (Sam, Nov 9, drawing 6): the lead's marker where a hidden line lives.
+    "editor.timeline.hiddenLineMarkerAria": "{line} is hidden",
     "editor.timeline.timingMenuHeading": "What decides how long each line is",
     "editor.timeline.timingMenuMuteNote": "Muting a track only changes what you hear. It never moves anything.",
     "editor.timeline.timingSourceUnavailable": "This file has no times and no source recording to follow.",
@@ -1327,9 +1443,55 @@ export const editor = defineNamespace({
     "editor.history.stepRemoveRow": "Remove row",
     "editor.history.stepAddRow": "Add row",
     "editor.history.stepRetimeRow": "Change row timing",
-    "editor.history.stepHideRow": "Hide row",
-    "editor.history.stepShowRow": "Show row",
+    // AQU-2503 (browser pass, Nov 10): the menu's own words.
+    "editor.history.stepHideRow": "Hide cell",
+    "editor.history.stepShowRow": "Show cell",
     "editor.history.stepEditText": "Edit translation",
+    // -- COMEANDSEE slice 1: Pull linked text on a Dub file (board 80) --
+    "editor.dub.pullLinked": "Pull linked text",
+    "editor.dub.pullIntoEmpty": "Pull linked text into empty lines…",
+    "editor.dub.pullTitle": "Pull linked text into {name}",
+    "editor.dub.pullLead": "Fills empty lines with the {language} of the lines of {file} they are paired with.",
+    "editor.dub.pullLeadNoLanguage": "Fills empty lines with the translation of the lines of {file} they are paired with.",
+    "editor.dub.pullFills": plural({ one: "empty line will be filled", other: "empty lines will be filled" }),
+    "editor.dub.pullKept": plural({ one: "has your text and stays as it is", other: "have your text and stay as they are" }),
+    "editor.dub.pullNoLink": plural({ one: "is paired with nothing and stays empty", other: "are paired with nothing and stay empty" }),
+    "editor.dub.pullNotTranslated": plural({
+      one: "is paired with lines not translated yet and stays empty",
+      other: "are paired with lines not translated yet and stay empty",
+    }),
+    "editor.dub.pullUndoNote": "Undo takes the whole pull back in one step.",
+    "editor.dub.pullGo": plural({ one: "Fill {count} line", other: "Fill {count} lines" }),
+    "editor.dub.pullNothing": "There are no empty lines to fill.",
+    "editor.dub.pullReading": "Reading {file}…",
+    "editor.dub.pullOffline": "{file} couldn't be read. Connect to pull linked text.",
+    "editor.dub.pullNotLinedUp": "No line is paired with {file} yet. Link with {file} first.",
+    "editor.dub.pulledMark": "pulled from {name}",
+    "editor.dub.pullStep": "Pull linked text",
+    "editor.dub.pullDone": plural({ one: "Filled {count} line from {name}.", other: "Filled {count} lines from {name}." }),
+    "editor.dub.pullFailed": "Couldn't pull the linked text.",
+    // Question 276 (Sam, Dec 10): a file's own Delivers, over its language's.
+    "editor.fileDelivers.step": "Change what this file delivers",
+    "editor.fileDelivers.failed": "Couldn't save what this file delivers.",
+    // COMEANDSEE slice 2 (board 77 C): a Dub's own Delivers.
+    // COMEANDSEE slice 2 (board 79 A/B): line up a Dub with its Subtitles file.
+    "editor.dub.lineUpMenu": "Link with a reference file…",
+    "editor.dub.lineUpTitle": "Link with a reference file",
+    "editor.dub.lineUpSameFilm": plural({ one: "{count} line · same film", other: "{count} lines · same film" }),
+    "editor.dub.lineUpSameFilmLength": plural({ one: "{count} line · same film, {length}", other: "{count} lines · same film, {length}" }),
+    "editor.dub.lineUpOtherFile": plural({ one: "{count} line", other: "{count} lines" }),
+    "editor.dub.lineUpInfo": "Pairs each line of this file with the other file's lines it covers, by time.",
+    "editor.dub.lineUpInfoLabel": "About linking",
+    "editor.dub.lineUpInfoMore": "A line can cover several of the other file's lines (joined), one of them can cover several lines here (split), and a line with nothing under it stays unpaired. The other file becomes a reference of this one if it isn't already. Neither file's times move, except to correct this file when it runs at another frame speed than the other (one Undo step).",
+    "editor.dub.lineUpGo": "Link",
+    "editor.dub.changedMark": "{file} changed",
+    "editor.dub.pullAgain": "Pull again",
+    "editor.dub.pullAgainTitle": "Pull again into line {line}?",
+    "editor.dub.pullAgainLead": "Line {line} has your own text. Pulling would replace it.",
+    "editor.dub.pullAgainYours": "Yours",
+    "editor.dub.pullAgainTheirs": "Now in {file}",
+    "editor.dub.pullAgainKeep": "Keep mine",
+    "editor.dub.pullAgainLineChanged": "The line changed while this was open. Nothing was replaced.",
     "editor.history.stepValidate": "Validate line",
     "editor.history.stepUnvalidate": "Remove your validation",
     "editor.history.stepValidateMany": plural({
@@ -1449,7 +1611,6 @@ export const editor = defineNamespace({
     "editor.mix.faderLocked": "Your role can't change a track's volume",
     "editor.mix.evenOff": "Even out loudness…",
     "editor.mix.evenFull": "Evened out · click to change",
-    "editor.mix.evenPart": "Evened out, some takes not all the way · click to change",
     // — AQU-2664: the Even out window (board 71) and its toasts (board 73) ——
     "editor.evenOut.menuItem": "Even out loudness…",
     "editor.evenOut.menuItemTracks": "Even out loudness ({count} tracks)…",
@@ -1472,17 +1633,23 @@ export const editor = defineNamespace({
       one: "{count} take couldn’t be measured on this device and was skipped. It plays at its own volume.",
       other: "{count} takes couldn’t be measured on this device and were skipped. They play at their own volume.",
     }),
+    // AQU-2835: takes whose download stalled or dropped (a slow hotspot).
+    "editor.evenOut.tooSlow": plural({
+      one: "{count} take couldn’t be measured: the connection is too slow. It plays at its own volume. Try again on a better connection.",
+      other: "{count} takes couldn’t be measured: the connection is too slow. They play at their own volume. Try again on a better connection.",
+    }),
     "editor.evenOut.notAllowed": "You can’t even out takes in this project.",
     "editor.evenOut.waiting": "Another Even out is still running. This one starts when it ends.",
     "editor.evenOut.failed": "Couldn’t even out the takes. Try again.",
     "editor.evenOut.doneToast": plural({
-      one: "{count} take evened out to {lufs} LUFS.",
-      other: "{count} takes evened out to {lufs} LUFS.",
+      one: "Evened out {count} take to {lufs} LUFS.",
+      other: "Evened out {count} takes to {lufs} LUFS.",
     }),
     "editor.evenOut.heldToast": plural({
-      one: "{count} couldn’t go all the way up; it’s marked.",
-      other: "{count} couldn’t go all the way up; they’re marked.",
+      one: "{count} take was too quiet to bring all the way up, so it may need recording again.",
+      other: "{count} takes were too quiet to bring all the way up, so they may need recording again.",
     }),
+    "editor.evenOut.shortNote": "Some takes were too quiet to bring all the way up, so they may need recording again.",
     "editor.evenOut.clearedTake": "{take} on {line} is no longer evened. Your volume ({volume}) is kept.",
     "editor.evenOut.clearedTrack": plural({
       one: "{track}: {count} take no longer evened. Its own volume and the track’s are kept.",
@@ -1499,9 +1666,10 @@ export const editor = defineNamespace({
     "editor.evenOut.undo": "Undo",
     // — AQU-2664: how a take shows it (board 72) ———————————————————————
     "editor.evenOut.clipEvened": "Evened out",
-    "editor.evenOut.clipHeld": "Not raised all the way",
     "editor.station.evened": "Evened {db}",
-    "editor.station.evenedPart": "Evened {db}, not all the way",
+    "editor.station.tooQuiet": "Too quiet to bring all the way up, so it may need recording again.",
+    "editor.station.tooQuietWhyLabel": "Why it wasn’t brought all the way up",
+    "editor.station.tooQuietWhy": "Even out raises a take by at most 12 dB, and never so far that it would distort, so a very quiet recording doesn’t bring its background hiss up with it. This take is still {db} quieter than the others.",
     "editor.station.notEvened": "Not evened",
     "editor.station.yourVolume": "your volume {db}",
     "editor.station.evenAgain": "Even out again",
@@ -1516,9 +1684,9 @@ export const editor = defineNamespace({
     "editor.history.stepImportRecording": "Import recording",
     "editor.history.stepLinkFilm": "Link film",
     "editor.history.stepUnlinkFilm": "Unlink film",
-    "editor.history.stepLinkCue": "Link heard line",
-    "editor.history.stepUnlinkCue": "Unlink heard line",
-    "editor.history.stepRepairCues": "Re-pair heard lines",
+    "editor.history.stepLinkCue": "Pair two lines",
+    "editor.history.stepUnlinkCue": "Unpair two lines",
+    "editor.history.stepRepairCues": "Re-pair every line",
     "editor.history.stepCharacters": plural({
       one: "Change {count} character",
       other: "Change {count} characters",
@@ -1529,9 +1697,13 @@ export const editor = defineNamespace({
     "editor.timeline.filmTrack": "Film",
     "editor.timeline.filmStripAria": "The film, {name}",
     "editor.timeline.filmHeld": "held {sec} s",
+    // AQU-2837: on an iPhone or iPad the film plays at the device's volume,
+    // so the film's row shows Mute alone, with an (i) that says why.
+    "editor.timeline.filmVolumeMuteOnlyWhy": "Why there is no volume slider",
+    "editor.timeline.filmVolumeMuteOnly": "This device plays the film at its own volume, so only Mute works here. Use the device's volume buttons to make it louder or quieter.",
     "editor.timeline.filmCut": "cut {sec} s",
     "editor.timeline.filmFolderPictureSub": "picture",
-    "editor.timeline.filmFolderCuesSub": "heard lines",
+    "editor.timeline.filmFolderCuesSub": "cues",
     "editor.timeline.bluetoothPill": "Bluetooth",
     "editor.timeline.bluetoothPillInfo": "About playing through Bluetooth",
     "editor.timeline.outputLatencyNote":
@@ -1578,8 +1750,8 @@ export const editor = defineNamespace({
     "editor.timeline.transcribeSelectionHint":
       "Ctrl/⌘-click or Shift-click chips to select more sections.",
     "editor.timeline.transcribeSelectionSharedTooltip": plural({
-      one: "Some of these sections are performed by the same heard line, so this runs {count} transcription covering all of them.",
-      other: "Some of these sections are performed by the same heard line, so this runs {count} transcriptions covering all of them.",
+      one: "Some of these sections share one recording, so this runs {count} transcription covering all of them.",
+      other: "Some of these sections share one recording, so this runs {count} transcriptions covering all of them.",
     }),
     "editor.timeline.transcribeSelectionNoAudioTooltip":
       "None of the selected sections has audio to transcribe.",
@@ -1646,19 +1818,6 @@ export const editor = defineNamespace({
     "editor.timeline.pairingFromThis": "Pairing from this one — click a line on the other row",
     "editor.timeline.pairedClickToUnpair": "Paired · click to unpair",
     "editor.timeline.clickToPair": "Click to pair with the selected chip",
-    // AQU-646: the confirmation before a pairing is made or broken.
-    "editor.timeline.linkConfirmTitle": "Pair these two lines?",
-    "editor.timeline.linkConfirmDescription":
-      "The heard line's recording will belong to this subtitle. Pairings decide which line a performance is attributed to, so it is worth checking you clicked the two you meant.",
-    "editor.timeline.unlinkConfirmTitle": "Break this pairing?",
-    "editor.timeline.unlinkConfirmDescription":
-      "These two stop being a pair. Any recording on the heard line stays where it is, but it will no longer be attributed to this subtitle.",
-    // No `linkConfirmSubtitleSide` — the row label reuses
-    // `editor.timeline.chipHeadingSubtitle`, which is already this same word for
-    // this same row. A twin would be a second thing to keep in step.
-    "editor.timeline.linkConfirmHeardSide": "Heard",
-    "editor.timeline.linkConfirmGo": "Pair them",
-    "editor.timeline.unlinkConfirmGo": "Break the pairing",
     "editor.timeline.noSpeechHere": "No speech here · {seconds} s",
     "editor.timeline.takeLoading": "Loading this clip's audio…",
     "editor.timeline.takeSaving": "Saving — kept safe on this device until it syncs",
@@ -1722,6 +1881,16 @@ export const editor = defineNamespace({
     "editor.station.empty": "Pick a recording on the timeline, or choose Edit in the Station from a take’s ⋯ menu.",
     "editor.station.loading": "Loading the recording…",
     "editor.station.loadFailed": "This recording couldn’t be loaded.",
+    // AQU-2835: the Station opens recordings up to 10 minutes long, and only
+    // what this device can hold in memory (a phone or an iPad holds less).
+    // AQU-2835: transcription refuses a recording (often a film's sound) too
+    // long to decode whole in this device's memory. MP3s are read in parts.
+    "editor.transcribe.tooLongForDevice": "This recording is too long to transcribe on this device.",
+    // AQU-2835: Join refuses pieces whose recording is too long to decode in
+    // this device's memory (a phone or an iPad holds less).
+    "editor.join.tooLong": "These recordings are too long to join on this device.",
+    "editor.station.tooLongToOpen": "This recording is too long to open in the Station on this device. Open it on a computer.",
+    "editor.station.tooLongToInsert": "That recording is too long to insert on this device. Insert it on a computer.",
     "editor.station.gone": "This recording is no longer here.",
     "editor.station.nameOnLine": "{take} · {line}",
     "editor.station.lineNumber": "line {n}",
@@ -1747,13 +1916,13 @@ export const editor = defineNamespace({
     "editor.station.helpEditTerm": "Edit",
     "editor.station.helpEdit": "With a part selected, Keep this trims to it and Delete this cuts it out. Insert audio here adds another recording, a file or a new recording at the cursor.",
     "editor.station.helpVolumeTerm": "Volume",
-    "editor.station.helpVolume": "Point at the waveform to see the volume line. Drag it up or down, or use − and +.",
+    "editor.station.helpVolume": "Click the line to add a point; drag a point to change the volume there. Select a point and press ⌫ to remove it. To bend the line between two points, hold {mod} (or turn on Curve) and drag it: up or down for a bow, sideways for an S.",
     "editor.station.helpFadesTerm": "Fades",
     "editor.station.helpFades": "Drag the round knob at a top corner inward to fade in or out. Click it to turn the fade on or off.",
     "editor.station.helpSaveTerm": "Saving",
     "editor.station.helpSave": "Cuts and inserts wait until you save. Save saves over the take, and Undo brings the old sound back. Save's ▾ saves a new version instead and keeps the original.",
     "editor.station.helpKeysTerm": "Keys",
-    "editor.station.helpKeys": "Space plays, K keeps, ⌫ deletes, I inserts, A approves, L loops, + and − zoom, {mod}Z undoes, {mod}S saves. After Record now, Enter keeps the new recording.",
+    "editor.station.helpKeys": "Space plays, K keeps, ⌫ deletes, I inserts, A approves, L loops, + and − zoom, 0 shows the whole take, {mod}Z undoes, {mod}S saves. After Record now, Enter keeps the new recording.",
     "editor.station.startFlag": "Start {time}",
     "editor.station.endFlag": "End {time}",
     "editor.station.dragStart": "Drag to trim the start",
@@ -1777,11 +1946,26 @@ export const editor = defineNamespace({
     "editor.station.typeStartTip": "Click to type the start time, to 0.01 s",
     "editor.station.typeEndTip": "Click to type the end time, to 0.01 s",
     "editor.station.typeHelp": "Type a time to 0.01 s · Enter sets it · Esc cancels",
+    "editor.station.typeStartTipMs": "Click to type the start time, to 0.001 s",
+    "editor.station.typeEndTipMs": "Click to type the end time, to 0.001 s",
+    "editor.station.typeHelpMs": "Type a time to 0.001 s · Enter sets it · Esc cancels",
+    "editor.station.timeAtSample": "{time} · sample {n}",
     "editor.station.set": "Set",
     "editor.station.badTime": "Type a time like 0:01.25 or 1.25.",
     "editor.station.zoomIn": "Zoom in (=)",
     "editor.station.zoomOut": "Zoom out (−)",
     "editor.station.scroll": "Scroll the waveform",
+    "editor.station.overviewTip": "The whole take. Drag the box to move.",
+    "editor.station.zoomSlider": "Zoom",
+    "editor.station.zoomSliderTip": "Zoom: pinch, or {mod} + scroll over the waveform",
+    "editor.station.zoomSamples": "{n} samples",
+    "editor.station.zoomMs": "{n} ms",
+    "editor.station.zoomSec": "{n} s",
+    "editor.station.zoomFit": "Fit",
+    "editor.station.zoomFitTip": "Show the whole take (0)",
+    "editor.station.snap": "Snap",
+    "editor.station.snapOff": "off",
+    "editor.station.snapOffTip": "Zoomed this far in, a dragged point lands exactly where you drop it.",
     "editor.station.hintCalm": "Drag across the waveform to select a part. Drag its edges to trim. Space plays.",
     "editor.station.history": "History",
     "editor.station.hideHistory": "Hide the history",
@@ -1821,12 +2005,15 @@ export const editor = defineNamespace({
     "editor.station.joinMark": "A part was deleted here",
     "editor.station.loop": "Loop",
     "editor.station.loopTip": "Play the selection over and over (L)",
+    "editor.station.curve": "Curve",
+    "editor.station.curveTip": "Curve tool: drag the volume line between two points up or down to bow it, or sideways for an S. Double-click it to make it straight again. Hold {mod} to use it for a moment.",
+    "editor.station.curveLineTip": "Drag up or down to bow, sideways for an S. Double-click: straight again.",
     "editor.station.removeNoise": "Remove noise…",
     "editor.station.changeVoice": "Change the voice…",
     "editor.station.makesVersion": "Makes a new version",
     "editor.station.hDraftDeleted": "{n}. Deleted {len} at {time} · not saved yet",
     "editor.station.hDraftInserted": "{n}. Inserted {label} ({len}) at {time} · not saved yet",
-    "editor.station.hint": "Drag across the waveform to select a part; click to place the cursor. Drag Start or End to trim. Space plays; K keeps, ⌫ deletes, I inserts, A approves, {mod}Z undoes.",
+    "editor.station.hint": "Drag across the waveform to select a part; click to place the cursor. Drag Start or End to trim. Space plays; K keeps, ⌫ deletes, I inserts, A approves, {mod}Z undoes. Hold {hold} to curve the volume line.",
     "editor.station.fromLibrary": "From the library",
     "editor.station.libraryEmpty": "No other recordings in this file yet.",
     "editor.station.fromFile": "From a file…",
@@ -1846,6 +2033,9 @@ export const editor = defineNamespace({
     "editor.station.kindInserted": "audio inserted",
     "editor.station.kindNoise": "noise removed",
     "editor.station.notSaved": "Not saved: {what}",
+    "editor.station.discard": "Discard changes",
+    "editor.station.discarded": "Unsaved changes discarded.",
+    "editor.station.discardUndo": "Undo",
     "editor.station.applyTo": "Where to use the new version",
     "editor.station.clipOnly": "For this clip only",
     "editor.station.everywhere": "Everywhere",
@@ -1866,6 +2056,10 @@ export const editor = defineNamespace({
     "editor.station.saved": "Saved as version {n}, used on {line}. The original recording is kept.",
     "editor.station.savedEverywhere": "Saved as version {n}, used everywhere ({lines}). The original recording is kept.",
     "editor.station.saveFailed": "The new version couldn’t be saved: {message}",
+    // AQU-2836: Save failed or was cancelled; the edits (the draft) are untouched.
+    "editor.station.notSavedKept": "Not saved, your edits are kept.",
+    "editor.station.notSavedConnection": "Not saved, your edits are kept. The connection is too slow or gone: save again when it's back.",
+    "editor.station.notSavedReason": "Not saved, your edits are kept. {message}",
     "editor.station.notAudio": "“{name}” isn’t an audio file the browser can read.",
     "editor.station.insertLost": "Not saved: audio you inserted is no longer on this device, so it would be saved as silence. Select the silent stretch and delete it: that clears it and keeps your later edits.",
     "editor.station.insertFailed": "Not saved: audio you inserted couldn't be loaded, so it would be saved as silence. Try again, or select the silent stretch and delete it: that clears it and keeps your later edits.",
@@ -1883,7 +2077,18 @@ export const editor = defineNamespace({
     "editor.station.fadeInLen": "Fade in {len} s",
     "editor.station.fadeOutLen": "Fade out {len} s",
     "editor.station.fadeTip": "{fade}: drag the corner inward, or click",
-    "editor.station.volumeDragTip": "Drag the line up or down to change the volume",
+    "editor.station.volumeDragTip": "Click to add a point. Drag to change the volume.",
+    "editor.station.volumePoint": "Volume point {n}: {db}",
+    "editor.station.volumePointTip": "Drag to move it. Double-click to type its level. ⌫ removes it.",
+    "editor.station.deletePoint": "Delete point",
+    "editor.station.removeAllPoints": "Remove all points",
+    "editor.station.lineQuieter": "Whole line quieter",
+    "editor.station.lineQuieterTip": "Every point 3 dB quieter",
+    "editor.station.lineLouder": "Whole line louder",
+    "editor.station.lineLouderTip": "Every point 3 dB louder",
+    "editor.station.yourVolumeLine": "your volume line",
+    "editor.station.sampleAt": "Sample {n}",
+    "editor.station.pointsAfterSave": "Save or discard your cuts and inserts to change the volume points",
     "editor.station.quieter": "Quieter",
     "editor.station.quieterTip": "Drag the line down, or click: 3 dB quieter",
     "editor.station.louder": "Louder",
@@ -2065,15 +2270,10 @@ export const editor = defineNamespace({
       'These cues have never been paired with the subtitles. Choose "{repairAll}" to work out the pairings.',
     "editor.timeline.badgePairing": "pairing…",
     // AQU-2259: the Sources and Check menu rows, hard-coded English before.
-    "editor.timeline.menuCheckLinks": "Check links",
-    "editor.timeline.menuStopLinking": "Stop linking",
     "editor.timeline.menuCheckCharacters": "Check characters",
     "editor.timeline.menuFilm": "Film",
     // Sam, Oct 30: the cues are the "Source cues", here and on the timeline.
     "editor.timeline.menuAudioCues": "Source cues",
-    "editor.timeline.badgeCharactersSubtitle": "{count} subtitle",
-    "editor.timeline.badgeCharactersHeard": "{count} heard",
-    "editor.timeline.badgeCharactersBoth": "{subtitle} + {heard}",
     // No `badgeSaving` — the Sources row's spinner badge reuses `common.saving`.
     // It differed only in case, and a case-only split is pure duplicate work:
     // three of the four target locales have no letter case at all. The badge
@@ -2150,6 +2350,8 @@ export const editor = defineNamespace({
     "editor.showCell.failedToast": "Couldn’t show that cell, so it is still hidden.",
     "editor.hideCell.forbiddenToast":
       "You don’t have permission to hide cells here, so nothing changed.",
+    "editor.showCell.forbiddenToast":
+      "You don’t have permission to show cells here, so nothing changed.",
     "editor.row.addLine": "Add a line",
     "editor.row.insertAbove": "Insert above",
     "editor.row.insertBelow": "Insert below",
@@ -2324,30 +2526,30 @@ export const editor = defineNamespace({
     "editor.timeline.audioVttNoCues":
       "This doesn't look like an audio VTT — no timed cues found.",
     // The audio VTT import and removal toasts (were hard-coded English). The
-    // finished import counts heard lines, never pairings: pairing is
+    // finished import counts cues, never pairings: pairing is
     // many-to-many (import map X-avtt-paired-count).
     "editor.timeline.audioCuesImporting": plural({
-      one: "Importing {count} heard line…",
-      other: "Importing {count} heard lines…",
+      one: "Importing {count} cue…",
+      other: "Importing {count} cues…",
     }),
-    "editor.timeline.audioCuesPairing": "Pairing the heard lines with the subtitle lines…",
-    "editor.timeline.audioCuesPairingProgress": "Pairing the heard lines with the subtitle lines… {percent}%",
+    "editor.timeline.audioCuesPairing": "Pairing the cues with this file's lines…",
+    "editor.timeline.audioCuesPairingProgress": "Pairing the cues with this file's lines… {percent}%",
     "editor.timeline.audioCuesSavingPairs": "Saving the pairings…",
     "editor.timeline.audioCuesImported": plural({
-      one: "Imported {count} heard line.",
-      other: "Imported {count} heard lines.",
+      one: "Imported {count} cue.",
+      other: "Imported {count} cues.",
     }),
     "editor.timeline.audioCuesFoundLines": plural({
-      one: "{count} of them found its subtitle line.",
-      other: "{count} of them found their subtitle lines.",
+      one: "{count} of them found its line.",
+      other: "{count} of them found their lines.",
     }),
     "editor.timeline.audioCuesPairingStopped":
-      "The heard lines are in, but pairing them with the subtitle lines didn't finish. You can pair them by hand.",
-    "editor.timeline.audioCuesImportOffline": "Heard lines can't be imported while offline.",
-    "editor.timeline.audioCuesImportFailed": "Couldn't import the heard lines.",
-    "editor.timeline.audioCuesImportFailedReason": "Couldn't import the heard lines: {reason}",
+      "The cues are in, but pairing them with this file's lines didn't finish. You can pair them by hand.",
+    "editor.timeline.audioCuesImportOffline": "Cues can't be imported while offline.",
+    "editor.timeline.audioCuesImportFailed": "Couldn't import the cues.",
+    "editor.timeline.audioCuesImportFailedReason": "Couldn't import the cues: {reason}",
     "editor.timeline.audioCuesReplacedNotTidied":
-      "The new heard lines are in, but the ones they replaced couldn't be tidied away.",
+      "The new cues are in, but the ones they replaced couldn't be tidied away.",
     "editor.timeline.audioCuesRemoving": "Removing the Source cues…",
     "editor.timeline.audioCuesRemoved":
       "Removed the Source cues. A Project Lead can bring them back from Recently deleted.",
@@ -2385,7 +2587,7 @@ export const editor = defineNamespace({
     "editor.timeline.charactersTitle": "Characters",
     "editor.timeline.charactersImportTitle": "Import characters",
     "editor.timeline.charactersSubtitleLines": plural({ one: "{count} subtitle line", other: "{count} subtitle lines" }),
-    "editor.timeline.charactersHeardLines": plural({ one: "{count} heard line", other: "{count} heard lines" }),
+    "editor.timeline.charactersHeardLines": plural({ one: "{count} cue", other: "{count} cues" }),
     "editor.timeline.charactersBothSides": "{subtitle} and {audio}",
     "editor.timeline.charactersImportedSummary":
       "{summary} carry a character. Import a sheet to replace a side, or clear one " +
@@ -2405,22 +2607,26 @@ export const editor = defineNamespace({
       "subtitles instead. Use the other button and it will import fine.",
     "editor.timeline.charactersWrongKindSubtitle":
       "This looks like the {sheet}, not the subtitle one — its rows line up with " +
-      "the heard lines instead. Use the other button and it will import fine.",
+      "the cues instead. Use the other button and it will import fine.",
     "editor.timeline.charactersMismatchLeadAudio":
-      "{count} of this sheet's rows match no heard line in \"{fileName}\"",
+      "{count} of this sheet's rows match no cue in \"{fileName}\"",
     "editor.timeline.charactersMismatchLeadSubtitle":
       "{count} of this sheet's rows match no line in \"{fileName}\"",
     "editor.timeline.charactersMismatch":
       "{lead} — starting at row {row}. That normally means the spreadsheet belongs " +
       "to a different episode. Nothing has been changed.",
-    "editor.timeline.charactersAssignedLeadAudio": plural({ one: "{count} heard line gets a character", other: "{count} heard lines get a character" }),
+    "editor.timeline.charactersAssignedLeadAudio": plural({ one: "{count} cue gets a character", other: "{count} cues get a character" }),
     "editor.timeline.charactersAssignedLeadSubtitle": plural({ one: "{count} line gets a character", other: "{count} lines get a character" }),
     "editor.timeline.charactersAssignedSummary":
       "{lead}, {people} people in all. Camera state comes across with them.",
-    "editor.timeline.charactersBlankRows":
-      "{count} rows have no character and are skipped — screen text and the like.",
+    "editor.timeline.charactersBlankRows": plural({
+      one: "{count} row has no character, so its line is left as it is:",
+      other: "{count} rows have no character, so their lines are left as they are:",
+    }),
+    "editor.timeline.charactersBlankRow": "Row {row}:",
+    "editor.timeline.charactersBlankRowsMore": "and {count} more",
     "editor.timeline.charactersWithoutRowAudio":
-      "{count} heard lines are not in the sheet and keep whatever they have.",
+      "{count} cues are not in the sheet and keep whatever they have.",
     "editor.timeline.charactersWithoutRowSubtitle":
       "{count} lines are not in the sheet and keep whatever they have.",
     "editor.timeline.charactersFilledByPosition":
@@ -2437,7 +2643,7 @@ export const editor = defineNamespace({
     "editor.timeline.charactersPickSubtitle": "Subtitle characters",
     "editor.timeline.charactersPickAudio": "Audio characters",
     "editor.timeline.charactersPickHint":
-      "One row per line of \"{fileName}\", or per heard line of its audio track. " +
+      "One row per line of \"{fileName}\", or per cue of its audio track. " +
       ".xlsx or .csv.",
     "editor.timeline.charactersAlreadyHave": "{summary} already have a character.",
     "editor.timeline.charactersClearSubtitleTitle": "Clear the characters on the subtitles?",
@@ -2445,16 +2651,16 @@ export const editor = defineNamespace({
       "{count} lines lose their character name, camera angle and line number. " +
       "Corrections made since the import go too.",
     "editor.timeline.charactersClearSubtitleAlsoAudio":
-      "The heard lines read their characters from these, so they go blank as well.",
+      "The cues read their characters from these, so they go blank as well.",
     "editor.timeline.charactersClearGo": "Clear the characters",
-    "editor.timeline.charactersClearAudioTitle": "Clear the characters on the heard lines?",
+    "editor.timeline.charactersClearAudioTitle": "Clear the characters on the cues?",
     "editor.timeline.charactersClearAudioBody":
       "{count} lines lose their character name, camera angle and line number.",
     "editor.timeline.charactersClearAudioToSubtitles":
       "They go back to reading their characters from the subtitles.",
     "editor.timeline.charactersClearAudioNone": "They show no character at all.",
     "editor.timeline.charactersClearSubtitles": "Clear subtitles",
-    "editor.timeline.charactersClearHeardLines": "Clear heard lines",
+    "editor.timeline.charactersClearHeardLines": "Clear cues",
     "editor.timeline.charactersAssignCount": plural({ one: "Assign {count} character", other: "Assign {count} characters" }),
     "editor.timeline.charactersAssign": "Assign characters",
     "editor.timeline.charactersNoRows": "That spreadsheet has no rows.",
@@ -2470,9 +2676,8 @@ export const editor = defineNamespace({
     "editor.timeline.characterCheckToCheck": "{count} to check",
     "editor.timeline.characterCheckOneSheet":
       "Both character sheets have to be imported before there is anything to " +
-      "check. Each is keyed to one side of the script — one row per subtitle line, " +
-      "one per heard line — and comparing them is what turns up a wrong pairing or " +
-      "a wrong sheet.",
+      "check. Each is keyed to one of the two paired files — one row per line of " +
+      "each — and comparing them is what turns up a wrong pairing or a wrong sheet.",
     "editor.timeline.characterCheckImportSheets": "Import character sheets",
     "editor.timeline.characterCheckNamesTitle": "Who says it · {count}",
     "editor.timeline.characterCheckNamesHint":
@@ -2492,7 +2697,7 @@ export const editor = defineNamespace({
     "editor.timeline.characterCheckAllAgree":
       "The two sheets agree everywhere they both have something to say.",
     "editor.timeline.characterCheckShared":
-      "{count} pairings sit on a subtitle row that covers several heard lines, so " +
+      "{count} pairings sit on a line that covers several lines of the other file, so " +
       "one name cannot describe them all. Nothing to fix.",
     "editor.timeline.characterCheckResolvedToggle": "Resolved · {count}",
     "editor.timeline.characterCheckResetConfirm":
@@ -2501,16 +2706,14 @@ export const editor = defineNamespace({
     "editor.timeline.characterCheckResetAll": "Un-resolve everything",
 
     // — Pairing (cue-link) drawer ——————————————————————————————
-    "editor.timeline.cueLinkHeard": "heard",
-    "editor.timeline.cueLinkLine": "line",
+    "editor.timeline.cueLinkHeard": "this file",
+    "editor.timeline.cueLinkLine": "other file",
     "editor.timeline.cueLinkPair": "Pair",
     "editor.timeline.cueLinkNotAPair": "Not a pair",
     "editor.timeline.cueLinkTitle": "Pairings",
     "editor.timeline.cueLinkWorking": "working…",
     "editor.timeline.cueLinkNothingToReview": "nothing to review",
     "editor.timeline.cueLinkToReview": "{count} to review",
-    "editor.timeline.cueLinkModeNote":
-      "Linking is on — click a heard line, then the subtitle it performs.",
     "editor.timeline.cueLinkRepairConfirm":
       "Work out every pairing again from scratch? This discards any pairing you " +
       "fixed by hand.",
@@ -2534,12 +2737,12 @@ export const editor = defineNamespace({
     "editor.timeline.cueLinkLowConfidenceTitle": "Paired, with a weak match",
     "editor.timeline.cueLinkLowConfidenceHint": "Weak wording agreement. Probably fine.",
     "editor.timeline.cueLinkOrphanCues": plural({
-      one: "{count} heard line with no subtitle nearby",
-      other: "{count} heard lines with no subtitle nearby",
+      one: "{count} line of this file with no line of the other nearby",
+      other: "{count} lines of this file with no line of the other nearby",
     }),
     "editor.timeline.cueLinkOrphanText": plural({
-      one: "{count} line with no speech nearby",
-      other: "{count} lines with no speech nearby",
+      one: "{count} line of the other file with no line of this one nearby",
+      other: "{count} lines of the other file with no line of this one nearby",
     }),
 
     // — A line's voice (the timeline's take menu, the Voices tab) ——————————
@@ -2799,6 +3002,8 @@ export const editor = defineNamespace({
     "editor.empty.mediaNeedsEveryLanguage":
       "Adding this file's recording needs access to every language in this project. A maintainer can add it.",
     "editor.empty.mediaAccessChecking": "Checking whether you can add this file's recording…",
+    // AQU-2836: the same moment while offline, when the server cannot answer.
+    "editor.empty.mediaAccessOffline": "You're offline. Connect to add this file's recording.",
 
     // — USFM note chips in the source text ————————————————————————
     "editor.note.footnote": "Footnote",
@@ -2985,9 +3190,35 @@ export const editor = defineNamespace({
       "Natural-sounding back-translation written by AI.",
     "editor.bt.glossNotEnoughPairs":
       "Translate a few more lines in this project to build a word-for-word gloss.",
+    "editor.bt.glossLoading": "Checking readings against your project’s translations…",
+    "editor.bt.glossError": "We couldn’t calculate readings for this line.",
+    "editor.bt.exploreReadings": "Alternative readings and meaning",
+    "editor.bt.semanticPrediction": "Semantic prediction (experimental)",
+    "editor.bt.samePrediction": "The prediction matches the gloss above.",
+    "editor.bt.noPrediction": "No sentence prediction for this line yet.",
+    "editor.bt.otherSentences": "Other possible readings",
+    "editor.bt.predictionWarning":
+      "These suggestions can change the meaning. Check who did what, quantities and negatives.",
+    "editor.bt.phraseReadings": "Possible phrase matches",
+    "editor.bt.phraseGap": "An ellipsis (…) leaves room for other words.",
+    "editor.bt.pairedExamples": plural(
+      {
+        one: "Together in {paired} of {total} example",
+        other: "Together in {paired} of {total} examples",
+      },
+      "total",
+    ),
+    "editor.bt.stableLead": "One reading consistently leads",
+    "editor.bt.sparseEvidence": "Few examples",
+    "editor.bt.competingEvidence": "Competing readings",
+    "editor.bt.fragileLead": "Top reading may change",
+    "editor.bt.sharedEvidence": "Shared examples",
+    "editor.bt.translatedWord": "Translated text",
+    "editor.bt.computedGloss": "Computed gloss",
+    "editor.bt.wordAlternatives": "Alternatives",
     "editor.bt.glossDisclaimer":
-      "Built from your project's existing translations without AI. Early on, word " +
-      "choices will be rough and literal — use it as a quick cross-check.",
+      "Built from your project's existing translations without AI. " +
+      "Early results can be rough. A question mark in brackets indicates an unresolved word.",
     "editor.bt.glossEditTooltip": "Correct this gloss",
     "editor.bt.glossEditAria": "Correct the statistical gloss",
     "editor.bt.glossCorrected": "Corrected by a translator",
@@ -3046,10 +3277,10 @@ export const editor = defineNamespace({
     "editor.cell.transcribeShort": "Transcribe",
     "editor.audio.noAudioYet": "No audio yet.",
     "editor.audio.recordShort": "Record",
-    "editor.audio.heardLineAt": "Heard line · {range}",
+    "editor.audio.heardLineAt": "Paired line · {range}",
     "editor.audio.heardLineShared": plural({
-      one: "Shared with {count} other subtitle line — changing this recording updates that line too.",
-      other: "Shared with {count} other subtitle lines — changing this recording updates those lines too.",
+      one: "Shared with {count} other line — changing this recording updates that line too.",
+      other: "Shared with {count} other lines — changing this recording updates those lines too.",
     }),
 
     // — Recording tab: the take that plays, and the others (2026-09-29) ————
@@ -3386,6 +3617,17 @@ export const editor = defineNamespace({
       // entry — a placeholder and an accessibility name; the rest of that batch
       // inherits the namespace description above.
       // AQU-1391. Both carry a placeholder, so both need their own entry.
+      // AQU-2835: count-governed, with a placeholder, so it needs its own entry.
+      "editor.evenOut.tooSlow": {
+        description:
+          "A notice after Even out loudness, when some takes could not be " +
+          "downloaded because the connection stalled or dropped. Those takes keep " +
+          "their own volume. Plain and calm: the person did nothing wrong, and " +
+          "trying again on a better connection fixes it.",
+        placeholders: {
+          count: "How many takes could not be measured. 1 or more.",
+        },
+      },
       "editor.repetition.badge": {
         description:
           "A compact badge on a source row saying its source text is not unique " +
@@ -3842,7 +4084,7 @@ export const editor = defineNamespace({
       "editor.station.helpEditTerm": { description: "Term in the Station's (i) explanation: cutting and inserting." },
       "editor.station.helpEdit": { description: "The Station's (i) explanation: Keep this, Delete this and Insert audio here." },
       "editor.station.helpVolumeTerm": { description: "Term in the Station's (i) explanation: the clip's volume." },
-      "editor.station.helpVolume": { description: "The Station's (i) explanation: the volume line and its − and + buttons." },
+      "editor.station.helpVolume": { description: "The Station's (i) explanation: the volume line and its − and + buttons, and bending it with the Curve tool.", placeholders: { mod: "⌘ on a Mac, Ctrl elsewhere." } },
       "editor.station.helpFadesTerm": { description: "Term in the Station's (i) explanation: fades." },
       "editor.station.helpFades": { description: "The Station's (i) explanation: the round fade knobs at the waveform's top corners." },
       "editor.station.helpSaveTerm": { description: "Term in the Station's (i) explanation: saving a new version." },
@@ -3945,6 +4187,19 @@ export const editor = defineNamespace({
       "editor.station.typeHelp": {
         description: "Help line shown while a start or end time is being typed.",
       },
+      "editor.station.typeStartTipMs": {
+        description: "Tooltip of the Start time field when the Station is zoomed in to milliseconds.",
+      },
+      "editor.station.typeEndTipMs": {
+        description: "Tooltip of the End time field when the Station is zoomed in to milliseconds.",
+      },
+      "editor.station.typeHelpMs": {
+        description: "Help line shown while a start or end time is being typed, zoomed in to milliseconds.",
+      },
+      "editor.station.timeAtSample": {
+        description: "A time in the Station when zoomed in close: the time to the millisecond and which audio sample it is at.",
+        placeholders: { time: "A time to the millisecond, like 0:01.611.", n: "A sample number, like 77 310." },
+      },
       "editor.station.set": {
         description: "Button that applies a typed start or end time.",
       },
@@ -3960,6 +4215,17 @@ export const editor = defineNamespace({
       "editor.station.scroll": {
         description: "Screen-reader name of the slider that scrolls the zoomed waveform.",
       },
+      "editor.station.overviewTip": { description: "Tooltip of the strip under the zoomed waveform that shows the whole take with the visible part boxed." },
+      "editor.station.zoomSlider": { description: "Screen-reader name of the Station's zoom slider." },
+      "editor.station.zoomSliderTip": { description: "Tooltip of the Station's zoom slider, naming the gestures.", placeholders: { mod: "⌘ on a Mac, Ctrl elsewhere." } },
+      "editor.station.zoomSamples": { description: "The Station's zoom readout when only a few audio samples are shown.", placeholders: { n: "A count, like 48." } },
+      "editor.station.zoomMs": { description: "The Station's zoom readout in milliseconds.", placeholders: { n: "A number, like 400." } },
+      "editor.station.zoomSec": { description: "The Station's zoom readout in seconds.", placeholders: { n: "A number, like 6.58." } },
+      "editor.station.zoomFit": { description: "Button after the Station's zoom: show the whole take.", maxLength: 10 },
+      "editor.station.zoomFitTip": { description: "Tooltip of the Fit button; 0 is its key." },
+      "editor.station.snap": { description: "Before 'off' in the Station's transport: snapping of dragged times.", maxLength: 10 },
+      "editor.station.snapOff": { description: "After 'Snap' in the Station's transport, when zoomed so far in that dragged times no longer snap.", maxLength: 8 },
+      "editor.station.snapOffTip": { description: "Tooltip of 'Snap off' in the Station's transport." },
       "editor.station.hintCalm": {
         description: "One quiet line under the Station's controls, shown when nothing is selected.",
       },
@@ -4078,6 +4344,16 @@ export const editor = defineNamespace({
       "editor.station.loopTip": {
         description: "Tooltip of the Loop button; L is its shortcut.",
       },
+      "editor.station.curve": {
+        description: "Button after Loop: the volume line's Curve tool. While on, dragging the line between two points bends it instead of moving it.",
+      },
+      "editor.station.curveTip": {
+        description: "Tooltip of the Curve button.",
+        placeholders: { mod: "⌘ on a Mac, Ctrl elsewhere: the key held to use the tool for a moment." },
+      },
+      "editor.station.curveLineTip": {
+        description: "Tooltip on the volume line while the Curve tool is on.",
+      },
       "editor.station.removeNoise": {
         description: "Item in the Station's ⋯ menu: clean the recording's background noise.",
       },
@@ -4106,7 +4382,7 @@ export const editor = defineNamespace({
       },
       "editor.station.hint": {
         description: "One quiet line under the Station's controls when nothing is selected, naming the shortcuts.",
-        placeholders: { mod: "⌘ on a Mac, 'Ctrl+' elsewhere." },
+        placeholders: { mod: "⌘ on a Mac, 'Ctrl+' elsewhere.", hold: "⌘ on a Mac, Ctrl elsewhere: the key held to curve the volume line." },
       },
       "editor.station.fromLibrary": {
         description: "First choice in the Insert menu: insert another recording. Until the project has a recordings library it lists this file's other recordings.",
@@ -4165,6 +4441,15 @@ export const editor = defineNamespace({
       },
       "editor.station.kindNoise": {
         description: "What changed, in 'Not saved: …' under the recording's name. Lowercase.",
+      },
+      "editor.station.discard": {
+        description: "Quiet button beside Save under the Station's waveform while changes are unsaved: drops them (the message it leaves can bring them back).",
+      },
+      "editor.station.discarded": {
+        description: "Message after Discard changes, with an Undo action that brings the changes back.",
+      },
+      "editor.station.discardUndo": {
+        description: "Action on the 'Unsaved changes discarded.' message: bring the discarded changes back.",
       },
       "editor.station.notSaved": {
         description: "Amber text at the end of the line under the recording's name, after a change to its sound that is not saved yet.",
@@ -4233,6 +4518,12 @@ export const editor = defineNamespace({
         description: "Message when saving a new version fails; nothing was changed.",
         placeholders: {
           message: "The reason.",
+        },
+      },
+      "editor.station.notSavedReason": {
+        description: "Message when Save in the Station fails; the unsaved edits are still there to save again.",
+        placeholders: {
+          message: "The reason, as the app or server gave it.",
         },
       },
       "editor.station.notAudio": {
@@ -4307,8 +4598,19 @@ export const editor = defineNamespace({
         },
       },
       "editor.station.volumeDragTip": {
-        description: "Tooltip of the clip's volume line.",
+        description: "Tooltip of the clip's volume line: a click adds a point, a drag changes the volume.",
       },
+      "editor.station.volumePoint": { description: "Screen-reader name of one point on the take's volume line.", placeholders: { n: "The point's number, from the left.", db: "Its level, like −3.5 dB or −∞ dB." } },
+      "editor.station.volumePointTip": { description: "Tooltip of a point on the take's volume line." },
+      "editor.station.deletePoint": { description: "Right-click menu item on a volume point: removes this point.", maxLength: 28 },
+      "editor.station.removeAllPoints": { description: "Right-click menu item on a volume point: removes every point, so the take has one volume again.", maxLength: 28 },
+      "editor.station.lineQuieter": { description: "Screen-reader name of the minus button that lowers the whole volume line." },
+      "editor.station.lineQuieterTip": { description: "Tooltip of the minus button that lowers every point of the volume line by 3 dB." },
+      "editor.station.lineLouder": { description: "Screen-reader name of the plus button that raises the whole volume line." },
+      "editor.station.lineLouderTip": { description: "Tooltip of the plus button that raises every point of the volume line by 3 dB." },
+      "editor.station.yourVolumeLine": { description: "In the Station's evening-out line, when the take's volume is a shaped line: the take's own volume works on top of evening out. Lowercase, after a dot." },
+      "editor.station.pointsAfterSave": { description: "Small note on the Station's waveform while cuts or inserts are unsaved: the volume line's points are locked until the cuts and inserts are saved or discarded." },
+      "editor.station.sampleAt": { description: "Tooltip of a dragged volume point's time at the deepest zoom: which audio sample it is at.", placeholders: { n: "A sample number, like 246 003." } },
       "editor.station.quieter": {
         description: "Screen-reader name of the volume's minus button.",
       },
@@ -5863,12 +6165,6 @@ export const editor = defineNamespace({
           "Error shown in that confirmation when the change could not be saved " +
           "(for example the track changed meanwhile). The dialog stays open.",
       },
-      "editor.timeline.menuCheckLinks": {
-        description: "Check menu row (timeline toolbar) that turns on the mode for checking which audio cue pairs with which subtitle.",
-      },
-      "editor.timeline.menuStopLinking": {
-        description: "The same Check menu row while that pairing mode is on: turns it off.",
-      },
       "editor.timeline.menuCheckCharacters": {
         description: "Check menu row that opens the review of lines whose speaking character disagrees between sources.",
       },
@@ -5880,21 +6176,6 @@ export const editor = defineNamespace({
           "Sources menu row for the file's source cues: the timed transcript of what is said in the film, " +
           "imported from an audio VTT. The same name as the timeline row that shows those cues, so say it " +
           "the same way in both places. Its badge says how many.",
-      },
-      "editor.timeline.badgeCharactersSubtitle": {
-        description: "Badge on the Characters row: how many characters came from the subtitles. Short; 'subtitle' qualifies the count.",
-        placeholders: { count: "A plain number, e.g. '12'." },
-      },
-      "editor.timeline.badgeCharactersHeard": {
-        description: "Badge on the Characters row: how many characters were heard in the audio. Short; 'heard' qualifies the count.",
-        placeholders: { count: "A plain number, e.g. '3'." },
-      },
-      "editor.timeline.badgeCharactersBoth": {
-        description: "Badge on the Characters row when both kinds exist: the two counts side by side.",
-        placeholders: {
-          subtitle: "editor.timeline.badgeCharactersSubtitle, already filled in, e.g. '12 subtitle'.",
-          heard: "editor.timeline.badgeCharactersHeard, already filled in, e.g. '3 heard'.",
-        },
       },
       "editor.timeline.neverPaired": {
         description:
@@ -7687,6 +7968,10 @@ export const editor = defineNamespace({
         },
       },
       "editor.history.currentBadge": { description: "Badge on the revision used by the cell." },
+      "editor.history.validatedOnImport": {
+        description:
+          "Badge on a revision in a cell's history. The text was brought in by an import that marked it validated as it arrived, so no person validated it by hand. Shown in place of the plain \"Validated\" badge. Two or three words.",
+      },
       "editor.history.justNow": { description: "Edit made within the last minute today." },
       "editor.history.yesterday": { description: "Edit made on the previous local calendar day." },
       "editor.history.currentMarker": {
@@ -7775,7 +8060,10 @@ export const editor = defineNamespace({
           "Button in the selection toolbar (Audio only) that plays the selected " +
           "lines' audio one after another, in the order the table shows them, and " +
           "stops after the last one. 'Play' is a verb. A number beside it counts " +
-          "the selected lines that have audio to play.",
+          "the selected lines it will play. When the file follows its recordings " +
+          "that includes lines with nothing to hear yet (except hidden ones): it " +
+          "always plays those in silence for their length, whatever the 'Skip " +
+          "lines with nothing to play' setting says.",
         maxLength: 22,
       },
       "editor.selection.playSelectedNoAudio": {
@@ -8805,24 +9093,24 @@ export const editor = defineNamespace({
         placeholders: { host: "The web site the film is on, e.g. 'cdn.example.com'. Never translate it." },
       },
       "editor.timeline.audioCuesImporting": {
-        description: "Toast while an audio VTT's heard lines (the lines actually spoken in the film) are being imported.",
-        placeholders: { count: "How many heard lines the file has." },
+        description: "Toast while an audio VTT's cues (timed lines of speech) are being imported.",
+        placeholders: { count: "How many cues the file has." },
       },
       "editor.timeline.audioCuesPairingProgress": {
-        description: "Toast while the imported heard lines are paired with the file's subtitle lines.",
+        description: "Toast while the imported cues are paired with the lines of the open file.",
         placeholders: { percent: "How much of the pairing is done, a whole number from 0 to 100." },
       },
       "editor.timeline.audioCuesImported": {
         description:
           "First sentence of the toast when an audio VTT import finishes. A second sentence " +
           "(editor.timeline.audioCuesFoundLines) may follow it.",
-        placeholders: { count: "How many heard lines were imported." },
+        placeholders: { count: "How many cues were imported." },
       },
       "editor.timeline.audioCuesFoundLines": {
         description:
-          "Second sentence of the finished import's toast: how many of the imported heard lines " +
-          "were paired with a subtitle line. 'them' is the heard lines of the first sentence.",
-        placeholders: { count: "How many heard lines were paired with at least one subtitle line." },
+          "Second sentence of the finished import's toast: how many of the imported cues " +
+          "were paired with a line of the open file. 'them' is the cues of the first sentence.",
+        placeholders: { count: "How many cues were paired with at least one line." },
       },
       "editor.timeline.audioCuesImportFailedReason": {
         description: "Toast when an audio VTT import fails, followed by the reason.",
@@ -8908,6 +9196,181 @@ export const editor = defineNamespace({
           "same sense as the Target column in the editor. 128px label column.",
         maxLength: 16,
       },
+      "editor.timeline.referenceLaneSub": {
+        description:
+          "10px sub-label under that read-only row: which file its lines come from, and that it is " +
+          "only for reference (it cannot be edited here).",
+        placeholders: { file: "The other file's name, e.g. '207 · Subtitles'." },
+        maxLength: 40,
+      },
+      "editor.timeline.lineUpWith": {
+        description:
+          "Item in the timeline's Check menu on a file joined to another by a reference: opens the list of " +
+          "pairings between the lines of this file and the lines of the other file, to review " +
+          "them. 'Link' is the name of that tool elsewhere in the app (Sam, Dec 11: was 'Line up').",
+        placeholders: { file: "The other file's name, e.g. '207 · Subtitles'." },
+      },
+      "editor.timeline.cueLinkTitleFiles": {
+        description:
+          "Heading of the Pairings drawer when it pairs two files: the open file's lines with the lines of " +
+          "the reference file it is lined up with. The arrow points from the reference to the open file. " +
+          "Same 'Pairings' as editor.timeline.cueLinkTitle.",
+        placeholders: { open: "The open file's name.", reference: "The reference file's name." },
+      },
+      "editor.references.title": {
+        description:
+          "Name of a panel in the media view (a tab beside Lines and Station, and a row in the Panels menu): " +
+          "the other files of the project this file shows beside its own lines, and the files that show it.",
+        maxLength: 20,
+      },
+      "editor.references.statusReading": {
+        description: "Small status beside the other file's name in the References panel while its lines are being read.",
+        maxLength: 20,
+      },
+      "editor.references.statusUpdated": {
+        description:
+          "Small green status beside the other file's name in the References panel: its lines were last brought " +
+          "up to date at this time of day. They update by themselves when that file changes; 'Refresh' does it by hand.",
+        placeholders: { time: "A time of day, e.g. '14:02'." },
+        maxLength: 24,
+      },
+      "editor.references.statusError": {
+        description:
+          "Small amber status beside the other file's name in the References panel: its lines could not be read " +
+          "(usually offline). The Refresh button beside it tries again.",
+        maxLength: 24,
+      },
+      "editor.references.statusRefreshFailed": {
+        description:
+          "Small amber status beside the other file's name in the References panel: bringing its lines up to date " +
+          "failed (usually offline), so what is shown is still from this time.",
+        placeholders: { time: "A time of day, e.g. '14:02', or a date and time when not today." },
+        maxLength: 40,
+      },
+      "editor.references.refresh": {
+        description: "Tooltip and screen-reader name of the small refresh button that brings the other file's lines up to date by hand (they also update by themselves while online).",
+        maxLength: 24,
+      },
+      "editor.references.check": { description: "Small button on a reference's card in the References panel. It opens a menu of checks between the open file and that referenced file: Line up (how their lines are paired) and Check characters." },
+      "editor.references.lineUp": {
+        description:
+          "Button on each reference card in the References panel: pairs this file's lines with that file's " +
+          "lines by time and opens the Pairings list. On the one lined up, how many pairings are worth a look sits beside it.",
+        maxLength: 20,
+      },
+      "editor.references.empty": {
+        description: "The References panel of a file that shows no other file's lines.",
+        maxLength: 40,
+      },
+      "editor.references.addedHint": {
+        description:
+          "Under the name of a file a person added as a reference, in the References panel: its lines appear " +
+          "read-only as their own row on this file's timeline, only while the timeline's timing is set to " +
+          "'Follows source' (the timing menu's own words).",
+      },
+      "editor.references.add": {
+        description:
+          "Button in the References panel. Opens a menu of the project's other files; choosing one shows its " +
+          "lines read-only as a row on this file's timeline, for everyone on the project.",
+        maxLength: 30,
+      },
+      "editor.references.addNone": {
+        description: "The only (greyed) entry of the 'Add a reference' menu when every other file is already shown, or there is none.",
+        maxLength: 40,
+      },
+      "editor.references.remove": {
+        description: "Tooltip of the small × on a reference's card in the References panel: stop showing that file here.",
+        maxLength: 20,
+      },
+      "editor.references.removeNamed": {
+        description: "Screen-reader name of the same × button.",
+        placeholders: { file: "The referenced file's name, e.g. '207 · Subtitles'." },
+      },
+      "editor.references.removeConfirmTitle": {
+        description: "Title of the confirmation asked before a reference is removed from the open file (the × on its card in the References panel).",
+        placeholders: { file: "The reference file's name (user content)." },
+      },
+      "editor.references.removeConfirmBody": {
+        description:
+          "Body of that confirmation: the reference's read-only row leaves the open file's timeline; the line " +
+          "pairings between the two files are not deleted and return if the file is added again; lines whose text " +
+          "was pulled from it keep that text. Buttons: Remove (editor.references.remove) and Cancel.",
+      },
+      "editor.references.referredByHeading": {
+        description: "Small heading in the References panel above the names of the files that show this file as a reference.",
+        maxLength: 30,
+      },
+      "editor.references.laneSub": {
+        description:
+          "10px sub-label under a read-only timeline row showing a referenced file's lines. The row's own name is " +
+          "that file's name.",
+        maxLength: 24,
+      },
+      "editor.references.writeFailed": {
+        description: "Error toast: adding or removing a reference was not saved (usually offline, or no permission).",
+      },
+      "editor.references.addStep": {
+        description: "Undo history entry: a reference was added in the References panel.",
+        maxLength: 40,
+      },
+      "editor.references.removeStep": {
+        description: "Undo history entry: a reference was removed in the References panel.",
+        maxLength: 40,
+      },
+      "editor.references.timebaseCorrected": {
+        description:
+          "Toast title after linking a file with a reference file: this file's line times ran at a slightly " +
+          "different speed and were corrected to line up with that reference. No frame-rate words (Sam, Aug 21). " +
+          "{fileName} is the reference file's name.",
+        maxLength: 80,
+        placeholders: {
+          fileName: "The reference file's name, as the file list shows it.",
+        },
+      },
+      "editor.references.timebaseRanFast": {
+        description:
+          "Toast body under editor.references.timebaseCorrected: the file's line times ran a little fast, so " +
+          "without the correction its last lines would have come this many seconds too early. Undo (the app's " +
+          "undo) restores the old times. Say nothing about frame rates.",
+        placeholders: {
+          seconds: "How far off the last lines would have been, in seconds, with one decimal, such as 0.9.",
+        },
+      },
+      "editor.references.timebaseRanSlow": {
+        description:
+          "Toast body under editor.references.timebaseCorrected: the file's line times ran a little slow, so " +
+          "without the correction its last lines would have come this many seconds too late. Undo (the app's " +
+          "undo) restores the old times. Say nothing about frame rates.",
+        placeholders: {
+          seconds: "How far off the last lines would have been, in seconds, with one decimal, such as 0.9.",
+        },
+      },
+      "editor.references.changedSincePull": {
+        description:
+          "Plain note on a reference's card in the References panel: this many lines of the open file were pulled " +
+          "from the reference file, and the reference's text for them has changed since. A 'Pull again' button follows.",
+        placeholders: { count: "How many lines.", file: "The reference file's name (user content)." },
+      },
+      "editor.references.notPaired": {
+        description:
+          "Plain note on a reference's card in the References panel: this many lines could be paired with the " +
+          "reference's lines but have no pair now (the reference gained or lost lines). A 'Re-pair' button follows.",
+        placeholders: { count: "How many lines." },
+      },
+      "editor.references.repair": {
+        description: "Small button after editor.references.notPaired: pair those lines now. Same verb as 'Re-pair everything'.",
+        maxLength: 20,
+      },
+      "editor.references.pullAgainDone": {
+        description: "Toast after 'Pull again' on a reference's card refilled lines with the reference's new text.",
+        placeholders: { count: "How many lines.", file: "The reference file's name (user content)." },
+      },
+      "editor.history.stepTimebase": {
+        description:
+          "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): every line's " +
+          "time in a file was corrected to the speed of its reference file. A short verb phrase.",
+        maxLength: 40,
+      },
       "editor.timeline.laneTargetAudioSub": {
         description:
           "10px sub-label under the Target audio track name, naming the two things " +
@@ -8919,7 +9382,7 @@ export const editor = defineNamespace({
         description:
           "The timeline's Sources menu: its heading inside the menu, and also the hover text and " +
           "screen-reader name of the icon-only top-bar button that opens it. The menu holds the " +
-          "linked film first, then the file's other sources (heard lines, subtitles, character " +
+          "linked film first, then the file's other sources (cues, subtitles, character " +
           "sheets). One word, the same in all three places.",
         maxLength: 24,
       },
@@ -8927,7 +9390,7 @@ export const editor = defineNamespace({
         description:
           "Accessible name of the timeline's Check menu button, whose visible label " +
           "is just 'Check'. Names what the menu opens: the reviews of how the " +
-          "subtitle lines are paired with the heard lines, and of where the two " +
+          "file's lines are paired with another file's lines, and of where the two " +
           "character sheets disagree.",
       },
       "editor.timeline.muteNamed": {
@@ -9101,6 +9564,351 @@ export const editor = defineNamespace({
           seconds: "The room in seconds, to one decimal, e.g. '0.2'. 's' after it is the unit, seconds.",
         },
       },
+      "editor.timeline.lineMarkerOverlapped": {
+        description:
+          "Tooltip and screen-reader name of the small dashed marker on the timeline for a line that has a recording but was brought back with no room of its own, so the next recording plays over it. Says which line, why, and how to give it room. Plain sentences.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.timeline.takeOfLine": {
+        description:
+          "Tooltip of a recording (a 'take') on the timeline: the take's name, then the line it belongs to, so a take too narrow to show its name, or one sitting under another line's box, can be told apart. A short label, not a sentence.",
+        placeholders: {
+          take: "The take's name, e.g. 'Take 3', or a part of a cut take, e.g. 'Take 3 (2 of 3)'.",
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.title": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: its title, naming the line. Imperative.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.titleNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: its title, for a line known only by its number. Imperative.",
+        placeholders: {
+          number: "The line's number in the text table, e.g. '3'.",
+        },
+      },
+      "editor.showLine.closedUp": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the sentence under the title when the file follows its recordings: the lines after the hidden one moved up to fill its place.",
+      },
+      "editor.showLine.across": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the sentence under the title when the file follows its source: this other line now covers part of the hidden line's time.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.acrossMany": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same sentence when several lines cover its time.",
+      },
+      "editor.showLine.makeRoom": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the choice that moves the later lines to give it its room back. Short; a choice's name.",
+        maxLength: 40,
+      },
+      "editor.showLine.withoutRoom": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the choice that moves nothing: the line comes back with no room of its own. Short; a choice's name.",
+        maxLength: 40,
+      },
+      "editor.showLine.oldTime": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the choice that puts the line back at its own time and trims the line that was moved over it. Short; a choice's name.",
+        maxLength: 40,
+      },
+      "editor.showLine.fit": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the choice that leaves the other line alone and fits this one into the time still free. Short; a choice's name.",
+        maxLength: 40,
+      },
+      "editor.showLine.confirm": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the button that brings the line back with the chosen choice. Short verb phrase.",
+        maxLength: 20,
+      },
+      "editor.showCell.forbiddenToast": {
+        description:
+          "Error toast when bringing a hidden cell back ('Show cell', or Undo or Redo of a hide) was refused because the person may not show or hide cells in this project: the cell stays hidden, and nothing around it was changed. The 'show' counterpart of the toast for a refused hide.",
+      },
+      "editor.showLine.changed": {
+        description:
+          "In the window shown when a hidden line is brought back: shown when someone changed the lines around it while the window was open, so what happens was worked out again and is shown anew, as two choices or as one confirmation. Plain sentences.",
+      },
+      "editor.showLine.infoAria": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: screen-reader name of the (i) beside a choice, which opens a longer explanation of it.",
+        maxLength: 40,
+      },
+      "editor.showLine.movesOneLater": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what a choice does: this one line moves later by this much.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesTwoLater": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what a choice does: these two lines move later by this much.",
+        placeholders: {
+          first: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          last: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesTwoLaterNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for two lines known by their numbers.",
+        placeholders: {
+          first: "The line's number in the text table, e.g. '3'.",
+          last: "The line's number in the text table, e.g. '3'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesManyLater": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what a choice does: every line from the first to the last named moves later by this much.",
+        placeholders: {
+          first: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          last: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesManyLaterNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for lines known by their numbers.",
+        placeholders: {
+          first: "The line's number in the text table, e.g. '3'.",
+          last: "The line's number in the text table, e.g. '3'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesOneEarlier": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what a choice does: this one line moves earlier by this much.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesTwoEarlier": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what a choice does: these two lines move earlier by this much.",
+        placeholders: {
+          first: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          last: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesTwoEarlierNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for two lines known by their numbers.",
+        placeholders: {
+          first: "The line's number in the text table, e.g. '3'.",
+          last: "The line's number in the text table, e.g. '3'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesManyEarlier": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what a choice does: every line from the first to the last named moves earlier by this much.",
+        placeholders: {
+          first: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          last: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.movesManyEarlierNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for lines known by their numbers.",
+        placeholders: {
+          first: "The line's number in the text table, e.g. '3'.",
+          last: "The line's number in the text table, e.g. '3'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.over": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what bringing it back without room does: nothing moves, and its recording plays over the next line's recording.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.overNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for a next line known by its number.",
+        placeholders: {
+          number: "The line's number in the text table, e.g. '3'.",
+        },
+      },
+      "editor.showLine.marker": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what bringing it back without room does to a line with no recording: nothing moves, and it shows as a small marker between its neighbours.",
+      },
+      "editor.showLine.narrows": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what bringing it back without room does when the next line has no recording: the next line has this much less room.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.trimsEnd": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what giving it its old time back does: the first line named, which now runs into the returning line's time, is shortened to end where the returning line starts. Both lines are named, so no 'it' can be misread.",
+        placeholders: {
+          line: "The name of the line that is shortened: its reference ('Genesis 1:2'), its label, or 'Line 12'. It starts the sentence.",
+          returning: "The name of the line being brought back (the one in the title): its reference ('Genesis 1:3') or its label.",
+        },
+      },
+      "editor.showLine.trimsEndNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, when the line being brought back is known by its number.",
+        placeholders: {
+          line: "The name of the line that is shortened: its reference ('Genesis 1:2'), its label, or 'Line 12'. It starts the sentence.",
+          number: "The number, in the text table, of the line being brought back (the one in the title), e.g. '3'.",
+        },
+      },
+      "editor.showLine.trimsStart": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for a line after it: the first line named is shortened to start where the returning line ends. Both lines are named, so no 'it' can be misread.",
+        placeholders: {
+          line: "The name of the line that is shortened: its reference ('Genesis 1:4'), its label, or 'Line 12'. It starts the sentence.",
+          returning: "The name of the line being brought back (the one in the title): its reference ('Genesis 1:3') or its label.",
+        },
+      },
+      "editor.showLine.trimsStartNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, when the line being brought back is known by its number.",
+        placeholders: {
+          line: "The name of the line that is shortened: its reference ('Genesis 1:4'), its label, or 'Line 12'. It starts the sentence.",
+          number: "The number, in the text table, of the line being brought back (the one in the title), e.g. '3'.",
+        },
+      },
+      "editor.showLine.trimsBoth": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, when several lines are shortened.",
+      },
+      "editor.showLine.shorter": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: what fitting it into the space left does: it comes back shorter than it was.",
+        placeholders: {
+          seconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+          oldSeconds: "Seconds, to one decimal, e.g. '4.0'. 's' after it is the unit, seconds.",
+        },
+      },
+      "editor.showLine.shorterTakeOver": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: said after 'It comes back shorter…' when the line's recording keeps its length and so plays on over the next line's recording for this long.",
+        placeholders: {
+          seconds: "Seconds, to one decimal, e.g. '0.5'. 's' after it is the unit, seconds.",
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.shorterTakeOverNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for a next line known by its number.",
+        placeholders: {
+          seconds: "Seconds, to one decimal, e.g. '0.5'. 's' after it is the unit, seconds.",
+          number: "The line's number in the text table, e.g. '3'.",
+        },
+      },
+      "editor.showLine.comesBackOver": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the only sentence, when nothing can make room: it comes back over this line, overlapping it.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.comesBackOverNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the same, for a line known by its number.",
+        placeholders: {
+          number: "The line's number in the text table, e.g. '3'.",
+        },
+      },
+      "editor.showLine.backWithRoom": {
+        description:
+          "In the confirmation shown when a hidden line is brought back ('Show cell') and there is only one way to do it: how it comes back. It takes its room back on the timeline; the next sentence says which lines move later. 'It' is the line named in the title.",
+      },
+      "editor.showLine.backAtOwnTime": {
+        description:
+          "In the confirmation shown when a hidden line is brought back ('Show cell') and there is only one way to do it: how it comes back. It returns at the start and end time it had; the next sentence says which other line is shortened. 'It' is the line named in the title.",
+      },
+      "editor.showLine.backInSpaceLeft": {
+        description:
+          "In the confirmation shown when a hidden line is brought back ('Show cell') and there is only one way to do it: how it comes back. Another line now covers part of its old time, so it is placed in the time still free; the next sentence says how much shorter it is. 'It' is the line named in the title.",
+      },
+      "editor.showLine.movesUnevenTwo": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell'): what a choice does, when these two lines move but not by the same amount (a line nobody has recorded yet is laid out at a reading pace that changes). The whole of what is said about them.",
+        placeholders: {
+          first: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          last: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.movesUnevenTwoNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell'): the same, for two lines known by their numbers.",
+        placeholders: {
+          first: "The line's number in the text table, e.g. '3'.",
+          last: "The line's number in the text table, e.g. '3'.",
+        },
+      },
+      "editor.showLine.movesUnevenMany": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell'): what a choice does, when every line from the first to the last named moves but not all by the same amount. The whole of what is said about them.",
+        placeholders: {
+          first: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+          last: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
+      "editor.showLine.movesUnevenManyNumbered": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell'): the same, for lines known by their numbers.",
+        placeholders: {
+          first: "The line's number in the text table, e.g. '3'.",
+          last: "The line's number in the text table, e.g. '3'.",
+        },
+      },
+      "editor.showLine.makeRoomInfo": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the longer explanation the (i) opens beside 'Make room for it'. Plain sentences.",
+      },
+      "editor.showLine.withoutRoomTakeInfo": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the longer explanation beside 'Bring it back without room' for a line with a recording. 'Red' is the colour two overlapping recordings are drawn in. Plain sentences.",
+      },
+      "editor.showLine.withoutRoomNarrowsInfo": {
+        description:
+          "In the window shown when a hidden line is brought back: the longer explanation beside 'Bring it back without room' when the line after it has no recording yet, so that line's room is made smaller instead. Plain sentences.",
+      },
+      "editor.showLine.withoutRoomEmptyInfo": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the longer explanation beside 'Bring it back without room' for a line with no recording yet. Plain sentences.",
+      },
+      "editor.showLine.oldTimeInfo": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the longer explanation beside 'Give it its old time back'. Plain sentences.",
+      },
+      "editor.showLine.fitInfo": {
+        description:
+          "In the window shown when a hidden line is brought back ('Show cell') and something around it has to give: the longer explanation beside 'Fit it into the space that's left'. Plain sentences.",
+      },
+      "editor.timeline.hiddenLineMarkerAria": {
+        description:
+          "Screen-reader name of the small marker on the timeline where a hidden line sits, shown only to someone who may hide lines and has turned on 'Show hidden cells'. Clicking it offers 'Show cell'.",
+        placeholders: {
+          line: "The line's name: its reference ('Genesis 1:3'), its label, or 'Line 12'.",
+        },
+      },
       "editor.timeline.timingMenuHeading": {
         description:
           "First line of the Timing menu (choices 'Follows source' / 'Follows recordings'), " +
@@ -9159,7 +9967,10 @@ export const editor = defineNamespace({
           "a subtitle). 'Nothing to play' means the line has no recording and no " +
           "original audio yet. When it is on, playback jumps over such lines; when " +
           "it is off, playback takes the line's length on the timeline in silence " +
-          "before going on to the next line.",
+          "before going on to the next line. It does not apply to 'Play selected': " +
+          "when the file follows its recordings, that always plays every selected " +
+          "line Play would play (except hidden ones), in silence where there is " +
+          "nothing to hear.",
       },
       "editor.timeline.snapToggleAria": {
         description:
@@ -9358,8 +10169,105 @@ export const editor = defineNamespace({
       "editor.history.stepRemoveRow": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a line (row) was removed from the file. Undo puts it back with its translations, recordings and comments. A short verb phrase.", maxLength: 40 },
       "editor.history.stepAddRow": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a new empty line (row) was added to the file. A short verb phrase.", maxLength: 40 },
       "editor.history.stepRetimeRow": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a line's start or end time was changed on the timeline. A short verb phrase.", maxLength: 40 },
-      "editor.history.stepHideRow": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a line was hidden (parked) with 'Hide cell'. A short verb phrase.", maxLength: 40 },
-      "editor.history.stepShowRow": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a hidden line was shown again. A short verb phrase.", maxLength: 40 },
+      "editor.history.stepHideRow": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a line was hidden (parked) with 'Hide cell'. The same words as that menu entry. A short verb phrase.", maxLength: 40 },
+      "editor.history.stepShowRow": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a hidden line was shown again with 'Show cell'. The same words as that menu entry. A short verb phrase.", maxLength: 40 },
+      "editor.dub.pullLinked": {
+        description:
+          "Action on a line of a dub file (the dubbing workflow: a 'Dub' file is linked from a " +
+          "'Subtitles' file of the same episode): copy the translation of the subtitle lines this " +
+          "dub line is linked to into this line's empty text. Menu item / button label.",
+        maxLength: 40,
+      },
+      "editor.dub.pullIntoEmpty": {
+        description: "File menu item on a dub file: open a window that fills every empty line with its linked subtitles' translation. Ends with an ellipsis because it opens a window.",
+        maxLength: 48,
+      },
+      "editor.dub.pullTitle": {
+        description: "Title of the window that fills a file's empty lines from the lines of a reference file they are paired with.",
+        placeholders: { name: "The open file's name (user content)." },
+      },
+      "editor.dub.pullLead": {
+        description: "First sentence of the pull window.",
+        placeholders: { language: "The target language's name, e.g. 'Arabic'.", file: "The reference file's name (user content)." },
+      },
+      "editor.dub.pullLeadNoLanguage": {
+        description: "First sentence of the pull window, when the language has no name to show.",
+        placeholders: { file: "The reference file's name (user content)." },
+      },
+      "editor.dub.pullFills": { description: "Pull window: follows a bold number, e.g. '612' + ' empty lines will be filled'. No number in the text." },
+      "editor.dub.pullKept": { description: "Pull window: follows a bold number of lines that already have their own text and are left unchanged." },
+      "editor.dub.pullNoLink": { description: "Pull window: follows a bold number of lines paired with no line of the reference file, left empty." },
+      "editor.dub.pullNotTranslated": { description: "Pull window: follows a bold number of lines whose paired reference lines have no translation yet, left empty." },
+      "editor.dub.pullUndoNote": { description: "Pull window: note that one Undo reverses the whole fill." },
+      "editor.dub.pullGo": { description: "Pull window's confirm button.", placeholders: { count: "How many lines it fills." }, maxLength: 24 },
+      "editor.dub.pullNothing": { description: "Pull window when no line would be filled." },
+      "editor.dub.pullReading": {
+        description: "Pull window while it reads the reference file's lines from the server.",
+        placeholders: { file: "The reference file's name (user content)." },
+      },
+      "editor.dub.pullOffline": {
+        description: "Pull window when the reference file could not be read (usually offline).",
+        placeholders: { file: "The reference file's name (user content)." },
+      },
+      "editor.dub.pullNotLinedUp": {
+        description: "Pull window when no line is paired with the reference file yet, so nothing can be pulled. A 'Link lines' button follows.",
+        placeholders: { file: "The reference file's name (user content)." },
+      },
+      "editor.dub.pulledMark": {
+        description: "Small grey note above a line's text saying its text is exactly what was pulled from a reference file. Lower case, like a caption.",
+        placeholders: { name: "The reference file's name (user content)." },
+        maxLength: 40,
+      },
+      "editor.dub.pullStep": { description: "Name of one step in the edit history (Undo/Redo): text was pulled into dub lines from their linked subtitles.", maxLength: 40 },
+      "editor.dub.pullDone": {
+        description: "Toast after filling dub lines from the subtitle file.",
+        placeholders: { count: "How many lines were filled.", name: "The subtitle file's name (user content)." },
+      },
+      "editor.dub.pullFailed": { description: "Error toast when filling dub lines failed." },
+      "editor.fileDelivers.step": {
+        description: "Name of one step in the edit history (Undo/Redo): a project lead changed what one file delivers (Text, Audio, or Text and audio), or set it back to its language's choice.",
+        maxLength: 40,
+      },
+      "editor.fileDelivers.failed": { description: "Error toast when changing what a file delivers could not be saved." },
+      "editor.dub.lineUpMenu": {
+        description: "File menu item on any file: opens a window to pair each of this file's lines with the lines of another file, by time. Ends with an ellipsis because it opens a window.",
+      },
+      "editor.dub.lineUpTitle": { description: "Title of the window that lines up the open file with another file of the project." },
+      "editor.dub.lineUpSameFilm": {
+        description: "Line-up window: under a file's name, its number of lines and that it plays the same film as the Dub.",
+        placeholders: { count: "Number of lines in the file." },
+      },
+      "editor.dub.lineUpSameFilmLength": {
+        description: "Line-up window: as 'lineUpSameFilm', with the film's length after it, e.g. '42:06'.",
+        placeholders: { count: "Number of lines in the file.", length: "The film's length, e.g. 42:06." },
+      },
+      "editor.dub.lineUpOtherFile": {
+        description: "Line-up window: under a file's name when it does not play the same film as the open file: its line count.",
+        placeholders: { count: "Number of lines in the file." },
+      },
+      "editor.dub.lineUpInfo": { description: "Line-up window: one sentence saying what lining up does; an (i) beside it opens more." },
+      "editor.dub.lineUpInfoLabel": { description: "Screen-reader label of the (i) in the line-up window." },
+      "editor.dub.lineUpInfoMore": {
+        description: "Line-up window: the longer explanation the (i) opens: how lines pair, that the other file becomes a reference, and that times move only to correct a file at another frame speed.",
+      },
+      "editor.dub.lineUpGo": { description: "Line-up window: the button that lines the two files up." },
+      "editor.dub.changedMark": {
+        description: "Small amber note above a line's text: the reference line it was pulled from has changed since. Followed by ' · ' and the 'Pull again' link. Lower case, like a caption.",
+        placeholders: { file: "The reference file's name (user content)." },
+      },
+      "editor.dub.pullAgain": { description: "Link-styled button after the 'subtitle changed' note: fill the dub line with the subtitle's new text.", maxLength: 20 },
+      "editor.dub.pullAgainTitle": {
+        description: "Title of the window asking before Pull again replaces a dub line someone edited.",
+        placeholders: { line: "The line's number in the editor, e.g. 701." },
+      },
+      "editor.dub.pullAgainLead": {
+        description: "First sentence of the Pull again window: the line holds text the user wrote, and pulling would replace it.",
+        placeholders: { line: "The line's number in the editor, e.g. 701." },
+      },
+      "editor.dub.pullAgainLineChanged": { description: "Toast after Replace in the Pull again window when the dub line's text changed while the window was open (an edit here or by someone else): nothing was written." },
+      "editor.dub.pullAgainYours": { description: "Pull again window: label beside the line's current text (the user's own).", maxLength: 14 },
+      "editor.dub.pullAgainTheirs": { description: "Pull again window: label beside the paired reference line's current text.", placeholders: { file: "The reference file's name (user content)." } },
+      "editor.dub.pullAgainKeep": { description: "Pull again window: button that closes it and leaves the line as it is.", maxLength: 20 },
       "editor.history.stepEditText": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user edited the translation of a line (one editing session). A short verb phrase.", maxLength: 40 },
       "editor.history.stepValidate": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user validated (approved) one line's translation. A short verb phrase.", maxLength: 40 },
       "editor.history.stepUnvalidate": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user took back their own validation of one line's translation. A short verb phrase.", maxLength: 40 },
@@ -9394,7 +10302,7 @@ export const editor = defineNamespace({
       "editor.history.skippedSection": { description: "Heading over recent undos/redos that did not happen, each with the reason." },
       "editor.history.empty": { description: "Shown in the History panel when there is nothing to undo yet." },
       "editor.history.emptyAllUndone": { description: "Shown in the History panel's undo list when every step has been undone and some can still be redone (they are listed above it)." },
-      "editor.history.notRedone": { description: "In the History panel's \"Not undone\" list, names a REDO that did not happen (an undo shows just the step's name).", placeholders: { step: "The step's name, e.g. 'Hide row'." } },
+      "editor.history.notRedone": { description: "In the History panel's \"Not undone\" list, names a REDO that did not happen (an undo shows just the step's name).", placeholders: { step: "The step's name, e.g. 'Hide cell'." } },
       "editor.history.undoThis": { description: "Button on the newest step in the History panel: undo just this step." },
       "editor.history.undoToHere": { description: "Button on an older step in the History panel: undo every step down to and including this one, newest first." },
       "editor.history.reasonChanged": { description: "Why an undo did not happen: a collaborator (or the user, another way) changed the same thing after the step." },
@@ -9433,7 +10341,6 @@ export const editor = defineNamespace({
       "editor.mix.faderLocked": { description: "Tooltip on a timeline track's volume slider for someone whose role cannot change it." },
       "editor.mix.evenOff": { description: "Tooltip and name of the ≈ button in a timeline track's header, before the track is evened out: opens the 'Even out loudness' window." },
       "editor.mix.evenFull": { description: "Tooltip and name of the lit ≈ button in a timeline track's header: the track's takes are evened out; a click opens the window to change it." },
-      "editor.mix.evenPart": { description: "Tooltip and name of the amber ≈ button in a timeline track's header: the track is evened out, but some takes could not be raised all the way (they would distort)." },
       "editor.evenOut.menuItem": { description: "Menu item (file menu and track menu) that opens the 'Even out loudness' window, which sets every take to the same loudness.", maxLength: 36 },
       "editor.evenOut.menuItemTracks": { description: "Track menu item with several tracks selected; opens the 'Even out loudness' window on them.", maxLength: 44, placeholders: { count: "How many tracks are selected (2 or more)." } },
       "editor.evenOut.title": { description: "Title of the window that sets every take to the same loudness.", maxLength: 40 },
@@ -9455,16 +10362,18 @@ export const editor = defineNamespace({
       "editor.evenOut.notAllowed": { description: "Shown when the person's role does not allow evening out takes." },
       "editor.evenOut.failed": { description: "Error toast when evening out takes failed." },
       "editor.evenOut.doneToast": { description: "Toast after evening out: how many takes now play at the loudness. Followed by an Undo button.", placeholders: { count: "How many takes were evened out.", lufs: "The loudness, like −16." } },
-      "editor.evenOut.heldToast": { description: "Second sentence of the toast after evening out, when some takes could not be raised all the way (they would distort); they are marked on the timeline.", placeholders: { count: "How many takes fell short." } },
+      "editor.evenOut.heldToast": { description: "Second sentence of the toast after evening out, when some takes were too quiet to raise all the way (raising them more would mostly raise hiss, or distort). A plain note, not a warning: the take may need recording again.", placeholders: { count: "How many takes fell short." } },
+      "editor.evenOut.shortNote": { description: "A quiet grey note in the 'Even out loudness' window, under the target: some evened takes in the chosen tracks were too quiet for evening out to raise all the way (it raises at most 12 dB, so hiss isn't raised), so they may need recording again. A plain note, not a warning." },
       "editor.evenOut.clearedTake": { description: "Toast after clearing evening out from one take in the Station.", placeholders: { take: "The take's name, like 'Take 2'.", line: "The line's name or number.", volume: "The take's own volume, like −2 dB." } },
       "editor.evenOut.clearedTrack": { description: "Toast after clearing evening out from one track's takes.", placeholders: { track: "The track's name.", count: "How many takes." } },
       "editor.evenOut.clearedTracks": { description: "Toast after clearing evening out from the takes of several selected tracks.", placeholders: { count: "How many takes." } },
       "editor.evenOut.clearedFile": { description: "Toast after clearing evening out from every take in the file.", placeholders: { count: "How many takes." } },
       "editor.evenOut.undo": { description: "The Undo button on an 'Even out loudness' toast.", maxLength: 12 },
       "editor.evenOut.clipEvened": { description: "Tooltip on the small ≈ mark on a timeline clip's name bar: the take is evened out." },
-      "editor.evenOut.clipHeld": { description: "Tooltip on the small warning mark on a timeline clip's name bar: evening out could not raise this take all the way (it would distort)." },
       "editor.station.evened": { description: "In the Station, under the play controls: how much evening out raised or lowered this take.", placeholders: { db: "A signed number of decibels, like +10.2 dB." } },
-      "editor.station.evenedPart": { description: "In the Station: how much evening out raised this take, when it could not go all the way (it would distort).", placeholders: { db: "A signed number of decibels, like +12.0 dB." } },
+      "editor.station.tooQuiet": { description: "In the Station, a quiet note under the evening-out line: this take was too quiet for evening out to raise it all the way to the others' loudness, so it may need recording again. A plain note, not a warning." },
+      "editor.station.tooQuietWhyLabel": { description: "Accessible name of the (i) button after the Station's 'too quiet' note; it opens the explanation below it." },
+      "editor.station.tooQuietWhy": { description: "The explanation the (i) opens under the Station's 'too quiet' note: why evening out stops raising a take (a 12 dB limit so hiss isn't raised, and never to distortion).", placeholders: { db: "How far the take still falls short, like 2.4 dB (no sign)." } },
       "editor.station.notEvened": { description: "In the Station, after evening out was cleared from this take." },
       "editor.station.yourVolume": { description: "In the Station's evening-out line: the take's own volume, which works on top of evening out. Lowercase, after a dot.", placeholders: { db: "A volume like −2 dB or 0 dB." } },
       "editor.station.evenAgain": { description: "Link in the Station's line after clearing: evens this take out again.", maxLength: 24 },
@@ -9483,9 +10392,9 @@ export const editor = defineNamespace({
       "editor.history.stepImportRecording": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): an audio or video file was imported as a new file of lines. Undo moves the new file to Recently deleted. A short verb phrase.", maxLength: 40 },
       "editor.history.stepLinkFilm": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a film (video link) was linked to the file, or replaced. A short verb phrase.", maxLength: 40 },
       "editor.history.stepUnlinkFilm": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the file's film (video link) was cleared. A short verb phrase.", maxLength: 40 },
-      "editor.history.stepLinkCue": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a subtitle line was paired with a heard line (an audio cue that performs it). A short verb phrase.", maxLength: 40 },
-      "editor.history.stepUnlinkCue": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a subtitle line's pairing with a heard line was removed. A short verb phrase.", maxLength: 40 },
-      "editor.history.stepRepairCues": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): every subtitle line was paired with its heard lines again from scratch ('Re-pair'). A short verb phrase.", maxLength: 40 },
+      "editor.history.stepLinkCue": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a line was paired with a line of another file (the file it references). A short verb phrase.", maxLength: 40 },
+      "editor.history.stepUnlinkCue": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the pairing between a line and a line of another file was removed. A short verb phrase.", maxLength: 40 },
+      "editor.history.stepRepairCues": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): every line was paired with the other file's lines again from scratch ('Re-pair'). A short verb phrase.", maxLength: 40 },
       "editor.history.stepCharacters": { description: "Name of one history step: the character (speaker) of one or more lines was set, changed or cleared. {count} is how many lines.", placeholders: { count: "A number." } },
       "editor.history.stepEditSource": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the source text of a line was edited (one editing session). A short verb phrase.", maxLength: 40 },
       "editor.history.stepUnknown": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel) when the step was made on another of the person's devices running a newer version of the app, so this version has no name for it.", maxLength: 60 },
@@ -9602,8 +10511,8 @@ export const editor = defineNamespace({
       "editor.timeline.transcribeSelectionRecordings": {
         description:
           "Shown beside the selected-section count when the two differ: several " +
-          "subtitles can be performed by ONE heard line (22.7% of heard lines " +
-          "cover more than one), so the recording is transcribed once and " +
+          "sections can share ONE recording (a cue of another file that covers " +
+          "more than one line), so the recording is transcribed once and " +
           "covers all of them. Stating both numbers is how the user learns that " +
           "before pressing, rather than wondering afterwards.",
         placeholders: { count: "How many recordings will actually be transcribed." },
@@ -9611,7 +10520,7 @@ export const editor = defineNamespace({
       "editor.timeline.transcribeSelectionSharedTooltip": {
         description:
           "Tooltip explaining why the section count and the recording count " +
-          "differ — the sections share a heard line, and one transcription " +
+          "differ — the sections share one recording, and one transcription " +
           "covers all of them.",
         placeholders: { count: "How many recordings will actually be transcribed." },
       },
@@ -10508,22 +11417,22 @@ export const editor = defineNamespace({
       },
       "editor.audioValidation.notRecorded": {
         description:
-          "In the list of who validated a line's audio, under one heard line (in dubbing, one " +
-          "recorded performance of part of a subtitle line) that nobody has recorded yet, so " +
+          "In the list of who validated a line's audio, under one paired line (a line of another " +
+          "file that performs part of this line) that nobody has recorded yet, so " +
           "there is nothing of it to validate.",
         maxLength: 36,
       },
       "editor.audioValidation.partNotRecordedTooltip": {
         description:
           "Tooltip on a line's audio validation check when the line is performed as several " +
-          "heard lines (dubbing) and at least one of them has not been recorded, so the line " +
+          "paired lines of another file and at least one of them has not been recorded, so the line " +
           "cannot be fully validated yet.",
         maxLength: 60,
       },
       "editor.audioValidation.ariaPartUnrecorded": {
         description:
           "Screen-reader label for a line's audio validation check when part of the line (one " +
-          "of the heard lines performing it, in dubbing) has not been recorded yet. {ref} is " +
+          "of the paired lines performing it) has not been recorded yet. {ref} is " +
           "the line's reference, e.g. 'MRK 4:1'.",
         placeholders: {
           ref: "The cell's reference or fallback row number. Do not translate.",
@@ -11650,12 +12559,72 @@ export const editor = defineNamespace({
           "Italic message when the project has too few translated pairs to compute a " +
           "word-for-word gloss. It is a matter of corpus size, not an error.",
       },
+      "editor.bt.glossLoading": {
+        description: "Progress message while the editor computes a local gloss and alternatives from other translated lines.",
+      },
+      "editor.bt.glossError": {
+        description: "The local calculation failed. Any saved human correction stays visible.",
+      },
+      "editor.bt.exploreReadings": {
+        description: "Button under the statistical gloss that reveals possible word, phrase and sentence readings.",
+      },
+      "editor.bt.semanticPrediction": {
+        description: "Heading for a tentative reconstruction of the meaning of the whole sentence. Keep the experimental qualifier.",
+      },
+      "editor.bt.samePrediction": {
+        description: "The experimental sentence prediction repeats the visible gloss, so the editor displays this note instead.",
+      },
+      "editor.bt.noPrediction": {
+        description: "The project provides no sentence prediction yet. Word or phrase options may still appear.",
+      },
+      "editor.bt.otherSentences": {
+        description: "Heading for other possible back-translations of the entire line.",
+      },
+      "editor.bt.predictionWarning": {
+        description: "Reminder to verify participants, amounts and negation in experimental sentence readings. Negatives are words like ‘never’.",
+      },
+      "editor.bt.phraseReadings": {
+        description: "Heading for possible matches between translated expressions and source phrases.",
+      },
+      "editor.bt.phraseGap": {
+        description: "Explain the ellipsis in a phrase match. Keep the … symbol so readers see which mark signals intervening words.",
+      },
+      "editor.bt.pairedExamples": {
+        description: "How often two expressions occur in the same pair of lines. The figures are counts of examples.",
+        placeholders: {
+          paired: "Number of examples containing both expressions.",
+          total: "Number of examples containing the translated expression. Controls the plural.",
+        },
+      },
+      "editor.bt.stableLead": {
+        description: "The leading interpretation of this expression stays ahead after a small change in the evidence.",
+      },
+      "editor.bt.sparseEvidence": {
+        description: "Only a few project examples support the leading interpretation.",
+      },
+      "editor.bt.competingEvidence": {
+        description: "Different examples support different interpretations of the same expression.",
+      },
+      "editor.bt.fragileLead": {
+        description: "A small change in the examples could change which interpretation leads.",
+      },
+      "editor.bt.sharedEvidence": {
+        description: "Several possible interpretations rely on the same examples.",
+      },
+      "editor.bt.translatedWord": {
+        description: "First table column showing words or short expressions from the translation under review.",
+      },
+      "editor.bt.computedGloss": {
+        description: "Second table column showing the model’s literal reading before any human correction.",
+      },
+      "editor.bt.wordAlternatives": {
+        description: "Third table column showing other possible readings for each expression.",
+      },
       "editor.bt.glossDisclaimer": {
         description:
-          "10px small print under the statistical gloss. Three points, in order: it " +
-          "is computed from the project's own pairs with no AI, its quality tracks " +
-          "how much has been translated so far, and it should be treated as a hint. " +
-          "The honesty here is the point — do not soften it.",
+          "Small print under the statistical gloss. Explain that the gloss uses " +
+          "local translations, that early results can be rough, and that " +
+          "a marker like [?word] means the word remains unresolved.",
       },
       "editor.bt.glossEditTooltip": {
         description:
@@ -11767,21 +12736,21 @@ export const editor = defineNamespace({
       "editor.audio.heardLineAt": {
         description:
           "Heading over one recording in the Recording tab that belongs to a " +
-          "HEARD LINE — the performance of this subtitle, which is a separate " +
-          "cue with its own place on the film. The timecode range says which " +
-          "one, since a subtitle can be performed by more than one.",
+          "PAIRED LINE — a line of another file that performs this line, with " +
+          "its own place on the film. The timecode range says which one, since " +
+          "a line can be paired with more than one.",
         placeholders: {
-          range: "The heard line's start and end times, e.g. '1:03.4–1:05.9'. Already formatted.",
+          range: "The paired line's start and end times, e.g. '1:03.4–1:05.9'. Already formatted.",
         },
       },
       "editor.audio.heardLineShared": {
         description:
-          "Warning under a heard line's recording when that one performance " +
-          "also covers other subtitle lines, so recording a new take or choosing " +
+          "Warning under a paired line's recording when that one performance " +
+          "also covers other lines, so recording a new take or choosing " +
           "another of its takes changes them as well. Count-governed; only shown " +
           "when the count is at least one.",
         placeholders: {
-          count: "How many OTHER subtitle lines this heard line performs (never zero).",
+          count: "How many OTHER lines this paired line performs (never zero).",
         },
       },
       "editor.recordingTab.newTake": {
@@ -11881,8 +12850,8 @@ export const editor = defineNamespace({
       "editor.recordingTab.transcribedOnly": {
         description:
           "Beside a take in the Recording tab that has been transcribed but cannot be checked " +
-          "against any text: a heard line (in dubbing, one recorded performance) that says only " +
-          "one part of a subtitle line split across several, so which words it should say is " +
+          "against any text: a paired line (one recorded performance) that says only " +
+          "one part of a line split across several, so which words it should say is " +
           "not known.",
         maxLength: 20,
       },
@@ -11907,8 +12876,8 @@ export const editor = defineNamespace({
       },
       "editor.recordingTab.noTakeYet": {
         description:
-          "In the Recording tab, under a heard line (one recorded performance of part of a " +
-          "subtitle line, in dubbing) that nobody has recorded yet. A New take button sits " +
+          "In the Recording tab, under a paired line (a line of another file that performs " +
+          "part of this line) that nobody has recorded yet. A New take button sits " +
           "beside it.",
         maxLength: 24,
       },
@@ -12678,18 +13647,18 @@ export const editor = defineNamespace({
       },
       "editor.timeline.charactersHeardLines": {
         description:
-          "A count of heard lines — lines of speech in the film's own audio — used " +
+          "A count of cues — timed lines of speech on the file's audio track — used " +
           "as a fragment inside longer sentences.",
-        placeholders: { count: "Number of heard lines." },
+        placeholders: { count: "Number of cues." },
       },
       "editor.timeline.charactersBothSides": {
         description:
           "Joins the two counts when both sides of the script have characters, " +
-          "e.g. '637 subtitle lines and 548 heard lines'. Only the conjunction and " +
+          "e.g. '637 subtitle lines and 548 cues'. Only the conjunction and " +
           "the order belong to the translator.",
         placeholders: {
           subtitle: "The subtitle-side count, already phrased as '637 subtitle lines'.",
-          audio: "The audio-side count, already phrased as '548 heard lines'.",
+          audio: "The audio-side count, already phrased as '548 cues'.",
         },
       },
       "editor.timeline.charactersImportedSummary": {
@@ -12698,7 +13667,7 @@ export const editor = defineNamespace({
           "has been imported: what is already there, and the two things that can " +
           "be done about it.",
         placeholders: {
-          summary: "What is already there, already phrased as e.g. '637 subtitle lines and 548 heard lines'.",
+          summary: "What is already there, already phrased as e.g. '637 subtitle lines and 548 cues'.",
         },
       },
       "editor.timeline.charactersImportHint": {
@@ -12723,7 +13692,7 @@ export const editor = defineNamespace({
       "editor.timeline.charactersWrongKindSubtitle": {
         description:
           "Refusal shown when the sheet picked under the SUBTITLE button is really " +
-          "the audio sheet — its rows line up with the heard lines instead. Says " +
+          "the audio sheet — its rows line up with the cues instead. Says " +
           "outright that the other button will work, because nothing is wrong " +
           "with the file.",
         placeholders: {
@@ -12733,7 +13702,7 @@ export const editor = defineNamespace({
       "editor.timeline.charactersMismatchLeadAudio": {
         description:
           "Bold opening of the refusal when rows of an AUDIO character sheet match " +
-          "no heard line in the file. Not a sentence — the rest follows after a dash.",
+          "no cue in the file. Not a sentence — the rest follows after a dash.",
         placeholders: {
           count: "Number of spreadsheet rows that matched nothing.",
           fileName: "Name of the file the sheet was checked against. Content — never translate it.",
@@ -12761,8 +13730,8 @@ export const editor = defineNamespace({
       "editor.timeline.charactersAssignedLeadAudio": {
         description:
           "Bold clause in the go-ahead summary for an AUDIO character sheet: how " +
-          "many heard lines gain a character. Not a sentence.",
-        placeholders: { count: "Number of heard lines that will be given a character." },
+          "many cues gain a character. Not a sentence.",
+        placeholders: { count: "Number of cues that will be given a character." },
       },
       "editor.timeline.charactersAssignedLeadSubtitle": {
         description:
@@ -12775,21 +13744,30 @@ export const editor = defineNamespace({
           "The go-ahead summary of a character import: how many lines are affected, " +
           "how many distinct people appear, and that the camera column comes across too.",
         placeholders: {
-          lead: "The bold opening clause, already phrased as e.g. '548 heard lines get a character'.",
+          lead: "The bold opening clause, already phrased as e.g. '548 cues get a character'.",
           people: "How many different characters appear across the sheet.",
         },
       },
       "editor.timeline.charactersBlankRows": {
         description:
-          "Note in the go-ahead summary: rows with no character in them are passed " +
-          "over. Usually on-screen text rather than speech, hence the example.",
+          "Note in the go-ahead summary: these spreadsheet rows name no character, " +
+          "so importing changes nothing on their lines. Ends with a colon; the rows are listed under it.",
         placeholders: { count: "Number of spreadsheet rows with no character name." },
+      },
+      "editor.timeline.charactersBlankRow": {
+        description:
+          "Start of one entry in the list of rows with no character. The row's own words follow it.",
+        placeholders: { row: "Row number in the spreadsheet." },
+      },
+      "editor.timeline.charactersBlankRowsMore": {
+        description: "Last entry in the list of rows with no character, when it is cut short.",
+        placeholders: { count: "How many more rows there are that are not listed." },
       },
       "editor.timeline.charactersWithoutRowAudio": {
         description:
-          "Note in the go-ahead summary for an AUDIO sheet: heard lines the " +
+          "Note in the go-ahead summary for an AUDIO sheet: cues the " +
           "spreadsheet says nothing about are left exactly as they are.",
-        placeholders: { count: "Number of heard lines absent from the sheet." },
+        placeholders: { count: "Number of cues absent from the sheet." },
       },
       "editor.timeline.charactersWithoutRowSubtitle": {
         description:
@@ -12835,7 +13813,7 @@ export const editor = defineNamespace({
           "present, so picking a sheet will replace a side rather than fill an " +
           "empty one.",
         placeholders: {
-          summary: "What is already there, already phrased as e.g. '637 subtitle lines and 548 heard lines'.",
+          summary: "What is already there, already phrased as e.g. '637 subtitle lines and 548 cues'.",
         },
       },
       "editor.timeline.charactersClearSubtitleBody": {
@@ -12847,9 +13825,9 @@ export const editor = defineNamespace({
       },
       "editor.timeline.charactersClearAudioBody": {
         description:
-          "The consequence spelled out in the 'clear the heard-line characters' " +
+          "The consequence spelled out in the 'clear the cue characters' " +
           "confirmation. A following sentence says what those lines will show instead.",
-        placeholders: { count: "Number of heard lines that would be emptied." },
+        placeholders: { count: "Number of cues that would be emptied." },
       },
       "editor.timeline.charactersAssignCount": {
         description:
@@ -12924,8 +13902,8 @@ export const editor = defineNamespace({
       },
       "editor.timeline.characterCheckShared": {
         description:
-          "A statement of fact rather than a job: some subtitle rows cover several " +
-          "heard lines at once, so no single character name could be right for all " +
+          "A statement of fact rather than a job: some lines cover several lines " +
+          "of the other file at once, so no single character name could be right for all " +
           "of them. Ends by saying plainly that there is nothing to do.",
         placeholders: { count: "Number of pairings in this situation." },
       },
@@ -12949,16 +13927,17 @@ export const editor = defineNamespace({
       },
       "editor.timeline.cueLinkOrphanCues": {
         description:
-          "A collapsed count at the foot of the pairing drawer: heard lines with " +
-          "no subtitle anywhere near them, which is usually nothing to act on. " +
-          "Clicking it lists them.",
-        placeholders: { count: "Number of heard lines with no nearby subtitle." },
+          "A collapsed count at the foot of the pairing drawer: lines of the open " +
+          "file with no line of the other (referenced) file anywhere near them, which " +
+          "is usually nothing to act on. Clicking it lists them.",
+        placeholders: { count: "Number of lines of the open file with nothing nearby." },
       },
       "editor.timeline.cueLinkOrphanText": {
         description:
-          "A collapsed count at the foot of the pairing drawer: subtitle lines " +
-          "with no speech anywhere near them. Clicking it lists them.",
-        placeholders: { count: "Number of subtitle lines with no nearby speech." },
+          "A collapsed count at the foot of the pairing drawer: lines of the other " +
+          "(referenced) file with no line of the open file anywhere near them. " +
+          "Clicking it lists them.",
+        placeholders: { count: "Number of lines of the other file with nothing nearby." },
       },
       // AQU-2426: importing and splitting recordings.
       "editor.splitLines.notSplitYet": { description: "Short notice on a recording over a minute long that is still one line, in the Text view and inside its clip on the timeline. 'Lines' are the file's rows.", maxLength: 40 },

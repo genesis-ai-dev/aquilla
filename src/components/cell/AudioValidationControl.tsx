@@ -420,6 +420,9 @@ export function AudioValidationControl({
       }}
       className={cn(
         "relative flex h-6 items-center justify-center gap-0.5 rounded-lg",
+        // Touch screens: taps land 4px either side too (32px wide); not up or
+        // down, where the "About" (i) sits under it.
+        "pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:inset-y-0 pointer-coarse:after:content-['']",
         "transition-[transform,color,background-color] duration-150 ease-out",
         "active:scale-[0.88] disabled:cursor-not-allowed disabled:opacity-30 hover:bg-muted/80",
         showFraction ? "w-auto px-1" : "w-6",

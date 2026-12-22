@@ -129,7 +129,7 @@ describe("TranscribeSelectionControls — sections that share a recording", () =
     )
     await expectClickNote(
       screen.getByRole("button", { name: "About Transcribe section" }),
-      /performed by the same heard line/i,
+      /share one recording/i,
     )
   })
 

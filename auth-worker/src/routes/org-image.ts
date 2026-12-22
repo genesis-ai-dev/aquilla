@@ -6,7 +6,7 @@
  *   GET    /:orgId/image/:key     the bytes, public and immutable (see below)
  *
  * The bytes live in the SNAPSHOTS R2 bucket under `org-images/<orgId>/<key>`;
- * `organizations.image_key` names the current one (migration 0234). The key is
+ * `organizations.image_key` names the current one (migration 0241). The key is
  * a random UUID plus the file's extension, so:
  *   - the GET needs no sign-in: an `<img>` on the website and an Image on the
  *     phone load it like any picture, and only someone who was already shown

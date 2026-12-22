@@ -5,7 +5,7 @@
 // Phone layout (Dec 14): search at the top, Filters and ⋯ at the bottom (thumb zone), both opening bottom sheets.
 // Tapping a thread, or its Reply, opens the line's comments in a sheet with the one field above the keyboard.
 
-import { bibleFont } from '../../components/bibleFont'
+import { useBibleType } from '../../components/bibleFont'
 import { LegendList } from '@legendapp/list/react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, SearchField, Spinner, type BottomSheetRef } from 'heroui-native'
@@ -76,6 +76,7 @@ function threadsCsv(store: ProjectStore, items: Item[]) {
 export default function CommentsPage() {
   const { projectId } = useLocalSearchParams<{ projectId: string }>()
   const session = useSession()
+  const bible = useBibleType()
   const { ui } = useApp()
   const router = useRouter()
   const insets = useSafeAreaInsets()
@@ -149,6 +150,7 @@ export default function CommentsPage() {
         keyExtractor={(g) => g.line.id}
         estimatedItemSize={220}
         recycleItems={false}
+        extraData={bible.sans}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 96 }}
         ListHeaderComponent={
           <View className="gap-2 pb-3 pt-2">
@@ -177,8 +179,8 @@ export default function CommentsPage() {
                     <Icon icon={ArrowRight} size={16} tone="accent" />
                   </Pressable>
                 </View>
-                <Text className="font-serif text-[15px] leading-6 text-slate" style={bibleFont(line.source)} numberOfLines={2}>{line.source}</Text>
-                <Text className={`${line.target ? 'font-serif-text text-foreground' : 'font-sans text-muted'} text-base leading-7`} style={bibleFont(line.target)} numberOfLines={2}>{line.target || 'Not translated yet'}</Text>
+                <Text className="font-serif text-[15px] text-slate" style={[{ lineHeight: bible.line(24) }, bible.font(line.source, 'regular')]} numberOfLines={2}>{line.source}</Text>
+                <Text className={`${line.target ? 'font-serif-text text-foreground' : 'font-sans text-muted'} text-base`} style={[{ lineHeight: line.target ? bible.line(28) : 28 }, line.target ? bible.font(line.target) : undefined]} numberOfLines={2}>{line.target || 'Not translated yet'}</Text>
               </Pressable>
               {inLine.map(({ thread }) => (
                 <ThreadCard key={thread.head.id} lineId={line.id} headId={thread.head.id} compact onReply={() => openLine(line.id)} />

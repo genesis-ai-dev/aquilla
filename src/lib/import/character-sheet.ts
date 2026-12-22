@@ -455,6 +455,10 @@ export function settleRowTimes(
   }
 }
 
+/** How far a row can stand from its line and still be pinned there by its
+ *  neighbours: the two frames of episode 101 (84 ms), rounded up. */
+const DRIFT_MS = 100
+
 /**
  * Key the sheet's rows onto the file's cells by timestamp. Pure; no I/O.
  *
@@ -482,71 +486,21 @@ export function planCharacterAssignments({
   const { rows, timecode } = settleRowTimes(sheetRows, timed.map((c) => c.startMs), toleranceMs, timed)
 
   const assignments: CharacterAssignment[] = []
-  const unmatchedRows: number[] = []
   const claimed = new Set<string>()
-  let blankRows = 0
-  let cameraDisagreements = 0
 
-  /** The free line this close to a row that is most likely the row's: one with
-   *  its own words first, then the nearest. */
-  const nearestFree = (startSec: number, text: string, allowed: (cell: { startMs: number; text: string }) => boolean = () => true) => {
+  const wordsOf = (x: { text: string }) => normalizeCueText(x.text)
+  /** The free lines at a row's time, the nearest first. */
+  const freeAt = (startSec: number) => {
     const wantMs = Math.round(startSec * 1000)
-    const words = normalizeCueText(text)
-    let best: { id: string; d: number; sameWords: boolean } | null = null
-    let choices = 0
-    for (const cell of timed) {
-      if (claimed.has(cell.id)) continue
-      const d = Math.abs(cell.startMs - wantMs)
-      if (d > toleranceMs || !allowed(cell)) continue
-      choices++
-      const sameWords = words !== "" && normalizeCueText(cell.text) === words
-      if (!best || (sameWords === best.sameWords ? d < best.d : sameWords)) best = { id: cell.id, d, sameWords }
-    }
-    return best && { ...(best as { id: string; d: number; sameWords: boolean }), choices }
+    return timed
+      .filter((c) => !claimed.has(c.id) && Math.abs(c.startMs - wantMs) <= toleranceMs)
+      .sort((a, b) => Math.abs(a.startMs - wantMs) - Math.abs(b.startMs - wantMs))
   }
-
-  /** Lines at this moment that named rows still to come will want. */
-  const wantedLater = (from: number, startSec: number) =>
-    rows.slice(from + 1).filter((r) =>
-      r.castName !== "" && r.startSec !== undefined && Math.abs(r.startSec - startSec) * 1000 <= toleranceMs)
-
-  const waitingBlanks: CharacterRow[] = []
-  for (const [index, row] of rows.entries()) {
-    if (row.cameraDisagrees) cameraDisagreements++
-    // A row with no character has nothing to assign, and is not a failure.
-    // Counted so the report can say so. It still holds its own line, so the
-    // next row's character cannot land there: two people can start speaking at
-    // the same moment (The Chosen 606, 2026-12-22). A named row always comes
-    // first: this one holds a line now only when there are more lines at that
-    // moment than named rows still to come want, by the words where it has
-    // some. Screen text may have no line in the file at all.
-    if (row.castName === "") {
-      blankRows++
-      if (row.startSec === undefined) { waitingBlanks.push(row); continue }
-      const words = normalizeCueText(row.text)
-      const rivals = wantedLater(index, row.startSec).map((r) => normalizeCueText(r.text))
-      const own = words !== ""
-        ? nearestFree(row.startSec, row.text, (c) => normalizeCueText(c.text) === words)
-        : nearestFree(row.startSec, "", (c) => c.text === "" || !rivals.includes(normalizeCueText(c.text)))
-      const spare = words !== ""
-        ? own && own.choices > rivals.filter((r) => r === words).length
-        : own && (nearestFree(row.startSec, "")?.choices ?? 0) > Math.max(1, rivals.length)
-      if (own && spare) claimed.add(own.id)
-      else waitingBlanks.push(row)
-      continue
-    }
-    if (row.startSec === undefined) {
-      unmatchedRows.push(row.rowNumber)
-      continue
-    }
-    const best = nearestFree(row.startSec, row.text)
-    if (!best) {
-      unmatchedRows.push(row.rowNumber)
-      continue
-    }
-    claimed.add(best.id)
+  const assign = (row: CharacterRow, cellId: string) => {
+    claimed.add(cellId)
+    if (row.castName === "") return
     assignments.push({
-      cellId: best.id,
+      cellId,
       castName: row.castName,
       cameraState: row.cameraState,
       rowNumber: row.rowNumber,
@@ -554,21 +508,55 @@ export function planCharacterAssignments({
     })
   }
 
-  // Every named row has had its pick by time. A line still free where a row
-  // with no character stands is that row's, so the passes below cannot give it
-  // to a neighbour. Not when the words say otherwise.
-  const missed = new Set(unmatchedRows)
-  const missedWords = new Set(rows.filter((r) => missed.has(r.rowNumber)).map((r) => normalizeCueText(r.text)).filter(Boolean))
-  const homelessBlanks = waitingBlanks.filter((row) => {
-    if (row.startSec === undefined) return true
-    const words = normalizeCueText(row.text)
-    const own = nearestFree(row.startSec, row.text, (c) => {
-      const line = normalizeCueText(c.text)
-      return line === "" || (words === "" ? !missedWords.has(line) : line === words)
-    })
-    if (own) claimed.add(own.id)
-    return !own
-  })
+  // ── Time pass. Two people can start speaking at the same moment, so a time
+  // can fit several lines (The Chosen 606, 2026-12-22). The rows whose own
+  // words stand at their time go first, then the rest in the sheet's order.
+  //
+  // A row with no character has nothing to assign and is not a failure, but it
+  // holds its own line, so a neighbour's character cannot land there. A named
+  // row always comes first: one with no character takes a line only when there
+  // are more than the named rows still waiting at that moment need. (Screen
+  // text may have no line in the file at all.)
+  let waiting = [...rows]
+  const pass = (linesFor: (row: CharacterRow) => typeof timed, rival: (row: CharacterRow, other: CharacterRow) => boolean) => {
+    const placed = new Set<CharacterRow>()
+    for (const row of waiting) {
+      const lines = linesFor(row)
+      if (lines.length === 0) continue
+      if (row.castName === "") {
+        const rivals = waiting.filter((r) => r.castName !== "" && !placed.has(r) && rival(row, r))
+        if (lines.length <= rivals.length) continue
+      }
+      assign(row, lines[0].id)
+      placed.add(row)
+    }
+    waiting = waiting.filter((r) => !placed.has(r))
+  }
+  const near = (a: CharacterRow, b: CharacterRow, ms: number) =>
+    a.startSec !== undefined && b.startSec !== undefined && Math.abs(a.startSec - b.startSec) * 1000 <= ms
+  pass(
+    (row) => {
+      const words = wordsOf(row)
+      return row.startSec === undefined || words === "" ? [] : freeAt(row.startSec).filter((c) => wordsOf(c) === words)
+    },
+    (row, r) => near(row, r, toleranceMs) && wordsOf(r) === wordsOf(row),
+  )
+  // A named row a frame or two off (see the last pass) counts as waiting here
+  // too, and so does one anywhere that says exactly what the line says.
+  const linesWanted = new Set(waiting.filter((r) => r.castName !== "").map(wordsOf).filter(Boolean))
+  pass(
+    (row) => {
+      if (row.startSec === undefined) return []
+      const lines = freeAt(row.startSec)
+      return row.castName === "" ? lines.filter((c) => !linesWanted.has(wordsOf(c))) : lines
+    },
+    (row, r) => near(row, r, DRIFT_MS),
+  )
+
+  const blankRows = rows.filter((r) => r.castName === "").length
+  const cameraDisagreements = rows.filter((r) => r.cameraDisagrees).length
+  const unmatchedRows = waiting.filter((r) => r.castName !== "").map((r) => r.rowNumber)
+  const homelessBlanks = waiting.filter((r) => r.castName === "")
 
   // ── Word pass: rows whose TIME missed, matched by their WORDS. (AQU-2193,
   // 2026-10-26, from Come and See's re-delivered episode 101.)
@@ -586,11 +574,17 @@ export function planCharacterAssignments({
   // nothing, and its unmatched rows still refuse it.
   let matchedByWords = 0
   if (unmatchedRows.length > 0 && rows.some((r) => r.text !== "") && timed.some((c) => c.text !== "")) {
-    const waiting = new Set(unmatchedRows)
-    // A row with no character lines up too, and keeps its line for itself.
-    const blanks = new Set(homelessBlanks.filter((r) => r.text !== "").map((r) => r.rowNumber))
-    const wanting = rows.filter((r) => waiting.has(r.rowNumber) || blanks.has(r.rowNumber))
+    const left = new Set(unmatchedRows)
     const free = timed.filter((c) => !claimed.has(c.id))
+    // A row with no character lines up too, and keeps its line for itself,
+    // where the file has a line for each of the rows that say the same.
+    const saying = (list: readonly { text: string }[], words: string) => list.filter((x) => wordsOf(x) === words).length
+    const missedRows = rows.filter((r) => left.has(r.rowNumber))
+    const blanks = new Set(homelessBlanks.filter((r) => {
+      const words = wordsOf(r)
+      return words !== "" && saying(free, words) >= saying(missedRows, words) + saying(homelessBlanks, words)
+    }))
+    const wanting = rows.filter((r) => left.has(r.rowNumber) || blanks.has(r))
     // An empty line never matches anything, including another empty line.
     const rowKeys = wanting.map((r, i) => normalizeCueText(r.text) || `\u0000row${i}`)
     const cellKeys = free.map((c, j) => normalizeCueText(c.text) || `\u0001cell${j}`)
@@ -603,21 +597,10 @@ export function planCharacterAssignments({
     for (const [ri, ci] of pairs) {
       const row = wanting[ri]
       const cell = free[ci]
-      claimed.add(cell.id)
-      if (row.castName === "") continue
-      waiting.delete(row.rowNumber)
-      assignments.push({
-        cellId: cell.id,
-        castName: row.castName,
-        cameraState: row.cameraState,
-        rowNumber: row.rowNumber,
-        ...(row.lineNumber ? { lineNumber: row.lineNumber } : {}),
-      })
-      matchedByWords++
+      assign(row, cell.id)
+      if (left.delete(row.rowNumber)) matchedByWords++
     }
-    const left = unmatchedRows.filter((n) => waiting.has(n))
-    unmatchedRows.length = 0
-    unmatchedRows.push(...left)
+    unmatchedRows.splice(0, unmatchedRows.length, ...left)
   }
 
   // ── Second pass: recover rows that DRIFTED but are pinned by their
@@ -660,16 +643,8 @@ export function planCharacterAssignments({
       if (free.length !== 1) { stillUnmatched.push(rowNumber); continue }
 
       const row = rows.find((r) => r.rowNumber === rowNumber)!
-      const cell = timed[free[0]]
-      claimed.add(cell.id)
       takenIndexFor.set(rowNumber, free[0])
-      assignments.push({
-        cellId: cell.id,
-        castName: row.castName,
-        cameraState: row.cameraState,
-        rowNumber,
-        ...(row.lineNumber ? { lineNumber: row.lineNumber } : {}),
-      })
+      assign(row, timed[free[0]].id)
       filledByPosition++
     }
     unmatchedRows.length = 0

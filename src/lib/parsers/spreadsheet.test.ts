@@ -200,10 +200,10 @@ describe("parseXlsxToSheets", () => {
     zip.file("xl/sharedStrings.xml", `<sst><si><t>MARY</t></si><si/><si><t>PETER</t></si></sst>`)
     zip.file("xl/worksheets/sheet1.xml", `
       <worksheet><sheetData>
-        <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="inlineStr"><is><r><t>Come </t></r><r><t>and see</t></r></is></c></row>
+        <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="inlineStr"><is><r><t>Come </t></r><r><t>and see</t></r></is></c><c r="E1" t="inlineStr"><is><t>東京</t><rPh sb="0" eb="2"><t>トウキョウ</t></rPh></is></c></row>
       </sheetData></worksheet>`)
     const [sheet] = await parseXlsxToSheets(await zip.generateAsync({ type: "arraybuffer" }))
-    expect(sheet.rows[0]).toEqual(["MARY", "", "PETER", "Come and see"])
+    expect(sheet.rows[0]).toEqual(["MARY", "", "PETER", "Come and see", "東京"])
   })
 
   it("does not decode an entity twice, so text that IS an entity survives", async () => {

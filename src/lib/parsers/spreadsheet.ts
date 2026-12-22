@@ -23,6 +23,11 @@ export { parseCsvRows }
 
 // ─── XLSX sheet XML parser ────────────────────────────────────────────────────
 
+/** Japanese cells carry their pronunciation beside the text; it is not the text. */
+function withoutReadings(xml: string): string {
+  return xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "")
+}
+
 /**
  * Extract all <si> (shared string) values from the xl/sharedStrings.xml text.
  * Returns an array indexed by shared-string id.
@@ -35,7 +40,7 @@ function parseSharedStrings(xml: string): string[] {
   const siRegex = /<si\s*\/>|<si>([\s\S]*?)<\/si>/g
   let siMatch: RegExpExecArray | null
   while ((siMatch = siRegex.exec(xml)) !== null) {
-    const block = siMatch[1] ?? ""
+    const block = withoutReadings(siMatch[1] ?? "")
     const tRegex = /<t(?:\s[^>]*)?>([^<]*)<\/t>/g
     let tMatch: RegExpExecArray | null
     let value = ""
@@ -122,7 +127,7 @@ function parseSheetXml(xml: string, sharedStrings: string[]): string[][] {
         // `<t>` may carry attributes — xml:space="preserve" is normal when a
         // value has leading or trailing spaces.
         // Text with mixed formatting is written in several pieces.
-        value = decodeXmlEntities([...inner.matchAll(/<t(?:\s[^>]*)?>([^<]*)<\/t>/g)].map((m) => m[1]).join(""))
+        value = decodeXmlEntities([...withoutReadings(inner).matchAll(/<t(?:\s[^>]*)?>([^<]*)<\/t>/g)].map((m) => m[1]).join(""))
       } else {
         // Number, boolean, or formula result — AND `t="str"`, which is a
         // STRING despite living on this branch. Everything here must therefore

@@ -139,6 +139,10 @@ export function planAudioCharacterAssignments({
     const spare: number[] = []
     for (let ci = before + 1; ci < after; ci++) if (!matchedCues.has(ci)) spare.push(ci)
     if (spare.length !== 1) continue
+    // Not when a row with no character stands exactly there: it is that row's.
+    const cueAt = cues[spare[0]].startTime
+    const isAt = (r: CharacterRow) => cueAt !== undefined && r.startSec !== undefined && Math.abs(r.startSec - cueAt) <= 0.04
+    if (!isAt(rows[ri]) && rows.some((r, i) => r.castName === "" && !rowToCue.has(i) && isAt(r))) continue
     rowToCue.set(ri, spare[0])
     matchedCues.add(spare[0])
     filledByPosition++

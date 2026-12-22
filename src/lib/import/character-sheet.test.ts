@@ -577,6 +577,40 @@ describe("two lines that start at the same moment", () => {
     expect(p.assignments.map((a) => [a.cellId, a.castName])).toEqual([["a", "PETER"], ["c", "MARY"], ["d", "PETER"]])
   })
 
+  it("does not put a neighbour's character on that row's line when the line's words were edited", () => {
+    const row = (rowNumber: number, castName: string, startSec: number, text: string) => ({ rowNumber, castName, startSec, text }) as CharacterRow
+    const byPosition = planCharacterAssignments({
+      rows: [row(2, "PETER", 10, "Look."), row(3, "", 20, "Hi there."), row(4, "MARY", 30, "Where?"), row(5, "PETER", 40, "Come.")],
+      cells: [{ id: "a", startTime: 10, original: "Look." }, { id: "b", startTime: 20, original: "Hi." }, { id: "d", startTime: 40, original: "Come." }],
+    })
+    expect(byPosition.assignments.map((a) => a.cellId)).toEqual(["a", "d"])
+    const together = planCharacterAssignments({
+      rows: [at10({ text: "We are back." }), at10({ rowNumber: 3, castName: "NATHANAEL", text: "Breathe now." })],
+      cells: both,
+    })
+    expect(together.assignments.map((a) => a.cellId)).toEqual(["c2"])
+  })
+
+  it("lets a named row have the only line with its words, and a line a frame or two away", () => {
+    const row = (rowNumber: number, castName: string, startSec: number | undefined, text: string) => ({ rowNumber, castName, startSec, text }) as CharacterRow
+    expect(planCharacterAssignments({
+      rows: [row(2, "PETER", undefined, "Look."), row(3, "", undefined, "Yes."), row(4, "MARY", undefined, "Yes."), row(5, "PETER", undefined, "Come.")],
+      cells: ["Look.", "Yes.", "Come."].map((original, i) => ({ id: `c${i}`, startTime: 100 + i, original })),
+    }).assignments.map((a) => [a.cellId, a.castName])).toEqual([["c0", "PETER"], ["c1", "MARY"], ["c2", "PETER"]])
+    expect(planCharacterAssignments({
+      rows: [row(2, "PETER", 10, ""), row(3, "", 20.001, ""), row(4, "MARY", 20.085, ""), row(5, "PETER", 40, "")],
+      cells: [{ id: "a", startTime: 10 }, { id: "b", startTime: 20.001 }, { id: "d", startTime: 40 }],
+    }).assignments.map((a) => [a.cellId, a.castName])).toEqual([["a", "PETER"], ["b", "MARY"], ["d", "PETER"]])
+  })
+
+  it("places a row's own words first when the sheet's order differs from the file's", () => {
+    const p = planCharacterAssignments({
+      rows: [at10({ castName: "NATHANAEL", text: "Breathe now." }), at10({ rowNumber: 3, castName: "ANNA", text: "We're back." })],
+      cells: both,
+    })
+    expect(p.assignments.map((a) => [a.cellId, a.castName])).toEqual([["c2", "NATHANAEL"], ["c1", "ANNA"]])
+  })
+
   it("still assigns by time when the sheet carries no words", () => {
     const p = planCharacterAssignments({
       rows: [at10({ castName: "ANNA" }), at10({ rowNumber: 3, castName: "NATHANAEL" })],

@@ -860,11 +860,6 @@ import {
   useTrackedCellRef as useEditorViewportTrackedCellRef,
 } from "@/hooks/useEditorViewportStore"
 
-// The Voices panel holds the clip inspector and Make speech, which are cramped
-// at the width the file list wants. It opens wider and keeps its own remembered
-// width, so widening it leaves the other tabs alone (AQU-2577).
-const VOICES_DOCK_DEFAULT_WIDTH = 380
-
 // Import runs inline in the workspace (upload + eBible corpus tabs). An
 // earlier AD-11 plan carved import out into a standalone import Worker; that
 // monorepo layout was abandoned (see CLAUDE.md), so there is nowhere to route
@@ -22121,14 +22116,6 @@ export function ProjectWorkspace() {
     [agentTabOpen, projectId, t, centerSurface, openOverlay, closeAgentTab],
   )
   const handleDockSurfaceTabToggle = useStableCallback(() => closeAgentTab())
-  // The collapsed strip's overlay opens at the width the pinned dock would
-  // have on the tab it shows (Voices keeps its own wider width).
-  const overlayDockSize = useCallback(
-    (tab: string | null) => tab === "voices"
-      ? { storageKey: `${projectId}:voices`, defaultWidth: VOICES_DOCK_DEFAULT_WIDTH }
-      : { storageKey: projectId },
-    [projectId],
-  )
   const handleDockActiveTabChange = useStableCallback((tab: Parameters<typeof setDockTab>[0]) => {
     // The Agent rail opens the conversations panel everywhere (v2.2):
     // beside the workbench it is the conversation list, so no
@@ -22186,8 +22173,7 @@ export function ProjectWorkspace() {
         dockOpenRequest={extensionPanelRequestSeq}
         railCollapsed={dockTab === null}
         onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
-        dockStorageKey={dockTab === "voices" ? `${projectId}:voices` : projectId}
-        dockDefaultWidth={dockTab === "voices" ? VOICES_DOCK_DEFAULT_WIDTH : undefined}
+        dockStorageKey={projectId}
         leftDock={
           <LeftDock
             activeTab={dockTab}
@@ -22745,9 +22731,7 @@ export function ProjectWorkspace() {
         dockOpenRequest={extensionPanelRequestSeq}
         railCollapsed={dockTab === null}
         onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
-        dockStorageKey={dockTab === "voices" ? `${projectId}:voices` : projectId}
-        dockDefaultWidth={dockTab === "voices" ? VOICES_DOCK_DEFAULT_WIDTH : undefined}
-        overlayDockSize={overlayDockSize}
+        dockStorageKey={projectId}
         logoAccessory={
           dockTab !== null && dockPinned ? (
             <AppTooltip content={t("nav.dock.hidePanel")} side="bottom">

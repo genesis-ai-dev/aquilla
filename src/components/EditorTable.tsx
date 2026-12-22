@@ -132,7 +132,7 @@ import type { LinkedVideoEmptyState } from "@/lib/editor/linked-video-empty-stat
 import type { LinkedVideoSoundActions } from "@/lib/timeline/video-sound"
 import { CellTtsButton } from "./CellTtsButton"
 import { CellIssuesTab } from "./CellIssuesTab"
-import { BacktranslationPanel } from "./BacktranslationPanel"
+import { LiveBacktranslationPanel } from "./LiveBacktranslationPanel"
 import {
   BacktranslationColumnHeader as BacktranslationColumnHeaderImpl,
   BacktranslationColumnProvider,
@@ -149,7 +149,8 @@ import {
   type BacktranslationActionSource,
   type BacktranslationRecord,
 } from "@/lib/completion/bt-record"
-import { EMPTY_GLOSS_READING, type GlossReading } from "@/lib/completion/gloss-record"
+import { EMPTY_GLOSS_READING } from "@/lib/completion/gloss-record"
+import type { GlossQuery } from "@/lib/completion/fastbt"
 import { ContextualDraftCard } from "./contextual/ContextualDraftCard"
 import { CellActionRail, RailButton, isInteractiveTarget } from "./CellActionRail"
 import { CellFormattingMenu } from "./cell/CellFormattingMenu"
@@ -1140,7 +1141,7 @@ interface EditorTableProps {
   /** The statistical gloss to show for a cell: the contributor's saved
    *  correction when one still describes this text, else the corpus-derived
    *  gloss computed on demand (AQU-1408 §1). */
-  getStatisticalBt?: (translatedText: string, cellId: string) => GlossReading
+  getStatisticalBt?: (translatedText: string, cellId: string) => GlossQuery
   /** AQU-2655: bumps when the debounced corpus behind `getStatisticalBt` and
    *  `getAlignmentModel` changes. They read it at call time, so their identity
    *  no longer says so. */
@@ -4484,6 +4485,7 @@ function CellSourceMenu({
    *  same reason: a contributor must not learn that naming a range is a thing
    *  this file does, and the answer never changes while they are in the file. */
   onSetMilestone,
+  rowElement,
 }: {
   /** The source column. It becomes the menu's trigger. */
   children: React.ReactElement
@@ -4515,9 +4517,19 @@ function CellSourceMenu({
   onToggleHidden?: () => void
   hiddenDisabledReason?: string | null
   onSetMilestone?: () => void
+  /** AQU-2503: the row this menu is on — where a click on its line leaves
+   *  focus, and where Space plays and pauses. */
+  rowElement?: () => HTMLElement | null
 }) {
   const t = useT()
   const [timesOpen, setTimesOpen] = useState(false)
+  // AQU-2503 (browser pass, Nov 10, 8a): after Hide cell or Show cell, focus
+  // goes back to the row, where Space plays and pauses, not to where the menu
+  // was opened from. (On the old menu button, the next Space reopened the menu
+  // and a second one picked "Edit source text": during Play, a person pressing
+  // Space to pause edited a line instead.) Nov 19: the same for every entry,
+  // so the three-dot button never gets focus back (see `finalFocus`).
+  const toggleHidden = onToggleHidden
   // `anchored` rides with `open` so the button anchor does not add a state
   // call. The editor table is at its state ceiling.
   const [menu, setMenu] = useState({ open: false, anchored: false })
@@ -4653,6 +4665,12 @@ function CellSourceMenu({
           data-testid={`cell-menu-${cellId}`}
           render={children}
         />
+        {/* AQU-2503 (browser pass, Nov 10, 8b and 8c): the menu is drawn in a
+            portal, so a click on an entry still bubbles to the row it was
+            opened from, and a click on the row selects its line and cues the
+            playhead there. "Show cell" brought its line back selected, and
+            during Play sent Play back to it. An entry is not a click on the
+            row. */}
         <ContextMenuContent
           className="min-w-[13rem]"
           // The button hangs the list off its own right edge, opening downward.
@@ -4660,6 +4678,19 @@ function CellSourceMenu({
           anchor={anchoredToButton ? buttonRef : undefined}
           align={anchoredToButton ? "end" : "start"}
           side="bottom"
+          onClick={(e) => e.stopPropagation()}
+          finalFocus={() => {
+            // One rule for every entry: focus goes to the row, where Space
+            // plays and pauses, never back to the menu's button (where the
+            // next Space would reopen the menu). Not out of a window an entry
+            // opened or a field it started editing, and not onto a row that
+            // has left the table (a line hidden with "Show hidden cells" off).
+            const active = document.activeElement as HTMLElement | null
+            if (active?.closest("[role='dialog'], [role='alertdialog']")) return false
+            if (active && (active.isContentEditable || active.matches("input, textarea, select"))) return false
+            const row = rowElement?.()
+            return row?.isConnected ? row : true
+          }}
         >
           {copyText ? (
             <RowInsertItem
@@ -4725,7 +4756,7 @@ function CellSourceMenu({
                 : <EyeOff className="mr-2 h-3.5 w-3.5 shrink-0" />}
               label={hidden ? t("editor.row.showCell") : t("editor.row.hideCell")}
               reason={hiddenDisabledReason}
-              onSelect={onToggleHidden}
+              onSelect={toggleHidden}
             />
           )}
           {!structural && (onSplitIntoLines || splitIntoLinesDisabledReason) && (
@@ -5028,7 +5059,7 @@ interface MemoizedRowProps {
   onSaveBacktranslation?: (cell: CellData, btText: string, polished: boolean) => void
   onSaveGloss?: (cell: CellData, glossText: string) => void
   onSaveCellLabel?: (cell: CellData, label: string | null) => void
-  getStatisticalBt?: (translatedText: string, cellId: string) => GlossReading
+  getStatisticalBt?: (translatedText: string, cellId: string) => GlossQuery
   /** AQU-2654: bumps when the workspace replaces `getStatisticalBt` or
    *  `getAlignmentModel` (both identity-stable here). */
   btGettersSignal?: ChangeSignal
@@ -5609,7 +5640,7 @@ interface EditorRowProps {
   onSaveBacktranslation?: (cell: CellData, btText: string, polished: boolean) => void
   onSaveGloss?: (cell: CellData, glossText: string) => void
   onSaveCellLabel?: (cell: CellData, label: string | null) => void
-  getStatisticalBt?: (translatedText: string, cellId: string) => GlossReading
+  getStatisticalBt?: (translatedText: string, cellId: string) => GlossQuery
   /** AQU-2654: see `MemoizedRowProps.btGettersSignal`. */
   btGettersSignal?: ChangeSignal
   getFootnoteDetails: (cellId: string) => CellFootnoteDetails
@@ -8859,7 +8890,7 @@ function EditorRow({
   // ── BT tab: statistical gloss is computed while the tab is open so the
   // live "as you translate" check and AI-vs-pairs disagreement can render
   // without waiting on a collapsed expander.
-  const glossReading = useMemo((): GlossReading => {
+  const glossReading = useMemo((): GlossQuery => {
     if (!detailPanelOpen || expansionTab !== "backtranslation" || !visibleTranslated.trim()) {
       return EMPTY_GLOSS_READING
     }
@@ -9623,6 +9654,7 @@ function EditorRow({
           hiddenDisabledReason={mayParkCells && onSetCellHidden ? hiddenDisabledReason : null}
           // AQU-2308: absent ⇒ no entry, for the same reason park's is.
           onSetMilestone={onSetMilestoneForCell}
+          rowElement={() => rowRef.current}
         >
         <div
           data-showcase="editor.source"
@@ -10913,16 +10945,14 @@ function EditorRow({
               label: t("editor.bt.label"),
               attentionDot: isBtStale ? "amber" : undefined,
               renderContent: () => (
-                <BacktranslationPanel
+                <LiveBacktranslationPanel
                   cell={cell}
                   visibleTranslated={visibleTranslated}
                   editable={editable}
                   isBacktranslationConfigured={isBacktranslationConfigured}
                   isBacktranslating={isBacktranslating}
                   backtranslationError={backtranslationError}
-                  statisticalGloss={glossReading.text}
-                  glossCorrected={glossReading.corrected}
-                  glossStale={glossReading.stale === true}
+                  query={glossReading}
                   alignmentOpen={btAlignmentOpen}
                   onAlignmentOpenChange={setBtAlignmentOpen}
                   alignmentModel={alignmentModelForExpansion}

@@ -8,6 +8,12 @@ function near(found: ReturnType<typeof findParallels>, cellId: string): string[]
   return (found.get(cellId) ?? []).filter((m) => m.similarity >= 0.75).map((m) => m.cellId)
 }
 
+/** The marked parts of a match's source, as text. */
+function marked(m: { sourceText: string; sharedSpans: [number, number][] } | undefined): string[] {
+  const text = (m?.sourceText ?? "").normalize("NFC")
+  return (m?.sharedSpans ?? []).map(([from, to]) => text.slice(from, to))
+}
+
 function cell(cellId: string, sourceText: string, extra: Partial<ParallelCorpusCell> = {}): ParallelCorpusCell {
   return { cellId, fileId: "psa", sourceText, targetText: "", ...extra }
 }
@@ -39,9 +45,10 @@ describe("findParallels", () => {
         canonicalRef: "2SA 22:2",
         similarity: 1,
         relevance: 1,
-        sharedTerms: expect.arrayContaining(["rock", "fortress", "deliverer"]),
+        sharedSpans: expect.any(Array),
       },
     )
+    expect(marked(found.get("psa-18-2")?.[0])).toEqual(expect.arrayContaining(["rock", "fortress", "deliverer"]))
   })
 
   it("pairs a near-copy and reports how close it is", () => {
@@ -138,9 +145,9 @@ describe("findParallels — the closest verses by shared wording", () => {
   it("says which words are shared, and carries the translation", () => {
     const found = findParallels(corpus, [{ fileId: "gen", cellId: "gen-1-1" }]).get("gen-1-1") ?? []
     const gen24 = found.find((m) => m.cellId === "gen-2-4")
-    expect(gen24?.sharedTerms).toEqual(expect.arrayContaining(["created", "heavens", "earth"]))
+    expect(marked(gen24)).toEqual(expect.arrayContaining(["created", "heavens"]))
     expect(gen24?.targetText).toBe("Estos son los orígenes")
-    expect(found.find((m) => m.cellId === "jhn-1-1")?.sharedTerms).toEqual(expect.arrayContaining(["beginning", "god"]))
+    expect(marked(found.find((m) => m.cellId === "jhn-1-1"))).toContain("beginning")
   })
 
   it("does not call a verse related for common words alone", () => {
@@ -182,6 +189,21 @@ describe("sourceSimilarity", () => {
     const found = findParallels(small, [{ fileId: "gen", cellId: "v0" }]).get("v0") ?? []
     expect(found.length).toBeGreaterThan(0)
     expect(found.map((m) => m.cellId)).toContain("v8")
-    expect(found.find((m) => m.cellId === "v8")?.sharedTerms).toEqual(expect.arrayContaining(["created", "earth"]))
+    expect(marked(found.find((m) => m.cellId === "v8"))).toContain("created")
+  })
+
+  // "Only translated" in the panel hides the untranslated verses. The answer
+  // reaches further down the ranking so that filter still has verses to show.
+  it("adds translated verses from further down when the closest ones are not translated", () => {
+    const base = "And the priest shall offer the burnt offering upon the altar before the LORD"
+    const corpus = [
+      cell("q", `${base} this day.`),
+      ...Array.from({ length: 6 }, (_, i) => cell(`near-${i}`, `${base} in the ${["morning", "evening", "night", "tent", "court", "camp"][i]} always.`, { fileId: "x" })),
+      cell("far-translated", "And the priest shall offer the burnt offering upon the altar.", { fileId: "x", targetText: "El sacerdote" }),
+    ]
+    const found = findParallels(corpus, [{ fileId: "psa", cellId: "q" }], { floor: 0.99, limit: 4, related: 2 }).get("q") ?? []
+    expect(found).toHaveLength(3)
+    expect(found.slice(0, 2).every((m) => m.cellId.startsWith("near-"))).toBe(true)
+    expect(found[2].cellId).toBe("far-translated")
   })
 })

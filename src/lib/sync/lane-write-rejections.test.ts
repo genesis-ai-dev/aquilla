@@ -140,4 +140,12 @@ describe("laneWriteRejections", () => {
       entry("target.cell.commit", null),
     ]).map((r) => r.kind)).toEqual(["target.cell.commit", "cell.validate"])
   })
+
+  // AQU-2503 (fourth review, finding 5): a Show or Hide nobody waits on any
+  // more — after a reload, or once its file was left — is read back and
+  // announced as any refused edit is.
+  it("takes a line's Show or Hide too", () => {
+    expect(laneWriteRejections([entry("source.cell.visibility.set"), entry("cell.audio.place")]).map((r) => r.kind))
+      .toEqual(["source.cell.visibility.set"])
+  })
 })

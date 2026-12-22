@@ -210,3 +210,33 @@ it("does not overwrite a concurrent reset during legacy password rehash", async 
     expect(await env.AQUILLA_PG.prepare("SELECT password_hash,session_version FROM users WHERE id=81804").first()).toEqual({password_hash:newHash,session_version:1})
   } finally { verify.mockRestore();rehash.mockRestore() }
 })
+
+it("requires a current account session for personal tokens and device approval after recovery", async () => {
+  await seedUser(81802, "recovered")
+  const db = env.AQUILLA_PG
+  await db.prepare("INSERT INTO projects (id, name, created_by) VALUES ('recovery', 'Project', 81802)").run()
+  await db.prepare("INSERT INTO project_members (project_id, user_id, role_level, granted_by) VALUES ('recovery', 81802, 700, 81802)").run()
+  const service = new JWTService(env)
+  const old = await service.createAccessToken("recovered")
+  const tokens = "/api/v2/credentials"
+  const post = (path: string, jwt: string, body: object) => app.request(path, {
+    method: "POST", headers: authHeader(jwt), body: JSON.stringify(body),
+  }, env)
+  const request = await post("/api/v2/agent-connect/device_authorization", old, {
+    client_id: "aquilla-agent", agent_name: "Fixture",
+  })
+  const { user_code } = await request.json() as { user_code: string }
+  const approve = (jwt: string) => post("/api/v2/agent-connect/decision", jwt, {
+    user_code, approve: true, code_confirmed: true, project_id: "recovery",
+  })
+  const create = (jwt: string) => post(tokens, jwt, { name: "Fixture", mode: "ask" })
+  expect((await app.request(tokens, { headers: authHeader(old) }, env)).status).toBe(200)
+  // Model a reset committed by another worker while this one still has the old session.
+  await db.prepare("UPDATE users SET session_version = session_version + 1, password_changed_at = now() WHERE id = 81802").run()
+  expect((await create(old)).status).toBe(401)
+  expect((await approve(old)).ok).toBe(false)
+  expect(await db.prepare("SELECT id FROM api_credentials WHERE user_id = '81802'").first()).toBeNull()
+  const current = await service.createAccessToken("recovered")
+  expect((await create(current)).status).toBe(201)
+  expect((await approve(current)).status).toBe(200)
+})

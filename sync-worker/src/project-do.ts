@@ -68,7 +68,7 @@ import {
 import {
   ALARM_SLACK_MS,
   AUTO_RESPONSE_PING_FRAME,
-  AUTO_RESPONSE_PONG_FRAME,
+  deploymentPong,
   DENIED_USERS_STORAGE_KEY,
   foldAutoResponse,
   LOCKS_STORAGE_KEY,
@@ -234,9 +234,7 @@ interface ConnectionState {
    */
   lastSeenAt: number
   /**
-   * AQU-1791: set once this socket has sent a `ping`. Only a connection that
-   * has proven it heartbeats is subject to the stale sweep — see
-   * selectStaleConnections.
+   * AQU-1791: set when the client advertises heartbeats or sends a ping.
    */
   heartbeatSeen: boolean
   /**
@@ -247,6 +245,7 @@ interface ConnectionState {
 }
 
 interface DOEnv {
+  CF_VERSION_METADATA?: { id: string }
   SYNC_SECRET_KEY?: string
   /** AQU-730: same switch the read routes use. See ConnectionState.rowsWalled. */
   LANE_READ_WALL?: string
@@ -351,7 +350,7 @@ export class ProjectSync extends DurableObject<DOEnv> {
     // `getWebSocketAutoResponseTimestamp` still records that the socket is
     // alive, which is what the stale sweep reads (see foldAutoResponse).
     ctx.setWebSocketAutoResponse(
-      new WebSocketRequestResponsePair(AUTO_RESPONSE_PING_FRAME, AUTO_RESPONSE_PONG_FRAME),
+      new WebSocketRequestResponsePair(AUTO_RESPONSE_PING_FRAME, deploymentPong(env.CF_VERSION_METADATA?.id)),
     )
     // Rebuild the caches before any event is delivered: after a hibernation
     // the sockets are back but every field above is a fresh empty map.
@@ -688,7 +687,8 @@ export class ProjectSync extends DurableObject<DOEnv> {
       tokenExpiresAt,
       rowsWalled,
       lastSeenAt: Date.now(),
-      heartbeatSeen: false,
+      // Arm the sweep even if the connection dies before the first ping.
+      heartbeatSeen: url.searchParams.get("heartbeat") === "1",
       lastTokenRefreshAt: 0,
     }
     this.connections.set(server, conn)
@@ -704,7 +704,11 @@ export class ProjectSync extends DurableObject<DOEnv> {
     // AQU-1839: tell the client when this connection's authorization lapses so
     // it can refresh in band instead of waiting to be closed. Sending the
     // frame at all is what signals support — see ServerTokenExpiry.
-    this.sendTo(server, { t: "token.expiry", expiresAt: tokenExpiresAt })
+    this.sendTo(server, {
+      t: "token.expiry",
+      expiresAt: tokenExpiresAt,
+      ...(conn.heartbeatSeen ? { heartbeat: true } : {}),
+    })
     this.broadcast({ t: "presence.diff", user: stripPresenceDraft(joined) })
     await this.settle()
 

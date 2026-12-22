@@ -126,9 +126,20 @@ Linux runners. It fails the release, naming each problem, when:
 | macOS: Gatekeeper assesses both as "Notarized Developer ID" | an app macOS refuses to open |
 | the build for this OS is installed (Windows) or unpacked (macOS, Linux), started, and still running after 30 seconds | a shell that crashes on start; such a shell cannot update itself out of the problem |
 
-It reports, without failing, the Windows installer's Authenticode status. The
-Windows build is not Authenticode-signed today (there is no
-`WINDOWS_CERTIFICATE` secret), so Windows shows a SmartScreen warning.
+Staged candidates must pass Authenticode checks on the installer and the
+installed executable. Set the release secrets `WINDOWS_CERTIFICATE` (base64
+PFX) and `WINDOWS_CERTIFICATE_PASSWORD` and pin the expected SHA-1 certificate
+thumbprint in `WINDOWS_SIGNING_THUMBPRINT`. The build uses SHA-256 signatures
+and requires a timestamp. Use this path only with a signing identity approved
+for an ephemeral Windows runner. Only the historical v0.2.0 through v0.2.5 Windows installers can pass
+baseline verification without Authenticode. PR builds sign disposable copies
+with an untrusted temporary identity. That check cannot qualify the release
+publisher or timestamp.
+
+The staged check starts the previous published build and then the candidate
+on the same disposable runner, including separate Intel and Apple Silicon
+Macs. Keep promotion blocked until the in-app updater has also been exercised
+with a signed candidate on each supported platform.
 
 Run it yourself against any published release:
 
@@ -139,9 +150,10 @@ pnpm desktop:release:verify v0.2.4 --launch
 It starts the app with a temporary `HOME`, so it does not touch your installed
 Aquilla's data folder.
 
-A pull request that changes the verifier runs it against the latest published
-release on all three operating systems, so a verifier that would wrongly fail
-the next release is caught on the pull request that broke it.
+A pull request that changes the verifier starts v0.2.4 and v0.2.5 in order
+on each disposable runner, followed by the latest release if it differs.
+Windows installs over the previous version and checks the installed product
+version. Linux and macOS unpack each build separately and reuse the profile.
 
 ### Promoting
 
@@ -218,3 +230,81 @@ instead of being pushed to: a scheduled task that runs
 `pnpm desktop:release:verify <tag> --launch` against the newest release and
 posts the result. Those machines add what cloud runners lack, real Paratext 9,
 10 and Lite installs. That task is not built yet (see the spec).
+
+## Identifying the running application
+
+For the same web build, the browser and desktop footer show the version and
+commit of the document actually loaded. Copy the footer for the branch, commit
+time when available, and backend environment. Desktop diagnostics also name
+the installed shell, the active downloaded bundle when distinct, and a waiting
+web release when known. Use About to check the native version independently.
+
+A check for a newer release must never relabel an open document. During
+release verification compare the footer and copied details before download,
+while a release waits and after a verified boot. Cover both an embedded build
+and a downloaded build. A native patch can advance independently.
+
+## Desktop storage qualification
+
+The read-only CI workflow runs `pnpm exec tsx scripts/rehearse-desktop-storage.mjs`
+against ephemeral local R2 buckets. It checks competing writes, publication,
+idempotent retry and retention. The same workflow exercises historical queues,
+SQLite data and audio in Chromium and WebKit before a tagged native build.
+
+1. Use an isolated empty R2 bucket whose name ends in `-test`. Configure
+   `CLOUDFLARE_ACCOUNT_ID`, `DESKTOP_R2_TEST_BUCKET`,
+   `DESKTOP_R2_TEST_ACCESS_KEY_ID` and `DESKTOP_R2_TEST_SECRET_ACCESS_KEY`
+   with credentials restricted to that bucket. Run
+   `pnpm exec tsx scripts/desktop-storage-probe.ts`. Require a successful
+   create, rejection of duplicate creation and stale replacement, one winner
+   between competing publishers, exact read
+   back and removal of the unique probe. Keep the production feed held if
+   verification fails. A mock result cannot qualify live storage.
+2. Leave `DESKTOP_RETENTION_MODE` unset until the production workflow is the
+   sole writer. Run it in `report` mode first. Review the candidate paths and
+   byte total before approving `apply`. The daily .01 release runs maintenance
+   under the publisher's concurrency group using AWS CLI v2 for paginated
+   listing. Any independent publisher or manual bucket edit invalidates that
+   protection. Disable maintenance before such work.
+3. Apply starts a 30-day grace period on observing supersession. It retains
+   the three newest complete releases, original reservation records,
+   retirement markers, legacy archives and objects referenced by retained
+   signed inventories. The job checks the listing and feed again before
+   writing, marks up to 100 retirements and removes up to 1,000 files per pass.
+   A superseded reservation with a missing incremental inventory starts
+   its grace period but suspends deletions while references are uncertain.
+   Once it ages out behind three complete releases, cleanup can resume.
+   Missing current files or invalid retained signatures stop cleanup.
+   Investigate any warning before resuming. Never apply a bucket-wide age rule.
+4. Test a long-absent installation using its full archive or compatible native
+   update first. Confirm that the installed client can then reuse matching
+   assets, sync pending edits and reopen offline. The 24-hour browser asset
+   window runs from supersession and is independent of desktop cleanup.
+   A forgotten tab can still need a fresh page after a lazy import fails.
+   Test once with a draft open and once after sync. Preserve unresolved local
+   journals and contact support if retries fail. Never clear application data
+   or downgrade the database to unblock an update.
+
+## Desktop update switches
+
+The tagged build reads six GitHub Actions variables. Each defaults to `0`.
+Set a variable to `1` only for a qualified signing run. All four platforms
+must use the same settings. Changing a variable later requires another shell
+build. Keep the previous compatible full archive available.
+
+| Variable | Qualification |
+| --- | --- |
+| `AQUILLA_ENABLE_INCREMENTAL` | Verify live storage and signed object publication before enabling downloads. |
+| `AQUILLA_ENABLE_INSTALLER_REUSE` | Requires incremental downloads and a verified installer inventory for each platform. |
+| `AQUILLA_ENABLE_METERED_DOWNLOAD` | Confirm metered pause and explicit approval on each supported OS. |
+| `AQUILLA_ENABLE_WEB_REFRESH` | Verify manual refresh, including interrupted startup, pending writes and offline reopen. |
+| `AQUILLA_ENABLE_NAVIGATION_REFRESH` | Requires web refresh. Check that editing, dialogs and queued work prevent activation. |
+| `AQUILLA_ENABLE_BACKGROUND_REFRESH` | Requires web refresh. Check focus restoration, multiple windows and pending work. |
+
+The project heartbeat carries a short worker deployment identifier. The
+worker can change before the website or desktop release is ready. Visible browser tabs
+check every minute. Active desktop apps check for web bundles every five
+minutes and native installers every six hours. Hints can bring forward a
+browser or supported desktop bundle check. The next regular poll covers
+late publication. Older shells use the timed checks alone. A hint cannot
+authorize a download or activation.

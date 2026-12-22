@@ -15,6 +15,7 @@
 // part, mapped through the edits so it keeps the same sound. Attaching
 // chooses the new take in its slot. All of it is ONE Undo step.
 
+import { protectDesktopWork } from "@/lib/offline/update-work"
 import { audioCachePutBlob } from "@/lib/audio/bytes-cache"
 import { notifyAudioAttachmentsChanged, injectOptimisticAudioAttachment, injectOptimisticAudioTrim } from "@/lib/audio/audio-attachments-bus"
 import type { SyncTokenFetcher } from "@/lib/audio/peaks-loader"
@@ -112,7 +113,7 @@ export interface SavedVersion {
   durationMs: number
 }
 
-export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVersion> {
+export const saveStationVersion = protectDesktopWork(async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVersion> {
   const first = args.placements[0]
   if (!first) throw new Error("Nothing to save")
   const blob = encodeWavPcm16(args.samples, args.rate)
@@ -279,7 +280,7 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
   for (const fileId of new Set(args.placements.map((p) => p.fileId))) notifyAudioAttachmentsChanged(fileId)
   void measureVersion(args, born, durationMs, lane)
   return { audioIds: ids, url, durationMs }
-}
+})
 
 /**
  * AQU-2664: measure each line's new take over the part it plays — AFTER the

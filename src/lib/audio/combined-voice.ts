@@ -17,6 +17,7 @@
 // editor is the source of truth. Automatic detection can be layered on later
 // as a "suggest splits" assist.
 
+import { protectDesktopWork } from "@/lib/offline/update-work"
 import { synthesizeForCell, setTtsStatus, ttsStatusKey } from "./tts"
 import { resolveCastVoice } from "./voices"
 import { resolveTtsProvider, isServerTtsProvider, normalizeVoiceForProvider, effectiveTtsProvider } from "./tts-providers"
@@ -80,7 +81,7 @@ export interface CombinedVoiceResult {
  * Returns the shared clip + the chosen cells so the caller can open the manual
  * boundary editor. Does NOT set any per-cell trim — that's the editor's job.
  */
-export async function generateCombinedVoice(args: CombinedVoiceArgs): Promise<CombinedVoiceResult> {
+export const generateCombinedVoice = protectDesktopWork(async function generateCombinedVoice(args: CombinedVoiceArgs): Promise<CombinedVoiceResult> {
   const { project, fileId, settings, session, username, onProgress } = args
   if (!session?.jwt) throw new Error("Sign in to generate audio")
 
@@ -283,4 +284,4 @@ export async function generateCombinedVoice(args: CombinedVoiceArgs): Promise<Co
     setAll({ kind: "error", message: e instanceof Error ? e.message : String(e) })
     throw e
   }
-}
+})

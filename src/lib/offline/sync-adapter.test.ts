@@ -162,6 +162,31 @@ describe("createOfflineSyncAdapter", () => {
     adapter.close()
   })
 
+  it.each(["stale", "applied", "wrong-project"])("ignores an unrelated %s socket receipt", async kind => {
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1", store, mintToken: okMint, webSocketCtor: FakeWsCtor,
+      fetchImpl: async () => Response.json({ accepted: [] }), flushDebounceMs: 60_000, frameCoalesceMs: 0,
+    })
+    try {
+      await drainMicrotasks()
+      const ws = FakeWebSocket.instances[0]
+      ws.open()
+      await drainMicrotasks()
+      store.commit(events.eventQueued({
+        id: "unrelated", projectId: kind === "wrong-project" ? "proj1" : "proj2",
+        fileId: "file1", cellId: "GEN 1:1", kind: "target.cell.commit", payload: { value: "keep me" },
+        parentId: null, author: "dev@local.test", schemaVersion: 1, clientTs: new Date(), createdAt: new Date(),
+      }))
+      ws.receive(kind === "stale"
+        ? { t: "event.stale", id: "unrelated", reason: "parent mismatch" }
+        : { t: "event.applied", id: "unrelated", kind: "target.cell.commit", file: "file1",
+          project: kind === "wrong-project" ? "proj2" : "proj1" })
+      await landFrames()
+      expect(store.query(tables.eventQueue.select().where({ id: "unrelated" }).first())).toBeDefined()
+    } finally { adapter.close() }
+  })
+
   it("dequeues and marks a conflict when the server reports a stale sibling over WS", async () => {
     store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
     store.commit(
@@ -258,6 +283,7 @@ describe("flushNow", () => {
     [403, "role too low for target.cell.commit"],
     [422, 'unknown lane "fr"; name an existing lane with laneId, or create the lane first'],
     [400, "event missing fileId"],
+    [422, "target.cell.commit requires a string payload.value"],
   ])("keeps a write the server refuses with %i as failed, not dequeued", async (status, reason) => {
     vi.spyOn(console, "warn").mockImplementation(() => {})
     store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
@@ -531,6 +557,31 @@ describe("flush triggering", () => {
     expect(body.events.map((e) => e.id)).toEqual(["q1", "q2"])
 
     adapter.close()
+  })
+
+  it("retries unchanged identities after the server committed but the reply was lost", async () => {
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    const attempts: string[] = []
+    const fetchImpl = vi.fn(async (_url: unknown, init: RequestInit) => {
+      attempts.push(String(init.body))
+      if (attempts.length === 1) throw new Error("response lost")
+      return Response.json({ accepted: [{ id: "q1" }, { id: "q2" }] })
+    })
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1", store, mintToken: okMint, baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor, fetchImpl: fetchImpl as typeof fetch,
+      flushDebounceMs: 1, minFlushRetryMs: 20, maxFlushRetryMs: 500,
+    })
+    try {
+      await drainMicrotasks()
+      queueCommit("q1")
+      queueCommit("q2")
+      await waitFor(() => attempts.length >= 2 && store.query(tables.eventQueue.count()) === 0)
+      expect(attempts).toEqual([attempts[0], attempts[0]])
+      expect(JSON.parse(attempts[0]).events.map((event: { id: string }) => event.id)).toEqual(["q1", "q2"])
+    } finally {
+      adapter.close()
+    }
   })
 
   it("retries a failed flush on a backoff rather than spinning", async () => {
@@ -1758,6 +1809,88 @@ describe("long offline stretches", () => {
     expect(commit).not.toHaveBeenCalled()
     expect(store.query(tables.cells.select())).toHaveLength(0)
   })
+
+  it("unblocks a hung response body and retries the same event", async () => {
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    const fetchImpl = vi.fn().mockResolvedValueOnce({ ok: true, json: () => new Promise(() => {}) })
+      .mockResolvedValueOnce(Response.json({ accepted: [{ id: "q0000" }] }))
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1", store, mintToken: okMint, webSocketCtor: FakeWsCtor,
+      fetchImpl, flushDebounceMs: 60_000, connectivity: fakeConnectivity(true),
+    })
+    try {
+      queueMany(1)
+      await drainMicrotasks()
+      vi.useFakeTimers()
+      const upload = adapter.flushNow()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetchImpl).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(30_000)
+      await upload
+      expect(fetchImpl.mock.calls[0][1].signal.aborted).toBe(true)
+      expect(store.query(tables.eventQueue.select())).toHaveLength(1)
+      await adapter.flushNow()
+      expect(store.query(tables.eventQueue.select())).toHaveLength(0)
+    } finally { vi.useRealTimers(); adapter.close() }
+  })
+
+  it("cancels a stalled upload on disconnect and resumes once online", async () => {
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    const connectivity = fakeConnectivity(true)
+    const fetchImpl = vi.fn().mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValueOnce(Response.json({ accepted: [{ id: "q0000" }] }))
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1", store, mintToken: okMint, webSocketCtor: FakeWsCtor,
+      fetchImpl, flushDebounceMs: 60_000, connectivity,
+    })
+    try {
+      queueMany(1)
+      const upload = adapter.flushNow()
+      await waitFor(() => fetchImpl.mock.calls.length === 1)
+      connectivity.set(false)
+      await upload
+      expect(fetchImpl.mock.calls[0][1].signal.aborted).toBe(true)
+      expect(store.query(tables.eventQueue.select())).toHaveLength(1)
+      connectivity.set(true)
+      await waitFor(() => store.query(tables.eventQueue.select()).length === 0)
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+    } finally { adapter.close() }
+  })
+
+  it("never posts after the offline copy is closed while minting", async () => {
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    let finish!: (value: Awaited<ReturnType<MintToken>>) => void
+    const mintToken = vi.fn(() => new Promise<Awaited<ReturnType<MintToken>>>(resolve => { finish = resolve }))
+    const fetchImpl = vi.fn()
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1", store, mintToken, webSocketCtor: FakeWsCtor,
+      fetchImpl, flushDebounceMs: 60_000, connectivity: fakeConnectivity(true),
+    })
+    queueMany(1)
+    const upload = adapter.flushNow()
+    try { await waitFor(() => mintToken.mock.calls.length >= 2) } finally { adapter.close() }
+    finish({ token: "late", status: 200 })
+    await upload
+    await drainMicrotasks()
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it.each([{ accepted: [] }, { rejected: [{ id: "q0000", status: 429, reason: "slow down" }] }])(
+    "does not send dependent batches past a missing acknowledgement or rate limit", async body => {
+      store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+      const fetchImpl = vi.fn(async () => Response.json(body))
+      const adapter = createOfflineSyncAdapter({
+        projectId: "proj1", store, mintToken: okMint, webSocketCtor: FakeWsCtor,
+        fetchImpl, flushDebounceMs: 60_000, connectivity: fakeConnectivity(true),
+      })
+      try {
+        queueMany(MAX_FLUSH_BATCH + 1)
+        await adapter.flushNow()
+        expect(fetchImpl).toHaveBeenCalledOnce()
+        expect(store.query(tables.eventQueue.select().where({ status: "pending" }))).toHaveLength(MAX_FLUSH_BATCH + 1)
+      } finally { adapter.close() }
+    },
+  )
 
   it(`sends a big backlog oldest first, at most ${MAX_FLUSH_BATCH} per POST`, async () => {
     store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))

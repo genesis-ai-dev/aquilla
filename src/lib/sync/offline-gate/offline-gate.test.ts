@@ -16,7 +16,7 @@
 // somewhere else than production does. If that is the point of the change,
 // regenerate (UPDATE_OFFLINE_GATE=1 pnpm vitest run src/lib/sync/offline-gate)
 // and let the golden diff be reviewed. An event that ends up nowhere fails
-// the gate whatever the golden says, unless the table names it as known.
+// the gate whatever the golden says.
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -141,7 +141,6 @@ function classify(
   const rows: Golden = {}
   const violations: string[] = []
   const key = (label: string) => `${scenario.drain}: ${scenario.name} · ${label}`
-  const knownLoss = scenario.knownLoss ?? {}
 
   for (const label of enqueued) {
     const sent = events.get(label)!
@@ -185,14 +184,9 @@ function classify(
       row = "recovery journal (replayed on next load)"
     } else if (rejectedStatus !== undefined) {
       row = `removed: server rejected it ${rejectedStatus}, ${heard.rejected.includes(label) ? "reported" : "NOT reported"}`
-    } else if (knownLoss[label]) {
-      row = `LOST — ${knownLoss[label]}`
     } else {
       violations.push(`${label} is LOST: not in the server's log, the outbox or the journal, and never permanently rejected`)
       row = "LOST"
-    }
-    if (knownLoss[label] && !row.startsWith("LOST")) {
-      violations.push(`${label} is listed as a known loss but is no longer lost (${row}); drop it from knownLoss`)
     }
     rows[key(label)] = row
   }

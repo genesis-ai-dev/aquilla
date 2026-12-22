@@ -4,7 +4,8 @@
 // and keeps reading through sync-worker HTTP (see src/lib/sync/*-read.ts).
 import { createStorePromise, type Adapter, type Store } from "@livestore/livestore"
 import { unstable_batchedUpdates as batchUpdates } from "react-dom"
-import { schema } from "./schema"
+import { OFFLINE_DATA_GENERATION, schema } from "./schema"
+import { prepareMigration } from "./migration-space"
 import { isTauriRuntime } from "./is-tauri"
 import { installBfcacheGuard, trackLeaderWorker } from "./bfcache-guard"
 import { checkClientSessionHead } from "./head-check"
@@ -137,15 +138,25 @@ function bootOfflineStore(
 ): Promise<Store<typeof schema>> {
   const bootStartedAt = performance.now()
   // Claim before boot: a newer build that crashes mid-boot may already have written.
-  return claimOfflineGeneration(generationMarker)
-    .then(() => createAdapter())
+  let finish: (() => Promise<void>) | undefined
+  const claim = () => claimOfflineGeneration(generationMarker)
+  const capacity = generationMarker === opfsGenerationMarker
+    ? prepareMigration(() => generationMarker.read(), OFFLINE_DATA_GENERATION, claim)
+    : claim().then(() => undefined)
+  return capacity.then(cleanup => {
+    finish = cleanup
+    return createAdapter()
+  })
     .then(openStore)
     .then(async (store) => {
       // A stale client session must not take writes; hold the store back
       // while the page reloads (see head-check.ts).
       const headCheck = await checkClientSessionHead(store, {
         onVerdict: (result) => {
-          if (result === "ok") markVerified()
+          if (result === "ok") {
+            markVerified()
+            void finish?.().catch(() => console.warn("[offline] rebuild capacity check retained"))
+          }
         },
       })
       if (headCheck === "reloading") return new Promise<never>(() => {})

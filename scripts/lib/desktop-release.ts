@@ -5,6 +5,21 @@
 
 import { createHash, createPublicKey, verify } from "node:crypto"
 
+// Only for read-only GitHub CLI calls. No retry of validation, signature,
+// installation or launch failures. Never accept partial results.
+export async function retryReleaseRead<T>(read: () => T, wait: (delay: number) => Promise<void>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return read()
+    } catch (error) {
+      if (!(error instanceof Error) || attempt >= 2) throw error
+      const transient = /error connecting to api\.github\.com|connection reset by peer|i\/o timeout|TLS handshake timeout|HTTP (502|503|504)\b/i
+      if (!transient.test(error.message)) throw error
+      await wait(attempt === 0 ? 5_000 : 15_000)
+    }
+  }
+}
+
 /** The four files that carry the product version (scripts/app-version.test.ts). */
 export const VERSION_FILES = [
   "src-tauri/tauri.conf.json",

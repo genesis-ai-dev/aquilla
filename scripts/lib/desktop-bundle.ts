@@ -111,18 +111,18 @@ export function pickCalverTag(gitTagOutput: string): string | null {
   return tags[tags.length - 1]
 }
 
-/** `minShellVersion` is the shell's own `version` in src-tauri/tauri.conf.json. */
+/** `minShellVersion` is independent of the version being packaged. */
 export function readMinShellVersion(tauriConfJson: string): string {
   const parsed: unknown = JSON.parse(tauriConfJson)
   if (
     typeof parsed !== "object" || parsed === null
     || typeof (parsed as { version?: unknown }).version !== "string"
   ) {
-    throw new Error("src-tauri/tauri.conf.json has no string `version`")
+    throw new Error("desktop-minimum-shell.json has no string `version`")
   }
   const version = (parsed as { version: string }).version
   if (!/^\d+\.\d+\.\d+$/.test(version)) {
-    throw new Error(`src-tauri/tauri.conf.json version '${version}' is not MAJOR.MINOR.PATCH`)
+    throw new Error(`desktop-minimum-shell.json version '${version}' is not MAJOR.MINOR.PATCH`)
   }
   return version
 }
@@ -269,16 +269,6 @@ export function tarArgs(outFile: string): string[] {
 /** Arguments for listing an archive's members, to check it against the tree it came from. */
 export function tarListArgs(file: string): string[] {
   return ["-tzf", file]
-}
-
-/** Arguments for `wrangler r2 object put` against the remote bucket. */
-export function wranglerPutArgs(key: string, file: string, contentType: string): string[] {
-  return [
-    "r2", "object", "put", `${DESKTOP_BUNDLE_BUCKET}/${key}`,
-    "--file", file,
-    "--content-type", contentType,
-    "--remote",
-  ]
 }
 
 export async function sha256File(file: string): Promise<{ sha256: string; size: number }> {

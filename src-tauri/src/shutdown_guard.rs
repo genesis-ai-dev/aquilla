@@ -65,8 +65,57 @@ pub fn confirm_offline_shutdown(state: State<'_, ShutdownGuardState>) {
 /// (livestorejs/livestore#244). Runs the same save handshake as a quit, then
 /// relaunches the app.
 #[tauri::command]
-pub fn restart_app(app: AppHandle, state: State<'_, ShutdownGuardState>) {
+pub fn restart_app(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, ShutdownGuardState>,
+    confirmed_version: Option<String>,
+) -> Result<(), String> {
+    if let Some(version) = confirmed_version {
+        prepare_update(&state, &window, || crate::hot_bundle::approve_update(&app, &version))?;
+        app.restart();
+    }
     exit_after_handshake(&app, &state, |app| app.restart());
+    Ok(())
+}
+
+/// The main document already completed durable shutdown. This path never
+/// treats the ordinary six-second quit timeout as an affirmative response.
+pub fn prepare_update(
+    state: &ShutdownGuardState,
+    window: &tauri::WebviewWindow,
+    prepare: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let windows = window.app_handle().webview_windows();
+    prepare_for_windows(state, window.label(), windows.keys().map(String::as_str), prepare)
+}
+
+fn prepare_for_windows<'a>(
+    state: &ShutdownGuardState,
+    label: &str,
+    windows: impl IntoIterator<Item = &'a str>,
+    prepare: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    // Only the initiating document flushed its store. The embedded About
+    // page cannot edit data. Treat every other window as a possible writer.
+    let mut main_open = false;
+    for open in windows {
+        match open {
+            "main" => main_open = true,
+            crate::about::WINDOW_LABEL => (),
+            _ => return Err("another window may have unsaved work".into()),
+        }
+    }
+    if !main_open || label != "main" || !claim_shutdown(&state.exiting) {
+        return Err("update requires an idle main window".into());
+    }
+    // Only the caller that acquired this claim may release it. A failed
+    // installation must leave the next ordinary close protected.
+    if let Err(error) = prepare() {
+        state.exiting.store(false, Ordering::SeqCst);
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// False if a shutdown is already under way. `after` may never return (Windows `install()` exits).
@@ -139,6 +188,29 @@ pub fn handle_run_event(app: &AppHandle, event: RunEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_requires_the_main_document_and_no_other_writer() {
+        let guard = ShutdownGuardState::new();
+        for windows in [&[][..], &["about"], &["main", "editor"], &["hidden", "main", "about"]] {
+            assert!(prepare_for_windows(&guard, "main", windows.iter().copied(), || panic!()).is_err());
+            assert!(!guard.exiting.load(Ordering::SeqCst));
+        }
+        prepare_for_windows(&guard, "main", ["about", "main"], || Ok(())).unwrap();
+        assert!(guard.exiting.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn failed_install_allows_retry_without_releasing_another_claim() {
+        let guard = ShutdownGuardState::new();
+        assert!(prepare_for_windows(&guard, "about", ["main", "about"], || panic!()).is_err());
+        let failure = prepare_for_windows(&guard, "main", ["main"], || Err("disk full".into()));
+        assert_eq!(failure.unwrap_err(), "disk full");
+        assert!(!guard.exiting.load(Ordering::SeqCst));
+        prepare_for_windows(&guard, "main", ["main"], || Ok(())).unwrap();
+        assert!(prepare_for_windows(&guard, "main", ["main"], || panic!()).is_err());
+        assert!(guard.exiting.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn claim_shutdown_succeeds_exactly_once() {

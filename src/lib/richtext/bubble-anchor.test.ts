@@ -7,6 +7,8 @@
  * word on line 2 hid line 1 of the very text being edited.
  */
 import { describe, expect, it } from "vitest"
+import { Editor } from "@tiptap/core"
+import StarterKit from "@tiptap/starter-kit"
 import { bubbleAnchorElement } from "./bubble-anchor"
 
 function elementWithRect(rect: Partial<DOMRect>): HTMLElement {
@@ -17,6 +19,12 @@ function elementWithRect(rect: Partial<DOMRect>): HTMLElement {
 }
 
 describe("bubbleAnchorElement", () => {
+  it("skips a delayed toolbar measurement after the editor was destroyed", () => {
+    const editor = new Editor({ extensions: [StarterKit] })
+    editor.destroy()
+    expect(bubbleAnchorElement(editor)).toBeNull()
+  })
+
   it("measures the editable box, not the selection", () => {
     const dom = elementWithRect({ top: 120, bottom: 168, left: 40, right: 400, height: 48 })
     const anchor = bubbleAnchorElement({ view: { dom } })

@@ -42,7 +42,11 @@ describe("OfflineStoreProvider", () => {
     withTauriGlobal()
     // Pre-warm the memoized store with an in-memory adapter (the real adapter needs
     // OPFS and a leader worker, unavailable in happy-dom) so the provider's effect resolves it.
-    await getOfflineStore(() => makeInMemoryAdapter())
+    let generation: number | null = null
+    await getOfflineStore(() => makeInMemoryAdapter(), {
+      read: async () => generation,
+      write: async value => { generation = value },
+    })
 
     render(
       <OfflineStoreProvider>

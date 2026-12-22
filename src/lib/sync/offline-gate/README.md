@@ -45,9 +45,9 @@ state its own outcome.
 
 1. Every enqueued event is in exactly one place: the server's log; the outbox
    (pending, or held as `failed` and still readable); the recovery journal; or
-   removed after the server answered it with a permanent rejection (a 4xx
-   other than 401/403). In none of them is **LOST** and fails the gate unless
-   the row lists it under `knownLoss`. In two of them fails the gate.
+   removed after a permanent rejection (4xx excluding 401, 403, 408, 425
+   and 429). Any missing event fails the gate. An event in two places also
+   fails the gate.
 2. Per cell, the server took events in the order they were enqueued.
 3. An accepted event has the content that was enqueued. The one allowed
    difference is the documented repair in `outbox-sanitize.ts` (a fractional
@@ -61,26 +61,21 @@ ids in server order, the number of `/events` posts, how often each event was
 delivered, and the number of token mints. A behaviour change that loses
 nothing still shows up as a golden diff.
 
-## Findings pinned in the golden
+## Recovery cases pinned in the golden
 
-- **`http: cell event with no fileId on its envelope` — E1 is LOST.**
-  `flushOutboxBatch` deletes a non-`comment.*` event that has no `fileId`
-  without posting it and without telling a listener. Deliberate
-  (`outbox-flush.test.ts` pins it as "programmer error"), but it is a removal
-  with no server verdict, which is what forbidden outcome #4 describes.
-- **`hook: page torn down before IndexedDB stored the write` — E2 is LOST.**
-  A single event that is not a `target.cell.commit` is not journaled
-  (`journalTargetCommit`), so a page that dies between the enqueue call and
-  the IndexedDB commit loses it. The commit in the same row, and the
-  commit + validate enqueued as one batch, are recovered.
+- A cell edit without a file ID remains readable in the failed queue. The
+  next valid edit can still upload. Project comments can omit a file ID.
+- On a page exit before IndexedDB commits, small single writes such as
+  validation use the same bounded recovery journal as batches. Target edits
+  retain their per-event entry. Storage quota and size limits still apply.
+- A 401 for an individual event leaves it pending with its error recorded.
+  A 401 for a whole POST triggers one forced token refresh and retry. A
+  second refusal leaves the edits pending for a later cycle.
+- An unreadable reply after a commit retries the batch with its original IDs.
+  The simulated server receives two requests and applies each edit once.
 
-Behaviour that loses nothing but reads differently from the comments beside
-it, each visible in its row:
+## Timing cases
 
-- A 401 for one event inside a 200 burns the retry budget; after five the
-  event is `failed` with `lastError=401`, which no reconnect or re-auth revives.
-- A 401 on the POST itself does not re-mint: the cached sync token is reused
-  until its client-side expiry.
 - A new `authEpoch` restarts the flusher loop behind the old loop's Web Lock,
   so re-auth drains on the next 5 s tick, not at once.
 - A tab that does not hold the lock keeps a stale queue size, so its

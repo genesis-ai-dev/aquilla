@@ -41,6 +41,8 @@ vi.mock("@/lib/audio/sync-token-fetcher", () => ({ audioSyncTokenFetcherForSessi
 vi.mock("@/lib/audio/project-audio-state", () => ({ markProjectHasAudioDataSoon: vi.fn() }))
 vi.mock("@/lib/import", () => ({ probeDurationMsSafe: vi.fn(async () => 1234.5) }))
 
+import { hasUpdateBlocker } from "@/lib/offline/update-blockers"
+import { probeDurationMsSafe } from "@/lib/import"
 import { ACCEPT, attachAudioFileToCell, attachUploadedTake, validateAudioFile } from "./attach-file"
 import { bornTakePlace, keptTakePlace } from "./new-take-place"
 import { targetChipGeom } from "@/lib/timeline/lane-timing"
@@ -58,6 +60,24 @@ beforeEach(() => {
 })
 
 describe("attachAudioFileToCell (the one-file upload)", () => {
+  it("keeps updates blocked after upload until the attachment is queued", async () => {
+    let finish!: () => void
+    const duration = new Promise<number>(resolve => { finish = () => resolve(125) })
+    vi.mocked(probeDurationMsSafe).mockImplementationOnce(() => duration)
+    const file = new File(["take"], "take.wav", { type: "audio/wav" })
+    const saving = attachAudioFileToCell({ session, projectId: "p1", fileId: "f1", cellId: "c1", file, username: "dev", surface: "cell" })
+    try {
+      await vi.waitFor(() => expect(calls).toContain("upload"))
+      expect(calls).not.toContain("emit")
+      expect(hasUpdateBlocker()).toBe(true)
+    } finally {
+      finish()
+      await saving
+    }
+    expect(calls).toContain("emit")
+    expect(hasUpdateBlocker()).toBe(false)
+  })
+
   it("caches, uploads, attaches and paints the take in that order, with the same fields as ever", async () => {
     const file = new File([new Uint8Array(10)], "verse.wav", { type: "audio/wav" })
     const out = await attachAudioFileToCell({ session, projectId: "p1", fileId: "f1", cellId: "c1", file, username: "dev", targetLang: "za", surface: "cell" })

@@ -8,6 +8,7 @@ import babel from "@rolldown/plugin-babel"
 import tailwindcss from "@tailwindcss/vite"
 import { nodePolyfills } from "vite-plugin-node-polyfills"
 import { brandingHtmlPlugin } from "./scripts/vite-html-branding.ts"
+import { catalogAssets } from "./scripts/vite-catalog-assets.ts"
 import { stripI18nContextPlugin } from "./scripts/vite-strip-i18n-context.ts"
 import { resolveBuildBranch, resolveBuildDate, resolveBuildSha } from "./scripts/build-info.ts"
 import { injectBuildIdentityMeta, stampContentDigest } from "./scripts/content-digest.ts"
@@ -115,8 +116,19 @@ export default defineConfig(({ mode }) => ({
     brandingHtmlPlugin(brand),
     // AQU-2090: translator notes are for the catalog tooling, never the browser.
     stripI18nContextPlugin(),
+    catalogAssets(),
     {
       name: "build-identity",
+      // The dev server has no writeBundle step. Give reconnect recovery
+      // the same identity as the served HTML instead of the SPA fallback.
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          if (req.method !== "GET" || req.url?.split("?")[0] !== "/version.json") return next()
+          res.setHeader("Content-Type", "application/json")
+          res.setHeader("Cache-Control", "no-store")
+          res.end(JSON.stringify({ sha: buildSha, branch: buildBranch, builtAt: buildDate }))
+        })
+      },
       // AQU-1023 / AQU-2993: the build's identity goes into the document it is
       // served as, so an already-loaded tab keeps reporting the build it
       // actually loaded and a release published afterwards cannot impersonate
@@ -143,7 +155,11 @@ export default defineConfig(({ mode }) => ({
         // "mac-titlebar-overlay": src/hooks/useMacTitlebarOverlay.ts.
         // Written before the digest, because the digest covers it: a build that
         // serves different shell features is a different build.
-        writeFileSync(path.join(outDir, "shell-features.json"), JSON.stringify(["mac-titlebar-overlay"]))
+        const generation = readFileSync("src/lib/offline/schema.ts", "utf8")
+          .match(/^export const OFFLINE_DATA_GENERATION = ([1-9]\d*)$/m)?.[1]
+        const features = ["mac-titlebar-overlay", "verified-boot-v1", "update-activity-v1"]
+        if (generation) features.push(`refresh-generation-${generation}`)
+        writeFileSync(path.join(outDir, "shell-features.json"), JSON.stringify(features))
         // `sha` drives every legacy reader (scripts/tag-release.ts, the
         // adversarial runner); `contentHash` is what useUpdateCheck compares, so
         // a release that changed nothing executable prompts nobody.
@@ -324,7 +340,7 @@ export default defineConfig(({ mode }) => ({
             "scripts/lib/spawn-command.test.ts",
             "scripts/lib/playwright-loader-env.test.ts",
             "scripts/lib/listening-pids.test.ts",
-            "scripts/lib/desktop-bundle.test.ts",
+            "scripts/lib/desktop-bundle*.test.ts",
             "scripts/lib/desktop-release.test.ts",
             // Owned by the "qa-biblica-python" project below: a Node-env test
             // that shells out to the QA runner's Python suite (AQU-2365).

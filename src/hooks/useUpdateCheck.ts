@@ -1,7 +1,13 @@
+import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { useSyncExternalStore } from "react"
 import { parseContentHash, servedBuildIdentity } from "@/lib/build-identity"
+import { readPublishedBuild } from "@/lib/published-build"
+import { scheduleDeploymentChecks } from "@/lib/release-hints"
 
-const POLL_MS = 60_000
+const WEB_POLL_MS = 60_000
+let unsubscribe: (() => void) | undefined
+let lastCheck = -Infinity
+let checking: symbol | undefined
 
 // One poller for the whole app, however many places show the indicator
 // (the left-rail VersionTag, the floating VersionBadge, the navigation
@@ -17,17 +23,25 @@ let timer: ReturnType<typeof setInterval> | null = null
 let skippedWhileHidden = false
 
 function tick() {
+  if (available || navigator.onLine === false) return
   if (typeof document !== "undefined" && document.hidden) {
     skippedWhileHidden = true
     return
   }
-  void check()
+  const elapsed = Date.now() - lastCheck
+  if (!checking && (elapsed < 0 || elapsed >= 30_000)) void check()
+}
+
+function onOffline() {
+  // A failed launch check must not suppress a quick reconnect.
+  checking = undefined
+  lastCheck = -Infinity
 }
 
 function onVisibilityChange() {
   if (document.hidden || !skippedWhileHidden) return
   skippedWhileHidden = false
-  void check()
+  tick()
 }
 
 /** What `/version.json` publishes. Only `sha` is guaranteed: see AQU-2993. */
@@ -58,22 +72,29 @@ export function isNewBuildPublished(
 }
 
 async function check() {
+  const token = Symbol()
+  checking = token
+  // An early hint or visibility check replaces the next scheduled poll.
+  // Otherwise the 30s dedupe window can skip a tick and leave a 90s gap.
+  if (timer) clearInterval(timer)
+  timer = setInterval(tick, WEB_POLL_MS)
+  lastCheck = Date.now()
   try {
-    const res = await fetch(`/version.json?_=${Date.now()}`, { cache: "no-store" })
-    if (!res.ok) return
-    const published = (await res.json()) as PublishedBuild
-    if (!available && isNewBuildPublished(servedBuildIdentity(), published)) {
+    const published = await readPublishedBuild(true)
+    if (published && checking === token && !available && isNewBuildPublished(servedBuildIdentity(), published)) {
       available = true
       for (const listener of listeners) listener()
     }
   } catch {
-    /* network blip — retry next tick */
+    /* retry on the next hint or fallback */
+  } finally {
+    if (checking === token) checking = undefined
   }
 }
 
 function subscribe(listener: () => void) {
   listeners.add(listener)
-  if (!timer && !import.meta.env.DEV) startPolling()
+  if (!timer && !isTauriRuntime() && !import.meta.env.DEV) startPolling()
   return () => {
     listeners.delete(listener)
     if (!listeners.size && timer) stopPolling()
@@ -81,13 +102,22 @@ function subscribe(listener: () => void) {
 }
 
 function startPolling() {
-  timer = setInterval(tick, POLL_MS)
+  unsubscribe = scheduleDeploymentChecks(tick)
+  window.addEventListener("online", tick)
+  window.addEventListener("offline", onOffline)
+  tick()
+  // A hidden or offline launch still needs a fallback.
+  timer ??= setInterval(tick, WEB_POLL_MS)
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange)
 }
 
 function stopPolling() {
   if (timer) clearInterval(timer)
   timer = null
+  unsubscribe?.()
+  window.removeEventListener("online", tick)
+  window.removeEventListener("offline", onOffline)
+  onOffline()
   skippedWhileHidden = false
   if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange)
 }
@@ -98,7 +128,7 @@ export function __startUpdatePollingForTests(): () => void {
   return stopPolling
 }
 
-/** True once a build newer than this one is deployed. Polls /version.json every minute while the tab is visible. */
+/** True once a build newer than this one is deployed. Uses deployment hints and a visible-tab fallback. */
 export function useUpdateCheck(): boolean {
   return useSyncExternalStore(subscribe, () => available, () => false)
 }
@@ -129,8 +159,7 @@ const NON_TEXT_INPUT_TYPES = new Set([
  * wherever it is being typed: a cell editor, the agent composer, a comment
  * box, any form field. The update flag is sticky, so a reload skipped here
  * is only deferred — the next navigation with the caret out of a field
- * takes the new build. A click on the indicator still reloads at once:
- * that is the user asking for it.
+ * takes the new build. An explicit click also checks pending work and host availability.
  */
 export function isTypingSomewhere(doc: Document | undefined = globalThis.document): boolean {
   const el = doc?.activeElement

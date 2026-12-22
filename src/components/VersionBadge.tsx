@@ -27,49 +27,39 @@ import {
   resolveBackendEnvironment,
   type DeploymentEnvironment,
 } from "@/lib/deployment-environment"
-import { servedBuildIdentity } from "@/lib/build-identity"
 import type { MessageKey } from "@/lib/i18n/messages/en"
-import { getDesktopVersions, type DesktopVersions } from "@/lib/offline/bundle-update"
+import { getBundleStatus, getDesktopVersions, subscribeBundleEvent, type DesktopVersions } from "@/lib/offline/bundle-update"
+import { servedBuildIdentity } from "@/lib/build-identity"
 
 declare const __APP_VERSION__: string
 
-const VERSION = __APP_VERSION__
-
-/**
- * AQU-2993: the branch, sha and build date come from the document this tab was
- * served, not from values substituted into the bundle — so they stay the
- * identity of the build that is *running* even after the next one is deployed,
- * and a metadata-only release no longer rewrites every chunk that mentions
- * them. The version is still compiled in: it comes from tauri.conf.json and
- * only moves on a real version bump.
- */
-function servedIdentity(): BuildIdentity {
-  const served = servedBuildIdentity()
-  return { version: VERSION, branch: served.branch, sha: served.sha, builtAt: served.builtAt }
-}
-
-/**
- * The build identity to show. On the web it is the build that served this
- * document. Inside the desktop shell the version is the installed shell's own —
- * the number in the About window and on the download — because a hot-updated
- * web bundle only knows the version of the source it was built from, not the
- * shell it runs in.
- */
+// The web identity belongs to the loaded document. A newer staged release
+// may change the diagnostic detail, never the version in the running label.
 function useBuildIdentity(): BuildIdentity {
   const [desktop, setDesktop] = useState<DesktopVersions | null>(null)
+  const [waiting, setWaiting] = useState<string>()
   useEffect(() => {
     let live = true
-    void getDesktopVersions().then((versions) => {
-      if (live && versions) setDesktop(versions)
+    let received = false
+    const stop = subscribeBundleEvent("bundle://staged", ({ version }) => {
+      received = true
+      if (live) setWaiting(version)
+    })
+    void getDesktopVersions().then(async versions => {
+      if (!live || !versions) return
+      setDesktop(versions)
+      const status = await getBundleStatus().catch(() => null)
+      if (live && !received) setWaiting(status?.staged?.version)
     })
     return () => {
       live = false
+      stop()
     }
   }, [])
-  return useMemo(() => {
-    const served = servedIdentity()
-    return desktop ? { ...served, version: desktop.shell, bundle: desktop.bundle ?? undefined } : served
-  }, [desktop])
+  return useMemo(() => ({
+    ...servedBuildIdentity(), version: __APP_VERSION__, environment: BACKEND.kind, shell: desktop?.shell,
+    bundle: desktop?.bundle ?? undefined, waiting,
+  }), [desktop, waiting])
 }
 
 /**

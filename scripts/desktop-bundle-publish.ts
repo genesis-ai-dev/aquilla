@@ -17,15 +17,20 @@
 // (the web release must not break before the key exists); every other failure
 // is non-zero, a key that is set but does not parse included. `--preflight`
 // asks only what can be answered before the build — does the key parse, does
-// tauri.conf.json carry a shell version — and `deploy:aquilla` runs it first,
+// desktop-minimum-shell.json carry a shell version — and `deploy:aquilla` runs it first,
 // so a bad secret stops the chain before anything reaches production rather
 // than after the tag, where it left 2026.11.06.04 … 2026.11.09.01 red.
 
+import { checkFloor, verifyDistribution } from "./lib/desktop-promotion"
+import { publishRelease } from "./lib/desktop-bundle-publication"
+import { desktopStorage } from "./lib/desktop-bundle-storage"
+import { mkdirSync } from "node:fs"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { prepare, verifyBuildSha, verifyPrepared } from "./desktop-bundle-prepare"
 import {
   compareTreeToArchive,
   parseTarMembers,
@@ -34,9 +39,7 @@ import {
   type DesktopDistReport,
 } from "./desktop-dist-snapshot.mjs"
 import {
-  bundleObjectKey,
   bundleUrl,
-  manifestObjectKey,
   MANIFEST_SCHEMA,
   parseDesktopBundleArgs,
   pickCalverTag,
@@ -47,7 +50,6 @@ import {
   SIGNING_KEY_ENV,
   tarArgs,
   tarListArgs,
-  wranglerPutArgs,
   type ManifestFields,
 } from "./lib/desktop-bundle"
 
@@ -150,7 +152,7 @@ async function main(): Promise<void> {
     log(`${SIGNING_KEY_ENV} is unset; dry run signs with an EPHEMERAL key (pubkey ${signing.publicKeyHex}). No shell will accept this manifest.`)
   }
   const minShellVersion = readMinShellVersion(
-    readFileSync(path.join(repoRoot, "src-tauri/tauri.conf.json"), "utf8"),
+    readFileSync(path.join(repoRoot, "scripts/desktop-minimum-shell.json"), "utf8"),
   )
   if (preflight) {
     const signer = signing.kind === "provided"
@@ -160,6 +162,17 @@ async function main(): Promise<void> {
     return
   }
 
+  if (env === "production" && !dryRun) {
+    if (process.env.AQUILLA_DESKTOP_WATCH !== "none") {
+      log("Holding the production desktop feed pending a healthy release watch")
+      return
+    }
+    const native = await fetch("https://github.com/genesis-ai-dev/aquilla/releases/latest/download/latest.json", {
+      signal: AbortSignal.timeout(30_000),
+    })
+    if (!native.ok) fail("Cannot confirm published native release")
+    checkFloor(minShellVersion, await native.text())
+  }
   const dist = path.resolve(repoRoot, args.dist)
   if (!existsSync(path.join(dist, "index.html"))) {
     fail(
@@ -180,12 +193,23 @@ async function main(): Promise<void> {
 
   const work = mkdtempSync(path.join(tmpdir(), "aquilla-desktop-bundle-"))
   try {
-    const tarball = path.join(work, "bundle.tar.gz")
-    log(`archiving ${dist} → ${tarball}`)
-    run("tar", tarArgs(tarball), dist)
+    const prepared = process.env.AQUILLA_RELEASE_ARCHIVE
+    const retained = path.join(work, "bundle.tar.gz")
+    if (!prepared && !dryRun && existsSync(path.join(dist, "asset-manifest.json"))) {
+      throw new Error("Refusing to sign retained browser assets")
+    }
+    if (!dryRun) verifyBuildSha(dist, sha)
+    const browser = path.join(repoRoot, "dist")
+    if (prepared) run("tar", tarArgs(retained), browser)
+    else await prepare(dist, retained)
+    const tarball = prepared || retained
     verifyArchiveMatchesTree(tarball, dist, repoRoot)
     const { sha256, size } = await sha256File(tarball)
-    log(`archive is ${size} compressed bytes (sha256 ${sha256})`)
+    if (prepared) {
+      verifyPrepared(dist, prepared, sha256)
+      const count = verifyPrepared(browser, prepared, sha256)
+      log(`browser tree: ${count} files, ${statSync(retained).size} compressed bytes`)
+    }
 
     const fields: ManifestFields = {
       schema: MANIFEST_SCHEMA,
@@ -198,22 +222,28 @@ async function main(): Promise<void> {
       createdAt: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
     }
     const manifest = signManifest(fields, signing.privateKey)
-    const manifestPath = path.join(work, "latest.json")
-    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
-    log(`manifest:\n${JSON.stringify(manifest, null, 2)}`)
-
     if (dryRun) {
-      log(`dry run: not uploading to ${bundleObjectKey(env, version)} / ${manifestObjectKey(env)}`)
+      log(`dry run: no uploads. Candidate manifest ${JSON.stringify(manifest)}`)
       return
     }
-    for (const name of ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]) {
-      if (!process.env[name]) fail(`${name} is required to upload to R2`)
+    const storage = desktopStorage(process.env.CLOUDFLARE_ACCOUNT_ID ?? "",
+      process.env.DESKTOP_R2_ACCESS_KEY_ID ?? "", process.env.DESKTOP_R2_SECRET_ACCESS_KEY ?? "")
+    const incremental = process.env.AQUILLA_PUBLISH_INCREMENTAL === "1"
+    const directory = path.join(work, "clean")
+    if (incremental) {
+      mkdirSync(directory)
+      run("tar", ["-xzf", tarball], directory)
     }
-    const wrangler = path.join(repoRoot, "node_modules/.bin/wrangler")
-    // The bundle first, the manifest last: a manifest never points at a missing object.
-    run(wrangler, wranglerPutArgs(bundleObjectKey(env, version), tarball, "application/gzip"), repoRoot)
-    run(wrangler, wranglerPutArgs(manifestObjectKey(env), manifestPath, "application/json"), repoRoot)
-    log(`published ${version} to ${env}`)
+    const result = await publishRelease({
+      env, candidate: manifest, key: signing.privateKey, archive: readFileSync(tarball),
+      directory, incremental, storage,
+      async verifyPublicArchive(release) {
+        if (env !== "production") return
+        const response = await fetch(release.url, { redirect: "error", signal: AbortSignal.timeout(120_000) })
+        await verifyDistribution(response, release.size, release.sha256)
+      },
+    })
+    log(`${result.promoted ? "published" : "already published"} ${version} to ${env}. Uploaded ${result.uploaded}, reused ${result.reused}.`)
   } finally {
     rmSync(work, { recursive: true, force: true })
   }

@@ -18,6 +18,7 @@
 // replaces question 49's "the first piece's volume wins". A cut's two pieces,
 // unchanged since, join back into exactly the line the cut split.
 
+import { protectDesktopWork } from "@/lib/offline/update-work"
 import type { FrontierSession } from "@/lib/frontier/types"
 import type { CellData } from "@/hooks/useCells"
 import { buildAudioId, parseFrontierAudioUrl, uploadCellAudio } from "@/lib/audio/upload"
@@ -203,7 +204,7 @@ async function bytesOf(url: string, args: JoinPiecesArgs, getSyncToken: ReturnTy
 }
 
 /** Join the pieces into one new take. Returns the new take's id. */
-export async function joinTakePieces(args: JoinPiecesArgs): Promise<string> {
+export const joinTakePieces = protectDesktopWork(async function joinTakePieces(args: JoinPiecesArgs): Promise<string> {
   if (!navigator.onLine) throw new Error(OFFLINE_MESSAGE)
   if (!args.session?.jwt) throw new Error("Sign in to join recordings")
   if (args.pieces.length < 2) throw new Error("there is nothing to join")
@@ -240,7 +241,7 @@ export async function joinTakePieces(args: JoinPiecesArgs): Promise<string> {
   notifyAudioAttachmentsChanged(args.fileId)
   landed(true)
   return audioId
-}
+})
 
 async function joinAs(
   args: JoinPiecesArgs,

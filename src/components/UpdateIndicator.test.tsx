@@ -1,10 +1,13 @@
+import "fake-indexeddb/auto"
+import { holdDesktopUpdate } from "@/lib/offline/update-work"
 import { useEffect } from "react"
-import { act, render, screen } from "@testing-library/react"
+import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom"
 import { I18nProvider } from "@/lib/i18n/I18nProvider"
 import { __setUpdateAvailableForTests, isEditorPath, isTypingSomewhere } from "@/hooks/useUpdateCheck"
+import { offerDesktopRefresh } from "@/lib/offline/desktop-refresh"
 import { UpdateIndicator, UpdateOnNavigate } from "./UpdateIndicator"
 
 // Hourly production deploys mean a tab routinely outlives its build. The
@@ -15,10 +18,12 @@ import { UpdateIndicator, UpdateOnNavigate } from "./UpdateIndicator"
 const reload = vi.fn()
 
 beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => Response.json({ sha: "abcdef1" })))
   Object.defineProperty(window, "location", { configurable: true, value: { ...window.location, reload } })
   __setUpdateAvailableForTests(false)
 })
 afterEach(() => {
+  vi.unstubAllGlobals()
   reload.mockReset()
   __setUpdateAvailableForTests(false)
 })
@@ -61,12 +66,62 @@ function mount(initial: string) {
 }
 
 describe("UpdateIndicator", () => {
+  it("hands desktop clicks to the current verified action without an ordinary reload", async () => {
+    vi.stubGlobal("__TAURI__", {})
+    const first = vi.fn(async () => {})
+    const second = vi.fn(async () => {})
+    const remove = offerDesktopRefresh("A", first)
+    const cleanup = offerDesktopRefresh("B", second)
+    remove()
+    try {
+      mount("/orgs")
+      act(() => __setUpdateAvailableForTests(true))
+      await userEvent.setup().click(screen.getByRole("button", { name: "Refresh to update" }))
+      expect(second).toHaveBeenCalledOnce()
+      expect(first).not.toHaveBeenCalled()
+      act(cleanup)
+      expect(screen.queryByRole("button", { name: "Refresh to update" })).toBeNull()
+      await userEvent.setup().click(screen.getByText("go /project/p1/settings"))
+      expect(reload).not.toHaveBeenCalled()
+    } finally {
+      act(cleanup)
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("refuses both the button and navigation while a save is active, then allows retry", async () => {
+    mount("/orgs")
+    const release = holdDesktopUpdate()
+    try {
+      act(() => __setUpdateAvailableForTests(true))
+      await userEvent.click(screen.getByText("go /project/p1/settings"))
+      await userEvent.click(screen.getByRole("button", { name: "Update available" }))
+      expect(await screen.findByText("Update paused")).toBeVisible()
+      expect(reload).not.toHaveBeenCalled()
+    } finally { release() }
+    await userEvent.click(screen.getByRole("button", { name: "Update paused" }))
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  })
+
+  it("drops a delayed refresh after returning to the editor", async () => {
+    let finish!: (response: Response) => void
+    vi.mocked(fetch).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    mount("/orgs")
+    act(() => __setUpdateAvailableForTests(true))
+    await userEvent.click(screen.getByText("go /project/p1/settings"))
+    await userEvent.click(screen.getByText("go /project/p1/editor/file/f1"))
+    finish(Response.json({ sha: "abcdef1" }))
+    const { deviceOutboxIdle } = await import("@/lib/sync/outbox")
+    await deviceOutboxIdle()
+    expect(reload).not.toHaveBeenCalled()
+  })
+
   it("shows nothing until a newer build is seen, then a mark that reloads on click", async () => {
     mount("/orgs")
     expect(screen.queryByRole("button", { name: "Update available" })).toBeNull()
     act(() => __setUpdateAvailableForTests(true))
     await userEvent.setup().click(screen.getByRole("button", { name: "Update available" }))
-    expect(reload).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
   })
 })
 
@@ -89,7 +144,7 @@ describe("UpdateOnNavigate", () => {
     mount("/project/p1/editor/file/f1")
     act(() => __setUpdateAvailableForTests(true))
     await userEvent.setup().click(screen.getByText("go /project/p1/settings"))
-    expect(reload).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
   })
 
   it("does nothing on navigation while no update is known", async () => {
@@ -116,7 +171,7 @@ describe("UpdateOnNavigate — input in flight (AQU-2335)", () => {
     expect(reload).not.toHaveBeenCalled()
   })
 
-  it("takes the build on the next navigation once the caret has left the field", () => {
+  it("takes the build on the next navigation once the caret has left the field", async () => {
     mount("/orgs")
     act(() => __setUpdateAvailableForTests(true))
     screen.getByTestId("field").focus()
@@ -124,15 +179,15 @@ describe("UpdateOnNavigate — input in flight (AQU-2335)", () => {
     expect(reload).not.toHaveBeenCalled()
     act(() => screen.getByTestId("field").blur())
     act(() => navigateWithoutFocusChange?.("/orgs"))
-    expect(reload).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
   })
 
-  it("still reloads when the focused element is not typable", () => {
+  it("still reloads when the focused element is not typable", async () => {
     mount("/orgs")
     act(() => __setUpdateAvailableForTests(true))
     screen.getByTestId("tickbox").focus()
     act(() => navigateWithoutFocusChange?.("/project/p1/settings"))
-    expect(reload).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
   })
 })
 

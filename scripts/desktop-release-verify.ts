@@ -11,14 +11,15 @@
 // Exits 1 on the first group of problems, naming each one.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { manifestProblems, parseUpdaterManifest, verifyUpdaterSignature, type UpdaterManifest } from "./lib/desktop-release"
+import { verifyInventory } from "./desktop-installer-inventory"
+import { manifestProblems, parseUpdaterManifest, retryReleaseRead, verifyUpdaterSignature, type UpdaterManifest } from "./lib/desktop-release"
 
 const root = path.resolve(import.meta.dirname, "..")
 const argv = process.argv.slice(2)
-const tag = argv.find((a) => /^v\d/.test(a))
+const tag = argv.find((a) => /^v\d+\.\d+\.\d+$/.test(a))
 const launch = argv.includes("--launch")
 const dirFlag = argv.indexOf("--dir")
 if (!tag) {
@@ -42,11 +43,23 @@ function run(cmd: string, args: string[]): { status: number; out: string } {
 
 interface Asset { name: string; url: string; apiUrl: string }
 
-const dir = dirFlag >= 0 ? argv[dirFlag + 1] : mkdtempSync(path.join(tmpdir(), `aquilla-${tag}-`))
-if (dirFlag < 0) {
-  log(`downloading ${tag} to ${dir}`)
-  execFileSync("gh", ["release", "download", tag, "-D", dir, "--clobber"], { cwd: root, stdio: "inherit" })
+function waitForGitHub(delay: number): Promise<void> {
+  warn(`GitHub release read interrupted. Retrying in ${delay / 1000}s.`)
+  return new Promise(resolve => setTimeout(resolve, delay))
 }
+
+const dir = dirFlag >= 0 ? argv[dirFlag + 1] : await retryReleaseRead(() => {
+  const scratch = mkdtempSync(path.join(tmpdir(), `aquilla-${tag}-`))
+  log(`downloading ${tag} to ${scratch}`)
+  try {
+    execFileSync("gh", ["release", "download", tag, "-D", scratch], { cwd: root, encoding: "utf8" })
+    return scratch
+  } catch (error) {
+    // Discard only this failed attempt, never a supplied asset directory.
+    rmSync(scratch, { recursive: true, force: true })
+    throw error
+  }
+}, waitForGitHub)
 // `--dir` may carry the asset list too (assets.json, as `gh release view
 // --json assets` prints it): the release workflow stages a draft's files that
 // way so this job needs no token that can see drafts.
@@ -54,7 +67,9 @@ const staged = path.join(dir, "assets.json")
 const assets = JSON.parse(
   existsSync(staged)
     ? readFileSync(staged, "utf8")
-    : execFileSync("gh", ["release", "view", tag, "--json", "assets"], { cwd: root, encoding: "utf8" }),
+    : await retryReleaseRead(() =>
+        execFileSync("gh", ["release", "view", tag, "--json", "assets"], { cwd: root, encoding: "utf8" }),
+      waitForGitHub),
 ) as { assets: Asset[] }
 
 // 1. The feed carries every platform, at this version.
@@ -74,20 +89,42 @@ const fileFor = (key: string): string | null => {
   const asset = entry && assets.assets.find((a) => a.apiUrl === entry.url || a.url === entry.url)
   return asset ? path.join(dir, asset.name) : null
 }
-const verified = new Map<string, boolean>()
+// An alias can carry a different signature for the same file. Verify each
+// entry exactly as a client selecting that platform would.
+const verified = new Set<string>()
 for (const [key, entry] of Object.entries(manifest.platforms)) {
   const file = fileFor(key)
   if (!file || !existsSync(file)) { fail(`${key}: latest.json points at a file the release does not have`); continue }
-  if (!verified.has(file)) verified.set(file, verifyUpdaterSignature(readFileSync(file), entry.signature, pubkey))
-  if (verified.get(file)) ok(`${key}: ${path.basename(file)} is signed by the updater key`)
-  else fail(`${key}: ${path.basename(file)} fails the updater signature check, so apps would refuse it`)
+  if (verifyUpdaterSignature(readFileSync(file), entry.signature, pubkey)) {
+    verified.add(key)
+    ok(`${key}: ${path.basename(file)} is signed by the updater key`)
+  } else fail(`${key}: ${path.basename(file)} fails the updater signature check, so apps would refuse it`)
+}
+
+if (process.env.AQUILLA_REQUIRE_INSTALLER_INDEX === "on") {
+  const targets: Record<string, string> = {
+    "darwin-x86_64": "x86_64-apple-darwin", "darwin-aarch64": "aarch64-apple-darwin",
+    "linux-x86_64": "x86_64-unknown-linux-gnu", "windows-x86_64": "x86_64-pc-windows-msvc",
+  }
+  for (const [platform, target] of Object.entries(targets)) {
+    const file = fileFor(platform)
+    if (!file || !verified.has(platform) || !verifyInventory(dir, readFileSync(file), manifest.version, target, pubkey)) {
+      fail(`Missing or invalid signed inventory for ${platform}`)
+    }
+  }
 }
 
 // 3. This OS's build installs and starts.
 async function staysUp(cmd: string, args: string[], what: string): Promise<void> {
-  const home = mkdtempSync(path.join(tmpdir(), "aquilla-verify-home-"))
+  const home = process.env.AQUILLA_UPGRADE_HOME || mkdtempSync(path.join(tmpdir(), "aquilla-verify-home-"))
   // A fresh HOME keeps the run away from any real profile on a developer's machine.
-  const child = spawn(cmd, args, { env: { ...process.env, HOME: home }, stdio: "ignore" })
+  // xvfb-run spawns the AppImage and a display server. Give only this
+  // launch a separate process group so neither can survive into the next test.
+  const grouped = process.platform === "linux"
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home }
+  delete env.GH_TOKEN
+  delete env.GITHUB_TOKEN
+  const child = spawn(cmd, args, { env, stdio: "ignore", detached: grouped })
   let exit: number | null | undefined
   let spawnError: string | undefined
   child.on("exit", (code) => { exit = code })
@@ -98,7 +135,18 @@ async function staysUp(cmd: string, args: string[], what: string): Promise<void>
   else ok(`${what} was still running after ${ALIVE_MS / 1000} s`)
   if (exit === undefined && child.pid) {
     if (process.platform === "win32") run("taskkill", ["/T", "/F", "/PID", String(child.pid)])
-    else child.kill("SIGKILL")
+    else {
+      const closed = new Promise<void>(resolve => child.once("close", () => resolve()))
+      const stop = (signal: NodeJS.Signals) => {
+        if (grouped) {
+          try { process.kill(-child.pid!, signal) }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error }
+        } else child.kill(signal)
+      }
+      stop("SIGTERM")
+      const force = setTimeout(() => stop("SIGKILL"), 5000)
+      try { await closed } finally { clearTimeout(force) }
+    }
   }
 }
 
@@ -130,28 +178,59 @@ function macApp(key: string): string | null {
   return app
 }
 
+function checkWindowsSignature(file: string, installed = false): boolean {
+  const required = process.env.AQUILLA_REQUIRE_AUTHENTICODE === "1" || dirFlag >= 0 || !/^v0\.2\.[0-5]$/.test(tag!)
+  const expected = process.env.WINDOWS_SIGNING_THUMBPRINT ?? ""
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    // An installer may return success without replacing an existing app.
+    ...(installed ? ["Write-Output (Get-Item -LiteralPath $env:AQUILLA_VERIFY_FILE).VersionInfo.ProductVersion"] : []),
+    "$s = Get-AuthenticodeSignature -LiteralPath $env:AQUILLA_VERIFY_FILE",
+    "Write-Output $s.Status.ToString()",
+    "Write-Output $s.SignerCertificate.Thumbprint",
+    "Write-Output $s.TimeStamperCertificate.Thumbprint",
+  ].join("\n")
+  const result = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    encoding: "utf8", env: { ...process.env, AQUILLA_VERIFY_FILE: file },
+  })
+  const fields = (result.stdout ?? "").trim().split(/\r?\n/)
+  if (installed && fields.shift() !== manifest.version) {
+    fail("windows-x86_64: the installed executable does not match " + manifest.version)
+    return false
+  }
+  const [status, signer, timestamp] = fields
+  if (result.status === 0 && status === "Valid" && (!required ||
+      (/^[a-f0-9]{40}$/i.test(expected) && signer?.toUpperCase() === expected.toUpperCase() && !!timestamp))) {
+    ok("windows-x86_64: verified Authenticode for " + path.basename(file))
+    return true
+  }
+  if (!required && result.status === 0 && status === "NotSigned") {
+    warn("windows-x86_64: previously published file has no Authenticode signature")
+    return true
+  }
+  fail("windows-x86_64: invalid signature, missing timestamp or unexpected publisher on " + path.basename(file))
+  return false
+}
+
 async function launchThisOs(): Promise<void> {
   if (process.platform === "darwin") {
     const mine = process.arch === "arm64" ? "darwin-aarch64" : "darwin-x86_64"
     const other = mine === "darwin-aarch64" ? "darwin-x86_64" : "darwin-aarch64"
     macApp(other) // signatures only: this machine cannot be both architectures
     const app = macApp(mine)
-    if (!app) return
+    if (!app || problems.length > 0) return
     const exe = run("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleExecutable", path.join(app, "Contents/Info.plist")]).out.trim()
     await staysUp(path.join(app, "Contents/MacOS", exe), [], `${mine}: the app`)
   } else if (process.platform === "win32") {
     const setup = fileFor("windows-x86_64")
     if (!setup || !existsSync(setup)) return
-    const sig = run("powershell", ["-NoProfile", "-Command", `(Get-AuthenticodeSignature '${setup}').Status`]).out.trim()
-    // The Windows build is not Authenticode-signed today (no WINDOWS_CERTIFICATE
-    // secret), so this reports the state and does not fail on it.
-    if (sig === "Valid") ok("windows-x86_64: installer has a valid Authenticode signature")
-    else warn(`windows-x86_64: installer Authenticode status is ${sig}; Windows will show a SmartScreen warning`)
+    if (!checkWindowsSignature(setup)) return
     const install = run(setup, ["/S"])
     if (install.status !== 0) { fail(`windows-x86_64: silent install exited ${install.status}`); return }
     const base = path.join(process.env.LOCALAPPDATA ?? "", "Aquilla")
-    const exe = existsSync(base) ? find(base, (n) => n.endsWith(".exe") && !/uninstall/i.test(n)) : null
-    if (!exe) { fail(`windows-x86_64: nothing was installed under ${base}`); return }
+    const exe = path.join(base, "app.exe")
+    if (!existsSync(exe)) { fail(`windows-x86_64: nothing was installed under ${base}`); return }
+    if (!checkWindowsSignature(exe, true)) return
     ok(`windows-x86_64: installed ${exe}`)
     await staysUp(exe, [], "windows-x86_64: the installed app")
   } else {

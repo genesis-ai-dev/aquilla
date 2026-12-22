@@ -4,15 +4,20 @@ on:
     tags: ["v*"]
 
 jobs:
+  offline-storage:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop-storage-verify.yml
+
   build:
+    needs: offline-storage
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-15
             target: aarch64-apple-darwin
-          # Cross-compiled on the arm64 runner (GitHub retires macOS images ~yearly; Intel ones first).
-          - os: macos-15
+          - os: macos-15-intel
             target: x86_64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -34,6 +39,14 @@ jobs:
     # required reviewers (and, if desired, a deployment tag policy of `v*` scoped
     # to protected branches) — that repo setting is what gives this line teeth.
     environment: desktop-release-signing
+    # Compile the same approved switches into tests, smoke, and both signing attempts.
+    env:
+      AQUILLA_ENABLE_INCREMENTAL: ${{ vars.AQUILLA_ENABLE_INCREMENTAL || '0' }}
+      AQUILLA_ENABLE_INSTALLER_REUSE: ${{ vars.AQUILLA_ENABLE_INSTALLER_REUSE || '0' }}
+      AQUILLA_ENABLE_METERED_DOWNLOAD: ${{ vars.AQUILLA_ENABLE_METERED_DOWNLOAD || '0' }}
+      AQUILLA_ENABLE_WEB_REFRESH: ${{ vars.AQUILLA_ENABLE_WEB_REFRESH || '0' }}
+      AQUILLA_ENABLE_NAVIGATION_REFRESH: ${{ vars.AQUILLA_ENABLE_NAVIGATION_REFRESH || '0' }}
+      AQUILLA_ENABLE_BACKGROUND_REFRESH: ${{ vars.AQUILLA_ENABLE_BACKGROUND_REFRESH || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -102,6 +115,10 @@ jobs:
             exit 1
           fi
 
+      - name: Confirm the Intel runner architecture
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: test "$(uname -m)" = x86_64 && test "$(node -p process.arch)" = x64
+
       - run: cargo test
         working-directory: src-tauri
         env:
@@ -120,22 +137,24 @@ jobs:
           VITE_SYNC_WORKER_HOST: api.aquilla.app/sync
           VITE_CHAT_BASE: https://api.aquilla.app/chat
 
+      # The actual hosted tree, temporary keys and a loopback-only feed.
+      # Exercise each host before any smoke rebuild or installer signing.
+      - name: Rehearse a signed desktop asset update
+        if: hashFiles('src-tauri/src/hot_bundle/incremental.rs') != ''
+        run: pnpm exec tsx scripts/rehearse-desktop-index.ts dist
+
       # e2e/tauri/smoke.spec.ts ("Plan 3") — native-shell smoke suite, release-gate only (not
       # a push gate, see AGENTS.md/docs/superpowers). Builds a debug binary with the
       # e2e-webdriver feature (embedded WebDriver server, see src-tauri/src/lib.rs) and the
       # src-tauri/tauri.e2e.conf.json capability grant merged in — neither is ever part of
       # the real signed build below. A failure here blocks that OS's signed build/publish.
       # The e2e config is last so its isolated local frontend build wins.
-      # The cross-compiled Intel build can't run on this arm64 runner, and its
-      # code is identical to the arm64 build that does run the suite.
       - name: Build e2e binary
-        if: matrix.target != 'x86_64-apple-darwin'
         run: pnpm tauri build --debug --no-bundle --features e2e-webdriver --config src-tauri/tauri.unsigned.conf.json --config src-tauri/tauri.e2e.conf.json
         env:
           NODE_OPTIONS: --max-old-space-size=6144
 
       - name: Run Tauri e2e smoke suite
-        if: matrix.target != 'x86_64-apple-darwin'
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
@@ -147,7 +166,6 @@ jobs:
       # Smoke builds use local endpoints. Restore the hosted assets before
       # the signed release build reuses dist/.
       - name: Restore hosted frontend after native smoke
-        if: matrix.target != 'x86_64-apple-darwin'
         run: pnpm run build:hosted
         env:
           NODE_OPTIONS: --max-old-space-size=6144
@@ -165,6 +183,15 @@ jobs:
             echo "::error file=src-tauri/tauri.conf.json::plugins.updater.pubkey still carries the scaffolded placeholder — a tagged release would ship with an unverifiable auto-updater. The endpoint is already set (genesis-ai-dev/aquilla releases); run 'npx tauri signer generate' and paste the public key into plugins.updater.pubkey (the private key goes in TAURI_SIGNING_PRIVATE_KEY), or set plugins.updater.active to false."
             exit 1
           fi
+
+      - name: Configure Windows Authenticode on the isolated runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          EXPECTED_SIGNER: ${{ vars.WINDOWS_SIGNING_THUMBPRINT }}
+        run: ./scripts/windows-release-signing.ps1
 
       # The release stays a DRAFT here: installed apps read the latest
       # published release, and until every platform has built and the
@@ -189,9 +216,6 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          # Windows code signing (injected via env, not stored in conf)
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
           # Tauri updater signing
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -227,9 +251,6 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          # Windows code signing (injected via env, not stored in conf)
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
           # Tauri updater signing
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -246,6 +267,25 @@ jobs:
           prerelease: false
           args: --target ${{ matrix.target }} --config src-tauri/tauri.release.conf.json
           updaterJsonPreferNsis: true
+
+      - name: Check inventory binding with disposable keys
+        if: vars.AQUILLA_INSTALLER_INDEX == 'on'
+        run: pnpm exec tsx scripts/rehearse-installer-inventory.ts
+
+      - name: Sign per-installer web inventory
+        if: vars.AQUILLA_INSTALLER_INDEX == 'on'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm exec tsx scripts/desktop-installer-inventory.ts ${{ matrix.target }}
+
+      - name: Attach installer inventories to the draft
+        if: vars.AQUILLA_INSTALLER_INDEX == 'on'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" installer-inventories/* --clobber
 
   # Copies the draft's files into a run artifact. A draft release is readable
   # only with a write token; staging it here keeps that token out of the jobs

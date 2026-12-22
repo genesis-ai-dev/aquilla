@@ -5,6 +5,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import type { ReactNode } from "react"
 import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import "fake-indexeddb/auto"
+import { holdDesktopUpdate } from "@/lib/offline/update-work"
 import { ErrorBoundary } from "./ErrorBoundary"
 import {
   CHUNK_FAILURE_EVENT,
@@ -36,7 +38,7 @@ function AlwaysThrows(): never {
 let consoleErrorSpy: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }))
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => Response.json({ sha: "abcdef1" })))
 })
 afterEach(() => {
   consoleErrorSpy.mockRestore()
@@ -65,7 +67,7 @@ describe("ErrorBoundary", () => {
     )
     // Branded recovery screen must be visible (not white screen).
     expect(screen.getByText("Something went wrong")).toBeInTheDocument()
-    expect(screen.getByText(/Your work is saved locally/)).toBeInTheDocument()
+    expect(screen.getByText(/Retry this screen/)).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /reload/i })).toBeInTheDocument()
   })
 
@@ -119,7 +121,33 @@ describe("ErrorBoundary", () => {
     )
   })
 
-  it("reload button calls window.location.reload", () => {
+  it("can retry a transient render failure without a document reload", () => {
+    let broken = true
+    function Recoverable() {
+      if (broken) throw Error("temporary")
+      return <p>restored</p>
+    }
+    render(<ErrorBoundary><Recoverable /></ErrorBoundary>)
+    broken = false
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    expect(screen.getByText("restored")).toBeVisible()
+  })
+
+  it("refuses a manual reload while work remains unresolved", async () => {
+    const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {})
+    const release = holdDesktopUpdate()
+    try {
+      render(<ErrorBoundary><AlwaysThrows /></ErrorBoundary>)
+      fireEvent.click(screen.getByRole("button", { name: "Reload" }))
+      expect(await screen.findByRole("status")).toHaveTextContent("local changes")
+      expect(reload).not.toHaveBeenCalled()
+    } finally {
+      release()
+      reload.mockRestore()
+    }
+  })
+
+  it("reload button calls window.location.reload", async () => {
     const reloadSpy = vi.fn()
     Object.defineProperty(window, "location", {
       value: { ...window.location, reload: reloadSpy },
@@ -133,7 +161,7 @@ describe("ErrorBoundary", () => {
     )
     const button = screen.getByRole("button", { name: /reload/i })
     fireEvent.click(button)
-    expect(reloadSpy).toHaveBeenCalledOnce()
+    await waitFor(() => expect(reloadSpy).toHaveBeenCalledOnce())
   })
 })
 
@@ -290,6 +318,43 @@ describe("vite:preloadError", () => {
     document.getElementById(CHUNK_NOTICE_ID)?.remove()
   })
 
+  it("does not reload a 26-hour tab when an import fails during editing or after the editor unmounts", async () => {
+    const reload = stubReload()
+    const release = holdDesktopUpdate()
+    try { dispatchPreloadError(new Error("Loading chunk " + CHUNK)) }
+    finally { release() }
+    dispatchPreloadError(new Error("Loading chunk " + CHUNK))
+    expect(posthog.capture).toHaveBeenCalledWith(CHUNK_FAILURE_EVENT, { chunk: CHUNK, recovered: false }, expect.anything())
+    expect(sessionStorage.getItem("aq:chunk-reload-attempted")).toBeNull()
+    expect(reload).not.toHaveBeenCalled()
+  })
+
+  it("refuses a reload if input starts and finishes during the host check", async () => {
+    const reload = stubReload()
+    const { trackUpdateInput } = await import("@/lib/offline/update-blockers")
+    const stop = trackUpdateInput()
+    try {
+      dispatchPreloadError(new Error("Loading chunk " + CHUNK))
+      fireEvent.input(document.body)
+      await waitFor(() => expect(posthog.capture).toHaveBeenCalledWith(
+        CHUNK_FAILURE_EVENT, { chunk: CHUNK, recovered: false }, expect.anything(),
+      ))
+      expect(reload).not.toHaveBeenCalled()
+    } finally { stop() }
+  })
+
+  it("retains a pending recovery journal when a stale asset fails", () => {
+    const key = "aquilla:outbox-recovery:v1:pending"
+    localStorage.setItem(key, "unverified")
+    try {
+      const reload = stubReload()
+      dispatchPreloadError(new Error("Loading chunk " + CHUNK))
+      expect(posthog.capture).toHaveBeenCalledWith(CHUNK_FAILURE_EVENT, { chunk: CHUNK, recovered: false }, expect.anything())
+      expect(reload).not.toHaveBeenCalled()
+      expect(localStorage.getItem(key)).toBe("unverified")
+    } finally { localStorage.removeItem(key) }
+  })
+
   it("recovers a stale chunk even though the caller swallowed the rejection", async () => {
     const reloadSpy = stubReload()
     dispatchPreloadError(new Error(`Failed to fetch dynamically imported module: ${CHUNK}`))
@@ -340,18 +405,18 @@ describe("offline screen assets", () => {
     expect(button).toBeDisabled()
     expect(reload).not.toHaveBeenCalled()
     expect(sessionStorage.getItem("aq:chunk-reload-attempted")).toBeNull()
-    request.mockResolvedValue({ ok: true } as Response)
+    request.mockImplementation(async () => Response.json({ sha: "abcdef1" }))
     fireEvent(window, new Event("focus"))
     await waitFor(() => expect(button).toBeEnabled())
     expect(reload).not.toHaveBeenCalled()
     fireEvent.click(button)
-    expect(reload).toHaveBeenCalledOnce()
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce())
   })
 
   it.each([
     "Unable to preload CSS for https://app.test/assets/editor.css",
     "Failed to fetch dynamically imported module: https://app.test/assets/editor.js",
-  ])("waits for connectivity and explicit reload: %s", message => {
+  ])("waits for connectivity and explicit reload: %s", async message => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
     const reload = vi.fn()
     Object.defineProperty(window, "location", { value: { ...window.location, reload }, writable: true })
@@ -372,7 +437,7 @@ describe("offline screen assets", () => {
     online.mockReturnValue(true)
     fireEvent(window, new Event("online"))
     fireEvent.click(button)
-    expect(reload).toHaveBeenCalledOnce()
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce())
   })
 
   it("keeps ordinary offline render exceptions on the crash path", () => {

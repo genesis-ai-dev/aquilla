@@ -17,20 +17,22 @@
 import { ELEVATION_HOLD_REASON, type CqrsRawEvent } from "./outbox-types"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import {
+  hasRecoveryJournal,
   journalTargetCommit,
-  clearJournalRecord,
   journalBatch,
   splitForJournal,
   clearJournalBatch,
-  readJournal,
-  journalKeysLockedElsewhere,
+  recoverableJournal,
   clearJournal,
   releaseJournal,
   forgetInFlightJournalForTests,
   addOutboxRecords,
-  type JournalContents,
+  OutboxConflictError,
+  canonicalEvent,
+  holdConflict,
 } from "./outbox-recovery"
-import { planOfflineRouting } from "./offline-routing"
+import { parentsFirst } from "./queue-order"
+import { dependencyIds, planOfflineRouting } from "./offline-routing"
 import {
   anyUnconfirmableAwaitingPersist,
   holdJournalUntilPersisted,
@@ -301,16 +303,17 @@ async function openDb(): Promise<IDBDatabase> {
     return Promise.reject(new Error("indexedDB unavailable"))
   }
   if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
+    const opening = new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, DB_VERSION)
       req.onerror = () => reject(req.error ?? new Error("IDB open failed"))
       req.onsuccess = () => {
         const db = req.result
+        db.onclose = invalidate
         // Entries another live tab or window is still writing are its own;
         // replaying them here would queue them a second time.
-        void journalKeysLockedElsewhere().then((lockedElsewhere) => {
-          // Recover before exposing the database to readers or the flusher.
-          const journal = readJournal(lockedElsewhere)
+        // Recover before exposing the database to readers or the flusher.
+        const read = recoverableJournal(db, STORE)
+        void read.then(journal => {
           if (journal.records.length === 0) {
             clearJournal(journal.keys)
             resolve(db)
@@ -326,15 +329,17 @@ async function openDb(): Promise<IDBDatabase> {
             void recoverIntoQueues(db, journal).finally(() => resolve(db))
             return
           }
-          addOutboxRecords(db, STORE, journal.records).then(() => {
+          addOutboxRecords(db, STORE, journal.records, journal.keys).then(() => {
             clearJournal(journal.keys)
             resolve(db)
           }, (error: unknown) => {
             releaseJournal(journal.keys)
             db.close()
-            dbPromise = null
             reject(error)
           })
+        }, (error: unknown) => {
+          db.close()
+          reject(error)
         })
       }
       req.onupgradeneeded = (ev) => {
@@ -371,6 +376,13 @@ async function openDb(): Promise<IDBDatabase> {
         }
       }
     })
+    // Keep concurrent callers on one attempt. A rejected open or an unexpected
+    // close must not poison every subsequent retry in this window.
+    function invalidate() {
+      if (dbPromise === opening) dbPromise = null
+    }
+    dbPromise = opening
+    void opening.catch(invalidate)
   }
   return dbPromise
 }
@@ -429,11 +441,10 @@ async function lookupOutboxIdsIn(db: IDBDatabase, ids: readonly string[]): Promi
  * anything else, and everything when no account is known yet, waits in
  * IndexedDB under its own owner. On failure the journal stays for next launch.
  */
-async function recoverIntoQueues(db: IDBDatabase, { records, keys }: JournalContents): Promise<void> {
+async function recoverIntoQueues(db: IDBDatabase, { records, keys, present }: Awaited<ReturnType<typeof recoverableJournal>>): Promise<void> {
   try {
     // Already queued in IndexedDB: the crash came after that write landed.
     const lookup = (ids: readonly string[]) => lookupOutboxIdsIn(db, ids)
-    const present = await lookup(records.map((record) => record.id))
     const pending = records.filter((record) => !present.has(record.id))
     const owner = activeOwnerKey
     const routable = owner === undefined ? [] : pending.filter((record) => record.ownerKey === owner)
@@ -441,14 +452,20 @@ async function recoverIntoQueues(db: IDBDatabase, { records, keys }: JournalCont
       ? await planOfflineRouting(routable.map((record) => record.event), lookup)
       : null
     const routedIds = new Set(routing?.routed.map((event) => event.id))
-    await addOutboxRecords(db, STORE, pending.filter((record) => !routedIds.has(record.id)))
+    await addOutboxRecords(db, STORE, pending.filter((record) => !routedIds.has(record.id)), keys)
     let whenPersisted: WhenPersisted | null = null
     if (routing && routedIds.size > 0) {
       try {
         whenPersisted = routing.commit()
       } catch (error) {
+        if (error instanceof OutboxConflictError) {
+          for (const entry of keys) {
+            if (entry.rows.some(row => row.id === error.eventId)) holdConflict(entry.key)
+          }
+          throw error
+        }
         console.warn("[outbox] Offline queue refused recovered edits; using the HTTP outbox", error)
-        await addOutboxRecords(db, STORE, pending.filter((record) => routedIds.has(record.id)))
+        await addOutboxRecords(db, STORE, pending.filter((record) => routedIds.has(record.id)), keys)
       }
     }
     if (whenPersisted) {
@@ -561,7 +578,14 @@ export async function enqueueOutboxEvent(event: CqrsRawEvent, scope?: OutboxOwne
   // pagehide cannot await the offline store, openDb or a transaction. Persist
   // the same event synchronously first, preserving the account that
   // initiated this write.
-  if (ownerKey !== undefined) journalTargetCommit(rec)
+  if (event.kind !== "target.cell.commit") {
+    // A single validation, comment or other small write needs the same
+    // teardown protection as a multi-event edit. Retain the existing bounded
+    // batch format so older readers can recover it too.
+    await writeJournaledBatch([rec], ownerKey, !scope && isTauriRuntime())
+    return
+  }
+  const clearEntry = ownerKey === undefined ? undefined : journalTargetCommit(rec)
   // Tauri desktop offline routing (Phase 4): eligible kinds on a
   // ready-for-offline project bypass IndexedDB entirely — LiveStore's
   // event_queue (+ its own sync adapter) fully replaces the IDB outbox for
@@ -573,7 +597,7 @@ export async function enqueueOutboxEvent(event: CqrsRawEvent, scope?: OutboxOwne
   // handling (the journal entry goes either way: a refusal means not queued).
   await writeOutboxRecords([rec], {
     routeOffline: !scope && isTauriRuntime(),
-    clearJournal: () => clearJournalRecord(event.id),
+    clearJournal: clearEntry ?? noJournalEntry,
   })
 }
 
@@ -636,7 +660,7 @@ export interface EnqueueBatchOptions {
   splitToJournal?: boolean
 }
 
-const noJournalEntry = (): void => {}
+const noJournalEntry = (_hold?: boolean): void => {}
 
 /** One batch write, journaled whole when it fits (or, for a target commit
  *  too big for a batch entry, under its own per-commit entry).
@@ -655,10 +679,9 @@ async function writeJournaledBatch(
     const journalKey = journalBatch(records)
     const commit = journalKey ? null : commitJournaledAlone(records)
     if (journalKey) {
-      clearEntry = () => clearJournalBatch(journalKey)
+      clearEntry = hold => clearJournalBatch(journalKey, hold)
     } else if (commit) {
-      journalTargetCommit(commit)
-      clearEntry = () => clearJournalRecord(commit.id)
+      clearEntry = journalTargetCommit(commit) ?? noJournalEntry
     }
   }
   // Nothing journaled, so nothing can pile up in localStorage: the next run
@@ -666,8 +689,8 @@ async function writeJournaledBatch(
   if (clearEntry === noJournalEntry) markCleared()
   await writeOutboxRecords(records, {
     routeOffline,
-    clearJournal: () => {
-      clearEntry()
+    clearJournal: hold => {
+      clearEntry(hold)
       markCleared()
     },
   })
@@ -693,12 +716,12 @@ function commitJournaledAlone(records: readonly OutboxRecord[]): OutboxRecord | 
  * The write behind both enqueue entry points: routes what it can to the
  * offline queue (when `routeOffline`), adds the rest to IndexedDB without
  * overwriting ids already there, and clears the caller's journal entry once
- * the write has settled, failed or not — a refusal means nothing was queued,
- * so nothing may be replayed on the next launch either.
+ * the write settles. Conflicting IDs keep a held journal for inspection,
+ * never automatically replayed as a new edit.
  */
 async function writeOutboxRecords(
   records: readonly OutboxRecord[],
-  { routeOffline, clearJournal }: { routeOffline: boolean; clearJournal: () => void },
+  { routeOffline, clearJournal }: { routeOffline: boolean; clearJournal: (hold?: boolean) => void },
 ): Promise<void> {
   const events = records.map((rec) => rec.event)
   const byEvent = new Map(records.map((rec) => [rec.event, rec]))
@@ -717,6 +740,14 @@ async function writeOutboxRecords(
   const destination = new Promise<ReadonlySet<string>>((resolve) => { settle = resolve })
   for (const rec of records) writeDestinations.set(rec.id, destination)
   try {
+    if (routeOffline && records.length > 1) {
+      const seen = new Map<string, CqrsRawEvent>()
+      for (const event of events) {
+        const previous = seen.get(event.id)
+        if (previous && canonicalEvent(previous) !== canonicalEvent(event)) throw new OutboxConflictError(event.id)
+        seen.set(event.id, event)
+      }
+    }
     const routing = routeOffline ? await planOfflineRouting(events, lookupOutboxIds) : null
     // IndexedDB first: if it fails, nothing has reached the offline queue
     // either, so a refusal means none of the batch was queued.
@@ -734,6 +765,7 @@ async function writeOutboxRecords(
       try {
         offlineCommit = { routed: toRecords(routing.routed), whenPersisted: routing.commit() }
       } catch (error) {
+        if (error instanceof OutboxConflictError) throw error
         // The offline store refused them (shut down, a materializer error):
         // send them over HTTP instead, so the batch still lands whole.
         console.warn("[outbox] Offline queue refused a batch; using the HTTP outbox", error)
@@ -751,7 +783,7 @@ async function writeOutboxRecords(
         console.warn("[outbox] Couldn't undo a partly queued batch", cleanupError)
       })
     }
-    clearJournal()
+    clearJournal(error instanceof OutboxConflictError)
     throw error
   } finally {
     for (const id of held) heldIds.delete(id)
@@ -888,7 +920,14 @@ export async function peekOutboxBatch(
   limit: number,
   scope?: OutboxOwnerScope,
 ): Promise<OutboxRecord[]> {
-  const ownerKey = ownerForScope(scope)
+  return readOrderedOutbox(limit, ownerForScope(scope))
+}
+
+async function readOrderedOutbox(
+  limit: number,
+  ownerKey: OutboxRecord["ownerKey"],
+  file?: { projectId: string | null; fileId: string },
+): Promise<OutboxRecord[]> {
   try {
     const db = await openDb()
     return await new Promise((resolve, reject) => {
@@ -905,7 +944,9 @@ export async function peekOutboxBatch(
           return
         }
         const record = cursor.value as OutboxRecord
-        if (belongsToOwner(record, ownerKey)) out.push(record)
+        if (belongsToOwner(record, ownerKey) && (!file || (
+          record.event.fileId === file.fileId && (!file.projectId || record.event.projectId === file.projectId)
+        ))) out.push(record)
         cursor.continue()
       }
     })
@@ -948,6 +989,19 @@ export function peekOutboxShared(limit: number): Promise<OutboxRecord[]> {
     read = sharedRead = started
   }
   return read.promise.then((all) => (all.length > limit ? all.slice(0, limit) : all))
+}
+
+/** An editor needs the newest queued revision even after a long offline
+ * period. Share the ordinary read. Only a full page can hide later edits,
+ * in which case retain just this file from the ordered cursor. */
+export async function readFileOutbox(projectId: string | null, fileId: string): Promise<OutboxRecord[] | null> {
+  const version = activeOwnerVersion
+  const page = await peekOutboxShared(SHARED_READ_LIMIT)
+  if (version !== activeOwnerVersion) return null
+  const rows = page.length < SHARED_READ_LIMIT
+    ? page.filter(r => r.event.fileId === fileId && (!projectId || r.event.projectId === projectId))
+    : await readOrderedOutbox(Infinity, activeOwnerKey, { projectId, fileId })
+  return version === activeOwnerVersion ? rows : null
 }
 
 /**
@@ -1094,22 +1148,49 @@ export async function peekPendingOutboxBatch(
       const pending: OutboxRecord[] = []
       const tx = db.transaction(STORE, "readonly")
       tx.onerror = () => reject(tx.error ?? new Error("pending outbox peek failed"))
-      const request = tx.objectStore(STORE).index("enqueuedAt").openCursor()
+      const store = tx.objectStore(STORE)
+      const eligible = (record: OutboxRecord) =>
+        belongsToOwner(record, ownerKey) &&
+        (record.status ?? "pending") === "pending" &&
+        !heldIds.has(record.id) &&
+        !skip?.(record)
+
+      // Only the flusher needs dependency order. If the peek window cuts
+      // through a chain, follow its missing parents by primary key in this
+      // same snapshot. Never scan the rest of a large backlog to find them.
+      function finish(more: boolean) {
+        if (!skip || !pending.length) return resolve(pending)
+        const deps = (record: OutboxRecord) => dependencyIds(record.event)
+        const done = () => resolve(parentsFirst(pending, deps).filter(row => !skip!(row)).slice(0, limit))
+        if (!more) return done()
+        const seen = new Set(pending.map(row => row.id))
+        let outstanding = 0
+        function findParents(row: OutboxRecord) {
+          for (const id of deps(row)) {
+            if (seen.has(id)) continue
+            seen.add(id)
+            outstanding++
+            const lookup = store.get(id)
+            lookup.onsuccess = () => {
+              const parent = lookup.result as OutboxRecord | undefined
+              if (parent && eligible(parent)) {
+                pending.push(parent)
+                findParents(parent)
+              }
+              if (--outstanding === 0) done()
+            }
+          }
+        }
+        for (const row of pending) findParents(row)
+        if (!outstanding) done()
+      }
+
+      const request = store.index("enqueuedAt").openCursor()
       request.onsuccess = () => {
         const cursor = request.result
-        if (!cursor || pending.length >= limit) {
-          resolve(pending)
-          return
-        }
+        if (!cursor || pending.length >= limit) return finish(!!cursor)
         const record = cursor.value as OutboxRecord
-        if (
-          belongsToOwner(record, ownerKey) &&
-          (record.status ?? "pending") === "pending" &&
-          !heldIds.has(record.id) &&
-          !skip?.(record)
-        ) {
-          pending.push(record)
-        }
+        if (eligible(record)) pending.push(record)
         cursor.continue()
       }
     })
@@ -1365,6 +1446,16 @@ export interface VerificationHold {
   projectId: string
 }
 
+/** Never show one account's counts or verification action during a switch. */
+export async function readUpdateOutboxCounts() {
+  const owner = activeOwnerKey
+  const version = activeOwnerVersion
+  if (owner === undefined) return null
+  const result = await readOutboxCounts({ ownerKey: owner })
+  if (version !== activeOwnerVersion) return null
+  return owner === null ? { count: result.count, failed: result.failed } : result
+}
+
 /** Throws when IndexedDB is unreadable (unlike `outboxPendingCount`), so unreadable ≠ empty. */
 export async function readOutboxCounts(scope?: OutboxOwnerScope): Promise<{ count: number; failed: number; verificationHold?: VerificationHold }> {
   const ownerKey = ownerForScope(scope)
@@ -1372,16 +1463,15 @@ export async function readOutboxCounts(scope?: OutboxOwnerScope): Promise<{ coun
   return await new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readonly")
     tx.onerror = () => reject(tx.error ?? new Error("count tx failed"))
+    tx.onabort = () => reject(tx.error ?? new Error("count tx aborted"))
     let count = 0
     let failed = 0
     let verificationHold: VerificationHold | undefined
+    tx.oncomplete = () => resolve({ count, failed, verificationHold })
     const req = tx.objectStore(STORE).openCursor()
     req.onsuccess = () => {
       const cursor = req.result
-      if (!cursor) {
-        resolve({ count, failed, verificationHold })
-        return
-      }
+      if (!cursor) return
       const record = cursor.value as OutboxRecord
       if (belongsToOwner(record, ownerKey)) {
         count++
@@ -1434,4 +1524,74 @@ export async function outboxRecordCountAllOwners(): Promise<number> {
 
 export function isAdminVerificationHold(record: OutboxRecord): boolean {
   return record.status === "pending" && record.lastError?.status === 403 && record.lastError.reason === ELEVATION_HOLD_REASON
+}
+
+/** A boolean only. Owner-filtered counts and best-effort reads cannot authorize an update. */
+export async function deviceOutboxIdle(): Promise<boolean> {
+  const owner = activeOwnerVersion
+  const version = outboxChangeVersion
+  const busy = () => owner !== activeOwnerVersion || version !== outboxChangeVersion ||
+    notifyHolds > 0 || heldIds.size > 0 || writeDestinations.size > 0 ||
+    anyUnconfirmableAwaitingPersist() || hasRecoveryJournal()
+  if (busy()) return false
+  const db = await openDb()
+  const empty = await new Promise<boolean>((resolve, reject) => {
+    const tx = db.transaction(STORE, "readonly")
+    const count = tx.objectStore(STORE).count()
+    tx.oncomplete = () => resolve(count.result === 0)
+    tx.onabort = () => reject(new Error("Unable to inspect the device outbox"))
+  })
+  return empty && !busy()
+}
+
+// A startup attempt may lose a Web Lock or run out of space. A later
+// safe point can reclaim valid entries without rebooting. Never clear a
+// conflict, an unparseable record or a journal another window still owns.
+let journalRetry: Promise<void> | undefined
+export function retryRecoveryJournal(): Promise<void> {
+  if (journalRetry) return journalRetry
+  journalRetry = (async () => {
+    if (!hasRecoveryJournal() || activeOwnerKey === undefined || writeDestinations.size || notifyHolds) return
+    const owner = activeOwnerVersion
+    const db = await openDb()
+    if (owner !== activeOwnerVersion) return
+    const journal = await recoverableJournal(db, STORE)
+    if (owner !== activeOwnerVersion || writeDestinations.size || notifyHolds || !journal.records.length) {
+      releaseJournal(journal.keys)
+      return
+    }
+    if (isTauriRuntime()) return recoverIntoQueues(db, journal)
+    try {
+      await addOutboxRecords(db, STORE, journal.records, journal.keys)
+      clearJournal(journal.keys)
+      notifyOutboxChanged()
+    } catch (error) {
+      releaseJournal(journal.keys)
+      throw error
+    }
+  })().finally(() => { journalRetry = undefined })
+  return journalRetry
+}
+
+/** Device health only. Never expose another account's rows or treat a failed scan as empty. */
+export async function verifyDeviceOutbox(): Promise<void> {
+  const db = await openDb()
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, "readonly")
+    tx.onabort = () => reject(new Error("Cannot verify local outbox"))
+    tx.oncomplete = () => resolve()
+    // The index omits records with missing timestamps, so scan the primary keys.
+    const request = tx.objectStore(STORE).openCursor()
+    request.onsuccess = () => {
+      const cursor = request.result
+      if (!cursor) return
+      const row = cursor.value as OutboxRecord
+      if (!row?.id || row.id !== cursor.primaryKey || row.event?.id !== row.id ||
+          !Number.isFinite(row.enqueuedAt) || !["pending", "failed"].includes(row.status)) {
+        tx.abort()
+        return
+      }
+      cursor.continue()
+    }
+  })
 }

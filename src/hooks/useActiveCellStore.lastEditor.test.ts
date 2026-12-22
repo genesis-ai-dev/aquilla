@@ -107,6 +107,17 @@ describe("CellStore lastEditor (AQU-1571)", () => {
     expect(s.getCellView("a")?.lastEditor).toBe("dev")
   })
 
+  it("keeps the visible queued revision separate from the confirmed server revision", () => {
+    const s = store()
+    s.setPendingOverlay(new Map([["a", { value: "hallo welt", eventId: "e1", targetLang: "" }]]))
+    expect(s.getCellView("a")?.pendingTargetEventId).toBe("e1")
+    expect(s.getCellView("a")?.targetEventId).toBe("target-a-")
+    s.setPendingOverlay(new Map([["a", { value: "hallo welt", eventId: "e2" }]]))
+    expect(s.getCellView("a")?.pendingTargetEventId).toBe("e2")
+    s.setPendingOverlay(new Map())
+    expect(s.getCellView("a")?.pendingTargetEventId).toBeUndefined()
+  })
+
   // After a reload the outbox still holds the viewer's unsynced commit: the
   // server row says Ana, the pending overlay says the line is now the viewer's.
   it("stamps the viewer while a pending overlay of theirs is shown", () => {
@@ -123,6 +134,7 @@ describe("CellStore lastEditor (AQU-1571)", () => {
   it("ignores a pending overlay from another lane", () => {
     const s = store()
     s.setPendingOverlay(new Map([["a", { value: "hola mundo", eventId: "e1", targetLang: "es" }]]))
+    expect(s.getCellView("a")?.pendingTargetEventId).toBeUndefined()
     expect(s.getCellView("a")?.lastEditor).toBe("ana")
   })
 

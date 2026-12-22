@@ -3,6 +3,7 @@ import {
   ALARM_MIN_DELAY_MS,
   AUTO_RESPONSE_PING_FRAME,
   AUTO_RESPONSE_PONG_FRAME,
+  deploymentPong,
   CONNECTION_ATTACHMENT_VERSION,
   foldAutoResponse,
   nextSweepDeadlineAt,
@@ -131,6 +132,11 @@ describe("foldAutoResponse", () => {
 
   it("pairs a ping frame with the pong the client recognises", () => {
     expect(JSON.parse(AUTO_RESPONSE_PING_FRAME)).toEqual({ t: "ping" })
+    expect(deploymentPong()).toBe(AUTO_RESPONSE_PONG_FRAME)
+    expect(deploymentPong("unsafe input")).toBe(AUTO_RESPONSE_PONG_FRAME)
+    const pong = deploymentPong("dc36691a-0c3e-498c-adf8-4816df5faf29")
+    expect(pong.length).toBeLessThanOrEqual(64)
+    expect(JSON.parse(pong)).toEqual({ t: "pong", v: "4816df5faf29" })
     expect(JSON.parse(AUTO_RESPONSE_PONG_FRAME)).toEqual({ t: "pong" })
   })
 })
@@ -157,6 +163,16 @@ describe("nextSweepDeadlineAt", () => {
     expect(
       nextSweepDeadlineAt({ now: NOW, locks: [lock(NOW + 30_000), lock(NOW + 12_000)], connections: [] }),
     ).toBe(NOW + 12_000)
+  })
+
+  it("looks for runtime-answered pings before token expiry without repeatedly waking for a legacy socket", () => {
+    const tokenExpiresAt = NOW + 15 * 60_000
+    const fresh = socket({ tokenExpiresAt })
+    const due = NOW + PRESENCE_HEARTBEAT_TTL_MS
+    expect(nextSweepDeadlineAt({ now: NOW, locks: [], connections: [fresh] })).toBe(due)
+    expect(nextSweepDeadlineAt({ now: due, locks: [], connections: [fresh] })).toBe(tokenExpiresAt)
+    const seen = foldAutoResponse(fresh, new Date(NOW + 25_000))
+    expect(nextSweepDeadlineAt({ now: due, locks: [], connections: [{ ...fresh, ...seen }] })).toBe(due + 25_000)
   })
 
   it("arms for a token expiry ahead of a later lease", () => {

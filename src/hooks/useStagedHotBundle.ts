@@ -1,13 +1,12 @@
+import { scheduleDeploymentChecks } from "@/lib/release-hints"
+import { useScheduledUpdateCheck } from "@/hooks/useScheduledUpdateCheck"
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "@/components/ui/toast"
-import { useScheduledUpdateCheck } from "@/hooks/useScheduledUpdateCheck"
 import { useT } from "@/lib/i18n/I18nProvider"
 import type { BundleEventName, BundleEventPayloads, StagedBundle } from "@/lib/offline/bundle-update"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 
 const ROLLED_BACK_TOAST_ID = "desktop-bundle-rolled-back"
-/** Web Lock name: one window checks the bundle channel, however many are open. */
-export const BUNDLE_UPDATE_LOCK = "aquilla-bundle-update"
 
 export type SubscribeBundleEvent = <Name extends BundleEventName>(
   name: Name,
@@ -26,16 +25,23 @@ interface Options {
   online: boolean | null
   /** The shell is too old for the newest bundle; the caller runs its shell update check. Pass a stable callback. */
   onShellOutdated: () => void
-  /** Overrides the in-use cadence (update-schedule.ts `ACTIVE_CHECK_MS`). For tests. */
-  activeCheckMs?: number
+  recheckMs?: number
+  coordinated: boolean
+  /**
+   * AQU-2982: hold the check while a volume the update writes to is short of
+   * space or cannot be sized. Nothing is cancelled or discarded — the shell
+   * keeps whatever it has already downloaded and verified — so unpausing lets
+   * the next check carry on from there. `bundle://staged` is still listened
+   * for: a bundle the shell staged before the disk filled is still good.
+   */
+  paused?: boolean
 }
 
 /**
  * Tracks the hot web bundle the shell has staged for the next launch. Checks on
- * mount when online, on every offline→online transition (the shell fetches the
- * manifest on the same edges, so this picks up what it staged) and on the desktop
- * update schedule while someone is using the app (update-schedule.ts, AQU-2988),
- * and listens for `bundle://staged` in between. Each
+ * mount when online and every `recheckMs` while online. A reconnect wakes a
+ * paused check without resetting a running timer. Between checks we listen
+ * for `bundle://staged` so a native download can surface immediately. Each
  * check has the shell ask the server again, so a newer release replaces the one
  * on offer and a single restart reaches the latest. The caller gates "Restart to update" on the
  * offline queues exactly as it does the shell update — this hook only reports.
@@ -44,34 +50,44 @@ export function useStagedHotBundle({
   source,
   online,
   onShellOutdated,
-  activeCheckMs,
+  recheckMs,
+  paused = false,
+  coordinated,
 }: Options): StagedBundle | null {
   const t = useT()
   const [staged, setStaged] = useState<StagedBundle | null>(null)
+  const [latest, setLatest] = useState("")
+  // Signed release IDs are fixed-width, so lexical order is release order.
+  // A delayed check must never replace a newer event or resurrect an old offer.
+  const accept = useCallback((next: StagedBundle) => {
+    setStaged(old => old && old.version >= next.version ? old : next)
+  }, [])
 
-  const check = useCallback(
-    () =>
-      source.checkBundle().then((found) => {
-        if (found) setStaged(found)
-      }),
-    [source],
-  )
+  // A hint can precede promotion. The regular poll covers late publication.
+  const [deployment, setDeployment] = useState(0)
+  useEffect(() => {
+    if (!coordinated || !isTauriRuntime()) return
+    return scheduleDeploymentChecks(() => setDeployment(value => value + 1))
+  }, [coordinated])
+
   useScheduledUpdateCheck({
-    check,
+    restartKey: deployment,
+    check: async () => {
+      const found = await source.checkBundle()
+      if (found) accept(found)
+    },
     online,
-    lockName: BUNDLE_UPDATE_LOCK,
-    activeCheckMs,
-    // A bundle check still downloads the whole archive when something is newer, so it
-    // is not the metadata-only check minute 10 wants; incremental fetch (AQU-2986) is
-    // what lets this become true.
-    allowFinalCheck: false,
-    enabled: isTauriRuntime(),
-    onPause: (reason) => console.debug(`[bundle] automatic checks paused: ${reason}`),
+    lockName: "aquilla-bundle-update",
+    activeCheckMs: recheckMs,
+    enabled: isTauriRuntime() && !paused,
   })
 
   useEffect(() => {
     if (!isTauriRuntime()) return
-    const unsubscribeStaged = source.subscribe("bundle://staged", setStaged)
+    const unsubscribeStaged = source.subscribe("bundle://staged", accept)
+    const unsubscribeSuperseded = source.subscribe("bundle://superseded", ({ version }) => {
+      setLatest(old => version > old ? version : old)
+    })
     const unsubscribeOutdated = source.subscribe("bundle://shell-outdated", onShellOutdated)
     const unsubscribeRolledBack = source.subscribe("bundle://rolled-back", () => {
       // Dedupe by id: a stuck marker should warn once, not on every re-emit.
@@ -84,10 +100,11 @@ export function useStagedHotBundle({
     })
     return () => {
       unsubscribeStaged()
+      unsubscribeSuperseded()
       unsubscribeOutdated()
       unsubscribeRolledBack()
     }
-  }, [source, onShellOutdated, t])
+  }, [accept, source, onShellOutdated, t])
 
-  return staged
+  return staged && staged.version >= latest ? staged : null
 }

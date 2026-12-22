@@ -7,6 +7,7 @@
 // inject + bus poke) so the cleaned take surfaces immediately, even if the WS is
 // momentarily down.
 
+import { protectDesktopWork } from "@/lib/offline/update-work"
 import type { GainPoint } from "@/lib/audio/volume-line"
 import type { FrontierSession } from "@/lib/frontier/types"
 import {
@@ -178,7 +179,7 @@ async function measureCleaned(
   }
 }
 
-export async function denoiseTake(args: DenoiseTakeArgs): Promise<DenoiseTakeResult> {
+export const denoiseTake = protectDesktopWork(async function denoiseTake(args: DenoiseTakeArgs): Promise<DenoiseTakeResult> {
   const { projectId, fileId, cellId, sourceAudioId, author } = args
   const { blob, durationMs, result, fullAudioId, dropUpload } = await cleanAndUpload({ ...args })
 
@@ -264,7 +265,7 @@ export async function denoiseTake(args: DenoiseTakeArgs): Promise<DenoiseTakeRes
   }
 
   return { audioId: fullAudioId, url: result.url, durationMs }
-}
+})
 
 export interface DenoiseSplitTakeArgs {
   projectId: string
@@ -293,7 +294,7 @@ export interface DenoiseSplitTakeArgs {
  * cleaned from, so Revert goes back to the original take. Attaching chooses
  * the cleaned take; the original stays among the line's other takes.
  */
-export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<DenoiseTakeResult> {
+export const denoiseSplitTake = protectDesktopWork(async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<DenoiseTakeResult> {
   const { projectId, fileId, cellId, pieces, author, targetLang } = args
   const [first] = pieces
   if (!first) throw new Error("Nothing to clean")
@@ -394,4 +395,4 @@ export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<Deno
     )
   }
   return { audioId: rootId, url: result.url, durationMs }
-}
+})

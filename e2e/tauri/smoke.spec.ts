@@ -39,6 +39,20 @@ describe("Tauri desktop shell", () => {
     expect(rootChildCount).toBeGreaterThan(0)
   })
 
+  it("reads a lazy catalog from the same offline desktop origin as the document", async () => {
+    const result = await browser.execute(async () => {
+      const digest = document.head.querySelector<HTMLMetaElement>('meta[name="aq-catalog-fr"]')?.content
+      if (!digest || !/^[a-f0-9]{64}$/.test(digest)) return "missing digest"
+      const response = await fetch(`/assets/catalog-fr-${digest}.json`)
+      if (!response.ok) return String(response.status)
+      const bytes = await response.arrayBuffer()
+      const actual = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
+      return Array.from(actual, byte => byte.toString(16).padStart(2, "0")).join("") === digest
+        && Object.keys(JSON.parse(new TextDecoder().decode(bytes))).length > 0
+    })
+    expect(result).toBe(true)
+  })
+
   it("round-trips a token through the OS-keychain-backed command bridge", async () => {
     await invoke("set_token", { token: "e2e-jwt", refreshToken: "e2e-refresh" })
 

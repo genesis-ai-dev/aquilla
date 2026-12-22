@@ -53,7 +53,7 @@ describe("frontier-health — reconnect recovery (AQU-1377)", () => {
 
   it("does not cache a negative earned while the browser is offline", async () => {
     const { checkFrontierHealth } = await loadModule()
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true } as Response)
+    const fetchMock = vi.fn().mockImplementation(async () => Response.json({ ok: true, name: "aquilla-identity" }))
     vi.stubGlobal("fetch", fetchMock)
 
     // A forced probe fires while offline — exactly what the focus handler does
@@ -86,7 +86,7 @@ describe("frontier-health — reconnect recovery (AQU-1377)", () => {
     const { useFrontierHealth } = await loadModule()
     // Offline at mount: the initial probe reports unavailable.
     setOnLine(false)
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true } as Response)
+    const fetchMock = vi.fn().mockImplementation(async () => Response.json({ ok: true, name: "aquilla-identity" }))
     vi.stubGlobal("fetch", fetchMock)
 
     const { result } = renderHook(() => useFrontierHealth())
@@ -107,7 +107,7 @@ describe("frontier-health — reconnect recovery (AQU-1377)", () => {
   // AQU-2654: the session store notifies on every return to the tab.
   it("re-probes quietly behind an available answer, and still applies a change", async () => {
     const { useFrontierHealth } = await loadModule()
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true } as Response)
+    const fetchMock = vi.fn().mockImplementation(async () => Response.json({ ok: true, name: "aquilla-identity" }))
     vi.stubGlobal("fetch", fetchMock)
     const seen: boolean[] = []
     const { result } = renderHook(() => {
@@ -136,7 +136,7 @@ describe("frontier-health — reconnect recovery (AQU-1377)", () => {
     })
     await waitFor(() => expect(result.current.available).toBe(false))
     // And from "unavailable" the re-probe shows itself again, as before.
-    fetchMock.mockResolvedValue({ ok: true } as Response)
+    fetchMock.mockImplementation(async () => Response.json({ ok: true, name: "aquilla-identity" }))
     seen.length = 0
     await act(async () => {
       for (const listener of sessionListeners) listener()
@@ -146,9 +146,55 @@ describe("frontier-health — reconnect recovery (AQU-1377)", () => {
     expect(seen).toContain(true)
   })
 
+  it("coalesces forced checks and rejects a login portal", async () => {
+    const { checkFrontierHealth } = await loadModule()
+    const request = vi.fn(async () => new Response("<html>login</html>"))
+    vi.stubGlobal("fetch", request)
+    const result = await Promise.all([checkFrontierHealth(true), checkFrontierHealth(true)])
+    expect(request).toHaveBeenCalledOnce()
+    expect(result).toEqual([false, false])
+  })
+
+  it("ignores a stale response from before reconnect even when fetch ignores abort", async () => {
+    const { useFrontierHealth } = await loadModule()
+    let finish!: (response: Response) => void
+    const request = vi.fn().mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve }))
+      .mockResolvedValueOnce(Response.json({ ok: true, name: "aquilla-identity" }))
+    vi.stubGlobal("fetch", request)
+    const { result } = renderHook(() => useFrontierHealth())
+    act(() => { window.dispatchEvent(new Event("offline")) })
+    expect(result.current.available).toBe(false)
+    act(() => { window.dispatchEvent(new Event("online")) })
+    await waitFor(() => expect(result.current.available).toBe(true))
+    await act(async () => { finish(Response.json({ ok: false })) })
+    expect(result.current.available).toBe(true)
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it("reuses verified desktop availability and still allows an explicit webview check", async () => {
+    vi.stubGlobal("__TAURI__", {})
+    vi.doMock("@tauri-apps/api/core", () => ({ invoke: async () => true }))
+    vi.doMock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }))
+    try {
+      const { useFrontierHealth, checkFrontierHealth } = await loadModule()
+      const request = vi.fn(async () => Response.json({ name: "unrelated", ok: true }))
+      vi.stubGlobal("fetch", request)
+      const hook = renderHook(() => useFrontierHealth())
+      await waitFor(() => expect(hook.result.current.available).toBe(true))
+      expect(request).not.toHaveBeenCalled()
+      expect(await checkFrontierHealth(true)).toBe(false)
+      expect(request).toHaveBeenCalledOnce()
+      hook.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+      vi.doUnmock("@tauri-apps/api/core")
+      vi.doUnmock("@tauri-apps/api/event")
+    }
+  })
+
   it("removes the `online` listener on unmount", async () => {
     const { useFrontierHealth } = await loadModule()
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true } as Response))
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => Response.json({ ok: true, name: "aquilla-identity" })))
     const remove = vi.spyOn(window, "removeEventListener")
 
     const { unmount } = renderHook(() => useFrontierHealth())

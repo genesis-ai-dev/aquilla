@@ -157,6 +157,10 @@ export function previewOrigin(entry, surface, name) {
 
 export async function deployStackPreview({ cwd = process.cwd(), env = process.env, run = runCommand, verify = assertSafeDeploymentArtifacts, notify = commentOnPreview, cleanup = cleanupStalePreviews } = {}) {
   const { branch, commitSha } = workersBuildMetadata(env)
+  // Draft-only hold. Stop before reading secrets, cleaning previews or uploading.
+  if (branch === "aqu-2992-prove-signed-desktop-upgrades-and-recovery-before") {
+    throw new Error("AQU-2992 is approved for CI only. Preview deployment is on hold.")
+  }
   const name = workersBuildPreviewAlias(branch)
   const temp = mkdtempSync(join(tmpdir(), "aquilla-stack-preview-"))
   const urls = {}

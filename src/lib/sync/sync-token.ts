@@ -1,3 +1,4 @@
+import { fetchIdentity } from "../offline/network-hints"
 // Fetch short-lived JWTs from the aquilla-identity's POST /api/v2/sync-token.
 // One token per (projectId, fileId) scope; 15-min TTL. Cache the token in memory
 // and refresh when within 30 s of expiry so reconnects don't race with expiration.
@@ -111,7 +112,8 @@ async function fetchSyncTokenRequest(
   if (typeof bootstrap.gitlabProjectId === "number") {
     body.gitlabProjectId = bootstrap.gitlabProjectId
   }
-  const res = await fetch(`${apiUrl}/api/v2/sync-token`, {
+  const request = apiUrl === AUTH_API_URL ? fetchIdentity : fetch
+  const res = await request(`${apiUrl}/api/v2/sync-token`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

@@ -17,7 +17,7 @@ use tauri::{AppHandle, Manager, UriSchemeContext, WebviewUrl, WebviewWindowBuild
 use tauri_plugin_opener::OpenerExt;
 
 pub const SCHEME: &str = "aquilla-about";
-const WINDOW_LABEL: &str = "about";
+pub(crate) const WINDOW_LABEL: &str = "about";
 const MENU_ID: &str = "aquilla-about";
 
 const PAGE: &str = include_str!("about.html");

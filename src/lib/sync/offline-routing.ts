@@ -13,6 +13,7 @@
  * a store round-trip at all.
  */
 
+import { canonicalEvent, OutboxConflictError } from "./outbox-recovery"
 import { isLeaderStalled, watchLeaderPersisted } from "@/lib/offline/leader-watchdog"
 import type { CqrsRawEvent, OutboxEventKind } from "./outbox-types"
 import {
@@ -98,6 +99,22 @@ async function openOfflineQueue() {
     // but not until its copy has landed there: until then it is in neither
     // queue, and its children must still be held back.
     ].filter((id) => !isInOutboxInstead(id))),
+    // LiveStore materialization ignores duplicate IDs. Before committing,
+    // compare the stored envelope, excluding mutable delivery metadata.
+    checkRows: (rows: ReturnType<typeof toQueuedRow>[]) => {
+      const incoming = new Map(rows.map(row => [row.id, row]))
+      for (let offset = 0; offset < rows.length; offset += OFFLINE_QUEUE_CHUNK) {
+        const ids = rows.slice(offset, offset + OFFLINE_QUEUE_CHUNK).map(row => row.id)
+        const existing = liveStore.query(offlineTables.eventQueue.select().where({ id: { op: "IN", value: ids } }))
+        for (const row of existing) {
+          const next = incoming.get(row.id)!
+          if (canonicalEvent({ ...next, createdAt: undefined }) !==
+              canonicalEvent({ ...row, createdAt: undefined, status: undefined })) {
+            throw new OutboxConflictError(row.id)
+          }
+        }
+      }
+    },
     commit: (run: (booted: typeof liveStore) => void): WhenPersisted => {
       // The stall may have been reported while routing waited on the store:
       // refuse, and the caller sends the batch to IndexedDB instead.
@@ -287,10 +304,14 @@ export async function planOfflineRouting(
   events.forEach((event, i) => (blocked.has(groups[i]) ? rest : routed).push(event))
   const commit = (): WhenPersisted => {
     if (routed.length === 0) return nothingToPersist
+    const rows = routed.map(toQueuedRow)
+    // No await between the check and commit. A conflict must never take the
+    // generic HTTP fallback or shut down an otherwise healthy offline store.
+    queue.checkRows(rows)
     return queue.commit((store) => {
       const batches = []
       for (let i = 0; i < routed.length; i += OFFLINE_QUEUE_CHUNK) {
-        batches.push(queue.offlineEvents.eventsQueued({ rows: routed.slice(i, i + OFFLINE_QUEUE_CHUNK).map(toQueuedRow) }))
+        batches.push(queue.offlineEvents.eventsQueued({ rows: rows.slice(i, i + OFFLINE_QUEUE_CHUNK) }))
       }
       store.commit(...batches)
     })

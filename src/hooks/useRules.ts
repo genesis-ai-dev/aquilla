@@ -1,3 +1,4 @@
+import { holdDesktopUpdate } from "@/lib/offline/update-blockers"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { v4 as uuid } from "uuid"
 import type {
@@ -383,10 +384,11 @@ export function useRules(
       return open.done
     }
     const batch = { partial: { ...partial }, calls: 1, done: Promise.resolve() }
+    const releaseUpdate = holdDesktopUpdate()
     batch.done = new Promise<void>((resolve) => setTimeout(resolve, WRITE_BATCH_MS)).then(() => {
       batchRef.current = null
       return sendBatch(batch.partial, batch.calls)
-    })
+    }).finally(releaseUpdate)
     batchRef.current = batch
     return batch.done
   }, [sendBatch])

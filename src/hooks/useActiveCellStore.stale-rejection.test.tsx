@@ -279,6 +279,27 @@ describe("I4: cache hygiene", () => {
     unmount()
   })
 
+  it("persists a projected POST without a GET only for a confirmed, active file", async () => {
+    const { result } = renderStore()
+    await waitFor(() => expect(writeCacheMock).toHaveBeenCalledTimes(1))
+    const { store, persistConfirmedBatch } = result.current
+    act(() => result.current.applyOptimisticTargetEdit("c1", { value: "mine" }))
+    persistConfirmedBatch("p1", "f1")
+    expect(writeCacheMock).toHaveBeenCalledTimes(1)
+    const rows = [FILE_ROWS[0], row("c1", "target", "mine", { eventId: "confirmed" })]
+    act(() => {
+      store.clearConfirmedShadows(rows, store.getWriteSeq())
+      store.replaceRowsForCell("c1", rows)
+    })
+    persistConfirmedBatch("p2", "f1")
+    persistConfirmedBatch("p1", "f2")
+    expect(writeCacheMock).toHaveBeenCalledTimes(1)
+    persistConfirmedBatch("p1", "f1")
+    expect(writeCacheMock).toHaveBeenCalledTimes(2)
+    expect(writeCacheMock.mock.calls[1][2].find(r => r.side === "target"))
+      .toMatchObject({ value: "mine", eventId: "confirmed" })
+  })
+
   it("skips the cells-cache write while an optimistic shadow exists, and writes once it is gone", async () => {
     const { result } = renderStore()
     await waitFor(() => expect(writeCacheMock).toHaveBeenCalledTimes(1))

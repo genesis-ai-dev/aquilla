@@ -150,11 +150,6 @@ jobs:
       NEON_DEV_BRANCH: dev
       # tag-release.sh records the GitHub Deployment and pushes the calver tag.
       GITHUB_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN || secrets.GITHUB_TOKEN }}
-      # Signs the desktop hot bundle deploy:aquilla publishes after the tag
-      # (scripts/desktop-bundle-publish.ts; ed25519 PKCS#8 PEM from
-      # `pnpm desktop:bundle:keygen`). Unset, the publish is a ::warning::, not
-      # a failure — docs/superpowers/specs/2026-11-05-desktop-hot-bundle.md.
-      DESKTOP_BUNDLE_SIGNING_KEY: ${{ secrets.DESKTOP_BUNDLE_SIGNING_KEY }}
       # Public build-time values for the Google Drive import (Picker). Vite
       # inlines them into the SPA; without them the panel shows "not configured".
       VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
@@ -258,9 +253,16 @@ jobs:
       # Pushing the tag runs the repo's husky pre-push hook (the smoke e2e
       # suite), which the runner cannot run: no Playwright browser. The hook
       # is a developer gate; the release branch was verified by release-verify.
+      # Older release branches may still publish from deploy:aquilla. Withhold
+      # the signing key from that step so they cannot bypass the watch.
+      - name: Validate desktop signing configuration
+        env:
+          DESKTOP_BUNDLE_SIGNING_KEY: ${{ secrets.DESKTOP_BUNDLE_SIGNING_KEY }}
+        run: pnpm exec tsx scripts/desktop-bundle-publish.ts production --preflight
       - name: Deploy production and tag
         env:
           HUSKY: "0"
+          AQUILLA_RELEASE_ARCHIVE: ${{ runner.temp }}/desktop-release.tar.gz
         run: |
           git config user.name "aquilla-release-bot"
           git config user.email "release-bot@aquilla.app"
@@ -367,6 +369,42 @@ jobs:
             require("fs").appendFileSync(process.env.GITHUB_OUTPUT, out.join("\n") + "\n")
             require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Rollback watch (${w.mode}): ${w.action} — ${w.reason}\n`)
           ' "$RUNNER_TEMP/watch.json"
+      - name: Promote the verified desktop archive
+        if: success() && steps.watch.outputs.action == 'none' && vars.HOLD_DESKTOP_UPDATES != 'on'
+        env:
+          DESKTOP_BUNDLE_SIGNING_KEY: ${{ secrets.DESKTOP_BUNDLE_SIGNING_KEY }}
+          AQUILLA_RELEASE_ARCHIVE: ${{ runner.temp }}/desktop-release.tar.gz
+          DESKTOP_R2_ACCESS_KEY_ID: ${{ secrets.DESKTOP_R2_ACCESS_KEY_ID }}
+          DESKTOP_R2_SECRET_ACCESS_KEY: ${{ secrets.DESKTOP_R2_SECRET_ACCESS_KEY }}
+          AQUILLA_PUBLISH_INCREMENTAL: ${{ vars.AQUILLA_PUBLISH_INCREMENTAL }}
+          AQUILLA_DESKTOP_WATCH: ${{ steps.watch.outputs.action }}
+        run: |
+          if [[ ! -f scripts/desktop-minimum-shell.json ]]; then
+            echo "::warning::Older release branch. Keeping the previous desktop feed."
+            exit 0
+          fi
+          if [[ ! -f scripts/lib/desktop-bundle-publication.ts || -z "$DESKTOP_R2_ACCESS_KEY_ID" || -z "$DESKTOP_R2_SECRET_ACCESS_KEY" ]]; then
+            echo "::warning::Conditional R2 publishing unavailable. Keeping the previous desktop feed."
+            exit 0
+          fi
+          pnpm exec tsx scripts/desktop-bundle-publish.ts production
+      # Run once on the first daily tag, inside release-deploy's publisher lock.
+      - name: Check desktop retention after healthy promotion
+        if: success() && steps.watch.outputs.action == 'none' && vars.HOLD_DESKTOP_UPDATES != 'on' && (vars.DESKTOP_RETENTION_MODE == 'report' || vars.DESKTOP_RETENTION_MODE == 'apply')
+        continue-on-error: true
+        timeout-minutes: 12
+        env:
+          DESKTOP_RETENTION_MODE: ${{ vars.DESKTOP_RETENTION_MODE }}
+          DESKTOP_R2_ACCESS_KEY_ID: ${{ secrets.DESKTOP_R2_ACCESS_KEY_ID }}
+          DESKTOP_R2_SECRET_ACCESS_KEY: ${{ secrets.DESKTOP_R2_SECRET_ACCESS_KEY }}
+          AQUILLA_BUNDLE_PUBKEY: ${{ secrets.AQUILLA_BUNDLE_PUBKEY }}
+        run: |
+          if git tag --points-at HEAD --list '20??.??.??.01' | grep -q .; then
+            pnpm exec tsx scripts/desktop-retention.ts
+          fi
+      - name: Report held desktop release
+        if: success() && (steps.watch.outputs.action != 'none' || vars.HOLD_DESKTOP_UPDATES == 'on')
+        run: echo "::warning::Desktop promotion held. The existing desktop feed is unchanged."
       # A release taken back leaves production behind its own tag, and the
       # next slice is cut from that tag: without a stop it ships the same
       # change again within the hour. The issue is the stop

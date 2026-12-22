@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
-  __resetHeartbeatForTests,
   createWsReconciler,
   tokenRefreshDelayMs,
   type WsReconciler,
@@ -83,7 +82,6 @@ async function openFirstSocket(): Promise<FakeWebSocket> {
 beforeEach(() => {
   vi.useFakeTimers()
   FakeWebSocket.instances = []
-  __resetHeartbeatForTests()
   tokens = ["tok-1", "tok-2", "tok-3", "tok-4"]
 })
 

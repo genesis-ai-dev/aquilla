@@ -1,7 +1,9 @@
 mod about;
 mod app_update;
+mod update_activity;
 mod auth;
 mod connectivity;
+mod network_cost;
 mod fs_bridge;
 mod hot_bundle;
 mod keychain;
@@ -36,6 +38,7 @@ pub fn run() {
         .manage(auth::GoogleCallback::default())
         // Managed before `setup` so the `app://` handler can find it on the first request.
         .manage(hot_bundle::HotBundleState::default())
+        .manage(update_activity::Activity::default())
         .register_uri_scheme_protocol(hot_bundle::SCHEME, hot_bundle::serve_request)
         .register_uri_scheme_protocol(about::SCHEME, about::serve_request)
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -66,7 +69,11 @@ pub fn run() {
                 about::handle_menu_event(app, event);
             }
         })
-        .on_window_event(shutdown_guard::handle_window_event)
+        .on_window_event(|window, event| {
+            update_activity::track(window, event);
+            hot_bundle::refresh::on_focus(window, event);
+            shutdown_guard::handle_window_event(window, event);
+        })
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -82,6 +89,11 @@ pub fn run() {
             hot_bundle::prepare(app)?;
             // Label stays "main" so capabilities/default.json keeps applying.
             let main_window = WebviewWindowBuilder::new(app, "main", hot_bundle::window_url(app)?)
+                .on_page_load(|window, payload| {
+                    if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                        hot_bundle::new_document(window.app_handle());
+                    }
+                })
                 .title("Aquilla")
                 // Desktop-first default: fits a 13" laptop (1440x900 logical) with
                 // room to spare, and sits above the SPA's tablet breakpoint.
@@ -108,7 +120,7 @@ pub fn run() {
             // Only when the bundle being served declares it handles all that: a
             // downloaded bundle can predate this shell (titlebar::OVERLAY_FEATURE).
             #[cfg(target_os = "macos")]
-            let main_window = if hot_bundle::serves_feature(app, titlebar::OVERLAY_FEATURE) {
+            let main_window = if hot_bundle::serves_feature(app.handle(), titlebar::OVERLAY_FEATURE) {
                 main_window
                     .title_bar_style(tauri::TitleBarStyle::Overlay)
                     .hidden_title(true)
@@ -167,11 +179,17 @@ pub fn run() {
                     auth::simulate_deep_link_callback,
                     connectivity::get_connectivity,
                     connectivity::set_connectivity_probe_url,
+                    connectivity::connectivity_hint,
                     llm_proxy::set_llm_config,
                     llm_proxy::get_llm_config,
                     shutdown_guard::confirm_offline_shutdown,
                     shutdown_guard::restart_app,
+                    update_activity::desktop_transition,
+                    update_activity::set_update_limit,
+                    hot_bundle::metered::metered_bundle,
                     app_update::download_app_update,
+                    app_update::check_installer_space,
+                    app_update::space::update_space_report,
                     app_update::install_app_update,
                     paratext::paratext_discover,
                     paratext::paratext_user_roots,
@@ -189,8 +207,11 @@ pub fn run() {
                     local_folder_sync::local_folder_write,
                     local_folder_sync::local_folder_watch,
                     local_folder_sync::local_folder_unwatch,
+                    hot_bundle::refresh::can_refresh_bundle,
+                    hot_bundle::refresh::refresh_bundle,
                     hot_bundle::check_bundle_update,
                     hot_bundle::bundle_booted,
+                    hot_bundle::bundle_storage_wait,
                     hot_bundle::get_bundle_status,
                 ]
             }
@@ -218,11 +239,17 @@ pub fn run() {
                     auth::google_private_session_supported,
                     connectivity::get_connectivity,
                     connectivity::set_connectivity_probe_url,
+                    connectivity::connectivity_hint,
                     llm_proxy::set_llm_config,
                     llm_proxy::get_llm_config,
                     shutdown_guard::confirm_offline_shutdown,
                     shutdown_guard::restart_app,
+                    update_activity::desktop_transition,
+                    update_activity::set_update_limit,
+                    hot_bundle::metered::metered_bundle,
                     app_update::download_app_update,
+                    app_update::check_installer_space,
+                    app_update::space::update_space_report,
                     app_update::install_app_update,
                     paratext::paratext_discover,
                     paratext::paratext_user_roots,
@@ -240,8 +267,11 @@ pub fn run() {
                     local_folder_sync::local_folder_write,
                     local_folder_sync::local_folder_watch,
                     local_folder_sync::local_folder_unwatch,
+                    hot_bundle::refresh::can_refresh_bundle,
+                    hot_bundle::refresh::refresh_bundle,
                     hot_bundle::check_bundle_update,
                     hot_bundle::bundle_booted,
+                    hot_bundle::bundle_storage_wait,
                     hot_bundle::get_bundle_status,
                 ]
             }

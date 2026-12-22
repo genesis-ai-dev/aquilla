@@ -35,6 +35,15 @@ export const DENIED_USERS_STORAGE_KEY = "denied-users"
 export const AUTO_RESPONSE_PING_FRAME = '{"t":"ping"}'
 export const AUTO_RESPONSE_PONG_FRAME = '{"t":"pong"}'
 
+// Keep legacy clients' 64-character pong limit and the runtime auto-response.
+// No project lookup, session data or new websocket frame is needed.
+export function deploymentPong(id?: string): string {
+  if (!id || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)) {
+    return AUTO_RESPONSE_PONG_FRAME
+  }
+  return JSON.stringify({ t: "pong", v: id.slice(-12) })
+}
+
 /** Don't move the alarm for sub-second differences — it only churns storage. */
 export const ALARM_SLACK_MS = 1_000
 /** Never arm an alarm tighter than this, however overdue a deadline looks. */
@@ -68,7 +77,7 @@ export interface ConnectionAttachment {
   rowsWalled: boolean
   /** Epoch ms of the last frame the DO itself handled on this socket. */
   lastSeenAt: number
-  /** Whether this socket has ever been seen to heartbeat. */
+  /** Whether this socket advertised heartbeats or sent a ping. */
   heartbeatSeen: boolean
   /** The connection's presence row, minus any live draft text. */
   presence: PresenceState
@@ -193,7 +202,11 @@ export function nextSweepDeadlineAt(input: SweepDeadlineInput): number | null {
   for (const lock of input.locks) consider(lock.expiresAt)
   for (const conn of input.connections) {
     if (conn.tokenExpiresAt !== null) consider(conn.tokenExpiresAt)
-    if (conn.heartbeatSeen) consider(conn.lastSeenAt + ttl)
+    // Older clients may ping without announcing it on connect. Automatic
+    // replies don't wake us. Inspect the runtime once before token expiry,
+    // without repeatedly waking for a quiet client that never pings.
+    const due = conn.lastSeenAt + ttl
+    if (conn.heartbeatSeen || (conn.tokenExpiresAt !== null && due > input.now)) consider(due)
   }
   if (earliest === null) return null
   return Math.max(earliest, input.now + minDelay)

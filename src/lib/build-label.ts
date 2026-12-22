@@ -12,6 +12,9 @@ export type BuildIdentity = {
    * hot bundle has downloaded). Absent on the web, where the sha is the build.
    */
   bundle?: string
+  shell?: string
+  waiting?: string
+  environment?: string
 }
 
 /**
@@ -59,9 +62,12 @@ export function formatBuildRailLabel({ version, sha, builtAt }: BuildIdentity): 
 export function formatBuildInfo(identity: BuildIdentity): string {
   const lines = [formatBuildLabel(identity), `build: ${identity.branch}@${identity.sha}`]
   if (identity.builtAt) lines.push(`date: ${identity.builtAt}`)
+  if (identity.environment) lines.push(`environment: ${identity.environment}`)
+  if (identity.shell) lines.push(`desktop: ${identity.shell}`)
   // A shell still on its embedded assets reports its own version as the bundle;
   // repeating the number on a second line would read as two different things.
-  const { bundle, version } = identity
-  if (bundle && bundle !== version && bundle !== `v${version}`) lines.push(`bundle: ${bundle}`)
+  const { bundle, shell, version, waiting } = identity
+  if (bundle && bundle !== (shell ?? version) && bundle !== `v${shell ?? version}`) lines.push(`bundle: ${bundle}`)
+  if (waiting && waiting !== bundle) lines.push(`waiting: ${waiting}`)
   return lines.join("\n")
 }

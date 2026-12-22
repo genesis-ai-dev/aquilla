@@ -1,3 +1,5 @@
+import { probeChunkHost } from "@/lib/chunk-reload"
+import { observeDeployment } from "@/lib/release-hints"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { renderHook } from "@testing-library/react"
 import {
@@ -32,7 +34,7 @@ function serveDocument(values: Partial<Record<keyof typeof BUILD_META_NAMES, str
 describe("useUpdateCheck — the poll pauses in a hidden tab", () => {
   let stop: () => void
   let hidden = false
-  const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ sha: "same" })))
+  const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ sha: "abc1234" }))
   const versionChecks = () => fetchMock.mock.calls.filter(([url]) => String(url).startsWith("/version.json")).length
 
   beforeEach(() => {
@@ -41,8 +43,9 @@ describe("useUpdateCheck — the poll pauses in a hidden tab", () => {
     vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden)
     fetchMock.mockClear()
     vi.stubGlobal("fetch", fetchMock)
-    serveDocument({ sha: "same" })
+    serveDocument({ sha: "abc1234" })
     stop = __startUpdatePollingForTests()
+    fetchMock.mockClear() // ignore the launch check
   })
   afterEach(() => {
     stop()
@@ -59,9 +62,49 @@ describe("useUpdateCheck — the poll pauses in a hidden tab", () => {
     document.dispatchEvent(new Event("visibilitychange"))
   }
 
-  it("checks every minute while the tab is visible", async () => {
-    await vi.advanceTimersByTimeAsync(60_000)
+  it("shares the live version request with stale-route recovery without caching success", async () => {
+    // The launch request started in beforeEach. A race in the same tick
+    // must not make a second request.
+    window.dispatchEvent(new Event("offline"))
+    window.dispatchEvent(new Event("online"))
+    expect(await probeChunkHost()).toBe(true)
     expect(versionChecks()).toBe(1)
+    expect(await probeChunkHost()).toBe(true)
+    expect(versionChecks()).toBe(2)
+  })
+
+  it("checks every minute while visible", async () => {
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(versionChecks()).toBe(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(versionChecks()).toBe(1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(versionChecks()).toBe(2)
+  })
+
+  it("checks on a fast reconnect without waiting for the fallback", async () => {
+    window.dispatchEvent(new Event("offline"))
+    window.dispatchEvent(new Event("online"))
+    window.dispatchEvent(new Event("online"))
+    expect(versionChecks()).toBe(1)
+  })
+
+  it("coalesces hints, polls a minute after the early check and stops on unmount", async () => {
+    await vi.advanceTimersByTimeAsync(45_000)
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
+    observeDeployment("001122aabbcc")
+    observeDeployment("001122aabbcc")
+    observeDeployment("001122aabbee")
+    expect(versionChecks()).toBe(0)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(versionChecks()).toBe(1)
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(versionChecks()).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(versionChecks()).toBe(2)
+    observeDeployment("001122aabbff")
+    stop()
+    observeDeployment("001122aabbdd")
     await vi.advanceTimersByTimeAsync(60_000)
     expect(versionChecks()).toBe(2)
   })
@@ -87,7 +130,7 @@ describe("useUpdateCheck — the poll pauses in a hidden tab", () => {
     show(true)
     await vi.advanceTimersByTimeAsync(0)
     expect(versionChecks()).toBe(0)
-    await vi.advanceTimersByTimeAsync(20_000)
+    await vi.advanceTimersByTimeAsync(60_000 - 40_000)
     expect(versionChecks()).toBe(1)
   })
 })
@@ -137,7 +180,7 @@ describe("useUpdateCheck — what counts as a new build", () => {
 describe("useUpdateCheck — a metadata-only release reaches the poller as nothing", () => {
   let stop: () => void
   const respond = (body: unknown) =>
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body))))
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(body)))
 
   beforeEach(() => {
     vi.useFakeTimers()

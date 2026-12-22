@@ -16,6 +16,10 @@ on:
   pull_request:
     paths:
       - "src-tauri/**"
+      - "scripts/rehearse-desktop-index.ts"
+      - "scripts/rehearse-windows-signing.ps1"
+      - "scripts/windows-release-signing.ps1"
+      - "scripts/lib/desktop-bundle-index.ts"
       - ".github/workflows/tauri-build.yml"
 
 concurrency:
@@ -37,8 +41,7 @@ jobs:
         include:
           - os: macos-15
             target: aarch64-apple-darwin
-          # Cross-compiled on the arm64 runner (GitHub retires macOS images ~yearly; Intel ones first).
-          - os: macos-15
+          - os: macos-15-intel
             target: x86_64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -75,6 +78,10 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Confirm the Intel runner architecture
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: test "$(uname -m)" = x86_64 && test "$(node -p process.arch)" = x64
+
       - run: cargo test
         working-directory: src-tauri
 
@@ -90,6 +97,12 @@ jobs:
           VITE_SYNC_WORKER_HOST: api.aquilla.app/sync
           VITE_CHAT_BASE: https://api.aquilla.app/chat
 
+      # The actual hosted tree, temporary keys and a loopback-only feed.
+      # Exercise each host before any smoke rebuild or installer signing.
+      - name: Rehearse a signed desktop asset update
+        if: hashFiles('src-tauri/src/hot_bundle/incremental.rs') != ''
+        run: pnpm exec tsx scripts/rehearse-desktop-index.ts dist
+
       - name: Build unsigned installers
         run: pnpm tauri build --target ${{ matrix.target }} --config src-tauri/tauri.unsigned.conf.json
         env:
@@ -98,6 +111,11 @@ jobs:
           AQUILLA_BUNDLE_PUBKEY: ${{ secrets.AQUILLA_BUNDLE_PUBKEY }}
           AQUILLA_BUNDLE_VERSION: ${{ github.sha }}
           AQUILLA_BUNDLE_SHA: ${{ github.sha }}
+
+      - name: Rehearse Authenticode on disposable Windows copies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/rehearse-windows-signing.ps1
 
       # .dmg/.exe/.msi/.deb/.rpm only: upload-artifact drops the executable bit,
       # so a bare .app or AppImage would arrive broken.
@@ -114,17 +132,16 @@ jobs:
           retention-days: 14
 
       # Same suite tauri-release.yml gates on (e2e/tauri/smoke.spec.ts): always on
-      # PRs, optional on manual runs. Skipped for the cross-compiled Intel build,
-      # which this arm64 runner can't run.
+      # PRs, optional on manual runs. Each platform runs on its own architecture.
       - name: Build e2e binary
-        if: (github.event_name == 'pull_request' || inputs.smoke) && matrix.target != 'x86_64-apple-darwin'
+        if: (github.event_name == 'pull_request' || inputs.smoke)
         run: pnpm tauri build --debug --no-bundle --features e2e-webdriver --config src-tauri/tauri.unsigned.conf.json --config src-tauri/tauri.e2e.conf.json
 
         env:
           NODE_OPTIONS: --max-old-space-size=6144
 
       - name: Run Tauri e2e smoke suite
-        if: (github.event_name == 'pull_request' || inputs.smoke) && matrix.target != 'x86_64-apple-darwin'
+        if: (github.event_name == 'pull_request' || inputs.smoke)
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then

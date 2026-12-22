@@ -15,6 +15,7 @@
 // `originals` (DOCX/PPTX blob storage in IDB) is dropped — AD-4 puts imported
 // source blobs in R2; the future re-parse path fetches from R2.
 
+import { protectDesktopWork } from "@/lib/offline/update-work"
 import { v5 as uuidv5, v7 as uuidv7 } from "uuid"
 import type { IdmlProgress } from "@aquilla/idml-roundtrip"
 import { proxyOrigin } from "./net/resource-proxy"
@@ -2445,7 +2446,7 @@ export function createMediaFileCommit(
   return () => {
     if (result) return Promise.resolve(result)
     if (inFlight) return inFlight
-    inFlight = run().finally(() => { inFlight = null })
+    inFlight = protectDesktopWork(run)().finally(() => { inFlight = null })
     return inFlight
   }
 }

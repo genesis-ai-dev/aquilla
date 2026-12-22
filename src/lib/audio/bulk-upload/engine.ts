@@ -20,6 +20,7 @@
 // Runs outside React, in module scope, so it carries on when the dialog that
 // started it closes. The banner (RecordingsUploadBanner) watches the store.
 
+import { protectDesktopWork } from "@/lib/offline/update-work"
 import { useSyncExternalStore } from "react"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { buildAudioId, uploadCellAudio, MAX_AUDIO_OBJECT_BYTES, type AudioUploadResult } from "@/lib/audio/upload"
@@ -481,7 +482,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
  * Upload every job. Resolves when the run is over — finished, cancelled, or
  * with failures listed in the store. Never rejects for one file's failure.
  */
-export async function startBulkUpload(req: BulkUploadRequest): Promise<void> {
+export const startBulkUpload = protectDesktopWork(async function startBulkUpload(req: BulkUploadRequest): Promise<void> {
   if (isBulkUploadRunning()) throw new Error("An upload is already running")
   cancelFlag = false
   abort = new AbortController()
@@ -572,7 +573,7 @@ export async function startBulkUpload(req: BulkUploadRequest): Promise<void> {
     const doneState = state
     setTimeout(() => { if (state === doneState) dismissBulkUpload() }, 6_000)
   }
-}
+})
 
 /** Test seam: forget everything between tests. */
 export function __resetBulkUploadForTests(): void {

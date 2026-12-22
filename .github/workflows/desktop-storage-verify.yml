@@ -1,0 +1,74 @@
+name: Desktop storage verification
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - ".github/workflows/desktop-storage-verify.yml"
+      - ".github/workflows/tauri-release.yml"
+      - "scripts/verify-historical-*.mjs"
+      - "scripts/rehearse-desktop-storage.mjs"
+      - "scripts/lib/desktop-bundle*.ts"
+      - "scripts/lib/desktop-retention.ts"
+      - "scripts/verify-offline-generation.mjs"
+      - "scripts/verify-migration-space.mjs"
+      - "src/lib/offline/**"
+      - "src/lib/sync/outbox*.ts"
+      - "src/lib/sync/offline-routing.ts"
+      - "src/lib/audio/bytes-cache.ts"
+      - "src/lib/fs/opfs-fs.ts"
+      - "src/lib/storage/**"
+
+permissions:
+  contents: read
+
+jobs:
+  offline-storage:
+    runs-on: macos-15
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsx scripts/rehearse-desktop-storage.mjs
+      - run: pnpm exec playwright install chromium webkit
+      - run: node scripts/verify-migration-space.mjs
+      - run: node scripts/verify-offline-generation.mjs
+      - name: Read released offline writers 0.2.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a46902ae530ca34f9fe361c87acaec57c104552e
+          path: historical-writers/0.2.0
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /src/lib/sync/outbox*.ts
+            /src/lib/sync/offline-routing.ts
+            /src/lib/offline/
+            /src/lib/audio/bytes-cache.ts
+            /src/lib/fs/opfs-fs.ts
+            /src/lib/storage/opfs-availability.ts
+            /src/lib/storage/storage-pressure.ts
+      - name: Read released offline writers 0.2.5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 6738f93117ec68ffaa4bed24d69486878e991525
+          path: historical-writers/0.2.5
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /src/lib/sync/outbox*.ts
+            /src/lib/sync/offline-routing.ts
+            /src/lib/offline/
+            /src/lib/audio/bytes-cache.ts
+            /src/lib/fs/opfs-fs.ts
+            /src/lib/storage/opfs-availability.ts
+            /src/lib/storage/storage-pressure.ts
+      - run: node scripts/verify-historical-outbox.mjs historical-writers
+      - run: node scripts/verify-historical-store.mjs historical-writers --require-storage

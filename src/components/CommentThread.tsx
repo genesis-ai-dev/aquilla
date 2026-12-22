@@ -1,3 +1,4 @@
+import { useDesktopUpdateHold } from "@/lib/offline/update-blockers"
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, type Ref } from "react"
 import { ArrowUp, AlertTriangle, Check, ChevronsDownUp, ChevronsUpDown, Link, MessageCircleCheck, MoreHorizontal, Pencil, Trash2, Undo2 } from "lucide-react"
 import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"
@@ -116,6 +117,7 @@ export function CommentThread({ thread, currentTranslated, canReply = true, canR
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editText, setEditText] = useState("")
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  useDesktopUpdateHold(!!replyText || editingId !== null || deletingId !== null)
   const isStale = isThreadStale(thread.createdForTranslated, currentTranslated)
   const resolved = thread.status === "resolved"
   // The drawer hands every thread the same link id. Only the thread that

@@ -1,3 +1,4 @@
+import { holdDesktopUpdate, useDesktopUpdateHold } from "@/lib/offline/update-blockers"
 // Full-screen recording dialog. States: idle → counting → recording →
 // preview → uploading → saved. Next/Prev cell navigation lives in the footer
 // and in arrow-key shortcuts. Space toggles start/stop, and in the preview
@@ -868,6 +869,7 @@ export function AudioRecordingModal({
   // changes what plays, what the target bar judges, and what Save keeps.
   const stoppedTake = recorder.state.kind === "stopped" ? recorder.state : null
   const previewBlob = stoppedTake?.blob ?? null
+  useDesktopUpdateHold(open || previewBlob !== null)
   const preview = usePreviewTake(previewBlob)
   const { isPlaying: previewPlaying, play: playPreview, pause: pausePreview } = preview
   const previewDurationMs = stoppedTake ? Math.round(stoppedTake.durationSec * 1000) : 0
@@ -1205,6 +1207,7 @@ export function AudioRecordingModal({
     if (!session?.jwt || !activeCell) return
     setPhase("uploading")
     setErrorMessage(null)
+    const releaseUpdate = holdDesktopUpdate()
     try {
       const blob = recorder.state.blob
       const ext = recorder.state.ext
@@ -1534,6 +1537,8 @@ export function AudioRecordingModal({
       // despite sitting right there. Preview keeps Save offered, so a flap
       // that struck mid-upload retries with the SAME take after reconnect.
       setPhase(recorder.state.kind === "stopped" ? "preview" : "error")
+    } finally {
+      releaseUpdate()
     }
   }, [recorder.state, online, session, activeCell, project.id, project.lanes, project.files, filmOwnerId, username, recordingTakes, scheduleAutoAdvance, returnToReady, laneTag, previewTrim, audioEntry, targetSlot])
 

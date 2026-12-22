@@ -1,3 +1,4 @@
+import { readPublishedBuild } from "./published-build"
 /**
  * AQU-1405: recovery from stale lazy-route chunks after a redeploy.
  * AQU-1966: plus the one tagged event that makes the failure rate monitorable.
@@ -34,6 +35,11 @@
 import { brand } from "@/branding/current-brand"
 import { t } from "@/lib/i18n/standalone"
 import posthog from "@/lib/posthog"
+import { hasUpdateBlocker, updateRevision } from "@/lib/offline/update-work"
+import { hasRecoveryJournal } from "@/lib/sync/outbox-recovery"
+import { isTypingSomewhere } from "@/hooks/useUpdateCheck"
+import { isTauriRuntime } from "@/lib/offline/is-tauri"
+import { deviceOutboxIdle, getActiveOutboxOwnerVersion } from "@/lib/sync/outbox"
 
 const CHUNK_LOAD_PATTERNS = [
   "Failed to fetch dynamically imported module",
@@ -162,6 +168,7 @@ const reportedChunks = new Set<string>()
 /** Test-only: forget which failures have been reported. */
 export function __resetChunkFailureReportsForTests(): void {
   reportedChunks.clear()
+  deferredChunks.clear()
 }
 
 function defaultCapture({ chunk, recovered }: { chunk: string; recovered: boolean }): void {
@@ -236,31 +243,65 @@ let hostProbe: Promise<boolean> | undefined
 export function probeChunkHost(): Promise<boolean> {
   if (isKnownOffline()) return Promise.resolve(false)
   if (hostProbe) return hostProbe
-  hostProbe = (async () => {
-    const controller = new AbortController()
-    let timeout: ReturnType<typeof setTimeout> | undefined
-    try {
-      return await Promise.race([
-        Promise.resolve().then(() => fetch("/version.json", { method: "HEAD", cache: "no-store", signal: controller.signal }))
-          .then(response => response.ok, () => false),
-        new Promise<boolean>(resolve => {
-          timeout = setTimeout(() => { controller.abort(); resolve(false) }, 5_000)
-        }),
-      ])
-    } finally {
-      clearTimeout(timeout)
-      hostProbe = undefined
-    }
-  })()
+  hostProbe = readPublishedBuild().then(stamp => {
+    hostProbe = undefined
+    return stamp !== null && !isKnownOffline()
+  })
   return hostProbe
 }
 
-/** Keep a false-positive online signal from reloading into an offline blank page. */
+// A failed import can surface again after React unmounts the editor and
+// releases its hold. Keep the original refusal for this document only.
+const deferredChunks = new Set<string>()
+
+function busy() {
+  return hasUpdateBlocker() || hasRecoveryJournal() || document.body.inert || isTypingSomewhere() ||
+    document.activeElement?.matches("select,[contenteditable=true]") ||
+    !!document.querySelector('dialog[open],[role="dialog"],[data-update-blocked]')
+}
+
+export type RefreshResult = "offline" | "busy" | "reloading" | "cancelled"
+
+// Both explicit and automatic refreshes must still belong to the same
+// account, location and input revision after the network and storage checks.
+export async function requestWebRefresh(current: () => boolean = () => true, error?: unknown): Promise<RefreshResult> {
+  if (isTauriRuntime() || typeof window === "undefined") return "cancelled"
+  const key = error === undefined ? undefined : chunkLoadKey(error)
+  const revision = updateRevision()
+  const owner = getActiveOutboxOwnerVersion()
+  const href = window.location.href
+  const refuse = (): RefreshResult => {
+    if (key !== undefined) {
+      deferredChunks.add(key)
+      reportChunkFailure(key, false)
+    }
+    return "busy"
+  }
+  const blocked = () => (key !== undefined && deferredChunks.has(key)) || busy() ||
+    owner !== getActiveOutboxOwnerVersion() || revision !== updateRevision()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    if (blocked()) return refuse()
+    if (!await probeChunkHost()) {
+      if (key !== undefined) window.dispatchEvent(new CustomEvent(CHUNK_HOST_UNREACHABLE_EVENT, { detail: key }))
+      return "offline"
+    }
+    // A blocked database open must not disable the button forever. Only
+    // race the read, so a late answer can never start a navigation.
+    const idle = await Promise.race([
+      deviceOutboxIdle(),
+      new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 5000) }),
+    ])
+    if (!idle || blocked()) return refuse()
+    if (isKnownOffline()) return "offline"
+    if (!current() || href !== window.location.href) return "cancelled"
+    if (key === undefined) window.location.reload()
+    else if (!recoverFromChunkError(error)) return "cancelled"
+    return "reloading"
+  } catch { return refuse() } finally { clearTimeout(timer) }
+}
+
 export async function recoverFromChunkErrorWhenReachable(err: unknown): Promise<boolean> {
   if (!isChunkLoadError(err) || typeof window === "undefined" || isKnownOffline()) return false
-  if (!await probeChunkHost()) {
-    window.dispatchEvent(new CustomEvent(CHUNK_HOST_UNREACHABLE_EVENT, { detail: chunkLoadKey(err) }))
-    return false
-  }
-  return recoverFromChunkError(err)
+  return await requestWebRefresh(undefined, err) === "reloading"
 }

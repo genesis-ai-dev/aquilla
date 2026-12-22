@@ -58,6 +58,7 @@
   const ANSWERED = {
     get_connectivity: () => state.online,
     set_connectivity_probe_url: () => null,
+    connectivity_hint: () => null,
     set_llm_config: () => null,
     google_login_supported: () => false,
     google_private_session_supported: () => false,
@@ -66,6 +67,10 @@
     bundle_booted: () => null,
     get_bundle_status: () => ({ version: VERSION, sha: "", source: "embedded", staged: null, lastRollback: null }),
     download_app_update: () => null,
+    desktop_transition: () => null,
+    update_space_report: () => [],
+    can_refresh_bundle: () => false,
+    set_update_limit: () => null,
     paratext_discover: discovery,
     paratext_user_roots: () => discovery().roots.filter((root) => root.source === "user").map((root) => root.path),
     paratext_is_running: () => discovery().paratextRunning,
@@ -79,10 +84,14 @@
   // Commands of src-tauri/src/lib.rs the shell refuses: each one reads or changes
   // something outside the page that an emulation would have to invent.
   const NATIVE = [
+    "metered_bundle",
     "fs_read_file", "fs_write_file", "fs_unlink", "fs_mkdir", "fs_rmdir", "fs_readdir", "fs_stat", "fs_reset_repo",
     "get_token", "set_token", "clear_token", "get_refresh_token",
     "open_auth_browser", "cancel_auth_browser", "simulate_deep_link_callback",
     "get_llm_config", "zoom_step",
+    "bundle_storage_wait",
+    "check_installer_space",
+    "refresh_bundle",
     "confirm_offline_shutdown", "restart_app", "install_app_update",
     "paratext_add_root", "paratext_remove_root",
     "paratext_read_file", "paratext_hash_file", "paratext_write_book", "paratext_write_notes",

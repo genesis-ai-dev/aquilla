@@ -1,5 +1,7 @@
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 import {
@@ -10,6 +12,7 @@ import {
   parseUpdaterManifest,
   planCut,
   readVersionFile,
+  retryReleaseRead,
   REQUIRED_PLATFORMS,
   tagProblems,
   VERSION_FILES,
@@ -242,9 +245,92 @@ describe("verifyUpdaterSignature", () => {
     expect(verifyUpdaterSignature(file, b64(lines.join("\n")), pubkey)).toBe(false)
   })
 
+  it("checks every platform alias and the signed inventories in the staged draft", () => {
+    // Run the real draft verifier with its own config, without a token or a launch.
+    const dir = mkdtempSync(path.join(tmpdir(), "aquilla-draft-"))
+    try {
+      const { pubkey, privateKey } = minisignKey()
+      const write = (name: string, value: unknown) => writeFileSync(path.join(dir, name), JSON.stringify(value))
+      mkdirSync(path.join(dir, "scripts/lib"), { recursive: true })
+      mkdirSync(path.join(dir, "src-tauri"))
+      for (const script of ["desktop-release-verify.ts", "desktop-installer-inventory.ts", "lib/desktop-release.ts"]) {
+        copyFileSync(path.join(root, "scripts", script), path.join(dir, "scripts", script))
+      }
+      write("package.json", { type: "module" })
+      write("src-tauri/tauri.conf.json", { plugins: { updater: { pubkey } } })
+      const assets = REQUIRED_PLATFORMS.map(name => ({ name, url: "https://example.test/" + name }))
+      write("assets.json", { assets })
+      const platforms = Object.fromEntries(assets.map(({ name, url }) => {
+        const bytes = Buffer.from(name)
+        writeFileSync(path.join(dir, name), bytes)
+        return [name, { url, signature: minisign(bytes, privateKey) }]
+      }))
+      const check = (inventory = "off") => {
+        write("latest.json", { version: "1.0.0", platforms })
+        return spawnSync(process.execPath, ["--import", "tsx", path.join(dir, "scripts/desktop-release-verify.ts"),
+          "v1.0.0", "--dir", dir], { cwd: root, encoding: "utf8", env: { ...process.env, AQUILLA_REQUIRE_INSTALLER_INDEX: inventory } })
+      }
+      platforms["windows-x86_64-nsis"] = { ...platforms["windows-x86_64"] }
+      const valid = check()
+      expect(valid.status, valid.stderr).toBe(0)
+      platforms["windows-x86_64-nsis"].signature = platforms["linux-x86_64"].signature
+      const invalid = check()
+      expect(invalid.status, invalid.stdout).toBe(1)
+      expect(invalid.stdout).toContain("FAIL  windows-x86_64-nsis")
+      delete platforms["windows-x86_64-nsis"]
+      expect(check("on").status).toBe(1)
+      const targets = {
+        "darwin-aarch64": "aarch64-apple-darwin", "darwin-x86_64": "x86_64-apple-darwin",
+        "linux-x86_64": "x86_64-unknown-linux-gnu", "windows-x86_64": "x86_64-pc-windows-msvc",
+      }
+      const publish = (name: string, target: string, extra = {}, padding = "") => {
+        const installer = createHash("sha256").update(name).digest("hex")
+        const inventory = { schema: "aquilla-installer-v1", version: "1.0.0", installer, target, hashes: ["a".repeat(64)], ...extra }
+        const filename = "inventory-" + installer + ".json"
+        write(filename, inventory)
+        writeFileSync(path.join(dir, filename + ".sig"), minisign(Buffer.from(JSON.stringify(inventory)), privateKey) + padding)
+      }
+      for (const [name, target] of Object.entries(targets)) publish(name, target)
+      const complete = check("on")
+      expect(complete.status, complete.stderr + complete.stdout).toBe(0)
+      publish("linux-x86_64", targets["windows-x86_64"])
+      expect(check("on").status).toBe(1)
+      publish("linux-x86_64", targets["linux-x86_64"], {}, " ".repeat(4096))
+      expect(check("on").status).toBe(1)
+      // Rust refuses unknown fields, even in a correctly signed inventory.
+      publish("linux-x86_64", targets["linux-x86_64"], { unexpected: true })
+      expect(check("on").status).toBe(1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("reads the public key the shell is built with", () => {
     const conf = JSON.parse(readFileSync(path.join(root, "src-tauri/tauri.conf.json"), "utf8")) as { plugins: { updater: { pubkey: string } } }
     // Not signed by it, but the key must parse: a malformed key would throw here.
     expect(verifyUpdaterSignature(file, minisign(file, minisignKey().privateKey), conf.plugins.updater.pubkey)).toBe(false)
   })
+})
+
+describe("release download recovery", () => {
+  it("retries the GitHub connection error seen on both Mac runners", async () => {
+    const delays: number[] = []
+    const value = await retryReleaseRead(() => {
+      if (delays.length < 2) throw new Error("error connecting to api.github.com")
+      return "complete"
+    }, async delay => { delays.push(delay) })
+    expect(value).toBe("complete")
+    expect(delays).toEqual([5000, 15000])
+  })
+
+  it.each([["HTTP 503", 3], ["HTTP 403", 1], ["bad signature", 1], ["release not found", 1]] as const)(
+    "fails closed after %s", async (message, attempts) => {
+      let calls = 0
+      await expect(retryReleaseRead(() => {
+        calls++
+        throw new Error(message)
+      }, async () => {})).rejects.toThrow(message)
+      expect(calls).toBe(attempts)
+    },
+  )
 })

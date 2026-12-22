@@ -1,3 +1,4 @@
+import { useDesktopUpdateHold } from "@/lib/offline/update-blockers"
 // The Station: the media view's audio editing panel (AQU-2327). Built from the
 // Media Redesign canvas, board 40 ("Station, one design") and board 40b ("the
 // working build"), element by element: station-spec/spec.md numbers each one,
@@ -333,6 +334,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
   // recording window (StationRecorder.tsx).
   const rec = useStationRecorder(ed, setMessage)
   const recording = rec.phase.kind === "counting" || rec.phase.kind === "recording" || rec.phase.kind === "finishing"
+  useDesktopUpdateHold(recording || unsaved || saving)
   recordingRef.current = recording
   // AQU-2493 (review, Nov 9), finding 13: the ⋯ menu's two new-version items
   // are greyed meanwhile, with the reason.

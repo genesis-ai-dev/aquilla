@@ -1,20 +1,24 @@
+import { fetchIdentity } from "../offline/network-hints"
 import { FRONTIER_BASE } from "./auth";
-import { fetchWithTimeout } from "@/lib/sync/fetch-timeout";
+import { fetchWithTimeout as requestWithTimeout } from "@/lib/sync/fetch-timeout";
 import { UserError } from "@/lib/errors/user-error";
 import { throwIfElevationRequired } from "./elevation";
 import type { MemberGrantResult } from "./members";
 
-/**
- * Default timeout for org/members fetches: 15 s. Errors out as "request timed
- * out after Ns" instead of leaving the UI hung on a "Loading…" spinner
- * indefinitely. Long enough to tolerate a CF Worker cold start, short enough
- * that a true network/worker failure surfaces quickly.
- *
- * AQU-2836: the helper now lives in src/lib/sync/fetch-timeout.ts, with a stall
- * timeout, a total cap and retries for requests that need them (uploads, long
- * reads); every existing import keeps working through this re-export.
- */
-export { fetchWithTimeout }
+// Keep the shared timeout and retry policy. Only identity requests can
+// confirm that sign-in is reachable. Leave progress uploads on the XHR path.
+export const fetchWithTimeout: typeof requestWithTimeout = (url, init = {}, options) => {
+  const opts = typeof options === "number" ? { totalMs: options } : options
+  if (!url.startsWith(FRONTIER_BASE + "/") || opts?.fetchFn || (opts?.stallMs != null && init.body != null)) {
+    return requestWithTimeout(url, init, options)
+  }
+  return requestWithTimeout(url, init, {
+    ...opts,
+    fetchFn: (input, request) => typeof input === "string"
+      ? fetchIdentity(input, request ?? {})
+      : fetch(input, request),
+  })
+}
 
 export interface OrgRole {
   level: number;

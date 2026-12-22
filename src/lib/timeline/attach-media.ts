@@ -11,6 +11,7 @@
 //   • link a media URL: the clip stays at its source and playback streams it —
 //     only timing/metadata is captured, nothing is copied into project storage.
 
+import { protectDesktopWork } from "@/lib/offline/update-work"
 import { v7 as uuidv7 } from "uuid"
 import { mediaSegmentSpecsFromSpeech, wholeRecordingSpecs } from "@/lib/import"
 import { recordMediaImportSeed, buildMediaSeedCells } from "@/lib/audio/auto-transcribe"
@@ -74,7 +75,7 @@ export interface AttachMediaFileOptions {
  * Upload a local clip's bytes and append its media segments to the file.
  * Caller flushes the outbox and revalidates cells afterwards (diarize pattern).
  */
-export async function attachMediaFileToTimeline(
+export const attachMediaFileToTimeline = protectDesktopWork(async function attachMediaFileToTimeline(
   file: File,
   ctx: AttachMediaContext,
   opts: AttachMediaFileOptions = {},
@@ -183,7 +184,7 @@ export async function attachMediaFileToTimeline(
   const film = opts.keepPicture && typeFromName && (await importedMediaType(file, typeFromName)) === "video"
     ? upload.url : undefined
   return { segments: specs.length, lines, ...(film ? { film } : {}) }
-}
+})
 
 /**
  * Attach a remote clip by URL as one whole-clip media segment. Duration is

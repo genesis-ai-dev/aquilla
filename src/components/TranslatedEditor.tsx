@@ -2231,7 +2231,7 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
       )}
       {!idmlConfiguration && <BubbleMenu
         editor={editor}
-        shouldShow={({ editor, from, to }) => editor.isFocused && from !== to}
+        shouldShow={({ editor, from, to }) => !editor.isDestroyed && editor.isFocused && from !== to}
         // AQU-2874: anchor the bubble to the whole editable box, not to the
         // selection's own rect. Anchored to the selection, `placement: "top"`
         // put the bubble on the line ABOVE the selected words — inside the

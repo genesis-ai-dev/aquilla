@@ -102,6 +102,14 @@
     --animate-caret-blink: caret-blink 1.2s ease-out infinite;
     /* Loading cursor (ui/loading-cursor.tsx): a hard terminal-style blink. */
     --animate-cursor-blink: cursor-blink 1s steps(1, end) infinite;
+    /* The emptied card while a project opens: only if the open takes a moment. */
+    --animate-loading-cover: loading-cover 100ms ease-out 120ms backwards;
+}
+
+@keyframes loading-cover {
+  from {
+    opacity: 0;
+  }
 }
 
 @keyframes cursor-blink {

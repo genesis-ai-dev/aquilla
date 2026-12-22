@@ -225,7 +225,7 @@ function EgressBody({
         </div>
       )}
       {data.loading ? (
-        <LoadingPanel label={t("org.egress.loading")} className="min-h-80" />
+        <LoadingPanel label={t("org.egress.loading")} className="min-h-80" lineClassName="p-0" />
       ) : data.error ? (
         <EmptyState
           title={t("org.egress.loadFailed")}

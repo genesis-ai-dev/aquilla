@@ -853,3 +853,17 @@ it("refreshes pending and active tokens when a collection deadline passes", asyn
     expect(mockListCredentials).toHaveBeenCalledTimes(2)
   } finally { vi.useRealTimers() }
 })
+
+it("stops offering the one-time token when a refresh confirms it was revoked elsewhere", async () => {
+  const credential = { ...ASK_CREDENTIAL, id: "just-minted" }
+  mockMintCredential.mockResolvedValue({ token: "aqk_once", credential })
+  render(<ApiTokensSection />)
+  await screen.findByText(ASK_CREDENTIAL.name)
+  fireEvent.click(screen.getByRole("button", { name: "New token" }))
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Replacement" } })
+  fireEvent.click(screen.getByRole("button", { name: "Mint token" }))
+  await screen.findByText("aqk_once")
+  mockListCredentials.mockResolvedValue([{ ...credential, revokedAt: new Date().toISOString() }])
+  await act(async () => { fireEvent(window, new Event("focus")) })
+  await waitFor(() => expect(screen.queryByText("aqk_once")).toBeNull())
+})

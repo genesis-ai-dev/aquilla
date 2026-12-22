@@ -36,14 +36,31 @@ export async function sendTokenExpiryReminders(env: Env): Promise<void> {
   // Dev can contain a copy of production users and has a live mail binding.
   if (env.ENVIRONMENT !== "production" || env.WRANGLER_LOCAL === "1" || !env.EMAIL) return
   const { results } = await env.AQUILLA_PG.prepare(`
-    WITH due AS (${eligible}), batches AS (
+    WITH due AS (${eligible}), owners AS (
       -- A warning about to lapse takes priority over an expiry notice
       -- that still has most of its delivery window left.
-      SELECT owner_id, min(window_end) AS deadline FROM due
+      SELECT owner_id, min(window_end) AS deadline, s.retry_at,
+        CASE WHEN min(window_end) <= now() + interval '5 minutes' THEN 0
+             WHEN min(window_end) <= now() + interval '65 minutes' THEN 1
+             ELSE 2 END AS priority
+      FROM due
       LEFT JOIN token_reminder_state s ON s.user_id = due.owner_id
       WHERE s.sent_on IS DISTINCT FROM (now() AT TIME ZONE 'UTC')::date
         AND (s.retry_at IS NULL OR s.retry_at <= now())
-      GROUP BY owner_id ORDER BY deadline, owner_id LIMIT 20
+      GROUP BY owner_id, s.retry_at
+    ), ranked AS (
+      -- Within each urgency tier, share capacity between first attempts
+      -- and retries. Rotate retries by due time so a persistent failure
+      -- cannot keep jumping ahead of owners still waiting for a retry.
+      SELECT owner_id, deadline, priority,
+        row_number() OVER (
+          PARTITION BY priority, retry_at IS NULL
+          ORDER BY retry_at, deadline, owner_id
+        ) AS position_in_queue
+      FROM owners
+    ), batches AS (
+      SELECT owner_id, deadline FROM ranked
+      ORDER BY priority, position_in_queue, deadline, owner_id LIMIT 20
     ), claimed AS (
       INSERT INTO token_reminder_state (user_id, retry_at)
       SELECT owner_id, now() + CASE WHEN deadline <= now() + interval '65 minutes'

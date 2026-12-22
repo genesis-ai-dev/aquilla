@@ -197,6 +197,14 @@ function OwnerTokens({ jwt }: { jwt: string }) {
   const [connectionCopyError, setConnectionCopyError] = useState(false)
   const connectionInstructions = buildConnectionInstructions(AUTH_BASE, syncWorkerHttpOrigin())
   const [instructionsFor, setInstructionsFor] = useState<ApiCredential | null>(null)
+  // A stale list may predate the mint. Only an explicit revocation
+  // should take away the owner's one chance to copy a new token.
+  useEffect(() => {
+    if (mintResult && credentials?.some(row => row.id === mintResult.credential.id && row.revokedAt)) {
+      setMintResult(null)
+    }
+  }, [credentials, mintResult])
+
   // Instructions can stay open across a revocation, reconnect or deadline.
   useEffect(() => {
     if (!instructionsFor) return

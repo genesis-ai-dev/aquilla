@@ -1289,7 +1289,7 @@ async function deliverPasswordReset(c: Context<AuthHonoEnv>, email: string, retu
     // send failed must all be indistinguishable from here — see the
     // per-branch notes below.
     const genericResponse = { message: "Password reset link sent to your email" }
-    let user: { id: number; username: string; email: string }
+    let user: { id: number; session_version: number; email: string }
     try {
       // [Pen test] Auth & session mgmt (2026-07-20): this endpoint had no
       // limit on how many reset emails could be triggered for one address —
@@ -1316,10 +1316,10 @@ async function deliverPasswordReset(c: Context<AuthHonoEnv>, email: string, retu
       // from the migration source), returning the generic 200 without ever
       // minting a token or sending the reset email.
       const found = await c.env.AQUILLA_PG.prepare(
-        "SELECT id, username, email FROM users WHERE LOWER(email) = LOWER(?) AND NOT password_login_disabled",
+        "SELECT id, session_version, email FROM users WHERE LOWER(email) = LOWER(?) AND NOT password_login_disabled",
       )
         .bind(email)
-        .first<{ id: number; username: string; email: string }>()
+        .first<{ id: number; session_version: number; email: string }>()
       if (!found || throttled) {
         // Don't disclose whether the email is registered, and don't disclose
         // that the request was throttled either — same message either way.
@@ -1381,15 +1381,23 @@ async function deliverPasswordReset(c: Context<AuthHonoEnv>, email: string, retu
           // earlier links, so a stale/leaked older email can't be redeemed.
           // Replace links atomically. A failed insert must leave the previous
           // recovery link usable. Release the account lock before sending.
-          await accountMutation(db, user.id, async tx => {
+          const issued = await accountMutation(db, user.id, async tx => {
+            // This deferred request may predate a change of email or login
+            // method. Leave any newer recovery link intact in that case.
+            const current = await tx.prepare(
+              "SELECT username FROM users WHERE id = ? AND email = ? AND session_version = ? AND NOT password_login_disabled",
+            ).bind(user.id, user.email, user.session_version).first<{ username: string }>()
+            if (!current) return null
             await tx.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(user.id).run()
             await tx.prepare(
               `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, email_at_issue)
                VALUES (?, ?, ?, ?)`,
             ).bind(user.id, tokenHash, expiresAt.toISOString(), user.email).run()
+            return current
           })
+          if (!issued) return
 
-          const encodedUsername = encodeURIComponent(user.username)
+          const encodedUsername = encodeURIComponent(issued.username)
           const baseUrl = c.env.BASE_URL || "https://aquilla.app"
           const returnTo = passwordResetReturnTo(return_to)
           const resetUrl = `${baseUrl}/reset-password?token=${token}&username=${encodedUsername}`

@@ -356,3 +356,35 @@ it("does not spend every batch slot on undeliverable placeholders", async () => 
   expect(send).toHaveBeenCalledOnce()
   expect(send.mock.calls[0][0].to).toEqual([email])
 })
+
+async function seedFullBatch(minutes: number) {
+  await db.prepare(`INSERT INTO users (id,username,email,password_hash,email_verified_at)
+    SELECT i, 'early' || i, 'early' || i || '@aquilla.app', 'fixture', now() FROM generate_series(2,21) i`).run()
+  await db.prepare(`INSERT INTO api_credentials (id,user_id,name,token_prefix,token_hash,mode,expires_at)
+    SELECT gen_random_uuid(),id::text,'personal','other_' || id,'hash_' || id,'ask',now() + ?::int * interval '1 minute'
+    FROM users WHERE id > 1`).bind(minutes).run()
+}
+
+it.each([false, true])("keeps a full batch of recurring failures from starving another owner (already retrying %s)", async retrying => {
+  await db.prepare("UPDATE api_credentials SET expires_at = now() + interval '15 minutes'").run()
+  await seedFullBatch(10)
+  for (let i = 0; i < 20; i++) send.mockRejectedValueOnce(new Error("temporary rejection"))
+  await run()
+  expect(send).toHaveBeenCalledTimes(20)
+  expect(send.mock.calls.some(([message]) => message.to[0] === email)).toBe(false)
+  // Make the failed batch due for its next attempt.
+  await db.prepare("UPDATE token_reminder_state SET retry_at = now() - interval '1 minute'").run()
+  if (retrying) await db.prepare("INSERT INTO token_reminder_state (user_id,retry_at) VALUES (1,now() - interval '6 minutes')").run()
+  await run()
+  expect(send).toHaveBeenCalledTimes(40)
+  expect(send.mock.calls.some(([message]) => message.to[0] === email)).toBe(true)
+})
+
+it("does not displace final attempts for a retry that can wait for the next sweep", async () => {
+  await db.prepare("UPDATE api_credentials SET expires_at = now() + interval '25 minutes'").run()
+  await db.prepare("INSERT INTO token_reminder_state (user_id,retry_at) VALUES (1,now() - interval '1 minute')").run()
+  await seedFullBatch(2)
+  await run()
+  expect(send).toHaveBeenCalledTimes(20)
+  expect(send.mock.calls.some(([message]) => message.to[0] === email)).toBe(false)
+})

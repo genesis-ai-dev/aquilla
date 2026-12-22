@@ -11,18 +11,18 @@ const settings = "/preferences/api-tokens"
 
 export function TokenExpiryBanner({ jwt }: { jwt: string }) {
   const managing = useLocation().pathname === settings
-  const [notices, setNotices] = useState<ExpiryNotices | null>(null)
+  const [notices, setNotices] = useState<(ExpiryNotices & { deadline?: number }) | null>(null)
   const [revision, setRevision] = useState(0)
-  const expiry = notices?.next?.expiresAt
+  const expiry = notices?.deadline
 
   // Retire stale advance text even if an offline refresh cannot replace it.
   // Only the server can confirm which expired credentials remain actionable.
   useEffect(() => {
     if (!expiry) return
-    const delay = Date.parse(expiry) - Date.now()
+    const delay = expiry - Date.now()
     if (delay <= 0) return
     const timer = window.setTimeout(() => {
-      setNotices(current => current?.next?.expiresAt === expiry ? { ...current, next: null } : current)
+      setNotices(current => current?.deadline === expiry ? { ...current, next: null, deadline: undefined } : current)
       setRevision(value => value + 1)
     }, delay + 100)
     return () => window.clearTimeout(timer)
@@ -45,10 +45,20 @@ export function TokenExpiryBanner({ jwt }: { jwt: string }) {
         // Keep confirmed expiries if an advance deadline passed in transit
         // or cannot be parsed. Retry once to avoid looping on clock skew.
         for (let attempt = 0; attempt < 2; attempt++) {
+          const started = Date.now()
           const result = await nextTokenExpiry(jwt)
           if (cancelled || request !== latest) return
-          if (!result.next || Date.parse(result.next.expiresAt) > Date.now()) {
+          if (!result.next) {
             setNotices(result)
+            return
+          }
+          // Keep the real date for display. Use the server countdown for
+          // scheduling even when the device clock is hours off. Starting
+          // at request time conservatively includes time spent in transit.
+          const timestamp = Date.parse(result.next.expiresAt)
+          const deadline = result.next.remainingMs === undefined ? timestamp : started + result.next.remainingMs
+          if (Number.isFinite(timestamp) && Number.isFinite(deadline) && deadline > Date.now()) {
+            setNotices({ ...result, deadline })
             return
           }
           setNotices({ ...result, next: null })

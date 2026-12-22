@@ -611,3 +611,32 @@ it("preserves the last working link when saving a replacement fails", async () =
     await db.prepare("ALTER TABLE password_reset_tokens DROP CONSTRAINT reject_new_link").run()
   }
 })
+
+it.each(["address", "password method", "session version"])("discards queued recovery work when the %s changes before the lock", async change => {
+  const db = env.AQUILLA_PG
+  const email = "queued@aquilla.app"
+  expect((await register("queued", email, "old-password-1")).status).toBe(200)
+  const send = vi.fn(async () => ({ messageId: "mock" }))
+  const transaction = db.transaction!.bind(db)
+  const spy = vi.spyOn(db, "transaction").mockImplementationOnce(async work => {
+    await db.prepare(change === "address"
+      ? "UPDATE users SET email = 'updated@aquilla.app' WHERE username = 'queued'"
+      : change === "password method"
+        ? "UPDATE users SET password_login_disabled = true WHERE username = 'queued'"
+        : "UPDATE users SET session_version = session_version + 1 WHERE username = 'queued'").run()
+    await seedToken("queued", "newer-link", new Date(Date.now() + 3600000).toISOString())
+    return transaction(work)
+  })
+  try {
+    const response = await app.request("/api/v2/auth/password-reset/request", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }),
+    }, { ...env, EMAIL: { send } })
+    expect(response.status).toBe(200)
+    expect(spy).toHaveBeenCalled()
+    expect(await db.prepare("SELECT token_hash FROM password_reset_tokens").all().then(r => r.results))
+      .toEqual([{ token_hash: await sha256Hex("newer-link") }])
+    expect(send).not.toHaveBeenCalled()
+  } finally {
+    spy.mockRestore()
+  }
+})

@@ -182,3 +182,14 @@ it("retries a failed startup check while the owner is working without a focus ch
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
   expect(screen.getByRole("status")).toHaveTextContent("expires on")
 })
+
+it.each([-2, 2])("uses the server countdown when the device clock differs by %i hours", async offset => {
+  vi.useFakeTimers()
+  const upcoming = { ...notice(offset).next, remainingMs: 5000, days: 1 as const }
+  lookup.mockResolvedValueOnce({ next: upcoming }).mockResolvedValue({ next: null, expired: [expired] })
+  render(app())
+  await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+  expect(screen.getByRole("status")).toHaveTextContent(/aqk_example.*Replace it/)
+  await act(async () => { await vi.advanceTimersByTimeAsync(5100) })
+  expect(screen.getByRole("status")).toHaveTextContent(/has expired/)
+})

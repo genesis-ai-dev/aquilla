@@ -31,6 +31,7 @@ import { Hono, type Context } from "hono"
 import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import { sha256Hex } from "../../../db/shared/api-credentials"
+import { accountMutation } from "../lib/account-mutation"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { isPlatformAdminEmail, parseAdminEmails } from "../middleware/platform-admin"
 import { auditMembershipChange } from "../services/admin-audit"
@@ -135,14 +136,16 @@ async function mintAccountLink(
   origin: "account_setup" | "rescue" | null,
 ): Promise<string> {
   const token = crypto.randomUUID()
-  // A new link supersedes every earlier one for the account.
-  await env.AQUILLA_PG.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(user.id).run()
-  await env.AQUILLA_PG.prepare(
-    `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, email_at_issue, origin)
-     VALUES (?, ?, ?, ?, ?)`,
-  )
-    .bind(user.id, await sha256Hex(token), new Date(Date.now() + ACCOUNT_LINK_TTL_MS[origin ?? "rescue"]).toISOString(), user.email, origin)
-    .run()
+  const hash = await sha256Hex(token)
+  const expiresAt = new Date(Date.now() + ACCOUNT_LINK_TTL_MS[origin ?? "rescue"]).toISOString()
+  // Serialize with self-service resets and keep the previous link if saving fails.
+  await accountMutation(env.AQUILLA_PG, user.id, async tx => {
+    await tx.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(user.id).run()
+    await tx.prepare(
+      `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, email_at_issue, origin)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).bind(user.id, hash, expiresAt, user.email, origin).run()
+  })
   const base = env.BASE_URL || "https://aquilla.app"
   return `${base}/reset-password?token=${token}&username=${encodeURIComponent(user.username)}`
     + (origin === "account_setup" ? "&setup=1" : "")

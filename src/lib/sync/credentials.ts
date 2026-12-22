@@ -12,6 +12,7 @@ import { fetchWithTimeout } from "../frontier/orgs"
 export interface TokenExpiry {
   id: string
   days: 1 | 7
+  remainingMs?: number
   count?: number
   others?: { id: string; days: 1 | 7 }[]
   expiresAt: string

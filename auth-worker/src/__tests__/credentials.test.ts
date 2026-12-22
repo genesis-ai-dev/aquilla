@@ -575,7 +575,7 @@ it("shows only the signed-in user's next active expiry even without a usable ema
   expect(await read()).toEqual({ next: null })
   const first = await issue("alice", 7)
   await env.AQUILLA_PG.prepare("UPDATE users SET email = 'invalid' WHERE id = 1").run()
-  expect(await read()).toEqual({ next: { id: first.id, days: 7, prefix: first.tokenPrefix, expiresAt: first.expiresAt, oauth: false } })
+  expect(await read()).toEqual({ next: { id: first.id, days: 7, prefix: first.tokenPrefix, expiresAt: first.expiresAt, remainingMs: expect.any(Number), oauth: false } })
   const sooner = await issue("alice", 1)
   const others = [{ id: first.id, days: 7 }]
   expect(await read()).toMatchObject({ next: { prefix: sooner.tokenPrefix, count: 2, others } })
@@ -587,7 +587,7 @@ it("shows only the signed-in user's next active expiry even without a usable ema
   const unseen = await issue("alice", 1)
   expect(await read()).toEqual({ next: null })
   await env.AQUILLA_PG.prepare("UPDATE token_reminder_state SET dismissed_at = now() - interval '25 hours'").run()
-  expect(await read()).toEqual({ next: { id: unseen.id, days: 1, prefix: unseen.tokenPrefix, expiresAt: unseen.expiresAt, oauth: false } })
+  expect(await read()).toEqual({ next: { id: unseen.id, days: 1, prefix: unseen.tokenPrefix, expiresAt: unseen.expiresAt, remainingMs: expect.any(Number), oauth: false } })
 })
 
 it("directs seven-day reminders to the contributor who owns the token, not the project owner or other members", async () => {
@@ -701,7 +701,7 @@ it("uses one database snapshot for both sides of the expiry deadline", async () 
   try {
     const result = await (await app.request("/api/v2/credentials/next-expiry", { headers }, env)).json()
     expect(result).toEqual({
-      next: { id: upcoming.id, days: 1, prefix: upcoming.tokenPrefix, expiresAt: upcoming.expiresAt, oauth: false },
+      next: { id: upcoming.id, days: 1, prefix: upcoming.tokenPrefix, expiresAt: upcoming.expiresAt, remainingMs: expect.any(Number), oauth: false },
       expired: [{ id: older.id, prefix: older.tokenPrefix, oauth: false, retried: false }],
     })
     expect(spy.mock.calls.filter(([sql]) => sql.includes("FROM api_credentials"))).toHaveLength(1)
@@ -722,13 +722,15 @@ it.each(["expired", "revoked", "next milestone"])("ignores an outdated advance d
   if (change === "next milestone") await db.prepare("UPDATE api_credentials SET expires_at = now() + interval '12 hours'").run()
   if (change === "revoked") await db.prepare("UPDATE api_credentials SET revoked_at = now()").run()
   await mint("alice", { name: "new", mode: "ask", expiresAt })
-  const current = await read()
-  expect(current).not.toEqual({ next: null })
+  const current = await read() as { next: { remainingMs: number } }
+  expect(current.next.remainingMs).toBeGreaterThan(0)
   const response = await app.request("/api/v2/credentials/dismiss-notices", {
     headers, method: "POST", body: JSON.stringify({ ids: [], upcoming: { id: credential.id, days: 7 } }),
   }, env)
   expect(response.status).toBe(200)
-  expect(await read()).toEqual(current)
+  const after = await read() as typeof current
+  expect(after.next.remainingMs).toBeLessThanOrEqual(current.next.remainingMs)
+  expect(after).toEqual({ ...current, next: { ...current.next, remainingMs: expect.any(Number) } })
 })
 
 it("keeps a missed seven-day banner available between milestones without adding email or repeating a dismissal", async () => {
@@ -794,4 +796,49 @@ it.each([30, 90])("uses the selected %i day preset even when a client's clock is
 it("rejects an unknown lifetime instead of creating a permanent token", async () => {
   await seedUser(1, "alice")
   expect((await mint("alice", { name: "replacement", mode: "ask", lifetimeDays: 0 })).status).toBe(400)
+})
+
+it("matches the owner banner and digest to each credential's lifecycle and delivery history", async () => {
+  await seedUser(1, "matrix")
+  const db = env.AQUILLA_PG
+  await db.prepare("UPDATE users SET email = 'matrix+owner@aquilla.app', email_verified_at = now() WHERE id = 1").run()
+  // Hours from now, advance milestone visible in the app, email due this sweep.
+  const windows = [
+    [null, null, null], [169, null, null], [167, 7, 7], [145, 7, 7],
+    [143, 7, null], [25, 7, null], [23, 1, 1], [1, 1, 1],
+    [-1, null, 0], [-23, null, 0], [-25, null, null],
+  ] as const
+  const cases = []
+  const upcoming: string[] = [], expired: string[] = [], mailed: string[] = []
+  for (const [hours, advance, due] of windows) {
+    for (const state of ["active", "revoked", "acknowledged", "dismiss7", "dismiss1", "dismissExpired"]) {
+      for (const previous of [null, 7, 1, 0]) {
+        const id = crypto.randomUUID()
+        const prefix: string = "aqk_" + String(cases.length).padStart(4, "0")
+        cases.push({ id, hours, state, previous, prefix })
+        if (state === "revoked") continue
+        if (hours !== null && hours < 0 && state !== "dismissExpired") expired.push(id)
+        if (advance && state !== "acknowledged" && state !== "dismiss" + advance) upcoming.push(id)
+        if (due !== null && (previous === null || previous > due) &&
+            (due === 0 || state !== "acknowledged")) mailed.push(prefix)
+      }
+    }
+  }
+  await db.prepare(`INSERT INTO api_credentials (id,user_id,name,token_prefix,token_hash,mode,created_at,
+      expires_at,revoked_at,acknowledged_at,advance_dismissed_days,expiry_dismissed_at,reminder_days)
+    SELECT id,'1','fixture',prefix,prefix,'ask',now() - interval '80 days',now() + hours * interval '1 hour',
+      CASE WHEN state = 'revoked' THEN now() END, CASE WHEN state = 'acknowledged' THEN now() END,
+      CASE state WHEN 'dismiss7' THEN 7 WHEN 'dismiss1' THEN 1 END,
+      CASE WHEN state = 'dismissExpired' THEN now() END,previous
+    FROM jsonb_to_recordset(?::jsonb) AS sample(id uuid, hours int, state text, previous int, prefix text)`)
+    .bind(JSON.stringify(cases)).run()
+  const headers = authHeader(await jwtFor("matrix"))
+  const response = await app.request("/api/v2/credentials/next-expiry", { headers }, env)
+  const result = await response.json() as { next: { id: string; others: { id: string }[] }; expired: { id: string }[] }
+  expect([result.next.id, ...result.next.others.map(item => item.id)].sort()).toEqual(upcoming.sort())
+  expect(result.expired.map(item => item.id).sort()).toEqual(expired.sort())
+  const send = vi.fn(async (_message: { text?: string }) => ({ messageId: "mock" }))
+  await sendTokenExpiryReminders({ ...env, ENVIRONMENT: "production", WRANGLER_LOCAL: "0", EMAIL: { send } })
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0][0].text?.match(/aqk_\d{4}/g)?.sort()).toEqual(mailed.sort())
 })

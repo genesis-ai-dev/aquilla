@@ -386,12 +386,14 @@ credentials.get("/next-expiry", authMiddleware, async c => {
              AND c.advance_dismissed_days IS DISTINCT FROM (${advanceWindow}))
          )
     )
-    SELECT id, prefix, oauth, expires_at, expired, days, extract(epoch FROM expiry_failed_at)::text AS failure_version
+    SELECT id, prefix, oauth, expires_at, expired, days,
+           ceil(extract(epoch FROM expires_at - now()) * 1000)::float8 AS remaining_ms,
+           extract(epoch FROM expiry_failed_at)::text AS failure_version
       FROM visible
      ORDER BY expiry_failed_at DESC NULLS LAST, CASE WHEN expired THEN expires_at END DESC, expires_at, id
   `).bind(String(c.get("user").id)).all<{
     id: string; prefix: string; oauth: boolean; expires_at: string; expired: boolean
-    failure_version: string | null; days: 1 | 7 | null
+    remaining_ms: number; failure_version: string | null; days: 1 | 7 | null
   }>()
   // Keep the daily limit owner-wide. Only the milestones represented by this
   // snapshot can stay dismissed beyond today, even if a stale tab submits it.
@@ -404,7 +406,7 @@ credentials.get("/next-expiry", authMiddleware, async c => {
   return c.json({
     ...(expired.length ? { expired } : {}),
     next: next ? {
-      id: next.id, days: next.days, expiresAt: next.expires_at, prefix: next.prefix, oauth: next.oauth,
+      id: next.id, days: next.days, remainingMs: next.remaining_ms, expiresAt: next.expires_at, prefix: next.prefix, oauth: next.oauth,
       ...(others.length ? { count: others.length + 1, others: others.map(({ id, days }) => ({ id, days })) } : {}),
     } : null,
   })

@@ -421,3 +421,17 @@ describe("GET /api/v2/orgs/:orgId/accounts — which accounts the caller may res
     expect((await list("tom")).status).toBe(403)
   })
 })
+
+it("keeps the working setup link when an organization rescue link cannot be saved", async () => {
+  await seedOrg()
+  const { id, sent } = await createNia()
+  const first = linkParts(sent[0].text)
+  const db = env.AQUILLA_PG
+  await db.prepare("ALTER TABLE password_reset_tokens ADD CONSTRAINT reject_rescue CHECK (origin IS DISTINCT FROM 'rescue')").run()
+  try {
+    expect((await rescue("wendi", id)).status).toBe(500)
+    expect((await redeem(first.token, first.username, "usable-password-1")).status).toBe(200)
+  } finally {
+    await db.prepare("ALTER TABLE password_reset_tokens DROP CONSTRAINT reject_rescue").run()
+  }
+})

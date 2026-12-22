@@ -411,6 +411,7 @@ const LEDGER: Record<string, LedgerState> = {
   "org-access-lanes.ts": "decides", // AQU-2322 (one lane grant row at a time; projectElevationDenial after the visibility gate)
   "org-access.ts": "decides", // AQU-2318 follow-up (pending invites on the access tree, gated like the invite lists)
   "org-files.ts": "decides", // orgLevelWithoutUnelevatedAdmin + roleWithoutUnelevatedAdmin on org files tree & project subscriptions
+  "org-fonts.ts": "decides", // the org's licensed font files: orgLevelWithoutUnelevatedAdmin for members, roleWithoutUnelevatedAdmin for a project-only reader
   "org-settings.ts": "decides", // D7 (the org's live vendor keys)
   "orgs.ts": "decides",
   "project-members.ts": "decides", // AQU-1322's original eleven
@@ -847,8 +848,11 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
     // writes one voice or cast item at a time, and takes the de-escalated role
     // before the gates the settings PATCH applies to ttsSettings; 38 of 61.
     // 12-16: org-files.ts added, deciding on arrival (orgLevelWithoutUnelevatedAdmin + roleWithoutUnelevatedAdmin); 39 of 62.
+    // 12-18: org-fonts.ts added, deciding on arrival: licensed font files are
+    // read by org and project members only, and platform power reads or writes
+    // them only while elevated; 40 of 63.
     expect({ decides: tally("decides"), delegates: tally("delegates"), undecided: tally("undecided") })
-      .toEqual({ decides: 31, delegates: 8, undecided: 23 })
+      .toEqual({ decides: 32, delegates: 8, undecided: 23 })
     expect(tally("decides") + tally("delegates") + tally("undecided")).toBe(
       Object.keys(LEDGER).length,
     )

@@ -22696,11 +22696,15 @@ export function ProjectWorkspace() {
                   kind={activeDocumentPreviewKind}
                   projectId={project.id}
                   fileId={activeFileId}
+                  fileName={activeFile?.name}
+                  orgId={project.orgId}
                   lane={activeLane}
                   targetLanguage={laneLanguageCodeForTag(activeLane, laneRows)}
                   cells={legacyCells}
                   cellsLoading={cellsLoading}
                   getToken={getTokenForFile}
+                  activeCellId={focusedCellId}
+                  onJumpToCell={jumpToCellId}
                   onClose={() => selectRightRailPanel(null)}
                 />
                 </Suspense>

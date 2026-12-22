@@ -3601,3 +3601,20 @@ CREATE INDEX IF NOT EXISTS idx_org_file_project_uses_org
 
 CREATE INDEX IF NOT EXISTS idx_org_file_project_uses_project
     ON org_file_project_uses (project_id);
+
+-- 0232_org_fonts.sql: the organization font library for the paged InDesign preview.
+CREATE TABLE IF NOT EXISTS org_fonts (
+    id              TEXT PRIMARY KEY,
+    org_id          BIGINT NOT NULL,
+    postscript_name TEXT NOT NULL,
+    family          TEXT NOT NULL,
+    style           TEXT NOT NULL,
+    r2_key          TEXT NOT NULL,
+    content_sha256  TEXT NOT NULL,
+    byte_size       BIGINT NOT NULL,
+    uploaded_by     BIGINT NOT NULL,
+    uploaded_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_org_fonts_org_postscript
+    ON org_fonts (org_id, lower(postscript_name));

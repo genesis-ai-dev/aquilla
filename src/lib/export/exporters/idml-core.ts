@@ -143,7 +143,16 @@ export class IdmlWebExportError extends Error {
   }
 }
 
-interface CellContract {
+/**
+ * What one cell says about its part of the package: where it goes, and the
+ * text of each of its slots once the target has passed the anchor proof and
+ * the partner's normalizer.
+ *
+ * This is the export's per-cell step, and the paged preview's too
+ * (src/lib/document-preview/paged/patches.ts): the preview draws the slot
+ * texts this returns, so a page never shows words the download would not hold.
+ */
+export interface IdmlCellContract {
   readonly cell: RoundTripCell
   readonly locator: IdmlLocator
   readonly metadata: IdmlFormatMetadataV2
@@ -163,11 +172,11 @@ function buildTranslations(
 ): { translations: readonly IdmlTranslation[]; omitted: readonly IdmlOmittedTranslation[] } {
   const translations: IdmlTranslation[] = []
   const omitted: IdmlOmittedTranslation[] = []
-  const groups = new Map<string, CellContract[]>()
+  const groups = new Map<string, IdmlCellContract[]>()
 
   for (const cell of cells) {
     if (isUserAddedLine(cell)) continue
-    const contract = cellContract(cell, normalizeTargetHtml)
+    const contract = idmlCellContract(cell, normalizeTargetHtml)
     if (contract.rejoin) {
       const key = idmlRejoinGroupKey(contract.locator)
       groups.set(key, [...(groups.get(key) ?? []), contract])
@@ -201,7 +210,7 @@ function buildTranslations(
   return { translations, omitted }
 }
 
-function omittedTranslation(contract: CellContract): IdmlOmittedTranslation {
+function omittedTranslation(contract: IdmlCellContract): IdmlOmittedTranslation {
   const { cell } = contract
   const source = cell.original.replace(/\s+/g, " ").trim()
   return {
@@ -223,7 +232,7 @@ function packageParagraph(
 }
 
 function mergeSlicedUnit(
-  group: readonly CellContract[],
+  group: readonly IdmlCellContract[],
   units: readonly IdmlTranslationUnit[],
 ): IdmlTranslation | null {
   const siblings = [...group].sort((left, right) => rejoinOf(left).index - rejoinOf(right).index)
@@ -290,7 +299,7 @@ function ownerUnit(
   return owner
 }
 
-function rejoinOf(contract: CellContract): IdmlRejoinMetadata {
+function rejoinOf(contract: IdmlCellContract): IdmlRejoinMetadata {
   if (!contract.rejoin) {
     throw new IdmlWebExportError(
       `Cell ${cellLabel(contract.cell)} lost the record of which note block it belongs to. Re-import the original IDML to repair it.`,
@@ -303,10 +312,11 @@ function cellLabel(cell: RoundTripCell): string {
   return cell.cellLabel ?? cell.id
 }
 
-function cellContract(
+/** Throws `IdmlWebExportError` for a cell the export would refuse. */
+export function idmlCellContract(
   cell: RoundTripCell,
   normalizeTargetHtml?: ExportIdmlBytesOptions["normalizeTargetHtml"],
-): CellContract {
+): IdmlCellContract {
   const metadata = idmlMetadata(cell.metadata)
   const locator = idmlLocator(cell.metadata)
   if (!metadata || !locator) {
@@ -394,7 +404,7 @@ function untranslatedContract(
   locator: IdmlLocator,
   metadata: IdmlFormatMetadataV2,
   rejoin: IdmlRejoinMetadata | undefined,
-): CellContract {
+): IdmlCellContract {
   return {
     cell,
     locator,
@@ -414,7 +424,8 @@ function idmlMetadata(metadata: RoundTripCell["metadata"]): IdmlFormatMetadataV2
   return candidate as unknown as IdmlFormatMetadataV2
 }
 
-function idmlLocator(metadata: RoundTripCell["metadata"]): IdmlLocator | undefined {
+/** The package locator a cell was imported with, from either place an importer has stored it. */
+export function idmlLocator(metadata: RoundTripCell["metadata"]): IdmlLocator | undefined {
   if (!isRecord(metadata)) return undefined
   const aquillaImport = metadata.aquillaImport
   const candidate = isRecord(aquillaImport)

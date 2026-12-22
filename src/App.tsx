@@ -209,6 +209,9 @@ const OrgSettingsAirtable = lazy(() =>
 const OrgSettingsRules = lazy(() =>
   import("@/pages/Settings").then((m) => ({ default: m.OrgSettingsRules })),
 )
+const OrgSettingsFonts = lazy(() =>
+  import("@/pages/Settings").then((m) => ({ default: m.OrgSettingsFonts })),
+)
 const OrgSettingsKnowledge = lazy(() =>
   import("@/pages/Settings").then((m) => ({ default: m.OrgSettingsKnowledge })),
 )
@@ -585,6 +588,7 @@ function AppRoutes() {
               project's Living Memory pane. */}
           <Route path="settings/rules" element={<OrgLazyRoute><OrgSettingsRules /></OrgLazyRoute>} />
           <Route path="settings/knowledge" element={<OrgLazyRoute><OrgSettingsKnowledge /></OrgLazyRoute>} />
+          <Route path="settings/fonts" element={<OrgLazyRoute><OrgSettingsFonts /></OrgLazyRoute>} />
           <Route path="settings/monday" element={<OrgLazyRoute><OrgSettingsMonday /></OrgLazyRoute>} />
           <Route path="settings/airtable" element={<OrgLazyRoute><OrgSettingsAirtable /></OrgLazyRoute>} />
         </Route>

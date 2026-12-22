@@ -10,7 +10,7 @@
 import { ROLE } from "@/lib/frontier/roles"
 import type { OrgSettingsSection } from "./constants"
 
-export type OrgSettingsPage = OrgSettingsSection | "rules" | "knowledge"
+export type OrgSettingsPage = OrgSettingsSection | "rules" | "knowledge" | "fonts"
 
 /** The lowest org role that can change each page. Mirrors each page's own
  *  write gate (and the server's): Security's floors are the Owner's alone,
@@ -23,6 +23,7 @@ export const ORG_SETTINGS_EDIT_FLOOR: Record<OrgSettingsPage, number> = {
   providers: ROLE.MAINTAINER,
   rules: ROLE.MAINTAINER,
   knowledge: ROLE.MAINTAINER,
+  fonts: ROLE.MAINTAINER,
   monday: ROLE.MAINTAINER,
   airtable: ROLE.MAINTAINER,
 }

@@ -577,16 +577,17 @@ it("shows only the signed-in user's next active expiry even without a usable ema
   await env.AQUILLA_PG.prepare("UPDATE users SET email = 'invalid' WHERE id = 1").run()
   expect(await read()).toEqual({ next: { id: first.id, days: 7, prefix: first.tokenPrefix, expiresAt: first.expiresAt, oauth: false } })
   const sooner = await issue("alice", 1)
-  expect(await read()).toMatchObject({ next: { prefix: sooner.tokenPrefix, count: 2 } })
+  const others = [{ id: first.id, days: 7 }]
+  expect(await read()).toMatchObject({ next: { prefix: sooner.tokenPrefix, count: 2, others } })
   const response = await app.request("/api/v2/credentials/dismiss-notices", {
-    headers, method: "POST", body: JSON.stringify({ ids: [], upcoming: { id: sooner.id, days: 1 } }),
+    headers, method: "POST", body: JSON.stringify({ ids: [], upcoming: { id: sooner.id, days: 1, others } }),
   }, env)
   expect(response.status).toBe(200)
   expect(await read()).toEqual({ next: null })
-  await issue("alice", 1)
+  const unseen = await issue("alice", 1)
   expect(await read()).toEqual({ next: null })
   await env.AQUILLA_PG.prepare("UPDATE token_reminder_state SET dismissed_at = now() - interval '25 hours'").run()
-  expect(await read()).toMatchObject({ next: { count: 3 } })
+  expect(await read()).toEqual({ next: { id: unseen.id, days: 1, prefix: unseen.tokenPrefix, expiresAt: unseen.expiresAt, oauth: false } })
 })
 
 it("directs seven-day reminders to the contributor who owns the token, not the project owner or other members", async () => {
@@ -753,4 +754,28 @@ it("keeps a missed seven-day banner available between milestones without adding 
   expect(await read()).toEqual({ next: null })
   await db.prepare("UPDATE api_credentials SET expires_at = now() + interval '12 hours'").run()
   expect(await read()).toMatchObject({ next: { id: credential.id, days: 1 } })
+})
+
+it("does not dismiss an unseen deadline or let another tab replay yesterday's dismissal", async () => {
+  await seedUser(1, "alice")
+  const db = env.AQUILLA_PG
+  const headers = authHeader(await jwtFor("alice"))
+  const read = async () => (await app.request("/api/v2/credentials/next-expiry", { headers }, env)).json()
+  async function issue(name: string) {
+    const expiresAt = new Date(Date.now() + 7 * 86400_000).toISOString()
+    return (await (await mint("alice", { name, mode: "ask", expiresAt })).json() as CreateResponse).credential
+  }
+  const first = await issue("first")
+  expect(await read()).toMatchObject({ next: { id: first.id } })
+  const later = await issue("later")
+  const dismiss = () => app.request("/api/v2/credentials/dismiss-notices", {
+    headers, method: "POST", body: JSON.stringify({ ids: [], upcoming: { id: first.id, days: 7 } }),
+  }, env)
+  expect((await dismiss()).status).toBe(200)
+  expect(await read()).toEqual({ next: null })
+  await db.prepare("UPDATE token_reminder_state SET dismissed_at = now() - interval '25 hours'").run()
+  await db.prepare("UPDATE api_credentials SET created_at = now() - interval '85 days', expires_at = now() + interval '5 days'").run()
+  expect(await read()).toMatchObject({ next: { id: later.id } })
+  expect((await dismiss()).status).toBe(200)
+  expect(await read()).toMatchObject({ next: { id: later.id } })
 })

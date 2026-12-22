@@ -1991,6 +1991,7 @@ CREATE TABLE IF NOT EXISTS api_credentials (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at   TIMESTAMPTZ,
     acknowledged_at TIMESTAMPTZ,
+    advance_dismissed_days SMALLINT,
     expiry_dismissed_at TIMESTAMPTZ,
     expiry_failed_at TIMESTAMPTZ,
     reminder_days SMALLINT,

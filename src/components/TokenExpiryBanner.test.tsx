@@ -67,7 +67,8 @@ it("stays quiet offline and checks again on reconnect", async () => {
 const expired = { id: "cred1", prefix: "aqk_example", retried: false, oauth: false }
 
 it("shows one dismissal for expired tokens, links to settings, and saves only the displayed IDs", async () => {
-  lookup.mockResolvedValueOnce({ next: { ...notice(24).next, count: 3 }, expired: [expired, { ...expired, id: "cred2", oauth: true }] }).mockResolvedValue({ next: null })
+  const others = [{ id: "second", days: 1 as const }, { id: "third", days: 7 as const }]
+  lookup.mockResolvedValueOnce({ next: { ...notice(24).next, count: 3, others }, expired: [expired, { ...expired, id: "cred2", oauth: true }] }).mockResolvedValue({ next: null })
   render(app())
   expect(await screen.findByRole("status")).toHaveTextContent(/expired API tokens.*New token.*Reconnect/)
   expect(screen.getByRole("status")).toHaveTextContent(/3 API tokens are expiring soon/)
@@ -75,7 +76,7 @@ it("shows one dismissal for expired tokens, links to settings, and saves only th
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull())
   expect(updateTokenNotice).toHaveBeenCalledWith("alice", {
-    ids: ["cred1", "cred2"], upcoming: { id: "upcoming", days: 1 },
+    ids: ["cred1", "cred2"], upcoming: { id: "upcoming", days: 1, others },
   })
 })
 

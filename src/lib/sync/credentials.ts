@@ -12,6 +12,7 @@ export interface TokenExpiry {
   id: string
   days: 1 | 7
   count?: number
+  others?: { id: string; days: 1 | 7 }[]
   expiresAt: string
   prefix: string
   oauth: boolean
@@ -31,7 +32,7 @@ export async function nextTokenExpiry(jwt: string): Promise<ExpiryNotices> {
 type NoticeAction = { id: string; acknowledged: boolean } | {
   ids: string[]
   failureVersions?: Record<string, string>
-  upcoming?: Pick<TokenExpiry, "id" | "days">
+  upcoming?: Pick<TokenExpiry, "id" | "days" | "others">
 }
 
 export async function updateTokenNotice(jwt: string, action: NoticeAction) {

@@ -95,7 +95,7 @@ export function TokenExpiryBanner({ jwt }: { jwt: string }) {
       )
       await updateTokenNotice(jwt, {
         ids,
-        ...(next ? { upcoming: { id: next.id, days: next.days } } : {}),
+        ...(next ? { upcoming: { id: next.id, days: next.days, others: next.others } } : {}),
         ...(Object.keys(failureVersions).length ? { failureVersions } : {}),
       })
       setNotices(null)

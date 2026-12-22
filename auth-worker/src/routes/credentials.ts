@@ -326,17 +326,29 @@ const advanceWindow = `CASE
     AND c.created_at < c.expires_at - interval '144 hours' THEN 7
 END`
 
+const milestone = z.object({ id: z.string().uuid(), days: z.union([z.literal(1), z.literal(7)]) })
+
 // A dismissed expiry can reopen on failed use. Match the version the user
 // saw so a stale tab cannot clear that newer warning or snooze it for the day.
 credentials.post("/dismiss-notices", authMiddleware, zValidator("json", z.object({
   ids: z.array(z.string().uuid()),
-  upcoming: z.object({ id: z.string().uuid(), days: z.union([z.literal(1), z.literal(7)]) }).optional(),
+  upcoming: milestone.extend({ others: z.array(milestone).optional() }).optional(),
   failureVersions: z.record(z.string().uuid(), z.string()).optional(),
 })), async c => {
   const { ids, failureVersions, upcoming } = c.req.valid("json")
+  const advances = upcoming ? [upcoming, ...(upcoming.others ?? [])] : []
+  const milestones = Object.fromEntries(advances.map(item => [item.id, item.days]))
   const seen = Object.fromEntries(ids.map(id => [id, failureVersions?.[id] ?? null]))
   await c.env.AQUILLA_PG.prepare(`
-    WITH notice AS (SELECT ?::bigint AS owner_id, ?::jsonb AS seen), dismissed AS (
+    WITH notice AS (SELECT ?::bigint AS owner_id, ?::jsonb AS seen, ?::jsonb AS milestones),
+    advances AS (
+      UPDATE api_credentials c SET advance_dismissed_days = (${advanceWindow})
+      FROM notice n
+      WHERE c.user_id = n.owner_id::text AND c.revoked_at IS NULL AND c.acknowledged_at IS NULL
+        AND (${advanceWindow}) = (n.milestones ->> c.id::text)::int
+        AND c.advance_dismissed_days IS DISTINCT FROM (${advanceWindow})
+      RETURNING c.id
+    ), dismissed AS (
       UPDATE api_credentials c SET expiry_dismissed_at = now()
       FROM notice n
       WHERE c.user_id = n.owner_id::text AND revoked_at IS NULL AND expires_at <= now()
@@ -346,14 +358,9 @@ credentials.post("/dismiss-notices", authMiddleware, zValidator("json", z.object
     )
     INSERT INTO token_reminder_state (user_id, dismissed_at)
     SELECT owner_id, now() FROM notice
-    WHERE EXISTS (SELECT 1 FROM dismissed) OR EXISTS (
-      SELECT 1 FROM api_credentials c
-       WHERE c.id = ?::uuid AND c.user_id = notice.owner_id::text
-         AND c.revoked_at IS NULL AND c.acknowledged_at IS NULL
-         AND (${advanceWindow}) = ?::int
-    )
+    WHERE EXISTS (SELECT 1 FROM dismissed) OR EXISTS (SELECT 1 FROM advances)
     ON CONFLICT (user_id) DO UPDATE SET dismissed_at = excluded.dismissed_at
-  `).bind(String(c.get("user").id), JSON.stringify(seen), upcoming?.id ?? null, upcoming?.days ?? null).run()
+  `).bind(String(c.get("user").id), JSON.stringify(seen), JSON.stringify(milestones)).run()
   return c.json({ ok: true })
 })
 
@@ -371,19 +378,19 @@ credentials.get("/next-expiry", authMiddleware, async c => {
          AND (
            (c.expires_at <= now() AND c.expiry_dismissed_at IS NULL)
            OR (c.acknowledged_at IS NULL AND (${advanceWindow}) IS NOT NULL
-             AND (s.dismissed_at IS NULL OR s.dismissed_at < c.expires_at - (${advanceWindow}) * interval '24 hours'))
+             AND c.advance_dismissed_days IS DISTINCT FROM (${advanceWindow}))
          )
-    ), upcoming AS (
-      SELECT *, count(*) OVER () AS total FROM visible WHERE NOT expired ORDER BY expires_at, id LIMIT 1
     )
-    SELECT id, prefix, oauth, expires_at, expired, days, extract(epoch FROM expiry_failed_at)::text AS failure_version, total
-      FROM (SELECT *, 0 AS total FROM visible WHERE expired UNION ALL SELECT * FROM upcoming) notices
-     ORDER BY expiry_failed_at DESC NULLS LAST, expires_at DESC, id
+    SELECT id, prefix, oauth, expires_at, expired, days, extract(epoch FROM expiry_failed_at)::text AS failure_version
+      FROM visible
+     ORDER BY expiry_failed_at DESC NULLS LAST, CASE WHEN expired THEN expires_at END DESC, expires_at, id
   `).bind(String(c.get("user").id)).all<{
     id: string; prefix: string; oauth: boolean; expires_at: string; expired: boolean
-    failure_version: string | null; total: number; days: 1 | 7 | null
+    failure_version: string | null; days: 1 | 7 | null
   }>()
-  const next = results.find(row => !row.expired)
+  // Keep the daily limit owner-wide. Only the milestones represented by this
+  // snapshot can stay dismissed beyond today, even if a stale tab submits it.
+  const [next, ...others] = results.filter(row => !row.expired)
   const expired = results.filter(row => row.expired).map(({ id, prefix, oauth, failure_version }) => ({
     id, prefix, oauth, retried: failure_version !== null,
     ...(failure_version !== null ? { failureVersion: failure_version } : {}),
@@ -393,7 +400,7 @@ credentials.get("/next-expiry", authMiddleware, async c => {
     ...(expired.length ? { expired } : {}),
     next: next ? {
       id: next.id, days: next.days, expiresAt: next.expires_at, prefix: next.prefix, oauth: next.oauth,
-      ...(next.total > 1 ? { count: Number(next.total) } : {}),
+      ...(others.length ? { count: others.length + 1, others: others.map(({ id, days }) => ({ id, days })) } : {}),
     } : null,
   })
 })

@@ -16,5 +16,6 @@ CREATE INDEX IF NOT EXISTS idx_api_credentials_reminders ON api_credentials(expi
 
 ALTER TABLE api_credentials
   ADD COLUMN IF NOT EXISTS acknowledged_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS advance_dismissed_days SMALLINT,
   ADD COLUMN IF NOT EXISTS expiry_dismissed_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS expiry_failed_at TIMESTAMPTZ;

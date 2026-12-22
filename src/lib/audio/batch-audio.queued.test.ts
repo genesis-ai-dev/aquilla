@@ -19,6 +19,7 @@ import { needsTranscription, runTranscribeAll } from "./batch-audio"
 import {
   DELIVERED_HOLD_MS,
   __resetDeliveredTranscriptsForTests,
+  noteAcceptedTranscripts,
   queuedTranscriptKey,
   queuedTranscriptsFrom,
   readQueuedTranscripts,
@@ -206,7 +207,7 @@ describe("AQU-2523 — Transcribe all and this device's queued transcripts", () 
   it("remembers what ANOTHER tab delivered, since only one tab sends the shared queue", async () => {
     await readQueuedTranscripts(PROJECT, [FILE])
     const other = new BroadcastChannel("aquilla-delivered-transcripts")
-    other.postMessage([{ cellId: "m1", audioId: "src-1", fileId: FILE, projectId: PROJECT, text: true, timings: true }])
+    other.postMessage([{ cellId: "m1", audioId: "src-1", fileId: FILE, projectId: PROJECT, text: true, timings: true, made: 1 }])
     await vi.waitFor(async () => {
       expect((await readQueuedTranscripts(PROJECT, [FILE])).text.has(queuedTranscriptKey("m1", "src-1"))).toBe(true)
     })
@@ -219,7 +220,7 @@ describe("AQU-2523 — Transcribe all and this device's queued transcripts", () 
     const event = wordsEvent("m1", "src-1", { timings: WORDS, transcription: "hola" })
     await enqueueOutboxEvent(event)
     await flush({ accepted: [{ id: event.id }] })
-    expect(await heard).toEqual([{ cellId: "m1", audioId: "src-1", fileId: FILE, projectId: PROJECT, text: true, timings: true }])
+    expect(await heard).toEqual([{ cellId: "m1", audioId: "src-1", fileId: FILE, projectId: PROJECT, text: true, timings: true, made: event.clientTs }])
     other.close()
   })
 
@@ -246,6 +247,41 @@ describe("AQU-2523 — Transcribe all and this device's queued transcripts", () 
     const handle = { row: vi.fn(), end: vi.fn() } as unknown as TranscribeRunHandle
     const stored = { id: "r", projectId: PROJECT, fileId: FILE, fileName: "f", kind: "takes", cellIds: ["c1", "c2"], doneIds: [], failed: [], force: false, startedAt: 0, beatAt: 0, tab: "t" } as unknown as StoredTranscribeRun
     const report = await runTranscribeAll({ cells: [cell("c1", "take-c1"), cell("c2", "take-c2")], projectId: PROJECT, session, carryOn: { stored, handle } })
+    expect(report).toMatchObject({ total: 2, transcribed: 2, notRun: 0 })
+  })
+
+  it("never transcribes over text a person typed into a section, queued or delivered", async () => {
+    const typed = { ...wordsEvent("m1", "src-1", {}), kind: "source.cell.commit", payload: { value: "clip.mp3", transcription: "typed by a person" } } as unknown as CqrsRawEvent
+    await enqueueOutboxEvent(typed)
+    expect(await sentCellIds([cell("m1", "src-1", { medium: "media" })])).toEqual([])
+    await flush({ accepted: [{ id: typed.id }] })
+    expect((await readOutboxCounts()).count).toBe(0)
+    expect(await sentCellIds([cell("m1", "src-1", { medium: "media" })])).toEqual([])
+    // Shown, then cleared elsewhere: the lines decide again.
+    await sentCellIds([cell("m1", "src-1", { medium: "media", transcription: "typed by a person" })])
+    expect(await sentCellIds([cell("m1", "src-1", { medium: "media" })])).toEqual(["m1"])
+  })
+
+  it("a late second acceptance of an older transcript does not undo a Clear", async () => {
+    const made = wordsEvent("m1", "src-1", { timings: WORDS, transcription: "hola" })
+    const cleared = wordsEvent("m1", "src-1", { timings: [], transcription: "" })
+    noteAcceptedTranscripts([made, cleared])
+    noteAcceptedTranscripts([made])
+    expect((await readQueuedTranscripts(PROJECT, [FILE])).text.size).toBe(0)
+  })
+
+  it("remembers through a reload of the tab, and never stores the words", async () => {
+    noteAcceptedTranscripts([wordsEvent("m1", "src-1", { timings: WORDS, transcription: "hola" })])
+    expect(sessionStorage.getItem("aquilla.deliveredTranscripts")).not.toContain("hola")
+    vi.resetModules()
+    const reloaded = await import("./queued-transcripts")
+    expect(reloaded.queuedTranscriptsFrom([]).text.has(queuedTranscriptKey("m1", "src-1"))).toBe(true)
+  })
+
+  it("a run carried on counts a row whose transcript was read but not noted as done", async () => {
+    const handle = { row: vi.fn(), end: vi.fn() } as unknown as TranscribeRunHandle
+    const stored = { id: "r", projectId: PROJECT, fileId: FILE, fileName: "f", kind: "sections", cellIds: ["m1", "m2"], doneIds: ["m2"], failed: [], force: false, startedAt: 0, beatAt: 0, tab: "t" } as unknown as StoredTranscribeRun
+    const report = await runTranscribeAll({ cells: [cell("m1", "src-1", { medium: "media", transcription: "hola" })], projectId: PROJECT, session, carryOn: { stored, handle } })
     expect(report).toMatchObject({ total: 2, transcribed: 2, notRun: 0 })
   })
 })

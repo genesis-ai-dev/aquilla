@@ -171,7 +171,7 @@ import { batchAudioSeconds, zeroShotBatchCostLine } from "./zero-shot-batch"
 import { confirmZeroShotBatch } from "./omni-warmup-toast"
 import { audioIdSeededWith } from "./upload"
 import { getTranscribeStatus } from "./transcribe-status"
-import { queuedTranscriptKey, readQueuedTranscripts, settleDeliveredTranscripts, type QueuedTranscripts } from "./queued-transcripts"
+import { queuedTranscriptKey, typedTextKey, readQueuedTranscripts, settleDeliveredTranscripts, type QueuedTranscripts } from "./queued-transcripts"
 import { pageIsLeaving, startStoredTranscribeRun, type StoredTranscribeRun, type TranscribeRunHandle, type TranscribeRunKind } from "./transcribe-runs"
 import { generateCellVoice } from "./voice-generate-helpers"
 import { ttsStatusKey, getTtsStatus } from "./tts"
@@ -329,7 +329,7 @@ export function needsTranscription(c: CellData, queued?: QueuedTranscripts): boo
   const key = queued ? queuedTranscriptKey(c.id, c.selectedAudioId) : ""
   // SUB-29: the source-vs-take split is attachment PROVENANCE, not cell
   // medium — a dub take recorded onto a media section follows the take rule.
-  if (isSourceSegmentSelected(c)) return !c.transcription?.trim() && !queued?.text.has(key)
+  if (isSourceSegmentSelected(c)) return !c.transcription?.trim() && !queued?.text.has(key) && !queued?.text.has(typedTextKey(c.id))
   if (queued?.timings.has(key)) return false
   const existingTimings = c.audioTimings?.[c.selectedAudioId]
   return !existingTimings || existingTimings.length === 0
@@ -373,10 +373,11 @@ export async function runTranscribeAll(args: TranscribeAllArgs): Promise<Transcr
 
   // AQU-2375: carrying a run on counts what landed before the reload.
   // AQU-2523: and what was made but not yet noted as done when it reloaded:
-  // its transcript is on its way to the server, so it is not sent again.
+  // its transcript is on its way to the server or already read, so it is not
+  // sent again.
   const noted = new Set(carryOn ? [...carryOn.stored.doneIds, ...carryOn.stored.failed.map((f) => f.cellId)] : [])
   const madeUnnoted = carryOn && queued
-    ? cells.filter((c) => !noted.has(c.id) && needsTranscription(c) && !needsTranscription(c, queued)).length
+    ? cells.filter((c) => !noted.has(c.id) && canTranscribeCell(c) && !needsTranscription(c, queued)).length
     : 0
   const priorDone = carryOn ? carryOn.stored.doneIds.length + madeUnnoted : 0
   const priorFailed: TranscribeRowFailure[] = carryOn

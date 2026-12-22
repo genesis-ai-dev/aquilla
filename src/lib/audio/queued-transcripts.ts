@@ -56,11 +56,18 @@ export function queuedTranscriptKey(cellId: string, audioId: string): string {
   return `${cellId}\u0000${audioId}`
 }
 
+/** The key for text typed into a section in the source editor. */
+export function typedTextKey(cellId: string): string {
+  return queuedTranscriptKey(cellId, "")
+}
+
 /** What this device's unread transcript writes say, per recording. */
 export interface QueuedTranscripts {
   /** Recordings whose newest such write gives them word timings (takes). */
   readonly timings: ReadonlySet<string>
-  /** Recordings whose newest such write gives them transcript text (media sections). */
+  /** Recordings whose newest such write gives them transcript text (media
+   *  sections), and lines whose text was typed in the source editor
+   *  (`typedTextKey`: that write names no recording). */
   readonly text: ReadonlySet<string>
 }
 
@@ -104,12 +111,34 @@ function eventWords(event: OutboxRecord["event"]): (WordsStated & { cellId: stri
  */
 export const DELIVERED_HOLD_MS = 60_000
 
-interface Delivered extends WordsStated { cellId: string; fileId: string; projectId: string; at: number }
-const delivered = new Map<string, Delivered>()
+/** `made`: when the write was made, so a late second acceptance of an older one
+ *  (another tab's) does not undo a newer. `at`: when it was delivered. */
+interface Delivered extends WordsStated { cellId: string; fileId: string; projectId: string; made: number; at: number }
+
+/** Kept through a reload of this tab (ids and yes/no only, never the words):
+ *  the page paints cached lines before the fresh ones arrive. */
+const STORE_KEY = "aquilla.deliveredTranscripts"
+function restore(): Map<string, Delivered> {
+  try {
+    const raw = sessionStorage.getItem(STORE_KEY)
+    return new Map(raw ? JSON.parse(raw) as [string, Delivered][] : [])
+  } catch {
+    return new Map()
+  }
+}
+const delivered = restore()
+function store(): void {
+  try {
+    if (delivered.size === 0) sessionStorage.removeItem(STORE_KEY)
+    else sessionStorage.setItem(STORE_KEY, JSON.stringify([...delivered]))
+  } catch {
+    // No storage, or full: remembered until the reload.
+  }
+}
 const deliveredListeners = new Set<() => void>()
 
 /** One accepted write, as the other tabs are told of it: no words, only what it says about them. */
-interface AcceptedWords extends WordsStated { cellId: string; audioId: string | null; fileId: string; projectId: string }
+interface AcceptedWords extends WordsStated { cellId: string; audioId: string | null; fileId: string; projectId: string; made: number }
 
 function announce(): void {
   for (const l of deliveredListeners) l()
@@ -118,17 +147,28 @@ function announce(): void {
 function remember(accepted: readonly AcceptedWords[]): void {
   const now = Date.now()
   for (const [key, d] of delivered) if (now - d.at > DELIVERED_HOLD_MS) delivered.delete(key)
-  for (const { audioId, cellId, fileId, projectId, timings, text } of accepted) {
+  for (const { audioId, cellId, fileId, projectId, made, timings, text } of accepted) {
     const stated: WordsStated = { ...(timings !== undefined ? { timings } : {}), ...(text !== undefined ? { text } : {}) }
     if (audioId === null) {
       // The section's text, typed or cleared in the source editor: it replaces
       // what an earlier transcript of the same section said.
-      for (const [key, d] of delivered) if (d.cellId === cellId && d.text !== undefined) delivered.set(key, { ...d, ...stated })
+      const newest = Math.max(0, ...[...delivered.values()].filter((d) => d.cellId === cellId && d.text !== undefined).map((d) => d.made))
+      if (newest > made) continue
+      for (const [key, d] of delivered) if (d.cellId === cellId && d.text !== undefined) delivered.set(key, { ...d, ...stated, made })
+      delivered.set(typedTextKey(cellId), { ...stated, cellId, fileId, projectId, made, at: now })
       continue
     }
     const key = queuedTranscriptKey(cellId, audioId)
-    delivered.set(key, { ...delivered.get(key), ...stated, cellId, fileId, projectId, at: now })
+    const prior = delivered.get(key)
+    if (prior && prior.made > made) continue
+    const typed = delivered.get(typedTextKey(cellId))
+    if (text !== undefined && typed) {
+      if (typed.made > made) continue
+      delivered.delete(typedTextKey(cellId))
+    }
+    delivered.set(key, { ...prior, ...stated, cellId, fileId, projectId, made, at: now })
   }
+  store()
   announce()
 }
 
@@ -171,7 +211,7 @@ export function noteAcceptedTranscripts(events: Iterable<OutboxRecord["event"]>)
   const accepted: AcceptedWords[] = []
   for (const event of events) {
     const stated = eventWords(event)
-    if (stated && event.fileId) accepted.push({ ...stated, fileId: event.fileId, projectId: event.projectId })
+    if (stated && event.fileId) accepted.push({ ...stated, fileId: event.fileId, projectId: event.projectId, made: event.clientTs })
   }
   if (accepted.length === 0) return
   remember(accepted)
@@ -203,25 +243,31 @@ export function nextDeliveredExpiry(now = Date.now()): number | null {
  * caught up), and those past DELIVERED_HOLD_MS.
  */
 export function settleDeliveredTranscripts(cells: readonly CellData[], isSourceSegment: (c: CellData) => boolean, now = Date.now()): void {
-  for (const [key, d] of delivered) if (now - d.at > DELIVERED_HOLD_MS) delivered.delete(key)
-  if (delivered.size === 0) return
   const before = delivered.size
+  if (before === 0) return
+  for (const [key, d] of delivered) if (now - d.at > DELIVERED_HOLD_MS) delivered.delete(key)
   for (const c of cells) {
+    if (delivered.size === 0) break
     if (!c.selectedAudioId) continue
-    const key = queuedTranscriptKey(c.id, c.selectedAudioId)
-    const d = delivered.get(key)
-    if (!d) continue
-    const shown = isSourceSegment(c)
-      ? d.text === undefined || Boolean(c.transcription?.trim()) === d.text
-      : d.timings === undefined || ((c.audioTimings?.[c.selectedAudioId]?.length ?? 0) > 0) === d.timings
-    if (shown) delivered.delete(key)
+    const segment = isSourceSegment(c)
+    for (const key of [queuedTranscriptKey(c.id, c.selectedAudioId), typedTextKey(c.id)]) {
+      const d = delivered.get(key)
+      if (!d) continue
+      const shown = segment
+        ? d.text === undefined || Boolean(c.transcription?.trim()) === d.text
+        : d.timings === undefined || ((c.audioTimings?.[c.selectedAudioId]?.length ?? 0) > 0) === d.timings
+      if (shown) delivered.delete(key)
+    }
   }
-  if (delivered.size !== before) announce()
+  if (delivered.size === before) return
+  store()
+  announce()
 }
 
 /** @internal — tests. */
 export function __resetDeliveredTranscriptsForTests(): void {
   delivered.clear()
+  store()
 }
 
 /**
@@ -257,11 +303,14 @@ export function queuedTranscriptsFrom(
     const stated = eventWords(event)
     if (!stated) continue
     if (stated.audioId !== null) {
+      // A newer transcript replaces what was typed.
+      if (stated.text !== undefined) text.delete(typedTextKey(stated.cellId))
       note(queuedTranscriptKey(stated.cellId, stated.audioId), stated)
       continue
     }
-    const line = queuedTranscriptKey(stated.cellId, "")
+    const line = typedTextKey(stated.cellId)
     for (const key of text.keys()) if (key.startsWith(line)) text.set(key, stated.text === true)
+    text.set(line, stated.text === true)
   }
   const yes = (m: Map<string, boolean>) => new Set([...m].filter(([, v]) => v).map(([k]) => k))
   return { timings: yes(timings), text: yes(text) }

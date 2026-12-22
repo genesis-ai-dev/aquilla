@@ -356,7 +356,7 @@ import { eagerlyPrefetchPeaks } from "@/lib/audio/eager-peaks"
 import { sectionsToTranscribe } from "@/lib/transcript-cleanup/rows"
 import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { useQueuedTranscripts } from "@/hooks/useQueuedTranscripts"
-import { settleDeliveredTranscripts } from "@/lib/audio/queued-transcripts"
+import { settleDeliveredTranscripts, subscribeDeliveredTranscripts } from "@/lib/audio/queued-transcripts"
 import { isSourceSegmentSelected, runTranscribeAll as runBatchTranscribeAll, runSynthAll as runBatchSynthAll, needsTranscription, takesNeedingMeasure, runMeasureAll, type SynthTarget, type TranscribeRunReport } from "@/lib/audio/batch-audio"
 import { endTranscribeRunToast, lineWordsToast } from "@/lib/audio/transcribe-report"
 import { runLineWords, wordsOf, type LineWordsIdentity } from "@/lib/audio/line-words-run"
@@ -14782,7 +14782,9 @@ export function ProjectWorkspace() {
   // Once the lines show a delivered transcript, they decide again (one cleared
   // on another device is offered again at once).
   useEffect(() => {
-    settleDeliveredTranscripts(audioCueCells ?? batchAudioCells, isSourceSegmentSelected)
+    const settle = () => settleDeliveredTranscripts(audioCueCells ?? batchAudioCells, isSourceSegmentSelected)
+    settle()
+    return subscribeDeliveredTranscripts(settle)
   }, [audioCueCells, batchAudioCells])
   // Its own memo: the queued set changes with every row a run saves, and the
   // voice plan below need not be redone for that.

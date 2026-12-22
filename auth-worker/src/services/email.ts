@@ -4,9 +4,46 @@
 // E_SENDER_NOT_VERIFIED. HTML templates are unchanged from the Resend era
 // so reset/invite emails look the same as before the provider swap.
 
-import type { Env } from "../types"
 import { feedbackAnswerSections, formatAnswersText, type FeedbackAnswers } from "./feedback-answers"
 import { feedbackPageLink } from "./feedback-link"
+
+/**
+ * Minimal surface of the Cloudflare Email Service `send_email` binding
+ * (public beta 2026-04). The pinned @cloudflare/workers-types predates
+ * Email Service — its legacy `SendEmail` type only accepts an
+ * `EmailMessage` — so just the object-form `send()` we call is typed here.
+ */
+export interface EmailService {
+  send(message: {
+    from: string
+    to: string[]
+    subject: string
+    html?: string
+    text?: string
+    /** Where replies go. Our `from` is an unmonitored `noreply@`, so set this
+     *  to a routed inbox (support@…) or a reply lands nowhere. Workers-binding
+     *  field is camelCase `replyTo` (REST is `reply_to`). */
+    replyTo?: string
+    /** Files sent with the message. The whole message may not pass 5 MiB. */
+    attachments?: {
+      content: string | ArrayBuffer | ArrayBufferView
+      filename: string
+      type: string
+      disposition: "attachment" | "inline"
+    }[]
+  }): Promise<{ messageId: string }>
+}
+
+/** Narrow env slice needed by outbound email senders — keeps pure/e2e callers
+ *  free of Cloudflare Workers ambient types in auth-worker/src/types.ts. */
+export interface EmailEnv {
+  EMAIL?: EmailService
+  EMAIL_FROM?: string
+  EMAIL_REPLY_TO?: string
+  BASE_URL?: string
+  CONTACT_EMAIL?: string
+  DISCORD_INVITE_URL?: string
+}
 
 // Replies to our transactional mail must reach a human. EMAIL_FROM is an
 // unmonitored `noreply@`, so every send sets Reply-To to this (routed) inbox
@@ -208,7 +245,7 @@ function buildWelcomeHtml(
  * still fire-and-forget (waitUntil) so a slow send doesn't delay the response.
  */
 export async function sendWelcomeEmail(
-  env: Env,
+  env: EmailEnv,
   toEmail: string,
   username: string,
   verifyUrl?: string,
@@ -247,7 +284,7 @@ export async function sendWelcomeEmail(
  * so dev/test don't require email config.
  */
 export async function sendProjectInviteEmail(
-  env: Env,
+  env: EmailEnv,
   toEmail: string,
   joinUrl: string,
   projectName: string,
@@ -330,7 +367,7 @@ export function buildOrgInviteEmail(
  * dev/test don't require email config.
  */
 export async function sendOrgInviteEmail(
-  env: Env,
+  env: EmailEnv,
   toEmail: string,
   joinUrl: string,
   orgName: string,
@@ -433,7 +470,7 @@ export function buildBookCallEmail(
  * a delivery error to the visitor.
  */
 export async function sendBookCallEmail(
-  env: Env,
+  env: EmailEnv,
   submission: BookCallSubmission,
 ): Promise<{ delivered: boolean }> {
   if (!env.EMAIL) return { delivered: false }
@@ -539,7 +576,7 @@ export function buildNewsletterRequestEmail(
  * binding is absent (local/e2e), throws when a configured send fails.
  */
 export async function sendNewsletterRequestEmail(
-  env: Env,
+  env: EmailEnv,
   submission: NewsletterRequestSubmission,
 ): Promise<{ delivered: boolean }> {
   if (!env.EMAIL) return { delivered: false }
@@ -593,7 +630,7 @@ function buildAdminElevationHtml(code: string, ttlMinutes: number): string {
  * the mail provider.
  */
 export async function sendAdminElevationCodeEmail(
-  env: Env,
+  env: EmailEnv,
   toEmail: string,
   code: string,
   ttlMinutes: number,
@@ -660,7 +697,7 @@ function buildVerificationHtml(verifyUrl: string): string {
 }
 
 export async function sendVerificationEmail(
-  env: Env,
+  env: EmailEnv,
   toEmail: string,
   verifyUrl: string,
 ): Promise<boolean> {
@@ -749,7 +786,7 @@ export function buildAccountLinkEmail(
  * binding (local/e2e) or a failed send, nothing is on its way.
  */
 export async function sendAccountLinkEmail(
-  env: Env,
+  env: EmailEnv,
   kind: "setup" | "rescue",
   toEmail: string,
   link: string,
@@ -772,13 +809,13 @@ export async function sendAccountLinkEmail(
 // A user opening mail may be signed out, especially after a password reset.
 // Login forwards active sessions directly to settings and keeps this
 // destination through sign-in without putting account or token data in mail URLs.
-function tokenSettingsLink(env: Env): string {
+function tokenSettingsLink(env: EmailEnv): string {
   const link = new URL("/login", env.BASE_URL || "https://aquilla.app")
   link.searchParams.set("next", "/preferences/api-tokens")
   return link.href
 }
 
-export async function sendPasswordResetConfirmation(env: Env, email: string): Promise<void> {
+export async function sendPasswordResetConfirmation(env: EmailEnv, email: string): Promise<void> {
   if (!env.EMAIL || !isReplyableEmail(email)) return
   const text = [
     "Your Aquilla password was reset. We revoked all your API tokens.",
@@ -800,7 +837,7 @@ export async function sendPasswordResetConfirmation(env: Env, email: string): Pr
 }
 
 export async function sendPasswordResetEmail(
-  env: Env,
+  env: EmailEnv,
   toEmail: string,
   resetUrl: string,
 ): Promise<void> {
@@ -833,7 +870,7 @@ export async function sendPasswordResetEmail(
  * when EMAIL is unbound or the provider rejects it.
  */
 export async function sendRetentionReportEmail(
-  env: Env,
+  env: EmailEnv,
   to: string[],
   report: { subject: string; text: string; html: string },
 ): Promise<boolean> {
@@ -986,7 +1023,7 @@ export type FeedbackEmailOutcome = "sent" | "unbound" | "failed"
  * even when their account uses a burner address.
  */
 export async function sendFeedbackRouteEmail(
-  env: Env,
+  env: EmailEnv,
   to: string[],
   report: FeedbackRouteEmail,
   screenshot: { bytes: Uint8Array; ext: string; contentType: string } | null,
@@ -1040,7 +1077,7 @@ export interface TokenReminder {
   oauth: boolean
 }
 
-export async function sendTokenExpiryEmail(env: Env, email: string, items: TokenReminder[]): Promise<boolean> {
+export async function sendTokenExpiryEmail(env: EmailEnv, email: string, items: TokenReminder[]): Promise<boolean> {
   const lines = items.map(item => {
     const when = item.days === 0 ? "expired" : "expires"
     const kind = item.oauth ? "Agent connection" : "Personal token"

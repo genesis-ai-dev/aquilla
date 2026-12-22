@@ -5,6 +5,7 @@ import { act, renderHook } from "@testing-library/react"
 import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
 import { events, schema } from "./schema"
 import { writeProjectSnapshot } from "./project-snapshot"
+import { markProjectAvailable, markProjectUnavailable } from "./project-access"
 import { listOfflineProjects, useOfflineProjectList } from "./offline-project-list"
 
 let store: Store<typeof schema>
@@ -49,6 +50,19 @@ describe("listOfflineProjects", () => {
 })
 
 describe("useOfflineProjectList", () => {
+  it("removes a refused project immediately and restores it on a successful mint", () => {
+    seed("p1", "Genesis", "3", "ready")
+    const { result } = renderHook(() => useOfflineProjectList(store, "anna"))
+    expect(result.current.map((p) => p.id)).toEqual(["p1"])
+    try {
+      act(() => markProjectUnavailable("p1"))
+      expect(result.current).toEqual([])
+    } finally {
+      act(() => markProjectAvailable("p1"))
+    }
+    expect(result.current.map((p) => p.id)).toEqual(["p1"])
+  })
+
   it("picks up a snapshot written after the download finished", () => {
     // Downloaded while the owner wasn't known: no snapshot for anna yet.
     seed("p1", "Genesis", "3", "ready", "ben")

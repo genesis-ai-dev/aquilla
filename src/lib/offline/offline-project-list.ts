@@ -3,6 +3,7 @@
 import { useCallback, useRef, useSyncExternalStore } from "react"
 import type { Store } from "@livestore/livestore"
 import { readProjectSnapshot } from "./project-snapshot"
+import { isProjectUnavailable, subscribeProjectAccess } from "./project-access"
 import { tables, type schema } from "./schema"
 
 export interface OfflineProjectListItem {
@@ -21,8 +22,11 @@ export function listOfflineProjects(store: Store<typeof schema>, owner: string):
   const ready = store.query(tables.offlineProjects.select().where({ status: "ready" }))
   const items: OfflineProjectListItem[] = []
   for (const { projectId, syncedAt } of ready) {
+    // A known refusal takes precedence over a cached download. Keep its
+    // queued edits intact so a later access grant can resume sync.
+    if (isProjectUnavailable(projectId)) continue
     const snapshot = readProjectSnapshot(store, projectId, owner)
-    if (!snapshot) continue
+    if (!snapshot || snapshot.archivedAt || snapshot.isActive === false) continue
     const row = store.query(tables.projects.select().where({ id: projectId }).first())
     const storedOrgId = row?.orgId ? Number(row.orgId) : NaN
     items.push({
@@ -65,6 +69,7 @@ export function useOfflineProjectList(
         onChange()
       }
       const unsubscribes = [
+        subscribeProjectAccess(changed),
         store.subscribe(tables.offlineProjects.select(), changed),
         store.subscribe(tables.projects.select(), changed),
       ]

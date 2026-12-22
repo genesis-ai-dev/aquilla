@@ -575,11 +575,11 @@ it("shows only the signed-in user's next active expiry even without a usable ema
   expect(await read()).toEqual({ next: null })
   const first = await issue("alice", 7)
   await env.AQUILLA_PG.prepare("UPDATE users SET email = 'invalid' WHERE id = 1").run()
-  expect(await read()).toEqual({ next: { prefix: first.tokenPrefix, expiresAt: first.expiresAt, oauth: false } })
+  expect(await read()).toEqual({ next: { id: first.id, days: 7, prefix: first.tokenPrefix, expiresAt: first.expiresAt, oauth: false } })
   const sooner = await issue("alice", 1)
   expect(await read()).toMatchObject({ next: { prefix: sooner.tokenPrefix, count: 2 } })
   const response = await app.request("/api/v2/credentials/dismiss-notices", {
-    headers, method: "POST", body: JSON.stringify({ ids: [] }),
+    headers, method: "POST", body: JSON.stringify({ ids: [], upcoming: { id: sooner.id, days: 1 } }),
   }, env)
   expect(response.status).toBe(200)
   expect(await read()).toEqual({ next: null })
@@ -700,11 +700,32 @@ it("uses one database snapshot for both sides of the expiry deadline", async () 
   try {
     const result = await (await app.request("/api/v2/credentials/next-expiry", { headers }, env)).json()
     expect(result).toEqual({
-      next: { prefix: upcoming.tokenPrefix, expiresAt: upcoming.expiresAt, oauth: false },
+      next: { id: upcoming.id, days: 1, prefix: upcoming.tokenPrefix, expiresAt: upcoming.expiresAt, oauth: false },
       expired: [{ id: older.id, prefix: older.tokenPrefix, oauth: false, retried: false }],
     })
     expect(spy.mock.calls.filter(([sql]) => sql.includes("FROM api_credentials"))).toHaveLength(1)
   } finally {
     spy.mockRestore()
   }
+})
+
+it.each(["expired", "revoked", "next milestone"])("ignores an outdated advance dismissal after a token change (%s)", async change => {
+  await seedUser(1, "alice")
+  const expiresAt = new Date(Date.now() + 7 * 86400_000).toISOString()
+  const { credential } = await (await mint("alice", { name: "old", mode: "ask", expiresAt })).json() as CreateResponse
+  const headers = authHeader(await jwtFor("alice"))
+  const read = async () => (await app.request("/api/v2/credentials/next-expiry", { headers }, env)).json()
+  expect(await read()).toMatchObject({ next: { prefix: credential.tokenPrefix } })
+  const db = env.AQUILLA_PG
+  if (change === "expired") await db.prepare("UPDATE api_credentials SET expires_at = now() - interval '1 minute'").run()
+  if (change === "next milestone") await db.prepare("UPDATE api_credentials SET expires_at = now() + interval '12 hours'").run()
+  if (change === "revoked") await db.prepare("UPDATE api_credentials SET revoked_at = now()").run()
+  await mint("alice", { name: "new", mode: "ask", expiresAt })
+  const current = await read()
+  expect(current).not.toEqual({ next: null })
+  const response = await app.request("/api/v2/credentials/dismiss-notices", {
+    headers, method: "POST", body: JSON.stringify({ ids: [], upcoming: { id: credential.id, days: 7 } }),
+  }, env)
+  expect(response.status).toBe(200)
+  expect(await read()).toEqual(current)
 })

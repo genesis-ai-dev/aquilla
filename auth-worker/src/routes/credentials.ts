@@ -315,13 +315,21 @@ credentials.post("/:id/acknowledgement", authMiddleware, zValidator("json", z.ob
   return row ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404)
 })
 
+// Use the same 24-hour advance windows for reads and dismissals. An old
+// seven-day banner must never snooze a one-day or already-expired notice.
+const advanceWindow = `CASE
+  WHEN c.expires_at > now() AND c.expires_at <= now() + interval '24 hours' THEN 1
+  WHEN c.expires_at > now() + interval '144 hours' AND c.expires_at <= now() + interval '168 hours' THEN 7
+END`
+
 // A dismissed expiry can reopen on failed use. Match the version the user
 // saw so a stale tab cannot clear that newer warning or snooze it for the day.
 credentials.post("/dismiss-notices", authMiddleware, zValidator("json", z.object({
   ids: z.array(z.string().uuid()),
+  upcoming: z.object({ id: z.string().uuid(), days: z.union([z.literal(1), z.literal(7)]) }).optional(),
   failureVersions: z.record(z.string().uuid(), z.string()).optional(),
 })), async c => {
-  const { ids, failureVersions } = c.req.valid("json")
+  const { ids, failureVersions, upcoming } = c.req.valid("json")
   const seen = Object.fromEntries(ids.map(id => [id, failureVersions?.[id] ?? null]))
   await c.env.AQUILLA_PG.prepare(`
     WITH notice AS (SELECT ?::bigint AS owner_id, ?::jsonb AS seen), dismissed AS (
@@ -333,9 +341,15 @@ credentials.post("/dismiss-notices", authMiddleware, zValidator("json", z.object
       RETURNING c.id
     )
     INSERT INTO token_reminder_state (user_id, dismissed_at)
-    SELECT owner_id, now() FROM notice WHERE seen = '{}'::jsonb OR EXISTS (SELECT 1 FROM dismissed)
+    SELECT owner_id, now() FROM notice
+    WHERE EXISTS (SELECT 1 FROM dismissed) OR EXISTS (
+      SELECT 1 FROM api_credentials c
+       WHERE c.id = ?::uuid AND c.user_id = notice.owner_id::text
+         AND c.revoked_at IS NULL AND c.acknowledged_at IS NULL
+         AND (${advanceWindow}) = ?::int
+    )
     ON CONFLICT (user_id) DO UPDATE SET dismissed_at = excluded.dismissed_at
-  `).bind(String(c.get("user").id), JSON.stringify(seen)).run()
+  `).bind(String(c.get("user").id), JSON.stringify(seen), upcoming?.id ?? null, upcoming?.days ?? null).run()
   return c.json({ ok: true })
 })
 
@@ -345,27 +359,25 @@ credentials.get("/next-expiry", authMiddleware, async c => {
   const { results } = await c.env.AQUILLA_PG.prepare(`
     WITH visible AS (
       SELECT c.id, c.token_prefix AS prefix, c.oauth_resource IS NOT NULL AS oauth,
-             c.expires_at, c.expires_at <= now() AS expired, c.expiry_failed_at
+             c.expires_at, c.expires_at <= now() AS expired, c.expiry_failed_at,
+             (${advanceWindow}) AS days
         FROM api_credentials c LEFT JOIN token_reminder_state s ON s.user_id::text = c.user_id
        WHERE c.user_id = ? AND c.revoked_at IS NULL
          AND (s.dismissed_at AT TIME ZONE 'UTC')::date IS DISTINCT FROM (now() AT TIME ZONE 'UTC')::date
          AND (
            (c.expires_at <= now() AND c.expiry_dismissed_at IS NULL)
-           OR (c.expires_at > now() AND c.acknowledged_at IS NULL
-             AND (c.expires_at <= now() + interval '24 hours'
-               OR (c.expires_at > now() + interval '144 hours' AND c.expires_at <= now() + interval '168 hours'))
-             AND (s.dismissed_at IS NULL OR s.dismissed_at < c.expires_at -
-               CASE WHEN c.expires_at <= now() + interval '24 hours' THEN interval '24 hours' ELSE interval '168 hours' END))
+           OR (c.acknowledged_at IS NULL AND (${advanceWindow}) IS NOT NULL
+             AND (s.dismissed_at IS NULL OR s.dismissed_at < c.expires_at - (${advanceWindow}) * interval '24 hours'))
          )
     ), upcoming AS (
       SELECT *, count(*) OVER () AS total FROM visible WHERE NOT expired ORDER BY expires_at, id LIMIT 1
     )
-    SELECT id, prefix, oauth, expires_at, expired, extract(epoch FROM expiry_failed_at)::text AS failure_version, total
+    SELECT id, prefix, oauth, expires_at, expired, days, extract(epoch FROM expiry_failed_at)::text AS failure_version, total
       FROM (SELECT *, 0 AS total FROM visible WHERE expired UNION ALL SELECT * FROM upcoming) notices
      ORDER BY expiry_failed_at DESC NULLS LAST, expires_at DESC, id
   `).bind(String(c.get("user").id)).all<{
     id: string; prefix: string; oauth: boolean; expires_at: string; expired: boolean
-    failure_version: string | null; total: number
+    failure_version: string | null; total: number; days: 1 | 7 | null
   }>()
   const next = results.find(row => !row.expired)
   const expired = results.filter(row => row.expired).map(({ id, prefix, oauth, failure_version }) => ({
@@ -376,7 +388,7 @@ credentials.get("/next-expiry", authMiddleware, async c => {
   return c.json({
     ...(expired.length ? { expired } : {}),
     next: next ? {
-      expiresAt: next.expires_at, prefix: next.prefix, oauth: next.oauth,
+      id: next.id, days: next.days, expiresAt: next.expires_at, prefix: next.prefix, oauth: next.oauth,
       ...(next.total > 1 ? { count: Number(next.total) } : {}),
     } : null,
   })

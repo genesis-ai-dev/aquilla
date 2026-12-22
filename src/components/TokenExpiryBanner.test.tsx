@@ -8,7 +8,8 @@ vi.mock("@/lib/sync/credentials", () => ({ nextTokenExpiry: vi.fn(), updateToken
 const lookup = vi.mocked(nextTokenExpiry)
 const hour = 3600_000
 function notice(hours: number, oauth = false) {
-  return { next: { prefix: "aqk_example", expiresAt: new Date(Date.now() + hours * hour).toISOString(), oauth } }
+  const days: 1 | 7 = hours <= 24 ? 1 : 7
+  return { next: { id: "upcoming", days, prefix: "aqk_example", expiresAt: new Date(Date.now() + hours * hour).toISOString(), oauth } }
 }
 function app(account = "alice") {
   return <MemoryRouter><TokenExpiryBanner key={account} jwt={account} /></MemoryRouter>
@@ -39,7 +40,7 @@ it("brings a dismissed OAuth reminder back at the next milestone in an open app"
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
   await act(async () => { await vi.advanceTimersByTimeAsync(hour) })
   expect(screen.queryByRole("status")).toBeNull()
-  expect(updateTokenNotice).toHaveBeenCalledWith("alice", { ids: [] })
+  expect(updateTokenNotice).toHaveBeenCalledWith("alice", { ids: [], upcoming: { id: "upcoming", days: 7 } })
   lookup.mockResolvedValue(notice(24, true))
   await act(async () => { await vi.advanceTimersByTimeAsync(hour) })
   expect(screen.getByRole("status")).toBeInTheDocument()
@@ -73,7 +74,9 @@ it("shows one dismissal for expired tokens, links to settings, and saves only th
   expect(screen.getByRole("link", { name: "Manage API tokens" })).toHaveAttribute("href", "/preferences/api-tokens")
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull())
-  expect(updateTokenNotice).toHaveBeenCalledWith("alice", { ids: ["cred1", "cred2"] })
+  expect(updateTokenNotice).toHaveBeenCalledWith("alice", {
+    ids: ["cred1", "cred2"], upcoming: { id: "upcoming", days: 1 },
+  })
 })
 
 it("switches to the expired message at the deadline and reports a later failed use", async () => {
@@ -123,6 +126,7 @@ it("never displays an advance warning that already expired in transit", async ()
   const banner = await screen.findByRole("status")
   expect(banner).toHaveTextContent("has expired")
   expect(banner).not.toHaveTextContent("expires on")
+  expect(lookup).toHaveBeenCalledTimes(2)
 })
 
 it("explains a failed request alongside other expiries and dismisses only that failure version", async () => {
@@ -138,4 +142,21 @@ it("explains a failed request alongside other expiries and dismisses only that f
   await waitFor(() => expect(updateTokenNotice).toHaveBeenCalledWith("alice", {
     ids: ["cred1", "cred2"], failureVersions: { cred1: "123.45" },
   }))
+})
+
+it("refreshes once when the only deadline expired while the response was traveling", async () => {
+  lookup.mockResolvedValueOnce(notice(-1)).mockResolvedValue({ next: null, expired: [expired] })
+  render(app())
+  await act(async () => {})
+  expect(lookup).toHaveBeenCalledTimes(2)
+  expect(screen.getByRole("status")).toHaveTextContent("has expired")
+})
+
+it("bounds refresh attempts for an unreadable deadline and keeps confirmed expiries", async () => {
+  lookup.mockResolvedValue({ next: { ...notice(24).next, expiresAt: "invalid" }, expired: [expired] })
+  render(app())
+  const banner = await screen.findByRole("status")
+  expect(banner).toHaveTextContent("has expired")
+  expect(banner).not.toHaveTextContent("expires on")
+  expect(lookup).toHaveBeenCalledTimes(2)
 })

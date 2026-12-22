@@ -40,11 +40,17 @@ export function TokenExpiryBanner({ jwt }: { jwt: string }) {
       if (document.hidden) return
       const request = ++latest
       try {
-        const result = await nextTokenExpiry(jwt)
-        if (cancelled || request !== latest) return
-        // A deadline can pass in transit. Keep any confirmed expired items.
-        const next = result.next && Date.parse(result.next.expiresAt) > Date.now() ? result.next : null
-        setNotices({ ...result, next })
+        // Keep confirmed expiries if an advance deadline passed in transit
+        // or cannot be parsed. Retry once to avoid looping on clock skew.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const result = await nextTokenExpiry(jwt)
+          if (cancelled || request !== latest) return
+          if (!result.next || Date.parse(result.next.expiresAt) > Date.now()) {
+            setNotices(result)
+            return
+          }
+          setNotices({ ...result, next: null })
+        }
       } catch {
         // Offline work must not depend on this optional notice.
       }
@@ -87,7 +93,11 @@ export function TokenExpiryBanner({ jwt }: { jwt: string }) {
       const failureVersions = Object.fromEntries(
         items.flatMap(item => item.failureVersion ? [[item.id, item.failureVersion]] : []),
       )
-      await updateTokenNotice(jwt, { ids, ...(Object.keys(failureVersions).length ? { failureVersions } : {}) })
+      await updateTokenNotice(jwt, {
+        ids,
+        ...(next ? { upcoming: { id: next.id, days: next.days } } : {}),
+        ...(Object.keys(failureVersions).length ? { failureVersions } : {}),
+      })
       setNotices(null)
       setRevision(value => value + 1)
     } catch {

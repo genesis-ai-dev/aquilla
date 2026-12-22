@@ -13,7 +13,7 @@ import {
 } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import {
-  addSession, activateSession, clearSession, listSessions, removeSession,
+  addSession, activateSession, clearSession, removeSession,
   loadAccountsSnapshot, publishDataOwner, rememberSessionJwt, subscribeSession, sessionKey,
   type SessionSummary,
 } from "@/lib/frontier/session-store"
@@ -22,7 +22,6 @@ import {
   clearPreviousAccountData,
 } from "@/lib/frontier/account-data-boundary"
 import type { FrontierSession } from "@/lib/frontier/types"
-import { forgetAllOrgDirectories, forgetOrgDirectory } from "@/lib/offline/org-directory-cache"
 
 export const SESSION_LOAD_TIMEOUT_MS = 5_000
 
@@ -247,22 +246,14 @@ function useAccountsState(enabled = true) {
   }, [refresh])
   // Removing the active account auto-promotes another session; clear the
   // query cache so the UI reflects whatever account is now active (or none).
-  // Signing out also drops that account's cached org lists (desktop offline
-  // view): org names must not outlive the account on a shared machine. Keyed
-  // by username, so only when no other session here is the same user. Both
-  // read from the store at call time, not from `sessions` state: a caller
-  // holding a stale (or not yet loaded) list must not skip the forget.
+  // The store forgets cached directories. Refresh immediately so the
+  // subscriber and this caller cannot both start clearing account data.
   const remove = useCallback(async (key: string) => {
-    const removed = (await listSessions()).find((s) => s.key === key)
     await removeSession(key)
-    if (removed && !(await listSessions()).some((s) => s.username === removed.username)) {
-      forgetOrgDirectory(removed.username)
-    }
     await refresh()
   }, [refresh])
   const removeAll = useCallback(async () => {
     await clearSession()
-    forgetAllOrgDirectories()
     await refresh()
   }, [refresh])
 

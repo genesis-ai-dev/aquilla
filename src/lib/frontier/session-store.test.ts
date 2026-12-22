@@ -77,9 +77,12 @@ describe("multi-account envelope", () => {
   })
 
   it("removeSession removes the session and picks next-active when removing active", async () => {
+    const { rememberOrgDirectory, readOrgDirectory } = await import("@/lib/offline/org-directory-cache")
     await addSession(mkSession({ username: "ryder" }))
     await addSession(mkSession({ username: "ada" }))
+    rememberOrgDirectory("ryder", { orgs: [], guestOrgs: [] })
     await removeSession(sessionKey(mkSession({ username: "ryder" })))
+    expect(readOrgDirectory("ryder")).toBeNull()
     const list = await listSessions()
     expect(list).toHaveLength(1)
     const active = await loadActiveSession()

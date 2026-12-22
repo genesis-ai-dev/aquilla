@@ -2,7 +2,7 @@ import { sessionClaims } from "./session-claims"
 import { suspendAnalytics } from "@/lib/analytics-boundary"
 import { openDB } from "idb"
 import type { FrontierSession } from "./types"
-import { forgetOrgDirectory } from "@/lib/offline/org-directory-cache"
+import { forgetAllOrgDirectories, forgetOrgDirectory } from "@/lib/offline/org-directory-cache"
 
 const DB = "frontier"
 const STORE = "session"
@@ -387,14 +387,20 @@ export async function activateSession(key: string): Promise<void> {
 
 export async function removeSession(key: string): Promise<void> {
   suspendAnalytics()
-  return mutateEnvelope((env) => {
+  // Decide against the very envelope being committed. An extra session
+  // read after publication races the account provider's cleanup on logout.
+  let signedOut: string | undefined
+  await mutateEnvelope((env) => {
     if (!(key in env.sessions)) return false
+    const username = env.sessions[key].username
     delete env.sessions[key]
+    if (!Object.values(env.sessions).some((s) => s.username === username)) signedOut = username
     if (env.active === key) {
       const remaining = Object.keys(env.sessions)
       env.active = remaining.length > 0 ? remaining[0] : null
     }
   })
+  if (signedOut !== undefined) forgetOrgDirectory(signedOut)
 }
 
 /** The active account's JWT once AccountsProvider has rendered it.
@@ -413,7 +419,7 @@ export function peekSessionJwt(): string | null {
 /** Remove only the credential revoked by an email change, never a newer login. */
 export async function removeSessionByJwt(jwt: string): Promise<void> {
   suspendAnalytics()
-  // Signing an account out forgets its offline org lists, as `useAccounts.remove`
+  // Signing an account out forgets its offline org lists, as `removeSession`
   // does: org names must not outlive the last session that could see them.
   let signedOut: string[] = []
   await mutateEnvelope((env) => {
@@ -477,10 +483,11 @@ export async function loadSession(): Promise<FrontierSession | null> {
 
 export async function clearSession(): Promise<void> {
   suspendAnalytics()
-  return mutateEnvelope((env) => {
+  await mutateEnvelope((env) => {
     env.active = null
     env.sessions = {}
   })
+  forgetAllOrgDirectories()
 }
 
 export async function _resetDbForTesting(): Promise<void> {

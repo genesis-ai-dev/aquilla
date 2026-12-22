@@ -43,7 +43,11 @@ describe("useAccounts", () => {
     const { result } = renderHook(() => useAccounts(), { wrapper })
     await waitFor(() => expect(result.current.sessions).toHaveLength(2))
 
+    const cleanup = vi.spyOn(dataBoundary, "clearPreviousAccountData")
     await act(async () => { await result.current.remove(sessionKey(alice)) })
+    expect(cleanup).toHaveBeenCalledTimes(1)
+    expect(result.current.active?.username).toBe("bob")
+    expect(result.current.transitionError).toBeNull()
     expect(readOrgDirectory("alice")).toBeNull()
     expect(readOrgDirectory("bob")).not.toBeNull()
 

@@ -1,7 +1,13 @@
 import { z } from "zod"
 import { isReservedEmailDomain } from "../../../db/shared/email-suppressions"
-import { isReplyableEmail, sendTokenExpiryEmail, type TokenReminder } from "../services/email"
-import type { Env } from "../types"
+import type { AquillaDb } from "../../../db/shim/postgres"
+import { isReplyableEmail, sendTokenExpiryEmail, type EmailEnv, type TokenReminder } from "../services/email"
+
+export interface TokenExpiryReminderEnv extends EmailEnv {
+  AQUILLA_PG: AquillaDb
+  ENVIRONMENT?: string
+  WRANGLER_LOCAL?: string
+}
 
 // Reuse the eligibility rules when claiming owners and again immediately
 // before each send. Earlier sends may take time while accounts change.
@@ -32,7 +38,7 @@ const eligible = `
 // Group BEFORE limiting work so even an owner with many credentials gets
 // a single digest. Claim the owner, not individual tokens. Remember each
 // delivered milestone so the same 24-hour window cannot repeat at midnight.
-export async function sendTokenExpiryReminders(env: Env): Promise<void> {
+export async function sendTokenExpiryReminders(env: TokenExpiryReminderEnv): Promise<void> {
   // Dev can contain a copy of production users and has a live mail binding.
   if (env.ENVIRONMENT !== "production" || env.WRANGLER_LOCAL === "1" || !env.EMAIL) return
   const { results } = await env.AQUILLA_PG.prepare(`
@@ -87,7 +93,7 @@ export async function sendTokenExpiryReminders(env: Env): Promise<void> {
   }
 }
 
-async function deliverOwnerReminders(env: Env, ownerId: number, claim: string): Promise<void> {
+async function deliverOwnerReminders(env: TokenExpiryReminderEnv, ownerId: number, claim: string): Promise<void> {
   // Keep the exact database timestamp as text to preserve microseconds. A
   // delayed invocation must never borrow or release a newer worker's claim.
   // Read eligibility and reserve delivery together in the same snapshot.

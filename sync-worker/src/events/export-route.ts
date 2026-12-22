@@ -383,7 +383,7 @@ export async function handleExportSourceRequest(
     const { body, untouched } = await buildSrtExport(db, projectId, fileId, lane, {
       validatedOnly,
       ...(storedText != null ? { fidelity: detectTextFidelity(storedText) } : {}),
-    })
+    }, env.SNAPSHOTS)
     if (untouched && stored.ok) {
       return withCors(
         new Response(stored.bytes, {

@@ -65,6 +65,11 @@ import { visibleTagsForMember } from '../../../db/shared/lane-visibility'
 import { resolveProjectRoleShared } from '../../../db/shared/project-roles'
 import { LANE_DOES_NOT_EXIST_REASON } from '../../../src/lib/lanes/archived-lane'
 import { wireLegacyTagSql } from '../../../db/shared/lane-sql'
+import {
+  getVirtualFileHead,
+  loadVirtualSourceFile,
+  type LoadedVirtualFile,
+} from '../../../db/shared/virtual-source-store'
 
 /** One source-side row of a file's anchor chain. */
 interface ChainCell {
@@ -129,13 +134,44 @@ function chainCellFromRow(r: {
 const CHAIN_COLUMNS =
   'cell_id, anchor_cell_id, event_id, value, value_html, type, canonical_ref, sequence_index'
 
+/**
+ * AQU-2459: the file's source side when it is virtual (its cells live in the R2
+ * revision manifest, with Postgres rows only for cells edited since), or null
+ * for a row-stored file, whose helpers below read `cells` directly.
+ *
+ * A virtual file whose manifest cannot be read is refused, not treated as
+ * row-stored: `cells` would answer "no such cell" and, worse, "no preserved
+ * export slots" for an IDML/OOXML file.
+ */
+async function loadVirtualSide(
+  db: AquillaDb,
+  env: ExternalEnv,
+  projectId: string,
+  fileId: string,
+): Promise<{ virtual: LoadedVirtualFile | null } | { error: Response }> {
+  const head = await getVirtualFileHead(db, projectId, fileId)
+  if (!head) return { virtual: null }
+  const virtual = env.SNAPSHOTS
+    ? await loadVirtualSourceFile(db, env.SNAPSHOTS, projectId, fileId, { head })
+    : null
+  if (!virtual) {
+    return { error: errorResponse('job_failed', `the source of file ${fileId} could not be read; try again`) }
+  }
+  return { virtual }
+}
+
 /** One source cell by id, or null. */
 async function loadCell(
   db: AquillaDb,
+  virtual: LoadedVirtualFile | null,
   projectId: string,
   fileId: string,
   cellId: string,
 ): Promise<ChainCell | null> {
+  if (virtual) {
+    const live = virtual.byCellId.get(cellId)
+    return live ? chainCellFromRow(live) : null
+  }
   const row = await db
     .prepare(
       `SELECT ${CHAIN_COLUMNS} FROM cells
@@ -152,10 +188,14 @@ async function loadCell(
  *  re-pointing all of them preserves that shape one position along. */
 async function loadSuccessors(
   db: AquillaDb,
+  virtual: LoadedVirtualFile | null,
   projectId: string,
   fileId: string,
   anchorCellId: string | null,
 ): Promise<ChainCell[]> {
+  if (virtual) {
+    return virtual.rows.filter((r) => r.anchor_cell_id === anchorCellId).map(chainCellFromRow)
+  }
   const { results } = anchorCellId === null
     ? await db
         .prepare(
@@ -205,6 +245,14 @@ async function loadTargets(
   }))
 }
 
+/** The JS form of the slot test `fileHasPreservedSlots` runs in SQL. */
+function hasPreservedSlot(metadata: Record<string, unknown> | null): boolean {
+  if (!metadata) return false
+  if ('idml' in metadata || 'idmlLocator' in metadata) return true
+  const imported = metadata.aquillaImport as { sourceLocator?: { kind?: unknown } | null } | null | undefined
+  return imported?.sourceLocator?.kind === 'package-block'
+}
+
 /** True when ANY source cell in the file carries a preserved export slot —
  *  see the ROUND-TRIP note at the top of this module.
  *
@@ -224,9 +272,11 @@ async function loadTargets(
  *  here. */
 async function fileHasPreservedSlots(
   db: AquillaDb,
+  virtual: LoadedVirtualFile | null,
   projectId: string,
   fileId: string,
 ): Promise<boolean> {
+  if (virtual) return virtual.rows.some((r) => hasPreservedSlot(r.metadata))
   const row = await db
     .prepare(
       `SELECT 1 AS hit FROM cells
@@ -338,7 +388,11 @@ export async function prepareStructure(
     return errorResponse('validation_failed', `file ${cmd.fileId} is deleted`)
   }
 
-  if (await fileHasPreservedSlots(db, projectId, cmd.fileId)) {
+  const side = await loadVirtualSide(db, env, projectId, cmd.fileId)
+  if ('error' in side) return side.error
+  const { virtual } = side
+
+  if (await fileHasPreservedSlots(db, virtual, projectId, cmd.fileId)) {
     return errorResponse(
       'validation_failed',
       `file ${cmd.fileId} was imported with preserved export slots (IDML/OOXML locators); ` +
@@ -348,13 +402,14 @@ export async function prepareStructure(
     )
   }
 
-  if (cmd.kind === 'InsertCell') return prepareInsert(db, cred, projectId, id, autonomyMode, cmd, env)
-  if (cmd.kind === 'DeleteCell') return prepareDelete(db, cred, projectId, id, autonomyMode, cmd, env)
-  return prepareSplit(db, cred, projectId, id, autonomyMode, cmd, env)
+  if (cmd.kind === 'InsertCell') return prepareInsert(db, virtual, cred, projectId, id, autonomyMode, cmd, env)
+  if (cmd.kind === 'DeleteCell') return prepareDelete(db, virtual, cred, projectId, id, autonomyMode, cmd, env)
+  return prepareSplit(db, virtual, cred, projectId, id, autonomyMode, cmd, env)
 }
 
 async function prepareInsert(
   db: AquillaDb,
+  virtual: LoadedVirtualFile | null,
   cred: ApiCredentialContext,
   projectId: string,
   id: string,
@@ -365,7 +420,7 @@ async function prepareInsert(
   const anchorId = cmd.afterCellId ?? null
   let anchor: ChainCell | null = null
   if (anchorId !== null) {
-    anchor = await loadCell(db, projectId, cmd.fileId, anchorId)
+    anchor = await loadCell(db, virtual, projectId, cmd.fileId, anchorId)
     if (!anchor) {
       return errorResponse(
         'validation_failed',
@@ -375,7 +430,7 @@ async function prepareInsert(
   }
 
   const newCellId = cmd.cellId ?? uuidv7()
-  const clash = await loadCell(db, projectId, cmd.fileId, newCellId)
+  const clash = await loadCell(db, virtual, projectId, cmd.fileId, newCellId)
   if (clash) {
     return errorResponse('validation_failed', `cell ${newCellId} already exists in file ${cmd.fileId}`)
   }
@@ -384,14 +439,16 @@ async function prepareInsert(
   // canonical ref, into a map — a duplicate ref would silently drop one of the
   // two cells' translations from the deliverable.
   if (cmd.canonicalRef !== undefined) {
-    const dup = await db
-      .prepare(
-        `SELECT 1 AS hit FROM cells
-          WHERE project_id = ? AND file_id = ? AND side = 'source'
-            AND canonical_ref = ? LIMIT 1`,
-      )
-      .bind(projectId, cmd.fileId, cmd.canonicalRef)
-      .first<{ hit: number }>()
+    const dup = virtual
+      ? virtual.rows.some((r) => r.canonical_ref === cmd.canonicalRef)
+      : await db
+          .prepare(
+            `SELECT 1 AS hit FROM cells
+              WHERE project_id = ? AND file_id = ? AND side = 'source'
+                AND canonical_ref = ? LIMIT 1`,
+          )
+          .bind(projectId, cmd.fileId, cmd.canonicalRef)
+          .first<{ hit: number }>()
     if (dup) {
       return errorResponse(
         'validation_failed',
@@ -401,7 +458,7 @@ async function prepareInsert(
     }
   }
 
-  const successors = await loadSuccessors(db, projectId, cmd.fileId, anchorId)
+  const successors = await loadSuccessors(db, virtual, projectId, cmd.fileId, anchorId)
   const afterSeq = successors
     .map((s) => s.sequenceIndex)
     .filter((v): v is number => v != null)
@@ -447,6 +504,7 @@ async function prepareInsert(
 
 async function prepareDelete(
   db: AquillaDb,
+  virtual: LoadedVirtualFile | null,
   cred: ApiCredentialContext,
   projectId: string,
   id: string,
@@ -454,7 +512,7 @@ async function prepareDelete(
   cmd: DeleteCellCommand,
   env: ExternalEnv,
 ): Promise<Response> {
-  const cell = await loadCell(db, projectId, cmd.fileId, cmd.cellId)
+  const cell = await loadCell(db, virtual, projectId, cmd.fileId, cmd.cellId)
   if (!cell) {
     return errorResponse('validation_failed', `cell ${cmd.cellId} does not exist in file ${cmd.fileId}`)
   }
@@ -469,7 +527,7 @@ async function prepareDelete(
     )
   }
 
-  const successors = await loadSuccessors(db, projectId, cmd.fileId, cmd.cellId)
+  const successors = await loadSuccessors(db, virtual, projectId, cmd.fileId, cmd.cellId)
   const targets = await loadTargets(db, projectId, cmd.fileId, cmd.cellId)
 
   const plan: StructurePlan = {
@@ -518,6 +576,7 @@ async function prepareDelete(
 
 async function prepareSplit(
   db: AquillaDb,
+  virtual: LoadedVirtualFile | null,
   cred: ApiCredentialContext,
   projectId: string,
   id: string,
@@ -525,7 +584,7 @@ async function prepareSplit(
   cmd: SplitCellCommand,
   env: ExternalEnv,
 ): Promise<Response> {
-  const cell = await loadCell(db, projectId, cmd.fileId, cmd.cellId)
+  const cell = await loadCell(db, virtual, projectId, cmd.fileId, cmd.cellId)
   if (!cell) {
     return errorResponse('validation_failed', `cell ${cmd.cellId} does not exist in file ${cmd.fileId}`)
   }
@@ -559,7 +618,7 @@ async function prepareSplit(
     )
   }
 
-  if (cmd.newCellId !== undefined && (await loadCell(db, projectId, cmd.fileId, cmd.newCellId))) {
+  if (cmd.newCellId !== undefined && (await loadCell(db, virtual, projectId, cmd.fileId, cmd.newCellId))) {
     return errorResponse(
       'validation_failed',
       `newCellId ${cmd.newCellId} already exists in file ${cmd.fileId}`,
@@ -644,7 +703,7 @@ async function prepareSplit(
     }
   }
 
-  const successors = await loadSuccessors(db, projectId, cmd.fileId, cmd.cellId)
+  const successors = await loadSuccessors(db, virtual, projectId, cmd.fileId, cmd.cellId)
   const afterSeq = successors
     .map((s) => s.sequenceIndex)
     .filter((v): v is number => v != null)
@@ -705,6 +764,7 @@ async function prepareSplit(
  *  idempotency). */
 async function checkPins(
   db: AquillaDb,
+  virtual: LoadedVirtualFile | null,
   cs: StoredChangeset,
   cmd: StructureCommand,
   plan: StructurePlan,
@@ -716,7 +776,7 @@ async function checkPins(
   }
 
   for (const r of plan.reanchor) {
-    const live = await loadCell(db, projectId, cmd.fileId, r.cellId)
+    const live = await loadCell(db, virtual, projectId, cmd.fileId, r.cellId)
     if (!live) return stale(`cell ${r.cellId} no longer exists`)
     if (live.eventId !== r.parentEventId) {
       return stale(`cell ${r.cellId} changed since prepare`, { cellId: r.cellId })
@@ -724,7 +784,7 @@ async function checkPins(
   }
 
   if (plan.kind !== 'InsertCell') {
-    const live = await loadCell(db, projectId, cmd.fileId, plan.cellId!)
+    const live = await loadCell(db, virtual, projectId, cmd.fileId, plan.cellId!)
     if (!live) return stale(`cell ${plan.cellId} no longer exists`)
     if (live.eventId !== plan.sourceParentEventId) {
       return stale(`cell ${plan.cellId} changed since prepare`, { cellId: plan.cellId })
@@ -739,7 +799,7 @@ async function checkPins(
   const anchorPoint = plan.kind === 'InsertCell'
     ? (cmd as InsertCellCommand).afterCellId ?? null
     : plan.cellId!
-  const liveSuccessors = await loadSuccessors(db, projectId, cmd.fileId, anchorPoint)
+  const liveSuccessors = await loadSuccessors(db, virtual, projectId, cmd.fileId, anchorPoint)
   const plannedSuccessors = new Set(plan.reanchor.map((r) => r.cellId))
   for (const s of liveSuccessors) {
     if (!plannedSuccessors.has(s.cellId)) {
@@ -756,7 +816,7 @@ async function checkPins(
     }
   }
 
-  if (plan.newCellId && (await loadCell(db, projectId, cmd.fileId, plan.newCellId))) {
+  if (plan.newCellId && (await loadCell(db, virtual, projectId, cmd.fileId, plan.newCellId))) {
     return stale(`cell ${plan.newCellId} was created since prepare`)
   }
 
@@ -764,7 +824,7 @@ async function checkPins(
   // that no longer exists.
   if (plan.kind === 'InsertCell') {
     const anchorId = (cmd as InsertCellCommand).afterCellId ?? null
-    if (anchorId !== null && !(await loadCell(db, projectId, cmd.fileId, anchorId))) {
+    if (anchorId !== null && !(await loadCell(db, virtual, projectId, cmd.fileId, anchorId))) {
       return stale(`afterCellId ${anchorId} no longer exists`, { cellId: anchorId })
     }
   }
@@ -836,7 +896,9 @@ export async function commitStructure(
   }
 
   if (wasStaged) {
-    const drifted = await checkPins(db, cs, cmd, plan)
+    const side = await loadVirtualSide(db, env, cs.projectId, cmd.fileId)
+    if ('error' in side) return side.error
+    const drifted = await checkPins(db, side.virtual, cs, cmd, plan)
     if (drifted) return drifted
   }
 

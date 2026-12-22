@@ -37,6 +37,11 @@ import {
   parseSourceLinkAdoption,
   type SourceLinkAdoption,
 } from "../../../db/shared/source-link-adopt"
+import {
+  getProjectVirtualFileHeads,
+  loadVirtualSourceFile,
+  type VirtualSourceRow,
+} from "../../../db/shared/virtual-source-store"
 
 /** Server-generated event id for identity-side maintenance events. */
 export function makeEventId(): string {
@@ -1254,6 +1259,36 @@ async function hiddenSourceCellKeys(
 }
 
 /**
+ * AQU-2459: the live source rows of a project's virtual files, by file id.
+ *
+ * A file whose manifest cannot be read is logged and left out, so its copy
+ * falls back to whatever rows it has: the rest of the snapshot is still wanted,
+ * and by the time it runs a detach has already cleared the link.
+ */
+async function virtualSourceRows(
+  env: Env,
+  projectId: string,
+  onlyFileIds: readonly string[] | null | undefined,
+): Promise<Map<string, readonly VirtualSourceRow[]>> {
+  const out = new Map<string, readonly VirtualSourceRow[]>()
+  const heads = await getProjectVirtualFileHeads(env.AQUILLA_PG, projectId, {
+    fileIds: onlyFileIds ?? undefined,
+  })
+  for (const head of heads) {
+    try {
+      const file = env.SNAPSHOTS
+        ? await loadVirtualSourceFile(env.AQUILLA_PG, env.SNAPSHOTS, projectId, head.fileId, { head })
+        : null
+      if (!file) throw new Error(`manifest ${head.manifestR2Key} is not readable`)
+      out.set(head.fileId, file.rows)
+    } catch (err) {
+      console.error(`snapshotSourceCells: no source text for virtual file ${head.fileId}:`, err)
+    }
+  }
+  return out
+}
+
+/**
  * Snapshot every source-side cell from `upstreamProjectId` as a burst of
  * local source events on `targetProjectId`. Used by the detach flow
  * (project lifecycle step 4) AND by clone-mode linking at creation time
@@ -1370,6 +1405,16 @@ export async function snapshotSourceCells(
     cells = rows.results ?? []
   } catch {
     return 0
+  }
+
+  // AQU-2459: a virtual file's source text lives in its R2 revision manifest;
+  // the rows read above are at most the few cells edited since the import, and
+  // can include one that was deleted. Take such a file from the store instead.
+  // Its hidden cells do have rows, so `hiddenSourceCellKeys` already sees them.
+  const virtualFiles = await virtualSourceRows(env, args.upstreamProjectId, args.onlyUpstreamFileIds)
+  if (virtualFiles.size > 0) {
+    cells = cells.filter((c) => !virtualFiles.has(c.file_id))
+    for (const rows of virtualFiles.values()) for (const row of rows) cells.push(row)
   }
 
   // AQU-1559: cells of a file this link never followed are not this project's

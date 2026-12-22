@@ -33,7 +33,6 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { BackLink, NavList, NavRow } from "@/components/ui/nav-list"
 import { LIVING_MEMORY_ICON } from "@/components/LivingMemoryButton"
 import { useLivingMemory } from "@/hooks/useLivingMemory"
@@ -320,22 +319,12 @@ export function LivingMemoryPage({
       {/* AQU-2260: a coloured mark, so its state opens on click, not hover.
           AQU-2654: its once-a-second tick lives in the dot, not in this page. */}
       <LivenessDot bumpedAt={cells.length} />
-      {validatedExamplesEnabled ? (
-        isLoading ? (
-          <span
-            role="status"
-            className="inline-flex h-4 items-center px-1"
-            aria-label={t("terminology.livingMemory.loadingCountAria")}
-          >
-            <LoadingCursor className="text-[10px]" />
-          </span>
-        ) : (
-          <Badge variant="secondary" className="text-[10px] tabular-nums">
-            {t("terminology.livingMemory.validatedCount", {
-              count: formatCount(cells.length, locale),
-            })}
-          </Badge>
-        )
+      {validatedExamplesEnabled && !isLoading ? (
+        <Badge variant="secondary" className="text-[10px] tabular-nums">
+          {t("terminology.livingMemory.validatedCount", {
+            count: formatCount(cells.length, locale),
+          })}
+        </Badge>
       ) : null}
       <div className="flex-1" />
       <Button

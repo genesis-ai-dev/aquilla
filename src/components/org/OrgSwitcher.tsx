@@ -8,7 +8,6 @@ import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { usePlatformAdmin } from "@/hooks/usePlatformAdmin"
 import { useOrgSwitcherCatalog } from "@/hooks/useOrgSwitcherCatalog"
 import { Spinner } from "@/components/ui/spinner"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { isOrgScopedRoute } from "./org-route-scope"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { THIS_COMPUTER_PATH, isThisComputerRoute } from "@/components/this-computer/routes"
@@ -910,11 +909,7 @@ export function OrgSwitcher() {
     // in. Until it answers there is still no org to show, but one is coming.
     const lookupPending = activeOrgId != null && lookedUpOrg(activeOrgId) === undefined
     if (orgsLoading || accessibleProjectsLoading || lookupPending) {
-      return (
-        <div className="flex h-8 items-center px-1.5" data-testid="org-switcher-pending" aria-hidden="true">
-          <LoadingCursor plain />
-        </div>
-      )
+      return <div className="h-8" data-testid="org-switcher-pending" aria-hidden="true" />
     }
     return null
   }

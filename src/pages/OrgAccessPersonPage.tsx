@@ -49,7 +49,7 @@ export function OrgAccessPersonPage() {
   const pageTitle = t("org.access.page.title")
 
   const main = (() => {
-    if (state.status === "loading") return <LoadingPanel label={t("common.loading")} />
+    if (state.status === "loading") return <LoadingPanel label={t("common.loading")} lineClassName="p-0" />
     if (state.status === "error" || orgId == null) {
       return <p role="alert" className="text-sm text-muted-foreground">{t("org.access.page.loadError")}</p>
     }

@@ -1,13 +1,11 @@
 import { LoadingTemplate } from "@/components/ui/loading-overlay"
 import { AppShell } from "@/components/AppShell"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
-import { Page } from "@/components/ui/page"
 import { OrgSidebar } from "./OrgSidebar"
 import { OrgBreadcrumb } from "./OrgBreadcrumb"
 
 /**
  * The org shell as a loading template: the real sidebar and breadcrumb, and
- * one cursor where the page body will start.
+ * the one loading line in the main card.
  *
  * The route gate and the pages behind it all wait inside this one shape, so a
  * cold start reads as a single screen filling in. When the gate drew a
@@ -22,11 +20,7 @@ export function OrgShellLoadingTemplate({ label, testId }: { label: string; test
         header={<OrgBreadcrumb section="Overview" isProjectsLanding />}
         statusBar={null}
         main={
-          <LoadingTemplate label={label} data-testid={testId}>
-            <Page size="wide">
-              <LoadingCursor className="text-xl" />
-            </Page>
-          </LoadingTemplate>
+          <LoadingTemplate label={label} className="h-full" data-testid={testId} />
         }
       />
     </div>

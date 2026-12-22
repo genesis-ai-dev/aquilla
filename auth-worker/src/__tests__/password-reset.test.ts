@@ -559,5 +559,55 @@ it("reports first-password setup only for verified account setup links", async (
   })).json()
   expect(await verify()).toMatchObject({ setup: false })
   await env.AQUILLA_PG.prepare("UPDATE password_reset_tokens SET origin = 'account_setup'").run()
-  expect(await verify()).toMatchObject({ setup: true })
+  expect(await verify()).toMatchObject({ setup: true, hasActiveTokens: false })
+})
+
+it.each(["verify", "reset"])("preserves a newer recovery link when an expired link reaches %s", async action => {
+  const username = "freshlink"
+  await register(username, "freshlink@aquilla.app", "old-password-1")
+  await seedToken(username, "expired-old-link", "2000-01-01T00:00:00Z")
+  await seedToken(username, "newer-working-link", soon())
+  expect((await reqJson("/api/v2/auth/password-reset/" + action, {
+    username, token: "expired-old-link", new_password: "replacement-password-1",
+  })).status).toBe(400)
+  expect((await reqJson("/api/v2/auth/password-reset/verify", {
+    username, token: "newer-working-link",
+  })).status).toBe(200)
+})
+
+it("warns and confirms when first password setup actually revokes an existing integration", async () => {
+  const username = "setupowner"
+  await register(username, "setupowner@aquilla.app", "old-password-1")
+  const token = "setup-owner-link"
+  await seedToken(username, token, soon())
+  const db = env.AQUILLA_PG
+  await db.prepare("UPDATE password_reset_tokens SET origin = 'account_setup'").run()
+  await db.prepare(`INSERT INTO api_credentials(id,user_id,name,token_prefix,token_hash,mode)
+    SELECT gen_random_uuid(),id::text,'existing','display','setup-test','ask' FROM users WHERE username=?`).bind(username).run()
+  const verify = await reqJson("/api/v2/auth/password-reset/verify", { username, token })
+  expect.soft(await verify.json()).toMatchObject({ setup: true, hasActiveTokens: true })
+  const send = vi.fn(async () => ({ messageId: "sent" }))
+  const response = await app.request("/api/v2/auth/password-reset/reset", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, token, new_password: "replacement-password-1" }),
+  }, { ...env, EMAIL: { send } })
+  expect(await response.json()).toMatchObject({ tokensRevoked: true })
+  expect(send).toHaveBeenCalledOnce()
+  expect(await db.prepare("SELECT email_verified_at IS NOT NULL AS verified FROM users WHERE username=?").bind(username).first()).toEqual({ verified: true })
+})
+
+it("preserves the last working link when saving a replacement fails", async () => {
+  const db = env.AQUILLA_PG
+  await register("linkrollback", "linkrollback@aquilla.app", "old-password-1")
+  await seedToken("linkrollback", "working-link", soon())
+  await db.prepare("ALTER TABLE password_reset_tokens ADD CONSTRAINT reject_new_link CHECK (email_at_issue IS NULL)").run()
+  try {
+    const response = await reqJson("/api/v2/auth/password-reset/request", { email: "linkrollback@aquilla.app" })
+    expect(response.status).toBe(200)
+    expect((await reqJson("/api/v2/auth/password-reset/verify", {
+      username: "linkrollback", token: "working-link",
+    })).status).toBe(200)
+  } finally {
+    await db.prepare("ALTER TABLE password_reset_tokens DROP CONSTRAINT reject_new_link").run()
+  }
 })

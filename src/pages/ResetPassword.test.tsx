@@ -256,3 +256,37 @@ it("keeps reset success and the revocation notice when automatic login fails", a
   expect(screen.queryByLabelText("New password")).toBeNull()
   expect(mockResetPassword).toHaveBeenCalledOnce()
 })
+
+it("warns during setup when an integration is already connected", async () => {
+  mockVerifyResetToken.mockResolvedValueOnce({ setup: true, hasActiveTokens: true })
+  renderReset()
+  await screen.findByLabelText("New password")
+  expect(screen.getByText(/revokes all your API tokens/)).toBeInTheDocument()
+})
+
+it("offers a new link if the verified link expires during entry", async () => {
+  const { FrontierAuthError } = await import("@/lib/frontier/auth")
+  mockVerifyResetToken.mockResolvedValueOnce({ setup: false })
+  mockResetPassword.mockRejectedValueOnce(new FrontierAuthError("Token expired", 400))
+  renderReset()
+  fireEvent.change(await screen.findByLabelText("New password"), { target: { value: "NewSecret99!" } })
+  fireEvent.submit(document.getElementById("reset-password-form")!)
+  expect(await screen.findByRole("button", { name: /request a new link/i })).toBeInTheDocument()
+})
+
+it("does not auto-login the previous account if the owner left during a slow reset", async () => {
+  mockVerifyResetToken.mockResolvedValueOnce({ setup: false })
+  let finish!: () => void
+  const delayed = new Promise<void>(resolve => { finish = resolve })
+  mockResetPassword.mockReturnValueOnce(delayed)
+  const view = renderReset()
+  fireEvent.change(await screen.findByLabelText("New password"), { target: { value: "NewSecret99!" } })
+  fireEvent.submit(document.getElementById("reset-password-form")!)
+  await waitFor(() => expect(mockResetPassword).toHaveBeenCalledOnce())
+  view.unmount()
+  finish()
+  await delayed
+  await Promise.resolve()
+  expect(mockLogin).not.toHaveBeenCalled()
+  expect(navigate).not.toHaveBeenCalled()
+})

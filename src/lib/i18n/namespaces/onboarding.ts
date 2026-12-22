@@ -544,6 +544,7 @@ export const onboarding = defineNamespace({
       "Connecting an agent? \"Connect an AI agent\" above is safer: the agent gets its own credential directly and the token never passes through you.",
     "onboarding.apiTokens.agentHandoffHint":
       "Handing this to an agent? Copy the token wrapped in a ready-to-paste prompt that sends the agent to the API's self-describing endpoint to learn what it can do, and spells out this token's {mode} mode.",
+    "onboarding.apiTokens.copyFailed": "Could not copy. Select and copy the token above before closing this window.",
     "onboarding.apiTokens.copyAgentInstructions": "Copy agent instructions",
     "onboarding.apiTokens.agentInstructionsDialogTitle": "Instructions for your agent",
     "onboarding.apiTokens.agentInstructionsBody":
@@ -846,6 +847,7 @@ export const onboarding = defineNamespace({
       "onboarding.apiTokens.resume": {
         description: "Button to restore an advance warning.",
       },
+      "onboarding.apiTokens.copyFailed": { description: "Manual fallback if copying a new, one-time API token fails." },
       "onboarding.apiTokens.noticeFailed": {
         description: "Error saving a token reminder dismissal.",
       },

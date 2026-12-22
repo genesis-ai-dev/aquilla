@@ -161,3 +161,24 @@ it("bounds refresh attempts for an unreadable deadline and keeps confirmed expir
   expect(banner).not.toHaveTextContent("expires on")
   expect(lookup).toHaveBeenCalledTimes(2)
 })
+
+it("keeps a newer warning if an old dismissal finishes while the follow-up read is offline", async () => {
+  let finish!: () => void
+  vi.mocked(updateTokenNotice).mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
+  lookup.mockResolvedValueOnce(notice(24)).mockResolvedValueOnce({ next: null, expired: [expired] })
+    .mockRejectedValue(new Error("offline"))
+  render(app())
+  fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }))
+  await act(async () => { fireEvent(window, new Event("focus")) })
+  expect(screen.getByRole("status")).toHaveTextContent("has expired")
+  await act(async () => { finish() })
+  expect(screen.getByRole("status")).toHaveTextContent("has expired")
+})
+
+it("retries a failed startup check while the owner is working without a focus change", async () => {
+  vi.useFakeTimers()
+  lookup.mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(notice(1))
+  render(app())
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+  expect(screen.getByRole("status")).toHaveTextContent("expires on")
+})

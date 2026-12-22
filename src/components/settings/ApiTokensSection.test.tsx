@@ -458,7 +458,7 @@ describe("ApiTokensSection", () => {
       const clearSpy = vi.spyOn(globalThis, "clearTimeout")
       try {
         fireEvent.click(screen.getByRole("button", { name: /Copy agent instructions/i }))
-        expect(screen.getByRole("button", { name: /Copied/i })).toBeInTheDocument()
+        expect(await screen.findByRole("button", { name: /Copied/i })).toBeInTheDocument()
         // The 1.5 s "Copied" reset is pending; tearing the tree down must
         // cancel it rather than let it fire into an unmounted component.
         const reset = setSpy.mock.results.find((_, i) => setSpy.mock.calls[i][1] === 1500)
@@ -769,4 +769,53 @@ it("switches an open token settings row to expired without reloading", async () 
   } finally {
     vi.useRealTimers()
   }
+})
+
+it("recovers both the token list and replacement scopes when connectivity returns", async () => {
+  mockListCredentials.mockRejectedValueOnce(new Error("offline"))
+  mockListMyOrgs.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+  render(<ApiTokensSection />)
+  await screen.findByText("offline")
+  fireEvent(window, new Event("online"))
+  await screen.findByText(ASK_CREDENTIAL.name)
+  await waitFor(() => expect(screen.getByRole("button", { name: "New token" })).toBeEnabled())
+})
+
+it("refreshes revocations and replacements made in another tab on focus", async () => {
+  render(<ApiTokensSection />)
+  await screen.findByText(ASK_CREDENTIAL.name)
+  mockListCredentials.mockResolvedValue([{ ...ASK_CREDENTIAL, id: "new", name: "Replacement" }])
+  fireEvent(window, new Event("focus"))
+  await screen.findByText("Replacement")
+  expect(screen.queryByText(ASK_CREDENTIAL.name)).toBeNull()
+})
+
+it("retires open setup instructions when the token expires", async () => {
+  vi.useFakeTimers()
+  try {
+    mockListCredentials.mockResolvedValue([{ ...ASK_CREDENTIAL, expiresAt: new Date(Date.now() + 10000).toISOString() }])
+    render(<ApiTokensSection />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+    fireEvent.click(screen.getByRole("button", { name: "Agent setup" }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+    expect(screen.getByRole("button", { name: /Copy instructions/i })).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(11000) })
+    expect(screen.queryByRole("button", { name: /Copy instructions/i })).toBeNull()
+  } finally { vi.useRealTimers() }
+})
+
+it.each([/^Copy$/i, /Copy agent instructions/i])("keeps the one-time token accessible when the clipboard rejects %s", async name => {
+  const writeText = vi.fn().mockRejectedValue(new Error("clipboard unavailable"))
+  Object.defineProperty(navigator, "clipboard", { configurable: true, writable: true, value: { writeText } })
+  mockMintCredential.mockResolvedValue({ token: "aqk_once", credential: ASK_CREDENTIAL })
+  render(<ApiTokensSection />)
+  await screen.findByText(ASK_CREDENTIAL.name)
+  fireEvent.click(screen.getByRole("button", { name: "New token" }))
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Replacement" } })
+  fireEvent.click(screen.getByRole("button", { name: "Mint token" }))
+  await screen.findByText("aqk_once")
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name })) })
+  expect(screen.queryByRole("button", { name: /copied/i })).toBeNull()
+  expect(screen.getByText(/Could not copy/)).toBeInTheDocument()
+  expect(screen.getByText("aqk_once")).toBeInTheDocument()
 })

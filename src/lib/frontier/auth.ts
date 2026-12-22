@@ -296,7 +296,7 @@ export async function requestAccountPasswordReset(jwt: string): Promise<void> {
  *   200 → { message: "Token is valid", setup: boolean }
  *   400 → { error: "Invalid token" | "Token expired" }
  */
-export async function verifyResetToken(token: string, username: string): Promise<{ setup: boolean }> {
+export async function verifyResetToken(token: string, username: string): Promise<{ setup: boolean; hasActiveTokens?: boolean }> {
   const res = await recoveryFetch(`${AUTH_BASE}/api/v2/auth/password-reset/verify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -308,8 +308,8 @@ export async function verifyResetToken(token: string, username: string): Promise
     // never becomes a second, inconsistent source of unlocalized text.
     throw new FrontierAuthError(t("auth.resetPassword.tokenNoLongerValid"), res.status);
   }
-  const result = await res.json() as { setup?: boolean };
-  return { setup: result.setup === true };
+  const result = await res.json() as { setup?: boolean; hasActiveTokens?: boolean };
+  return { setup: result.setup === true, ...(result.hasActiveTokens ? { hasActiveTokens: true } : {}) };
 }
 
 /**
@@ -386,7 +386,7 @@ export async function resetPassword(
   newPassword: string,
   factorCode?: string,
   recovery?: boolean,
-): Promise<void> {
+): Promise<{ tokensRevoked: boolean } | undefined> {
   const res = await recoveryFetch(`${AUTH_BASE}/api/v2/auth/password-reset/reset`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -405,6 +405,9 @@ export async function resetPassword(
         : t("auth.resetPassword.failedToReset");
     throw new FrontierAuthError(message, res.status);
   }
+  // A successful reset has spent the link, even with an older or empty response.
+  const result = await res.json().catch(() => null) as { tokensRevoked?: boolean } | null;
+  return typeof result?.tokensRevoked === "boolean" ? { tokensRevoked: result.tokensRevoked } : undefined;
 }
 
 /**

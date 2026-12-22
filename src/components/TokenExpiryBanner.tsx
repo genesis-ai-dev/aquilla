@@ -36,7 +36,9 @@ export function TokenExpiryBanner({ jwt }: { jwt: string }) {
     }
     let cancelled = false
     let latest = 0
-    async function refresh() {
+    let retry: number | undefined
+    async function refresh(allowRetry = true) {
+      window.clearTimeout(retry)
       if (document.hidden) return
       const request = ++latest
       try {
@@ -52,7 +54,10 @@ export function TokenExpiryBanner({ jwt }: { jwt: string }) {
           setNotices({ ...result, next: null })
         }
       } catch {
-        // Offline work must not depend on this optional notice.
+        // Recover a transient failure without waiting for the 15-minute poll.
+        if (allowRetry && !cancelled && request === latest) {
+          retry = window.setTimeout(() => void refresh(false), 30_000)
+        }
       }
     }
     // Returning from another tab can invalidate the previous result. Coalesce
@@ -63,17 +68,19 @@ export function TokenExpiryBanner({ jwt }: { jwt: string }) {
       lastReturn = performance.now()
       void refresh()
     }
+    const onOnline = () => void refresh()
     void refresh()
-    const timer = window.setInterval(refresh, 15 * 60_000)
+    const timer = window.setInterval(onOnline, 15 * 60_000)
     document.addEventListener("visibilitychange", onReturn)
     window.addEventListener("focus", onReturn)
-    window.addEventListener("online", refresh)
+    window.addEventListener("online", onOnline)
     return () => {
       cancelled = true
       window.clearInterval(timer)
+      window.clearTimeout(retry)
       document.removeEventListener("visibilitychange", onReturn)
       window.removeEventListener("focus", onReturn)
-      window.removeEventListener("online", refresh)
+      window.removeEventListener("online", onOnline)
     }
   }, [jwt, managing, revision])
 
@@ -98,7 +105,7 @@ export function TokenExpiryBanner({ jwt }: { jwt: string }) {
         ...(next ? { upcoming: { id: next.id, days: next.days, others: next.others } } : {}),
         ...(Object.keys(failureVersions).length ? { failureVersions } : {}),
       })
-      setNotices(null)
+      setNotices(current => current === notices ? null : current)
       setRevision(value => value + 1)
     } catch {
       setFailed(true)

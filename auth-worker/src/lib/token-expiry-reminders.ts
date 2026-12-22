@@ -42,12 +42,12 @@ export async function sendTokenExpiryReminders(env: Env): Promise<void> {
       ON CONFLICT (user_id) DO UPDATE SET retry_at = excluded.retry_at
       WHERE token_reminder_state.sent_on IS DISTINCT FROM (now() AT TIME ZONE 'UTC')::date
         AND (token_reminder_state.retry_at IS NULL OR token_reminder_state.retry_at <= now())
-      RETURNING user_id
-  `).all<{ user_id: number }>()
+      RETURNING user_id, retry_at::text AS claim
+  `).all<{ user_id: number; claim: string }>()
 
-  for (const { user_id } of results) {
+  for (const { user_id, claim } of results) {
     try {
-      await deliverOwnerReminders(env, user_id)
+      await deliverOwnerReminders(env, user_id, claim)
     } catch {
       // Preserve the lease on an uncertain send. The other owners have
       // already been claimed and must still get their turn this run.
@@ -56,38 +56,55 @@ export async function sendTokenExpiryReminders(env: Env): Promise<void> {
   }
 }
 
-async function deliverOwnerReminders(env: Env, ownerId: number): Promise<void> {
+async function deliverOwnerReminders(env: Env, ownerId: number, claim: string): Promise<void> {
+  // Keep the exact database timestamp as text to preserve microseconds. A
+  // delayed invocation must never borrow or release a newer worker's claim.
+  // Read eligibility and reserve delivery together in the same snapshot.
   const batch = await env.AQUILLA_PG.prepare(`
-    WITH due AS (${eligible} AND c.user_id = ?)
-    SELECT email, jsonb_agg(jsonb_build_object('id', id, 'days', days, 'prefix', token_prefix,
+    WITH due AS (${eligible} AND c.user_id = ?), reserved AS (
+      UPDATE token_reminder_state SET retry_at = now() + interval '24 hours'
+      WHERE user_id = ? AND retry_at = ?::timestamptz AND retry_at > now()
+        AND sent_on IS DISTINCT FROM (now() AT TIME ZONE 'UTC')::date
+        AND EXISTS (SELECT 1 FROM due)
+      RETURNING retry_at::text AS reservation
+    )
+    SELECT email, reservation, jsonb_agg(jsonb_build_object('id', id, 'days', days, 'prefix', token_prefix,
       'expiresAt', expires_at, 'oauth', oauth) ORDER BY expires_at, id) AS items
-    FROM due GROUP BY email
-  `).bind(String(ownerId)).first<{ email: string; items: TokenReminder[] }>()
+    FROM due CROSS JOIN reserved GROUP BY email, reservation
+  `).bind(String(ownerId), ownerId, claim).first<{ email: string; reservation: string; items: TokenReminder[] }>()
   if (!batch) return
-  const { email, items } = batch
-  // Leave the lease in place for an invalid address. A corrected address
-  // can still receive this milestone without recording a phantom delivery.
-  if (!isReplyableEmail(email) || isReservedEmailDomain(email) || !z.string().email().safeParse(email).success) return
-  // Reserve the full reminder window before handing mail to the provider.
-  // If the worker dies after handoff, an hourly retry could duplicate it.
-  const reserved = await env.AQUILLA_PG.prepare(`
-    UPDATE token_reminder_state SET retry_at = now() + interval '24 hours'
-    WHERE user_id = ? AND retry_at > now()
-      AND sent_on IS DISTINCT FROM (now() AT TIME ZONE 'UTC')::date
-    RETURNING user_id
-  `).bind(ownerId).first()
-  if (!reserved) return
+  const { email, reservation, items } = batch
+  const retry = (minutes: number) => env.AQUILLA_PG.prepare(`
+    UPDATE token_reminder_state SET retry_at = now() + ?::int * interval '1 minute'
+    WHERE user_id = ? AND retry_at = ?::timestamptz
+  `).bind(minutes, ownerId, reservation).run()
+  if (!isReplyableEmail(email) || isReservedEmailDomain(email) || !z.string().email().safeParse(email).success) {
+    await retry(60)
+    return
+  }
   let accepted = false
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    accepted = await sendTokenExpiryEmail(env, email, items)
+    const result = await Promise.race([
+      sendTokenExpiryEmail(env, email, items),
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 10_000) }),
+    ])
+    if (result === null) {
+      // A timeout cannot cancel the provider handoff. Preserve the full
+      // reservation and continue processing other owners.
+      console.warn("[token-reminders] delivery outcome unknown, keeping reservation")
+      return
+    }
+    accepted = result
   } catch {
     console.warn("[token-reminders] delivery failed, will retry")
+  } finally {
+    clearTimeout(timer)
   }
   if (!accepted) {
-    await env.AQUILLA_PG.prepare(`
-      UPDATE token_reminder_state SET retry_at = now() + interval '1 hour'
-      WHERE user_id = ? AND retry_at IS NOT NULL
-    `).bind(ownerId).run()
+    // Give a temporary failure another cron tick before its window ends.
+    const urgent = items.some(item => Date.parse(item.expiresAt) - (item.days - 1) * 86400_000 <= Date.now() + 65 * 60_000)
+    await retry(urgent ? 4 : 60)
     return
   }
   // A successful send cannot be rolled back. Retry only the idempotent
@@ -97,12 +114,12 @@ async function deliverOwnerReminders(env: Env, ownerId: number): Promise<void> {
   const recordDelivery = () => env.AQUILLA_PG.prepare(`
     WITH completed AS (
       UPDATE token_reminder_state SET sent_on = ?::date, retry_at = NULL
-      WHERE user_id = ? AND retry_at IS NOT NULL RETURNING user_id
+      WHERE user_id = ? AND retry_at = ?::timestamptz RETURNING user_id
     )
     UPDATE api_credentials c SET reminder_days = item.days
     FROM completed, jsonb_to_recordset(?::jsonb) AS item(id uuid, days smallint)
     WHERE c.user_id = completed.user_id::text AND c.id = item.id
-  `).bind(sentOn, ownerId, delivered).run()
+  `).bind(sentOn, ownerId, reservation, delivered).run()
   try {
     await recordDelivery()
   } catch {

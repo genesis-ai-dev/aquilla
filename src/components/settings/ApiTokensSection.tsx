@@ -87,10 +87,16 @@ type ExpiryPresetId = (typeof EXPIRY_PRESETS)[number]["id"]
 function useTransientFlag(ms: number): [boolean, () => void] {
   const [on, setOn] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      if (timer.current) clearTimeout(timer.current)
+    }
   }, [])
   const trigger = useCallback(() => {
+    if (!mounted.current) return
     if (timer.current) clearTimeout(timer.current)
     setOn(true)
     timer.current = setTimeout(() => {
@@ -160,7 +166,8 @@ function useOrgsAndProjects(jwt: string | null): {
     }
   }, [jwt, refreshKey])
 
-  return { orgs, projects, isLoading, error, retry: () => setRefreshKey((key) => key + 1) }
+  const retry = useCallback(() => setRefreshKey(key => key + 1), [])
+  return { orgs, projects, isLoading, error, retry }
 }
 
 export function ApiTokensSection() {
@@ -188,6 +195,26 @@ function OwnerTokens({ jwt }: { jwt: string }) {
   const [connectionCopyError, setConnectionCopyError] = useState(false)
   const connectionInstructions = buildConnectionInstructions(AUTH_BASE, syncWorkerHttpOrigin())
   const [instructionsFor, setInstructionsFor] = useState<ApiCredential | null>(null)
+  // Instructions can stay open across a revocation, reconnect or deadline.
+  useEffect(() => {
+    if (!instructionsFor) return
+    const row = credentials?.find(item => item.id === instructionsFor.id)
+    if (!row || row.revokedAt) {
+      setInstructionsFor(null)
+      return
+    }
+    if (!row.expiresAt) return
+    const deadline = Date.parse(row.expiresAt)
+    let timer: number | undefined
+    function check() {
+      const remaining = deadline - Date.now()
+      if (remaining > 0) timer = window.setTimeout(check, Math.min(remaining, 2_000_000_000))
+      else setInstructionsFor(null)
+    }
+    check()
+    return () => window.clearTimeout(timer)
+  }, [credentials, instructionsFor])
+
   // Arriving from /connect-agent, the credential does not exist yet: it is
   // minted on the agent's NEXT poll of the token endpoint, up to `interval`
   // seconds after approval. A single fetch on mount is therefore reliably too
@@ -195,6 +222,29 @@ function OwnerTokens({ jwt }: { jwt: string }) {
   // surface that needs live updates.
   // Read once from the URL rather than through the router: this is a one-shot
   // arrival signal, and the section is rendered in tests without a Router.
+  // An owner may reconnect in another app or open settings while offline.
+  // Re-read the tokens and pending grants together on return.
+  useEffect(() => {
+    let lastReturn = -Infinity
+    function reload() {
+      if (document.hidden || performance.now() - lastReturn < 500) return
+      lastReturn = performance.now()
+      setRefreshKey(k => k + 1)
+    }
+    function reconnect() {
+      setRefreshKey(k => k + 1)
+      if (scopesError) retryScopes()
+    }
+    window.addEventListener("focus", reload)
+    window.addEventListener("online", reconnect)
+    document.addEventListener("visibilitychange", reload)
+    return () => {
+      window.removeEventListener("focus", reload)
+      window.removeEventListener("online", reconnect)
+      document.removeEventListener("visibilitychange", reload)
+    }
+  }, [scopesError, retryScopes])
+
   const [attemptsLeft, setAttemptsLeft] = useState(() =>
     new URLSearchParams(window.location.search).get("awaiting") === "1" ? AWAIT_GRANT_ATTEMPTS : 0,
   )
@@ -245,10 +295,10 @@ function OwnerTokens({ jwt }: { jwt: string }) {
           <p className="text-sm text-muted-foreground">{t("onboarding.connect.setupBody")}</p>
           <Button variant="outline" onClick={async () => {
             try { await navigator.clipboard.writeText(connectionInstructions); setConnectionCopied(true); setConnectionCopyError(false) }
-            catch { setConnectionCopyError(true) }
+            catch { setConnectionCopied(false); setConnectionCopyError(true) }
           }}>{connectionCopied ? t("nav.version.copiedLabel") : t("onboarding.connect.copy")}</Button>
           {connectionCopyError && <><p role="alert">{t("onboarding.connect.copyError")}</p>
-            <pre className="max-h-72 overflow-auto whitespace-pre-wrap text-xs">{connectionInstructions}</pre></>}
+            <pre className="select-all max-h-72 overflow-auto whitespace-pre-wrap text-xs">{connectionInstructions}</pre></>}
         </div>
       </SettingsRow></SettingsGroup>
       <div className="flex items-center justify-between gap-4 pl-4">
@@ -288,9 +338,10 @@ function OwnerTokens({ jwt }: { jwt: string }) {
               <Spinner className="size-3.5" />
             </div>
           ) : error ? (
-            <p className="text-xs text-destructive" role="alert">
-              {error}
-            </p>
+            <div className="flex items-center gap-2">
+              <p className="text-xs text-destructive" role="alert">{error}</p>
+              <Button type="button" size="xs" variant="ghost" onClick={refresh}>{t("common.retry")}</Button>
+            </div>
           ) : !credentials || credentials.length === 0 ? (
             <p className="text-xs text-muted-foreground">
               {t("onboarding.apiTokens.empty")}
@@ -421,24 +472,23 @@ function ShowOnceTokenDialog({
   const [copied, markCopied] = useTransientFlag(1500)
   const [copiedPrompt, markCopiedPrompt] = useTransientFlag(1500)
 
-  function copy() {
-    void navigator.clipboard.writeText(result.token)
-    markCopied()
-  }
-
-  // Copies the token *inside* a ready-to-paste prompt. This is the only moment
-  // we hold the plaintext, so it's the only moment the prompt can be complete.
-  function copyInstructions() {
-    void navigator.clipboard.writeText(
-      buildAgentInstructions({
-        syncOrigin: syncWorkerHttpOrigin(),
-        token: result.token,
-        mode: result.credential.mode,
-        access: result.credential.access,
-        scopeLabel,
-      }),
-    )
-    markCopiedPrompt()
+  const [fallback, setFallback] = useState<"token" | "instructions" | null>(null)
+  const instructions = buildAgentInstructions({
+    syncOrigin: syncWorkerHttpOrigin(),
+    token: result.token,
+    mode: result.credential.mode,
+    access: result.credential.access,
+    scopeLabel,
+  })
+  async function copy(kind: "token" | "instructions") {
+    try {
+      await navigator.clipboard.writeText(kind === "token" ? result.token : instructions)
+      setFallback(null)
+      if (kind === "token") markCopied()
+      else markCopiedPrompt()
+    } catch {
+      setFallback(kind)
+    }
   }
 
   return (
@@ -457,14 +507,19 @@ function ShowOnceTokenDialog({
             {t("onboarding.apiTokens.showOnceWarning")}
           </p>
           <div className="flex items-center gap-2">
-            <code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1.5 text-xs">
+            <code className="min-w-0 flex-1 select-all break-all rounded bg-muted px-2 py-1.5 text-xs">
               {result.token}
             </code>
-            <Button size="sm" variant="outline" onClick={copy}>
+            <Button size="sm" variant="outline" onClick={() => void copy("token")}>
               <Copy className="me-1 size-3.5" />
-              {copied ? t("nav.version.copiedLabel") : t("common.copy")}
+              {copied && !fallback ? t("nav.version.copiedLabel") : t("common.copy")}
             </Button>
           </div>
+          {fallback === "token" && <p role="alert">{t("onboarding.apiTokens.copyFailed")}</p>}
+          {fallback === "instructions" && <>
+            <p role="alert">{t("onboarding.connect.copyError")}</p>
+            <pre className="max-h-48 select-all overflow-auto whitespace-pre-wrap break-all text-xs">{instructions}</pre>
+          </>}
           <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs" role="alert">
             <p className="flex gap-1.5">
               <ShieldAlert className="mt-px size-3.5 shrink-0 text-destructive" aria-hidden />
@@ -479,9 +534,9 @@ function ShowOnceTokenDialog({
           </p>
         </DialogBody>
         <DialogFooter>
-          <Button variant="outline" onClick={copyInstructions}>
+          <Button variant="outline" onClick={() => void copy("instructions")}>
             <Copy className="me-1 size-3.5" />
-            {copiedPrompt ? t("nav.version.copiedLabel") : t("onboarding.apiTokens.copyAgentInstructions")}
+            {copiedPrompt && !fallback ? t("nav.version.copiedLabel") : t("onboarding.apiTokens.copyAgentInstructions")}
           </Button>
           <Button onClick={onClose}>{t("common.done")}</Button>
         </DialogFooter>
@@ -513,9 +568,15 @@ function AgentInstructionsDialog({
     [token, mode, access, scopeLabel],
   )
 
-  function copy() {
-    void navigator.clipboard.writeText(text)
-    markCopied()
+  const [copyFailed, setCopyFailed] = useState(false)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopyFailed(false)
+      markCopied()
+    } catch {
+      setCopyFailed(true)
+    }
   }
 
   return (
@@ -534,7 +595,8 @@ function AgentInstructionsDialog({
             {t("onboarding.apiTokens.agentInstructionsBody", { mode })}
             {!token && ` ${t("onboarding.apiTokens.agentInstructionsPlaceholderNote")}`}
           </p>
-          <pre className="max-h-72 overflow-auto rounded-lg bg-muted p-3 text-xs whitespace-pre-wrap">
+          {copyFailed && <p role="alert">{t("onboarding.connect.copyError")}</p>}
+          <pre className="select-all max-h-72 overflow-auto rounded-lg bg-muted p-3 text-xs whitespace-pre-wrap">
             {text}
           </pre>
         </DialogBody>
@@ -544,7 +606,7 @@ function AgentInstructionsDialog({
           </Button>
           <Button onClick={copy}>
             <Copy className="me-1 size-3.5" />
-            {copied ? t("nav.version.copiedLabel") : t("onboarding.apiTokens.copyInstructionsButton")}
+            {copied && !copyFailed ? t("nav.version.copiedLabel") : t("onboarding.apiTokens.copyInstructionsButton")}
           </Button>
         </DialogFooter>
       </DialogContent>

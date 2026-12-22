@@ -253,3 +253,60 @@ it("continues delivering other owners' reminders when a single digest cannot loa
   await run()
   expect(send.mock.calls.map(([message]) => message.to[0]).sort()).toEqual([email, "second@aquilla.app"])
 })
+
+it("leaves time for a retry when the final warning is due to expire within the hour", async () => {
+  await db.prepare("UPDATE api_credentials SET expires_at = now() + interval '25 minutes'").run()
+  send.mockRejectedValueOnce(new Error("temporary outage"))
+  await run()
+  expect(await db.prepare("SELECT retry_at < expires_at AS before FROM token_reminder_state CROSS JOIN api_credentials").first())
+    .toEqual({ before: true })
+})
+
+it.each([true, false])("does not overwrite a replacement lease after a delayed provider response (accepted=%s)", async accepted => {
+  send.mockImplementationOnce(async () => {
+    await db.prepare("UPDATE token_reminder_state SET retry_at = now() + interval '2 days'").run()
+    return { messageId: accepted ? "sent" : "" }
+  })
+  await run()
+  expect(await db.prepare("SELECT retry_at > now() + interval '40 hours' AS protected FROM token_reminder_state").first())
+    .toEqual({ protected: true })
+})
+
+it("skips an owner whose claim was replaced while delivering the first digest", async () => {
+  await seedUser(2, "other")
+  await db.prepare("UPDATE users SET email = username || '@aquilla.app', email_verified_at = now()").run()
+  await db.prepare(`INSERT INTO api_credentials (id,user_id,name,token_prefix,token_hash,mode,expires_at)
+    VALUES (gen_random_uuid(),'2','agent','other','other-hash','ask',now() + interval '2 hours')`).run()
+  send.mockImplementationOnce(async message => {
+    await db.prepare("UPDATE token_reminder_state SET retry_at = now() + interval '24 hours' WHERE user_id IN (SELECT id FROM users WHERE email <> ?)")
+      .bind(message.to[0]).run()
+    return { messageId: "sent" }
+  })
+  await run()
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it("limits a stalled provider handoff without resending an uncertain delivery", async () => {
+  await seedUser(2, "other")
+  await db.prepare("UPDATE users SET email = username || '@aquilla.app', email_verified_at = now()").run()
+  await db.prepare(`INSERT INTO api_credentials (id,user_id,name,token_prefix,token_hash,mode,expires_at)
+    VALUES (gen_random_uuid(),'2','agent','other','other-hash','ask',now() + interval '2 hours')`).run()
+  let release!: (value: { messageId: string }) => void
+  const stalled = new Promise<{ messageId: string }>(resolve => { release = resolve })
+  send.mockImplementationOnce(() => stalled)
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  const running = run()
+  try {
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+    await vi.advanceTimersByTimeAsync(15000)
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    await running
+    await run()
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(await db.prepare("SELECT count(*)::int AS n FROM token_reminder_state WHERE retry_at > now() + interval '23 hours'").first()).toEqual({ n: 1 })
+  } finally {
+    release({ messageId: "late" })
+    vi.useRealTimers()
+    await running
+  }
+})

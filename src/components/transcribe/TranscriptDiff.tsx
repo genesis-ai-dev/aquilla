@@ -58,7 +58,7 @@ export function TranscriptDiff({ heard, written, writing = false }: { heard: str
       {writing && (
         <>
           {chunks.length > 0 && " "}
-          <LoadingCursor plain />
+          <LoadingCursor />
           {pending && <span className={cn("text-muted-foreground/70", "ms-1")} data-diff="pending">{pending}</span>}
         </>
       )}
@@ -119,7 +119,7 @@ export function TypedText({ text }: { text: string }) {
   return (
     <span className="text-foreground/80" data-testid="transcribe-typed" data-typing={!done}>
       <span ref={lettersRef}>{done ? text : undefined}</span>
-      {!done && <LoadingCursor plain />}
+      {!done && <LoadingCursor />}
     </span>
   )
 }

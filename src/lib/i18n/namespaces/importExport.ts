@@ -1490,7 +1490,7 @@ export const importExport = defineNamespace({
       "that frame as hundredths of a second, 00:01:06.150, instead of the real time, 00:01:06.625 " +
       "at 24 frames a second. Every time in this file looks like that: always in steps of ten, " +
       "and never past .{max}0. Fixing reads each one back as the frame it is, at the linked " +
-      "film's frame rate when it fits, and otherwise at the rate the highest frame number points to.",
+      "film's frame rate when it fits, and otherwise at the usual rate for frame numbers this high.",
     "importExport.framesAsHundredths.fix": "Fix the times",
     "importExport.framesAsHundredths.fixFilm": "Converted at {rate} frames a second, the film's rate.",
     "importExport.framesAsHundredths.fixFrames": "Converted at {rate} frames a second, from the frame numbers.",
@@ -2171,7 +2171,7 @@ export const importExport = defineNamespace({
       },
       "importExport.framesAsHundredths.fixFrames": {
         description:
-          "Line under 'Fix the times' when there is no linked video (or its rate does not fit), so the rate is the one the file's highest frame number implies: a file that never goes past frame 23 counts 24 frames a second.",
+          "Line under 'Fix the times' when there is no linked video (or its rate does not fit), so the rate is the one the file's highest frame number points to: a file that never goes past frame 23 is read at 23.976, the usual rate for TV and streaming.",
         placeholders: { rate: "A frame rate as written in film work: 23.976, 24, 25, 29.97 or 30." },
       },
       "importExport.framesAsHundredths.fixChosen": {

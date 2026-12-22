@@ -4,8 +4,7 @@ import { ATTENTION_PROJECT_SORT } from "@/lib/org/project-list-sort"
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom"
 import { type ColumnDef } from "@tanstack/react-table"
 import { AppShell } from "@/components/AppShell"
-import { LoadingOverlay } from "@/components/ui/loading-overlay"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
+import { LoadingTemplate } from "@/components/ui/loading-overlay"
 import { OrgSidebar } from "./OrgSidebar"
 import { OrgBreadcrumb } from "./OrgBreadcrumb"
 import { useActiveOrg } from "@/context/OrgContext"
@@ -45,25 +44,10 @@ import { progressPercentOfFraction } from "@/lib/progress/progress-percent"
 const PANEL_MAX_H =
   "h-[clamp(14rem,calc(100dvh-22rem),28rem)]"
 
-/**
- * The real chrome with one cursor per region: the sidebar prints its entries
- * as each permission lands, the breadcrumb holds the org's place, and the
- * body shows one cursor where the dashboard will start.
- */
 // The sidebar and breadcrumb (which hold the org picker) stay live while the
 // dashboard data loads: only the page body is the inert loading template, so
 // the user can jump straight into one org without waiting on the all-orgs
 // rollup.
-function OrgHomeLoadingTemplate() {
-  return (
-    <div data-testid="org-home-loading-template" className="h-full">
-      <Page size="wide">
-        <LoadingCursor className="text-xl" />
-      </Page>
-    </div>
-  )
-}
-
 function OrgHomeLoadingShell({ label }: { label: string }) {
   return (
     <AppShell
@@ -71,9 +55,7 @@ function OrgHomeLoadingShell({ label }: { label: string }) {
       header={<OrgBreadcrumb section="Overview" isProjectsLanding />}
       statusBar={null}
       main={
-        <LoadingOverlay label={label} data-testid="org-home-loading">
-          <OrgHomeLoadingTemplate />
-        </LoadingOverlay>
+        <LoadingTemplate label={label} className="h-full" data-testid="org-home-loading" />
       }
     />
   )

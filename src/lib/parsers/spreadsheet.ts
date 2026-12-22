@@ -23,6 +23,11 @@ export { parseCsvRows }
 
 // ─── XLSX sheet XML parser ────────────────────────────────────────────────────
 
+/** Japanese cells carry their pronunciation beside the text; it is not the text. */
+function withoutReadings(xml: string): string {
+  return xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "")
+}
+
 /**
  * Extract all <si> (shared string) values from the xl/sharedStrings.xml text.
  * Returns an array indexed by shared-string id.
@@ -30,10 +35,12 @@ export { parseCsvRows }
 function parseSharedStrings(xml: string): string[] {
   const strs: string[] = []
   // Each <si>…</si> block = one string. Collect all <t> text values within it.
-  const siRegex = /<si>([\s\S]*?)<\/si>/g
+  // An empty one, `<si/>`, still has a number: skipping it shifted every string
+  // after it by one.
+  const siRegex = /<si\s*\/>|<si>([\s\S]*?)<\/si>/g
   let siMatch: RegExpExecArray | null
   while ((siMatch = siRegex.exec(xml)) !== null) {
-    const block = siMatch[1]
+    const block = withoutReadings(siMatch[1] ?? "")
     const tRegex = /<t(?:\s[^>]*)?>([^<]*)<\/t>/g
     let tMatch: RegExpExecArray | null
     let value = ""
@@ -89,11 +96,15 @@ function parseSheetXml(xml: string, sharedStrings: string[]): string[][] {
   while ((rowMatch = rowRegex.exec(xml)) !== null) {
     const rowXml = rowMatch[1]
     const cells: { col: number; value: string }[] = []
-    const cellRegex = /<c\s([^>]*)>([\s\S]*?)<\/c>/g
+    // A formatted cell with nothing in it is written `<c r="C2" s="3"/>`. Read
+    // as an opening tag it ran on to the next cell's end, so that cell's value
+    // landed in this column and its own column came back empty.
+    const cellRegex = /<c\s([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g
     let cellMatch: RegExpExecArray | null
     while ((cellMatch = cellRegex.exec(rowXml)) !== null) {
       const attrs = cellMatch[1]
       const inner = cellMatch[2]
+      if (inner === undefined) continue
 
       // Get cell ref (e.g. "A1", "B3") to determine column index
       const rMatch = /r="([A-Z]+)(\d+)"/.exec(attrs)
@@ -115,8 +126,8 @@ function parseSheetXml(xml: string, sharedStrings: string[]): string[][] {
       } else if (cellType === "inlineStr") {
         // `<t>` may carry attributes — xml:space="preserve" is normal when a
         // value has leading or trailing spaces.
-        const tMatch2 = /<t(?:\s[^>]*)?>([^<]*)<\/t>/.exec(inner)
-        value = decodeXmlEntities(tMatch2?.[1] ?? "")
+        // Text with mixed formatting is written in several pieces.
+        value = decodeXmlEntities([...withoutReadings(inner).matchAll(/<t(?:\s[^>]*)?>([^<]*)<\/t>/g)].map((m) => m[1]).join(""))
       } else {
         // Number, boolean, or formula result — AND `t="str"`, which is a
         // STRING despite living on this branch. Everything here must therefore

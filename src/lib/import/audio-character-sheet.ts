@@ -21,7 +21,7 @@
 // this one has the line itself, which is strictly better evidence.
 
 import { normalizeCueText, alignPairs } from "./cue-reconcile"
-import type { CharacterRow, CameraState } from "./character-sheet"
+import { settleRowTimes, type CharacterRow, type CameraState } from "./character-sheet"
 
 /** The slice of an audio cue this needs. `CellData` satisfies it. */
 export interface AlignableCue {
@@ -94,10 +94,16 @@ export interface PlanAudioCharacterArgs {
  * times and our corrected ones costs nothing.
  */
 export function planAudioCharacterAssignments({
-  rows,
+  rows: sheetRows,
   cues,
 }: PlanAudioCharacterArgs): AudioCharacterPlan {
-  if (rows.length === 0 || cues.length === 0) return EMPTY
+  if (sheetRows.length === 0 || cues.length === 0) return EMPTY
+  // The times only break ties between identical lines, but a wrong clock
+  // breaks them wrongly, so they are read the way the subtitle sheet's are.
+  const { rows } = settleRowTimes(
+    sheetRows,
+    cues.flatMap((c) => (typeof c.startTime === "number" ? [Math.round(c.startTime * 1000)] : [])),
+  )
 
   const pairs = alignPairs(
     rows.map((r) => normalizeCueText(r.text)),

@@ -537,6 +537,49 @@ describe("a sheet whose times are frames written as hundredths", () => {
     expect(p.timecode).toBeUndefined()
   })
 
+  it("keeps a row someone already corrected by hand", () => {
+    const at = (t: { whole: number; frame: number }) => (t.whole * 24 + t.frame) / 24
+    const mixed = sheet.map((row, i) => (i === 5 ? { ...row, startSec: at(times[5]) } : row))
+    expect(mixed[5].startSec! % 1).toBeGreaterThan(0.29)
+    const p = planCharacterAssignments({ rows: mixed, cells: cells(at) })
+    expect(p.unmatchedRows).toEqual([])
+    expect(p.assignments.map((a) => a.cellId)).toEqual(inOrder)
+  })
+
+  it("fits a short file too", () => {
+    const p = planCharacterAssignments({
+      rows: sheet.slice(0, 6),
+      cells: cells((t) => (t.whole * 24 + t.frame) / 24).slice(0, 6),
+    })
+    expect(p.unmatchedRows).toEqual([])
+    expect(p.timecode).toEqual({ rows: 6, frameRate: "24" })
+  })
+
+  it("keeps real times that only look like frames when they fit as written", () => {
+    // Every line really starts at .200. Two sit off the file by 84 ms, which
+    // no frame rate explains better.
+    const rows = times.map((t, i) => ({ ...sheet[i], startSec: t.whole + 0.2 }))
+    const p = planCharacterAssignments({
+      rows,
+      cells: times.map((t, i) => ({ id: `c${i}`, startTime: t.whole + 0.2 + (i === 9 || i === 20 ? 0.084 : 0) })),
+    })
+    expect(p.timecode).toBeUndefined()
+    expect(p.assignments.filter((a) => a.cellId !== "c9" && a.cellId !== "c20")).toHaveLength(38)
+  })
+
+  it("prefers the times as written when a rate would fit over half, but fewer", () => {
+    // Frame 0 and 1 read almost the same either way, so 24 fits these rows
+    // too; the two later frames only fit as written.
+    const near = times.map((t, i) => ({ whole: t.whole, frame: i < 4 ? 20 : i % 2 }))
+    const rows = near.map((t, i) => ({ ...sheet[i], startSec: t.whole + t.frame / 100 }))
+    const p = planCharacterAssignments({
+      rows,
+      cells: near.map((t, i) => ({ id: `c${i}`, startTime: t.whole + t.frame / 100 + (i === 30 ? 0.03 : 0) })),
+    })
+    expect(p.timecode).toBeUndefined()
+    expect(p.assignments.slice(0, 4).map((a) => a.cellId)).toEqual(["c0", "c1", "c2", "c3"])
+  })
+
   it("is still refused by a file it does not belong to", () => {
     const p = planCharacterAssignments({ rows: sheet, cells: cells((t) => t.whole + 40) })
     expect(p.unmatchedRows).toHaveLength(40)

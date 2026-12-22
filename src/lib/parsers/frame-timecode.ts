@@ -111,6 +111,13 @@ function millisOf(t: number): number {
   return ms >= 1000 ? 0 : ms
 }
 
+/** Could this one time be a frame number written as hundredths? Proves nothing
+ *  alone: a real `.200` could be too. */
+export function couldBeFramesAsHundredths(t: number): boolean {
+  const ms = millisOf(t)
+  return ms % 10 === 0 && ms <= 290
+}
+
 /**
  * Does this file's every cue time look like a frame number written as
  * hundredths of a second?
@@ -136,8 +143,8 @@ export function detectFramesAsHundredths(
   let maxMs = 0
   let withFraction = 0
   for (const t of times) {
+    if (!couldBeFramesAsHundredths(t)) return null
     const ms = millisOf(t)
-    if (ms % 10 !== 0 || ms > 290) return null
     if (ms > 0) withFraction++
     if (ms > maxMs) maxMs = ms
   }

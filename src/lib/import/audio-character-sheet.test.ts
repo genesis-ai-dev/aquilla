@@ -192,6 +192,28 @@ describe("matching the sheet's rows to the heard lines", () => {
   })
 })
 
+describe("a sheet whose times are frames written as hundredths", () => {
+  it("breaks a tie between identical lines with the corrected time", () => {
+    // 100.230 is frame 23: the line at 100.958, not the one at 100.0.
+    const p = planAudioCharacterAssignments({
+      rows: rows(
+        row("00:00:10.120", "PETER", "Come."),
+        row("00:00:50.180", "PETER", "Sit."),
+        row("00:01:40.230", "MARY", "Yes."),
+        row("00:02:10.060", "PETER", "Go."),
+      ),
+      cues: [
+        cue("come", 10.5, "Come."),
+        cue("sit", 50.75, "Sit."),
+        cue("other", 100, "Yes."),
+        cue("hers", 100 + 23 / 24, "Yes."),
+        cue("go", 130.25, "Go."),
+      ],
+    })
+    expect(p.assignments.map((a) => a.cellId)).toEqual(["come", "sit", "hers", "go"])
+  })
+})
+
 describe("the refusal", () => {
   it("REFUSES a sheet whose rows match no cue — the wrong-episode signal", () => {
     const p = planAudioCharacterAssignments({

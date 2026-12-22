@@ -33,7 +33,8 @@ import type { CameraState } from "@/lib/sync/cells-read-types"
 import { parseTimestampRange } from "@/lib/video/vtt-generator"
 import {
   FRAME_RATES,
-  detectFramesAsHundredths,
+  couldBeFramesAsHundredths,
+  frameRateFor,
   framesAsHundredthsToTimecode,
   parseTimecode,
   timecodeToSeconds,
@@ -363,12 +364,11 @@ interface RateTrial {
  */
 function settleTimecodeRate(
   rows: readonly CharacterRow[],
-  timed: readonly { startMs: number }[],
+  starts: readonly number[],
   toleranceMs: number,
 ): { rate: FrameRateLabel | null; seconds: Map<number, number>; rows: number; matches: number } {
   const tcRows = rows.filter((r) => r.castName !== "" && r.startSec === undefined && r.startTimecode)
   if (tcRows.length === 0) return { rate: null, seconds: new Map(), rows: 0, matches: 0 }
-  const starts = timed.map((c) => c.startMs)
   const trials: RateTrial[] = []
   for (const rate of FRAME_RATES) {
     const secondsByRow = new Map<number, number>()
@@ -391,35 +391,52 @@ function settleTimecodeRate(
 }
 
 /**
- * A sheet whose clock times are frame numbers written as hundredths
- * (`00:00:51.210` for frame 21) reads as timecode when that is what lines it up
- * with the file. (The Chosen 603-605, 2026-12-22.)
+ * Give every row whose time depends on a frame rate its seconds, at the rate
+ * that lines the sheet up with the file: rows written as timecode (AQU-2197),
+ * and rows whose clock times are frame numbers written as hundredths,
+ * `00:00:51.210` for frame 21. (The Chosen 603-605, 2026-12-22.)
  *
- * The subtitle import already corrects such times (AQU-2197), and the sheet
- * comes from the same tool with the same mistake: once the subtitles were
- * right, the sheet no longer fitted them and was refused. A file imported
- * with its times kept as written still matches the sheet as written, so the
- * rows change only when a frame rate lines up more of them than that.
+ * The second kind comes from the same tool as subtitle files with the same
+ * mistake. The subtitle import corrects its half, and the sheet then no longer
+ * fitted the file and was refused. Such times also read as ordinary clock
+ * times, so they change only when most of the sheet's times have that shape
+ * and a frame rate lines up more of them than reading them as written: a file
+ * whose times were kept as written still matches the sheet as written.
  */
-function readFramesAsHundredths(
-  rows: readonly CharacterRow[],
-  timed: readonly { startMs: number }[],
-  toleranceMs: number,
-): readonly CharacterRow[] {
-  const clock = rows.filter((r) => r.castName !== "" && r.startSec !== undefined)
-  if (!detectFramesAsHundredths(clock.map((r) => ({ start: r.startSec, end: r.startSec })))) return rows
-  const asWritten = lineUp(
-    clock,
-    new Map(clock.map((r) => [r.rowNumber, r.startSec!])),
-    timed.map((c) => c.startMs),
+export function settleRowTimes(
+  given: readonly CharacterRow[],
+  lineStartsMs: readonly number[],
+  toleranceMs: number = MATCH_TOLERANCE_MS,
+): { rows: readonly CharacterRow[]; timecode?: { rows: number; frameRate: FrameRateLabel | null } } {
+  const starts = [...lineStartsMs].sort((a, b) => a - b)
+  const tc = settleTimecodeRate(given, starts, toleranceMs)
+  const rows = tc.rate
+    ? given.map((r) => (tc.seconds.has(r.rowNumber) ? { ...r, startSec: tc.seconds.get(r.rowNumber) } : r))
+    : given
+  const timecode = tc.rows > 0 ? { timecode: { rows: tc.rows, frameRate: tc.rate } } : {}
+
+  const clock = given.filter((r) => r.castName !== "" && r.startSec !== undefined)
+  const framed = clock.filter((r) => couldBeFramesAsHundredths(r.startSec!))
+  if (framed.length === 0 || framed.length * 2 < clock.length) return { rows, ...timecode }
+  const asWritten = lineUp(framed, new Map(framed.map((r) => [r.rowNumber, r.startSec!])), starts, toleranceMs)
+  const asFrames = settleTimecodeRate(
+    framed.map((r) => ({ ...r, startSec: undefined, startTimecode: framesAsHundredthsToTimecode(r.startSec!) })),
+    starts,
     toleranceMs,
   )
-  if (asWritten.matches === clock.length) return rows
-  const asTimecode = rows.map((r) => r.startSec === undefined
-    ? r
-    : { ...r, startSec: undefined, startTimecode: framesAsHundredthsToTimecode(r.startSec) })
-  const settled = settleTimecodeRate(asTimecode, timed, toleranceMs)
-  return settled.rate && settled.matches > asWritten.matches ? asTimecode : rows
+  if (!asFrames.rate || asFrames.matches <= asWritten.matches) return { rows, ...timecode }
+  const rate = frameRateFor(asFrames.rate)
+  return {
+    // By `given`: a row already settled from timecode is not one of these. A
+    // row with no character is converted too, for the audio sheet's order.
+    rows: rows.map((r, i) => {
+      const t = given[i].startSec
+      return t !== undefined && couldBeFramesAsHundredths(t)
+        ? { ...r, startSec: timecodeToSeconds(framesAsHundredthsToTimecode(t), rate) ?? t }
+        : r
+    }),
+    timecode: { rows: tc.rows + asFrames.rows, frameRate: asFrames.rate },
+  }
 }
 
 /**
@@ -430,7 +447,7 @@ function readFramesAsHundredths(
  * first. A cell is claimed once — two rows cannot both take it.
  */
 export function planCharacterAssignments({
-  rows: givenRows,
+  rows: sheetRows,
   cells,
   toleranceMs = MATCH_TOLERANCE_MS,
 }: PlanCharacterAssignmentsArgs): CharacterAssignmentPlan {
@@ -446,11 +463,7 @@ export function planCharacterAssignments({
   // AQU-2197: rows written in video timecode get their seconds here, at the
   // frame rate that lines them up with this file — or stay without a time,
   // for the word pass, when no rate does.
-  const sheetRows = readFramesAsHundredths(givenRows, timed, toleranceMs)
-  const settled = settleTimecodeRate(sheetRows, timed, toleranceMs)
-  const rows = settled.rate
-    ? sheetRows.map((r) => (settled.seconds.has(r.rowNumber) ? { ...r, startSec: settled.seconds.get(r.rowNumber) } : r))
-    : sheetRows
+  const { rows, timecode } = settleRowTimes(sheetRows, timed.map((c) => c.startMs), toleranceMs)
 
   const assignments: CharacterAssignment[] = []
   const unmatchedRows: number[] = []
@@ -606,6 +619,6 @@ export function planCharacterAssignments({
     filledByPosition,
     matchedByWords,
     distinctCharacters: new Set(assignments.map((a) => a.castName)).size,
-    ...(settled.rows > 0 ? { timecode: { rows: settled.rows, frameRate: settled.rate } } : {}),
+    ...(timecode ? { timecode } : {}),
   }
 }

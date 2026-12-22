@@ -23087,7 +23087,8 @@ export function ProjectWorkspace() {
                 {t("workspace.readOnlyGitBanner")}
               </div>
             )}
-            {!isReadOnly && lanesPending && (
+            {/* The cell area says this itself where it holds the rows back. */}
+            {!isReadOnly && lanesPending && cellAreaState.kind !== "lanes-loading" && (
               <div
                 role="status"
                 aria-busy="true"

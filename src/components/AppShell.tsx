@@ -480,7 +480,7 @@ export function AppShell({
   )
 
   const mainStack = (
-    <main className="flex min-h-0 flex-1 overflow-hidden">
+    <main data-slot="app-shell-main" className="flex min-h-0 flex-1 overflow-hidden">
       {mainColumn}
       {aside}
       {asideEdge}

@@ -154,7 +154,6 @@ import {
 } from "@/lib/metrics/hidden-stats"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { SearchSelect } from "@/components/ui/search-select"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { LoadingTemplate } from "@/components/ui/loading-overlay"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { bidiIsolate } from "@/lib/i18n/format"
@@ -172,14 +171,6 @@ import { toast } from "@/components/ui/toast"
 import { progressPercent, progressPercentOfFraction } from "@/lib/progress/progress-percent"
 import { PROGRESS_BG } from "@/lib/progress/progress-palette"
 
-
-function ProjectOverviewSkeleton() {
-  return (
-    <div className="max-w-5xl">
-      <LoadingCursor className="text-xl" />
-    </div>
-  )
-}
 
 // ── Status chip ──────────────────────────────────────────────────────────────
 
@@ -1820,10 +1811,9 @@ export function ProjectOverview() {
       <LoadingTemplate
         label={t("org.projectOverview.loadingProjectDetails")}
         className="min-h-[34rem] max-w-5xl"
+        lineClassName="p-0"
         data-testid="project-overview-loading"
-      >
-        <ProjectOverviewSkeleton />
-      </LoadingTemplate>
+      />
     ) : status === "unreachable" ? (
       <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm dark:border-amber-800 dark:bg-amber-950">
         <span className="text-amber-800 dark:text-amber-200">
@@ -2607,7 +2597,8 @@ export function ProjectOverview() {
                       this file", never "are we finishing on time". The plan groups
                       planning units by status, and the per-unit detail moved into
                       the inspector beside it. */}
-                  {planInspector && !planLgUp && (
+                  {/* Closed while the project opens: the loading card would cut through it. */}
+                  {planInspector && !planLgUp && !openPending && (
                     <Sheet open onOpenChange={(open) => { if (!open) setSelectedPlanUnitId(null) }}>
                       <SheetContent side="right" className="w-full p-0 sm:max-w-md!">
                         <SheetHeader className="sr-only">

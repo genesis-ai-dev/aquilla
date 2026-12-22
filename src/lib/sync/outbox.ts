@@ -14,7 +14,7 @@
  * SPA's write path (the vast majority of real traffic) is unaffected.
  */
 
-import type { CqrsRawEvent } from "./outbox-types"
+import { ELEVATION_HOLD_REASON, type CqrsRawEvent } from "./outbox-types"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import {
   journalTargetCommit,
@@ -103,7 +103,8 @@ export function setActiveOutboxOwner(ownerKey: string | null): void {
   if (activeOwnerKey === ownerKey) return
   activeOwnerKey = ownerKey
   activeOwnerVersion += 1
-  notifyOutboxChanged()
+  // This tab's account changed, not the outbox: nothing for other tabs to hear.
+  fireOutboxListeners()
 }
 
 /** Monotonic fence for async work that must not span an account switch. */
@@ -157,17 +158,58 @@ export async function claimLegacyOutboxEvents(ownerKey: string | null): Promise<
 }
 
 /**
- * Subscribers fired whenever the outbox contents change (enqueue or remove).
+ * Subscribers fired whenever the outbox contents change (enqueue or remove),
+ * in this tab or in another tab of this browser (see `openCrossTabChannel`).
  * Used by overlay hooks to refresh pending-event views without polling. The
- * IDB write itself is the durable record; this is just an in-process notify.
+ * IDB write itself is the durable record; this is just a notify.
  */
 type OutboxListener = () => void
 const listeners = new Set<OutboxListener>()
 
 export function subscribeToOutbox(cb: OutboxListener): () => void {
+  openCrossTabChannel()
   listeners.add(cb)
   return () => {
     listeners.delete(cb)
+  }
+}
+
+const CROSS_TAB_CHANNEL = "aquilla-cqrs-outbox-changed"
+/** `undefined` until first use; `null` when this browser has no channel to give. */
+let crossTabChannel: BroadcastChannel | null | undefined
+
+/**
+ * AQU-2932: every tab of a browser shares this outbox, and only the tab that
+ * holds the flush lock sends it. Told nothing about each other's writes, the
+ * tab that queued three edits went on showing "Queued 3" after the lock
+ * holder had sent them, and a wait for sync (`holdBatchForSync`) ran out its
+ * minute; the lock holder, for its part, did not hear that work had arrived.
+ *
+ * So each change here is announced on this channel, and a change announced by
+ * another tab fires this tab's subscribers. The message carries nothing:
+ * subscribers re-read IndexedDB, as they do for a change of this tab's own.
+ * It is posted at once, never from a timer, because the lock holder is often
+ * a background tab and a browser holds a background tab's timers back.
+ */
+function openCrossTabChannel(): BroadcastChannel | null {
+  if (crossTabChannel !== undefined) return crossTabChannel
+  crossTabChannel = null
+  if (typeof BroadcastChannel === "undefined") return null
+  try {
+    const channel = new BroadcastChannel(CROSS_TAB_CHANNEL)
+    channel.addEventListener("message", () => fireOutboxListeners())
+    crossTabChannel = channel
+  } catch {
+    // No channel in this profile: the tab still hears its own changes.
+  }
+  return crossTabChannel
+}
+
+function announceToOtherTabs(): void {
+  try {
+    openCrossTabChannel()?.postMessage(null)
+  } catch {
+    /* a channel that will not post must not impair the writer */
   }
 }
 
@@ -196,26 +238,34 @@ export function holdOutboxNotifications(): () => void {
     clearTimeout(watchdog)
     if (--notifyHolds > 0 || !notifyWhileHeld) return
     notifyWhileHeld = false
-    notifyOutboxChanged()
+    // Other tabs heard about each write when it happened; only this tab waited.
+    fireOutboxListeners()
   }
   const watchdog = setTimeout(release, NOTIFY_HOLD_MAX_MS)
   return release
 }
 
-/** Advances on every in-process outbox write, held or not (see peekOutboxShared). */
+/** Advances on every outbox write this tab knows of, its own or another
+ *  tab's, held or not (see peekOutboxShared). */
 let outboxChangeVersion = 0
 
 /**
  * {@link outboxChangeVersion}, for a reader that keeps what it read until the
- * outbox changes (the offline search reads it on every keystroke). Every write
- * in this module advances it; the desktop app has one window, so no other
- * process writes this IndexedDB behind it.
+ * outbox changes (the offline search reads it on every keystroke). Includes
+ * writes announced by another tab.
  */
 export function getOutboxChangeVersion(): number {
   return outboxChangeVersion
 }
 
+/** This tab changed the outbox: tell the other tabs, then this tab's subscribers. */
 function notifyOutboxChanged(): void {
+  announceToOtherTabs()
+  fireOutboxListeners()
+}
+
+/** For a change of this tab's own, or one another tab announced. */
+function fireOutboxListeners(): void {
   outboxChangeVersion++
   if (notifyHolds > 0) {
     notifyWhileHeld = true
@@ -237,6 +287,8 @@ export async function resetOutboxConnectionForTests(): Promise<void> {
   shutDownRescueRetry = undefined
   shutDownRescueRetryMs = SHUT_DOWN_RESCUE_RETRY_MS
   forgetInFlightJournalForTests()
+  crossTabChannel?.close()
+  crossTabChannel = undefined
   if (!dbPromise) return
   try {
     const db = await dbPromise
@@ -1327,8 +1379,15 @@ export async function removeOutboxEvents(
   notifyOutboxChanged()
 }
 
+// Verification applies to the session. One affected project is enough to
+// request it, even if the first hold is beyond the inspector's row limit.
+export interface VerificationHold {
+  ownerKey?: string | null
+  projectId: string
+}
+
 /** Throws when IndexedDB is unreadable (unlike `outboxPendingCount`), so unreadable ≠ empty. */
-export async function readOutboxCounts(scope?: OutboxOwnerScope): Promise<{ count: number; failed: number }> {
+export async function readOutboxCounts(scope?: OutboxOwnerScope): Promise<{ count: number; failed: number; verificationHold?: VerificationHold }> {
   const ownerKey = ownerForScope(scope)
   const db = await openDb()
   return await new Promise((resolve, reject) => {
@@ -1336,14 +1395,21 @@ export async function readOutboxCounts(scope?: OutboxOwnerScope): Promise<{ coun
     tx.onerror = () => reject(tx.error ?? new Error("count tx failed"))
     let count = 0
     let failed = 0
+    let verificationHold: VerificationHold | undefined
     const req = tx.objectStore(STORE).openCursor()
     req.onsuccess = () => {
       const cursor = req.result
-      if (!cursor) { resolve({ count, failed }); return }
+      if (!cursor) {
+        resolve({ count, failed, verificationHold })
+        return
+      }
       const record = cursor.value as OutboxRecord
       if (belongsToOwner(record, ownerKey)) {
         count++
         if (record.status === "failed") failed++
+        if (!verificationHold && isAdminVerificationHold(record)) {
+          verificationHold = { ownerKey: record.ownerKey, projectId: record.event.projectId }
+        }
       }
       cursor.continue()
     }
@@ -1385,4 +1451,8 @@ export async function outboxRecordCountAllOwners(): Promise<number> {
   } catch {
     return 0
   }
+}
+
+export function isAdminVerificationHold(record: OutboxRecord): boolean {
+  return record.status === "pending" && record.lastError?.status === 403 && record.lastError.reason === ELEVATION_HOLD_REASON
 }

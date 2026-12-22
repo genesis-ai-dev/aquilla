@@ -2,6 +2,7 @@
 // response (sync-worker/src/events/cell-audio-read-route.ts).
 
 import { GENERATED_VOICE_SLOT, RECORDING_SLOT } from "@/lib/timeline/track-slots"
+import type { GainPoint } from "@/lib/audio/volume-line"
 
 export interface AudioAttachmentOut {
   audioId: string
@@ -42,6 +43,8 @@ export interface AudioAttachmentOut {
   gainDb?: number | null
   fadeInMs?: number | null
   fadeOutMs?: number | null
+  /** AQU-2668 (0233): the clip's volume line; absent = flat at `gainDb`. */
+  gainPoints?: GainPoint[] | null
   /** AQU-2664 (0211): the recording's loudness (LUFS) and true peak (dBTP),
    *  measured once; and the target it is evened out to. Absent = none. */
   loudnessLufs?: number | null
@@ -115,6 +118,9 @@ export interface AudioAttachmentOut {
   /** 0186 (two-step transcription): what ASR heard, kept through corrections. */
   asrText?: string | null
   asrModel?: string | null
+  /** AQU-2698: the model that made this take's audio (an ElevenLabs model id).
+   *  Absent for a recording, another engine's take, or one made before 0227. */
+  voiceModel?: string | null
   /** Provenance of an AI cleanup while the transcript is still the AI's. */
   transcriptAi?: { model: string; at: number; changes: number } | null
   /** AQU-2733: whose words the transcript is: true when a person saved

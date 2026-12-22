@@ -1,37 +1,13 @@
 // Shared types for the aquilla-identity worker.
 //
 import type { RequestMemo } from "./lib/request-memo"
+import type { EmailService } from "./services/email"
 //
 // A single Postgres database (Neon) owns everything codex-web touches —
 // identity, orgs, projects, members, invites, plus the file/cell projections
 // the sync worker writes. Schema lives in `db/postgres/schema.sql`.
 
-/**
- * Minimal surface of the Cloudflare Email Service `send_email` binding
- * (public beta 2026-04). The pinned @cloudflare/workers-types predates
- * Email Service — its legacy `SendEmail` type only accepts an
- * `EmailMessage` — so just the object-form `send()` we call is typed here.
- */
-export interface EmailService {
-  send(message: {
-    from: string
-    to: string[]
-    subject: string
-    html?: string
-    text?: string
-    /** Where replies go. Our `from` is an unmonitored `noreply@`, so set this
-     *  to a routed inbox (support@…) or a reply lands nowhere. Workers-binding
-     *  field is camelCase `replyTo` (REST is `reply_to`). */
-    replyTo?: string
-    /** Files sent with the message. The whole message may not pass 5 MiB. */
-    attachments?: {
-      content: string | ArrayBuffer | ArrayBufferView
-      filename: string
-      type: string
-      disposition: "attachment" | "inline"
-    }[]
-  }): Promise<{ messageId: string }>
-}
+export type { EmailService }
 
 export interface Env {
   /** The Postgres (Neon) handle, served by the shim in db/shim/postgres.ts.
@@ -118,6 +94,8 @@ export interface Env {
   /** ID of the "Frontier R&D Newsletter" segment in that Resend account. */
   NEWSLETTER_RESEND_SEGMENT_ID?: string
   BASE_URL?: string
+  /** Optional: public help site read by the docs tool's help topic. Unset = https://help.aquilla.app. */
+  HELP_SITE_URL?: string
 
   /** Public invite link to the community (Discord). When set, the welcome
    *  email includes a "join the community" CTA; when absent the email simply
@@ -501,6 +479,7 @@ export interface UserRow {
   id: number
   username: string
   email: string
+  display_name?: string | null
   password_hash: string | null
   preferences: string
   created_at: string
@@ -515,6 +494,7 @@ export interface AuthUser {
   id: number
   username: string
   email: string
+  display_name?: string | null
   password_hash: string | null
   preferences: Record<string, unknown>
   created_at: string
@@ -527,6 +507,7 @@ export interface UserResponse {
   id: number
   username: string
   email: string
+  display_name: string | null
   preferences: Record<string, unknown>
 }
 

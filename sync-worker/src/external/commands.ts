@@ -100,6 +100,12 @@ import {
   type ReviewStyleRulesCommand,
 } from './commands-style-rules'
 import {
+  KNOWLEDGE_DOC_REQUIRED_ROLE,
+  isKnowledgeDocCommand,
+  validateKnowledgeDocCommand,
+  type AddKnowledgeDocumentCommand,
+} from './commands-knowledge-doc'
+import {
   isStructureCommandKind,
   structureCommandFloor,
   validateStructureCommand,
@@ -207,6 +213,18 @@ export interface SetTranslationCommand {
    *  never sets `ai_suggestion`, so an imported cell does not read back as an
    *  AI draft. */
   importOrigin?: ImportedOriginProvenance
+  /** Strictly validated external AI-draft attribution; commit builds canonical
+   *  server-minted `ai_suggestion` + `ai_draft` (mode = 'agent') from these
+   *  two bounded strings only so external pipelines can still mark AI drafts. */
+  externalAiDraft?: ExternalAiDraftInput
+}
+
+export const EXTERNAL_AI_MODEL_MAX = 120
+export const EXTERNAL_AI_PROVIDER_MAX = 80
+
+export interface ExternalAiDraftInput {
+  model: string
+  provider?: string
 }
 
 /** Create a file and its source cells via the changeset pipeline (AQU-533 §5).
@@ -229,6 +247,9 @@ export interface PlanImportCommand {
   artifactId?: string
   /** Optional normalized profile/recipe selected by the unified importer. */
   manifest?: PlanImportManifest
+  /** AQU-2459 Phase B: store source cells solely in the R2 revision manifest
+   *  (zero Postgres `cells` source rows written; single `file.revision` event). */
+  virtual?: boolean
   cells: PlanImportCell[]
 }
 
@@ -337,6 +358,7 @@ export interface LinkMediaCommand {
 export type Command =
   | MemoryCommand
   | ReviewStyleRulesCommand
+  | AddKnowledgeDocumentCommand
   | SetTranslationCommand
   | PlanImportCommand
   | CreateProjectCommand
@@ -421,6 +443,22 @@ export function parseImportOrigin(raw: unknown): ImportedOriginProvenance | null
   if (fileName.length === 0 || fileName.length > IMPORTED_ORIGIN_FILENAME_MAX) return null
   if (typeof o.importedAt !== 'number' || !Number.isFinite(o.importedAt)) return null
   return { fileName, importedAt: o.importedAt }
+}
+
+/** Validate caller-supplied external AI draft metadata and rebuild from known keys only. */
+export function parseExternalAiDraft(raw: unknown): ExternalAiDraftInput | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const o = raw as Record<string, unknown>
+  if (typeof o.model !== 'string') return null
+  const model = o.model.trim()
+  if (model.length === 0 || model.length > EXTERNAL_AI_MODEL_MAX) return null
+  if (o.provider !== undefined) {
+    if (typeof o.provider !== 'string') return null
+    const provider = o.provider.trim()
+    if (provider.length === 0 || provider.length > EXTERNAL_AI_PROVIDER_MAX) return null
+    return { model, provider }
+  }
+  return { model }
 }
 
 function isNonEmptyString(v: unknown): v is string {
@@ -534,6 +572,20 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
         }
         importOrigin = parsed
       }
+      let externalAiDraft: ExternalAiDraftInput | undefined
+      if (c.externalAiDraft !== undefined) {
+        const parsed = parseExternalAiDraft(c.externalAiDraft)
+        if (!parsed) {
+          issues.push({
+            index,
+            message:
+              `SetTranslation.externalAiDraft must be { model: non-empty string (max ${EXTERNAL_AI_MODEL_MAX} chars), ` +
+              `provider?: non-empty string (max ${EXTERNAL_AI_PROVIDER_MAX} chars) } when present`,
+          })
+          return
+        }
+        externalAiDraft = parsed
+      }
       commands.push({
         kind: 'SetTranslation',
         fileId: c.fileId,
@@ -542,6 +594,7 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
         ...(c.valueHtml !== undefined ? { valueHtml: c.valueHtml } : {}),
         laneId: c.laneId,
         ...(importOrigin ? { importOrigin } : {}),
+        ...(externalAiDraft ? { externalAiDraft } : {}),
       })
       return
     }
@@ -564,6 +617,10 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
       }
       if (c.artifactId !== undefined && !isNonEmptyString(c.artifactId)) {
         issues.push({ index, message: 'PlanImport.artifactId must be a non-empty string when present' })
+        return
+      }
+      if (c.virtual !== undefined && typeof c.virtual !== 'boolean') {
+        issues.push({ index, message: 'PlanImport.virtual must be a boolean when present' })
         return
       }
       let directionInvalid = false
@@ -758,6 +815,7 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
         ...(c.targetTextDirection !== undefined ? { targetTextDirection: c.targetTextDirection as TextDirection } : {}),
         ...(c.artifactId !== undefined ? { artifactId: c.artifactId as string } : {}),
         ...(manifest ? { manifest } : {}),
+        ...(c.virtual !== undefined ? { virtual: c.virtual as boolean } : {}),
         cells,
       })
       return
@@ -972,6 +1030,12 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
       if (cmd) commands.push(cmd)
       return
     }
+    // AQU-2968 AddKnowledgeDocument — receipt-only, sole command.
+    if (isKnowledgeDocCommand(c as { kind: string })) {
+      const cmd = validateKnowledgeDocCommand(c, index, issues)
+      if (cmd) commands.push(cmd)
+      return
+    }
     if (isStructureCommandKind(c.kind)) {
       const cmd = validateStructureCommand(c, index, issues)
       if (cmd) commands.push(cmd)
@@ -1172,6 +1236,9 @@ export function requiredRoleForCommand(
   // AQU-2195: style-rule review is the in-app review floor (PROJECT_LEAD).
   if (isStyleRuleCommand(c)) {
     return STYLE_RULE_REVIEW_ROLE
+  }
+  if (isKnowledgeDocCommand(c)) {
+    return KNOWLEDGE_DOC_REQUIRED_ROLE
   }
   // InsertCell / DeleteCell / SplitCell: PROJECT_LEAD, for the same reason
   // EmitEvents floors source.cell.* there — this surface never runs the app's

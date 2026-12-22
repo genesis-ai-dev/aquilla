@@ -5,6 +5,7 @@
 // picks — so every cell carries the verse reference the bridge maps back to
 // its unit. The link (GUID → project, book → file) lives in the bridge store.
 
+import { importedBookIdsForValidation } from "@/lib/import"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { ArrowLeft } from "lucide-react"
@@ -24,6 +25,8 @@ import { useParatextDiscovery } from "@/lib/paratext-bridge/use-paratext-discove
 import { bridgeStore } from "@/lib/paratext-bridge/store"
 import { otherCopies } from "@/lib/paratext-bridge/copies"
 import { clearPendingImport, getPendingImport, setPendingImport } from "@/lib/paratext-bridge/pending-import"
+import { ValidateOnImportOption } from "@/components/import/ValidateOnImportOption"
+import { setValidateOnImport } from "@/lib/import/validate-on-import"
 import { setMirrorBase } from "@/lib/paratext-bridge/book-sync"
 import { paratextTauri } from "@/lib/paratext-bridge/tauri"
 import { decodeUtf8Strict } from "@/lib/paratext-bridge/units"
@@ -68,6 +71,11 @@ export function ParatextOpenPage() {
     alive.current = true
     return () => { alive.current = false }
   }, [])
+  // AQU-2997: opening a Paratext project brings in finished text, so it lands
+  // validated unless the box below is cleared. Reset here because the choice
+  // is shared with the import dialog, and an opt-out made there must not
+  // carry over to this open.
+  useEffect(() => { setValidateOnImport(true) }, [])
   /** The book bytes the import read, by file name: the mirror's base. */
   const importedBytes = useRef(new Map<string, Uint8Array>())
 
@@ -166,7 +174,11 @@ export function ParatextOpenPage() {
     })
     clearPendingImport(project.stateId)
     const first = project.books.map((b) => books[b.code]?.fileId).find(Boolean)
-    navigate(editorPathForLink(phase.projectId, first), { replace: true })
+    const ids = importedBookIdsForValidation(refs)
+    navigate(editorPathForLink(phase.projectId, first), {
+      replace: true,
+      ...(ids.length ? { state: { importedBooks: { projectId: phase.projectId, lane: phase.targetLang, ids } } } : {}),
+    })
   }
 
   const title = project?.settings.fullName ?? ""
@@ -224,6 +236,7 @@ export function ParatextOpenPage() {
                 onImported={onImported}
                 onCancel={() => navigate("/paratext")}
               />
+              <ValidateOnImportOption blocked={null} />
             </div>
           )}
         </Page>

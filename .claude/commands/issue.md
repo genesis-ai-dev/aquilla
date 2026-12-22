@@ -1,25 +1,24 @@
 ---
-description: Drive a Linear issue through the debug → PR to dev → release lifecycle
+description: Drive a Leisure issue through the debug → PR to dev → release lifecycle
 argument-hint: [AQU-### | next | debug "desc" | improve "desc"] [--deploy] [--no-verify]
 ---
 
 You are running the **issue lifecycle workflow** for codex-web-app. Every bug fix,
-improvement, validation, and QA hand-off in this repo flows through the Linear board
-(team `Aquilla`, key `AQU`; issues live in the `<Area> V1` projects under the **Road to V1**
-initiative or in `Prototype Debugging`, the maintenance bucket). This command is the
-single entry point — it figures out *where the issue is* and does *the next right thing*.
+improvement, validation, and QA hand-off in this repo flows through the **Leisure** board
+(key `AQU`, dashboard `https://dash.aquilla.app`; issues live in the `<Area> V1` projects
+or in `Prototype Debugging`, the maintenance bucket). **Never create or update tickets in
+Linear — use the Leisure MCP server (`leisure`) or the `aq` CLI exclusively.** This command
+is the single entry point — it figures out *where the issue is* and does *the next right thing*.
 
 Arguments: $ARGUMENTS
 
 ## Constants
 
-- Linear team: `Aquilla` (id `de0f5d29-418f-4f62-ade7-02f77974c598`)
-- Linear projects: the `<Area> V1` projects (`Editor V1`, `Importing V1`, … — one per `Area`
-  label, all under the **Road to V1** initiative) hold work that gates V1; `Prototype
-  Debugging` (id `215cff7b-1a95-443d-9343-1f1528754462`) is the maintenance bucket for
-  everything V1 ships without. `list_projects` for the live set.
-- Area: every issue carries exactly one label from the team's `Area` label group
-  (`list_issue_labels` for the live list).
+- Issue tracker: **Leisure** (key `AQU`, dashboard `https://dash.aquilla.app`, MCP server `leisure` in `.mcp.json`, CLI `aq` / `node ../leisure/leisure/aq.mjs`)
+- Leisure projects: the `<Area> V1` projects (`Editor V1`, `Importing V1`, … — one per `Area`
+  tag) hold work that gates V1; `Prototype Debugging` is the maintenance bucket for
+  everything V1 ships without. `list_projects` (or `aq projects`) for the live set.
+- Area: every issue carries exactly one `Area` tag (`list_issue_labels` or `aq tags` for the live list).
 - Status pipeline (release-branch flow — see `e2e/journeys/QA-BOT-REGIMEN.md` and
   `docs/DEPLOYMENT-ENVIRONMENTS.md` → "Cutting a release"):
   `Triage → Backlog → Todo → Dispatched → Fixed → Ready for QA → Awaiting Deployment → Deployed/Done`
@@ -28,7 +27,7 @@ Arguments: $ARGUMENTS
   - `Awaiting Deployment` = PR merged into `dev`; it rides the next `release/YYYY/MM/DD[-NN]` cut.
   - `Deployed` = the commit is in a production calver tag (`YYYY.MM.DD.NN`). Set by whoever
     deploys the release (or after `/issue-audit` flags it). `main` is retired — never target it.
-  - **`Triage`** (id `086173c5-e3e4-4f37-93d5-ae2f069ab6a6`) is the **human / HITL queue** — it sits
+  - **`Triage`** is the **human / HITL queue** — it sits
     outside the normal flow. `/issue next` never pulls from it. If you're working a specific `AQU-###`
     that's still in `Triage`, it isn't agent-ready: surface that and stop, unless the user is explicitly
     telling you to take it on.
@@ -41,7 +40,7 @@ Arguments: $ARGUMENTS
   - Features: `04-features/<feature>.md` (carry a `revisions:` frontmatter log)
   - User stories: `05-user-stories/<story>.md` (have `Acceptance criteria` + `Error / edge cases`)
   - Cross-cutting design: `09-design-and-ux.md`; architecture decisions (AD-#) in `02-foundations.md`
-  - The spec is currently **behind** the prototype. A Linear project,
+  - The spec is currently **behind** the prototype. A Leisure project,
     *"Bring aquilla-specs into line with prototype divergence"*, tracks the catch-up
     (known gaps: D1 → Neon Postgres + Hyperdrive; media files ordered by a **timeline**
     spine vs. cell files ordered by **segments**). If your spec edit lands in one of those
@@ -51,32 +50,36 @@ Arguments: $ARGUMENTS
 
 Parse `$ARGUMENTS`:
 
-- **`AQU-###`** → operate on that specific issue. `get_issue` to read its current status.
-  If it has no `Area` label, set one (`list_issue_labels` for the live list) before working
+- **`AQU-###`** → operate on that specific issue. `get_issue` (or `aq brief AQU-### --json`) to read its current status.
+  If it has no `Area` tag, add one (`list_issue_labels` for the live list) before working
   it. If it has no project, put it in `Prototype Debugging` and say so.
-- **`next`** (or empty) → `list_issues` filtered to team `Aquilla` + status `Todo` (the
-  agent-ready queue — **never `Triage`/`Backlog`**), across every project — the V1 projects
-  and `Prototype Debugging` alike. Skip anything labelled `HITL` (a veto on top of status, per
-  `AGENTS.md` → "the pickup contract"). Pick the
-  highest-priority / lowest-numbered one and operate on it.
+- **`next`** (or empty) → claim the head of the queue: `claim_issue` with no `id` (or
+  `aq claim --json`). It takes the highest-priority / lowest-numbered `Todo` issue from
+  the agent-ready queue (**never `Triage`/`Backlog`**), across every project — the V1 projects
+  and `Prototype Debugging` alike — and moves it to `Dispatched` in the same guarded write. It
+  skips anything tagged `HITL` (a veto on top of status, per `AGENTS.md` → "the pickup
+  contract") and anything blocked. `get_next_issue` / `aq next --json` only preview the
+  queue; they claim nothing.
+  - `{ claimed: true, ticket }` → that issue is yours and already `Dispatched`. Operate on it;
+    Step 1 does not claim it again.
+  - `{ claimed: false, reason }` → nothing was taken. `todo_queue_empty` and
+    `only_held_issues_in_todo` mean there is no agent work: report the reason (and the held
+    issues it lists) and stop. `contended` means other agents took every ticket this call
+    tried: claim once more, and stop if that is lost too. Never set `Dispatched` yourself to
+    take a ticket the claim did not give you.
 - **`debug "<desc>"`** or **`improve "<desc>"`** → this is *new* work not yet tracked.
-  Create the issue first (`save_issue` with the team, a project per the placement rule —
-  `Prototype Debugging` unless the user says the work gates V1, then the area's `<Area> V1`
-  project — and priority from your judgment)
-  **from the team's issue template** — pass `template`: **`Bug Report`** for `debug`,
-  **`Feature Request`** for a new user-facing capability, **`Task`** otherwise. The template
-  applies the category label itself; author the description using the template's exact
-  section headings (a passed `description` replaces the template body — fill its sections,
-  don't invent your own). Create with status **`Triage`** (`086173c5-…`) — **every new issue
-  is born in `Triage`, never `Todo`**, no matter how agent-ready it looks. ⚠️ The templates
-  embed status `Todo`; an explicitly passed `state` overrides that — confirm the create
-  response actually says `Triage`, and re-save if not. Leave it **unassigned** — don't pass
-  `assignee`; the team's Triage Responsibility is **No action** in Linear, so nothing
-  auto-assigns at create time (if the response does show an assignee, the setting has
-  drifted — clear it with a follow-up `assignee: null` save). Set an **`Area` label** (pass
-  it in `labels` on
-  `save_issue`): the team's `Area` label group holds the codebase areas —
-  `list_issue_labels` for the live list; every issue carries exactly one. Then:
+  Create the issue in **Leisure** first (`save_issue` via the Leisure MCP or `aq create`, with
+  `project` per the placement rule — `Prototype Debugging` unless the user says the work gates
+  V1, then the area's `<Area> V1` project — and `priority` from your judgment). Include the
+  category label in `labels` (**`Bug`** for `debug`, **`Feature`** for a new user-facing
+  capability, **`Improvement`** otherwise) plus exactly one **`Area`** label (`list_issue_labels`
+  for the live list), and structure the description using the matching headings from `AGENTS.md`
+  (`Bug`: `## Description` / `## Steps to Reproduce` / `## Expected Behavior` / `## Actual Behavior` /
+  `## Acceptance Criteria` / `## Test Checklist`; `Feature`: `## Summary` / `## Problem` / ...;
+  `Task`: `## Summary` / `## Context` / ...). Create with status **`Triage`** — **every new issue
+  is born in `Triage`, never `Todo`**, no matter how agent-ready it looks. ⚠️ Leisure defaults to
+  `Todo` when `status`/`state` is omitted, so always pass `status: "Triage"` explicitly and
+  confirm the create response says `Triage`. Leave it **unassigned** — don't pass `assignee`. Then:
   - **Interactive session** (a human just typed this command): the invocation *is* the
     triage decision — if the issue is fully specified and agent-ready, promote it to `Todo`
     and proceed as if the user passed that `AQU-###`; if it needs a human decision/review
@@ -93,16 +96,27 @@ Announce which issue + current status you're acting on before doing anything.
 
 ## Step 1 — Pick up (→ in progress)
 
-If the issue is in `Backlog` or `Todo`:
+If the issue is in `Backlog` or `Todo`, or Step 0's `next` just claimed it for you:
 - **Isolate first (one ticket = one worktree).** If the current working tree is dirty or
   you're on another ticket's branch, do NOT start here — create a worktree off live
   `origin/dev` (`pnpm worktree:new`) on this issue's suggested branch (`get_issue` → `gitBranchName`) and work
   there. Never pile this ticket onto another ticket's branch/working copy (see AGENTS.md →
   "One ticket = one branch = one worktree").
-- **Keep the existing assignee** — whoever held the issue in `Todo` keeps it through
-  `Fixed` and beyond; never reassign it to yourself/the runner. Only if it's unassigned,
-  claim it (`assignee: "me"`).
-- Move it to **`Dispatched`** (work has begun).
+- **Claim it — do not set the status yourself.** `claim_issue` with `id: "AQU-###"` (or
+  `aq claim AQU-### --json`) moves it `Todo` → **`Dispatched`** (work has begun) in one
+  guarded write. It succeeds only while the issue is still `Todo`, is not `HITL` and is not
+  blocked (`AGENTS.md` → "Issue workflow", rule 1). Skip this bullet if Step 0's `next`
+  already claimed the issue.
+  - **Keep the existing assignee** — whoever held the issue in `Todo` keeps it through
+    `Fixed` and beyond, and the claim never replaces it; never reassign it to yourself/the
+    runner. Pass `assignee` (your name) on the claim only so an unassigned issue shows who
+    took it.
+  - **A `Backlog` issue cannot be claimed.** When a person named it for you, that is the
+    promotion: move it to `Todo` first (`save_issue` with `status: "Todo"` and
+    `expectedStatus: "Backlog"`), then claim it.
+  - **Lost claim:** the call fails with a conflict that names the issue's current status —
+    someone else took it first, or it is `HITL` or blocked. Do not force it to `Dispatched`.
+    Report the status it is in and stop; it is not yours to work.
 - Restate the issue's acceptance/repro in one line so the goal is explicit.
 - **Flag spec impact (note only, don't edit yet).** Skim the relevant spec file(s) in
   `~/frontierrnd/aquilla-specs` and jot whether this issue likely needs a spec change. Do
@@ -122,7 +136,7 @@ If the issue is in `Backlog` or `Todo`:
    its ticket on the PR and on the release branch. Branch with the suggested name from `get_issue`
    (`gitBranchName`) and the `prepare-commit-msg` hook injects the ref automatically; on a
    non-`aqu-` branch, add it by hand (the hook will warn).
-5. Move the issue to **`Fixed`** and post a Linear comment summarizing the fix +
+5. Move the issue to **`Fixed`** and post a Leisure comment summarizing the fix +
    how it was verified.
 6. **If you cannot finish or verify, never leave the issue in `Dispatched`.** `Dispatched` means a
    live agent is working *right now*; a stalled issue there is stranded (nothing picks it up).
@@ -136,7 +150,7 @@ If the issue is in `Backlog` or `Todo`:
 
 ## Step 2.5 — Sync the spec (source of truth) — REQUIRED before leaving Fixed
 
-The spec in `~/frontierrnd/aquilla-specs` is the source of truth; Linear only tracks the
+The spec in `~/frontierrnd/aquilla-specs` is the source of truth; Leisure only tracks the
 *fix*. **Fix the code first (done above), then reconcile the spec** — by now you know what
 the behavior should actually be, which may differ from your Step 1 hunch.
 
@@ -151,14 +165,14 @@ the behavior should actually be, which may differ from your Step 1 hunch.
    - Example: "project creation form is crowded and unclear" → in `create-new-project.md`
      add an acceptance criterion like *"the Create dialog shows only the fields required for
      the selected shape; no more than N controls visible at once"* — describe the **rule**,
-     not the specific CSS fix (the fix lives in code + Linear).
+     not the specific CSS fix (the fix lives in code + Leisure).
    - Refactor / consolidate / append as the truth demands — don't just bolt on a line if a
      section now reads incoherently. The end state matters more than your first draft.
    - Bump `last-updated` and add a dated `revisions:` entry citing the `AQU-###`.
    - Touch `04-features/<feature>.md` and `09-design-and-ux.md` too if the behavior spans them.
 3. **Commit in the spec repo** (`~/frontierrnd/aquilla-specs`) referencing `AQU-###`.
    That repo's `main` may be dirty — stage only your files; never touch unrelated changes.
-4. Comment on the Linear issue: what spec files changed (with paths) or why none did.
+4. Comment on the Leisure issue: what spec files changed (with paths) or why none did.
 
 Do not advance past `Fixed` until the spec decision is made and recorded.
 

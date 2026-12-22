@@ -19,8 +19,8 @@
 // CONSTRAINT: ~200 MB cap. A typical recording is 100–800 KB; 200 MB holds
 // ~250–2000 recordings without noticeable disk impact.
 
-import { createOpfsFs, type OpfsFs } from "@/lib/fs/opfs-fs"
-import { markOpfsUnavailable } from "@/lib/storage/opfs-availability"
+import type { OpfsFs } from "@/lib/fs/opfs-fs"
+import { openDeviceFs } from "@/lib/fs/device-fs"
 
 // Smooth-playback round: the budget adapts to what the browser actually
 // grants. 200 MB was a fixed courtesy constant; browsers typically grant an
@@ -80,18 +80,13 @@ let rootFsCache: OpfsFs | null = null
 // cache" — audio still works, just without persistent byte caching.
 async function rootFs(): Promise<OpfsFs | null> {
   if (rootFsCache) return rootFsCache
-  try {
-    const handle = await navigator.storage?.getDirectory?.()
-    if (!handle) {
-      markOpfsUnavailable()
-      return null
-    }
-    rootFsCache = createOpfsFs(handle)
-    return rootFsCache
-  } catch {
-    markOpfsUnavailable()
-    return null
-  }
+  // AQU-2835: OPFS where the page can write it, else IndexedDB (Safari below
+  // 26), else no cache (device-fs.ts). AQU-2501: both stores read a byte
+  // range of a file without the rest (`readRange`; audioCacheGetRange).
+  const opened = await openDeviceFs()
+  if (!opened) return null
+  rootFsCache = opened.fs
+  return rootFsCache
 }
 
 /** @internal — test seam; replaces the OPFS root without touching navigator. */
@@ -146,6 +141,8 @@ async function writeIndex(fs: OpfsFs, index: CacheIndex): Promise<void> {
 // races that actually occurred constantly are gone.
 
 let memoIndex: CacheIndex | null = null
+/** When a read last wrote the index file for its recency (`touch`). */
+let lastTouchWriteAt = -Infinity
 let indexChain: Promise<unknown> = Promise.resolve()
 
 function withIndex<T>(op: (fs: OpfsFs, index: CacheIndex) => Promise<T>): Promise<T | null> {
@@ -172,12 +169,36 @@ export async function audioCacheAvailable(): Promise<boolean> {
 export function __resetAudioCacheMemo(): void {
   memoIndex = null
   indexChain = Promise.resolve()
+  lastTouchWriteAt = -Infinity
 }
 
 /** @internal — tests: await every queued index operation (fire-and-forget
  *  write-throughs land behind the serialization chain). */
 export function __flushAudioCacheForTests(): Promise<void> {
   return indexChain.then(() => undefined)
+}
+
+// ── Recency (LRU) ───────────────────────────────────────────────────────────
+// A read makes its recording the most recent, in memory, every time (eviction
+// uses the in-memory index). The index FILE is written for it at most once
+// every TOUCH_WRITE_MS: playing a long take reads a window of it every few
+// seconds, and rewriting the whole index each time (on IndexedDB, a whole
+// transaction) was pure churn. A write for any other reason (a put, an
+// eviction) carries the new order with it anyway.
+
+const TOUCH_WRITE_MS = 30_000
+
+function touch(audioId: string, ext: string): void {
+  void withIndex(async (fsi, index) => {
+    const idx = index.entries.findIndex((e) => e.audioId === audioId && e.ext === ext)
+    if (idx === -1 || idx === index.entries.length - 1) return // gone, or already the most recent
+    const [entry] = index.entries.splice(idx, 1)
+    index.entries.push(entry)
+    const now = Date.now()
+    if (now - lastTouchWriteAt < TOUCH_WRITE_MS) return
+    lastTouchWriteAt = now
+    await writeIndex(fsi, index).catch(() => { /* non-fatal */ })
+  })
 }
 
 // ── Eviction ──────────────────────────────────────────────────────────────────
@@ -215,16 +236,41 @@ export async function audioCacheGet(
     const bytes = typeof raw === "string" ? new TextEncoder().encode(raw) : raw
     if (bytes.byteLength === 0) return null
 
-    // LRU bump: move the entry to the end (most recent) — serialized so it
-    // can't race a concurrent put into losing an entry.
-    void withIndex(async (fsi, index) => {
-      const idx = index.entries.findIndex((e) => e.audioId === audioId && e.ext === ext)
-      if (idx !== -1) {
-        const [entry] = index.entries.splice(idx, 1)
-        index.entries.push(entry)
-        await writeIndex(fsi, index).catch(() => { /* non-fatal */ })
-      }
-    })
+    // LRU bump (serialized so it can't race a concurrent put into losing an
+    // entry; the index file is written for it only now and then — `touch`).
+    touch(audioId, ext)
+    return bytes
+  } catch {
+    return null
+  }
+}
+
+/**
+ * AQU-2501 (stage 1): bytes [start, end) of a cached recording, read without
+ * the rest of it — one window of a long WAV played from memory
+ * (memory-windows.ts): a twenty-minute recording is 115 MB, and only a few
+ * seconds of it are wanted at a time. Null on a miss, or past its end.
+ */
+export async function audioCacheGetRange(
+  audioId: string,
+  ext: string,
+  start: number,
+  end: number,
+): Promise<Uint8Array | null> {
+  const fs = await rootFs()
+  if (!fs) return null
+  const read = fs.promises.readRange
+  if (!read) {
+    // A stand-in store that can't read part of a file (tests): the whole file, cut.
+    const all = await audioCacheGet(audioId, ext)
+    return all && start < all.byteLength ? all.slice(start, end) : null
+  }
+  try {
+    // OPFS reads the part of the file asked for; IndexedDB reads only the
+    // 1 MB pieces it falls in (idb-fs.ts). Never the whole file.
+    const bytes = await read.call(fs.promises, bytesPath(audioId, ext), start, end)
+    if (bytes.byteLength === 0) return null
+    touch(audioId, ext)
     return bytes
   } catch {
     return null

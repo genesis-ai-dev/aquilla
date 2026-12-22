@@ -70,6 +70,19 @@ describe("POST /api/v1/ai/transcript-cleanup", () => {
     expect(out.result).toEqual(expect.objectContaining({ kind: "ok", text: "ni Yesu akaenda mjini kapernaumu", changes: 3 }))
   })
 
+  it("runs on the project's pinned chat model when an admin has pinned one", async () => {
+    // A pin (lib/project-models.ts) chooses what this project's AI runs on;
+    // cleanup falling back to the platform default would ignore that choice.
+    const jwt = await seedLead()
+    await env.AQUILLA_PG.prepare("INSERT INTO platform_settings (id, settings, version) VALUES (1, ?, 1)")
+      .bind(JSON.stringify({ projectModels: { [PROJECT_ID]: { chatModel: "anthropic/claude-haiku-4-5" } } }))
+      .run()
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply({ text: "ni Yesu akaenda mjini kapernaumu" }))
+    const res = await app.request("/api/v1/ai/transcript-cleanup", { method: "POST", headers: authHeader(jwt), body: body() }, cleanupEnv())
+    expect(res.status).toBe(200)
+    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body)).model).toBe("anthropic/claude-haiku-4-5")
+  })
+
   it("reports a result that adds speech instead of returning it as a cleanup", async () => {
     const jwt = await seedLead()
     vi.spyOn(globalThis, "fetch").mockResolvedValue(reply({

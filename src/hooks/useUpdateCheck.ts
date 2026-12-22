@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react"
-
-declare const __APP_SHA__: string
+import { parseContentHash, servedBuildIdentity } from "@/lib/build-identity"
 
 const POLL_MS = 60_000
 
@@ -31,12 +30,39 @@ function onVisibilityChange() {
   void check()
 }
 
+/** What `/version.json` publishes. Only `sha` is guaranteed: see AQU-2993. */
+export type PublishedBuild = { sha?: string; contentHash?: string }
+
+/**
+ * AQU-2993 — whether the deployed build differs from the running one in
+ * anything a reload would pick up.
+ *
+ * The commit is the wrong question. A release that only restamped the build
+ * identity has a different sha and byte-identical assets, so comparing shas
+ * told every open tab to reload for nothing. When both sides publish a content
+ * digest, the digest is the comparison: it covers the emitted output and
+ * nothing else.
+ *
+ * Without a valid digest on either side — a build from before this change, a
+ * `version.json` served by an older deploy, a placeholder a failed stamp left
+ * behind — the old sha comparison stands unchanged. Degrading to "prompt a bit
+ * too often" is the safe direction; never prompting is not.
+ */
+export function isNewBuildPublished(
+  running: { sha: string; contentHash: string | null },
+  published: PublishedBuild,
+): boolean {
+  const publishedHash = parseContentHash(published.contentHash)
+  if (running.contentHash && publishedHash) return publishedHash !== running.contentHash
+  return !!published.sha && published.sha !== running.sha
+}
+
 async function check() {
   try {
     const res = await fetch(`/version.json?_=${Date.now()}`, { cache: "no-store" })
     if (!res.ok) return
-    const { sha } = (await res.json()) as { sha?: string }
-    if (sha && sha !== __APP_SHA__ && !available) {
+    const published = (await res.json()) as PublishedBuild
+    if (!available && isNewBuildPublished(servedBuildIdentity(), published)) {
       available = true
       for (const listener of listeners) listener()
     }

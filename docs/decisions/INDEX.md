@@ -76,6 +76,8 @@ pinned symbol gets renamed and the check goes red.
 | 0020 | [What the app can do and an agent cannot is written down as data](0020-agent-app-parity-tables.md) | every file type, event kind and command has a row saying whether an agent can do it; a new one fails the build until it has a row |
 | 0021 | [Translations are filled after the merge, not checked on the pull request](0021-translations-are-filled-after-the-merge.md) | a pull request adds English only; a workflow translates on `dev` and lands a catalog-only pull request; `pnpm i18n:coverage` is the ratchet, and no pull request check reads it |
 | 0022 | [An organization rescues only the accounts it created](0022-an-org-rescues-only-the-accounts-it-created.md) | a Maintainer or Owner creates a password-less account and the member sets the password from a mailed link; only that organization can later mint a new link for it, and the copyable link is withheld once the account has standing elsewhere |
+| 0023 | [Voices and the cast are rows, and an edit writes one of them](0023-voices-and-cast-are-rows-edited-one-at-a-time.md) | the voice library and the per-line maps of `ttsSettings` are rows; renaming a voice or casting a line is a per-item route write, not an event and not a whole-document save |
+| 0024 | [Build identity rides the served document; a content digest decides what is new](0024-build-identity-rides-the-document.md) | `branch`/`sha`/`builtAt` are meta tags in `index.html`, never a `define`; `version.json` also carries a digest over the output, and that is what the update indicator compares |
 
 ## Adding a record
 

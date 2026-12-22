@@ -121,6 +121,14 @@ const EXEMPTIONS: Record<string, number> = {
   "sync-worker/src/audio-write-guard.ts": 1,
   "sync-worker/src/events/source-audio-access.ts": 1,
   "sync-worker/src/events/source-audio-access-route.ts": 1,
+  // AQU-2935: liveWriteGrantRefusal, the live membership re-check for the
+  // write routes outside POST /events (bulk import, batch publish, source
+  // upload + artifact bindings, audio and cell-attachment uploads/deletes).
+  // A copy of the events route's skip above, no new reach: those routes made
+  // no live re-check at all before, so a platform token passes exactly as it
+  // did, and every call site sits behind a role floor of Contributor or
+  // higher, which the AQU-2003 platform view token (Viewer) never clears.
+  "sync-worker/src/events/membership.ts": 1,
 }
 
 describe("platform-source sync tokens are minted only behind elevation", () => {
@@ -382,13 +390,20 @@ const TARGET_LOOKUPS: Record<string, { fn: string; resolver: string; calls: numb
  * next pass reads them before re-deciding anything.
  */
 const LEDGER: Record<string, LedgerState> = {
-  // ── decides (20) ───────────────────────────────────────────────────────
+  // ── decides (36) ───────────────────────────────────────────────────────
   "_integration-helpers.ts": "decides", // OPS-49, for all three routers below
   "_contextual-helpers.ts": "decides", // OPS-60, for all five contextual/team routers below
   "access-links.ts": "decides",
   "agent-artifacts.ts": "decides", // AQU-2885 (the R2 upload, via resolveProjectWriteRole)
   "agent-memory.ts": "decides", // AQU-2885 (memory writes + decision approval, which reaches translationInstructions)
   "agent-connect.ts": "decides",
+  "ai-smart-edits.ts": "decides", // OPS-64 (the feedback row that steers the scorer, at a VIEWER floor, and the paid /llm call billed to the PROJECT's org)
+  "ai-transcript-cleanup.ts": "decides", // OPS-64 (a line-for-line copy of /llm's paid preamble, closed in the same pass)
+  "agent.ts": "decides", // OPS-65 (the run start: stages changesets, spends the "agent" rail, and carries role.level into the loop as stageCtx.roleLevel. GET /runs stays a read)
+  "chat.ts": "decides", // OPS-65 (the ONE that de-attributes rather than refusing: the role decides who pays, so stripping it drops the spend to org 0 instead of a tenant ledger)
+  "import-classify.ts": "decides", // OPS-65 (the paid classifier /llm call the smart-edits preamble was copied FROM)
+  "import-recording-names.ts": "decides", // OPS-65 (both halves: the paid ask, and the saved-rule writes whose project floor AND org-member check were each platform-winnable)
+  "transcription.ts": "decides", // OPS-65 (the paid "gpu" rail: POST /transcriptions and the warm-up. /status is the read, split inside memberMay — see PAID_RAIL_GATES)
   "changeset-approvals.ts": "decides", // OPS-47
   "email-change.ts": "decides", // AQU-957: moving an admin email grant requires active elevation; bootstrap grants require operator coordination.
   "credentials.ts": "decides", // OPS-44 (a PAT outlives the session)
@@ -400,10 +415,12 @@ const LEDGER: Record<string, LedgerState> = {
   "org-access-person.ts": "decides", // The inspector supplies the roster’s live elevation check.
   "org-access-lanes.ts": "decides", // AQU-2322 (one lane grant row at a time; projectElevationDenial after the visibility gate)
   "org-access.ts": "decides", // AQU-2318 follow-up (pending invites on the access tree, gated like the invite lists)
+  "org-files.ts": "decides", // orgLevelWithoutUnelevatedAdmin + roleWithoutUnelevatedAdmin on org files tree & project subscriptions
   "org-settings.ts": "decides", // D7 (the org's live vendor keys)
   "orgs.ts": "decides",
   "project-members.ts": "decides", // AQU-1322's original eleven
   "project-settings.ts": "decides", // OPS-62 (SEVEN writes, not OPS-48's "1": the settings blob, five lane-row writes, and the split-cast copy)
+  "project-tts-settings.ts": "decides", // AQU-2940 (one voice or cast item per write; roleWithoutUnelevatedAdmin before the same gates the settings PATCH applies to ttsSettings)
   "projects.ts": "decides", // AQU-1322
   "scene-briefs.ts": "decides", // AQU-2885 (brief writes via resolveProjectWriteRole)
   "source-linking.ts": "decides", // OPS-51 (the hard delete, and the link)
@@ -428,7 +445,7 @@ const LEDGER: Record<string, LedgerState> = {
   "team.ts": "delegates", // 1 write: POST /team/messages
   "team-handoffs.ts": "delegates", // 2 writes: raise + assign/answer/resume
 
-  // ── undecided (30) — the open queue, not a clean bill ──────────────────
+  // ── undecided (18) — the open queue, not a clean bill ──────────────────
   // OPS-48's ranked remainder, with its write counts. source-linking.ts was
   // the head of this list and is now decided (OPS-51), then
   // termbase-subscriptions.ts (OPS-53), then member-scopes.ts (OPS-56), then
@@ -438,51 +455,84 @@ const LEDGER: Record<string, LedgerState> = {
   // resolved not on its own but by gating the shared helper behind it,
   // taking its 1 ranked write and twelve more the ledger could not see.
   //
-  // `ai-smart-edits.ts` is the new head. Read every OPS-48 count in this block
-  // with suspicion: each one was wrong when a pass finally opened the file —
-  // OPS-58 found 6 writes where "2" was recorded, OPS-60 found 13 where four
-  // invisible routers were recorded as nothing at all, and OPS-62 found 7
-  // where "1" was recorded. OPS-62 re-counted the three rows below by grep at
-  // its own commit (route registrations + their floors, NOT by opening them),
-  // which is a better starting point than OPS-48's ranking and still not
-  // evidence of how much:
+  // `ai-interventions.ts` is the new head by OPS-48's ranking, but read the
+  // class finding below first — it, not the ranking, is what should drive the
+  // next pass.
   //
-  //   * ai-smart-edits.ts — THREE POSTs, and two of them (`/suggest`, `/llm`)
-  //     are paid model calls. `/suggest` and `/feedback` sit at ROLE.VIEWER
-  //     (100), so platform power is not even needed to be *admitted* — but an
-  //     operator holds no genuine grant at all on a tenant project, which is
-  //     the OPS-60 "spends the tenant's money" harm reached from a lower
-  //     floor. Open this one next.
-  //   * ai-interventions.ts — 1 write (POST, CONTRIBUTOR) + 2 reads. OPS-48's
-  //     count looks right here.
-  //   * agent-artifacts.ts — 1 write (POST, CONTRIBUTOR) that puts R2 bytes.
-  //     AQU-2885 gated it (resolveProjectWriteRole); it now records "decides".
-  "ai-smart-edits.ts": "undecided", // 3 writes (2 paid AI calls, floors VIEWER/VIEWER/CONTRIBUTOR)
+  // OPS-64 opened `ai-smart-edits.ts` and found the handed-forward note wrong
+  // in two ways, both worth recording because they are errors of KIND, not of
+  // count (OPS-58, OPS-60 and OPS-62 were all miscounts):
+  //
+  //   * "platform power is not even needed to be *admitted*" was false. An
+  //     operator holds no genuine grant on a tenant project, so
+  //     `resolveProjectRole` answers null without the platform contribution
+  //     and the route refuses. At a VIEWER floor platform power is not
+  //     redundant — it is the ONLY thing that admits them. A low floor made
+  //     the finding look smaller than it was; it made it larger.
+  //   * "two of them (`/suggest`, `/llm`) are paid model calls" conflated two
+  //     payers. `/suggest`'s Jev call is pinned, platform-paid and outside the
+  //     credit guard (the router says so in its header), bounded by a window
+  //     keyed on the CALLER's id. `/llm` is billed to the org read off the
+  //     PROJECT. Only one of the two spends a tenant's money, and it is the
+  //     only one of the two this arc's "spends the tenant's money" framing
+  //     applies to.
+  //
+  // THE CLASS FINDING. OPS-64's fix is a one-line resolver swap, and a grep
+  // for its exact shape — `SELECT org_id FROM projects` feeding
+  // `admitPaidCall`/`creditGuard`, with the floor resolved by bare
+  // `resolveProjectRole` — matched SEVEN more modules at this commit.
+  // `ai-transcript-cleanup.ts` was a line-for-line copy of the /llm preamble
+  // (same CONTRIBUTOR floor, same refusal wording, same rail) and is closed
+  // here. The remaining five are listed below with the reason each needs its
+  // own judgment rather than the same swap:
+  //
+  //   * ai-transcript-cleanup.ts — CLOSED by OPS-64, see above.
+  //   * import-classify.ts — paid, floor `MIN_IMPORT_ROLE`. The /llm route's
+  //     own billing comment names this module as the shape it copied, so the
+  //     two should be gated by the same hand.
+  //   * agent.ts — TWO resolve sites (a run start and a second at :756), and
+  //     an agent run is the surface AQU-2885 and OPS-60 both touched from
+  //     other sides. Needs its run-scoped env understood before it is gated.
+  //   * chat.ts — paid, and `projectId` is OPTIONAL there (project-less chat
+  //     bills org 0), so the gate must not refuse the no-project path.
+  //   * import-recording-names.ts — THREE resolve sites across two floors
+  //     (`MIN_ASK_ROLE`, `MIN_READ_ROLE`); #1763 already recorded it as
+  //     resolving roles and deciding nothing.
+  //   * transcription.ts — four sites at `TRANSCRIBE_MIN_ROLE`, and its
+  //     refusal bodies differ between sites (`forbidden` vs
+  //     `permission_denied`), which a careless swap would homogenise.
+  //
+  // Measured by grep over route registrations and their floors at this commit,
+  // the method OPS-62 introduced — a better starting point than OPS-48's
+  // ranking, still not evidence of how much:
+  //
+  //   * ai-interventions.ts — 1 POST (CONTRIBUTOR) that puts R2 trace bytes +
+  //     2 GETs (VIEWER). OPS-48's count looks right here, for once.
+  //   * edit-history.ts — recorded below among "reads", and it has a PUT.
+  //     The floor is VIEWER on both its routes, so it is the same
+  //     write-at-a-Viewer-floor shape OPS-64 just closed on `/feedback` —
+  //     but `writeEditHistory` keys on the CALLER's own user id, so an
+  //     operator writes their own undo history, not a tenant's. Recorded as
+  //     a misclassification of kind with a self-scoped harm, not as a hole.
   "ai-interventions.ts": "undecided", // 1 write (CONTRIBUTOR)
   // The rest: reads, AI proxies and helpers OPS-48 did not rank as writes.
   // Unread by this series as elevation surfaces — which is the state this
   // ledger exists to keep visible, not a judgment that they are fine.
   "access-audit.ts": "undecided",
   "agent-sessions.ts": "undecided",
-  "agent.ts": "undecided",
   "ai-harmonize.ts": "undecided",
   "ai-passage-tags.ts": "undecided",
   "ai-seams.ts": "undecided",
-  "ai-transcript-cleanup.ts": "undecided",
   "aquifer.ts": "undecided",
   "billing-workspace.ts": "undecided",
   "billing.ts": "undecided",
-  "chat.ts": "undecided",
   "edit-history.ts": "undecided",
   "feedback.ts": "undecided",
-  "import-classify.ts": "undecided",
-  "import-recording-names.ts": "undecided", // #1763 (AQU-2302): resolves project + org roles, decides nothing
   "import-sandbox.ts": "undecided",
   "org-comments.ts": "undecided", // Read-only. Org and project roles can include platform power.
   "tools-build.ts": "undecided",
   "tools-web.ts": "undecided",
   "tools.ts": "undecided",
-  "transcription.ts": "undecided",
   "usage.ts": "undecided",
   "users.ts": "undecided",
 }
@@ -688,6 +738,101 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
    */
   const PROJECT_SETTINGS_GATES = { reads: 2, writes: 5 } as const
 
+  /**
+   * OPS-64, the same idea one router along: `ai-smart-edits.ts` has three
+   * POSTs and the split between them is the whole finding — `/suggest` is a
+   * read that stays open under AQU-2003, while `/feedback` (a VIEWER floor)
+   * and `/llm` (a CONTRIBUTOR floor, billed to the project's org) are writes
+   * that strip platform power. A fourth POST added on the read resolver fails
+   * this assertion instead of shipping open.
+   *
+   * `/feedback` is the first write this arc has gated at a VIEWER floor, so
+   * the floor is no longer a proxy for "is this a write".
+   */
+  const SMART_EDITS_GATES = { reads: 1, writes: 2 } as const
+
+  it("ai-smart-edits.ts keeps OPS-64's read/write resolver split", () => {
+    const src = sources.get("ai-smart-edits.ts") as string
+    expect(src, "ai-smart-edits.ts is pinned but not on disk").toBeDefined()
+    const count = (symbol: string) =>
+      (src.match(new RegExp(`\\b${symbol}\\s*\\(`, "g")) ?? []).length
+    // resolveProjectWriteRole contains neither name as a prefix match: the
+    // regex requires `(` straight after the name.
+    expect({ reads: count("resolveProjectRole"), writes: count("resolveProjectWriteRole") })
+      .toEqual(SMART_EDITS_GATES)
+
+    // The sibling closed in the same pass resolves its one paid write the same
+    // way, and keeps no bare read resolver at all.
+    const sibling = sources.get("ai-transcript-cleanup.ts") as string
+    expect(sibling, "ai-transcript-cleanup.ts is pinned but not on disk").toBeDefined()
+    expect((sibling.match(/resolveProjectWriteRole\(/g) ?? []).length).toBe(1)
+    expect(sibling).not.toMatch(/\bresolveProjectRole\s*\(/)
+  })
+
+  /**
+   * OPS-65: the same split across the five paid AI rails OPS-64 handed
+   * forward, pinned together because they are one CLASS and not five
+   * coincidences. Every one of them reads the payer off the project
+   * (`SELECT org_id FROM projects` → `admitPaidCall`/`creditGuard`) while the
+   * authority came from a resolver that hands a platform operator 700, so the
+   * two facts met in each of them.
+   *
+   * What this guard is for: a sixth paid rail added to any of these modules on
+   * the bare read resolver fails here, in the pass that adds it, instead of
+   * being found by the next grep. A changed count is not automatically a bug —
+   * a new genuine read moves `reads` — it is a prompt to say which resolver the
+   * new call site wanted.
+   *
+   * Two of the five keep a deliberate bare `resolveProjectRole`:
+   *   * agent.ts — GET /runs, a read-only acceptance rollup.
+   *   * transcription.ts — the read branch of `memberMay`, which serves BOTH
+   *     `POST …/warm` (starts a paid GPU container: a write) and
+   *     `GET …/status` (a read). That helper is why the decision could not
+   *     simply be moved inside it.
+   *
+   * transcription.ts also holds two `resolveProjectRoleShared` call sites for
+   * its SYNC_SECRET_KEY-authenticated internal twins. Those resolve a role for
+   * a userId the internal caller supplies, with no session that could be
+   * elevated, so they are outside this rule rather than exempt from it — which
+   * is why this pass gated two sites in that file and not the "four" the
+   * handed-forward note counted.
+   */
+  const PAID_RAIL_GATES: Record<string, { reads: number; writes: number }> = {
+    "import-classify.ts": { reads: 0, writes: 1 },
+    "import-recording-names.ts": { reads: 1, writes: 2 },
+    "transcription.ts": { reads: 1, writes: 2 },
+    "agent.ts": { reads: 1, writes: 1 },
+    "chat.ts": { reads: 0, writes: 1 },
+  }
+
+  it("the paid AI rails keep OPS-65's read/write resolver split", () => {
+    const actual: Record<string, { reads: number; writes: number }> = {}
+    for (const name of Object.keys(PAID_RAIL_GATES)) {
+      const src = sources.get(name)
+      expect(src, `${name} is pinned but not on disk`).toBeDefined()
+      const count = (symbol: string) =>
+        ((src as string).match(new RegExp(`\\b${symbol}\\s*\\(`, "g")) ?? []).length
+      actual[name] = {
+        reads: count("resolveProjectRole"),
+        writes: count("resolveProjectWriteRole"),
+      }
+    }
+    expect(actual).toEqual(PAID_RAIL_GATES)
+
+    // import-recording-names.ts is the one whose gate has TWO platform-winnable
+    // halves, and stripping only the project floor leaves it open: an operator
+    // who genuinely holds Project Lead on a tenant project clears that floor,
+    // and `getEffectiveOrgRole` then answers max(membership ?? 0, 700) for the
+    // org-member check that was supposed to stop them.
+    const names = sources.get("import-recording-names.ts") as string
+    expect(names).toContain("orgLevelWithoutUnelevatedAdmin(")
+
+    // And `canKeep` on the saved-rule READ must keep asking the write gate
+    // itself rather than mirroring its logic — mirroring is what let it drift.
+    expect(names).toMatch(/canKeep\s*=\s*\(await mayChangeSaved\(/)
+  })
+
+
   it("project-settings.ts keeps OPS-62's read/write gate split", () => {
     const src = sources.get("project-settings.ts") as string
     expect(src, "project-settings.ts is pinned but not on disk").toBeDefined()
@@ -756,8 +901,27 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
     // scene-briefs.ts and style-rules.ts — their writes now resolve through
     // resolveProjectWriteRole, so an unelevated operator can no longer approve
     // a decision memory into a tenant's translationInstructions; 35 of 60.
+    // 12-14: OPS-64 promotes ai-smart-edits.ts (the head: a feedback row that
+    // steers the scorer at a VIEWER floor, and a paid /llm call billed to the
+    // project's org) and ai-transcript-cleanup.ts, which was a line-for-line
+    // copy of that paid preamble. The grep that found the second matched five
+    // more modules, recorded as the class finding in the queue block; 37 of 60.
+    // 12-14: AQU-2940 adds project-tts-settings.ts, deciding on arrival: it
+    // writes one voice or cast item at a time, and takes the de-escalated role
+    // before the gates the settings PATCH applies to ttsSettings; 38 of 61.
+    // 12-16: org-files.ts added, deciding on arrival (orgLevelWithoutUnelevatedAdmin + roleWithoutUnelevatedAdmin); 39 of 62.
+    // 12-21: OPS-65 closes the CLASS OPS-64 found rather than the next module
+    // by ranking — the five remaining paid AI rails that read the payer off
+    // `SELECT org_id FROM projects` while resolving authority with a bare
+    // `resolveProjectRole`: import-classify.ts, import-recording-names.ts,
+    // transcription.ts, agent.ts and chat.ts. Three were not floor swaps:
+    // chat.ts never refuses on the role (it decides WHO PAYS, so the strip
+    // de-attributes to org 0), import-recording-names.ts needed its ORG half
+    // stripped too (`getEffectiveOrgRole` answers max(membership, 700) for an
+    // operator, so gating only the project floor left the gate open), and
+    // transcription.ts's `memberMay` serves one write and one read; 44 of 62.
     expect({ decides: tally("decides"), delegates: tally("delegates"), undecided: tally("undecided") })
-      .toEqual({ decides: 27, delegates: 8, undecided: 25 })
+      .toEqual({ decides: 36, delegates: 8, undecided: 18 })
     expect(tally("decides") + tally("delegates") + tally("undecided")).toBe(
       Object.keys(LEDGER).length,
     )

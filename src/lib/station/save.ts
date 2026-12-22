@@ -20,12 +20,14 @@ import { notifyAudioAttachmentsChanged, injectOptimisticAudioAttachment, injectO
 import type { SyncTokenFetcher } from "@/lib/audio/peaks-loader"
 import { buildAudioId, deleteCellAudio, uploadCellAudio } from "@/lib/audio/upload"
 import { encodeWavPcm16 } from "@/lib/audio/wav-encode"
+import { fetchWithTimeout } from "@/lib/sync/fetch-timeout"
 import { recordStep, withGroup } from "@/lib/history/history"
 import { recordTakeAdded, type PieceStretch, type TakeRemoveData } from "@/lib/history/take-steps"
 import { emitCellAudioAttach, emitCellAudioEven, emitCellAudioGain, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioRemove } from "@/lib/sync/events-emit"
 import { loudnessClient } from "@/lib/audio/loudness-client"
 import type { AudioAttachmentOut } from "@/lib/sync/cell-audio-read-types"
 import type { VersionChanges } from "@/lib/sync/outbox-types"
+import type { GainPoint } from "@/lib/audio/volume-line"
 
 /** One line the new version goes on, and how it sits there. */
 export interface VersionPlacement {
@@ -55,8 +57,10 @@ export interface VersionPlacement {
   /** AQU-2493 (review, Nov 9): with `pieceOf`, the take's other live pieces,
    *  so Undo of the save knows they were there before it. */
   otherPieces?: readonly string[]
-  /** Its volume and fades (AQU-2327), carried over to the new take. */
-  level?: { gainDb: number | null; fadeInMs: number | null; fadeOutMs: number | null }
+  /** Its volume and fades (AQU-2327), carried over to the new take.
+   *  AQU-2668: and its volume line, on the NEW recording's clock (the
+   *  caller carries it through the edits: `lineThroughEdits`). */
+  level?: { gainDb: number | null; fadeInMs: number | null; fadeOutMs: number | null; gainPoints?: GainPoint[] | null }
   /** AQU-2664: the loudness the take it replaces is evened out to, carried
    *  over (its own volume above reads relative to it). */
   evenTargetLufs?: number | null
@@ -85,7 +89,21 @@ export interface SaveVersionArgs {
   /** "over": the take each line had is removed in the same step (Save);
    *  "new" (the default): it is kept (Save as new version). */
   mode?: "over" | "new"
+  /** AQU-2836: the Station's Cancel, while the recording uploads. */
+  signal?: AbortSignal
 }
+
+/**
+ * AQU-2836 (review top 10 #8): the upload gives up only when nothing moves for
+ * 30 s (or after 10 minutes in all), instead of spinning "Saving…" forever on
+ * a stalled hotspot, and is tried again after 2 and then 5 seconds (it was
+ * 200 and 800 ms, gone before a dropped link could come back). Its stall
+ * clock runs on bytes sent (the request helper sends it with progress).
+ */
+const SAVE_UPLOAD_LIMITS = { stallMs: 30_000, totalMs: 10 * 60_000 } as const
+const SAVE_RETRY_DELAYS_MS = [2_000, 5_000] as const
+const saveUploadFetch: typeof fetch = (input, init) =>
+  fetchWithTimeout(String(input instanceof Request ? input.url : input), init ?? {}, SAVE_UPLOAD_LIMITS)
 
 export interface SavedVersion {
   /** The new take's id on each line, in `placements` order. */
@@ -109,7 +127,16 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
     ext: "wav",
     blob,
     getSyncToken: args.getSyncToken,
+    fetchFn: saveUploadFetch,
+    retryDelaysMs: SAVE_RETRY_DELAYS_MS,
+    ...(args.signal ? { signal: args.signal } : {}),
   })
+  // Cancel pressed as the upload finished: nothing is attached, and the
+  // upload goes too, as when the attach fails below.
+  if (args.signal?.aborted) {
+    void deleteCellAudio({ projectId: args.projectId, fileId: first.fileId, audioId: up.audioId, ext: up.ext, getSyncToken: args.getSyncToken })
+    throw new Error("audio upload cancelled")
+  }
   const url = up.url
   const objectId = `${up.audioId}.${up.ext}`
   const lane = args.targetLang ? { targetLang: args.targetLang } : {}
@@ -149,7 +176,7 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
           })
           attached += 1
           const lvl = p.level
-          if (lvl && (lvl.gainDb != null || lvl.fadeInMs != null || lvl.fadeOutMs != null)) {
+          if (lvl && (lvl.gainDb != null || lvl.fadeInMs != null || lvl.fadeOutMs != null || lvl.gainPoints?.length)) {
             await emitCellAudioGain({ projectId: args.projectId, fileId: p.fileId, cellId: p.cellId, audioId, ...lvl, ...lane, author: args.author })
           }
           if (p.evenTargetLufs != null) {
@@ -186,6 +213,7 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
             ...(p.level?.gainDb != null ? { gainDb: p.level.gainDb } : {}),
             ...(p.level?.fadeInMs != null ? { fadeInMs: p.level.fadeInMs } : {}),
             ...(p.level?.fadeOutMs != null ? { fadeOutMs: p.level.fadeOutMs } : {}),
+            ...(p.level?.gainPoints?.length ? { gainPoints: p.level.gainPoints } : {}),
             ...(p.evenTargetLufs != null ? { evenTargetLufs: p.evenTargetLufs } : {}),
           }
           born.push({ p, audioId, out })
@@ -212,6 +240,8 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
               ...(p.pieceOf && p.replacedStretch
                 ? { replaces: p.fromAudioId, stretches: { [audioId]: { ...p.replacedStretch, pieceOf: p.pieceOf } } }
                 : {}),
+              // AQU-2541: the approvals it had, as the take.remove below notes them.
+              ...(p.pieceOf && p.approvedBy ? { replacesApprovedBy: [...p.approvedBy] } : {}),
             },
             { fileId: p.fileId },
           )
@@ -272,7 +302,7 @@ async function measureVersion(
       const r = await loudnessClient().measure([args.samples.slice(a, Math.max(a, b))], args.rate)
       const reading = { loudnessLufs: r.integratedLufs, truePeakDb: r.truePeakDb, loudnessFromMs: p.trimStartMs ?? 0, loudnessToMs: p.trimEndMs }
       const ev = emitCellAudioMeasure({ projectId: args.projectId, fileId: p.fileId, cellId: p.cellId, audioId, durationMs, loudness: reading, ...lane, author: args.author })
-      injectOptimisticAudioTrim(p.fileId, p.cellId, { ...out, ...reading }, ev)
+      injectOptimisticAudioTrim(p.fileId, p.cellId, { ...out, ...reading }, ev, ["loudnessLufs", "truePeakDb", "loudnessFromMs", "loudnessToMs"])
       await ev
     } catch {
       // The fallback: unmeasured, it plays at its own volume.

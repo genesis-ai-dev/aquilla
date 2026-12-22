@@ -13,6 +13,12 @@ name: desktop-release-cut
 #   moves the version, wait for its checks, merge it, then tag.
 # - `none`: nothing to do.
 #
+# A version is taken by a tag, by a draft release, or by a bump in flight, and
+# a backport can leave a higher version tagged on another history than dev's.
+# The plan skips every taken version, and `tag-guard` proves the chosen one is
+# still free with the version copies agreeing in the seconds before the tag is
+# pushed — a bump's checks take most of an hour (AQU-2975).
+#
 # Triggers:
 # - Nightly, so a day's shell merges ship as one release, not one each.
 # - A push to dev that changes the version file, so a bump merged by hand is
@@ -93,7 +99,9 @@ jobs:
           # it. Counting open pull requests by head name instead would let a
           # fork's pull request named desktop-release/x hold every release back.
           open="$(git ls-remote --heads origin 'refs/heads/desktop-release/*' | wc -l | tr -d ' ')"
-          BUMP_PR_OPEN="$([ "$open" -gt 0 ] && echo true || echo false)" pnpm exec tsx scripts/desktop-release-cut.ts plan > "$RUNNER_TEMP/plan.json"
+          RESERVED_VERSIONS="$(bash scripts/desktop-release-reserved.sh)"
+          echo "reserved: ${RESERVED_VERSIONS:-none}"
+          BUMP_PR_OPEN="$([ "$open" -gt 0 ] && echo true || echo false)" RESERVED_VERSIONS="$RESERVED_VERSIONS" pnpm exec tsx scripts/desktop-release-cut.ts plan > "$RUNNER_TEMP/plan.json"
           cat "$RUNNER_TEMP/plan.json"
           {
             echo "action=$(jq -r .action "$RUNNER_TEMP/plan.json")"
@@ -188,6 +196,12 @@ jobs:
             exit 0
           fi
           version="$(jq -r .version "$RUNNER_TEMP/plan.json")"
+          # The plan may be an hour old by now: another run, a backport or a
+          # person can have taken this version while the bump's checks ran.
+          # Re-read the tags and the reservations and refuse rather than
+          # publish over a release users may already have (AQU-2975).
+          git fetch origin --tags --force
+          RESERVED_VERSIONS="$(bash scripts/desktop-release-reserved.sh)" pnpm exec tsx scripts/desktop-release-cut.ts tag-guard "$version"
           git tag -a "v$version" -m "Aquilla desktop v$version"
           git push origin "v$version"
           echo "Tagged v$version at $(git rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"

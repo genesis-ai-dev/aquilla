@@ -135,13 +135,6 @@ export function forEachNgram(
   }
 }
 
-/** Number of n-grams in a normalized string — BM25's document length. */
-export function ngramCount(s: string): number {
-  let count = 0
-  forEachNgram(s, () => count++)
-  return count
-}
-
 /** Distinct n-grams of `text` (normalized here). */
 export function ngramSet(text: string): Set<number> {
   const out = new Set<number>()

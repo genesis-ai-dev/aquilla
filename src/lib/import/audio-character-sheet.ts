@@ -103,6 +103,8 @@ export function planAudioCharacterAssignments({
   const { rows } = settleRowTimes(
     sheetRows,
     cues.flatMap((c) => (typeof c.startTime === "number" ? [Math.round(c.startTime * 1000)] : [])),
+    undefined,
+    cues.flatMap((c) => (typeof c.startTime === "number" ? [{ startMs: Math.round(c.startTime * 1000), text: c.original ?? "" }] : [])),
   )
 
   const pairs = alignPairs(

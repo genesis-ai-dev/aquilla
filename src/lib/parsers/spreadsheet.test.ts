@@ -191,6 +191,21 @@ describe("parseXlsxToSheets", () => {
     expect(sheet.rows[1]).toEqual(["We're back.", "", "ON"])
   })
 
+  it("keeps shared strings in step after an empty one, and reads inline text in all its pieces", async () => {
+    const zip = new JSZip()
+    zip.file("xl/workbook.xml", `
+      <workbook xmlns:r="relationships"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`)
+    zip.file("xl/_rels/workbook.xml.rels", `
+      <Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`)
+    zip.file("xl/sharedStrings.xml", `<sst><si><t>MARY</t></si><si/><si><t>PETER</t></si></sst>`)
+    zip.file("xl/worksheets/sheet1.xml", `
+      <worksheet><sheetData>
+        <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="inlineStr"><is><r><t>Come </t></r><r><t>and see</t></r></is></c></row>
+      </sheetData></worksheet>`)
+    const [sheet] = await parseXlsxToSheets(await zip.generateAsync({ type: "arraybuffer" }))
+    expect(sheet.rows[0]).toEqual(["MARY", "", "PETER", "Come and see"])
+  })
+
   it("does not decode an entity twice, so text that IS an entity survives", async () => {
     // The other side of the coin, and the bug this pair of tests now pins from
     // both directions: `&amp;apos;` in the file means the cell's real text is

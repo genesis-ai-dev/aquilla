@@ -543,6 +543,40 @@ describe("two lines that start at the same moment", () => {
     }
   })
 
+  it("never takes a line a named row at that moment needs", () => {
+    for (const words of [["Hello.", "We're back.", "Breathe."], ["", "We're back.", "Breathe."], ["", "", ""], ["We're back.", "We're back.", "Breathe."]]) {
+      const p = planCharacterAssignments({
+        rows: [
+          at10({ rowNumber: 2, text: words[0] }),
+          at10({ rowNumber: 3, castName: "ANNA", text: words[1] }),
+          at10({ rowNumber: 4, castName: "NATHANAEL", text: words[2] }),
+        ],
+        cells: both,
+      })
+      expect(p.assignments.map((a) => [a.cellId, a.castName])).toEqual([["c1", "ANNA"], ["c2", "NATHANAEL"]])
+      expect(p.unmatchedRows).toEqual([])
+    }
+  })
+
+  it("does not put a neighbour's character on the line of a row with none, by position", () => {
+    const row = (rowNumber: number, castName: string, startSec: number) => ({ rowNumber, castName, startSec, text: "" }) as CharacterRow
+    const p = planCharacterAssignments({
+      rows: [row(2, "PETER", 10), row(3, "", 20), row(4, "MARY", 30), row(5, "PETER", 40)],
+      cells: [{ id: "a", startTime: 10 }, { id: "b", startTime: 20 }, { id: "d", startTime: 40 }],
+    })
+    expect(p.assignments.map((a) => a.cellId)).toEqual(["a", "d"])
+    expect(p.unmatchedRows).toEqual([4])
+  })
+
+  it("does not put a neighbour's character on the line of a row with none, by the words", () => {
+    const row = (rowNumber: number, castName: string, text: string) => ({ rowNumber, castName, text }) as CharacterRow
+    const p = planCharacterAssignments({
+      rows: [row(2, "PETER", "Look."), row(3, "", "Yes."), row(4, "MARY", "Yes."), row(5, "PETER", "Come.")],
+      cells: [["a", "Look."], ["b", "Yes."], ["c", "Yes."], ["d", "Come."]].map(([id, original], i) => ({ id, original, startTime: 100 + i * 10 })),
+    })
+    expect(p.assignments.map((a) => [a.cellId, a.castName])).toEqual([["a", "PETER"], ["c", "MARY"], ["d", "PETER"]])
+  })
+
   it("still assigns by time when the sheet carries no words", () => {
     const p = planCharacterAssignments({
       rows: [at10({ castName: "ANNA" }), at10({ rowNumber: 3, castName: "NATHANAEL" })],

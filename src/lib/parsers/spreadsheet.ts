@@ -30,10 +30,12 @@ export { parseCsvRows }
 function parseSharedStrings(xml: string): string[] {
   const strs: string[] = []
   // Each <si>…</si> block = one string. Collect all <t> text values within it.
-  const siRegex = /<si>([\s\S]*?)<\/si>/g
+  // An empty one, `<si/>`, still has a number: skipping it shifted every string
+  // after it by one.
+  const siRegex = /<si\s*\/>|<si>([\s\S]*?)<\/si>/g
   let siMatch: RegExpExecArray | null
   while ((siMatch = siRegex.exec(xml)) !== null) {
-    const block = siMatch[1]
+    const block = siMatch[1] ?? ""
     const tRegex = /<t(?:\s[^>]*)?>([^<]*)<\/t>/g
     let tMatch: RegExpExecArray | null
     let value = ""
@@ -119,8 +121,8 @@ function parseSheetXml(xml: string, sharedStrings: string[]): string[][] {
       } else if (cellType === "inlineStr") {
         // `<t>` may carry attributes — xml:space="preserve" is normal when a
         // value has leading or trailing spaces.
-        const tMatch2 = /<t(?:\s[^>]*)?>([^<]*)<\/t>/.exec(inner)
-        value = decodeXmlEntities(tMatch2?.[1] ?? "")
+        // Text with mixed formatting is written in several pieces.
+        value = decodeXmlEntities([...inner.matchAll(/<t(?:\s[^>]*)?>([^<]*)<\/t>/g)].map((m) => m[1]).join(""))
       } else {
         // Number, boolean, or formula result — AND `t="str"`, which is a
         // STRING despite living on this branch. Everything here must therefore

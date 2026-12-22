@@ -76,7 +76,7 @@ export function CredentialRow({
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   const revoked = Boolean(credential.revokedAt)
-  const deadline = credential.expiresAt ? Date.parse(credential.expiresAt) : Infinity
+  const deadline = credential.expiresAt ? credential.localDeadline ?? Date.parse(credential.expiresAt) : Infinity
   const remaining = deadline - Date.now()
   const expired = !revoked && remaining <= 0
   const approaching = remaining <= 7 * 86400_000
@@ -107,6 +107,8 @@ export function CredentialRow({
           ) : (
             <ModeBadge mode={credential.mode} />
           )}
+          {credential.pii && <Badge variant="outline">{t("onboarding.apiTokens.identityBadge")}</Badge>}
+          {credential.canCreateProjects && <Badge variant="outline">{t("onboarding.apiTokens.creationBadge")}</Badge>}
           {credential.oauth && <Badge variant="outline">{t("onboarding.apiTokens.connectedAppBadge")}</Badge>}
           {revoked && <Badge variant="destructive">{t("onboarding.apiTokens.revokedBadge")}</Badge>}
           {expired && <Badge variant="outline">{t("onboarding.apiTokens.expiredBadge")}</Badge>}

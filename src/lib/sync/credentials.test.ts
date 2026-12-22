@@ -166,3 +166,17 @@ describe("interrupted or incomplete responses", () => {
     await expect(action()).rejects.toThrow()
   })
 })
+
+it("keeps real expiry dates for display and translates the worker clock once at fetch", async () => {
+  const serverTime = Date.now() - 3600000
+  const expiresAt = new Date(serverTime + 60000).toISOString()
+  vi.mocked(global.fetch).mockResolvedValueOnce(Response.json({ serverTime, credentials: [
+    { id: "timed", expiresAt }, { id: "permanent", expiresAt: null },
+  ] }))
+  const before = Date.now()
+  const [timed, permanent] = await listCredentials("jwt")
+  expect(timed.expiresAt).toBe(expiresAt)
+  expect(timed.localDeadline).toBeGreaterThanOrEqual(before + 60000)
+  expect(timed.localDeadline).toBeLessThanOrEqual(Date.now() + 60000)
+  expect(permanent.localDeadline).toBeUndefined()
+})

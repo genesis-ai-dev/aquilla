@@ -54,6 +54,7 @@ import { ROLE } from "@/lib/frontier/roles"
 import { toUserFacingError, UserError } from "@/lib/errors/user-error"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import {
+  MintRejectedError,
   listCredentials,
   mintCredential,
   revokeCredential,
@@ -205,6 +206,12 @@ function OwnerTokens({ jwt }: { jwt: string }) {
     }
   }, [credentials, mintResult])
 
+  useEffect(() => {
+    if (revokeTarget && credentials?.some(row => row.id === revokeTarget.id && row.revokedAt)) {
+      setRevokeTarget(null)
+    }
+  }, [credentials, revokeTarget])
+
   // Instructions can stay open across a revocation, reconnect or deadline.
   useEffect(() => {
     if (!instructionsFor) return
@@ -214,7 +221,7 @@ function OwnerTokens({ jwt }: { jwt: string }) {
       return
     }
     if (!row.expiresAt) return
-    const deadline = Date.parse(row.expiresAt)
+    const deadline = row.localDeadline ?? Date.parse(row.expiresAt)
     let timer: number | undefined
     function check() {
       const remaining = deadline - Date.now()
@@ -318,6 +325,7 @@ function OwnerTokens({ jwt }: { jwt: string }) {
           orgs={orgs}
           projects={projects}
           disabled={scopesLoading || scopesError != null}
+          onUncertain={refresh}
           onMinted={(result) => {
             setMintResult(result)
             refresh()
@@ -378,6 +386,7 @@ function OwnerTokens({ jwt }: { jwt: string }) {
           jwt={jwt}
           credential={revokeTarget}
           onClose={() => setRevokeTarget(null)}
+          onUncertain={refresh}
           onRevoked={() => {
             setRevokeTarget(null)
             refresh()
@@ -410,10 +419,12 @@ function RevokeCredentialDialog({
   credential,
   onClose,
   onRevoked,
+  onUncertain,
 }: {
   jwt: string
   credential: ApiCredential
   onClose: () => void
+  onUncertain: () => void
   onRevoked: () => void
 }) {
   const t = useT()
@@ -427,6 +438,7 @@ function RevokeCredentialDialog({
       await revokeCredential(jwt, credential.id)
       onRevoked()
     } catch (err) {
+      onUncertain()
       setError(err instanceof Error ? err.message : t("onboarding.apiTokens.revokeFailed"))
       setBusy(false)
     }
@@ -628,11 +640,13 @@ function MintTokenDialog({
   projects,
   disabled,
   onMinted,
+  onUncertain,
 }: {
   jwt: string
   orgs: OrgSummary[]
   projects: CloudProjectSummary[]
   disabled: boolean
+  onUncertain: () => void
   onMinted: (result: MintCredentialResult) => void
 }) {
   const t = useT()
@@ -742,11 +756,15 @@ function MintTokenDialog({
     if (mode === "act" && !canAct) setMode("ask")
   }, [mode, canAct])
 
-  // Never leave the identity opt-in checked after the scope that authorized it
-  // is changed out from under it — the safe state has to be the sticky one.
+  // Optional grants apply only to the scope the owner reviewed.
+  useEffect(() => {
+    setPii(false)
+    setCanCreateProjects(false)
+  }, [orgId, projectId])
   useEffect(() => {
     if (!canPii) setPii(false)
-  }, [canPii])
+    if (!canAllowCreateProjects) setCanCreateProjects(false)
+  }, [canPii, canAllowCreateProjects])
 
   const effectiveCanCreateProjects = canAllowCreateProjects && canCreateProjects
 
@@ -776,7 +794,13 @@ function MintTokenDialog({
       onMinted(result)
       setOpen(false)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("onboarding.apiTokens.mintFailed"))
+      if (err instanceof MintRejectedError) {
+        setError(err.message)
+      } else {
+        // The insert may already have committed. Never retry on the owner's behalf.
+        onUncertain()
+        setError(t("onboarding.apiTokens.mintUnconfirmed"))
+      }
     } finally {
       submittingRef.current = false
       setBusy(false)
@@ -784,7 +808,7 @@ function MintTokenDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={next => { if (!submittingRef.current) setOpen(next) }}>
       <DialogTrigger render={<Button size="sm" disabled={disabled} />}>
         {t("onboarding.apiTokens.newTokenTrigger")}
       </DialogTrigger>
@@ -798,6 +822,7 @@ function MintTokenDialog({
               <FieldLabel htmlFor="token-name">{t("common.name")}</FieldLabel>
               <Input
                 id="token-name"
+                disabled={busy}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t("onboarding.apiTokens.namePlaceholder")}
@@ -810,6 +835,7 @@ function MintTokenDialog({
               <FieldLabel>{t("onboarding.apiTokens.accessLabel")}</FieldLabel>
               <RadioGroup
                 value={access}
+                disabled={busy}
                 onValueChange={(value) => setAccess(value as CredentialAccess)}
                 className="gap-2"
               >
@@ -832,11 +858,12 @@ function MintTokenDialog({
               <FieldLabel>{t("common.modeLabel")}</FieldLabel>
               <RadioGroup
                 value={mode}
+                disabled={busy}
                 onValueChange={(value) => setMode(value as CredentialMode)}
                 className={`gap-2 ${readOnly ? "opacity-50" : ""}`}
               >
                 <label className="flex items-start gap-2.5 text-sm">
-                  <RadioGroupItem value="ask" className="mt-0.5" disabled={readOnly} />
+                  <RadioGroupItem value="ask" className="mt-0.5" disabled={busy || readOnly} />
                   <span>
                     <strong>{t("onboarding.apiTokens.modeAskLabel")}</strong> — {t("onboarding.apiTokens.modeAskDescription")}
                   </span>
@@ -844,7 +871,7 @@ function MintTokenDialog({
                 <label
                   className={`flex items-start gap-2.5 text-sm ${!canAct ? "opacity-50" : ""}`}
                 >
-                  <RadioGroupItem value="act" className="mt-0.5" disabled={!canAct} />
+                  <RadioGroupItem value="act" className="mt-0.5" disabled={busy || !canAct} />
                   <span>
                     <strong>{t("onboarding.apiTokens.modeActLabel")}</strong> — {t("onboarding.apiTokens.modeActDescription")}
                   </span>
@@ -859,6 +886,7 @@ function MintTokenDialog({
               <FieldLabel htmlFor="token-org">{t("onboarding.apiTokens.orgLabel")}</FieldLabel>
               <Select
                 items={orgItems}
+                disabled={busy}
                 value={orgId}
                 onValueChange={(value) => setOrgId(value ?? "")}
               >
@@ -886,6 +914,7 @@ function MintTokenDialog({
                   first row puts the token back to org-wide. */}
               <SearchSelect
                 id="token-project"
+                disabled={busy}
                 options={projectItems}
                 value={projectId}
                 onValueChange={setProjectId}
@@ -897,6 +926,7 @@ function MintTokenDialog({
               <FieldLabel htmlFor="token-expiry">{t("onboarding.apiTokens.expiryLabel")}</FieldLabel>
               <Select
                 items={expiryItems}
+                disabled={busy}
                 value={expiry}
                 onValueChange={(value) => setExpiry((value ?? "90d") as ExpiryPresetId)}
               >
@@ -928,7 +958,7 @@ function MintTokenDialog({
                   data-testid="token-pii"
                   checked={pii}
                   onCheckedChange={(checked) => setPii(checked === true)}
-                  disabled={!canPii}
+                  disabled={busy || !canPii}
                   className="mt-0.5"
                 />
                 <label htmlFor="token-pii">
@@ -949,7 +979,7 @@ function MintTokenDialog({
                   data-testid="token-can-create-projects"
                   checked={effectiveCanCreateProjects}
                   onCheckedChange={(checked) => setCanCreateProjects(checked === true)}
-                  disabled={!canAllowCreateProjects}
+                  disabled={busy || !canAllowCreateProjects}
                   className="mt-0.5"
                 />
                 <label htmlFor="token-can-create-projects">

@@ -62,7 +62,7 @@ export function UncollectedConnections({
   // Recheck both lists when an approval reaches its collection deadline.
   // The agent may already have collected a live token since the last fetch.
   const deadline = grants.reduce((next, grant) => {
-    const expiry = Date.parse(grant.expiresAt)
+    const expiry = grant.localDeadline ?? Date.parse(grant.expiresAt)
     return Number.isFinite(expiry) ? Math.min(next, expiry) : next
   }, Infinity)
   useEffect(() => {

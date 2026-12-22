@@ -232,6 +232,7 @@ describe("GET /api/v2/credentials", () => {
     )
     expect(res.status).toBe(200)
     const body = (await res.json()) as { credentials: Record<string, unknown>[] }
+    expect(body).toMatchObject({ serverTime: expect.any(Number) })
     expect(body.credentials).toHaveLength(2)
     for (const cred of body.credentials) {
       expect(cred).not.toHaveProperty("token_hash")

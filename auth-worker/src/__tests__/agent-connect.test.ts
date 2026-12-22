@@ -34,7 +34,7 @@ describe("browser authorization → existing credential consumer", () => {
     const jwt = await seed(); const request = await start()
     expect(request.verification_uri_complete).toContain("/connect-agent#user_code=")
     expect(request.verification_uri_complete).not.toContain(request.device_code)
-    expect(await (await post("request", { user_code: request.user_code }, jwt)).json()).toMatchObject({ agentName: "Test agent", mode: "ask" })
+    expect(await (await post("request", { user_code: request.user_code }, jwt)).json()).toMatchObject({ serverTime: expect.any(Number), agentName: "Test agent", mode: "ask" })
     expect(await (await approve(request.user_code, jwt)).json()).toEqual({ status: "approved" })
     const response = await poll(request.device_code)
     expect(response.status).toBe(200)
@@ -97,6 +97,8 @@ describe("browser authorization → existing credential consumer", () => {
     expect(await grants(jwt)).toEqual([])
     await approve(request.user_code, jwt)
     const [grant] = await grants(jwt)
+    expect(await (await app.request("/api/v2/agent-connect/grants", { headers: authHeader(jwt) }, env)).json())
+      .toMatchObject({ serverTime: expect.any(Number) })
     expect(grant).toMatchObject({ agentName: "Test agent", mode: "ask", projectId: "p", orgId: null })
     // The listed id must not work as the device code.
     expect((await poll(grant.id)).status).toBe(400)

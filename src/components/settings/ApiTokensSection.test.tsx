@@ -19,7 +19,8 @@ import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
 vi.mock("@/hooks/useFrontierSession", () => ({
   useFrontierSession: vi.fn(() => ({ session: { jwt: "test-jwt" }, loading: false })),
 }))
-vi.mock("@/lib/sync/credentials", () => ({
+vi.mock("@/lib/sync/credentials", async importActual => ({
+  ...(await importActual<typeof import("@/lib/sync/credentials")>()),
   listCredentials: vi.fn(),
   mintCredential: vi.fn(),
   revokeCredential: vi.fn(),
@@ -866,4 +867,114 @@ it("stops offering the one-time token when a refresh confirms it was revoked els
   mockListCredentials.mockResolvedValue([{ ...credential, revokedAt: new Date().toISOString() }])
   await act(async () => { fireEvent(window, new Event("focus")) })
   await waitFor(() => expect(screen.queryByText("aqk_once")).toBeNull())
+})
+
+describe("replacement token permissions", () => {
+  async function startReplacement() {
+    const role = { level: 700, name: "owner" }
+    mockListMyOrgs.mockResolvedValue([{ ...ORG, role }, { id: 2, name: "Second Org", role }])
+    render(<ApiTokensSection />)
+    await screen.findByText(ASK_CREDENTIAL.name)
+    fireEvent.click(screen.getByRole("button", { name: "New token" }))
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Replacement" } })
+    await pickSelectOption(/Organization/i, /^Acme Org$/)
+    fireEvent.click(screen.getByRole("radio", { name: /Act/i }))
+  }
+
+  it("requires fresh identity and project creation choices after switching organizations", async () => {
+    await startReplacement()
+    const identity = screen.getByTestId("token-pii")
+    const create = screen.getByTestId("token-can-create-projects")
+    fireEvent.click(identity)
+    fireEvent.click(create)
+    expect(identity).toBeChecked()
+    expect(create).toBeChecked()
+    await pickSelectOption(/Organization/i, /^Second Org$/)
+    expect(identity).not.toBeChecked()
+    expect(create).not.toBeChecked()
+  })
+
+  it("does not silently restore project creation after switching to ask and back", async () => {
+    await startReplacement()
+    const create = screen.getByTestId("token-can-create-projects")
+    fireEvent.click(create)
+    expect(create).toBeChecked()
+    fireEvent.click(screen.getByRole("radio", { name: /^Ask/i }))
+    expect(create).not.toBeChecked()
+    fireEvent.click(screen.getByRole("radio", { name: /Act/i }))
+    expect(create).not.toBeChecked()
+  })
+
+  it("keeps the submitted options fixed and the dialog open during issuance", async () => {
+    await startReplacement()
+    mockMintCredential.mockImplementationOnce(() => new Promise(() => {}))
+    fireEvent.click(screen.getByRole("button", { name: "Mint token" }))
+    expect(mockMintCredential).toHaveBeenCalledOnce()
+    fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Escape", code: "Escape" })
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+    expect(screen.getByLabelText("Name")).toBeDisabled()
+    expect(screen.getByRole("combobox", { name: /Expiry/i })).toBeDisabled()
+  })
+})
+
+it.each([-1, 1])("uses server time for settings with a skewed clock (%i)", async sign => {
+  const credential = { ...ASK_CREDENTIAL, expiresAt: new Date(Date.now() - sign * 3600000).toISOString(),
+    localDeadline: Date.now() + sign * 60000 }
+  mockListCredentials.mockResolvedValue([credential])
+  render(<ApiTokensSection />)
+  await screen.findByText(ASK_CREDENTIAL.name)
+  expect(Boolean(screen.queryByRole("button", { name: "Agent setup" }))).toBe(sign > 0)
+  expect(Boolean(screen.queryByText(/Choose New token/))).toBe(sign < 0)
+})
+
+it("checks for a collected credential at the server deadline even when the local clock is slow", async () => {
+  vi.useFakeTimers()
+  try {
+    const grant = { ...GRANT, expiresAt: new Date(Date.now() + 3600000).toISOString(), localDeadline: Date.now() + 10000 }
+    vi.mocked(listUncollectedGrants).mockResolvedValueOnce([grant])
+    render(<ApiTokensSection />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(screen.getByText(GRANT.agentName)).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(11000) })
+    expect(screen.queryByText(GRANT.agentName)).toBeNull()
+    expect(mockListCredentials).toHaveBeenCalledTimes(2)
+  } finally { vi.useRealTimers() }
+})
+
+it("surfaces a newly created token after the one-time mint response was lost", async () => {
+  mockMintCredential.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+  render(<ApiTokensSection />)
+  await screen.findByText(ASK_CREDENTIAL.name)
+  fireEvent.click(screen.getByRole("button", { name: "New token" }))
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Replacement" } })
+  mockListCredentials.mockResolvedValue([{ ...ASK_CREDENTIAL, id: "lost", name: "Replacement", tokenPrefix: "aqk_lost" }])
+  fireEvent.click(screen.getByRole("button", { name: "Mint token" }))
+  await screen.findByRole("alert")
+  expect(mockListCredentials).toHaveBeenCalledTimes(2)
+  expect(screen.getByRole("alert")).toHaveTextContent(/check your token list/i)
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+  expect(await screen.findByText(/aqk_lost/)).toBeInTheDocument()
+  expect(mockMintCredential).toHaveBeenCalledOnce()
+})
+
+it("retires stale setup and revoke actions when a committed revoke loses its response", async () => {
+  mockRevokeCredential.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+  render(<ApiTokensSection />)
+  await screen.findByText(ASK_CREDENTIAL.name)
+  fireEvent.click(screen.getByRole("button", { name: "Revoke" }))
+  mockListCredentials.mockResolvedValue([{ ...ASK_CREDENTIAL, revokedAt: new Date().toISOString() }])
+  fireEvent.click(await screen.findByRole("button", { name: "Revoke token" }))
+  await waitFor(() => expect(mockListCredentials).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(screen.queryByText("Revoke token?")).toBeNull())
+  expect(screen.queryByText("Agent setup")).toBeNull()
+})
+
+it("shows the optional permissions needed to replace an expired integration", async () => {
+  mockListCredentials.mockResolvedValue([{ ...ASK_CREDENTIAL, mode: "act", orgId: "1", pii: true,
+    canCreateProjects: true, expiresAt: new Date(Date.now() - 3600000).toISOString() }])
+  render(<ApiTokensSection />)
+  const row = (await screen.findByText(ASK_CREDENTIAL.name)).closest("li")!
+  expect(row).toHaveTextContent(/translator names/i)
+  expect(row).toHaveTextContent(/creat.*projects/i)
 })

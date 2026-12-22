@@ -1,3 +1,4 @@
+import { withLocalDeadline } from "./token-deadline"
 import { notifySessionExpiredIfCurrent } from "../frontier/session-expiry"
 import { AUTH_BASE } from "@/lib/frontier/auth"
 import { fetchWithTimeout } from "@/lib/frontier/orgs"
@@ -8,8 +9,10 @@ export interface AgentConnectionRequest {
   mode: "ask" | "act"
   requestedProjectId: string | null
   expiresAt: string
+  localDeadline?: number
 }
 export async function connectionRequest<T>(jwt: string, path: string, body: object): Promise<T> {
+  const started = Date.now()
   const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/agent-connect/${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` },
@@ -17,7 +20,9 @@ export async function connectionRequest<T>(jwt: string, path: string, body: obje
   })
   if (response.status === 401) void notifySessionExpiredIfCurrent(jwt)
   if (!response.ok) throw new Error(String(response.status))
-  return response.json() as Promise<T>
+  if (path !== "request") return response.json() as Promise<T>
+  const data = await response.json() as AgentConnectionRequest & { serverTime?: number }
+  return withLocalDeadline(data, data.serverTime, started) as T
 }
 
 /** A connection the user approved that its agent has not collected yet. */
@@ -28,18 +33,20 @@ export interface UncollectedGrant {
   orgId: string | null
   projectId: string | null
   expiresAt: string
+  localDeadline?: number
 }
 export async function listUncollectedGrants(jwt: string): Promise<UncollectedGrant[]> {
+  const started = Date.now()
   const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/agent-connect/grants`, {
     headers: { Authorization: `Bearer ${jwt}` },
   })
   if (response.status === 401) void notifySessionExpiredIfCurrent(jwt)
   if (!response.ok) throw new Error(String(response.status))
-  const { grants } = await response.json() as { grants: UncollectedGrant[] }
+  const { grants, serverTime } = await response.json() as { serverTime?: number; grants: UncollectedGrant[] }
   if (!Array.isArray(grants) || grants.some(grant => typeof grant?.id !== "string")) {
     throw new Error("Invalid pending connections")
   }
-  return grants
+  return grants.map(grant => withLocalDeadline(grant, serverTime, started))
 }
 /** "gone" means there was nothing left to revoke: the agent collected its
  * credential first, or the approval expired. */

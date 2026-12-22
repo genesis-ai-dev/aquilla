@@ -566,6 +566,9 @@ export const onboarding = defineNamespace({
     "onboarding.apiTokens.accessWriteDescription":
       "the agent can also propose and apply changes, subject to the mode below.",
     "onboarding.apiTokens.accessReadBadge": "Read-only",
+    "onboarding.apiTokens.identityBadge": "Translator names visible",
+    "onboarding.apiTokens.creationBadge": "Can create projects automatically",
+    "onboarding.apiTokens.mintUnconfirmed": "Token creation could not be confirmed. Check your token list before trying again. Revoke any new token you couldn't copy.",
     "onboarding.apiTokens.connectedAppBadge": "Connected app",
     "onboarding.apiTokens.modeNotApplicable":
       "Mode only applies to a token that can write. A read-only token has nothing to approve.",

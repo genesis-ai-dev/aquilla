@@ -425,7 +425,8 @@ credentials.get("/", authMiddleware, async (c) => {
     .bind(String(user.id))
     .all<CredentialRow>()
 
-  return c.json({ credentials: (result.results ?? []).map(toDto) })
+  c.header("Cache-Control", "private, no-store")
+  return c.json({ serverTime: Date.now(), credentials: (result.results ?? []).map(toDto) })
 })
 
 credentials.delete("/:id", authMiddleware, async (c) => {

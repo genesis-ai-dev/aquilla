@@ -73,3 +73,23 @@ describe("malformed reconnection responses", () => {
     await expect(listUncollectedGrants("jwt")).rejects.toThrow()
   })
 })
+
+it("uses the worker clock for both device approval and collection deadlines", async () => {
+  const { connectionRequest, listUncollectedGrants } = await import("./agent-connect")
+  const serverTime = Date.now() + 3600000
+  const expiresAt = new Date(serverTime + 60000).toISOString()
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json({ serverTime, expiresAt }))
+    .mockResolvedValueOnce(Response.json({ serverTime, grants: [{ id: "pending", expiresAt }] })))
+  try {
+    const before = Date.now()
+    const review = await connectionRequest<{ localDeadline: number }>("jwt", "request", {})
+    const [grant] = await listUncollectedGrants("jwt")
+    for (const item of [review, grant]) {
+      expect(item.localDeadline).toBeGreaterThanOrEqual(before + 60000)
+      expect(item.localDeadline).toBeLessThanOrEqual(Date.now() + 60000)
+    }
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

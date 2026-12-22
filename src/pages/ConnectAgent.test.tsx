@@ -169,3 +169,11 @@ it("shows a manual copy fallback if the approval message cannot go on the clipbo
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: /copy/i })) })
   expect(screen.getByRole("alert")).toHaveTextContent(/could not copy/i)
 })
+
+it("keeps a still-valid device request reviewable when the local clock is fast", async () => {
+  const data = { ...request, expiresAt: new Date(Date.now() - 60000).toISOString(), localDeadline: Date.now() + 60000 }
+  api.mockResolvedValueOnce(data)
+  mount()
+  fireEvent.click(screen.getByRole("button", { name: "Review request" }))
+  expect(await screen.findByRole("checkbox")).toBeInTheDocument()
+})

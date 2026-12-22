@@ -43,7 +43,7 @@ function ConnectAgentContent() {
   const [directoryFailed, setDirectoryFailed] = useState(false)
   useEffect(() => {
     if (!request || busy || result) return
-    const expiry = Date.parse(request.expiresAt)
+    const expiry = request.localDeadline ?? Date.parse(request.expiresAt)
     if (!Number.isFinite(expiry)) return
     let timer: number
     function check() {

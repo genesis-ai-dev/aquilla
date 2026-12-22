@@ -146,7 +146,7 @@ routes.post("/request", authMiddleware, async (c) => {
        AND status = 'pending' AND expires_at > now()`,
   ).bind(await sha256Hex(normalizeCode(parsed.data.user_code))).first<Grant>()
   if (!row) return c.json({ error: "expired_token" }, 400)
-  return c.json({ agentName: row.agent_name, mode: row.mode,
+  return c.json({ serverTime: Date.now(), agentName: row.agent_name, mode: row.mode,
     requestedProjectId: row.requested_project_id, expiresAt: row.expires_at })
 })
 
@@ -214,7 +214,8 @@ routes.get("/grants", authMiddleware, async (c) => {
      WHERE user_id = ? AND status = 'approved' AND expires_at > now()
      ORDER BY created_at DESC`,
   ).bind(String(c.get("user").id)).all<Grant>()
-  return c.json({ grants: (rows.results ?? []).map((row) => ({
+  c.header("Cache-Control", "private, no-store")
+  return c.json({ serverTime: Date.now(), grants: (rows.results ?? []).map((row) => ({
     id: row.device_hash, agentName: row.agent_name, mode: row.mode,
     orgId: row.org_id, projectId: row.project_id, expiresAt: row.expires_at })) })
 })

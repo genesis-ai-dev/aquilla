@@ -5,6 +5,7 @@
 // header, thrown Error on non-OK responses. See auth-worker/src/routes/credentials.ts
 // for the server-side contract (READ ONLY from this repo's ownership boundary).
 
+import { withLocalDeadline } from "./token-deadline"
 import { notifySessionExpiredIfCurrent } from "../frontier/session-expiry"
 import { AUTH_BASE } from "../frontier/auth"
 import { fetchWithTimeout } from "../frontier/orgs"
@@ -81,6 +82,7 @@ export interface ApiCredential {
   tokenPrefix: string
   createdAt: string
   expiresAt: string | null
+  localDeadline?: number
   lastUsedAt: string | null
   revokedAt: string | null
   /** AQU-1180: does this token see real human identities in agent-facing
@@ -124,6 +126,7 @@ export interface MintCredentialResult {
 
 /** GET /api/v2/credentials — the caller's own credentials, newest first. */
 export async function listCredentials(jwt: string): Promise<ApiCredential[]> {
+  const started = Date.now()
   const res = await fetchWithTimeout(`${AUTH_BASE}/api/v2/credentials`, {
     headers: { Authorization: `Bearer ${jwt}` },
   })
@@ -132,12 +135,14 @@ export async function listCredentials(jwt: string): Promise<ApiCredential[]> {
     const body = await res.text().catch(() => "")
     throw new Error(`credentials list failed: HTTP ${res.status} — ${body.slice(0, 200)}`)
   }
-  const { credentials } = await res.json() as { credentials: ApiCredential[] }
+  const { credentials, serverTime } = await res.json() as { serverTime?: number; credentials: ApiCredential[] }
   if (!Array.isArray(credentials) || credentials.some(row => typeof row?.id !== "string")) {
     throw new Error("Invalid credentials list")
   }
-  return credentials
+  return credentials.map(row => withLocalDeadline(row, serverTime, started))
 }
+
+export class MintRejectedError extends Error {}
 
 /**
  * POST /api/v2/credentials — mint a new credential. The server enforces the
@@ -159,7 +164,8 @@ export async function mintCredential(
   if (res.status === 401) void notifySessionExpiredIfCurrent(jwt)
   if (!res.ok) {
     const body = await res.text().catch(() => "")
-    throw new Error(`credentials mint failed: HTTP ${res.status} — ${body.slice(0, 200)}`)
+    const Failure = res.status >= 400 && res.status < 500 ? MintRejectedError : Error
+    throw new Failure(`credentials mint failed: HTTP ${res.status} — ${body.slice(0, 200)}`)
   }
   const minted = await res.json() as MintCredentialResult
   if (typeof minted?.token !== "string" || !minted.token.trim() || !minted.credential?.id) {

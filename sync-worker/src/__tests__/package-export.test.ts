@@ -477,4 +477,260 @@ describe('server-side DOCX & IDML package export', () => {
     expect(outStory).toContain('<Content>Chapitre Un</Content>')
     expect(outStory).toContain('<Content>In the beginning.</Content>')
   })
+
+  it('DOCX server export resolves BCP-47 language from lanes.lang_code / lanes.language without hitting a nonexistent projects.target_language column', async () => {
+    const rawBytes = await buildMinimalDocx(['Hello?'])
+    const parsedStrings = await extractDocxStrings(
+      rawBytes.buffer.slice(rawBytes.byteOffset, rawBytes.byteOffset + rawBytes.byteLength) as ArrayBuffer,
+    )
+    const env = makeEnv()
+
+    // Seed three lanes covering: explicit lang_code override, derived language
+    // name, and an unnamed lane (null language & lang_code).
+    await tdb.pg.query(
+      `INSERT INTO lanes (id, project_id, role, legacy_tag, language, lang_code, position) VALUES
+         ('frca1111', $1, 'target', 'frca', 'French', 'fr-CA', 2),
+         ('frname22', $1, 'target', 'frname', 'French', NULL, 3),
+         ('blank333', $1, 'target', 'blank', NULL, NULL, 4)`,
+      [PROJECT],
+    )
+
+    const syncToken = await makeTestToken(SECRET, {
+      projectId: PROJECT,
+      fileId: FILE_DOCX,
+      userId: 1,
+      role: 600,
+      username: 'lead',
+    })
+    await tdb.pg.query(
+      `INSERT INTO files (id, project_id, name, event_id) VALUES ($1, $2, 'lang.docx', 'ev-f-lang')`,
+      [FILE_DOCX, PROJECT],
+    )
+    await bucket.put('blobs/lang.docx', rawBytes)
+    await tdb.pg.query(
+      `INSERT INTO file_source_blobs (file_id, project_id, format, raw_source, r2_key, created_at)
+       VALUES ($1, $2, 'docx', NULL, 'blobs/lang.docx', 0)`,
+      [FILE_DOCX, PROJECT],
+    )
+
+    const revRes = await handleRevisionsRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_DOCX}/revisions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncToken}` },
+        body: JSON.stringify({
+          artifactSha256: 'c'.repeat(64),
+          stamp: 'docx@1',
+          virtual: true,
+          finalizeFollows: true,
+          returnCellIds: true,
+          units: parsedStrings.map((s, i) => ({
+            unitKey: `docx:lang:${i}`,
+            positional: false,
+            text: s.original,
+            html: s.originalHtml,
+            canonicalRef: s.group,
+            sequenceIndex: i,
+            metadata: s.metadata,
+          })),
+        }),
+      }),
+      env,
+    )
+    const cellId = ((await revRes!.json()) as { cellIds: Record<string, string> }).cellIds['docx:lang:0']
+    await handleBulkImportRequest(
+      new Request('https://x/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncToken}` },
+        body: JSON.stringify({ projectId: PROJECT, fileId: FILE_DOCX, cells: [], complete: true }),
+      }),
+      env,
+    )
+
+    for (const [laneId, evId] of [
+      ['frca1111', 'ev-l-1'],
+      ['frname22', 'ev-l-2'],
+      ['blank333', 'ev-l-3'],
+    ]) {
+      await tdb.pg.query(
+        `INSERT INTO cells (project_id, file_id, cell_id, side, value, value_html, event_id, last_edit_at, lane_id, validated)
+         VALUES ($1, $2, $3, 'target', 'Bonjour ?', '<p>Bonjour ?</p>', $4, 100, $5, 1)`,
+        [PROJECT, FILE_DOCX, cellId, evId, laneId],
+      )
+    }
+
+    const readDocXml = async (laneTag: string) => {
+      const res = (await handleExportSourceRequest(
+        new Request(
+          `https://x/api/v1/projects/${PROJECT}/files/${FILE_DOCX}/source?lane=${laneTag}&inject=1`,
+          { headers: { Authorization: `Bearer ${syncToken}` } },
+        ),
+        env,
+      ))!
+      expect(res.status).toBe(200)
+      expect(res.headers.get('X-Export-Mode')).toBe('server-injected')
+      const zip = await JSZip.loadAsync(new Uint8Array(await res.arrayBuffer()))
+      return zip.file('word/document.xml')!.async('string')
+    }
+
+    // 1. lang_code override wins + French NBSP spacing before `?`.
+    const frCaXml = await readDocXml('frca')
+    expect(frCaXml).toContain('<w:lang w:val="fr-CA"/>')
+    expect(frCaXml).toContain('Bonjour\u00A0?')
+
+    // 2. Display language "French" derives BCP-47 "fr" (not invalid "French").
+    const frNameXml = await readDocXml('frname')
+    expect(frNameXml).toContain('<w:lang w:val="fr"/>')
+    expect(frNameXml).toContain('Bonjour\u00A0?')
+
+    // 3. Blank lane succeeds cleanly with no <w:lang> tag and normal spacing.
+    const blankXml = await readDocXml('blank')
+    expect(blankXml).not.toContain('<w:lang')
+    expect(blankXml).toContain('Bonjour ?')
+  })
+
+  it('IDML server export runs Biblica partner normalizers (apostrophe glue + bold punctuation reflow) identically to browser export', async () => {
+    const biblicaStory = [
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+      `<idPkg:Story ${IDPKG} DOMVersion="19.0">`,
+      '<Story Self="u200" StoryTitle="StudyNotes">',
+      // Note 1: bold key term + plain body (tests moveBoldPunctuationSpilloverToBody).
+      '<ParagraphStyleRange Self="note-bold" AppliedParagraphStyle="ParagraphStyle/intro%3aip">',
+      '<CharacterStyleRange AppliedCharacterStyle="CharacterStyle/k_xt"><Content>David</Content></CharacterStyleRange>',
+      '<CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]"><Content> The king</Content></CharacterStyleRange>',
+      '</ParagraphStyleRange>',
+      // Note 2: Biblica source-serif apostrophe glue + untranslated English follower.
+      '<ParagraphStyleRange Self="note-glue" AppliedParagraphStyle="ParagraphStyle/intro%3aip">',
+      '<CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]"><Content>Aaron</Content></CharacterStyleRange>',
+      '<CharacterStyleRange AppliedCharacterStyle="CharacterStyle/source%20serif"><Content>ʼ</Content></CharacterStyleRange>',
+      '<CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]"><Content>s walking stick</Content></CharacterStyleRange>',
+      '</ParagraphStyleRange>',
+      '</Story></idPkg:Story>',
+    ].join('')
+
+    const zip = new JSZip()
+    zip.file('mimetype', IDML_MIME, { compression: 'STORE', createFolders: false })
+    zip.file(
+      'designmap.xml',
+      `<?xml version="1.0" encoding="UTF-8"?><Document ${IDPKG}><idPkg:Story src="${STORY_PATH}"/></Document>`,
+      { compression: 'DEFLATE', createFolders: false },
+    )
+    zip.file(
+      'Resources/Styles.xml',
+      `<?xml version="1.0"?><idPkg:Styles ${IDPKG}></idPkg:Styles>`,
+      { compression: 'DEFLATE', createFolders: false },
+    )
+    zip.file(STORY_PATH, biblicaStory, { compression: 'DEFLATE', createFolders: false })
+    const rawBytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
+
+    const parsed = await parseIdml(rawBytes)
+    const boldUnit = parsed.units.find((u) => u.locator.elementId === 'note-bold')!
+    const glueUnit = parsed.units.find((u) => u.locator.elementId === 'note-glue')!
+    expect(boldUnit).toBeTruthy()
+    expect(glueUnit).toBeTruthy()
+
+    const env = makeEnv()
+    const syncToken = await makeTestToken(SECRET, {
+      projectId: PROJECT,
+      fileId: FILE_IDML,
+      userId: 1,
+      role: 600,
+      username: 'lead',
+    })
+    await tdb.pg.query(
+      `INSERT INTO files (id, project_id, name, event_id) VALUES ($1, $2, 'biblica-notes.idml', 'ev-f-bib')`,
+      [FILE_IDML, PROJECT],
+    )
+    await bucket.put('blobs/biblica-notes.idml', rawBytes)
+    await tdb.pg.query(
+      `INSERT INTO file_source_blobs (file_id, project_id, format, raw_source, r2_key, created_at)
+       VALUES ($1, $2, 'idml', NULL, 'blobs/biblica-notes.idml', 0)`,
+      [FILE_IDML, PROJECT],
+    )
+
+    const revRes = await handleRevisionsRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_IDML}/revisions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncToken}` },
+        body: JSON.stringify({
+          artifactSha256: 'd'.repeat(64),
+          stamp: 'idml@2',
+          virtual: true,
+          finalizeFollows: true,
+          returnCellIds: true,
+          units: parsed.units.map((unit, i) => ({
+            unitKey: unit.id,
+            positional: false,
+            text: unit.sourceText,
+            html: unit.sourceHtml,
+            sequenceIndex: i,
+            metadata: {
+              idml: unit.metadata,
+              aquillaImport: { sourceLocator: unit.locator },
+              biblica: { version: 1, contentType: 'notes' },
+            },
+          })),
+        }),
+      }),
+      env,
+    )
+    expect(revRes?.status).toBe(200)
+    const cellIds = ((await revRes!.json()) as { cellIds: Record<string, string> }).cellIds
+    await handleBulkImportRequest(
+      new Request('https://x/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncToken}` },
+        body: JSON.stringify({ projectId: PROJECT, fileId: FILE_IDML, cells: [], complete: true }),
+      }),
+      env,
+    )
+
+    // Bold punctuation spillover: "Davi." in key-term run + " O rei" in plain run.
+    const boldTargetHtml = renderIdmlUnitHtml({
+      ...boldUnit,
+      slots: boldUnit.slots.map((slot, i) => ({
+        ...slot,
+        text: i === 0 ? 'Davi.' : ' O rei',
+      })),
+    })
+    // Apostrophe glue copied from source + untranslated English tail "s walking stick".
+    const glueTargetHtml = renderIdmlUnitHtml({
+      ...glueUnit,
+      slots: glueUnit.slots.map((slot, i) => ({
+        ...slot,
+        text: i === 0 ? 'O cajado de Arão' : i === 1 ? 'ʼ' : 's walking stick',
+      })),
+    })
+
+    await tdb.pg.query(
+      `INSERT INTO cells (project_id, file_id, cell_id, side, value, value_html, event_id, last_edit_at, lane_id, validated) VALUES
+         ($1, $2, $3, 'target', 'Davi. O rei', $4, 'ev-bib-1', 100, 'frlane1', 1),
+         ($1, $2, $5, 'target', 'O cajado de Arão', $6, 'ev-bib-2', 100, 'frlane1', 1)`,
+      [PROJECT, FILE_IDML, cellIds[boldUnit.id], boldTargetHtml, cellIds[glueUnit.id], glueTargetHtml],
+    )
+
+    const pat = await createPat()
+    const extRes = (await handleExternalExportRequest(
+      new Request(
+        `https://x/api/v1/external/projects/${PROJECT}/files/${FILE_IDML}/export?lane=frlane1`,
+        { headers: { Authorization: `Bearer ${pat}` } },
+      ),
+      env,
+    ))!
+    expect(extRes.status).toBe(200)
+    expect(extRes.headers.get('X-Export-Mode')).toBe('server-injected')
+
+    const outBytes = new Uint8Array(await extRes.arrayBuffer())
+    const diagnostics = await validateExport(outBytes, parsed.manifest)
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([])
+
+    const outZip = await JSZip.loadAsync(outBytes)
+    const outStory = await outZip.file(STORY_PATH)!.async('string')
+    // 1. Period moved out of bold k_xt run onto plain body run.
+    expect(outStory).toContain('AppliedCharacterStyle="CharacterStyle/k_xt"><Content>Davi</Content>')
+    expect(outStory).toContain('AppliedCharacterStyle="CharacterStyle/$ID/[No character style]"><Content>. O rei</Content>')
+    // 2. Apostrophe glue and untranslated English follower both stripped.
+    expect(outStory).toContain('<Content>O cajado de Arão</Content>')
+    expect(outStory).not.toContain('ʼ')
+    expect(outStory).not.toContain('s walking stick')
+  })
 })

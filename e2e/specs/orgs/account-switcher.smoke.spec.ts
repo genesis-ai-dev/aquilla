@@ -199,6 +199,28 @@ test("logout and second-user sign-in survive unavailable private storage", async
   })
   await alice.reload()
 
+  const banners = alice.locator('[data-slot="app-banners"]')
+  const header = alice.locator('[data-slot="app-shell-header"]')
+  await expect(banners.getByText(/Private browsing is restricting/)).toBeVisible()
+  await expect(header).toBeVisible()
+  const viewport = alice.viewportSize()!
+  for (const dark of [false, true]) {
+    await alice.evaluate(value => document.documentElement.classList.toggle("dark", value), dark)
+    for (const width of [viewport.width, 390]) {
+      await alice.setViewportSize({ ...viewport, width })
+      await expect.poll(async () => {
+        const bar = await banners.boundingBox()
+        const toolbar = await header.boundingBox()
+        return !!bar && !!toolbar && toolbar.y >= bar.y + bar.height
+      }).toBe(true)
+      await expect.poll(() => alice.evaluate(() => document.body.scrollHeight)).toBeLessThanOrEqual(viewport.height)
+    }
+  }
+  await alice.setViewportSize(viewport)
+  await banners.getByRole("button", { name: "Dismiss" }).focus()
+  await alice.keyboard.press("Enter")
+  await expect.poll(async () => (await header.boundingBox())?.y).toBe(0)
+
   await new AccountSwitcherPage(alice).logOutCurrentAccount("alice")
   await expect(alice.getByRole("button", { name: "Log in" })).toBeVisible({ timeout: 30_000 })
 

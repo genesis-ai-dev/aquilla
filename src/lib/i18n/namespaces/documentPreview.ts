@@ -16,7 +16,7 @@ export const documentPreview = defineNamespace({
       other: "{count} lines are not in their style segments yet. The preview shows each in its first one.",
     }),
     "documentPreview.updating": "Updating…",
-    "documentPreview.forbidden": "Your role cannot export this project, so there is no preview.",
+    "documentPreview.forbidden": "You do not have access to this file in this language, so there is no preview.",
     "documentPreview.missing": "The original of this file is not stored, so there is no preview. Import the file again to get one.",
     "documentPreview.error": "The preview could not load.",
     "documentPreview.renderError": "This file could not be drawn. The export is not affected.",

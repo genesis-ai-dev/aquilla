@@ -54,6 +54,7 @@ import { ROLE } from "@/lib/frontier/roles"
 import { toUserFacingError, UserError } from "@/lib/errors/user-error"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import {
+  MintRejectedError,
   listCredentials,
   mintCredential,
   revokeCredential,
@@ -87,10 +88,16 @@ type ExpiryPresetId = (typeof EXPIRY_PRESETS)[number]["id"]
 function useTransientFlag(ms: number): [boolean, () => void] {
   const [on, setOn] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      if (timer.current) clearTimeout(timer.current)
+    }
   }, [])
   const trigger = useCallback(() => {
+    if (!mounted.current) return
     if (timer.current) clearTimeout(timer.current)
     setOn(true)
     timer.current = setTimeout(() => {
@@ -101,10 +108,12 @@ function useTransientFlag(ms: number): [boolean, () => void] {
   return [on, trigger]
 }
 
-function expiryToIso(preset: ExpiryPresetId): string | undefined {
-  const days = EXPIRY_PRESETS.find((p) => p.id === preset)?.days
-  if (!days) return undefined
-  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString()
+function expiryFields(preset: ExpiryPresetId) {
+  if (preset === "none") return {}
+  const lifetimeDays = EXPIRY_PRESETS.find(p => p.id === preset)?.days ?? 90
+  // Older workers only understand an absolute timestamp. Keep that fallback
+  // so mixed releases cannot silently issue a permanent token.
+  return { lifetimeDays, expiresAt: new Date(Date.now() + lifetimeDays * 86400_000).toISOString() }
 }
 
 /** Fetches the caller's orgs + accessible projects for scope filtering and
@@ -160,13 +169,18 @@ function useOrgsAndProjects(jwt: string | null): {
     }
   }, [jwt, refreshKey])
 
-  return { orgs, projects, isLoading, error, retry: () => setRefreshKey((key) => key + 1) }
+  const retry = useCallback(() => setRefreshKey(key => key + 1), [])
+  return { orgs, projects, isLoading, error, retry }
 }
 
 export function ApiTokensSection() {
-  const t = useT()
   const { session } = useFrontierSession()
-  const jwt = session?.jwt ?? null
+  // Clear rows, pending dialogs and any show-once secret on account changes.
+  return session?.jwt ? <OwnerTokens key={session.username} jwt={session.jwt} /> : null
+}
+
+function OwnerTokens({ jwt }: { jwt: string }) {
+  const t = useT()
   const {
     orgs,
     projects,
@@ -184,6 +198,40 @@ export function ApiTokensSection() {
   const [connectionCopyError, setConnectionCopyError] = useState(false)
   const connectionInstructions = buildConnectionInstructions(AUTH_BASE, syncWorkerHttpOrigin())
   const [instructionsFor, setInstructionsFor] = useState<ApiCredential | null>(null)
+  // A stale list may predate the mint. Only an explicit revocation
+  // should take away the owner's one chance to copy a new token.
+  useEffect(() => {
+    if (mintResult && credentials?.some(row => row.id === mintResult.credential.id && row.revokedAt)) {
+      setMintResult(null)
+    }
+  }, [credentials, mintResult])
+
+  useEffect(() => {
+    if (revokeTarget && credentials?.some(row => row.id === revokeTarget.id && row.revokedAt)) {
+      setRevokeTarget(null)
+    }
+  }, [credentials, revokeTarget])
+
+  // Instructions can stay open across a revocation, reconnect or deadline.
+  useEffect(() => {
+    if (!instructionsFor) return
+    const row = credentials?.find(item => item.id === instructionsFor.id)
+    if (!row || row.revokedAt) {
+      setInstructionsFor(null)
+      return
+    }
+    if (!row.expiresAt) return
+    const deadline = row.localDeadline ?? Date.parse(row.expiresAt)
+    let timer: number | undefined
+    function check() {
+      const remaining = deadline - Date.now()
+      if (remaining > 0) timer = window.setTimeout(check, Math.min(remaining, 2_000_000_000))
+      else setInstructionsFor(null)
+    }
+    check()
+    return () => window.clearTimeout(timer)
+  }, [credentials, instructionsFor])
+
   // Arriving from /connect-agent, the credential does not exist yet: it is
   // minted on the agent's NEXT poll of the token endpoint, up to `interval`
   // seconds after approval. A single fetch on mount is therefore reliably too
@@ -191,6 +239,29 @@ export function ApiTokensSection() {
   // surface that needs live updates.
   // Read once from the URL rather than through the router: this is a one-shot
   // arrival signal, and the section is rendered in tests without a Router.
+  // An owner may reconnect in another app or open settings while offline.
+  // Re-read the tokens and pending grants together on return.
+  useEffect(() => {
+    let lastReturn = -Infinity
+    function reload() {
+      if (document.hidden || performance.now() - lastReturn < 500) return
+      lastReturn = performance.now()
+      setRefreshKey(k => k + 1)
+    }
+    function reconnect() {
+      setRefreshKey(k => k + 1)
+      if (scopesError) retryScopes()
+    }
+    window.addEventListener("focus", reload)
+    window.addEventListener("online", reconnect)
+    document.addEventListener("visibilitychange", reload)
+    return () => {
+      window.removeEventListener("focus", reload)
+      window.removeEventListener("online", reconnect)
+      document.removeEventListener("visibilitychange", reload)
+    }
+  }, [scopesError, retryScopes])
+
   const [attemptsLeft, setAttemptsLeft] = useState(() =>
     new URLSearchParams(window.location.search).get("awaiting") === "1" ? AWAIT_GRANT_ATTEMPTS : 0,
   )
@@ -212,10 +283,6 @@ export function ApiTokensSection() {
   }, [knownCount])
 
   useEffect(() => {
-    if (!jwt) {
-      setCredentials(null)
-      return
-    }
     let cancelled = false
     setLoading(true)
     setError(null)
@@ -234,11 +301,7 @@ export function ApiTokensSection() {
     }
   }, [jwt, refreshKey])
 
-  if (!jwt) return null
-
-  function refresh() {
-    setRefreshKey((k) => k + 1)
-  }
+  const refresh = useCallback(() => setRefreshKey(k => k + 1), [])
 
   return (
     <div className="space-y-2">
@@ -247,10 +310,10 @@ export function ApiTokensSection() {
           <p className="text-sm text-muted-foreground">{t("onboarding.connect.setupBody")}</p>
           <Button variant="outline" onClick={async () => {
             try { await navigator.clipboard.writeText(connectionInstructions); setConnectionCopied(true); setConnectionCopyError(false) }
-            catch { setConnectionCopyError(true) }
+            catch { setConnectionCopied(false); setConnectionCopyError(true) }
           }}>{connectionCopied ? t("nav.version.copiedLabel") : t("onboarding.connect.copy")}</Button>
           {connectionCopyError && <><p role="alert">{t("onboarding.connect.copyError")}</p>
-            <pre className="max-h-72 overflow-auto whitespace-pre-wrap text-xs">{connectionInstructions}</pre></>}
+            <pre className="select-all max-h-72 overflow-auto whitespace-pre-wrap text-xs">{connectionInstructions}</pre></>}
         </div>
       </SettingsRow></SettingsGroup>
       <div className="flex items-center justify-between gap-4 pl-4">
@@ -262,6 +325,7 @@ export function ApiTokensSection() {
           orgs={orgs}
           projects={projects}
           disabled={scopesLoading || scopesError != null}
+          onUncertain={refresh}
           onMinted={(result) => {
             setMintResult(result)
             refresh()
@@ -290,9 +354,10 @@ export function ApiTokensSection() {
               <Spinner className="size-3.5" />
             </div>
           ) : error ? (
-            <p className="text-xs text-destructive" role="alert">
-              {error}
-            </p>
+            <div className="flex items-center gap-2">
+              <p className="text-xs text-destructive" role="alert">{error}</p>
+              <Button type="button" size="xs" variant="ghost" onClick={refresh}>{t("common.retry")}</Button>
+            </div>
           ) : !credentials || credentials.length === 0 ? (
             <p className="text-xs text-muted-foreground">
               {t("onboarding.apiTokens.empty")}
@@ -302,6 +367,8 @@ export function ApiTokensSection() {
               {credentials.map((cred) => (
                 <CredentialRow
                   key={cred.id}
+                  jwt={jwt}
+                  refresh={refresh}
                   credential={cred}
                   orgs={orgs}
                   projects={projects}
@@ -319,6 +386,7 @@ export function ApiTokensSection() {
           jwt={jwt}
           credential={revokeTarget}
           onClose={() => setRevokeTarget(null)}
+          onUncertain={refresh}
           onRevoked={() => {
             setRevokeTarget(null)
             refresh()
@@ -351,10 +419,12 @@ function RevokeCredentialDialog({
   credential,
   onClose,
   onRevoked,
+  onUncertain,
 }: {
   jwt: string
   credential: ApiCredential
   onClose: () => void
+  onUncertain: () => void
   onRevoked: () => void
 }) {
   const t = useT()
@@ -368,6 +438,7 @@ function RevokeCredentialDialog({
       await revokeCredential(jwt, credential.id)
       onRevoked()
     } catch (err) {
+      onUncertain()
       setError(err instanceof Error ? err.message : t("onboarding.apiTokens.revokeFailed"))
       setBusy(false)
     }
@@ -421,24 +492,23 @@ function ShowOnceTokenDialog({
   const [copied, markCopied] = useTransientFlag(1500)
   const [copiedPrompt, markCopiedPrompt] = useTransientFlag(1500)
 
-  function copy() {
-    void navigator.clipboard.writeText(result.token)
-    markCopied()
-  }
-
-  // Copies the token *inside* a ready-to-paste prompt. This is the only moment
-  // we hold the plaintext, so it's the only moment the prompt can be complete.
-  function copyInstructions() {
-    void navigator.clipboard.writeText(
-      buildAgentInstructions({
-        syncOrigin: syncWorkerHttpOrigin(),
-        token: result.token,
-        mode: result.credential.mode,
-        access: result.credential.access,
-        scopeLabel,
-      }),
-    )
-    markCopiedPrompt()
+  const [fallback, setFallback] = useState<"token" | "instructions" | null>(null)
+  const instructions = buildAgentInstructions({
+    syncOrigin: syncWorkerHttpOrigin(),
+    token: result.token,
+    mode: result.credential.mode,
+    access: result.credential.access,
+    scopeLabel,
+  })
+  async function copy(kind: "token" | "instructions") {
+    try {
+      await navigator.clipboard.writeText(kind === "token" ? result.token : instructions)
+      setFallback(null)
+      if (kind === "token") markCopied()
+      else markCopiedPrompt()
+    } catch {
+      setFallback(kind)
+    }
   }
 
   return (
@@ -457,14 +527,19 @@ function ShowOnceTokenDialog({
             {t("onboarding.apiTokens.showOnceWarning")}
           </p>
           <div className="flex items-center gap-2">
-            <code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1.5 text-xs">
+            <code className="min-w-0 flex-1 select-all break-all rounded bg-muted px-2 py-1.5 text-xs">
               {result.token}
             </code>
-            <Button size="sm" variant="outline" onClick={copy}>
+            <Button size="sm" variant="outline" onClick={() => void copy("token")}>
               <Copy className="me-1 size-3.5" />
-              {copied ? t("nav.version.copiedLabel") : t("common.copy")}
+              {copied && !fallback ? t("nav.version.copiedLabel") : t("common.copy")}
             </Button>
           </div>
+          {fallback === "token" && <p role="alert">{t("onboarding.apiTokens.copyFailed")}</p>}
+          {fallback === "instructions" && <>
+            <p role="alert">{t("onboarding.connect.copyError")}</p>
+            <pre className="max-h-48 select-all overflow-auto whitespace-pre-wrap break-all text-xs">{instructions}</pre>
+          </>}
           <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs" role="alert">
             <p className="flex gap-1.5">
               <ShieldAlert className="mt-px size-3.5 shrink-0 text-destructive" aria-hidden />
@@ -479,9 +554,9 @@ function ShowOnceTokenDialog({
           </p>
         </DialogBody>
         <DialogFooter>
-          <Button variant="outline" onClick={copyInstructions}>
+          <Button variant="outline" onClick={() => void copy("instructions")}>
             <Copy className="me-1 size-3.5" />
-            {copiedPrompt ? t("nav.version.copiedLabel") : t("onboarding.apiTokens.copyAgentInstructions")}
+            {copiedPrompt && !fallback ? t("nav.version.copiedLabel") : t("onboarding.apiTokens.copyAgentInstructions")}
           </Button>
           <Button onClick={onClose}>{t("common.done")}</Button>
         </DialogFooter>
@@ -513,9 +588,15 @@ function AgentInstructionsDialog({
     [token, mode, access, scopeLabel],
   )
 
-  function copy() {
-    void navigator.clipboard.writeText(text)
-    markCopied()
+  const [copyFailed, setCopyFailed] = useState(false)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopyFailed(false)
+      markCopied()
+    } catch {
+      setCopyFailed(true)
+    }
   }
 
   return (
@@ -534,7 +615,8 @@ function AgentInstructionsDialog({
             {t("onboarding.apiTokens.agentInstructionsBody", { mode })}
             {!token && ` ${t("onboarding.apiTokens.agentInstructionsPlaceholderNote")}`}
           </p>
-          <pre className="max-h-72 overflow-auto rounded-lg bg-muted p-3 text-xs whitespace-pre-wrap">
+          {copyFailed && <p role="alert">{t("onboarding.connect.copyError")}</p>}
+          <pre className="select-all max-h-72 overflow-auto rounded-lg bg-muted p-3 text-xs whitespace-pre-wrap">
             {text}
           </pre>
         </DialogBody>
@@ -544,7 +626,7 @@ function AgentInstructionsDialog({
           </Button>
           <Button onClick={copy}>
             <Copy className="me-1 size-3.5" />
-            {copied ? t("nav.version.copiedLabel") : t("onboarding.apiTokens.copyInstructionsButton")}
+            {copied && !copyFailed ? t("nav.version.copiedLabel") : t("onboarding.apiTokens.copyInstructionsButton")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -558,11 +640,13 @@ function MintTokenDialog({
   projects,
   disabled,
   onMinted,
+  onUncertain,
 }: {
   jwt: string
   orgs: OrgSummary[]
   projects: CloudProjectSummary[]
   disabled: boolean
+  onUncertain: () => void
   onMinted: (result: MintCredentialResult) => void
 }) {
   const t = useT()
@@ -582,6 +666,7 @@ function MintTokenDialog({
   const [projectId, setProjectId] = useState("")
   const [expiry, setExpiry] = useState<ExpiryPresetId>("90d")
   const [pii, setPii] = useState(false)
+  const [canCreateProjects, setCanCreateProjects] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Re-entrancy guard: `busy` state only disables the submit button after a
@@ -626,18 +711,26 @@ function MintTokenDialog({
     [t],
   )
   const selectedProject = projectOptions.find((p) => p.id === projectId) ?? null
-  // Act mode requires a project scope where the caller is >= MAINTAINER —
-  // disabled (not just server-rejected) until that's true, per spec §1.
+  const selectedOrg = orgOptions.find((o) => String(o.id) === orgId) ?? null
+  // Act mode requires a scoped project OR org where the caller is >= MAINTAINER.
   const readOnly = access === "read"
   const canAct =
-    !readOnly && selectedProject != null && selectedProject.role.level >= ROLE.MAINTAINER
+    !readOnly &&
+    ((selectedProject != null && selectedProject.role.level >= ROLE.MAINTAINER) ||
+      (selectedProject == null && selectedOrg != null && selectedOrg.role.level >= ROLE.MAINTAINER))
   // AQU-1180: exposing translator names to an agent is a decision about other
   // people's safety, so it takes an OWNER of the scope — mirrors the server's
   // permission_denied rule rather than letting the user discover it on submit.
-  const selectedOrg = orgOptions.find((o) => String(o.id) === orgId) ?? null
   const canPii =
     (selectedProject != null && selectedProject.role.level >= ROLE.OWNER) ||
     (selectedProject == null && selectedOrg != null && selectedOrg.role.level >= ROLE.OWNER)
+  // Autonomous CreateProject requires an org-scoped act write token minted by an org OWNER.
+  const canAllowCreateProjects =
+    !readOnly &&
+    mode === "act" &&
+    selectedProject == null &&
+    selectedOrg != null &&
+    selectedOrg.role.level >= ROLE.OWNER
 
   useEffect(() => {
     if (open) return
@@ -648,6 +741,7 @@ function MintTokenDialog({
     setProjectId("")
     setExpiry("90d")
     setPii(false)
+    setCanCreateProjects(false)
     setError(null)
     setBusy(false)
   }, [open])
@@ -662,11 +756,17 @@ function MintTokenDialog({
     if (mode === "act" && !canAct) setMode("ask")
   }, [mode, canAct])
 
-  // Never leave the identity opt-in checked after the scope that authorized it
-  // is changed out from under it — the safe state has to be the sticky one.
+  // Optional grants apply only to the scope the owner reviewed.
+  useEffect(() => {
+    setPii(false)
+    setCanCreateProjects(false)
+  }, [orgId, projectId])
   useEffect(() => {
     if (!canPii) setPii(false)
-  }, [canPii])
+    if (!canAllowCreateProjects) setCanCreateProjects(false)
+  }, [canPii, canAllowCreateProjects])
+
+  const effectiveCanCreateProjects = canAllowCreateProjects && canCreateProjects
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -687,13 +787,20 @@ function MintTokenDialog({
         access,
         orgId: orgId || undefined,
         projectId: projectId || undefined,
-        expiresAt: expiryToIso(expiry),
+        ...expiryFields(expiry),
         pii: pii || undefined,
+        canCreateProjects: effectiveCanCreateProjects || undefined,
       })
       onMinted(result)
       setOpen(false)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("onboarding.apiTokens.mintFailed"))
+      if (err instanceof MintRejectedError) {
+        setError(err.message)
+      } else {
+        // The insert may already have committed. Never retry on the owner's behalf.
+        onUncertain()
+        setError(t("onboarding.apiTokens.mintUnconfirmed"))
+      }
     } finally {
       submittingRef.current = false
       setBusy(false)
@@ -701,7 +808,7 @@ function MintTokenDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={next => { if (!submittingRef.current) setOpen(next) }}>
       <DialogTrigger render={<Button size="sm" disabled={disabled} />}>
         {t("onboarding.apiTokens.newTokenTrigger")}
       </DialogTrigger>
@@ -715,6 +822,7 @@ function MintTokenDialog({
               <FieldLabel htmlFor="token-name">{t("common.name")}</FieldLabel>
               <Input
                 id="token-name"
+                disabled={busy}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t("onboarding.apiTokens.namePlaceholder")}
@@ -727,6 +835,7 @@ function MintTokenDialog({
               <FieldLabel>{t("onboarding.apiTokens.accessLabel")}</FieldLabel>
               <RadioGroup
                 value={access}
+                disabled={busy}
                 onValueChange={(value) => setAccess(value as CredentialAccess)}
                 className="gap-2"
               >
@@ -749,11 +858,12 @@ function MintTokenDialog({
               <FieldLabel>{t("common.modeLabel")}</FieldLabel>
               <RadioGroup
                 value={mode}
+                disabled={busy}
                 onValueChange={(value) => setMode(value as CredentialMode)}
                 className={`gap-2 ${readOnly ? "opacity-50" : ""}`}
               >
                 <label className="flex items-start gap-2.5 text-sm">
-                  <RadioGroupItem value="ask" className="mt-0.5" disabled={readOnly} />
+                  <RadioGroupItem value="ask" className="mt-0.5" disabled={busy || readOnly} />
                   <span>
                     <strong>{t("onboarding.apiTokens.modeAskLabel")}</strong> — {t("onboarding.apiTokens.modeAskDescription")}
                   </span>
@@ -761,7 +871,7 @@ function MintTokenDialog({
                 <label
                   className={`flex items-start gap-2.5 text-sm ${!canAct ? "opacity-50" : ""}`}
                 >
-                  <RadioGroupItem value="act" className="mt-0.5" disabled={!canAct} />
+                  <RadioGroupItem value="act" className="mt-0.5" disabled={busy || !canAct} />
                   <span>
                     <strong>{t("onboarding.apiTokens.modeActLabel")}</strong> — {t("onboarding.apiTokens.modeActDescription")}
                   </span>
@@ -776,6 +886,7 @@ function MintTokenDialog({
               <FieldLabel htmlFor="token-org">{t("onboarding.apiTokens.orgLabel")}</FieldLabel>
               <Select
                 items={orgItems}
+                disabled={busy}
                 value={orgId}
                 onValueChange={(value) => setOrgId(value ?? "")}
               >
@@ -803,6 +914,7 @@ function MintTokenDialog({
                   first row puts the token back to org-wide. */}
               <SearchSelect
                 id="token-project"
+                disabled={busy}
                 options={projectItems}
                 value={projectId}
                 onValueChange={setProjectId}
@@ -814,6 +926,7 @@ function MintTokenDialog({
               <FieldLabel htmlFor="token-expiry">{t("onboarding.apiTokens.expiryLabel")}</FieldLabel>
               <Select
                 items={expiryItems}
+                disabled={busy}
                 value={expiry}
                 onValueChange={(value) => setExpiry((value ?? "90d") as ExpiryPresetId)}
               >
@@ -830,6 +943,12 @@ function MintTokenDialog({
                   </SelectGroup>
                 </SelectContent>
               </Select>
+              {expiry === "none" && (
+                <p role="alert" className="flex gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm">
+                  <ShieldAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
+                  {t("onboarding.apiTokens.noExpiryWarning")}
+                </p>
+              )}
             </Field>
 
             <Field>
@@ -839,7 +958,7 @@ function MintTokenDialog({
                   data-testid="token-pii"
                   checked={pii}
                   onCheckedChange={(checked) => setPii(checked === true)}
-                  disabled={!canPii}
+                  disabled={busy || !canPii}
                   className="mt-0.5"
                 />
                 <label htmlFor="token-pii">
@@ -848,6 +967,27 @@ function MintTokenDialog({
                     {canPii
                       ? t("onboarding.apiTokens.piiDescription")
                       : t("onboarding.apiTokens.piiRequiresOwner")}
+                  </FieldDescription>
+                </label>
+              </div>
+            </Field>
+
+            <Field>
+              <div className={`flex items-start gap-2.5 text-sm ${!canAllowCreateProjects ? "opacity-50" : ""}`}>
+                <Checkbox
+                  id="token-can-create-projects"
+                  data-testid="token-can-create-projects"
+                  checked={effectiveCanCreateProjects}
+                  onCheckedChange={(checked) => setCanCreateProjects(checked === true)}
+                  disabled={busy || !canAllowCreateProjects}
+                  className="mt-0.5"
+                />
+                <label htmlFor="token-can-create-projects">
+                  <strong>{t("onboarding.apiTokens.canCreateProjectsLabel")}</strong>
+                  <FieldDescription>
+                    {canAllowCreateProjects
+                      ? t("onboarding.apiTokens.canCreateProjectsDescription")
+                      : t("onboarding.apiTokens.canCreateProjectsRequiresOrgOwnerAct")}
                   </FieldDescription>
                 </label>
               </div>

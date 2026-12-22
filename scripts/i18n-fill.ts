@@ -57,12 +57,15 @@ import { CATALOG_SOURCE_ROOT } from "../src/lib/i18n/catalog-export"
 import { DEFAULT_LOCALE, isSupportedLocale } from "../src/lib/i18n/locales"
 import { CATALOGS } from "../src/lib/i18n/messages/all"
 import {
+  FatalModelError,
   fillPacket,
+  formatUsage,
   keptKeys,
   parseFillArgs,
-  type ChatMessage,
+  type Complete,
   type FillArgs,
   type FillResult,
+  type FillUsage,
   type Packet,
 } from "./lib/i18n-fill"
 
@@ -94,33 +97,58 @@ function run(script: string, args: string[]): void {
   if (result.status !== 0) fail(`${script} ${args.join(" ")} exited ${result.status ?? result.signal}`)
 }
 
-function modelFromEnv(): (messages: ChatMessage[]) => Promise<string> {
+const FATAL_HTTP_STATUSES = new Set([401, 402, 403, 404])
+
+function modelFromEnv(): { complete: Complete; usage: () => FillUsage } {
   const key = process.env.I18N_FILL_API_KEY?.trim()
   const baseUrl = process.env.I18N_FILL_BASE_URL?.trim().replace(/\/+$/, "")
   const model = process.env.I18N_FILL_MODEL?.trim()
   if (!key || !baseUrl || !model) {
     fail("set I18N_FILL_API_KEY, I18N_FILL_BASE_URL and I18N_FILL_MODEL (see the top of scripts/i18n-fill.ts)")
   }
-  return async (messages) => {
+  let requests = 0
+  let promptTokens = 0
+  let completionTokens = 0
+  let costUsd = 0
+  let sawCost = false
+
+  const complete: Complete = async (messages, options) => {
+    const maxTokens = options?.maxTokens ?? 4_096
     for (let attempt = 0; ; attempt++) {
+      requests++
       const response = await fetch(`${baseUrl}/chat/completions`, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model, messages, max_tokens: 16_000 }),
+        body: JSON.stringify({ model, messages, max_tokens: maxTokens }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       })
       if (response.ok) {
-        const body = (await response.json()) as { choices?: Array<{ message?: { content?: unknown } }> }
+        const body = (await response.json()) as {
+          choices?: Array<{ message?: { content?: unknown } }>
+          usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; cost?: unknown }
+        }
+        if (typeof body.usage?.prompt_tokens === "number") promptTokens += body.usage.prompt_tokens
+        if (typeof body.usage?.completion_tokens === "number") completionTokens += body.usage.completion_tokens
+        if (typeof body.usage?.cost === "number") {
+          costUsd += body.usage.cost
+          sawCost = true
+        }
         const text = body.choices?.[0]?.message?.content
         if (typeof text === "string" && text.length > 0) return text
         throw new Error("the model returned no text")
       }
       const busy = response.status === 429 || response.status >= 500
       if (!busy || attempt === 2) {
-        throw new Error(`HTTP ${response.status} from the model: ${(await response.text()).slice(0, 300)}`)
+        const message = `HTTP ${response.status} from the model: ${(await response.text()).slice(0, 300)}`
+        if (FATAL_HTTP_STATUSES.has(response.status)) throw new FatalModelError(response.status, message)
+        throw new Error(message)
       }
       await new Promise((done) => setTimeout(done, 2_000 * 2 ** attempt))
     }
+  }
+  return {
+    complete,
+    usage: () => ({ requests, promptTokens, completionTokens, ...(sawCost ? { costUsd } : {}) }),
   }
 }
 
@@ -171,12 +199,14 @@ async function inGroups<T, R>(items: T[], size: number, work: (item: T) => Promi
 }
 
 /** The run in words: the step summary, and the body of the pull request the workflow opens. */
-function summarize(results: FillResult[], packets: Packet[], model: string, backlog: boolean): string {
+function summarize(results: FillResult[], packets: Packet[], model: string, backlog: boolean, usage: FillUsage): string {
   const total = (pick: (r: FillResult) => number) => results.reduce((sum, r) => sum + pick(r), 0)
   const translated = total((r) => Object.keys(r.translated).length)
   const lines = [
     `Translated ${translated} string(s) across ${results.length} locale(s) with \`${model}\`. ` +
       `These are unreviewed machine translations, like the rest of each catalog.`,
+    "",
+    formatUsage(usage),
     "",
     ...(backlog
       ? [
@@ -243,11 +273,19 @@ async function main(): Promise<void> {
     console.log(`i18n-fill: backlog run. ${leaves} string(s) across ${packets.map((packet) => packet.locale).join(", ")}.`)
   }
 
-  const complete = modelFromEnv()
+  const { complete, usage } = modelFromEnv()
   const model = process.env.I18N_FILL_MODEL?.trim() ?? ""
+  const abort = new AbortController()
   const results = await inGroups(packets, LOCALES_AT_ONCE, async (packet) => {
     const result = await fillPacket(packet, CATALOGS[packet.locale] ?? {}, complete, {
       batchesAtOnce: backlog ? BACKLOG_BATCHES_AT_ONCE : 1,
+      signal: abort.signal,
+      onFatalError: (error) => {
+        if (!abort.signal.aborted) {
+          console.error(`i18n-fill: stopping remaining requests after ${error.message}`)
+          abort.abort(error.message)
+        }
+      },
       onBatch: (done, total) => {
         if (total > PROGRESS_EVERY && (done % PROGRESS_EVERY === 0 || done === total)) {
           console.log(`i18n-fill: ${packet.locale} — ${done} of ${total} requests answered`)
@@ -270,7 +308,7 @@ async function main(): Promise<void> {
     )
   })
 
-  const summary = summarize(results, packets, model, backlog)
+  const summary = summarize(results, packets, model, backlog, usage())
   writeFileSync(summaryPath, summary, "utf8")
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary, "utf8")
   console.log(`\n${summary}`)

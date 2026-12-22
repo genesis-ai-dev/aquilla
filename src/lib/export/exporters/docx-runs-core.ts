@@ -22,7 +22,7 @@ export const TAG_TO_MARK: Record<string, Mark> = {
 
 const VOID_HTML_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"])
 const FOOTNOTE_ATTR_RE = /\bdata-usfm-footnote\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i
-const HTML_TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)(\s[^>]*)?(\/?)>/g
+const TAG_OPEN_RE = /^<(\/?)([a-zA-Z][a-zA-Z0-9-]*)(?=[\s/>])/
 
 function decodeHtmlText(input: string): string {
   if (!input || input.indexOf("&") === -1) return input
@@ -30,9 +30,55 @@ function decodeHtmlText(input: string): string {
 }
 
 /**
+ * Find the closing `>` of an HTML tag starting at `start` (`<`), skipping over
+ * `>` characters inside single- or double-quoted attribute values. Returns -1
+ * if no closing `>` exists.
+ */
+function findHtmlTagEnd(html: string, start: number): number {
+  let quote: '"' | "'" | null = null
+  for (let i = start + 1; i < html.length; i++) {
+    const ch = html[i]
+    if (quote) {
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+    } else if (ch === ">") {
+      return i
+    }
+  }
+  return -1
+}
+
+interface ParsedHtmlTag {
+  readonly end: number
+  readonly isClose: boolean
+  readonly tag: string
+  readonly attrs: string
+  readonly selfClosing: boolean
+}
+
+function parseHtmlTagAt(html: string, start: number): ParsedHtmlTag | null {
+  const head = TAG_OPEN_RE.exec(html.slice(start))
+  if (!head) return null
+  const end = findHtmlTagEnd(html, start)
+  if (end === -1) return null
+  const isClose = head[1] === "/"
+  const tag = head[2].toLowerCase()
+  const rawRest = html.slice(start + head[0].length, end)
+  const trimmedRest = rawRest.trimEnd()
+  const slashClosed = !isClose && trimmedRest.endsWith("/")
+  const attrs = slashClosed ? trimmedRest.slice(0, -1) : rawRest
+  const selfClosing = slashClosed || VOID_HTML_TAGS.has(tag)
+  return { end: end + 1, isClose, tag, attrs, selfClosing }
+}
+
+/**
  * Pure-JS HTML-to-spans parser for run building in Worker/Node/test runtimes
  * without `DOMParser`. Matches the DOM walk in `htmlToSpans`: inline mark tags,
- * `<br>`, block separators (`<p>`, `<div>`), and `data-usfm-footnote` atoms.
+ * `<br>`, block separators (`<p>`, `<div>`), HTML comments, and
+ * `data-usfm-footnote` atoms (including quoted `>` inside attribute values).
  */
 export function htmlToSpansLite(html: string): Span[] {
   if (!html || !html.trim()) return []
@@ -51,19 +97,35 @@ export function htmlToSpansLite(html: string): Span[] {
 
   let blocks = 0
   let cursor = 0
-  HTML_TAG_RE.lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = HTML_TAG_RE.exec(html)) !== null) {
-    if (match.index < cursor) continue
-    if (match.index > cursor) {
-      push(decodeHtmlText(html.slice(cursor, match.index)), activeMarks())
-    }
-    cursor = HTML_TAG_RE.lastIndex
-    const isClose = match[1] === "/"
-    const tag = match[2].toLowerCase()
-    const attrs = match[3] ?? ""
-    const selfClosing = match[4] === "/" || VOID_HTML_TAGS.has(tag)
+  let scan = 0
+  while (scan < html.length) {
+    const lt = html.indexOf("<", scan)
+    if (lt === -1) break
 
+    // HTML comments (`<!-- ... -->`) are ignored, matching DOMParser.
+    if (html.startsWith("<!--", lt)) {
+      if (lt > cursor) {
+        push(decodeHtmlText(html.slice(cursor, lt)), activeMarks())
+      }
+      const commentEnd = html.indexOf("-->", lt + 4)
+      cursor = commentEnd === -1 ? html.length : commentEnd + 3
+      scan = cursor
+      continue
+    }
+
+    const parsed = parseHtmlTagAt(html, lt)
+    if (!parsed) {
+      scan = lt + 1
+      continue
+    }
+
+    if (lt > cursor) {
+      push(decodeHtmlText(html.slice(cursor, lt)), activeMarks())
+    }
+    cursor = parsed.end
+    scan = cursor
+
+    const { isClose, tag, attrs, selfClosing } = parsed
     if (isClose) {
       for (let i = stack.length - 1; i >= 0; i--) {
         if (stack[i].tag === tag) {
@@ -80,12 +142,32 @@ export function htmlToSpansLite(html: string): Span[] {
       push(decodeHtmlText(rawNote), new Set())
       if (!selfClosing) {
         let depth = 1
-        while (depth > 0 && (match = HTML_TAG_RE.exec(html)) !== null) {
-          if (match[2].toLowerCase() !== tag) continue
-          if (match[1] === "/") depth--
-          else if (match[4] !== "/") depth++
-          cursor = HTML_TAG_RE.lastIndex
+        let innerScan = cursor
+        while (depth > 0 && innerScan < html.length) {
+          const nextLt = html.indexOf("<", innerScan)
+          if (nextLt === -1) {
+            cursor = html.length
+            break
+          }
+          if (html.startsWith("<!--", nextLt)) {
+            const commentEnd = html.indexOf("-->", nextLt + 4)
+            innerScan = commentEnd === -1 ? html.length : commentEnd + 3
+            cursor = innerScan
+            continue
+          }
+          const innerTag = parseHtmlTagAt(html, nextLt)
+          if (!innerTag) {
+            innerScan = nextLt + 1
+            continue
+          }
+          innerScan = innerTag.end
+          cursor = innerScan
+          if (innerTag.tag === tag) {
+            if (innerTag.isClose) depth--
+            else if (!innerTag.selfClosing) depth++
+          }
         }
+        scan = cursor
       }
       continue
     }

@@ -43,6 +43,7 @@ import adminBillingRoutes from "./admin-billing"
 import adminDevAccessRoutes from "./admin-dev-access"
 import adminEmailSuppressionRoutes from "./admin-email-suppressions"
 import { findLastDeliveries, findSuppressedEmails, isReservedEmailDomain } from "../../../db/shared/email-suppressions"
+import adminProjectModelRoutes from "./admin-project-models"
 import { sendAdminElevationCodeEmail, sendRetentionReportEmail } from "../services/email"
 import { FEEDBACK_ROUTE_MAX_EMAILS, rowToRoute, type FeedbackRoute } from "../services/feedback-routes"
 import { hashPasswordWerkzeugScrypt, verifyPasswordWerkzeugScrypt } from "../utils/password"
@@ -1084,6 +1085,24 @@ admin.patch("/settings", zValidator("json", platformSettingsPatchSchema), async 
     }
   }
 
+  // Per-project pins (routes/admin-project-models.ts) ride in the same row and
+  // are served on the same guard, so shrinking the list below one is the same
+  // mistake as shrinking it below the default.
+  for (const [projectId, pin] of Object.entries(merged.projectModels ?? {})) {
+    for (const role of ["chatModel", "agentModel"] as const) {
+      const value = pin[role]
+      if (value !== undefined && !mergedAllowed.has(value)) {
+        return c.json(
+          {
+            error: "model_not_allowed",
+            message: `Project ${projectId} is pinned to "${value}" (${role}), which is not in the allowed-models list. Keep it in allowedModels, or clear that project's pin first.`,
+          },
+          400,
+        )
+      }
+    }
+  }
+
   // An enabled A/B experiment needs a real, allowlisted challenger that isn't
   // just the champion — otherwise the roll is meaningless or would serve a
   // model the AI guard rejects on every challenger request.
@@ -1145,6 +1164,7 @@ admin.route("/", adminBillingRoutes)
 admin.route("/", adminDevAccessRoutes)
 // Addresses we stopped mailing after a permanent bounce (routes/admin-email-suppressions.ts).
 admin.route("/", adminEmailSuppressionRoutes)
+admin.route("/", adminProjectModelRoutes)
 
 /**
  * GET /api/v2/admin/retention — active-user + retention metrics computed from

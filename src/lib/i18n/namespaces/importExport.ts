@@ -443,6 +443,59 @@ export const importExport = defineNamespace({
     "importExport.youtube.text": "Caption text",
     "importExport.landing.gdrive.title": "Google Drive",
     "importExport.landing.gdrive.hint": "cloud",
+    "importExport.landing.localFolder.title": "Local folder sync",
+    "importExport.landing.localFolder.hint": "live folder",
+    "importExport.landing.localFolder.description":
+      "Link a folder on this computer to watch source edits as virtual revisions and write translations back to a subfolder.",
+    "importExport.localFolder.checking": "Checking linked folder…",
+    "importExport.localFolder.unsupportedTitle": "Local folder sync is not supported in this browser",
+    "importExport.localFolder.unsupportedBody":
+      "Live folder watching and translation write-back require Chrome or Edge (File System Access API), or the Aquilla Desktop app.",
+    "importExport.localFolder.unlinkedTitle": "Keep a folder on this computer in sync",
+    "importExport.localFolder.unlinkedBody":
+      "Source files edited in the folder update as fast virtual revisions (flagging changed lines stale without losing translations), and translations write back automatically into a subfolder.",
+    "importExport.localFolder.linkButton": "Link folder",
+    "importExport.localFolder.statusWatching": "Watching live",
+    "importExport.localFolder.statusSyncing": "Syncing…",
+    "importExport.localFolder.statusPermission": "Permission needed",
+    "importExport.localFolder.statusPaused": "Watch paused",
+    "importExport.localFolder.statusError": "Sync error",
+    "importExport.localFolder.statusLinked": "Linked",
+    "importExport.localFolder.backendDesktop": "Desktop watcher",
+    "importExport.localFolder.backendBrowser": "Browser folder",
+    "importExport.localFolder.filesTracked": {
+      forms: { one: "{count} file tracked", other: "{count} files tracked" },
+      countVar: "count",
+    },
+    "importExport.localFolder.lastSynced": "Last synced {time}",
+    "importExport.localFolder.resumeAccess": "Resume folder access",
+    "importExport.localFolder.syncNow": "Sync now",
+    "importExport.localFolder.pause": "Pause watch",
+    "importExport.localFolder.resume": "Resume watch",
+    "importExport.localFolder.unlink": "Unlink folder",
+    "importExport.localFolder.unlinkAria": "Unlink local folder",
+    "importExport.localFolder.includeSubfolders": "Include subfolders",
+    "importExport.localFolder.includeSubfoldersHint":
+      "Scan nested folders for source files (the translation output folder and hidden dot-folders are always skipped).",
+    "importExport.localFolder.writeBack": "Write back exported translations",
+    "importExport.localFolder.writeBackHint":
+      "Automatically save updated translations into a subfolder after edits or remote sync (debounced a few seconds).",
+    "importExport.localFolder.presetLabel": "Output path and filename convention",
+    "importExport.localFolder.presetCustom": "Custom template…",
+    "importExport.localFolder.templateLabel": "Save path template (relative to {folder}/)",
+    "importExport.localFolder.tokensLabel": "Tokens:",
+    "importExport.localFolder.examplePrefix": "Example: {path}",
+    "importExport.localFolder.validatedOnly": "Validated cells only",
+    "importExport.localFolder.validatedOnlyHint":
+      "When on, only approved translations meeting the project's validation threshold are written back (unvalidated drafts are omitted).",
+    "importExport.localFolder.thisComputerTitle": "Synced project folders",
+    "importExport.localFolder.thisComputerDescription":
+      "Local folders linked to Aquilla projects for live virtual-revision imports and automatic translation write-back.",
+    "importExport.localFolder.thisComputerEmpty":
+      "No project folders linked on this computer yet. Open any project's Import dialog or Project settings → Integrations → Local folder sync to link one.",
+    "importExport.localFolder.thisComputerProject": "Project: {name}",
+    "importExport.localFolder.thisComputerOpenProject": "Open project",
+    "importExport.localFolder.thisComputerUnlinkAria": "Unlink {folder}",
     "importExport.landing.sdbh.title": "SDBH Hebrew lexicon",
     "importExport.landing.sdbh.hint": "UBS MARBLE",
     "importExport.landing.sdbh.description":
@@ -589,10 +642,27 @@ export const importExport = defineNamespace({
     "importExport.upload.oneSpreadsheetAtATime": "Import one spreadsheet at a time so you can map its columns.",
     "importExport.upload.readingFile": "Reading {fileName}…",
     "importExport.upload.analyzingFile": "Analyzing {fileName}…",
+    // AQU-2838: a long PDF on a slow device shows it is still moving.
+    "importExport.upload.readingPdfPage": "Reading {fileName}: page {page} of {pages}…",
+    "importExport.pdfReadingPage": "Reading page {page} of {pages}…",
     "importExport.upload.parseFailed": "Parse failed",
     "importExport.upload.finishingUp": "Finishing up…",
     "importExport.upload.finalizationFailed": "Import finalization failed",
     "importExport.upload.uploadingFile": "Uploading {fileName}…",
+    // AQU-2837: Import and transcribe… refused for a film whose sound this
+    // device can't hold in memory to transcribe (behind the (i) beside it).
+    "importExport.recordingChoice.filmTooLong": "This film is too long to transcribe on import. Import it whole, then Split into lines.",
+    "importExport.recordingChoice.filmTooLongTouch": "This film is too long to transcribe on a phone or iPad: the device doesn't have the memory to hold the whole film at once, and Split into lines needs that same memory. Import it whole here, then open the project on a computer to transcribe it or split it into lines.",
+    // AQU-2837: a big recording's or film's upload, under its progress bar.
+    "importExport.upload.mediaSent": "{sent} of {total}",
+    "importExport.upload.mediaRate": "{rate}/s",
+    "importExport.upload.mediaMinutesLeft": plural({
+      one: "about {count} minute left",
+      other: "about {count} minutes left",
+    }),
+    "importExport.upload.mediaUnderAMinute": "less than a minute left",
+    "importExport.upload.waitingForConnection": "Waiting for connection…",
+    "importExport.upload.mediaResumed": "Carrying on from where the last upload of this file stopped.",
     "importExport.upload.aligningIdmlStyles": "Aligning styles in {fileName}… {count}/{total}",
     "importExport.upload.notAttempted": "not attempted after an earlier file failed",
     "importExport.upload.castAssignmentsLabel": "Cast assignments",
@@ -620,6 +690,8 @@ export const importExport = defineNamespace({
     "importExport.upload.mediaNeedsEveryLanguage":
       "Importing audio or video adds the recording every language shares, so it needs access to every language in this project. A maintainer can import it.",
     "importExport.upload.mediaAccessChecking": "Checking whether you can import audio or video. Try again in a moment.",
+    // AQU-2836: the same moment while offline, when the server cannot answer.
+    "importExport.upload.mediaAccessOffline": "You're offline. Connect to import audio or video.",
 
     // — Main ImportDialog shell (title bar + top-level error frames) —
     "importExport.dialog.titleDirection": "Set translation direction",
@@ -739,27 +811,37 @@ export const importExport = defineNamespace({
     // AQU-646: rewritten from "clips concatenated" — the export no longer
     // butts takes end to end. Each one is placed at its own second on a track
     // of silence, so the files drop onto a DAW already aligned.
+    // AQU-2488 (review, Nov 9): lined up with the film only when the file
+    // follows its source; a second voice and each music or effects track are
+    // files of their own.
     "importExport.format.audioByCharacter.description":
-      "One WAV per character, with every take at its own place on the timeline and silence in " +
-      "between. All files start at 0:00, so they drop onto a DAW already aligned with each other " +
-      "and with the film.",
+      "One WAV per character, with every take where it plays and silence in between. All files " +
+      "start at 0:00 and are the same length, so they drop onto a DAW already lined up with each " +
+      "other, and with the film when the file follows its source. A second voice on an added " +
+      "track, and each music or effects track, is a file of its own.",
     "importExport.format.audioByLine.label": "Audio by line",
     "importExport.format.audioByLine.description":
       "One file per recording, numbered in playing order and named by character. Each WAV carries " +
       "a broadcast timestamp a DAW can place from, and a manifest.csv lists every file with its " +
       "timecode. For reviewing and re-recording individual lines.",
     "importExport.format.audioChapter.label": "Chapter audio",
+    // AQU-2488 (review, Nov 9): the chapter as Play plays it, no longer the
+    // verses joined end to end.
     "importExport.format.audioChapter.description":
-      "One continuous WAV per chapter, with the verse recordings joined end to end in verse " +
-      "order. For community check — play the chapter straight through outside the editor.",
+      "One continuous WAV per chapter, as Play plays it: every track, in the order it plays, " +
+      "with its pauses and overlaps. For community check — play the chapter straight through " +
+      "outside the editor.",
     "importExport.format.audioEpisode.label": "Full episode audio",
     "importExport.dialog.audioEpisodeModeLabel": "Full episode",
     "importExport.dialog.audioEpisodeModeHint":
       "One mono file, as long as the episode, with every character's lines at their own place on " +
-      "the timeline and silence in between. Starts at 0:00, so it lines up with the film.",
+      "the timeline and silence in between. Starts at 0:00, so it lines up with the film when " +
+      "the file follows its source.",
     "importExport.status.preparingEpisodeExport": "Preparing the full-episode file…",
     "importExport.status.buildingEpisodeFile": "Building the episode file…",
     "importExport.status.exportedEpisodeAudio": "Exported the full episode as one audio file.",
+    "importExport.status.episodeVoicesOnly":
+      "Full episode carries the voice tracks only, and this file's recordings are all on music or effects tracks.",
     "importExport.dialog.episodeEstimate": plural({
       one: "One file, about {count} minute long ({size}). {time}",
       other: "One file, about {count} minutes long ({size}). {time}",
@@ -773,6 +855,19 @@ export const importExport = defineNamespace({
       "You can close this window and keep working while it is prepared. A notice in the corner " +
       "shows progress, lets you cancel, and tells you when the download starts.",
     "importExport.dialog.episodeConfirmStart": "Start export",
+    // AQU-2838 (slow machines): audio by line over what this device can hold
+    // at once (about 300 MB on an iPad or phone) offers to come out in parts.
+    "importExport.dialog.lineSplitTitle": "Download it in parts?",
+    "importExport.dialog.lineSplitBody": plural({
+      one: "These recordings come to about {size}, more than this device can safely hold at once. Aquilla can download them as {count} smaller zip file instead, one after another. Each line keeps its number.",
+      other: "These recordings come to about {size}, more than this device can safely hold at once. Aquilla can download them as {count} smaller zip files instead, one after another. Each line keeps its number.",
+    }),
+    "importExport.dialog.lineSplitParts": plural({
+      one: "Download {count} file",
+      other: "Download {count} files",
+    }),
+    "importExport.dialog.lineSplitWhole": "Export as one file",
+    "importExport.status.linePart": "Part {part} of {parts}: {progress}",
     // AQU-2811: full-episode layout and preview.
     "importExport.dialog.episodeLayout": "When a line runs long",
     "importExport.dialog.episodeLayoutNoOverlap": "Push the next line later",
@@ -797,12 +892,29 @@ export const importExport = defineNamespace({
     "importExport.status.pdfFellBackToWord": "Printing isn't available here, so this is the Word file. Save it as PDF from Word or Pages, or open this page in Safari or Chrome.",
     "importExport.dialog.audioChapterModeLabel": "By chapter",
     "importExport.dialog.audioChapterModeHint":
-      "One file per chapter, verses joined end to end in order. For community check — play the " +
-      "chapter straight through.",
+      "One file per chapter, as Play plays it: every track, in the order it plays, with its " +
+      "pauses. For community check — play the chapter straight through.",
+    // AQU-2488 (review, Nov 9): the By character and By line hints, through
+    // the catalogue (they were written into the dialog), and true again.
+    "importExport.dialog.audioCharacterModeHint":
+      "One track per character, every take where it plays. All the tracks start at 0:00 and are " +
+      "the same length, so they drop onto a DAW already lined up with each other, and with the " +
+      "film when the file follows its source. A second voice, and each music or effects track, " +
+      "is a track of its own. For mixing.",
+    // AQU-2488 (second review, Nov 9): a film whose length is not stored, so
+    // the files cannot run to its end. AQU-2488 (third review, Nov 10): only
+    // what is known. It is not always a film linked from the web: an imported
+    // film whose length could not be measured stores none either.
+    "importExport.dialog.audioFilmLengthUnknown":
+      "This file's film has no length stored, so the tracks and chapter files end at the last line, not at the end of the film.",
+    "importExport.dialog.audioLineModeHint":
+      "One file per recording, numbered in playing order, each WAV carrying a timestamp a DAW can " +
+      "place it from — plus a list of where each sits, and of any line with no file. For " +
+      "reviewing and re-recording individual lines.",
     "importExport.dialog.includeChapterHeadings": "Include chapter headings",
     "importExport.dialog.includeChapterHeadingsHint":
       "Adds each heading's recording to its chapter file, in reading order. Off keeps the file to verses only.",
-    // AQU-1575: the broadcast deliverable LOTE's vendor asked for, by name.
+    // AQU-1575: the file format a broadcast studio asks for, by name.
     "importExport.dialog.lineAudioWav": "Convert every recording to WAV (16-bit, 48 kHz, mono)",
     // Sam, question 93: an audio export's mono loudness.
     "importExport.dialog.monoLoudness": "Mono loudness",
@@ -815,14 +927,125 @@ export const importExport = defineNamespace({
       one: "{count} take can’t go all the way up to the meter reading; it’d distort or raise too much hiss.",
       other: "{count} takes can’t go all the way up to the meter reading; they’d distort or raise too much hiss.",
     }),
+    // AQU-2488 (review, Nov 9): a trimmed, cut or levelled take is written as
+    // WAV either way (an export contains what you hear).
     "importExport.dialog.lineAudioWavHint":
-      "For broadcast delivery. Off copies each recording as it was saved, which may be compressed or at a lower sample rate.",
+      "For broadcast delivery. Off, a recording that plays whole at its recorded level is copied as it was saved, which may be compressed or at a lower sample rate; one that is trimmed, cut, has its own volume or fades, would pass full volume, or has damaged samples is written as WAV either way.",
+    // AQU-2489 (Sam, Nov 9, q13 and q22): the joined audio exports' format.
+    "importExport.dialog.audioFormat": "Format",
+    "importExport.dialog.audioFormatInfoLabel": "About this format",
+    "importExport.dialog.audioFormatMp3Info":
+      "An MP3 comes out very slightly quieter than the WAV, so it can't clip in a player. Some players also start an MP3 a few hundredths of a second late, enough to drift off the picture.",
+    // AQU-2489 (Sam, Dec 16): the format's settings, each its own small menu
+    // beside Format, and the MP3's one visible line.
+    "importExport.dialog.audioFormatBitDepth": "Bit depth",
+    "importExport.dialog.audioFormatSampleRate": "Sample rate",
+    "importExport.dialog.audioFormatChannels": "Channels",
+    "importExport.dialog.audioFormatQuality": "Quality",
+    "importExport.dialog.audioFormatMono": "Mono",
+    "importExport.dialog.audioFormatStereo": "Stereo",
+    "importExport.dialog.audioFormatBits": "{n}-bit",
+    "importExport.dialog.audioFormatKhz": "{n} kHz",
+    "importExport.dialog.audioFormatKbps": "{n} kbit/s",
+    "importExport.dialog.audioFormatMp3Line": "For a mix under picture, use WAV.",
     "importExport.dialog.chapterStitchPreview":
       "{clips} verses recorded · {chapters} chapters",
     "importExport.status.stitchingChapterAudio": "Stitching chapter audio…",
     "importExport.status.exportedAudioChapters": plural({
       one: "Exported {count} chapter as a continuous audio file.",
       other: "Exported {count} chapters as continuous audio files.",
+    }),
+    // AQU-2488 (fifth review, Nov 10): By character's and By line's result
+    // lines, which were written into the dialog, through the catalogue.
+    "importExport.status.exportedCharacterTracks": plural({
+      one: "Exported {count} character track.",
+      other: "Exported {count} character tracks.",
+    }),
+    "importExport.status.exportedRecordings": plural({
+      one: "Exported {count} recording.",
+      other: "Exported {count} recordings.",
+    }),
+    "importExport.status.audioExportedWithNotes": "{exported} {notes}.",
+    // …and the recordings an export left out for want of a place, by why, as
+    // its list (not-exported.csv) says it, true in either timing.
+    "importExport.status.audioLeftOutNoTime": plural({
+      one: "{count} recording is on a line with no time, so it was left out",
+      other: "{count} recordings are on lines with no time, so they were left out",
+    }),
+    "importExport.status.audioLeftOutNotASection": plural({
+      one: "{count} recording is on a line that is not a section of this file's recording, so it was left out",
+      other: "{count} recordings are on lines that are not sections of this file's recording, so they were left out",
+    }),
+    // AQU-2488 / AQU-2489 (review, Nov 9): an audio export refused by its
+    // file format, said plainly.
+    "importExport.status.audioTooLong":
+      "This export would make a file of about {hours} hours, and a {format} file can hold at most {maxHours} hours. Export fewer lines at a time.",
+    "importExport.status.audioCannotWrite":
+      "This browser cannot write {format} files. Choose WAV, or export from a browser that can.",
+    // AQU-2488 (fifth review, Nov 10): memory as well as storage, in one
+    // sentence.
+    "importExport.status.audioWriteFailed":
+      "The browser ran out of memory or storage while writing the audio, so the export stopped.",
+    "importExport.status.audioEncodeFailed":
+      "The browser's audio encoder stopped part-way, so the file could not be finished. Try again.",
+    // AQU-2488 (review, Nov 9): why an audio export has nothing to write, the
+    // true reason each time.
+    "importExport.status.audioNoneFound": "No recordings found in this file, so there is nothing to export.",
+    // AQU-2488 (fifth review, Nov 10): a line with no time has no place in
+    // either timing, so the timing is no longer named.
+    "importExport.status.audioNonePlaced": plural({
+      one: "The {count} recording here is on a line with no time, so there is nothing to export.",
+      other: "All {count} recordings here are on lines with no time, so there is nothing to export.",
+    }),
+    "importExport.status.audioNoneInSections": plural({
+      one: "The {count} recording here is on a line that is not a section of this file's recording, so there is nothing to export.",
+      other: "All {count} recordings here are on lines that are not sections of this file's recording, so there is nothing to export.",
+    }),
+    "importExport.status.audioNoneReadable": plural({
+      one: "The {count} recording could not be read, so the export would be empty.",
+      other: "None of the {count} recordings could be read, so the export would be empty.",
+    }),
+    // AQU-2488 (sixth review, Nov 11): By line with the WAV box ticked, when
+    // this browser could decode none of them.
+    "importExport.status.audioNoneReadableHere": plural({
+      one: "This browser could not read the {count} recording. Untick Convert to WAV to get it as it was saved, or try another browser.",
+      other: "This browser could not read any of the {count} recordings. Untick Convert to WAV to get them as they were saved, or try another browser.",
+    }),
+    "importExport.status.audioNoneExportable": plural({
+      one: "The {count} recording cannot be exported. Not approved: {withheld}. Could not be read: {unreadable}. With no place in this file: {unplaced}.",
+      other: "None of the {count} recordings can be exported. Not approved: {withheld}. Could not be read: {unreadable}. With no place in this file: {unplaced}.",
+    }),
+    // AQU-2488 (review, Nov 9): recordings that could not be read, by name.
+    // Nothing is put in their place.
+    "importExport.status.audioUnreadable": plural({
+      one: "{count} recording could not be read ({lines}), so its line is silent or has no file",
+      other: "{count} recordings could not be read ({lines}), so their lines are silent or have no file",
+    }),
+    // AQU-2488 (sixth review, Nov 11): By line. Recordings this browser could
+    // not decode, apart from those truly missing: copied as saved with the
+    // WAV box off, not written with it ticked.
+    "importExport.status.audioUnreadHereCopied": plural({
+      one: "{count} recording this browser could not read ({lines}) was copied as it was saved, not measured",
+      other: "{count} recordings this browser could not read ({lines}) were copied as they were saved, not measured",
+    }),
+    "importExport.status.audioUnreadHereNotConverted": plural({
+      one: "{count} recording could not be read by this browser ({lines}), so it has no file: untick Convert to WAV to get it as it was saved, or try another browser",
+      other: "{count} recordings could not be read by this browser ({lines}), so they have no file: untick Convert to WAV to get them as they were saved, or try another browser",
+    }),
+    // AQU-2488 (fifth review, Nov 10): what an audio export did to its sound,
+    // after it finishes, so nobody has to open its list to learn it.
+    "importExport.status.audioTurnedDown": plural({
+      one: "{count} file was turned down {db} dB so it would not pass full volume",
+      other: "{count} files were turned down so they would not pass full volume, the most by {db} dB",
+    }),
+    "importExport.status.audioDamageSilenced": plural({
+      one: "{count} damaged sample in a recording was silenced",
+      other: "{count} damaged samples in the recordings were silenced",
+    }),
+    // AQU-2488: "Validated translations only" left no recording to write.
+    "importExport.status.audioNothingApproved": plural({
+      one: "The {count} recording in this export isn't approved yet, so there is nothing to export.",
+      other: "None of the {count} recordings in this export are approved yet, so there is nothing to export.",
     }),
     "importExport.format.characterSheets.label": "Character sheets (corrected)",
     "importExport.format.characterSheets.description":
@@ -960,18 +1183,21 @@ export const importExport = defineNamespace({
       other: "{count} lines",
     }),
     "importExport.dialog.stillToRecordCount": "{count} still to record",
-    "importExport.dialog.untimedClipCount": "{count} untimed",
+    "importExport.dialog.untimedClipCount": "{count} with no time",
     "importExport.dialog.nothingRecordedYet": "Nothing is recorded yet, so there is nothing to export.",
-    // A Bible book: a recording on every verse, and no verse with a start
-    // time. "Nothing is recorded yet" was false there — the by-character mix
-    // just has nowhere to put a take that sits at no second.
-    "importExport.dialog.nothingTimedToPlace": plural({
-      one: "{count} recording has no start time, so it cannot be placed on a character track. Export by line or as chapter audio to include it.",
-      other: "{count} recordings have no start time, so they cannot be placed on character tracks. Export by line or as chapter audio to include them.",
+    // AQU-2488 (review, Nov 9): recorded lines this file cannot place.
+    "importExport.dialog.nothingPlaced": plural({
+      one: "{count} recording is on a line with no time, and this file follows its source, so it has no place in the export.",
+      other: "{count} recordings are on lines with no time, and this file follows its source, so they have no place in the export.",
     }),
+    // AQU-2488 (review, Nov 9): every export now carries the added voice
+    // tracks, so this shows only when the takes are on a music or effects
+    // track, or on a track no longer on the timeline. Say which is which.
+    // AQU-2488 (second review, Nov 9): By line writes music and effects takes
+    // too, in their track's folder.
     "importExport.dialog.nothingOnMainTrack": plural({
-      one: "Nothing is recorded on the main Target audio track — {count} take is on an added track. Export by line to include it.",
-      other: "Nothing is recorded on the main Target audio track — {count} takes are on added tracks. Export by line to include them.",
+      one: "No line is recorded on a voice track yet. {count} take is on a music or effects track, which By character, By line and By chapter include, or on a track no longer on the timeline, which no export includes.",
+      other: "No line is recorded on a voice track yet. {count} takes are on a music or effects track, which By character, By line and By chapter include, or on a track no longer on the timeline, which no export includes.",
     }),
     "importExport.dialog.unrecordedCharacterCount": plural({
       one: "{count} character with nothing recorded yet",
@@ -991,15 +1217,13 @@ export const importExport = defineNamespace({
     "importExport.dialog.audioUnvalidatedShowLine": "Show line {line}",
     "importExport.dialog.audioUnvalidatedMore": "+{count} more",
     "importExport.dialog.untimedRecordingsNote": plural({
-      one: "{count} recording has no timing and cannot be placed.",
-      other: "{count} recordings have no timing and cannot be placed.",
+      one: "{count} recording is on a line with no time, so it will be left out.",
+      other: "{count} recordings are on lines with no time, so they will be left out.",
     }),
 
     // — Export dialog: the per-section cards a dubbing file gets —
     "importExport.dialog.audioSectionTitle": "Audio",
     "importExport.dialog.audioShapeGroupAriaLabel": "Audio export shape",
-    "importExport.dialog.audioAddedTracksNote":
-      "Only the main Target audio track is included. Export by line to get the tracks you have added.",
     "importExport.dialog.exportAudio": "Export audio",
     "importExport.dialog.srtExportSectionTitle": "SRT export",
     "importExport.dialog.vttExportSectionTitle": "VTT export",
@@ -1156,6 +1380,28 @@ export const importExport = defineNamespace({
     }),
     "importExport.status.downloadedFilesCount": plural({ one: "Downloaded {count} file", other: "Downloaded {count} files" }),
     "importExport.status.downloadedFile": "Downloaded {fileName}",
+    // AQU-2488 (fifth review, Nov 10): the character sheets' and the project
+    // report's messages, which were written into the Export window, through
+    // the catalogue.
+    "importExport.status.characterSheetsNoCues":
+      "This file has no audio cues imported, so there is only one character sheet and nothing to reconcile.",
+    "importExport.status.buildingCharacterSheets": "Building the sheets…",
+    "importExport.status.reportNoSubtitleFiles": "No subtitle files in this project to report on.",
+    "importExport.status.reportReadingProject": "Reading the project…",
+    "importExport.status.reportReadingFile": "Reading {fileName} ({done}/{total})…",
+    "importExport.status.reportNoneReadable": plural({
+      one: "The {count} file could not be read: {reason}.",
+      other: "None of the {count} files could be read: {reason}.",
+    }),
+    "importExport.status.reportNoneReadableNoReason": plural({
+      one: "The {count} file could not be read.",
+      other: "None of the {count} files could be read.",
+    }),
+    "importExport.status.reportedFiles": plural({ one: "Reported {count} file", other: "Reported {count} files" }),
+    "importExport.status.reportFilesUnreadable": plural({
+      one: "{count} could not be read, and the report says which",
+      other: "{count} could not be read, and the report says which",
+    }),
     "importExport.status.exportFailed": "Export failed.",
     "importExport.errors.originalMissing":
       "Original isn't in storage. Re-import to restore it.",
@@ -1211,10 +1457,18 @@ export const importExport = defineNamespace({
     "importExport.errors.pdfUnreadable": "This file could not be read as a PDF.",
     "importExport.errors.pdfReaderFailed": "Aquilla could not start its PDF reader. Reload the page and import the PDF again.",
     "importExport.errors.pdfReaderSlow": "Aquilla's PDF reader took too long to load. Check your connection, then import the PDF again.",
+    // AQU-2836: an upload (Knowledge Base) stalled, nothing moving for 30 s, or
+    // ran past 10 minutes. Kept here, beside the other upload errors, so it can
+    // ship in English before its translations.
+    "importExport.errors.uploadTooSlow":
+      "The connection is too slow for this file right now. Try again on a better connection.",
     // AQU-2551: the server no longer reads PDFs; the app reads them. Seen only
     // when a page from before that change sends a PDF to the server.
     "importExport.errors.pdfServerRefused": "Reload the page, then add this PDF again.",
-    "importExport.errors.pdfTooComplex": "This PDF is too complex to read. Save it again from the program that made it, or import the original document.",
+    // AQU-2838: an old iPad or a slow laptop can run out of time on an
+    // ordinary long PDF, so the message does not only blame the file.
+    "importExport.errors.pdfTooComplex":
+      "This PDF took too long to read. It may be very complex, or this device may be too slow for it. Try it on a faster computer, or save it again from the program that made it.",
 
     // — Import preview notices: src/lib/import.ts — non-fatal, shown in the
     //   PreviewPanel's "Review before importing" list alongside the row count
@@ -1775,6 +2029,13 @@ export const importExport = defineNamespace({
     "importExport.translation.tryAgain": "Try again",
     "importExport.translation.fileGone": "That file is no longer in this project.",
     "importExport.translation.backToChooser": "Back to choosing a file",
+    "importExport.validateOnImport.label": "Mark imported translations as validated",
+    "importExport.validateOnImport.hint":
+      "Translated text in this import arrives validated by you, so AI drafts can use it as examples right away.",
+    "importExport.validateOnImport.blockedRole":
+      "Your role cannot validate in this project, so imported translations will arrive unvalidated.",
+    "importExport.validateOnImport.blockedAllowlist":
+      "You are not one of this project's validators, so imported translations will arrive unvalidated.",
     "importExport.translation.otherWays": "Other ways to bring in a translation",
     "importExport.translation.chooseFileFirst": "Choose the file first.",
     "importExport.translation.fileHasNoLines": "{fileName} has no lines yet, so there is nothing for a translation to fill.",
@@ -2585,9 +2846,61 @@ export const importExport = defineNamespace({
         description: "Parse-phase progress label on the Upload files panel for a file needing AI-assisted format detection.",
         placeholders: { fileName: "Name of the file being analyzed — not translated." },
       },
+      "importExport.dialog.lineSplitTitle": {
+        description: "Title of the question shown before an 'audio by line' export that is too big for this device (an iPad or phone holds about 300 MB at once).",
+      },
+      "importExport.dialog.lineSplitBody": {
+        description: "Body of that question. The export can come out as several zip files, downloaded one after another, each ending at a chapter where the file has chapters; line numbers stay the same in every file.",
+        placeholders: {
+          size: "Estimated size, such as '640 MB' — the number is already formatted.",
+          count: "How many zip files the split export makes; also governs the plural form.",
+        },
+      },
+      "importExport.dialog.lineSplitParts": {
+        description: "Button that downloads the export as several smaller zip files.",
+        placeholders: { count: "How many zip files; also governs the plural form." },
+      },
+      "importExport.dialog.lineSplitWhole": {
+        description: "Button that exports it as one zip file anyway. Where the browser can, it asks where to save and writes straight to that file.",
+      },
+      "importExport.status.linePart": {
+        description: "Progress while a split 'audio by line' export runs, one zip file after another.",
+        placeholders: {
+          part: "Which zip file is being made now, from 1.",
+          parts: "How many zip files in all.",
+          progress: "The progress of this part, already worded (for example 'Collecting 12/80…').",
+        },
+      },
+      "importExport.upload.readingPdfPage": {
+        description: "Progress label on the import's Upload files panel while a PDF is read page by page in the browser; on a slow device a long PDF can take minutes.",
+        placeholders: {
+          fileName: "Name of the PDF being read — not translated.",
+          page: "The page being read now, from 1.",
+          pages: "How many pages the PDF has.",
+        },
+      },
+      "importExport.pdfReadingPage": {
+        description: "Progress line in the rule import dialog and on the Knowledge Base's upload button while a PDF is read page by page in the browser, before its text is used or uploaded.",
+        placeholders: {
+          page: "The page being read now, from 1.",
+          pages: "How many pages the PDF has.",
+        },
+      },
       "importExport.upload.uploadingFile": {
         description: "Upload-phase progress label on the Upload files panel, naming the file currently uploading.",
         placeholders: { fileName: "Name of the file currently uploading — not translated." },
+      },
+      "importExport.upload.mediaSent": {
+        description: "Under a big recording's or film's upload bar: how much of the file has been sent.",
+        placeholders: { sent: "Amount sent, already formatted with its unit (e.g. 512.0 MB).", total: "The file's size, already formatted with its unit." },
+      },
+      "importExport.upload.mediaRate": {
+        description: "Under a big recording's or film's upload bar: how fast it is uploading, per second.",
+        placeholders: { rate: "Amount per second, already formatted with its unit (e.g. 0.6 MB)." },
+      },
+      "importExport.upload.mediaMinutesLeft": {
+        description: "Under a big recording's or film's upload bar: roughly how long the upload has left.",
+        placeholders: { count: "Whole minutes left." },
       },
       "importExport.upload.aligningIdmlStyles": {
         description:
@@ -2807,8 +3120,8 @@ export const importExport = defineNamespace({
       },
       "importExport.dialog.untimedClipCount": {
         description:
-          "Trailing clause on a character's row in the Export dialog's list of who is recorded, after a bullet separator: how many of that character's recordings carry no timing. Reads in place as ' · 2 untimed'.",
-        placeholders: { count: "Number of this character's recordings that carry no timing." },
+          "Trailing clause on a character's row in the Export dialog's list of who is recorded, after a bullet separator: how many of that character's recordings are on lines with no time. Reads in place as ' · 2 with no time'.",
+        placeholders: { count: "Number of this character's recordings on lines with no time." },
       },
       "importExport.dialog.unrecordedCharacterCount": {
         description:
@@ -2842,36 +3155,25 @@ export const importExport = defineNamespace({
       },
       "importExport.dialog.untimedRecordingsNote": {
         description:
-          "Warning under the Export dialog's list of who is recorded: recordings with no timing cannot be positioned in the exported audio and will be left out.",
-        placeholders: { count: "Total number of recordings across all characters that carry no timing." },
+          "Warning under the Export dialog's list of who is recorded: recordings on lines with no time have no place in the exported audio and will be left out.",
+        placeholders: { count: "Total number of recordings across all characters on lines with no time." },
       },
       "importExport.dialog.audioShapeGroupAriaLabel": {
         description:
           "Accessible name for the radio group choosing the shape of an audio export — one track per character, one file per recorded line, or one continuous file per chapter.",
       },
-      "importExport.dialog.nothingTimedToPlace": {
+      "importExport.dialog.nothingPlaced": {
         description:
-          "Shown in the Export dialog's by-character audio preview, and as the refusal if the export is run anyway, when the file has recordings but none of its lines has a start time (typically a Bible book, where verses are recorded but not timed). The by-character export lays each recording at its own second on a track, so it cannot place these; 'by line' and 'chapter audio' are the two other audio export shapes in the same dialog, which can.",
-        placeholders: { count: "Number of recordings that have no start time." },
+          "Shown in the audio export preview when the file's only recordings are on lines with no time, in a file that follows its source (subtitle times), so none of them can be placed in an export.",
+        placeholders: { count: "Number of such recordings." },
       },
       "importExport.dialog.nothingOnMainTrack": {
         description:
-          "Shown in the by-character preview when the default Target audio row " +
-          "holds no recordings but added tracks do. The preview describes the " +
-          "by-character deliverable, which reads the default row only, so the " +
-          "plain 'nothing is recorded yet' was false on exactly these files — " +
-          "and sat beside an Export button that refused for the same reason. " +
-          "Names the count and where to find them.",
-        placeholders: { count: "How many takes are on added tracks. Always 1 or more." },
-      },
-      "importExport.dialog.audioAddedTracksNote": {
-        description:
-          "Shown under the by-character audio export option when the file has " +
-          "audio tracks beyond the four it starts with. That export writes one " +
-          "track per CHARACTER off the main dub row only, so takes recorded " +
-          "onto tracks the user added are not in it — this says so before they " +
-          "export, and points at the by-line shape, which does carry them. A " +
-          "notice, not a restriction: by character remains selectable.",
+          "Shown in the audio export preview when no line is recorded on a voice track " +
+          "but takes are on a music or effects track (which By character and By chapter " +
+          "include) or on a track no longer on the timeline (which no export includes), " +
+          "so the plain 'nothing is recorded yet' would be false.",
+        placeholders: { count: "How many takes are on music or effects tracks, or on tracks no longer on the timeline. Always 1 or more." },
       },
       "importExport.dialog.subtitleTargetGroupAriaLabel": {
         description:
@@ -3014,7 +3316,60 @@ export const importExport = defineNamespace({
         description:
           "Hint under the convert-to-WAV checkbox on the Audio by line export: the WAV files are for " +
           "broadcast delivery, and leaving the box unchecked keeps each recording as it was saved, " +
-          "which can mean a compressed file or a lower sample rate.",
+          "which can mean a compressed file or a lower sample rate, unless the recording is changed " +
+          "in the export anyway (trimmed, cut, its own volume or fades, turned down so it does not " +
+          "pass full volume, or damaged samples silenced).",
+      },
+      "importExport.dialog.audioFormat": {
+        description: "Label of the file-format menu in the Audio export (Full episode, By character, By chapter). Its choices are the file kinds WAV, MP3 and M4A, shown as they are; small menus beside it hold the chosen kind's settings.",
+      },
+      "importExport.dialog.audioFormatInfoLabel": {
+        description: "Screen-reader name of the (i) beside 'Format'; it opens a note about the chosen format.",
+      },
+      "importExport.dialog.audioFormatMp3Info": {
+        description: "Note that opens under the (i) when MP3 is chosen: why the line above it says to use WAV for a mix under picture. 'MP3' and 'WAV' are file kinds: keep them.",
+      },
+      "importExport.dialog.audioFormatBitDepth": {
+        description: "Label of the small menu beside 'Format' that chooses a WAV file's bit depth (16-bit or 24-bit). The usual audio term.",
+        maxLength: 14,
+      },
+      "importExport.dialog.audioFormatSampleRate": {
+        description: "Label of the small menu beside 'Format' that chooses the audio file's sample rate (48 kHz or 44.1 kHz). The usual audio term.",
+        maxLength: 14,
+      },
+      "importExport.dialog.audioFormatChannels": {
+        description: "Label of the small menu beside 'Format' that chooses mono or stereo audio. The usual audio term.",
+        maxLength: 14,
+      },
+      "importExport.dialog.audioFormatQuality": {
+        description: "Label of the small menu beside 'Format' that chooses an MP3's bit rate (64, 96, 128 or 192 kbit/s): higher sounds better and makes a bigger file.",
+        maxLength: 14,
+      },
+      "importExport.dialog.audioFormatMono": {
+        description: "A choice in the Channels menu of the audio export: one channel. The usual audio term.",
+        maxLength: 12,
+      },
+      "importExport.dialog.audioFormatStereo": {
+        description: "A choice in the Channels menu of the audio export: two channels, left and right. The usual audio term.",
+        maxLength: 12,
+      },
+      "importExport.dialog.audioFormatBits": {
+        description: "A choice in the Bit depth menu of the audio export, like '24-bit'.",
+        placeholders: { n: "The bit depth, 16 or 24." },
+        maxLength: 12,
+      },
+      "importExport.dialog.audioFormatKhz": {
+        description: "A choice in the Sample rate menu of the audio export, like '44.1 kHz'. 'kHz' is the unit symbol.",
+        placeholders: { n: "The rate in kilohertz, 48 or 44.1, already written in the reader's number format." },
+        maxLength: 12,
+      },
+      "importExport.dialog.audioFormatKbps": {
+        description: "A choice in the Quality menu of an MP3 export, like '128 kbit/s'. 'kbit/s' is the unit symbol (kilobits a second).",
+        placeholders: { n: "The bit rate in kilobits a second: 64, 96, 128 or 192." },
+        maxLength: 14,
+      },
+      "importExport.dialog.audioFormatMp3Line": {
+        description: "One short line under the format menus while MP3 is chosen: a mix that must line up with a film should be exported as WAV, not MP3. 'MP3' is implied; 'WAV' is a file kind: keep it.",
       },
       "importExport.dialog.chapterStitchPreview": {
         description:
@@ -3024,6 +3379,33 @@ export const importExport = defineNamespace({
           clips: "Number of verse recordings that will be included.",
           chapters: "Number of chapter files the export will produce.",
         },
+      },
+      "importExport.status.exportedCharacterTracks": {
+        description: "Success-status message after an Audio by character export: one file was written for each character (and each music or effects track). A full sentence; notes may follow it.",
+        placeholders: { count: "Number of audio files written." },
+      },
+      "importExport.status.exportedRecordings": {
+        description: "Success-status message after an Audio by line export: one file was written for each recording. A full sentence; notes may follow it.",
+        placeholders: { count: "Number of audio files written." },
+      },
+      "importExport.status.audioExportedWithNotes": {
+        description: "The status line after an audio export when there is something to know about it: the success sentence, then the notes, joined by semicolons, as one sentence after it.",
+        placeholders: {
+          exported: "The success sentence, already translated, ending with its full stop (e.g. \"Exported 3 character tracks.\").",
+          notes: "One or more notes, already translated, each starting with a number, joined by semicolons (e.g. \"2 recordings could not be read (L3, L4), so their lines are silent or have no file\").",
+        },
+      },
+      "importExport.status.audioLeftOutNoTime": {
+        description: "A note in the status line after an audio export: recordings on lines that have no time were left out of the export, because a line with no time has no place in it.",
+        placeholders: { count: "Number of recordings left out." },
+      },
+      "importExport.status.audioLeftOutNotASection": {
+        description: "A note in the status line after an audio export of a file made of the sections of one imported recording, played following its recordings: recordings on lines that are not one of those sections were left out, because the file plays only its sections, end to end.",
+        placeholders: { count: "Number of recordings left out." },
+      },
+      "importExport.status.audioNoneInSections": {
+        description: "Error-status message when an audio export has nothing to write because every recording is on a line that is not a section of the file's recording (a file made of the sections of one imported recording, played following its recordings), so none has a place.",
+        placeholders: { count: "Number of recordings." },
       },
       "importExport.dialog.episodeEstimate": {
         description:
@@ -3035,6 +3417,12 @@ export const importExport = defineNamespace({
           time: "A full sentence saying how long the export usually takes.",
         },
       },
+      "importExport.status.episodeVoicesOnly": {
+        description:
+          "Error-status message when a Full episode audio export has nothing to write because every recording in the " +
+          "file is on a music or effects track. Full episode is one file of the voices only (the main voice track and " +
+          "any added voice tracks), so it leaves those tracks out; the other audio exports in the same dialog carry them.",
+      },
       "importExport.dialog.episodeEstimateTime": {
         description:
           "A sentence placed after the full-episode export's size estimate, saying how long " +
@@ -3045,6 +3433,100 @@ export const importExport = defineNamespace({
         description:
           "Success-status message after stitching verse recordings into one continuous file per chapter.",
         placeholders: { count: "Number of chapter audio files exported." },
+      },
+      "importExport.status.audioTooLong": {
+        description:
+          "Error-status message when an audio export is refused before it starts because one of its files would be longer than its audio file format can hold.",
+        placeholders: {
+          hours: "How long the file would be, in hours, already locale-formatted with one decimal.",
+          format: "The audio file format's plain name, e.g. \"WAV, 16-bit, 48 kHz, mono\".",
+          maxHours: "The longest file the format can hold, in hours, already locale-formatted with one decimal.",
+        },
+      },
+      "importExport.dialog.audioFilmLengthUnknown": {
+        description:
+          "Note in the Export window's Audio card when no length is stored for the file's film (a film linked from a web address, or one whose length could not be measured when it was imported): the exported tracks and chapter files end at the file's last line instead of running to the end of the film.",
+      },
+      "importExport.status.audioWriteFailed": {
+        description: "Error-status message when an audio export stops part-way because the browser ran out of memory, or of the storage it keeps the export's pieces in (a full disk, a private window), so no zip was made.",
+      },
+      "importExport.status.audioCannotWrite": {
+        description: "Error-status message when this browser has no encoder for the chosen audio file format, so nothing was exported.",
+        placeholders: { format: "The audio file format's short name, e.g. \"M4A\" or \"MP3\" (not translated)." },
+      },
+      "importExport.status.audioNonePlaced": {
+        description:
+          "Error-status message when an audio export has nothing to write because every recording is on a line with no time, so none has a place in it.",
+        placeholders: { count: "Number of recordings, all on lines with no time." },
+      },
+      "importExport.status.audioNoneReadable": {
+        description: "Error-status message when none of a file's recordings could be read, so an audio export would be empty.",
+        placeholders: { count: "Number of recordings, none of which could be read." },
+      },
+      "importExport.status.audioNoneExportable": {
+        description:
+          "Error-status message when an audio export has nothing to write for more than one reason: some recordings are not approved, some could not be read, some are on lines that have no place in the file.",
+        placeholders: {
+          count: "Number of recordings in the file.",
+          withheld: "How many are not approved (with Validated translations only chosen).",
+          unreadable: "How many could not be read.",
+          unplaced: "How many are on lines with no place in the file: lines with no time, or lines that are not sections of the file's recording.",
+        },
+      },
+      "importExport.status.audioUnreadable": {
+        description:
+          "Part of the status message after an audio export, naming the lines whose recordings could not be read. Nothing was put in their place: each such line is silent in the mixed files, or has no file of its own.",
+        placeholders: {
+          count: "Number of recordings that could not be read.",
+          lines: "The lines, comma-separated, each by its reference (\"JHN 6:5\") or its number (\"L3\").",
+        },
+      },
+      "importExport.status.audioUnreadHereCopied": {
+        description:
+          "Part of the status message after an Audio by line export with \"Convert every recording to WAV\" unticked, only when it happened: " +
+          "recordings this browser could not decode (an audio format it does not support, such as a phone voice note in some browsers) " +
+          "were put in the zip exactly as they were saved, so none is lost, but the export could not measure how long they are. " +
+          "Said apart from recordings that are missing.",
+        placeholders: {
+          count: "Number of recordings copied this way.",
+          lines: "The lines, comma-separated, each by its reference (\"JHN 6:5\") or its number (\"L3\").",
+        },
+      },
+      "importExport.status.audioUnreadHereNotConverted": {
+        description:
+          "Part of the status message after an Audio by line export with \"Convert every recording to WAV\" ticked, only when it happened: " +
+          "recordings this browser could not decode could not be converted, so they are not in the zip. It names the two ways out: " +
+          "untick the box (its label, \"Convert every recording to WAV\", shortened to \"Convert to WAV\") to get them as they were saved, " +
+          "or export from another browser. Said apart from recordings that are missing.",
+        placeholders: {
+          count: "Number of recordings this browser could not read.",
+          lines: "The lines, comma-separated, each by its reference (\"JHN 6:5\") or its number (\"L3\").",
+        },
+      },
+      "importExport.status.audioNoneReadableHere": {
+        description:
+          "Error-status message when an Audio by line export with \"Convert every recording to WAV\" ticked has nothing to write because " +
+          "this browser could decode none of the recordings, so none could be converted. It names the two ways out: untick the box (its label " +
+          "shortened to \"Convert to WAV\") to get them as they were saved, or export from another browser.",
+        placeholders: { count: "Number of recordings, none of which this browser could read." },
+      },
+      "importExport.status.audioTurnedDown": {
+        description:
+          "Part of the status message after an audio export, after a dash or a semicolon, only when it happened: files of one voice (a character's track, a chapter of one reader, one recording) whose sound would have passed full volume were each turned down as a whole by one amount, which the export's list (manifest.csv) states for each file; this gives how many and the largest amount.",
+        placeholders: {
+          count: "Number of files turned down.",
+          db: "The largest amount any file was turned down, in decibels, already locale-formatted with one decimal (e.g. \"3.1\").",
+        },
+      },
+      "importExport.status.audioDamageSilenced": {
+        description:
+          "Part of the status message after an audio export, after a dash or a semicolon, only when it happened: samples of a recording that were damaged (not a number, or far louder than any recording can be, from a broken file) were written as silence, one sample each, so they could not change the rest of the sound.",
+        placeholders: { count: "Number of damaged samples silenced, across every file." },
+      },
+      "importExport.status.audioNothingApproved": {
+        description:
+          "Error-status message when an audio export was asked for validated (approved) recordings only and none of the file's recordings is approved, so no file is written.",
+        placeholders: { count: "Number of recordings in the export, none of them approved." },
       },
       "importExport.status.couldNotLoadProject": {
         description: "Error-status message when loading all project files for a project-scope export fails.",
@@ -3072,6 +3554,42 @@ export const importExport = defineNamespace({
       "importExport.status.downloadedFilesCount": {
         description: "Success-status message after a project-scope client-side (non-USFM) export.",
         placeholders: { count: "Number of files exported." },
+      },
+      "importExport.status.characterSheetsNoCues": {
+        description: "Error-status message when the character sheets export is asked of a file with no audio cues imported: there is only the one sheet the file already has, so nothing to reconcile.",
+      },
+      "importExport.status.buildingCharacterSheets": {
+        description: "Busy-status message while the character sheets spreadsheet is being built.",
+      },
+      "importExport.status.reportNoSubtitleFiles": {
+        description: "Error-status message when the project report is asked of a project with no subtitle files.",
+      },
+      "importExport.status.reportReadingProject": {
+        description: "Busy-status message when the project report starts reading the project's files.",
+      },
+      "importExport.status.reportReadingFile": {
+        description: "Busy-status message while the project report reads one file after another.",
+        placeholders: {
+          fileName: "The file being read, by its name (not translated).",
+          done: "How many files have been read so far.",
+          total: "How many files the report reads.",
+        },
+      },
+      "importExport.status.reportNoneReadable": {
+        description: "Error-status message when the project report could read none of the project's files; the reason is the first file's.",
+        placeholders: { count: "Number of files.", reason: "Why the first one could not be read, as the server said it (may be in English)." },
+      },
+      "importExport.status.reportNoneReadableNoReason": {
+        description: "Error-status message when the project report could read none of the project's files and no reason was given.",
+        placeholders: { count: "Number of files." },
+      },
+      "importExport.status.reportedFiles": {
+        description: "Success-status message after the project report was downloaded: how many files it covers. Another clause may follow after a semicolon.",
+        placeholders: { count: "Number of files the report covers." },
+      },
+      "importExport.status.reportFilesUnreadable": {
+        description: "Second half of the project report's success message, after a semicolon: some files could not be read, and the report itself lists them.",
+        placeholders: { count: "Number of files that could not be read." },
       },
       "importExport.status.downloadedFile": {
         description: "Success-status message after a single-file client-side export (txt/md/tsv/csv/xlf/tmx/vtt/srt/plain-text-dump/metadata-csv).",
@@ -3133,7 +3651,7 @@ export const importExport = defineNamespace({
         description: "Shown when the app's PDF reader was still downloading after two minutes (a slow or weak network), so the PDF was not read yet. The PDF is not at fault; importing it again keeps waiting on the same download.",
       },
       "importExport.errors.pdfTooComplex": {
-        description: "Shown when a PDF takes too long to read (a damaged or deliberately crafted file), so the app stopped reading it. Saving it again from the program that made it (Word, InDesign…) usually gives a normal PDF; the person can also import that program's own document instead.",
+        description: "Shown when a PDF takes too long to read, so the app stopped reading it. The cause is either the file (damaged, or deliberately crafted) or a slow device such as an old iPad. A faster computer, or saving it again from the program that made it (Word, InDesign…), usually works.",
       },
       "importExport.errors.pdfServerRefused": {
         description: "Shown in the rule import or the Knowledge Base when the server refused a PDF because the app had not read it first (a page left open across an update). Reloading the page fixes it.",
@@ -5363,6 +5881,22 @@ export const importExport = defineNamespace({
         description:
           "Shown on the Import dialog's translation screen when the file chosen as the destination was deleted while it was being opened. Short sentence.",
       },
+      "importExport.validateOnImport.label": {
+        description:
+          "Checkbox label at the bottom of the Import dialog, ticked by default. When ticked, any already-translated text the import brings in is marked validated once, by the person importing. \"Validated\" is the app's term for a reviewed, approved translation. Sentence case.",
+      },
+      "importExport.validateOnImport.hint": {
+        description:
+          "Helper sentence under the \"Mark imported translations as validated\" checkbox in the Import dialog. Says what ticking it does: the imported translation counts as validated by the reader, and AI drafting uses validated text as its examples.",
+      },
+      "importExport.validateOnImport.blockedRole": {
+        description:
+          "Shown under the \"Mark imported translations as validated\" checkbox in the Import dialog when it is disabled because the project requires a higher role to validate. The import still works; the text comes in unvalidated.",
+      },
+      "importExport.validateOnImport.blockedAllowlist": {
+        description:
+          "Shown under the \"Mark imported translations as validated\" checkbox in the Import dialog when it is disabled because the project names specific people who may validate and the reader is not one of them. The import still works; the text comes in unvalidated.",
+      },
       "importExport.translation.backToChooser": {
         description:
           "Accessible name of the back arrow in the Import dialog's title while a translation is being opened or reviewed; returns to choosing which file it translates. Never shown as text.",
@@ -5656,6 +6190,48 @@ export const importExport = defineNamespace({
       "importExport.recordingChoice.transcribeAndImport": { description: "Primary button of the cost step: import the recording(s) and transcribe them, finding their lines.", maxLength: 32 },
       "importExport.recordingChoice.findsLines": { description: "Note in the cost step: what transcribing does to the recording." },
       "importExport.recordingChoice.later": { description: "Added after the reason transcription isn't available, in the last import step." },
+      "importExport.landing.localFolder.title": { description: "Card title in the Import dialog for linking a local folder on the user's computer for live source sync and translation write-back.", maxLength: 32 },
+      "importExport.landing.localFolder.hint": { description: "Short muted qualifier next to the Local folder sync card title in the Import dialog.", maxLength: 20 },
+      "importExport.landing.localFolder.description": { description: "One-sentence description on the Local folder sync card in the Import dialog explaining live source watching and translation write-back." },
+      "importExport.localFolder.checking": { description: "Loading label while checking IndexedDB for a linked local folder on this project." },
+      "importExport.localFolder.unsupportedTitle": { description: "Heading shown on browsers without the File System Access API (e.g. Safari/Firefox)." },
+      "importExport.localFolder.unsupportedBody": { description: "Explanation shown on browsers without File System Access API suggesting Chrome, Edge, or Aquilla Desktop." },
+      "importExport.localFolder.unlinkedTitle": { description: "Heading of the unlinked local folder sync card inviting the user to link a folder." },
+      "importExport.localFolder.unlinkedBody": { description: "Description explaining live virtual-revision imports and automatic translation write-back." },
+      "importExport.localFolder.linkButton": { description: "Primary button that opens the folder picker to link a local directory.", maxLength: 24 },
+      "importExport.localFolder.statusWatching": { description: "Status badge when live folder watching is active.", maxLength: 20 },
+      "importExport.localFolder.statusSyncing": { description: "Status badge while a folder sync pass is running.", maxLength: 20 },
+      "importExport.localFolder.statusPermission": { description: "Status badge when the browser requires a click to re-grant folder access.", maxLength: 24 },
+      "importExport.localFolder.statusPaused": { description: "Status badge when live folder watching is paused.", maxLength: 20 },
+      "importExport.localFolder.statusError": { description: "Status badge when the last folder sync pass reported an error.", maxLength: 20 },
+      "importExport.localFolder.statusLinked": { description: "Default status badge when a folder is linked and idle.", maxLength: 20 },
+      "importExport.localFolder.backendDesktop": { description: "Badge indicating native Tauri desktop folder watcher.", maxLength: 24 },
+      "importExport.localFolder.backendBrowser": { description: "Badge indicating Web File System Access API folder link.", maxLength: 24 },
+      "importExport.localFolder.filesTracked": { description: "Pluralized count of tracked source files in the linked folder.", placeholders: { count: "Number of tracked source files." } },
+      "importExport.localFolder.lastSynced": { description: "Timestamp label showing when the folder last finished syncing.", placeholders: { time: "Localized time string." } },
+      "importExport.localFolder.resumeAccess": { description: "Button prompting the browser to re-grant read/write permission for the linked folder.", maxLength: 28 },
+      "importExport.localFolder.syncNow": { description: "Button that triggers an immediate source + translation sync pass.", maxLength: 20 },
+      "importExport.localFolder.pause": { description: "Button that pauses automatic live folder watching.", maxLength: 20 },
+      "importExport.localFolder.resume": { description: "Button that resumes automatic live folder watching.", maxLength: 20 },
+      "importExport.localFolder.unlink": { description: "Button that unlinks the local folder from the project.", maxLength: 20 },
+      "importExport.localFolder.unlinkAria": { description: "Accessible label for the unlink local folder button." },
+      "importExport.localFolder.includeSubfolders": { description: "Switch label for scanning nested subdirectories inside the linked folder." },
+      "importExport.localFolder.includeSubfoldersHint": { description: "Helper text explaining that output folders and dot-folders are always skipped." },
+      "importExport.localFolder.writeBack": { description: "Switch label for automatically exporting translations back into the linked folder." },
+      "importExport.localFolder.writeBackHint": { description: "Helper text explaining debounced automatic export after edits or remote sync." },
+      "importExport.localFolder.presetLabel": { description: "Label for the dropdown of output path & filename template presets." },
+      "importExport.localFolder.presetCustom": { description: "Dropdown option shown when the user enters a custom output path template." },
+      "importExport.localFolder.templateLabel": { description: "Label for the editable relative output path template input.", placeholders: { folder: "Linked folder display name." } },
+      "importExport.localFolder.tokensLabel": { description: "Prefix label before the clickable template placeholder chips ({stem}, {lang}, etc.).", maxLength: 16 },
+      "importExport.localFolder.examplePrefix": { description: "Live preview showing an example resolved output path.", placeholders: { path: "Resolved relative file path like translations/genesis_fr.usfm." } },
+      "importExport.localFolder.validatedOnly": { description: "Switch label for restricting write-back to validated cells only." },
+      "importExport.localFolder.validatedOnlyHint": { description: "Helper text explaining that unvalidated drafts are omitted when Validated cells only is on." },
+      "importExport.localFolder.thisComputerTitle": { description: "Section title on the This computer page listing linked project folders." },
+      "importExport.localFolder.thisComputerDescription": { description: "Section description under Synced project folders on the This computer page." },
+      "importExport.localFolder.thisComputerEmpty": { description: "Empty-state message when no project folders are linked on this computer." },
+      "importExport.localFolder.thisComputerProject": { description: "Label showing which Aquilla project a folder is linked to.", placeholders: { name: "Project name or ID." } },
+      "importExport.localFolder.thisComputerOpenProject": { description: "Button linking from a synced folder row directly to its Aquilla project.", maxLength: 24 },
+      "importExport.localFolder.thisComputerUnlinkAria": { description: "Accessible label for unlinking a specific folder from the This computer list.", placeholders: { folder: "Folder name." } },
     },
   },
   surfaces: [],

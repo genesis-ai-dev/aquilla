@@ -563,11 +563,14 @@ describe("batch-validate-audio", () => {
     expect(action().isAvailable(withRole(ROLE.REVIEWER, { audioCounts: counts }))).toBe(true)
   })
 
-  it("runs its own handler, never the text one", () => {
+  // The dialog is where the chapter and the recordings are chosen; a yes/no
+  // prompt in front of it would ask about a run nobody has described yet.
+  it("opens its own dialog without a prompt, never the text one", () => {
     const runBatchValidate = vi.fn()
-    const runBatchValidateAudio = vi.fn()
-    action().run(withRole(600), { runBatchValidate, runBatchValidateAudio } as never)
-    expect(runBatchValidateAudio).toHaveBeenCalledTimes(1)
+    const openBatchValidateAudio = vi.fn()
+    expect(action().requiresConfirmation).toBeUndefined()
+    action().run(withRole(600), { runBatchValidate, openBatchValidateAudio } as never)
+    expect(openBatchValidateAudio).toHaveBeenCalledTimes(1)
     expect(runBatchValidate).not.toHaveBeenCalled()
   })
 })

@@ -6,17 +6,22 @@ import { CATALOGS } from "../../src/lib/i18n/messages/all"
 import { en, type MessageKey } from "../../src/lib/i18n/messages/en"
 import {
   BATCH_SIZE,
+  DEFAULT_PRIOR_ART_LIMIT,
+  FatalModelError,
   LOCALE_BRIEFS,
+  addedContactPoints,
   buildPrompt,
   fillPacket,
+  formatUsage,
   keptKeys,
   keptLimit,
-  addedContactPoints,
   leafIssue,
+  maxTokensForBatch,
   parseFillArgs,
   parseReply,
   priorArt,
   type ChatMessage,
+  type CompleteOptions,
   type Packet,
 } from "./i18n-fill"
 
@@ -35,14 +40,16 @@ const packet = (locale: string, messages: Record<string, string>): Packet => ({
 /** A model that answers each request from a list, and records what it was sent. */
 function scripted(...answers: Array<Record<string, string> | Error>) {
   const sent: ChatMessage[][] = []
-  const complete = async (messages: ChatMessage[]) => {
+  const options: Array<CompleteOptions | undefined> = []
+  const complete = async (messages: ChatMessage[], opts?: CompleteOptions) => {
     sent.push(messages)
+    options.push(opts)
     const answer = answers[sent.length - 1]
     if (answer === undefined) throw new Error("the test model was asked more often than it was scripted for")
     if (answer instanceof Error) throw answer
     return JSON.stringify(answer)
   }
-  return { complete, sent }
+  return { complete, sent, options }
 }
 
 describe("LOCALE_BRIEFS", () => {
@@ -138,7 +145,7 @@ describe("priorArt", () => {
   it("offers strings the locale already ships, each with its English", () => {
     const art = priorArt([ATTACHED], CATALOGS.fr)
     expect(art.length).toBeGreaterThan(0)
-    expect(art.length).toBeLessThanOrEqual(80)
+    expect(art.length).toBeLessThanOrEqual(DEFAULT_PRIOR_ART_LIMIT)
     for (const { english, translation } of art) {
       expect(english).not.toBe("")
       expect(translation).not.toBe("")
@@ -165,6 +172,32 @@ describe("buildPrompt", () => {
     expect(body.retry).toBeTruthy()
     expect(body.strings[0].rejected).toBe("empty")
   })
+
+  it("sends compact JSON without indentation whitespace", () => {
+    const [, user] = buildPrompt("pt", [{ leaf: SAVE, english: "Save", note: "A button." }], [{ english: "Cancel", translation: "Cancelar" }])
+    expect(user.content).not.toContain("\n")
+  })
+})
+
+describe("maxTokensForBatch & formatUsage", () => {
+  it("scales maxTokens with batch size within [1024, 12000]", () => {
+    expect(maxTokensForBatch([{ leaf: SAVE, english: "Save" }])).toBe(1_024)
+    const medium = Array.from({ length: 32 }, (_, i) => ({ leaf: `section.item.${i}`, english: "A medium sentence for the workspace." }))
+    const mediumTokens = maxTokensForBatch(medium)
+    expect(mediumTokens).toBeGreaterThan(1_024)
+    expect(mediumTokens).toBeLessThan(8_000)
+    const huge = Array.from({ length: 60 }, (_, i) => ({ leaf: `section.long.${i}`, english: "x".repeat(200) }))
+    expect(maxTokensForBatch(huge)).toBe(12_000)
+  })
+
+  it("formats token usage with and without provider USD cost", () => {
+    expect(formatUsage({ requests: 18, promptTokens: 42_150, completionTokens: 11_320, costUsd: 0.0099 })).toBe(
+      "Usage: 18 request(s), 42,150 prompt + 11,320 completion tokens ($0.0099).",
+    )
+    expect(formatUsage({ requests: 2, promptTokens: 500, completionTokens: 120 })).toBe(
+      "Usage: 2 request(s), 500 prompt + 120 completion tokens.",
+    )
+  })
 })
 
 describe("fillPacket", () => {
@@ -178,6 +211,7 @@ describe("fillPacket", () => {
     expect(result.kept).toEqual([ATTACHED])
     expect(result.failed).toEqual([])
     expect(model.sent).toHaveLength(1)
+    expect(model.options[0]?.maxTokens).toBe(1_024)
   })
 
   it("asks once more for an answer it refused, with the reason, and takes the second", async () => {
@@ -214,6 +248,36 @@ describe("fillPacket", () => {
     const result = await fillPacket(packet("fr", { [SAVE]: "Save" }), CATALOGS.fr, model.complete)
 
     expect(result.failed).toEqual([{ leaf: SAVE, issue: "the request failed: HTTP 503" }])
+  })
+
+  it("fails fast on a FatalModelError without retrying or sending further batches", async () => {
+    const messages = Object.fromEntries(Array.from({ length: BATCH_SIZE + 1 }, (_, n) => [`made.up.${n}`, `English ${n}`]))
+    const model = scripted(new FatalModelError(402, "HTTP 402 from the model: out of credits"))
+    const fatal: FatalModelError[] = []
+
+    const result = await fillPacket(packet("fr", messages), CATALOGS.fr, model.complete, {
+      onFatalError: (err) => fatal.push(err),
+    })
+
+    // Only one request made: no retry on batch 1, and batch 2 never started.
+    expect(model.sent).toHaveLength(1)
+    expect(fatal).toHaveLength(1)
+    expect(result.failed).toHaveLength(BATCH_SIZE + 1)
+    expect(result.failed[0].issue).toContain("HTTP 402")
+    expect(result.failed[BATCH_SIZE].issue).toContain("HTTP 402")
+  })
+
+  it("skips all requests when the caller signal is already aborted", async () => {
+    const model = scripted()
+    const abort = new AbortController()
+    abort.abort("HTTP 403 from the model: daily limit")
+
+    const result = await fillPacket(packet("fr", { [SAVE]: "Save" }), CATALOGS.fr, model.complete, {
+      signal: abort.signal,
+    })
+
+    expect(model.sent).toHaveLength(0)
+    expect(result.failed).toEqual([{ leaf: SAVE, issue: "the request failed: HTTP 403 from the model: daily limit" }])
   })
 
   it("puts back the whitespace the English starts or ends with", async () => {

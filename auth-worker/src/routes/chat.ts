@@ -20,7 +20,7 @@ import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import type { Env, Variables, AuthUser } from "../types"
 import { authMiddleware } from "../middleware/auth"
-import { resolveProjectRole } from "../services/project-permissions"
+import { resolveProjectWriteRole } from "../services/elevation-gate"
 import { runAiGuard } from "../lib/ai-budget"
 import { enforceRateLimit, userRateLimitIdentifier } from "../../../db/shared/rate-limit"
 import { getPlatformSettingsCached, type PlatformSettings } from "../lib/platform-settings"
@@ -30,6 +30,7 @@ import { recordWords, wordCapBody, wordGuard } from "../lib/billing/words"
 import { openRouterExtras, streamUsageOptions } from "../lib/llm-vendor"
 import { makePostgres, type AquillaDb } from "../../../db/shim/postgres"
 import { DEFAULT_LLM_MODEL_ID } from "../lib/model-defaults"
+import { projectChatModel } from "../lib/project-models"
 import {
   AB_OUTCOMES,
   pickAbArm,
@@ -139,12 +140,18 @@ function isDefaultRequest(requested: string): boolean {
 /**
  * "default", "free-tier", or an empty model string means "let the server
  * pick". Anything else passes through unchanged. The server pick is the
+ * admin's pin for the request's project (lib/project-models.ts), then the
  * admin-set platform_settings.defaultLlmModel, then DEFAULT_LLM_MODEL, then the
  * hardcoded fallback.
  */
-function resolveModel(env: Env, requested: string, settings: PlatformSettings): string {
+function resolveModel(
+  env: Env,
+  requested: string,
+  settings: PlatformSettings,
+  projectPin: string | undefined,
+): string {
   const fallback =
-    settings.defaultLlmModel || env.DEFAULT_LLM_MODEL || DEFAULT_LLM_MODEL_ID
+    projectPin || settings.defaultLlmModel || env.DEFAULT_LLM_MODEL || DEFAULT_LLM_MODEL_ID
   if (isDefaultRequest(requested)) return fallback
   return requested
 }
@@ -158,15 +165,22 @@ function resolveModel(env: Env, requested: string, settings: PlatformSettings): 
  * (the historical no-org fallback).
  */
 async function resolveChatOrgId(
-  env: Env,
+  c: Context<{ Bindings: Env; Variables: Variables }>,
   user: AuthUser,
   projectId: string | undefined,
 ): Promise<number> {
   if (!projectId) return 0
   try {
-    const role = await resolveProjectRole(env, user, projectId)
+    // OPS-65: resolved as a WRITE, because what this role admits is a spend.
+    // Every other gate in this arc refuses; this one is an attribution
+    // lookup, so stripping un-elevated platform power de-attributes instead:
+    // the operator's chat stops billing a tenant's plan balance and word cap
+    // and falls back to org 0, the no-org path (AQU-1871 bounds org 0 by the
+    // caller's own id). The project-less path is untouched — it returns
+    // above, before any role is resolved.
+    const role = await resolveProjectWriteRole(c, user, projectId)
     if (!role) return 0
-    const projectRow = await env.AQUILLA_PG
+    const projectRow = await c.env.AQUILLA_PG
       .prepare("SELECT org_id FROM projects WHERE id = ?")
       .bind(projectId)
       .first<{ org_id: number | null }>()
@@ -286,21 +300,27 @@ chat.post(
     }
 
     const settings = await getPlatformSettingsCached(c.env)
-    let model = resolveModel(c.env, request.model, settings)
+    // The pin is keyed on the project the client says it is drafting in. That
+    // hint is unverified, which is fine: a pin can only name an allowlisted
+    // model, and any caller may already request one of those by name.
+    const projectPin = projectChatModel(settings, request.projectId)
+    let model = resolveModel(c.env, request.model, settings, projectPin)
 
     // Model A/B (FRO: admin console experiments): only default-model traffic
     // is eligible — an explicit model request is never reassigned. When an
     // arm is rolled, the served model may become the challenger, and the
     // assignment is echoed back via X-AB-* headers for outcome feedback.
     const user = c.get("user")
-    const ab = isDefaultRequest(request.model) ? pickAbArm(settings, model) : null
+    // A pinned project is an explicit choice too, so it sits out the experiment.
+    const ab =
+      isDefaultRequest(request.model) && !projectPin ? pickAbArm(settings, model) : null
     if (ab) model = ab.model
 
     // Volumetric floor: unlike the guards below, this actually blocks (see
     // comment at CHAT_MAX_PER_USER_PER_WINDOW).
     // AQU-617: the org lookup is read-only and never throws, so it runs
     // alongside the rate-limit and guard round trips instead of after them.
-    const orgIdLookup = resolveChatOrgId(c.env, user, request.projectId)
+    const orgIdLookup = resolveChatOrgId(c, user, request.projectId)
     // AQU-1843: one atomic check-and-consume, and FAIL CLOSED — this proxy
     // spends the shared OPENROUTER_API_KEY, so a limiter outage must not become
     // an unmetered free pass.

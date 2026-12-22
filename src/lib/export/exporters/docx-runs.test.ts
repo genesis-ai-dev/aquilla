@@ -29,7 +29,7 @@ describe("htmlToSpans", () => {
 })
 
 describe("htmlToSpansLite (DOMParser-free Worker parity)", () => {
-  it("matches htmlToSpans across nested marks, br, blocks, entities, and USFM footnotes", () => {
+  it("matches htmlToSpans across nested marks, br, blocks, entities, comments, quoted '>' attrs, and USFM footnotes", () => {
     const cases = [
       "",
       "   ",
@@ -39,10 +39,17 @@ describe("htmlToSpansLite (DOMParser-free Worker parity)", () => {
       "<p>First <b>bold</b></p><p>Second<br>line</p>",
       "A &amp; B &lt; C &nbsp; D",
       'Before <span data-usfm-footnote="\\f + \\ft note\\f*">fn</span> after',
+      'Before <span data-usfm-footnote="a > b">fn</span> after',
+      "Before <span data-usfm-footnote='x > y'>fn</span> after",
+      '<p>Hello<!-- comment --> world</p>',
+      '<p><span data-usfm-footnote="unclosed">trailing',
     ]
     for (const html of cases) {
-      expect(htmlToSpansLite(html)).toEqual(htmlToSpans(html))
+      expect(htmlToSpansLite(html), html).toEqual(htmlToSpans(html))
     }
+    // Literal `<` / `>` in prose and unclosed comments stay single clean spans.
+    expect(htmlToSpansLite("<p>a < b and c > d</p>")).toEqual([{ text: "a < b and c > d", marks: new Set() }])
+    expect(htmlToSpansLite("<p>A<!-- trailing")).toEqual([{ text: "A", marks: new Set() }])
   })
 })
 

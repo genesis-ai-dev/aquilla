@@ -12,7 +12,9 @@
 //   success  PASS, or no UI claim (a docs/test-only diff, or a NOT CHECKED walk)
 //   failure  FAIL, FLAKY or BLOCKED at this head
 //   pending  no walk at this head yet (or waiting for a dev walk after merge
-//            when the PR adds/modifies a SQL migration), or a PASS at test level only
+//            when the PR adds/modifies a SQL migration), a PASS at test level
+//            only, or a walk that left a claim for the real desktop app and
+//            waits for a person (`desktop`)
 //
 // The status reports; it does not gate until branch protection on dev
 // requires `qa-walk`, which is a repository setting and a decision
@@ -24,7 +26,7 @@
 //   GITHUB_TOKEN          statuses: write, pull-requests: read, issues: read
 //   WALK_TRUSTED_LOGINS   as for the planner
 import { pathToFileURL } from "node:url"
-import { isDocsOrTestOnly } from "./release-plan.mjs"
+import { isDocsOrTestOnly, isLocaleCatalogOnly } from "./release-plan.mjs"
 import { prComments, walkFromComments, walkTrustedLogins } from "./release-plan-walk.mjs"
 
 const REPO = "genesis-ai-dev/aquilla"
@@ -81,6 +83,7 @@ export function walkStatus(walk, { pendingMigrations: migrations = [] } = {}) {
   if (walk === "none") return { state: "success", description: "No UI claim to walk" }
   if (walk === "fail") return { state: "failure", description: "The walk did not prove the claim at this head (FAIL, FLAKY or BLOCKED)" }
   if (walk === "partial") return { state: "pending", description: "Walk passed at test level only; nobody saw this head in a browser" }
+  if (walk === "desktop") return { state: "pending", description: "Needs a person: a claim only the desktop app can show is unchecked at this head" }
   if (Array.isArray(migrations) && migrations.length > 0) {
     return { state: "pending", description: migrationStatusDescription(migrations) }
   }
@@ -120,9 +123,11 @@ async function main() {
   }
   const headSha = pr.head.sha
   const fileRows = await prFiles(number, token)
-  const filenames = fileRows.map((row) => row.filename)
+  const filenames = fileRows.flatMap((row) =>
+    typeof row?.previous_filename === "string" ? [row.previous_filename, row.filename] : [row.filename],
+  )
   const migrations = pendingMigrations(fileRows)
-  const walk = isDocsOrTestOnly(filenames)
+  const walk = isDocsOrTestOnly(filenames) || isLocaleCatalogOnly(filenames)
     ? "none"
     : walkFromComments(await prComments(number, { token }), { number, headSha, trustedLogins: walkTrustedLogins() })
   const status = walkStatus(walk, { pendingMigrations: migrations })

@@ -234,7 +234,7 @@ export function MembersSection({ projectId }: { projectId: string }) {
         )}
 
         {isLoading && members.length === 0 ? (
-          <LoadingPanel label={t("org.membersPage.loadingMembers")} className="min-h-48" />
+          <LoadingPanel label={t("org.membersPage.loadingMembers")} className="min-h-48" lineClassName="p-0" />
         ) : (
           <DataTable
             columns={columns}

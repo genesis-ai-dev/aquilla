@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
+import { InitialsAvatar } from "@/components/InitialsAvatar"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -15,9 +16,21 @@ import { toast } from "@/components/ui/toast"
 import { useActiveOrg } from "@/context/OrgContext"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useI18n } from "@/lib/i18n/I18nProvider"
-import { deleteOrg, leaveOrg, LeaveOrgBlockedError, OrgHasProjectsError, renameOrg } from "@/lib/frontier/orgs"
+import {
+  deleteOrg,
+  leaveOrg,
+  LeaveOrgBlockedError,
+  OrgHasProjectsError,
+  OrgImageRejectedError,
+  removeOrgImage,
+  renameOrg,
+  uploadOrgImage,
+} from "@/lib/frontier/orgs"
+import { orgImageSrc } from "@/lib/frontier/org-image-src"
+import { ORG_IMAGE_ACCEPT, prepareOrgImage } from "@/lib/org-image-resize"
 import { ROLE } from "@/lib/frontier/roles"
 import { useSubmitError } from "@/lib/forms/submit-error"
+import { UserError } from "@/lib/errors/user-error"
 import { orgHomePath, orgOverviewPath } from "@/lib/navigation/org-paths"
 import { ORG_SETTINGS_SECTION_DESCRIPTIONS, ORG_SETTINGS_SECTION_TITLES } from "./constants"
 import { OrgSettingsDetailPage } from "./OrgSettingsDetailPage"
@@ -46,6 +59,9 @@ export function OrgSettingsIdentity() {
   const [confirmLeave, setConfirmLeave] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const { submitError, setSubmitError, clearSubmitError } = useSubmitError()
+  const [imageBusy, setImageBusy] = useState(false)
+  const [imageError, setImageError] = useState<string | null>(null)
+  const imageInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     setName(activeOrg?.name ?? "")
@@ -71,6 +87,54 @@ export function OrgSettingsIdentity() {
       setSubmitError(err instanceof Error ? err.message : "Couldn't rename your organization.")
       setName(activeOrg.name ?? "")
     }
+  }
+
+  async function handleImageChosen(file: File | undefined) {
+    if (!file || !canEdit || !jwt || activeOrgId == null) return
+    setImageBusy(true)
+    setImageError(null)
+    try {
+      const image = await prepareOrgImage(file)
+      await uploadOrgImage(jwt, activeOrgId, image.blob, image.fileName)
+    } catch (err) {
+      const reason = err instanceof OrgImageRejectedError ? err.reason : err instanceof Error ? err.message : ""
+      setImageError(
+        reason === "unsupported_type"
+          ? t("settings.orgIdentity.imageWrongType")
+          : reason === "file_too_large"
+            ? t("settings.orgIdentity.imageTooLarge")
+            : err instanceof UserError && err.status === 403
+              ? t("settings.orgIdentity.imageNotAllowed")
+              : t("settings.orgIdentity.imageFailed"),
+      )
+      setImageBusy(false)
+      return
+    }
+    // Saved: say so now. Re-reading the org list is separate, so a slow or
+    // dropped connection there doesn't turn a saved picture into an error.
+    toast.add({ type: "success", title: t("settings.orgIdentity.imageUpdated") })
+    setImageBusy(false)
+    void refresh().catch(() => undefined)
+  }
+
+  async function handleImageRemove() {
+    if (!canEdit || !jwt || activeOrgId == null) return
+    setImageBusy(true)
+    setImageError(null)
+    try {
+      await removeOrgImage(jwt, activeOrgId)
+    } catch (err) {
+      setImageError(
+        err instanceof UserError && err.status === 403
+          ? t("settings.orgIdentity.imageNotAllowed")
+          : t("settings.orgIdentity.imageFailed"),
+      )
+      setImageBusy(false)
+      return
+    }
+    toast.add({ type: "success", title: t("settings.orgIdentity.imageRemoved") })
+    setImageBusy(false)
+    void refresh().catch(() => undefined)
   }
 
   async function handleDelete() {
@@ -178,6 +242,76 @@ export function OrgSettingsIdentity() {
             </Field>
           }
         />
+        {/* Only against a server that has org images: it sends imageUrl on
+            every org, null when there is none. An older one sends no key,
+            and Upload would only fail. */}
+        {activeOrg && "imageUrl" in activeOrg ? (
+        <SettingsRow
+          label={t("settings.orgIdentity.imageLabel")}
+          description={t("settings.orgIdentity.imageDescription")}
+          info={{
+            label: t("settings.orgIdentity.imageInfoLabel"),
+            content: t("settings.orgIdentity.imageInfo"),
+            testId: "org-image-info",
+          }}
+          control={
+            <div className="flex flex-col items-end gap-1">
+              <div className="flex items-center gap-2">
+                <InitialsAvatar
+                  name={orgName || t("org.createDialog.nameLabel")}
+                  size="lg"
+                  imageSrc={orgImageSrc(activeOrg?.imageUrl)}
+                  className="mr-1"
+                />
+                {canEdit ? (
+                  <>
+                    <input
+                      ref={imageInput}
+                      type="file"
+                      accept={ORG_IMAGE_ACCEPT}
+                      className="sr-only"
+                      tabIndex={-1}
+                      aria-hidden
+                      data-testid="org-image-input"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0]
+                        // Clear it so choosing the same file again still fires.
+                        e.target.value = ""
+                        void handleImageChosen(file)
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={imageBusy}
+                      onClick={() => imageInput.current?.click()}
+                      data-testid="org-image-upload"
+                    >
+                      {imageBusy
+                        ? t("settings.orgIdentity.imageUploading")
+                        : activeOrg?.imageUrl
+                          ? t("settings.orgIdentity.imageChange")
+                          : t("settings.orgIdentity.imageUpload")}
+                    </Button>
+                    {activeOrg?.imageUrl ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={imageBusy}
+                        onClick={() => { void handleImageRemove() }}
+                        data-testid="org-image-remove"
+                      >
+                        {t("settings.orgIdentity.imageRemove")}
+                      </Button>
+                    ) : null}
+                  </>
+                ) : null}
+              </div>
+              {imageError ? <FieldError role="alert">{imageError}</FieldError> : null}
+            </div>
+          }
+        />
+        ) : null}
       </SettingsGroup>
 
       {canDelete || canLeave ? (

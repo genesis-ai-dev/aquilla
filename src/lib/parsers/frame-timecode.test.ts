@@ -61,7 +61,7 @@ describe("noticing frames written as hundredths", () => {
     const found = detectFramesAsHundredths(framesAsHundredthsCues(40))
     expect(found).not.toBeNull()
     expect(found!.maxFrame).toBe(23)
-    expect(found!.suggested).toBe("24")
+    expect(found!.suggested).toBe("23.976")
     expect(found!.rates).toEqual(["23.976", "24", "25", "29.97", "30"])
   })
 
@@ -82,7 +82,7 @@ describe("noticing frames written as hundredths", () => {
     expect(detectFramesAsHundredths(cues)!.suggested).toBe("25")
     cues[5] = { ...cues[5], start: 80.28 }
     const found = detectFramesAsHundredths(cues)!
-    expect(found.suggested).toBe("30")
+    expect(found.suggested).toBe("29.97")
     expect(found.rates).toEqual(["29.97", "30"])
   })
 })
@@ -117,7 +117,7 @@ describe("the subtitle import reports it (parse core)", () => {
   it("flags their kind of file", () => {
     const text = vtt(Array.from({ length: 24 }, (_, i) => [at(60 + i * 3, i % 24), at(62 + i * 3, (i * 5) % 24)]))
     const [result] = parseTextFormat({ fileType: "vtt", text, name: "101.vtt" })
-    expect(result.framesAsHundredths?.suggested).toBe("24")
+    expect(result.framesAsHundredths?.suggested).toBe("23.976")
   })
 
   it("says nothing about an ordinary file", () => {
@@ -129,7 +129,7 @@ describe("the subtitle import reports it (parse core)", () => {
 
 describe("settling the rate to convert at", () => {
   const finding = (maxFrame: number, times: number): FramesAsHundredths => ({
-    times, maxFrame, suggested: maxFrame <= 23 ? "24" : maxFrame <= 24 ? "25" : "30",
+    times, maxFrame, suggested: maxFrame <= 23 ? "23.976" : maxFrame <= 24 ? "25" : "29.97",
     rates: (["23.976", "24", "25", "29.97", "30"] as const).filter((label) => frameRateFor(label).nominal > maxFrame),
   })
 
@@ -148,9 +148,9 @@ describe("settling the rate to convert at", () => {
   })
 
   it("uses the rate the frame numbers imply without a film", () => {
-    expect(settledRate(finding(23, 1116), null)).toEqual({ rate: "24", from: "frames" })
+    expect(settledRate(finding(23, 1116), null)).toEqual({ rate: "23.976", from: "frames" })
     expect(settledRate(finding(24, 1116), undefined)).toEqual({ rate: "25", from: "frames" })
-    expect(settledRate(finding(27, 1116), null)).toEqual({ rate: "30", from: "frames" })
+    expect(settledRate(finding(27, 1116), null)).toEqual({ rate: "29.97", from: "frames" })
   })
 
   it("does not take a film rate the frame numbers exceed", () => {
@@ -161,8 +161,8 @@ describe("settling the rate to convert at", () => {
   // Episode 101: the streamed film runs at 25, but across 1,116 times the VTT
   // never shows frame 24, so its timecode counted 24 a second.
   it("does not take a film rate whose top frame a long file never shows", () => {
-    expect(settledRate(finding(23, 1116), "25")).toEqual({ rate: "24", from: "frames" })
-    expect(settledRate(finding(23, 1116), "30")).toEqual({ rate: "24", from: "frames" })
+    expect(settledRate(finding(23, 1116), "25")).toEqual({ rate: "23.976", from: "frames" })
+    expect(settledRate(finding(23, 1116), "30")).toEqual({ rate: "23.976", from: "frames" })
   })
 
   it("believes the film over a short file, which proves nothing either way", () => {

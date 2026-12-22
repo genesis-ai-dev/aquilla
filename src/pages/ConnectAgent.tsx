@@ -39,6 +39,27 @@ function ConnectAgentContent() {
   const [error, setError] = useState(false)
   const [result, setResult] = useState<"approved" | "denied" | null>(null)
   const [copied, setCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
+  const [directoryFailed, setDirectoryFailed] = useState(false)
+  useEffect(() => {
+    if (!request || busy || result) return
+    const expiry = request.localDeadline ?? Date.parse(request.expiresAt)
+    if (!Number.isFinite(expiry)) return
+    let timer: number
+    function check() {
+      const remaining = expiry - Date.now()
+      if (remaining > 0) {
+        timer = window.setTimeout(check, Math.min(remaining, 2_000_000_000))
+        return
+      }
+      setRequest(null)
+      setCode("")
+      setConfirmed(false)
+      setError(true)
+    }
+    check()
+    return () => window.clearTimeout(timer)
+  }, [request, busy, result])
   const inFlight = useRef(false)
   // Account changes invalidate the loaded consent and selected scope.
   useEffect(() => {
@@ -50,16 +71,21 @@ function ConnectAgentContent() {
     inFlight.current = true; setBusy(true); setError(false)
     try {
       const data = await connectionRequest<AgentConnectionRequest>(jwt, "request", { user_code: code.toUpperCase().trim() })
+      // A directory outage must not block declining a valid request.
+      setRequest(data)
+      setConfirmed(false)
+      setDirectoryFailed(true)
       const [directory, myOrgs] = await Promise.all([fetchAccessibleProjectsResult(jwt), listMyOrgs(jwt)])
       if (!directory.ok) throw new Error("projects")
       setProjects(directory.projects); setOrgs(myOrgs)
       setMode(data.mode); setScopeKind("project")
-      setProjectId(data.requestedProjectId ?? ""); setOrgId(""); setRequest(data)
+      setProjectId(data.requestedProjectId ?? ""); setOrgId("")
+      setDirectoryFailed(false)
     } catch { setError(true) }
     finally { setBusy(false); inFlight.current = false }
   }
   async function decide(approve: boolean) {
-    if (!jwt || !request || inFlight.current) return
+    if (!jwt || !request || inFlight.current || (approve && directoryFailed)) return
     inFlight.current = true; setBusy(true); setError(false)
     try {
       await connectionRequest(jwt, "decision", { user_code: code.toUpperCase().trim(), approve,
@@ -78,9 +104,16 @@ function ConnectAgentContent() {
           {result === "approved" && <Field>
             <FieldLabel htmlFor="approved-message">{t("onboarding.connect.handoff")}</FieldLabel>
             <Textarea id="approved-message" readOnly rows={5} value={buildApprovedMessage(AUTH_BASE, code.toUpperCase().trim())} />
-            <Button variant="outline" onClick={() => {
-              void navigator.clipboard.writeText(buildApprovedMessage(AUTH_BASE, code.toUpperCase().trim()))
-                .then(() => setCopied(true), () => setCopied(false))
+            {copyFailed && <p role="alert">{t("onboarding.connect.handoffFailed")}</p>}
+            <Button variant="outline" onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(buildApprovedMessage(AUTH_BASE, code.toUpperCase().trim()))
+                setCopied(true)
+                setCopyFailed(false)
+              } catch {
+                setCopied(false)
+                setCopyFailed(true)
+              }
             }}>{t(copied ? "onboarding.connect.handoffCopied" : "onboarding.connect.handoffCopy")}</Button>
           </Field>}
           <Link to="/preferences/api-tokens?awaiting=1">{t("onboarding.connect.manage")}</Link>
@@ -88,20 +121,22 @@ function ConnectAgentContent() {
           <p>{t("onboarding.connect.account", { username: session.username })}</p>
           {!request ? <form onSubmit={e => { e.preventDefault(); void review() }}>
             <FieldGroup><Field><FieldLabel htmlFor="connection-code">{t("onboarding.connect.code")}</FieldLabel>
-              <Input id="connection-code" value={code} onChange={e => setCode(e.target.value)} autoComplete="off" maxLength={9} />
+              <Input id="connection-code" disabled={busy} value={code} onChange={e => setCode(e.target.value)} autoComplete="off" maxLength={9} />
             </Field><Button type="submit" disabled={busy || !code.trim()}>{t("onboarding.connect.review")}</Button></FieldGroup>
           </form> : <>
             <p>{t("onboarding.connect.agent", { name: request.agentName })}</p>
             <p className="text-sm text-muted-foreground">{t("onboarding.connect.unverified")}</p>
-            <FieldGroup>
+            {!directoryFailed && <FieldGroup>
               <AgentAccessFields access={access} requestedMode={request.mode} pinnedProjectId={pinnedProjectId} busy={busy}
                 askHint={t("onboarding.connect.ask")} actHint={t("onboarding.connect.act")} />
               <p className="text-sm text-muted-foreground">{t("onboarding.connect.expiry")}</p>
               <Field orientation="horizontal"><Checkbox id="confirm-code" checked={confirmed} onCheckedChange={v => setConfirmed(v === true)} />
                 <FieldLabel htmlFor="confirm-code">{t("onboarding.connect.confirm", { code })}</FieldLabel></Field>
-            </FieldGroup>
+            </FieldGroup>}
             <div className="flex gap-2">
-              <Button disabled={busy || !confirmed || !access.scopeChosen} onClick={() => void decide(true)}>{t("onboarding.connect.approve")}</Button>
+              {directoryFailed
+                ? <Button disabled={busy} onClick={() => void review()}>{t("common.retry")}</Button>
+                : <Button disabled={busy || !confirmed || !access.scopeChosen} onClick={() => void decide(true)}>{t("onboarding.connect.approve")}</Button>}
               <Button variant="outline" disabled={busy} onClick={() => void decide(false)}>{t("onboarding.connect.deny")}</Button>
             </div>
           </>}

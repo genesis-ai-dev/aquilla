@@ -11,9 +11,8 @@
 //
 // The access token is an ordinary API credential (same table, same revoke
 // button, with a saved organization allowlist and live-role checks on every call).
-// It does not expire and there is no refresh token — the same contract as the
-// device flow (agent-connect.ts), so a connected host keeps working until the
-// human revokes it under Preferences → API tokens.
+// New tokens last 90 days. Hosts reconnect through consent after expiry.
+// Existing credentials keep their original expiry, including null.
 //
 // AQU-2504 adds one opt-in beside the org picker: a platform admin with an
 // active step-up elevation may approve SUPPORT ACCESS instead of choosing orgs.
@@ -35,6 +34,7 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { z } from "zod"
+import { credentialMutation } from "../lib/account-mutation"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { hasActiveElevation } from "../middleware/platform-admin"
 import { ROLE, type AuthUser } from "../types"
@@ -54,6 +54,7 @@ type Mode = "ask" | "act"
 type Access = "read" | "write"
 
 const MCP_RESOURCE_SUFFIX = "/api/v1/external/mcp"
+const ACCESS_TOKEN_SECONDS = 90 * 24 * 60 * 60
 const CODE_TTL = "5 minutes"
 const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/
 
@@ -403,22 +404,22 @@ mcpOAuthPublicRoutes.post("/oauth/token", bodyLimit({ maxSize: 8192 }), noStore,
   // before the write token is minted, and attributed to the admin in the
   // event's provenance. See sync-worker/src/external/support-access.ts and
   // docs/decisions/0009-connector-support-access.md.
-  const credential = await db.prepare(
+  const credential = await credentialMutation(db, user, tx => tx.prepare(
     `WITH claimed AS (
        UPDATE mcp_oauth_codes SET status = 'consumed', credential_id = ?
-       WHERE code_hash = ? AND status = 'issued' AND expires_at > now()
+       WHERE code_hash = ? AND status = 'issued' AND expires_at > statement_timestamp()
        RETURNING user_id, client_name, mode, access, org_id, project_id, org_ids, resource, support_access
      ) INSERT INTO api_credentials
        (id, user_id, name, token_prefix, token_hash, mode, access, org_id, project_id, expires_at, org_ids,
         oauth_resource, support_access, support_access_until)
        SELECT ?, user_id, client_name, ?, ?, mode, access,
-              org_id, project_id, NULL, org_ids, COALESCE(resource, ?), support_access,
+              org_id, project_id, now() + (? || ' seconds')::interval, org_ids, COALESCE(resource, ?), support_access,
               CASE WHEN support_access THEN now() + (? || ' hours')::interval ELSE NULL END
        FROM claimed RETURNING id`,
   ).bind(credentialId, codeHash, credentialId, minted.tokenPrefix, minted.tokenHash,
-    oauthResourceFor(c.env, issuer), String(supportAccessHours(c.env))).first()
+    String(ACCESS_TOKEN_SECONDS), oauthResourceFor(c.env, issuer), String(supportAccessHours(c.env))).first())
   if (!credential) return invalidGrant()
-  return c.json({ access_token: minted.token, token_type: "Bearer", scope: row.mode })
+  return c.json({ access_token: minted.token, token_type: "Bearer", expires_in: ACCESS_TOKEN_SECONDS, scope: row.mode })
 })
 
 // ── Session surface for the SPA consent page ───────────────────────────────
@@ -513,12 +514,13 @@ mcpOAuthConsentRoutes.post("/decision", async (c) => {
     if (orgIds.some((id) => !eligible.has(id))) return c.json({ error: "scope_denied" }, 403)
   }
   const code = base64url(crypto.getRandomValues(new Uint8Array(32)))
-  await c.env.AQUILLA_PG.prepare(
+  const codeHash = await sha256Hex(code)
+  const issued = await credentialMutation(c.env.AQUILLA_PG, user, tx => tx.prepare(
     `INSERT INTO mcp_oauth_codes
        (code_hash, client_id, client_name, redirect_uri, code_challenge, resource,
         user_id, mode, access, org_ids, support_access, expires_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::text::jsonb, ?, now() + interval '${CODE_TTL}')`,
-  ).bind(await sha256Hex(code), v.client.clientId, v.client.clientName, input.redirect_uri,
+  ).bind(codeHash, v.client.clientId, v.client.clientName, input.redirect_uri,
     input.code_challenge ?? "", v.resource, String(user.id), mode,
     // AQU-2504 (writes): support access no longer forces 'read'. Writes are
     // required — support often needs to change things — and a support engineer
@@ -526,8 +528,14 @@ mcpOAuthConsentRoutes.post("/decision", async (c) => {
     // The cross-tenant reach is bounded by the support window and the live
     // `platform_admins` row, not by a read-only ceiling.
     access,
-    supportAccess ? null : JSON.stringify(orgIds), supportAccess).run()
+    supportAccess ? null : JSON.stringify(orgIds), supportAccess).run())
+  if (!issued) return c.json({ error: "invalid_token" }, 401)
   // Bounded retention; codes are useless minutes after issue.
-  await c.env.AQUILLA_PG.prepare("DELETE FROM mcp_oauth_codes WHERE expires_at < now() - interval '1 day'").run()
+  // The grant has committed. A later request can retry housekeeping.
+  try {
+    await c.env.AQUILLA_PG.prepare("DELETE FROM mcp_oauth_codes WHERE expires_at < now() - interval '1 day'").run()
+  } catch {
+    console.warn("[mcp-oauth] expired grant cleanup failed")
+  }
   return c.json({ redirect: buildRedirect(input.redirect_uri, { code, state: input.state, iss: issuer }) })
 })

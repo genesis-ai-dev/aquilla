@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
+import { listMyOrgs } from "@/lib/frontier/orgs"
 import { ConnectAgent } from "./ConnectAgent"
 import { connectionRequest } from "@/lib/sync/agent-connect"
 import { pickSelectOption } from "@/test-utils/select"
@@ -17,10 +18,10 @@ vi.mock("@/lib/sync/cloud-projects", async (importActual) => ({
     { id: "helper", name: "Contributor project", role: { level: 400 } },
   ] }),
 }))
-vi.mock("@/lib/frontier/orgs", () => ({ listMyOrgs: async () => [
+vi.mock("@/lib/frontier/orgs", () => ({ listMyOrgs: vi.fn(async () => [
   { id: 1, name: "Come and See", role: { level: 700 } },
   { id: 2, name: "Guest org", role: { level: 100 } },
-] }))
+]) }))
 const api = vi.mocked(connectionRequest)
 const request = { agentName: "My agent", mode: "ask", requestedProjectId: "p", expiresAt: "2030-01-01" }
 const mount = () => render(<MemoryRouter initialEntries={["/connect-agent#user_code=ABCD-EFGH"]}><ConnectAgent /></MemoryRouter>)
@@ -124,4 +125,55 @@ describe("agent consent", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Act/ }))
     await waitFor(() => expect(authorize).toBeDisabled())
   })
+})
+
+it("locks the reviewed code while the request is loading", async () => {
+  api.mockReturnValueOnce(new Promise(() => {}))
+  mount()
+  fireEvent.click(screen.getByRole("button", { name: "Review request" }))
+  expect(screen.getByRole("textbox")).toBeDisabled()
+})
+
+it("returns to code entry if a device request expires during review", async () => {
+  vi.useFakeTimers()
+  try {
+    api.mockResolvedValueOnce({ ...request, expiresAt: new Date(Date.now() + 10000).toISOString() })
+    mount()
+    fireEvent.click(screen.getByRole("button", { name: "Review request" }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    fireEvent.click(screen.getByRole("checkbox"))
+    await act(async () => { await vi.advanceTimersByTimeAsync(11000) })
+    expect(screen.queryByRole("button", { name: "Authorize agent" })).toBeNull()
+    expect(screen.getByRole("textbox")).toHaveValue("")
+    expect(screen.getByRole("alert")).toHaveTextContent("expired")
+  } finally { vi.useRealTimers() }
+})
+
+it("lets an owner deny a pending request even during a directory outage", async () => {
+  vi.mocked(listMyOrgs).mockRejectedValueOnce(new Error("offline"))
+  mount()
+  fireEvent.click(screen.getByRole("button", { name: "Review request" }))
+  await screen.findByRole("alert")
+  expect(screen.queryByRole("button", { name: "Authorize agent" })).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Deny access" }))
+  await waitFor(() => expect(api).toHaveBeenLastCalledWith("jwt", "decision", { user_code: "ABCD-EFGH", approve: false }))
+})
+
+it("shows a manual copy fallback if the approval message cannot go on the clipboard", async () => {
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } })
+  const authorize = await review()
+  fireEvent.click(screen.getByRole("checkbox"))
+  api.mockResolvedValueOnce({ status: "approved" })
+  fireEvent.click(authorize)
+  await screen.findByRole("status")
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /copy/i })) })
+  expect(screen.getByRole("alert")).toHaveTextContent(/could not copy/i)
+})
+
+it("keeps a still-valid device request reviewable when the local clock is fast", async () => {
+  const data = { ...request, expiresAt: new Date(Date.now() - 60000).toISOString(), localDeadline: Date.now() + 60000 }
+  api.mockResolvedValueOnce(data)
+  mount()
+  fireEvent.click(screen.getByRole("button", { name: "Review request" }))
+  expect(await screen.findByRole("checkbox")).toBeInTheDocument()
 })

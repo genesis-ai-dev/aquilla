@@ -197,9 +197,12 @@ test("token reminders stay dismissed after reload and return at the next milesto
     await expect(banner).toHaveCount(0)
     // Move past the owner-wide daily limit so it cannot mask missing per-token writes.
     await db.prepare("UPDATE token_reminder_state SET dismissed_at = now() - interval '25 hours' WHERE user_id = (SELECT id FROM users WHERE username = 'alice')").run()
-    const loaded = alice.waitForResponse(r => r.url().endsWith("/credentials/next-expiry") && r.request().method() === "GET")
-    await alice.reload()
-    expect(await (await loaded).json()).toEqual({ next: null })
+    expect(await next()).toEqual({ next: null })
+    // Dismiss also fires a refresh. Listen only after the new document commits
+    // so that the outgoing page's response cannot satisfy this assertion.
+    await alice.reload({ waitUntil: "commit" })
+    const loaded = await alice.waitForResponse(r => r.url().endsWith("/credentials/next-expiry") && r.request().method() === "GET")
+    expect(await loaded.json()).toEqual({ next: null })
     await expect(banner).toHaveCount(0)
     await db.prepare("UPDATE api_credentials SET expires_at = now() + interval '12 hours' WHERE id = ?").bind(upcoming.id).run()
     expect(await next()).toMatchObject({ next: { id: upcoming.id, days: 1 } })

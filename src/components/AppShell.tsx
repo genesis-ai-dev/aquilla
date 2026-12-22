@@ -78,6 +78,12 @@ function readStoredDockWidth(storageKey: string | undefined, fallback = DOCK_DEF
   return fallback
 }
 
+function isInside(el: Element | null, at: { x: number; y: number } | null): boolean {
+  if (!el || !at) return false
+  const rect = el.getBoundingClientRect()
+  return at.x >= rect.left && at.x <= rect.right && at.y >= rect.top && at.y <= rect.bottom
+}
+
 function writeStoredDockWidth(storageKey: string | undefined, width: number) {
   if (!storageKey) return
   try {
@@ -303,9 +309,7 @@ export function AppShell({
   }, [peeking, stripMode])
   useLayoutEffect(() => {
     if (!stripMode || peeking) return
-    const at = pointerRef.current
-    const rect = stripRef.current?.getBoundingClientRect()
-    if (at && rect && at.x >= rect.left && at.x <= rect.right && at.y >= rect.top && at.y <= rect.bottom) {
+    if (isInside(stripRef.current, pointerRef.current)) {
       heldBackRef.current = true
       clearPeekTimer()
     }
@@ -315,7 +319,8 @@ export function AppShell({
     const onMove = (event: PointerEvent) => {
       if (event.pointerType !== "mouse") return
       pointerRef.current = { x: event.clientX, y: event.clientY }
-      if (heldBackRef.current && !stripRef.current?.contains(event.target as Node)) heldBackRef.current = false
+      // By position: while the handle is dragged it is the target of every move.
+      if (heldBackRef.current && !isInside(stripRef.current, pointerRef.current)) heldBackRef.current = false
     }
     const onDown = (event: PointerEvent) => {
       mouseDownRef.current = true
@@ -333,9 +338,7 @@ export function AppShell({
       }
       if (!pressedInDockRef.current) return
       pressedInDockRef.current = false
-      const rect = overlayRef.current?.getBoundingClientRect()
-      const inside = rect && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom
-      if (!inside) schedulePeek(false, PEEK_CLOSE_DELAY_MS)
+      if (!isInside(overlayRef.current, { x: event.clientX, y: event.clientY })) schedulePeek(false, PEEK_CLOSE_DELAY_MS)
     }
     document.addEventListener("pointermove", onMove, true)
     document.addEventListener("pointerdown", onDown, true)

@@ -2304,14 +2304,16 @@ export function TimelineEditor({
     setGutterCollapsed(loadGutterCollapsed(fileId))
   }, [fileId])
 
-  // Writing it back. Its own effect rather than a write inside the toggle
-  // handler, so the value on disk is always the value on screen — including
-  // the one the line above just loaded, which a handler-only write would never
-  // see. `saveGutterCollapsed` no-ops on the default, so this leaves no key
-  // behind for a file nobody ever collapsed.
-  useEffect(() => {
-    saveGutterCollapsed(fileId, gutterCollapsed)
-  }, [fileId, gutterCollapsed])
+  // Written back only when the person toggles it (the menu item below), never
+  // for a loaded or default value: a file nobody toggled keeps starting from
+  // its window's width (q331: collapsed below 1024px).
+  const toggleGutterCollapsed = useCallback(
+    (collapsed: boolean) => {
+      setGutterCollapsed(collapsed)
+      saveGutterCollapsed(fileId, collapsed)
+    },
+    [fileId],
+  )
 
   // Round 7 (SUB-44): transport keys while the timeline is on screen.
   // Space = play/pause the QUEUE; Cmd/Ctrl+Enter = back to the very start.
@@ -5598,7 +5600,7 @@ export function TimelineEditor({
           the layout, so it is a setting beside the others. */}
       <DropdownMenuCheckboxItem
         checked={!gutterCollapsed}
-        onCheckedChange={(on) => setGutterCollapsed(!on)}
+        onCheckedChange={(on) => toggleGutterCollapsed(!on)}
         data-testid="tl-gutter-toggle"
       >
         <Rows3 />
@@ -6305,6 +6307,7 @@ export function TimelineEditor({
                   <PanelControlButtons
                     region="tl"
                     controls={layoutControls}
+                    inCorner
                     leading={gutterCollapsed ? undefined : addTrackMenu}
                     // The narrow gutter has room for two squares: Full screen
                     // and the ⋯, which carries Fold too.
@@ -6319,7 +6322,7 @@ export function TimelineEditor({
                     }
                   />
                 ) : (
-                  <div className="ms-auto flex items-center gap-px">
+                  <div className="ms-auto flex items-center gap-px pointer-coarse:gap-2">
                     {gutterCollapsed ? null : addTrackMenu}
                     <TimelineMenu settings={<>{gutterCollapsed ? addTrackMenuItems : null}{compactEditItems}{timelineSettings}</>} />
                   </div>

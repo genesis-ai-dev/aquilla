@@ -551,7 +551,7 @@ import { OfflineBanner as OfflineBannerImpl } from "./OfflineBanner"
 import { LinkSeedFailedBanner } from "./LinkSeedFailedNotice"
 import { useProjectLifecycle } from "@/hooks/useProjectLifecycle"
 import { restoreProject } from "@/lib/store/project-index"
-import { AppShell, useIsLgUp } from "./AppShell"
+import { AppShell, useIsDockPinned } from "./AppShell"
 import { SignedOutWorkspace } from "./org/SignedOutWorkspace"
 import { OrgBreadcrumb } from "./org/OrgBreadcrumb"
 import { WorkspaceHeader } from "./WorkspaceHeader"
@@ -1904,13 +1904,14 @@ export function ProjectWorkspace() {
     showDockTabProgrammatically("files")
     fileFilterFocus.request()
   }, [fileFilterFocus, showDockTabProgrammatically])
-  const lgUp = useIsLgUp()
+  // q332: pinned from lg up, but a touch screen below 1280px gets the sheet.
+  const dockPinned = useIsDockPinned()
   // The mobile sheet is an overlay, not a rail — keep a tab selected so the
   // sheet opens onto the files list instead of a 40px icon strip. (The Agent
   // tab is allowed on mobile: the team conversations list is single-column.)
   useEffect(() => {
-    if (!lgUp && dockTab === null) setDockTab("files")
-  }, [lgUp, dockTab])
+    if (!dockPinned && dockTab === null) setDockTab("files")
+  }, [dockPinned, dockTab])
   // Back to editor and file-tab navigation retain the Agent tab; only its × closes it.
   const [agentTabOpen, setAgentTabOpen] = useState(
     () => centerSurface === "agent" || readAgentTabOpen(projectId),
@@ -17193,8 +17194,8 @@ export function ProjectWorkspace() {
   // film and the text in the two areas below it, each foldable to nothing,
   // movable, and able to take the whole view — per person, per file.
   const dockLeft = useMemo(
-    () => ({ tab: dockTab, isRail: lgUp, setTab: (tab: string | null) => setDockTab(tab as typeof dockTab) }),
-    [dockTab, lgUp, setDockTab],
+    () => ({ tab: dockTab, isRail: dockPinned, setTab: (tab: string | null) => setDockTab(tab as typeof dockTab) }),
+    [dockTab, dockPinned, setDockTab],
   )
   const dock = useMediaDock({
     fileId: activeFileId,
@@ -21505,7 +21506,7 @@ export function ProjectWorkspace() {
         dockStorageKey={dockTab === "voices" ? `${projectId}:voices` : projectId}
         dockDefaultWidth={dockTab === "voices" ? VOICES_DOCK_DEFAULT_WIDTH : undefined}
         logoAccessory={
-          dockTab !== null && lgUp ? (
+          dockTab !== null && dockPinned ? (
             <AppTooltip content={t("nav.dock.hidePanel")} side="bottom">
               <Button
                 type="button"

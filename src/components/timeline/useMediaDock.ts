@@ -61,6 +61,10 @@ import {
 import type { StartingLayout } from "./media-layout-start"
 import {
   clearStoredTimelinePaneHeight,
+  fitTimelinePaneHeight,
+  fittedTimelinePaneHeight,
+  hasStoredTimelinePaneHeight,
+  noteFittedTimelinePaneHeight,
   MEDIA_BODY_MIN_HEIGHT,
   readStoredTimelinePaneHeight,
   TIMELINE_PANE_MAX_SHARE,
@@ -190,6 +194,20 @@ function moveKeepingScroll(root: HTMLElement, into: HTMLElement): void {
   }
 }
 
+/**
+ * q329: whether a gesture's end leaves the timeline at a height the person
+ * chose. Never while the file has no fit yet (nothing to tell it from), and
+ * never within a couple of pixels of its fit: a gesture on another divider
+ * (the film's) settles every panel, the timeline included, at about the same
+ * height, and must not freeze the fit. Already stored: the person chose.
+ */
+export function timelineDividerMoved(fileId: string | null, tlPx: number): boolean {
+  if (!fileId) return false
+  if (hasStoredTimelinePaneHeight(fileId)) return true
+  const fitted = fittedTimelinePaneHeight(fileId)
+  return fitted !== undefined && Math.abs(tlPx - fitted) > 2
+}
+
 export function useMediaDock(input: UseMediaDockInput) {
   const { fileId, timelineStacked, filmPresent, start, left, onBeforeHideText, covered = false } = input
   const presence = useMemo(() => ({ film: filmPresent }), [filmPresent])
@@ -253,7 +271,10 @@ export function useMediaDock(input: UseMediaDockInput) {
   /** The film's area: the one whose width is remembered, while both areas show. */
   const filmArea: DockArea | null =
     view.isOpen("ll") && view.isOpen("lr") ? (view.areaOf("film") && view.present.includes("film") ? view.areaOf("film") : null) : null
-  const tlHeight = () => readStoredTimelinePaneHeight(fileId ?? "", start.timelineHeight)
+  // The person's own height, else this file's last fit to its tracks (q329),
+  // else the kind's starting height until the first fit.
+  const tlHeight = () =>
+    readStoredTimelinePaneHeight(fileId ?? "", (fileId ? fittedTimelinePaneHeight(fileId) : undefined) ?? start.timelineHeight)
   const filmWidth = () => readStoredVideoPaneWidth(fileId, start.videoWidth)
 
   const safeSize = useCallback((region: DockRegion | "body"): number | null => {
@@ -617,7 +638,7 @@ export function useMediaDock(input: UseMediaDockInput) {
         return
       }
       const tl = lastOpenRef.current.tl
-      if (tl && view.isOpen("tl") && view.bodyOpen) writeStoredTimelinePaneHeight(fileId ?? "", tl)
+      if (tl && view.isOpen("tl") && view.bodyOpen && timelineDividerMoved(fileId, tl)) writeStoredTimelinePaneHeight(fileId ?? "", tl)
       const fw = filmArea ? lastOpenRef.current[filmArea] : undefined
       if (fw && filmArea) writeStoredVideoPaneWidth(fileId, fw)
     },
@@ -723,6 +744,82 @@ export function useMediaDock(input: UseMediaDockInput) {
     return () => cancelAnimationFrame(frame)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per file / lens, not per fold
   }, [fileId, timelineStacked, filmPresent])
+
+  /**
+   * q329 (Sam, Dec 20): until the person drags the divider on this file, the
+   * timeline ends a little below its last track, on every screen, and follows
+   * the tracks as they are added, removed or made taller. Measured, not
+   * computed: the ruler and the tracks are the timeline's canvas, and the
+   * difference between it and the part of the panel it scrolls in is exactly
+   * the empty space (or the overflow) to take away (or add).
+   *
+   * Only the canvas is watched, never the panel itself, so a drag in progress
+   * is never pulled back: the drag's end stores the person's height, and from
+   * then on this stands down for that file ("Reset layout" brings it back).
+   */
+  const fitTimeline = useCallback(() => {
+    const { view: v, timelineStacked: stacked } = latest.current
+    if (!stacked || !v.isOpen("tl") || !v.bodyOpen) return
+    if (!fileId || hasStoredTimelinePaneHeight(fileId)) return
+    const root = timelineContentRef.current
+    const scroll = root?.querySelector<HTMLElement>('[data-testid="tl-scroll"]')
+    const canvas = scroll?.querySelector<HTMLElement>('[data-testid="tl-canvas"]')
+    const current = safeSize("tl")
+    const body = safeSize("body")
+    if (!scroll || !canvas || current === null || body === null || scroll.clientHeight === 0) return
+    const next = fitTimelinePaneHeight({
+      currentPx: current,
+      contentPx: canvas.offsetHeight,
+      viewportPx: scroll.clientHeight,
+      groupPx: current + body,
+    })
+    if (next === null) return
+    const id = fileId
+    noteFittedTimelinePaneHeight(id, next)
+    if (Math.abs(next - current) > 1) safeResize("tl", next)
+    // Note where the group actually settled it (its own rules can move it a
+    // pixel or two), so a later gesture elsewhere is not read as a choice.
+    requestAnimationFrame(() => {
+      const settled = safeSize("tl")
+      if (settled !== null && settled > 0) noteFittedTimelinePaneHeight(id, settled)
+    })
+  }, [fileId, safeResize, safeSize])
+
+  useEffect(() => {
+    if (!timelineStacked || !fileId) return
+    let observer: ResizeObserver | null = null
+    let retry: ReturnType<typeof setTimeout> | null = null
+    let frame = 0
+    let tries = 0
+    // After the sizes above have gone on (they run on the next frame).
+    const soon = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(fitTimeline)
+      })
+    }
+    const watch = () => {
+      const canvas = timelineContentRef.current?.querySelector<HTMLElement>('[data-testid="tl-canvas"]')
+      if (!canvas) {
+        // The tracks render after the file's audio loads.
+        if (tries++ < 40) retry = setTimeout(watch, 250)
+        return
+      }
+      if (typeof ResizeObserver !== "undefined") {
+        observer = new ResizeObserver(soon)
+        observer.observe(canvas)
+      }
+      soon()
+    }
+    watch()
+    window.addEventListener("resize", soon)
+    return () => {
+      observer?.disconnect()
+      if (retry) clearTimeout(retry)
+      cancelAnimationFrame(frame)
+      window.removeEventListener("resize", soon)
+    }
+  }, [fileId, timelineStacked, filmPresent, layout, fitTimeline])
 
   // ——— The Panels menu, and the keyboard
 

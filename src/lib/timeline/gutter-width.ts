@@ -14,9 +14,9 @@
 // generates plus a dot, a speaker and the `⋯` with room to spare;
 // collapsed keeps only the glyphs that stay meaningful without words.
 //
-// DEFAULT EXPANDED. The names are the reason the gutter exists, and a file that
-// opened with every track anonymous would read as broken rather than as tidy.
-// Collapsing is the deliberate act; the default is the informative state.
+// DEFAULT EXPANDED on a wide window. The names are the reason the gutter exists,
+// and a file that opened with every track anonymous would read as broken rather
+// than as tidy. Below 1024px it starts collapsed instead (q331, below).
 
 /**
  * The strip: a colour dot (or a folder's triangle) and a speaker, and nothing
@@ -52,27 +52,39 @@ const KEY_PREFIX = "aquilla:tlGutterCollapsed:"
 
 const keyFor = (fileId: string) => `${KEY_PREFIX}${fileId}`
 
-/** Is this person's gutter collapsed on this file? False for anything that is
- *  not an explicit yes — private mode, a cleared store, a corrupt value — which
- *  is the state that hides no name from anybody. */
-export function loadGutterCollapsed(fileId: string | null | undefined): boolean {
-  if (!fileId) return false
-  try {
-    return localStorage.getItem(keyFor(fileId)) === "1"
-  } catch {
-    return false
-  }
+/**
+ * q331 (Sam, Dec 20): on a screen narrower than 1024px (an iPad upright, 820;
+ * an iPad mini, 744) the names take a third of the timeline, so a file nobody
+ * has toggled STARTS collapsed there. Wider windows start expanded, as above.
+ */
+export const GUTTER_START_COLLAPSED_BELOW_PX = 1024
+
+/** The state a file starts in when this person has never toggled its gutter. */
+export function defaultGutterCollapsed(windowWidth: number | null = typeof window === "undefined" ? null : window.innerWidth): boolean {
+  return windowWidth != null && windowWidth < GUTTER_START_COLLAPSED_BELOW_PX
 }
 
+/** Is this person's gutter collapsed on this file? Their own last toggle ("1"
+ *  collapsed, "0" expanded) wins; anything else (never toggled, private mode,
+ *  a cleared store, a corrupt value) is the default for this window's width. */
+export function loadGutterCollapsed(fileId: string | null | undefined, fallback: boolean = defaultGutterCollapsed()): boolean {
+  if (!fileId) return fallback
+  try {
+    const v = localStorage.getItem(keyFor(fileId))
+    if (v === "1") return true
+    if (v === "0") return false
+  } catch {
+    /* private mode */
+  }
+  return fallback
+}
+
+/** A person's toggle. Written only when they toggle, never for a default, so a
+ *  file nobody touched keeps following the window's width. */
 export function saveGutterCollapsed(fileId: string | null | undefined, collapsed: boolean): void {
   if (!fileId) return
   try {
-    // Expanded REMOVES the key rather than writing "0": it is the default, so
-    // storing it says nothing, and this keeps a browser from accumulating a row
-    // per file anyone ever scrolled past. Same rule as the folder-collapse set
-    // beside it.
-    if (collapsed) localStorage.setItem(keyFor(fileId), "1")
-    else localStorage.removeItem(keyFor(fileId))
+    localStorage.setItem(keyFor(fileId), collapsed ? "1" : "0")
   } catch {
     /* private mode — just won't persist */
   }

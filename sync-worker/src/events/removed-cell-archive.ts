@@ -70,6 +70,7 @@ export const CELLS_RESTORE_COLUMNS = [
   'upstream_cell_id',
   'lane_id',
   'hidden_at',
+  'pulled_text',
 ] as const
 
 /** Tables restored row-for-row from the archive (no generated columns). */

@@ -132,6 +132,8 @@ export async function isUserInsertedCell(
  */
 export function isLockedTimingEvent(kind: string, payload: unknown): boolean {
   if (kind === 'cell.retime') return true
+  // The record of a timebase correction travels with its retimes.
+  if (kind === 'file.timebase.set') return true
   if (kind !== 'cell.lane.retime') return false
   const p = payload as { subtitleStartMs?: unknown; subtitleEndMs?: unknown } | null | undefined
   return p?.subtitleStartMs !== undefined || p?.subtitleEndMs !== undefined

@@ -250,7 +250,7 @@ describe("the audio character sheet", () => {
     ).then(async ({ onConfirmAudio }) => {
       await waitFor(() =>
         expect(screen.getByTestId("import-characters-summary")).toHaveTextContent(
-          "2 heard lines get a character",
+          "2 cues get a character",
         ),
       )
       fireEvent.click(screen.getByTestId("import-characters-confirm"))
@@ -300,7 +300,7 @@ describe("the audio character sheet", () => {
     await waitFor(() =>
       expect(screen.getByTestId("import-characters-mismatch")).toBeInTheDocument(),
     )
-    expect(screen.getByTestId("import-characters-mismatch")).toHaveTextContent("heard line")
+    expect(screen.getByTestId("import-characters-mismatch")).toHaveTextContent("match no cue")
     fireEvent.click(screen.getByTestId("import-characters-confirm"))
     expect(onConfirmAudio).not.toHaveBeenCalled()
   })
@@ -413,7 +413,7 @@ describe("clearing a sheet", () => {
     )
     fireEvent.click(screen.getByTestId("import-characters-clear-subtitle"))
     expect(screen.getByTestId("import-characters-clear-subtitle-confirm")).toHaveTextContent(
-      /heard lines read their characters from these, so they go blank as well/,
+      /cues read their characters from these, so they go blank as well/,
     )
     unmount()
 
@@ -549,7 +549,7 @@ describe("a dropped sheet, with both sheets possible", () => {
     )], "audio-characters.csv", { type: "text/csv" })
     fireEvent.drop(screen.getByTestId("import-characters-drop"), { dataTransfer: { files: [file] } })
     await waitFor(() =>
-      expect(screen.getByTestId("import-characters-summary")).toHaveTextContent("2 heard lines get a character"))
+      expect(screen.getByTestId("import-characters-summary")).toHaveTextContent("2 cues get a character"))
     expect(screen.queryByTestId("import-characters-wrongkind")).toBeNull()
   })
 })

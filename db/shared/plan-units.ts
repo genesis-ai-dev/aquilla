@@ -24,6 +24,7 @@
 import { countedFileSql } from "./counted-files"
 import type { AquillaDb, AquillaStatement } from "../shim/postgres"
 import { laneIndependentProgressSql } from "./lane-sql"
+import { fileDeliversSql } from "../../src/lib/lanes/lane-delivers"
 
 /**
  * Which files can hold plan units.
@@ -255,7 +256,8 @@ export function readPlanUnitsSql(extraScope = ""): string {
             -- last_edit_at; for a language that counts its recordings, the
             -- unit's row (and its cue sheet's) restamp on every recompute and
             -- stand in. A Text language's clock is exactly what it was.
-            CASE WHEN (SELECT w.delivers FROM want_lane w WHERE w.project_id = u.project_id)
+            -- Question 276: by what the FILE delivers, its own over the language's.
+            CASE WHEN ${fileDeliversSql("u.file_meta", "(SELECT w.delivers FROM want_lane w WHERE w.project_id = u.project_id)")}
                         IN ('audio', 'text_and_audio')
                  THEN NULLIF(GREATEST(COALESCE(pl.last_edit_at, pd.last_edit_at, 0),
                                       COALESCE(pl.updated_at, 0), COALESCE(psl.updated_at, 0)), 0)

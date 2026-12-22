@@ -223,6 +223,13 @@ and `--throttle 1` makes it redundant, so it is skipped then too.
 **A budget is lowered when a change improves the number, and never raised to make a change
 pass.** Raising one is a person's decision, made in a PR that says why.
 
+## Compiled components
+
+The run also fails when the React Compiler skipped `EditorTable`, `EditorRow` or
+`TranslatedEditor` (`lib/compiled-components.ts` reads the build). A skip is silent, and the 25%
+count headroom hid one for four weeks. To see the reason, run the compiler on the file with a
+`logger` (`babel-plugin-react-compiler`, `logger.logEvent`); backlog item 8 lists the usual ones.
+
 ## Finding the cause
 
 The report says *what* rendered. To see *why*, in order of cost:

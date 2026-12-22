@@ -125,6 +125,9 @@ export async function fetchProjectFiles(
      * pins the counts to its bridge / only lane as it always has.
      */
     lane?: string
+    /** COMEANDSEE slice 2: also list each episode's Dub (the audio cue files),
+     *  for their own progress bars. An older worker ignores it. */
+    dubs?: boolean
   } = {},
 ): Promise<FileSummary[]> {
   const base = `${syncWorkerHttpOrigin()}/api/v1/projects/${encodeURIComponent(projectId)}/files`
@@ -136,6 +139,7 @@ export async function fetchProjectFiles(
     if (cursor) params.set("cursor", cursor)
     if (opts.extensionData) params.set("extensionData", "1")
     if (opts.lane) params.set("lane", opts.lane)
+    if (opts.dubs) params.set("dubs", "1")
     const res = await observedSyncFetch(`${base}?${params.toString()}`, fetchInit(jwt))
     const body: { files: FileSummary[]; nextCursor?: string | null } = await readJson(res)
     for (const f of body.files) {

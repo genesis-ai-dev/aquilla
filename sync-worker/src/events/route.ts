@@ -384,21 +384,29 @@ interface CellKey {
   cellId: string
 }
 
-function cellKeyOf(projectId: string, fileId: string, cellId: string): string {
-  return `${projectId}\0${fileId}\0${cellId}`
+/**
+ * AQU-2459 Phase B: the kinds whose projection UPDATEs the cell's
+ * `side = 'source'` row, so on a virtual source file (no source rows until
+ * one is touched) the row must be seeded from the manifest first. A character
+ * (`cast.assign`, from a character sheet, a Dub taking its subtitles'
+ * characters, or the cast picker) and a typed label (`cell.label.set`) write
+ * that row too; without the seed they were accepted and then lost.
+ */
+export function seedsVirtualSourceRow(kind: string): boolean {
+  if (kind.startsWith('source.cell.')) return kind !== 'source.cell.create'
+  return (
+    kind === 'cell.audio.attach' ||
+    kind === 'cast.assign' ||
+    kind === 'cell.label.set' ||
+    // Timing edits write the source-side row too: without it a moved line
+    // (or one lane's timing) on a freshly imported file is lost on reload.
+    kind === 'cell.retime' ||
+    kind === 'cell.lane.retime'
+  )
 }
 
-/**
- * Kinds whose projection writes `UPDATE cells ... WHERE side = 'source'`.
- * On a virtual source file that row is not in Postgres until this request
- * seeds it from the manifest. `cast.assign` and `cell.label.set` do not
- * start with `source.cell.`, so they used to match zero rows: the event
- * was logged, the cast was saved, and the line stayed unassigned (AQU-2876).
- */
-function eventSeedsVirtualSourceRow(kind: string): boolean {
-  if (kind === 'source.cell.create') return false
-  if (kind.startsWith('source.cell.')) return true
-  return kind === 'cell.audio.attach' || kind === 'cast.assign' || kind === 'cell.label.set'
+function cellKeyOf(projectId: string, fileId: string, cellId: string): string {
+  return `${projectId}\0${fileId}\0${cellId}`
 }
 
 /**
@@ -1206,10 +1214,10 @@ export async function handleEventsWriteRequest(
       chainCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
     }
     // AQU-2459 Phase B: non-chained source mutations (e.g. source.cell.visibility.set,
-    // source.cell.metadata.patch, source.cell.reanchor, cell.audio.attach,
-    // cast.assign, cell.label.set) still UPDATE cells WHERE side = 'source'
-    // and must materialize a sparse overlay row when the file is virtual.
-    if (typeof e.kind === 'string' && eventSeedsVirtualSourceRow(e.kind)) {
+    // source.cell.metadata.patch, source.cell.reanchor, cell.audio.attach) still
+    // UPDATE cells WHERE side = 'source' and must materialize a sparse overlay
+    // row when the file is virtual.
+    if (typeof e.kind === 'string' && seedsVirtualSourceRow(e.kind)) {
       virtualSeedCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
     }
     // FRO-476: local source.cell.commit is the kind the live-mode lock
@@ -2238,7 +2246,7 @@ export async function handleEventsWriteRequest(
       updateProjection &&
       rawEvent.fileId &&
       rawEvent.cellId &&
-      eventSeedsVirtualSourceRow(rawEvent.kind)
+      seedsVirtualSourceRow(rawEvent.kind)
     ) {
       const ck = cellKeyOf(rawEvent.projectId, rawEvent.fileId, rawEvent.cellId)
       if (unmaterializedVirtualSources.has(ck)) {

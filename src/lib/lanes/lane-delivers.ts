@@ -36,6 +36,45 @@ export function parseLaneDelivers(raw: unknown): LaneDelivers | null {
 }
 
 /**
+ * THE file rule (question 276, Sam, Dec 10): a file delivers its own Delivers
+ * when it has one, else its language's — the way a project overrides its
+ * organization's defaults. Every reader that counts a file goes through this
+ * (or `fileDeliversSql`, its SQL twin), client and server alike.
+ */
+export function effectiveDelivers(own: unknown, language: LaneDelivers | null | undefined): LaneDelivers | null {
+  return parseLaneDelivers(own) ?? language ?? null
+}
+
+/** A file's own Delivers from its `files.meta` (a JSON string or object), or null. */
+export function fileMetaDelivers(meta: unknown): LaneDelivers | null {
+  let value: unknown = meta
+  if (typeof meta === "string") {
+    try {
+      value = JSON.parse(meta)
+    } catch {
+      return null
+    }
+  }
+  if (!value || typeof value !== "object") return null
+  return parseLaneDelivers((value as { delivers?: unknown }).delivers)
+}
+
+/**
+ * SQL: a file's own Delivers from its `meta` column (`metaCol`), or NULL.
+ * Read by pattern, not by a JSON cast: one file whose meta will not parse must
+ * not fail the whole board (the plan route's own folder read tolerates it too).
+ * `file.delivers.set` writes the key as a plain string, so the pattern is exact.
+ */
+export function fileOwnDeliversSql(metaCol: string): string {
+  return `substring(${metaCol} from '"delivers"\\s*:\\s*"(text_and_audio|text|audio)"')`
+}
+
+/** SQL twin of `effectiveDelivers`: the file's own Delivers, else the language's (`laneDeliversSql`). */
+export function fileDeliversSql(metaCol: string, laneDeliversSql: string): string {
+  return `COALESCE(${fileOwnDeliversSql(metaCol)}, ${laneDeliversSql})`
+}
+
+/**
  * A lane row's choice as the client receives it. A server that predates
  * migration 0187 sends no `delivers` at all; there, "Records audio" off was
  * Text, and on was a language nobody has chosen for yet, exactly what the

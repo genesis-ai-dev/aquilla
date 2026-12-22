@@ -33,7 +33,7 @@ ChatGPT ──POST /sync/api/v1/external/mcp (no token)──▶ sync-worker
         ──browser: /identity/oauth/authorize?… ──302──▶ https://aquilla.app/oauth/consent?…
                      SPA: sign in, POST /api/v2/mcp-oauth/request, then /decision
         ◀─browser: redirect_uri?code=…&state=…&iss=https://api.aquilla.app/identity
-        ──POST /identity/oauth/token (code + code_verifier)──▶ { access_token: "aqk_…", token_type: "Bearer", scope: "act" }
+        ──POST /identity/oauth/token (code + code_verifier)──▶ { access_token: "aqk_…", token_type: "Bearer", expires_in: 7776000, scope: "act" }
         ──POST /sync/api/v1/external/mcp  Authorization: Bearer aqk_…──▶ tools
 ```
 
@@ -42,9 +42,10 @@ Design decisions:
 - **The access token is an ordinary `aqk_` API credential.** Same table, same
   live-role check on every call, same revoke button. The saved organization
   allowlist also intersects live organization membership on every request.
-- **No expiry, no refresh token** — the same contract as the device flow
-  (`docs/AGENT-CONNECTION.md`): a connected host keeps working until the human
-  revokes it.
+- **New OAuth access tokens last 90 days.** Reconnect Aquilla in ChatGPT
+  when the token expires or is revoked. Aquilla issues no refresh token.
+  Existing tokens keep their original expiry settings. The separate
+  [device flow](AGENT-CONNECTION.md) is unchanged.
 - **Client registration is by URL (Client ID Metadata Documents).** ChatGPT's
   client id is `https://chatgpt.com/oauth/client.json`; the identity worker
   fetches it and trusts only the `redirect_uris` it lists. There is no dynamic

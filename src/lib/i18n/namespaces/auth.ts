@@ -237,6 +237,10 @@ export const auth = defineNamespace({
     "auth.resetPassword.setupTitle": "Choose your password",
     "auth.resetPassword.accountPrefix": "Account:",
     "auth.resetPassword.verifyingLink": "Verifying link…",
+    "auth.resetPassword.saved": "Your new password is saved",
+    "auth.resetPassword.loginAgain": "We couldn’t log you in automatically. Log in with your new password.",
+    "auth.resetPassword.tokenWarning": "Resetting your password revokes all your API tokens. You’ll need to reconnect agents and replace personal tokens in Preferences → API tokens.",
+    "auth.resetPassword.tokensRevoked": "API tokens revoked. Reconnect agents and replace personal tokens in Preferences → API tokens.",
     "auth.resetPassword.newPasswordLabel": "New password",
     "auth.resetPassword.checklistMinLength": "At least 8 characters",
     "auth.resetPassword.checklistStrengthPrefix": "Strength: {strength}",
@@ -741,6 +745,18 @@ export const auth = defineNamespace({
           "Momentary status text shown while the app checks whether the password-" +
           "reset link in the URL is still valid, before either the new-password form " +
           "or the expired-link recovery view appears.",
+      },
+      "auth.resetPassword.saved": {
+        description: "Heading when the password change succeeded but automatic login failed.",
+      },
+      "auth.resetPassword.loginAgain": {
+        description: "Next step after automatic login failed following a successful password change.",
+      },
+      "auth.resetPassword.tokenWarning": {
+        description: "Warning above the password field on the reset page.",
+      },
+      "auth.resetPassword.tokensRevoked": {
+        description: "Confirmation after a successful password reset.",
       },
       "auth.resetPassword.newPasswordLabel": {
         description: "Form label above the new-password field on a valid reset link.",

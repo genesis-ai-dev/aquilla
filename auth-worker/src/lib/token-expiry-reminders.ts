@@ -7,6 +7,7 @@ import type { Env } from "../types"
 // before each send. Earlier sends may take time while accounts change.
 const eligible = `
   SELECT c.id, u.id AS owner_id, trim(u.email) AS email, d.days,
+         c.expires_at - (d.days - 1) * interval '24 hours' AS window_end,
          c.token_prefix, c.expires_at, c.oauth_resource IS NOT NULL AS oauth
   FROM api_credentials c
   JOIN users u ON u.id::text = c.user_id
@@ -17,6 +18,11 @@ const eligible = `
     AND (d.days = 0 OR c.acknowledged_at IS NULL)
     AND (c.reminder_days IS NULL OR c.reminder_days > d.days)
     AND u.email_verified_at IS NOT NULL
+    -- Do not let obvious placeholders take delivery slots. The full address
+    -- validation and suppression checks still run immediately before send.
+    AND trim(u.email) ~ '^[^@[:space:]]+@[^@[:space:]]+[.][a-zA-Z]{2,}$'
+    AND trim(u.email) !~* '^(noemail|no-email|noreply|no-reply)@'
+    AND trim(u.email) !~* '(@|[.])(example[.](com|org|net)|test|example|invalid|local|localhost)$'
     AND NOT EXISTS (
       SELECT 1 FROM email_suppressions b WHERE b.email = lower(trim(u.email))
         AND (b.cleared_at IS NULL OR b.last_failed_at > b.cleared_at)
@@ -31,18 +37,26 @@ export async function sendTokenExpiryReminders(env: Env): Promise<void> {
   if (env.ENVIRONMENT !== "production" || env.WRANGLER_LOCAL === "1" || !env.EMAIL) return
   const { results } = await env.AQUILLA_PG.prepare(`
     WITH due AS (${eligible}), batches AS (
-      SELECT owner_id FROM due
+      -- A warning about to lapse takes priority over an expiry notice
+      -- that still has most of its delivery window left.
+      SELECT owner_id, min(window_end) AS deadline FROM due
       LEFT JOIN token_reminder_state s ON s.user_id = due.owner_id
       WHERE s.sent_on IS DISTINCT FROM (now() AT TIME ZONE 'UTC')::date
         AND (s.retry_at IS NULL OR s.retry_at <= now())
-      GROUP BY owner_id ORDER BY min(expires_at), owner_id LIMIT 20
-    )
+      GROUP BY owner_id ORDER BY deadline, owner_id LIMIT 20
+    ), claimed AS (
       INSERT INTO token_reminder_state (user_id, retry_at)
-      SELECT owner_id, now() + interval '1 hour' FROM batches ORDER BY owner_id
+      SELECT owner_id, now() + CASE WHEN deadline <= now() + interval '65 minutes'
+        THEN interval '4 minutes' ELSE interval '1 hour' END
+      FROM batches ORDER BY owner_id
       ON CONFLICT (user_id) DO UPDATE SET retry_at = excluded.retry_at
       WHERE token_reminder_state.sent_on IS DISTINCT FROM (now() AT TIME ZONE 'UTC')::date
         AND (token_reminder_state.retry_at IS NULL OR token_reminder_state.retry_at <= now())
       RETURNING user_id, retry_at::text AS claim
+    )
+    -- Acquire rows in stable owner order, then deliver in deadline order.
+    SELECT user_id, claim FROM claimed JOIN batches ON owner_id = user_id
+    ORDER BY deadline, user_id
   `).all<{ user_id: number; claim: string }>()
 
   for (const { user_id, claim } of results) {

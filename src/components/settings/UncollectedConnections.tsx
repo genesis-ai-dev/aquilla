@@ -59,15 +59,37 @@ export function UncollectedConnections({
     }
   }, [jwt, refreshKey])
 
+  // Recheck both lists when an approval reaches its collection deadline.
+  // The agent may already have collected a live token since the last fetch.
+  const deadline = grants.reduce((next, grant) => {
+    const expiry = Date.parse(grant.expiresAt)
+    return Number.isFinite(expiry) ? Math.min(next, expiry) : next
+  }, Infinity)
+  useEffect(() => {
+    if (!Number.isFinite(deadline) || failed) return
+    let timer: number
+    function schedule() {
+      const delay = deadline - Date.now() + 100
+      timer = delay > 2_000_000_000
+        ? window.setTimeout(schedule, 2_000_000_000)
+        : window.setTimeout(onChanged, Math.max(1000, delay))
+    }
+    schedule()
+    return () => window.clearTimeout(timer)
+  }, [deadline, failed, onChanged])
+
   return (
     <>
       {(failed || grants.length > 0) && (
         <SettingsGroup>
           <SettingsRow label={t("onboarding.apiTokens.uncollected.label")} block>
             {failed ? (
-              <p className="text-xs text-destructive" role="alert">
-                {t("onboarding.apiTokens.uncollected.loadFailed")}
-              </p>
+              <div className="flex items-center gap-2">
+                <p className="text-xs text-destructive" role="alert">
+                  {t("onboarding.apiTokens.uncollected.loadFailed")}
+                </p>
+                <Button type="button" size="xs" variant="ghost" onClick={onChanged}>{t("common.retry")}</Button>
+              </div>
             ) : (
               <div className="space-y-2">
                 <p className="text-xs text-muted-foreground">{t("onboarding.apiTokens.uncollected.body")}</p>

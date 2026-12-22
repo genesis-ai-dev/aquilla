@@ -116,9 +116,14 @@ routes.post("/device_authorization", async (c) => {
   ).bind(await sha256Hex(deviceCode), await sha256Hex(rawCode), CLIENT_ID,
     input.agent_name, input.scope, input.project_id ?? null).run()
   // Bounded retention, indexed expiry. No plaintext code or token persists.
-  await c.env.AQUILLA_PG.prepare(
-    "DELETE FROM agent_authorizations WHERE expires_at < now() - interval '1 day'",
-  ).run()
+  // The grant has committed. A later request can retry housekeeping.
+  try {
+    await c.env.AQUILLA_PG.prepare(
+      "DELETE FROM agent_authorizations WHERE expires_at < now() - interval '1 day'",
+    ).run()
+  } catch {
+    console.warn("[agent-connect] expired grant cleanup failed")
+  }
   const verificationUri = `${(c.env.BASE_URL ?? "https://aquilla.app").replace(/\/$/, "")}/connect-agent`
   return c.json({ device_code: deviceCode, user_code: userCode,
     verification_uri: verificationUri,

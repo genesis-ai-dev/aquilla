@@ -107,10 +107,12 @@ function useTransientFlag(ms: number): [boolean, () => void] {
   return [on, trigger]
 }
 
-function expiryToIso(preset: ExpiryPresetId): string | undefined {
-  const days = EXPIRY_PRESETS.find((p) => p.id === preset)?.days
-  if (!days) return undefined
-  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString()
+function expiryFields(preset: ExpiryPresetId) {
+  if (preset === "none") return {}
+  const lifetimeDays = EXPIRY_PRESETS.find(p => p.id === preset)?.days ?? 90
+  // Older workers only understand an absolute timestamp. Keep that fallback
+  // so mixed releases cannot silently issue a permanent token.
+  return { lifetimeDays, expiresAt: new Date(Date.now() + lifetimeDays * 86400_000).toISOString() }
 }
 
 /** Fetches the caller's orgs + accessible projects for scope filtering and
@@ -284,9 +286,7 @@ function OwnerTokens({ jwt }: { jwt: string }) {
     }
   }, [jwt, refreshKey])
 
-  function refresh() {
-    setRefreshKey((k) => k + 1)
-  }
+  const refresh = useCallback(() => setRefreshKey(k => k + 1), [])
 
   return (
     <div className="space-y-2">
@@ -761,7 +761,7 @@ function MintTokenDialog({
         access,
         orgId: orgId || undefined,
         projectId: projectId || undefined,
-        expiresAt: expiryToIso(expiry),
+        ...expiryFields(expiry),
         pii: pii || undefined,
         canCreateProjects: effectiveCanCreateProjects || undefined,
       })

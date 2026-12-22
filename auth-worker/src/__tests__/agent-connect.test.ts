@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test"
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import app from "../index"
 import { seedUser, jwtFor, authHeader } from "./helpers/db"
 import { sha256Hex, validateApiCredential } from "../../../db/shared/api-credentials"
@@ -241,4 +241,19 @@ describe("browser authorization → existing credential consumer", () => {
     expect(response.status).toBe(200)
     expect((await post("device_authorization", { client_id: "unknown", agent_name: "CLI" })).status).toBe(400)
   })
+})
+
+it("still returns a usable device request when old authorization cleanup fails", async () => {
+  const jwt = await seed()
+  const db = env.AQUILLA_PG
+  const prepare = db.prepare.bind(db)
+  const spy = vi.spyOn(db, "prepare").mockImplementation(sql => {
+    if (sql.includes("DELETE FROM agent_authorizations WHERE expires_at")) throw new Error("pruning unavailable")
+    return prepare(sql)
+  })
+  try {
+    const request = await start()
+    expect((await approve(request.user_code, jwt)).status).toBe(200)
+    expect((await poll(request.device_code)).status).toBe(200)
+  } finally { spy.mockRestore() }
 })

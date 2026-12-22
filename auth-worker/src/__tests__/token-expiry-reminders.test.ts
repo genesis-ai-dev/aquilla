@@ -310,3 +310,49 @@ it("limits a stalled provider handoff without resending an uncertain delivery", 
     await running
   }
 })
+
+it.each(["6 days 2 minutes", "2 minutes"])("prioritizes an imminent milestone over a backlog with hours left (%s)", async interval => {
+  await db.prepare("UPDATE api_credentials SET expires_at = now() + ?::interval").bind(interval).run()
+  await db.prepare(`INSERT INTO users (id,username,email,password_hash,email_verified_at)
+    SELECT i, 'later' || i, 'later' || i || '@aquilla.app', 'fixture', now() FROM generate_series(2,21) i`).run()
+  await db.prepare(`INSERT INTO api_credentials (id,user_id,name,token_prefix,token_hash,mode,expires_at)
+    SELECT gen_random_uuid(),id::text,'personal','other_' || id,'hash_' || id,'ask',now() - interval '1 hour'
+    FROM users WHERE id > 1`).run()
+  await run()
+  expect(send).toHaveBeenCalledTimes(20)
+  expect(send.mock.calls.some(([message]) => message.to[0] === email)).toBe(true)
+  await run()
+  expect(send).toHaveBeenCalledTimes(21)
+})
+
+it.each(["6 days 25 minutes", "25 minutes", "-23 hours -30 minutes"])("keeps a failed digest lookup retry inside its window (%s)", async interval => {
+  await db.prepare("UPDATE api_credentials SET expires_at = now() + ?::interval").bind(interval).run()
+  const prepare = db.prepare.bind(db)
+  const spy = vi.spyOn(db, "prepare").mockImplementation(sql => {
+    if (sql.includes("jsonb_agg(jsonb_build_object")) throw new Error("transient failure")
+    return prepare(sql)
+  })
+  try { await run() } finally { spy.mockRestore() }
+  expect(send).not.toHaveBeenCalled()
+  expect(await db.prepare("SELECT retry_at <= now() + interval '5 minutes' AS timely FROM token_reminder_state").first()).toEqual({ timely: true })
+})
+
+it("sends the soonest closing window first inside the batch regardless of account ID", async () => {
+  await seedUser(2, "urgent")
+  await db.prepare("UPDATE users SET email = 'urgent@aquilla.app', email_verified_at = now() WHERE id = 2").run()
+  await db.prepare(`INSERT INTO api_credentials (id,user_id,name,token_prefix,token_hash,mode,expires_at)
+    VALUES (gen_random_uuid(),'2','urgent','urgent','urgent-hash','ask',now() + interval '1 minute')`).run()
+  await run()
+  expect(send.mock.calls[0][0].to).toEqual(["urgent@aquilla.app"])
+})
+
+it("does not spend every batch slot on undeliverable placeholders", async () => {
+  await db.prepare(`INSERT INTO users (id,username,email,password_hash,email_verified_at)
+    SELECT i, 'unused' || i, 'unused' || i || '@example.com', 'fixture', now() FROM generate_series(2,21) i`).run()
+  await db.prepare(`INSERT INTO api_credentials (id,user_id,name,token_prefix,token_hash,mode,expires_at)
+    SELECT gen_random_uuid(),id::text,'personal','other_' || id,'hash_' || id,'ask',now() + interval '2 hours'
+    FROM users WHERE id > 1`).run()
+  await run()
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0][0].to).toEqual([email])
+})

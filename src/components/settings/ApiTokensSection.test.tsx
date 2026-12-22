@@ -649,6 +649,19 @@ describe("ApiTokensSection", () => {
       await screen.findByText("New API token")
     }
 
+    it.each([90, 30, null])("sends the selected lifetime and an older-worker fallback (%s)", async days => {
+      mockMintCredential.mockResolvedValueOnce({ token: "aqk_once", credential: ASK_CREDENTIAL })
+      await openMintDialog()
+      if (days !== 90) await pickSelectOption(/Expiry/i, days ? /^30 days$/ : /^No expiry$/)
+      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Replacement" } })
+      fireEvent.click(screen.getByRole("button", { name: "Mint token" }))
+      await waitFor(() => expect(mockMintCredential).toHaveBeenCalledOnce())
+      const input = mockMintCredential.mock.calls[0][1]
+      expect(input.lifetimeDays).toBe(days ?? undefined)
+      if (days) expect(Date.parse(input.expiresAt!)).toBeGreaterThan(Date.now() + (days - 1) * 86400_000)
+      else expect(input.expiresAt).toBeUndefined()
+    })
+
     it("shows the expiry preset's label, never its internal id", async () => {
       await openMintDialog()
 
@@ -818,4 +831,25 @@ it.each([/^Copy$/i, /Copy agent instructions/i])("keeps the one-time token acces
   expect(screen.queryByRole("button", { name: /copied/i })).toBeNull()
   expect(screen.getByText(/Could not copy/)).toBeInTheDocument()
   expect(screen.getByText("aqk_once")).toBeInTheDocument()
+})
+
+it("allows a failed pending grant list to be retried alongside live tokens", async () => {
+  vi.mocked(listUncollectedGrants).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([GRANT])
+  render(<ApiTokensSection />)
+  await screen.findByRole("alert")
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+  await screen.findByText(GRANT.agentName)
+})
+
+it("refreshes pending and active tokens when a collection deadline passes", async () => {
+  vi.useFakeTimers()
+  try {
+    vi.mocked(listUncollectedGrants).mockResolvedValueOnce([{ ...GRANT, expiresAt: new Date(Date.now() + 10000).toISOString() }])
+    render(<ApiTokensSection />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(screen.getByText(GRANT.agentName)).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(11000) })
+    expect(screen.queryByText(GRANT.agentName)).toBeNull()
+    expect(mockListCredentials).toHaveBeenCalledTimes(2)
+  } finally { vi.useRealTimers() }
 })

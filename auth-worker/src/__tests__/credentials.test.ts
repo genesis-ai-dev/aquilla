@@ -779,3 +779,19 @@ it("does not dismiss an unseen deadline or let another tab replay yesterday's di
   expect((await dismiss()).status).toBe(200)
   expect(await read()).toMatchObject({ next: { id: later.id } })
 })
+
+it.each([30, 90])("uses the selected %i day preset even when a client's clock is wrong", async days => {
+  await seedUser(1, "alice")
+  const response = await mint("alice", {
+    name: "replacement", mode: "ask", lifetimeDays: days,
+    expiresAt: new Date(Date.now() + (days + 10) * 86400_000).toISOString(),
+  })
+  expect(response.status).toBe(201)
+  const { credential } = await response.json() as CreateResponse
+  expect(Math.abs(Date.parse(credential.expiresAt!) - Date.parse(credential.createdAt) - days * 86400_000)).toBeLessThan(1000)
+})
+
+it("rejects an unknown lifetime instead of creating a permanent token", async () => {
+  await seedUser(1, "alice")
+  expect((await mint("alice", { name: "replacement", mode: "ask", lifetimeDays: 0 })).status).toBe(400)
+})

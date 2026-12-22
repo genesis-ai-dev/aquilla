@@ -54,3 +54,22 @@ describe("leaveForClient", () => {
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("vscode://aquilla/cb?code=c"))
   })
 })
+
+describe("malformed reconnection responses", () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it.each(["request", "decision"] as const)("checks the OAuth %s response before handing it to the page", async path => {
+    const { mcpOAuthCall } = await import("./agent-connect")
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({})))
+    expect(await mcpOAuthCall("jwt", path, {})).toMatchObject({ ok: false })
+  })
+  it("does not claim a pending agent has been revoked on an HTML fallback", async () => {
+    const { revokeUncollectedGrant } = await import("./agent-connect")
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html>offline</html>")))
+    await expect(revokeUncollectedGrant("jwt", "pending")).rejects.toThrow()
+  })
+  it("does not pass malformed grants to the pending list", async () => {
+    const { listUncollectedGrants } = await import("./agent-connect")
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({})))
+    await expect(listUncollectedGrants("jwt")).rejects.toThrow()
+  })
+})

@@ -1,3 +1,4 @@
+import { notifySessionExpiredIfCurrent } from "../frontier/session-expiry"
 import { AUTH_BASE } from "@/lib/frontier/auth"
 import { fetchWithTimeout } from "@/lib/frontier/orgs"
 import { openExternal } from "@/lib/open-external"
@@ -14,6 +15,7 @@ export async function connectionRequest<T>(jwt: string, path: string, body: obje
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` },
     body: JSON.stringify(body),
   })
+  if (response.status === 401) void notifySessionExpiredIfCurrent(jwt)
   if (!response.ok) throw new Error(String(response.status))
   return response.json() as Promise<T>
 }
@@ -31,8 +33,13 @@ export async function listUncollectedGrants(jwt: string): Promise<UncollectedGra
   const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/agent-connect/grants`, {
     headers: { Authorization: `Bearer ${jwt}` },
   })
+  if (response.status === 401) void notifySessionExpiredIfCurrent(jwt)
   if (!response.ok) throw new Error(String(response.status))
-  return ((await response.json()) as { grants: UncollectedGrant[] }).grants
+  const { grants } = await response.json() as { grants: UncollectedGrant[] }
+  if (!Array.isArray(grants) || grants.some(grant => typeof grant?.id !== "string")) {
+    throw new Error("Invalid pending connections")
+  }
+  return grants
 }
 /** "gone" means there was nothing left to revoke: the agent collected its
  * credential first, or the approval expired. */
@@ -41,7 +48,9 @@ export async function revokeUncollectedGrant(jwt: string, id: string): Promise<"
     method: "DELETE", headers: { Authorization: `Bearer ${jwt}` },
   })
   if (response.status === 404) return "gone"
+  if (response.status === 401) void notifySessionExpiredIfCurrent(jwt)
   if (!response.ok) throw new Error(String(response.status))
+  if ((await response.json())?.ok !== true) throw new Error("Revocation was not confirmed")
   return "revoked"
 }
 
@@ -78,9 +87,16 @@ export async function mcpOAuthCall<T>(jwt: string, path: "request" | "decision",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` },
     body: JSON.stringify(body),
   })
-  const parsed = (await response.json().catch(() => null)) as (T & { redirect?: string }) | null
-  if (response.ok && parsed) return { ok: true, data: parsed }
-  return { ok: false, status: response.status, redirect: parsed?.redirect }
+  const parsed = await response.json().catch(() => null)
+  const redirect = typeof parsed?.redirect === "string" ? parsed.redirect : undefined
+  if (response.ok) {
+    const valid = path === "decision" ? !!redirect
+      : typeof parsed?.clientName === "string" && Array.isArray(parsed.organizations) &&
+        parsed.organizations.every((org: { id?: unknown }) => typeof org?.id === "string")
+    if (valid) return { ok: true, data: parsed as T }
+    return { ok: false, status: response.status }
+  }
+  return { ok: false, status: response.status, redirect }
 }
 
 /**

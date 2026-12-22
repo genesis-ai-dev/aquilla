@@ -22,6 +22,7 @@ export const onboarding = defineNamespace({
     "onboarding.connect.approved": "Access approved. Return to your agent to finish connecting. You can revoke access at any time.",
     "onboarding.connect.handoff": "Agent still waiting? Paste this message into its chat. It contains no secrets.",
     "onboarding.connect.handoffCopy": "Copy message",
+    "onboarding.connect.handoffFailed": "Could not copy. Select and copy the message above.",
     "onboarding.connect.handoffCopied": "Copied",
     "onboarding.connect.denied": "Access denied. Your agent receives no credential.",
     "onboarding.connect.manage": "Manage agent access",
@@ -65,7 +66,7 @@ export const onboarding = defineNamespace({
     "onboarding.oauth.organizations": "Organizations",
     "onboarding.oauth.allOrganizations": "All current organizations",
     "onboarding.oauth.scopeHint": "Only organizations where you have maintainer access or higher appear here. Access includes their current and future projects. Organizations you join later require a new connection.",
-    "onboarding.oauth.expiry": "Access expires in 90 days. Reconnect from the app to continue using it.",
+    "onboarding.oauth.expiry": "Access expires in 90 days. Reconnect from the app to continue using it. You can revoke the token in Preferences → API tokens.",
     "onboarding.oauth.validation": "Saving a change does not mark it as human-validated. Reviewers validate each translation version on its own.",
     "onboarding.oauth.approve": "Allow access",
     "onboarding.oauth.redirecting": "Returning you to {host}…",
@@ -81,7 +82,7 @@ export const onboarding = defineNamespace({
     // (expiry, audit, attribution) and the fact that it includes WRITES.
     "onboarding.oauth.supportAccessLegend": "Support access",
     "onboarding.oauth.supportAccessLabel": "Connect for support work",
-    "onboarding.oauth.supportAccessHint": "Read and change any organization and project, including ones you are not a member of, so you can look at what a customer is asking about and fix it. It expires with your current admin session, every organization and project you open is recorded in the admin audit log, and anything you change is shown to that organization's own members as done by a platform admin.",
+    "onboarding.oauth.supportAccessHint": "Read and change any organization and project, including ones you are not a member of, so you can look at what a customer is asking about and fix it. Support access has a separate, shorter time limit that starts when the app collects the token. When it ends, the token retains only your ordinary access. Every organization and project you open is recorded in the admin audit log, and anything you change is shown to that organization's own members as done by a platform admin.",
     "onboarding.oauth.supportAccessReplacesOrgs": "Support access covers every organization, so there is nothing to select here.",
 
     // — Shared small words reused across this namespace's own surfaces ———————

@@ -5,6 +5,7 @@
 // header, thrown Error on non-OK responses. See auth-worker/src/routes/credentials.ts
 // for the server-side contract (READ ONLY from this repo's ownership boundary).
 
+import { notifySessionExpiredIfCurrent } from "../frontier/session-expiry"
 import { AUTH_BASE } from "../frontier/auth"
 import { fetchWithTimeout } from "../frontier/orgs"
 
@@ -25,8 +26,15 @@ export async function nextTokenExpiry(jwt: string): Promise<ExpiryNotices> {
   const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/credentials/next-expiry`, {
     headers: { Authorization: `Bearer ${jwt}` },
   })
+  if (response.status === 401) void notifySessionExpiredIfCurrent(jwt)
   if (!response.ok) throw new Error(`Token reminder unavailable: HTTP ${response.status}`)
-  return response.json()
+  const notices = await response.json() as ExpiryNotices
+  if (!notices || (notices.next !== null && typeof notices.next?.expiresAt !== "string") ||
+      (notices.expired !== undefined && (!Array.isArray(notices.expired) ||
+        notices.expired.some(item => typeof item?.id !== "string")))) {
+    throw new Error("Invalid token reminder response")
+  }
+  return notices
 }
 
 type NoticeAction = { id: string; acknowledged: boolean } | {
@@ -42,7 +50,10 @@ export async function updateTokenNotice(jwt: string, action: NoticeAction) {
     headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
     body: JSON.stringify(action),
   })
-  if (!response.ok) throw new Error(`Token reminder update failed: HTTP ${response.status}`)
+  if (response.status === 401) void notifySessionExpiredIfCurrent(jwt)
+  if (!response.ok || (await response.json())?.ok !== true) {
+    throw new Error(`Token reminder update failed: HTTP ${response.status}`)
+  }
 }
 
 export type CredentialMode = "ask" | "act"
@@ -91,7 +102,9 @@ export interface MintCredentialInput {
   access?: CredentialAccess
   orgId?: string
   projectId?: string
-  /** ISO-8601 timestamp; omit for "never expires". */
+  /** Duration from issuance. Takes precedence over the legacy timestamp. */
+  lifetimeDays?: 30 | 90
+  /** ISO-8601 fallback. Omit both fields for "never expires". */
   expiresAt?: string
   /** AQU-1180: expose translator names/user ids to the agent. Omit for the
    *  safe default (pseudonymous ids). Server-side this requires OWNER of the
@@ -113,11 +126,16 @@ export async function listCredentials(jwt: string): Promise<ApiCredential[]> {
   const res = await fetchWithTimeout(`${AUTH_BASE}/api/v2/credentials`, {
     headers: { Authorization: `Bearer ${jwt}` },
   })
+  if (res.status === 401) void notifySessionExpiredIfCurrent(jwt)
   if (!res.ok) {
     const body = await res.text().catch(() => "")
     throw new Error(`credentials list failed: HTTP ${res.status} — ${body.slice(0, 200)}`)
   }
-  return ((await res.json()) as { credentials: ApiCredential[] }).credentials
+  const { credentials } = await res.json() as { credentials: ApiCredential[] }
+  if (!Array.isArray(credentials) || credentials.some(row => typeof row?.id !== "string")) {
+    throw new Error("Invalid credentials list")
+  }
+  return credentials
 }
 
 /**
@@ -137,11 +155,16 @@ export async function mintCredential(
     },
     body: JSON.stringify(input),
   })
+  if (res.status === 401) void notifySessionExpiredIfCurrent(jwt)
   if (!res.ok) {
     const body = await res.text().catch(() => "")
     throw new Error(`credentials mint failed: HTTP ${res.status} — ${body.slice(0, 200)}`)
   }
-  return (await res.json()) as MintCredentialResult
+  const minted = await res.json() as MintCredentialResult
+  if (typeof minted?.token !== "string" || !minted.token.trim() || !minted.credential?.id) {
+    throw new Error("Missing token. Check your token list before creating another.")
+  }
+  return minted
 }
 
 /** DELETE /api/v2/credentials/:id — revoke a credential. Idempotent server-side. */
@@ -150,8 +173,10 @@ export async function revokeCredential(jwt: string, id: string): Promise<void> {
     `${AUTH_BASE}/api/v2/credentials/${encodeURIComponent(id)}`,
     { method: "DELETE", headers: { Authorization: `Bearer ${jwt}` } },
   )
+  if (res.status === 401) void notifySessionExpiredIfCurrent(jwt)
   if (!res.ok) {
     const body = await res.text().catch(() => "")
     throw new Error(`credentials revoke failed: HTTP ${res.status} — ${body.slice(0, 200)}`)
   }
+  if ((await res.json())?.ok !== true) throw new Error("Token revocation was not confirmed")
 }

@@ -821,3 +821,17 @@ it("cancels in-flight consent when account recovery invalidates its session", as
   expect(await env.AQUILLA_PG.prepare("SELECT status FROM mcp_oauth_codes WHERE user_id = '1'").first()).toBeNull()
   expect(response.status).toBe(401)
 })
+
+it("still returns a redeemable grant if pruning unrelated old codes fails", async () => {
+  const jwt = await seed()
+  const db = env.AQUILLA_PG
+  const prepare = db.prepare.bind(db)
+  const spy = vi.spyOn(db, "prepare").mockImplementation(sql => {
+    if (sql.includes("DELETE FROM mcp_oauth_codes WHERE expires_at")) throw new Error("pruning unavailable")
+    return prepare(sql)
+  })
+  try {
+    const { code } = await approveFor(jwt)
+    expect((await redeem(tokenFields(code))).status).toBe(200)
+  } finally { spy.mockRestore() }
+})

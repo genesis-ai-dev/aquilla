@@ -531,6 +531,11 @@ mcpOAuthConsentRoutes.post("/decision", async (c) => {
     supportAccess ? null : JSON.stringify(orgIds), supportAccess).run())
   if (!issued) return c.json({ error: "invalid_token" }, 401)
   // Bounded retention; codes are useless minutes after issue.
-  await c.env.AQUILLA_PG.prepare("DELETE FROM mcp_oauth_codes WHERE expires_at < now() - interval '1 day'").run()
+  // The grant has committed. A later request can retry housekeeping.
+  try {
+    await c.env.AQUILLA_PG.prepare("DELETE FROM mcp_oauth_codes WHERE expires_at < now() - interval '1 day'").run()
+  } catch {
+    console.warn("[mcp-oauth] expired grant cleanup failed")
+  }
   return c.json({ redirect: buildRedirect(input.redirect_uri, { code, state: input.state, iss: issuer }) })
 })

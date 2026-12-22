@@ -24,7 +24,12 @@ const getAccessToken = async (z, bundle) => {
       code_verifier: bundle.inputData.code_verifier,
     },
   });
-  return { access_token: response.data.access_token };
+  const { access_token, expires_in } = response.data || {};
+  if (typeof access_token !== 'string' || !access_token.trim() || /\s/.test(access_token) ||
+      (expires_in !== undefined && (!Number.isFinite(Number(expires_in)) || Number(expires_in) <= 0))) {
+    throw new z.errors.Error('Aquilla did not return a usable access token. Start the connection again.', 'invalid_token_response', 502);
+  }
+  return { access_token };
 };
 
 // /me proves the token works but carries no names, so look up the org name
@@ -33,8 +38,12 @@ const test = async (z) => {
   const me = (await z.request({ url: `${apiBase()}/me` })).data;
   const orgs = (await z.request({ url: `${apiBase()}/orgs` })).data;
   const list = (orgs && orgs.data) || [];
-  const org = list.find((o) => o.id === me.orgId) || list[0];
-  return { ...me, orgName: (org && org.name) || 'Aquilla' };
+  // Modern grants carry an allowlist. The first row alone can mislabel
+  // a multi-org connection, especially after a reconnect changes its scope.
+  const ids = Array.isArray(me.orgIds) ? me.orgIds : me.orgId ? [me.orgId] : null;
+  const org = ids ? list.find((o) => o.id === ids[0]) : list.length === 1 ? list[0] : null;
+  const orgName = ids && ids.length > 1 ? `${ids.length} organizations` : (org && org.name) || 'Aquilla';
+  return { ...me, orgName };
 };
 
 module.exports = {

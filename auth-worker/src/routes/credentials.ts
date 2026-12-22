@@ -55,7 +55,9 @@ const createSchema = z.object({
   access: z.enum(["read", "write"]).optional(),
   orgId: z.string().min(1).optional(),
   projectId: z.string().min(1).optional(),
-  // ISO-8601 timestamp; validated as a real date below.
+  // The UI sends its preset and a fallback timestamp for older workers.
+  // Explicit API timestamps still work independently of the UI presets.
+  lifetimeDays: z.union([z.literal(30), z.literal(90)]).optional(),
   expiresAt: z.string().datetime().optional(),
   // AQU-1180: opt IN to human identity in agent-facing responses. Omitted =
   // false; the safe answer is the one you get by not thinking about it.
@@ -258,8 +260,9 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
     }
   }
 
+  const { lifetimeDays } = c.req.valid("json")
   let expiresAtValue: string | null = null
-  if (expiresAt) {
+  if (expiresAt && lifetimeDays === undefined) {
     const ts = new Date(expiresAt).getTime()
     if (Number.isNaN(ts)) {
       return c.json({ error: "validation_failed", message: "expiresAt is not a valid timestamp." }, 400)
@@ -276,7 +279,8 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
   const row = await credentialMutation(c.env.AQUILLA_PG, user, tx => tx.prepare(
     `INSERT INTO api_credentials
         (id, user_id, name, token_prefix, token_hash, mode, org_id, project_id, expires_at, pii, access, can_create_projects)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?,
+       COALESCE(now() + ?::int * interval '24 hours', ?::timestamptz), ?, ?, ?)
      RETURNING id, name, mode, access, org_id, project_id, token_prefix,
                created_at, expires_at, last_used_at, revoked_at, pii, can_create_projects`,
   )
@@ -289,6 +293,7 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
       mode,
       orgId ?? null,
       projectId ?? null,
+      lifetimeDays ?? null,
       expiresAtValue,
       wantsPii,
       accessValue,

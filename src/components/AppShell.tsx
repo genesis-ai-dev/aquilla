@@ -316,13 +316,14 @@ export function AppShell({
     if (peeking || !stripMode) return
     if (overlayRef.current?.contains(document.activeElement)) expandRef.current?.focus()
   }, [peeking, stripMode])
-  // However it closed, wait for the mouse to be somewhere else first: the
-  // button is only just moving to its spot, perhaps under the pointer.
+  // Closed with the mouse still where the sidebar was: wait for it to leave
+  // first. By width, since the button is only just moving to its spot.
   useLayoutEffect(() => {
     if (!stripMode || peeking) return
-    heldBackRef.current = pointerRef.current !== null
+    const x = pointerRef.current?.x
+    heldBackRef.current = x !== undefined && (rtl ? window.innerWidth - x : x) <= DOCK_MAX_WIDTH
     clearPeekTimer()
-  }, [stripMode, peeking, clearPeekTimer])
+  }, [stripMode, peeking, rtl, clearPeekTimer])
   useEffect(() => {
     if (!dockChrome) return
     const onMove = (event: PointerEvent) => {

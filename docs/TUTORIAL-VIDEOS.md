@@ -181,8 +181,13 @@ A video is uploaded again when:
 A change the look cannot see (a colour, an icon) is published by raising
 `FRAME`, or by changing the script.
 
-A video whose take fails, or that the run did not film, keeps the film that is
-up, and the run fails and says which.
+The recorder keeps existing entries for skipped videos and failed takes.
+It reports failed takes and exits with an error.
+
+With `--publish`, the recorder checks `videos.json` before any upload.
+If it cannot read the catalog or finds a newer frame, publishing stops.
+Update the recorder to match that frame before publishing again.
+Only a run that records every tutorial can start a catalog from a 404 response.
 
 ## On the help site
 

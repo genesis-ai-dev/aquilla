@@ -8,6 +8,7 @@
  * which videos to publish again.
  */
 import type { Audience } from "../../e2e/recordings/tutorials/catalog"
+import { FRAME } from "./brand"
 
 export interface VideoEntry {
   id: string
@@ -38,6 +39,24 @@ export interface VideoManifest {
 }
 
 export type Filmed = Omit<VideoEntry, "src" | "poster" | "captions" | "filmedAt" | "commit">
+
+/** An incomplete recording run must never replace an unreadable catalog. */
+export async function readPublishedManifest(
+  response: Promise<Response>,
+  complete: boolean,
+): Promise<VideoManifest | null> {
+  const res = await response
+  if (res.status === 404 && complete) return null
+  if (!res.ok) throw new Error(`Cannot read videos.json (HTTP ${res.status})`)
+  const data = await res.json() as VideoManifest | null
+  if (data?.version !== 1 || !Array.isArray(data.videos)) {
+    throw new Error("Cannot update an unrecognized videos.json")
+  }
+  if (data.videos.some((video: VideoEntry) => video.frame > FRAME)) {
+    throw new Error("The published tutorials use a newer frame. Update the recorder before publishing.")
+  }
+  return data
+}
 
 export function addresses(base: string, id: string, language: string): Pick<VideoEntry, "src" | "poster" | "captions"> {
   const root = `${base.replace(/\/$/, "")}/${id}/${id}`

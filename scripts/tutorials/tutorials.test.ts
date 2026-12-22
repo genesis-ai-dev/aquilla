@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { TUTORIALS } from "../../e2e/recordings/tutorials/catalog"
 import { lookOf, steadyScreen } from "../../e2e/recordings/tutorials/look"
-import { INTRO_MS, OUTRO_MS } from "./brand"
+import { FRAME, INTRO_MS, OUTRO_MS } from "./brand"
 import { buildVtt, composeArgs, totalMs, type Take } from "./compose"
-import { plan, whyPublish, type Filmed, type VideoEntry } from "./manifest"
+import { plan, readPublishedManifest, whyPublish, type Filmed, type VideoEntry } from "./manifest"
 import { pcmToWav, speechToWav, unsaidLines } from "./voice"
 
 const take: Take = {
@@ -84,7 +84,20 @@ describe("tutorial videos", () => {
     expect(whyPublish(up, { ...film, ...change })).toBe(why)
   })
 
-  it("the manifest keeps an unchanged film's entry and one this run did not film", () => {
+  it("blocks publishing on an unreadable index and only bootstraps a complete catalog", async () => {
+    const missing = () => Promise.resolve(new Response(null, { status: 404 }))
+    await expect(readPublishedManifest(missing(), false)).rejects.toThrow("404")
+    await expect(readPublishedManifest(missing(), true)).resolves.toBeNull()
+    await expect(readPublishedManifest(Promise.reject(new Error("offline")), false)).rejects.toThrow("offline")
+    const failed = Promise.resolve(new Response(null, { status: 503 }))
+    await expect(readPublishedManifest(failed, true)).rejects.toThrow("503")
+    await expect(readPublishedManifest(Promise.resolve(Response.json({})), false)).rejects.toThrow()
+    const newer = plan(null, [{ ...film, frame: FRAME + 1 }], now)
+    const response = Promise.resolve(Response.json(newer.manifest))
+    await expect(readPublishedManifest(response, true)).rejects.toThrow("newer frame")
+  })
+
+  it("the manifest keeps an unchanged film's entry and one this run did not film", async () => {
     const first = plan(null, [film, { ...film, id: "validate-a-verse" }], now)
     expect(first.publish.map((entry) => entry.id)).toEqual(["translate-a-verse", "validate-a-verse"])
     expect(first.manifest.videos[0].src).toBe("https://docs.aquilla.app/media/tutorials/translate-a-verse/translate-a-verse.mp4")
@@ -92,7 +105,8 @@ describe("tutorial videos", () => {
 
     // Next night: one video's screens changed; the other was not filmed at all.
     const later = { ...now, at: "2026-11-18T20:00:00.000Z", commit: "def5678" }
-    const second = plan(first.manifest, [{ ...film, look: "cccc" }], later)
+    const previous = await readPublishedManifest(Promise.resolve(Response.json(first.manifest)), false)
+    const second = plan(previous, [{ ...film, look: "cccc" }], later)
     expect(second.publish).toEqual([{ id: "translate-a-verse", why: "its screens changed" }])
     const [translate, validate] = second.manifest.videos
     expect(translate).toMatchObject({ look: "cccc", commit: "def5678", filmedAt: later.at })

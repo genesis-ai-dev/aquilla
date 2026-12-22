@@ -2619,8 +2619,12 @@ export const editor = defineNamespace({
     "editor.timeline.charactersAssignedLeadSubtitle": plural({ one: "{count} line gets a character", other: "{count} lines get a character" }),
     "editor.timeline.charactersAssignedSummary":
       "{lead}, {people} people in all. Camera state comes across with them.",
-    "editor.timeline.charactersBlankRows":
-      "{count} rows have no character and are skipped — screen text and the like.",
+    "editor.timeline.charactersBlankRows": plural({
+      one: "{count} row has no character, so its line is left as it is:",
+      other: "{count} rows have no character, so their lines are left as they are:",
+    }),
+    "editor.timeline.charactersBlankRow": "Row {row}:",
+    "editor.timeline.charactersBlankRowsMore": "and {count} more",
     "editor.timeline.charactersWithoutRowAudio":
       "{count} cues are not in the sheet and keep whatever they have.",
     "editor.timeline.charactersWithoutRowSubtitle":
@@ -13746,9 +13750,18 @@ export const editor = defineNamespace({
       },
       "editor.timeline.charactersBlankRows": {
         description:
-          "Note in the go-ahead summary: rows with no character in them are passed " +
-          "over. Usually on-screen text rather than speech, hence the example.",
+          "Note in the go-ahead summary: these spreadsheet rows name no character, " +
+          "so importing changes nothing on their lines. Ends with a colon; the rows are listed under it.",
         placeholders: { count: "Number of spreadsheet rows with no character name." },
+      },
+      "editor.timeline.charactersBlankRow": {
+        description:
+          "Start of one entry in the list of rows with no character. The row's own words follow it.",
+        placeholders: { row: "Row number in the spreadsheet." },
+      },
+      "editor.timeline.charactersBlankRowsMore": {
+        description: "Last entry in the list of rows with no character, when it is cut short.",
+        placeholders: { count: "How many more rows there are that are not listed." },
       },
       "editor.timeline.charactersWithoutRowAudio": {
         description:

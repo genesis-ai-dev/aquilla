@@ -160,3 +160,12 @@ describe('Upload & Import File', () => {
   });
 });
 
+
+it.each([401, 403])('keeps file-host errors separate from the Aquilla connection (%i)', async status => {
+  nock('https://files.example.com').get('/source').reply(status, {
+    error: { code: 'permission_denied', message: 'invalid or missing API credential' },
+  });
+  const error = await perform('upload_file', { projectId: 'prj_1', file: 'https://files.example.com/source' }).catch(e => e);
+  expect(error.name).not.toBe('ExpiredAuthError');
+  expect(error.message).toMatch(/file|download|source/i);
+});

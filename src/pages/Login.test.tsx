@@ -88,6 +88,7 @@ function renderLogin(initialEntry = "/login") {
         <Route path="/login" element={<Login />} />
         <Route path="/app" element={<div>App entry</div>} />
         <Route path="/projects" element={<div>Projects</div>} />
+        <Route path="/preferences/api-tokens" element={<div>Token settings</div>} />
       </Routes>
     </MemoryRouter>,
   )
@@ -285,6 +286,19 @@ describe("Login page — forgot password flow", () => {
 
 // AQU-293: ?next= param — post-login navigation returns to the originating route
 describe("Login page — next param", () => {
+  it.each([true, false])("opens token settings from a reminder email (signed in: %s)", async signedIn => {
+    if (signedIn) mockSession = { jwt: "valid", username: "alice", createdAt: "x" }
+    renderLogin("/login?next=%2Fpreferences%2Fapi-tokens")
+    if (signedIn) {
+      expect(screen.getByText("Token settings")).toBeInTheDocument()
+      return
+    }
+    mockLogin.mockResolvedValue({ username: "alice", jwt: "tok" })
+    fillLogin("alice", "secret")
+    await submitLogin()
+    expect(navigate).toHaveBeenCalledWith("/preferences/api-tokens", { replace: true })
+  })
+
   it("navigates to ?next= path after successful login", async () => {
     mockLogin.mockResolvedValue({ username: "alice", jwt: "tok" })
 

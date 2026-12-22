@@ -453,6 +453,29 @@ describe("auth-worker /api/v2/orgs/:orgId/files", () => {
       ["c2", ""],
     ])
 
+    // Behind the lane read wall a Project Lead gets only a lane they are granted.
+    await db.prepare("UPDATE project_members SET role_level = 500 WHERE project_id = 'p1' AND user_id = 7").run()
+    const walledPreview = async (viewer: FixtureUser) => {
+      const res = await app.request(
+        `/api/v2/orgs/${FIXTURE_ORG_ID}/files/org-doc/projects/p1/export-preview`,
+        { headers: authHeader(await jwtFor(viewer)) },
+        Object.assign(Object.create(env), { LANE_READ_WALL: "1" }),
+      )
+      expect(res.status).toBe(200)
+      return (await res.json()) as OrgFileExportPreviewPayload
+    }
+    const ungranted = await walledPreview("direct_above")
+    expect(ungranted.cells.map((c) => c.translated)).toEqual(["", ""])
+    expect(ungranted.cells.map((c) => c.source)).toEqual(["In the beginning", "Second paragraph"])
+    expect([ungranted.targetLanguage, ungranted.laneName, ungranted.translatedCount]).toEqual([null, null, 0])
+    await db
+      .prepare("INSERT INTO project_member_lane_roles (project_id, user_id, lane, role_level) VALUES ('p1', 7, 'ln-1', 400)")
+      .run()
+    const granted = await walledPreview("direct_above")
+    expect(granted.laneName).toBe("Spanish Secondary")
+    expect(granted.cells.map((c) => c.translated)).toEqual(["En el principio", "Segundo parrafo"])
+    expect((await walledPreview("maintainer")).laneName).toBe("French Primary")
+
     // Unlinked project p2 returns linked: false to owner.
     const p2OwnerRes = await app.request(
       `/api/v2/orgs/${FIXTURE_ORG_ID}/files/org-doc/projects/p2/export-preview`,

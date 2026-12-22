@@ -24,6 +24,7 @@ import { NoteOnClick } from "@/components/ui/info-note"
 import { uiSlotRef } from "@/lib/ui-slots"
 import type { CellData } from "@/hooks/useCells"
 import type { CameraState } from "@/lib/sync/cells-read-types"
+import type { PairingReadout } from "@/lib/dub/reference-lane"
 import { useT } from "@/lib/i18n/I18nProvider"
 import {
   TranscribeSelectionControls,
@@ -77,6 +78,9 @@ export interface TimelineChipStripProps {
   /** The current clip's stored recording is permanently gone (404). Shows a
    *  compact red pill — the chip's corner badge and the transport agree. */
   audioMissing?: boolean
+  /** COMEANDSEE batch 1 (D2, board 9): on a Dub, the line reads as "Heard 19:
+   *  …" and is followed by its subtitles' "Subtitle 85: …". */
+  pairing?: PairingReadout | null
 }
 
 /** One-decimal, explicitly signed seconds (− is the typographic minus so the
@@ -125,7 +129,7 @@ function StripNavSlot() {
  * The timeline's own bottom row: what the current chip measures. Full width
  * under the lanes, closing the timeline section off from the band below.
  */
-export function TimelineTimingRow({ cell, chipStats, audioMissing }: TimelineChipStripProps) {
+export function TimelineTimingRow({ cell, chipStats, audioMissing, pairing }: TimelineChipStripProps) {
   const t = useT()
   const start = cell?.startTime ?? 0
   const end = cell?.endTime ?? start
@@ -157,6 +161,27 @@ export function TimelineTimingRow({ cell, chipStats, audioMissing }: TimelineChi
               <Pill>
                 <span data-testid="tl-detail-tgt-duration" className="font-mono tabular-nums">
                   {t("workspace.chipStrip.targetLabel")} {chipStats.tgtDurationSec.toFixed(1)}s
+                </span>
+              </Pill>
+            )}
+          </>
+        ) : pairing ? (
+          <>
+            <Pill>
+              <span data-testid="tl-detail-heard" className="font-mono tabular-nums">
+                {pairing.heard
+                  ? t("workspace.chipStrip.heardRange", { number: pairing.heard, range: `${fmtClock(start, true)}–${fmtClock(end, true)}` })
+                  : `${fmtClock(start, true)}–${fmtClock(end, true)}`}
+              </span>
+            </Pill>
+            {pairing.subtitles && (
+              <Pill>
+                <span data-testid="tl-detail-subtitles" className="font-mono tabular-nums">
+                  {t(pairing.subtitles.count > 1 ? "workspace.chipStrip.subtitlesRange" : "workspace.chipStrip.subtitleRange", {
+                    first: pairing.subtitles.first,
+                    last: pairing.subtitles.last,
+                    range: `${fmtClock(pairing.subtitles.startSec, true)}–${fmtClock(pairing.subtitles.endSec, true)}`,
+                  })}
                 </span>
               </Pill>
             )}

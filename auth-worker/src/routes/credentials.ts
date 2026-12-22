@@ -28,6 +28,7 @@
 import { Hono } from "hono"
 import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
+import { credentialMutation } from "../lib/account-mutation"
 import { authMiddleware } from "../middleware/auth"
 import type { AuthHonoEnv } from "../middleware/auth"
 import { ROLE } from "../types"
@@ -54,7 +55,9 @@ const createSchema = z.object({
   access: z.enum(["read", "write"]).optional(),
   orgId: z.string().min(1).optional(),
   projectId: z.string().min(1).optional(),
-  // ISO-8601 timestamp; validated as a real date below.
+  // The UI sends its preset and a fallback timestamp for older workers.
+  // Explicit API timestamps still work independently of the UI presets.
+  lifetimeDays: z.union([z.literal(30), z.literal(90)]).optional(),
   expiresAt: z.string().datetime().optional(),
   // AQU-1180: opt IN to human identity in agent-facing responses. Omitted =
   // false; the safe answer is the one you get by not thinking about it.
@@ -80,6 +83,7 @@ interface CredentialRow {
   pii: boolean | null
   can_create_projects?: boolean | null
   /** Set for OAuth grants (ChatGPT, Zapier); only the list query reads it. */
+  acknowledged_at?: string | null
   oauth_resource?: string | null
 }
 
@@ -107,6 +111,7 @@ function toDto(r: CredentialRow) {
     // A connected app (OAuth), not a token the user pasted somewhere: the list
     // labels it and offers no agent-setup instructions for it.
     oauth: r.oauth_resource != null,
+    acknowledged: !!r.acknowledged_at,
   }
 }
 
@@ -255,8 +260,9 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
     }
   }
 
+  const { lifetimeDays } = c.req.valid("json")
   let expiresAtValue: string | null = null
-  if (expiresAt) {
+  if (expiresAt && lifetimeDays === undefined) {
     const ts = new Date(expiresAt).getTime()
     if (Number.isNaN(ts)) {
       return c.json({ error: "validation_failed", message: "expiresAt is not a valid timestamp." }, 400)
@@ -270,10 +276,11 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
   const { token, tokenHash, tokenPrefix } = await mintApiToken()
   const id = crypto.randomUUID()
 
-  const row = await c.env.AQUILLA_PG.prepare(
+  const row = await credentialMutation(c.env.AQUILLA_PG, user, tx => tx.prepare(
     `INSERT INTO api_credentials
         (id, user_id, name, token_prefix, token_hash, mode, org_id, project_id, expires_at, pii, access, can_create_projects)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?,
+       COALESCE(now() + ?::int * interval '24 hours', ?::timestamptz), ?, ?, ?)
      RETURNING id, name, mode, access, org_id, project_id, token_prefix,
                created_at, expires_at, last_used_at, revoked_at, pii, can_create_projects`,
   )
@@ -286,24 +293,133 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
       mode,
       orgId ?? null,
       projectId ?? null,
+      lifetimeDays ?? null,
       expiresAtValue,
       wantsPii,
       accessValue,
       wantsCanCreateProjects,
     )
-    .first<CredentialRow>()
+    .first<CredentialRow>())
 
-  if (!row) return c.json({ error: "internal", message: "Failed to create credential." }, 500)
+  if (!row) return c.json({ error: "invalid_token" }, 401)
 
   // Plaintext token is returned exactly once — it is never stored or retrievable.
   return c.json({ token, credential: toDto(row) }, 201)
+})
+
+// A link in email only opens settings. Only a deliberate, authenticated
+// owner action can acknowledge a reminder. It never extends the credential.
+credentials.post("/:id/acknowledgement", authMiddleware, zValidator("json", z.object({
+  acknowledged: z.boolean(),
+})), async c => {
+  const row = await c.env.AQUILLA_PG.prepare(`
+    UPDATE api_credentials SET acknowledged_at = CASE WHEN ? THEN now() ELSE NULL END
+    WHERE id::text = ? AND user_id = ? AND revoked_at IS NULL
+      AND expires_at > now() AND expires_at <= now() + interval '168 hours'
+    RETURNING id
+  `).bind(c.req.valid("json").acknowledged, c.req.param("id"), String(c.get("user").id)).first()
+  return row ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404)
+})
+
+// Keep an undismissed seven-day banner available until the one-day milestone,
+// including for owners who were away during the email window. A short-lived
+// token created after that window never had a seven-day reminder to retain.
+// Reads and dismissals must agree on which milestone is current.
+const advanceWindow = `CASE
+  WHEN c.expires_at > now() AND c.expires_at <= now() + interval '24 hours' THEN 1
+  WHEN c.expires_at > now() + interval '24 hours' AND c.expires_at <= now() + interval '168 hours'
+    AND c.created_at < c.expires_at - interval '144 hours' THEN 7
+END`
+
+const milestone = z.object({ id: z.string().uuid(), days: z.union([z.literal(1), z.literal(7)]) })
+
+// A dismissed expiry can reopen on failed use. Match the version the user
+// saw so a stale tab cannot clear that newer warning or snooze it for the day.
+credentials.post("/dismiss-notices", authMiddleware, zValidator("json", z.object({
+  ids: z.array(z.string().uuid()),
+  upcoming: milestone.extend({ others: z.array(milestone).optional() }).optional(),
+  failureVersions: z.record(z.string().uuid(), z.string()).optional(),
+})), async c => {
+  const { ids, failureVersions, upcoming } = c.req.valid("json")
+  const advances = upcoming ? [upcoming, ...(upcoming.others ?? [])] : []
+  const milestones = Object.fromEntries(advances.map(item => [item.id, item.days]))
+  // postgres.js serializes parameters inferred as jsonb. Bind our already
+  // encoded maps as text so the driver cannot turn them into JSON strings.
+  const seen = Object.fromEntries(ids.map(id => [id, failureVersions?.[id] ?? null]))
+  await c.env.AQUILLA_PG.prepare(`
+    WITH notice AS (SELECT ?::bigint AS owner_id, ?::text::jsonb AS seen, ?::text::jsonb AS milestones),
+    advances AS (
+      UPDATE api_credentials c SET advance_dismissed_days = (${advanceWindow})
+      FROM notice n
+      WHERE c.user_id = n.owner_id::text AND c.revoked_at IS NULL AND c.acknowledged_at IS NULL
+        AND (${advanceWindow}) = (n.milestones ->> c.id::text)::int
+        AND c.advance_dismissed_days IS DISTINCT FROM (${advanceWindow})
+      RETURNING c.id
+    ), dismissed AS (
+      UPDATE api_credentials c SET expiry_dismissed_at = now()
+      FROM notice n
+      WHERE c.user_id = n.owner_id::text AND revoked_at IS NULL AND expires_at <= now()
+        AND expiry_dismissed_at IS NULL AND jsonb_exists(n.seen, c.id::text)
+        AND extract(epoch FROM expiry_failed_at)::text IS NOT DISTINCT FROM (n.seen ->> c.id::text)
+      RETURNING c.id
+    )
+    INSERT INTO token_reminder_state (user_id, dismissed_at)
+    SELECT owner_id, now() FROM notice
+    WHERE EXISTS (SELECT 1 FROM dismissed) OR EXISTS (SELECT 1 FROM advances)
+    ON CONFLICT (user_id) DO UPDATE SET dismissed_at = excluded.dismissed_at
+  `).bind(String(c.get("user").id), JSON.stringify(seen), JSON.stringify(milestones)).run()
+  return c.json({ ok: true })
+})
+
+// Read the entire banner in one snapshot. A token must never appear on both
+// sides of its deadline, even if it expires while the response is loading.
+credentials.get("/next-expiry", authMiddleware, async c => {
+  const { results } = await c.env.AQUILLA_PG.prepare(`
+    WITH visible AS (
+      SELECT c.id, c.token_prefix AS prefix, c.oauth_resource IS NOT NULL AS oauth,
+             c.expires_at, c.expires_at <= now() AS expired, c.expiry_failed_at,
+             (${advanceWindow}) AS days
+        FROM api_credentials c LEFT JOIN token_reminder_state s ON s.user_id::text = c.user_id
+       WHERE c.user_id = ? AND c.revoked_at IS NULL
+         AND (s.dismissed_at AT TIME ZONE 'UTC')::date IS DISTINCT FROM (now() AT TIME ZONE 'UTC')::date
+         AND (
+           (c.expires_at <= now() AND c.expiry_dismissed_at IS NULL)
+           OR (c.acknowledged_at IS NULL AND (${advanceWindow}) IS NOT NULL
+             AND c.advance_dismissed_days IS DISTINCT FROM (${advanceWindow}))
+         )
+    )
+    SELECT id, prefix, oauth, expires_at, expired, days,
+           ceil(extract(epoch FROM expires_at - now()) * 1000)::float8 AS remaining_ms,
+           extract(epoch FROM expiry_failed_at)::text AS failure_version
+      FROM visible
+     ORDER BY expiry_failed_at DESC NULLS LAST, CASE WHEN expired THEN expires_at END DESC, expires_at, id
+  `).bind(String(c.get("user").id)).all<{
+    id: string; prefix: string; oauth: boolean; expires_at: string; expired: boolean
+    remaining_ms: number; failure_version: string | null; days: 1 | 7 | null
+  }>()
+  // Keep the daily limit owner-wide. Only the milestones represented by this
+  // snapshot can stay dismissed beyond today, even if a stale tab submits it.
+  const [next, ...others] = results.filter(row => !row.expired)
+  const expired = results.filter(row => row.expired).map(({ id, prefix, oauth, failure_version }) => ({
+    id, prefix, oauth, retried: failure_version !== null,
+    ...(failure_version !== null ? { failureVersion: failure_version } : {}),
+  }))
+  c.header("Cache-Control", "private, no-store")
+  return c.json({
+    ...(expired.length ? { expired } : {}),
+    next: next ? {
+      id: next.id, days: next.days, remainingMs: next.remaining_ms, expiresAt: next.expires_at, prefix: next.prefix, oauth: next.oauth,
+      ...(others.length ? { count: others.length + 1, others: others.map(({ id, days }) => ({ id, days })) } : {}),
+    } : null,
+  })
 })
 
 credentials.get("/", authMiddleware, async (c) => {
   const user = c.get("user")
   const result = await c.env.AQUILLA_PG.prepare(
     `SELECT id, name, mode, access, org_id, org_ids, project_id, token_prefix,
-            created_at, expires_at, last_used_at, revoked_at, pii, can_create_projects, oauth_resource
+            created_at, expires_at, last_used_at, revoked_at, pii, can_create_projects, oauth_resource,
+            acknowledged_at
        FROM api_credentials
       WHERE user_id = ?
       ORDER BY created_at DESC`,
@@ -311,7 +427,8 @@ credentials.get("/", authMiddleware, async (c) => {
     .bind(String(user.id))
     .all<CredentialRow>()
 
-  return c.json({ credentials: (result.results ?? []).map(toDto) })
+  c.header("Cache-Control", "private, no-store")
+  return c.json({ serverTime: Date.now(), credentials: (result.results ?? []).map(toDto) })
 })
 
 credentials.delete("/:id", authMiddleware, async (c) => {

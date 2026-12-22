@@ -5,6 +5,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { DOCK_PINNED_FINE_POINTER_QUERY } from "@/hooks/useIsLgUp"
 import { MemoryRouter } from "react-router-dom"
 import { act, render, screen, fireEvent, within, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -40,7 +41,8 @@ const originalMatchMedia = window.matchMedia
 
 function stubLgUp(matches: boolean) {
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-    matches: query === "(min-width: 1024px)" ? matches : false,
+    // A mouse screen: the dock is pinned from lg up (q332 query included).
+    matches: query === "(min-width: 1024px)" || query === DOCK_PINNED_FINE_POINTER_QUERY ? matches : false,
     media: query,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),

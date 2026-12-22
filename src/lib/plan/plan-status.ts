@@ -19,7 +19,7 @@ import {
 } from "@/lib/frontier/portfolio"
 import { getBookName, isKnownBookCode, getBookOrdinal } from "@/lib/file-labeling/bible-book-names"
 import { progressPercent } from "@/lib/progress/progress-percent"
-import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
+import { deliversRecordsAudio, effectiveDelivers, type LaneDelivers } from "@/lib/lanes/lane-delivers"
 
 /** One row of the plan: progress for the active lane plus the PM's marks. */
 export interface PlanUnit {
@@ -50,6 +50,11 @@ export interface PlanUnit {
    * a worker that predates it, which reads as none.
    */
   bothValidatedCount?: number
+  /**
+   * Question 276: the FILE's own Delivers (files.meta), over its language's;
+   * null or absent when it follows the language. See `effectiveDelivers`.
+   */
+  delivers?: LaneDelivers | null
   lastEditAt: number | null
   /** Calendar date 'YYYY-MM-DD', lane-independent. Null when unplanned. */
   targetDate: string | null
@@ -201,7 +206,12 @@ export function planUnitExpectsAudio(
  */
 export function audioFileIds(units: readonly PlanUnit[], recordsAudio = false): ReadonlySet<string> {
   const ids = new Set<string>()
-  for (const u of units) if (recordsAudio || planUnitExpectsAudio(u)) ids.add(u.fileId)
+  for (const u of units) {
+    // Question 276: a file with a Delivers of its own owes audio by that, as
+    // its language's switch would say for it (`deliversRecordsAudio`).
+    const records = u.delivers ? deliversRecordsAudio(u.delivers) : recordsAudio
+    if (records || planUnitExpectsAudio(u)) ids.add(u.fileId)
+  }
   return ids
 }
 
@@ -264,18 +274,20 @@ export function textFileIds(
    */
   delivers?: LaneDelivers | null,
 ): ReadonlySet<string> {
-  if (delivers === "audio") return new Set()
-  if (delivers === "text_and_audio") return new Set(units.map((u) => u.fileId))
-  const audioFiles = audioFileIds(units)
+  // Question 276: each FILE says by its own Delivers over the language's
+  // (`effectiveDelivers`); only a file that says nothing is judged on evidence.
+  const evidenceAudio = new Set<string>()
+  for (const u of units) if (planUnitExpectsAudio(u)) evidenceAudio.add(u.fileId)
   const filesWithText = new Set<string>()
-  const allFiles = new Set<string>()
+  const said = new Map<string, LaneDelivers | null>()
   for (const u of units) {
-    allFiles.add(u.fileId)
+    said.set(u.fileId, effectiveDelivers(u.delivers, delivers))
     if (u.filledCount > 0) filesWithText.add(u.fileId)
   }
   const ids = new Set<string>()
-  for (const fileId of allFiles) {
-    if (filesWithText.has(fileId) || !audioFiles.has(fileId)) ids.add(fileId)
+  for (const [fileId, fileDelivers] of said) {
+    if (fileDelivers === "audio") continue
+    if (fileDelivers === "text_and_audio" || filesWithText.has(fileId) || !evidenceAudio.has(fileId)) ids.add(fileId)
   }
   return ids
 }
@@ -891,7 +903,7 @@ export function filterPlanUnits(units: readonly PlanUnit[], filter: PlanFilter):
  * Rows still draw their bar only when their own file is in `audioFileIds`.
  */
 export function planHasAudio(units: readonly PlanUnit[], recordsAudio = false): boolean {
-  return recordsAudio ? units.length > 0 : units.some(planUnitExpectsAudio)
+  return audioFileIds(units, recordsAudio).size > 0
 }
 
 /**

@@ -85,20 +85,20 @@ describe("mediaEmptyGates", () => {
   const CONTRIBUTOR = 400
   const PROJECT_LEAD = 500
   const MAINTAINER = 600
-  const gates = (roleLevel: number | null, captionRowsMode: boolean, canEditTracks = false) =>
-    mediaEmptyGates({ roleLevel, captionRowsMode, canEditTracks, coversEveryLanguage: true })
+  const gates = (roleLevel: number | null, captionRowsMode: boolean) =>
+    mediaEmptyGates({ roleLevel, captionRowsMode, coversEveryLanguage: true })
 
   it("offers captions as rows to maintainers only, with track editing off", () => {
     expect(gates(MAINTAINER, true)).toEqual({
-      offerCaptionRows: true, canImportCaptions: true, canUploadSourceMedia: true, offerVideoSoundRows: false,
+      offerCaptionRows: true, canUploadSourceMedia: true, offerVideoSoundRows: false,
       sourceMediaNote: null,
     })
     expect(gates(PROJECT_LEAD, true)).toEqual({
-      offerCaptionRows: false, canImportCaptions: false, canUploadSourceMedia: true, offerVideoSoundRows: false,
+      offerCaptionRows: false, canUploadSourceMedia: true, offerVideoSoundRows: false,
       sourceMediaNote: null,
     })
     expect(gates(CONTRIBUTOR, true)).toEqual({
-      offerCaptionRows: false, canImportCaptions: false, canUploadSourceMedia: false, offerVideoSoundRows: false,
+      offerCaptionRows: false, canUploadSourceMedia: false, offerVideoSoundRows: false,
       sourceMediaNote: null,
     })
   })
@@ -109,7 +109,7 @@ describe("mediaEmptyGates", () => {
   describe("access to every language", () => {
     const FILM = "https://cdn.thechosen.media/videos/ep101/master.m3u8"
     const withAccess = (roleLevel: number | null, coversEveryLanguage: boolean | null) =>
-      mediaEmptyGates({ roleLevel, captionRowsMode: true, canEditTracks: false, linkedVideoUrl: FILM, coversEveryLanguage })
+      mediaEmptyGates({ roleLevel, captionRowsMode: true, linkedVideoUrl: FILM, coversEveryLanguage })
 
     it("withholds the upload from a Project Lead missing a language, and says why", () => {
       expect(withAccess(PROJECT_LEAD, false)).toMatchObject({
@@ -146,14 +146,14 @@ describe("mediaEmptyGates", () => {
     })
 
     it("leaves the caption actions alone", () => {
-      expect(withAccess(MAINTAINER, false)).toMatchObject({ offerCaptionRows: true, canImportCaptions: true })
+      expect(withAccess(MAINTAINER, false)).toMatchObject({ offerCaptionRows: true })
     })
   })
 
-  it("keeps the timeline's Attach captions behind track editing once the file has rows", () => {
-    expect(gates(MAINTAINER, false, false).canImportCaptions).toBe(false)
-    expect(gates(MAINTAINER, false, true).canImportCaptions).toBe(true)
-    expect(gates(MAINTAINER, false, true).offerCaptionRows).toBe(false)
+  // Sam, Dec 11: a file with rows takes a caption file as a reference (the ⋯
+  // menu), never as a timeline-only track, so nothing here offers one.
+  it("offers no caption rows once the file has rows", () => {
+    expect(gates(MAINTAINER, false).offerCaptionRows).toBe(false)
   })
 
   it("offers the recording upload from Project Lead up, on every empty media file", () => {
@@ -172,7 +172,7 @@ describe("mediaEmptyGates", () => {
   // page cannot read (and whose terms forbid downloading it).
   describe("rows from the video's own sound", () => {
     const sound = (roleLevel: number | null, captionRowsMode: boolean, linkedVideoUrl: string | null) =>
-      mediaEmptyGates({ roleLevel, captionRowsMode, canEditTracks: false, linkedVideoUrl, coversEveryLanguage: true }).offerVideoSoundRows
+      mediaEmptyGates({ roleLevel, captionRowsMode, linkedVideoUrl, coversEveryLanguage: true }).offerVideoSoundRows
     const FILM = "https://cdn.thechosen.media/videos/ep101/master.m3u8"
 
     // Sam, Oct 29: the film's own sound never splits off into Source audio

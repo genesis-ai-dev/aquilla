@@ -12,7 +12,7 @@
 import { projectElevenLabsModel } from "@/lib/audio/elevenlabs/settings"
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual"
-import { Check, MoreHorizontal, Pencil, Plus, Search, Star, Trash2 } from "lucide-react"
+import { Check, Download, MoreHorizontal, Pencil, Plus, Search, Star, Trash2, UserRound } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { Button } from "@/components/ui/button"
 import { VoiceAvatar } from "@/components/voice/VoiceAvatar"
@@ -53,6 +53,8 @@ import { canManageVoices } from "@/lib/audio/voice-permission"
 import { ROLE } from "@/lib/frontier/roles"
 import { denialMessage } from "@/lib/permissions/denial"
 import { AppTooltip } from "@/components/ui/tooltip"
+import { voiceSettingsToText, voiceSettingsFilename } from "@/lib/audio/voice-settings-export"
+import { downloadBlob } from "@/lib/export/export-service"
 
 /**
  * Rendered height of one voice row including the 2px gap below it (28px avatar
@@ -120,6 +122,14 @@ interface Props {
    * `seq` is a new request.
    */
   createRequest?: { mode: "tts" | "clone" | "character" | "train"; seq: number } | null
+  /**
+   * COMEANDSEE batch 2 (M5, board 9; Sam's Oct 22 placement): "Import
+   * character sheet" lives here, under New voice: a sheet names who speaks
+   * each line, which is casting. Absent = not offered (no file open).
+   */
+  onImportCharacters?: () => void
+  /** False greys it out with the same reason Sources gave. */
+  canImportCharacters?: boolean
 }
 
 /** What the focused modal is doing right now. */
@@ -131,6 +141,7 @@ type Editing =
 export function VoiceLibraryPanel({
   targetLanguage, targetLanes, archivedLanes, settings, laneId, onSettingsChange, projectId, fileId, session,
   selectedVoiceId, onSelectVoice, castStats, cells, roleLevel, leadsManageVoices = false, onNewVoice, createRequest,
+  onImportCharacters, canImportCharacters = true,
 }: Props) {
   const t = useT()
   const [voices, setVoices] = useState<Voice[]>([])
@@ -344,6 +355,12 @@ export function VoiceLibraryPanel({
                     onEdit={() => setEditing({ kind: "edit", voice })}
                     onMakeDefault={() => makeDefault(voice)}
                     onDelete={() => deleteVoice(voice)}
+                    onExportSettings={() => {
+                      downloadBlob(
+                        new Blob([voiceSettingsToText(voice)], { type: "text/plain" }),
+                        voiceSettingsFilename(voice),
+                      )
+                    }}
                     projectId={projectId}
                     fileId={fileId}
                     session={session}
@@ -374,6 +391,24 @@ export function VoiceLibraryPanel({
             {t("audio.newVoice.createLabel")}
           </Button>
         </AppTooltip>
+        {onImportCharacters && (
+          <AppTooltip
+            content={canImportCharacters ? undefined : t("editor.timeline.sourcesCharactersMaintainerOnly")}
+            disabledTriggerClassName="w-full"
+          >
+            <Button
+              type="button"
+              size="sm"
+              className="mt-1.5 w-full"
+              disabled={!canImportCharacters}
+              onClick={onImportCharacters}
+              data-testid="voices-import-characters"
+            >
+              <UserRound data-icon="inline-start" />
+              {t("audio.voices.importCharacterSheet")}
+            </Button>
+          </AppTooltip>
+        )}
       </div>
 
       {editing.kind !== "closed" && (
@@ -404,13 +439,14 @@ export function VoiceLibraryPanel({
 }
 
 function VoiceActionMenu({
-  isDefault, canDelete, onEdit, onMakeDefault, onDelete,
+  isDefault, canDelete, onEdit, onMakeDefault, onDelete, onExportSettings,
 }: {
   isDefault: boolean
   canDelete: boolean
   onEdit: () => void
   onMakeDefault: () => void
   onDelete: () => void
+  onExportSettings: () => void
 }) {
   const t = useT()
   return (
@@ -418,6 +454,9 @@ function VoiceActionMenu({
       <MenuGroup>
         <MenuItem onClick={onEdit}>
           <Pencil /> {t("common.edit")}
+        </MenuItem>
+        <MenuItem onClick={onExportSettings}>
+          <Download /> {t("audio.library.exportSettings")}
         </MenuItem>
         {!isDefault && (
           <MenuItem onClick={onMakeDefault}>
@@ -444,6 +483,7 @@ function VoiceActionMenu({
  *  Right-click (and the ⋯ button) open the same items as a file-tab row. */
 function VoiceRow({
   voice, projectProvider, showLanguageBadge, active, isDefault, stats, canEdit, onSelect, onEdit, onMakeDefault, onDelete,
+  onExportSettings,
   projectId, fileId, session,
 }: {
   voice: Voice
@@ -462,6 +502,8 @@ function VoiceRow({
   onEdit: () => void
   onMakeDefault: () => void
   onDelete: () => void
+  /** AQU-3007: export this voice's settings to a .txt file. */
+  onExportSettings: () => void
   /** For polling a custom voice's training state. */
   projectId?: string
   fileId?: string | null
@@ -494,6 +536,7 @@ function VoiceRow({
       onEdit={onEdit}
       onMakeDefault={onMakeDefault}
       onDelete={onDelete}
+      onExportSettings={onExportSettings}
     />
   )
   const body = (

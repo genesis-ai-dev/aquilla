@@ -169,3 +169,16 @@ describe("deliversView: which figures a surface shows (media redesign + AQU-2110
     }
   })
 })
+
+describe("a file's Delivers (question 276)", () => {
+  it("is its own when set, else its language's", async () => {
+    const { effectiveDelivers, fileMetaDelivers } = await import("./lane-delivers")
+    expect(effectiveDelivers("audio", "text")).toBe("audio")
+    expect(effectiveDelivers(null, "text_and_audio")).toBe("text_and_audio")
+    expect(effectiveDelivers("bogus", null)).toBeNull()
+    expect(fileMetaDelivers('{"delivers":"audio"}')).toBe("audio")
+    expect(fileMetaDelivers({ delivers: "text" })).toBe("text")
+    expect(fileMetaDelivers("not json")).toBeNull()
+    expect(fileMetaDelivers(null)).toBeNull()
+  })
+})

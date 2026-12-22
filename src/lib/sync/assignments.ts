@@ -207,8 +207,9 @@ export async function getAssignmentsGivenByMe(jwt: string, projectId: string): P
 export interface MyOrgAssignment extends MyAssignment {
   projectName: string
   /**
-   * Media redesign slice 2: what the assignment's language delivers. Null when
-   * nobody has chosen; absent from an older server. Both read as Text.
+   * Media redesign slice 2: what the assignment's file delivers — its own over
+   * its language's (question 276). Null when nobody has chosen; absent from an
+   * older server. Both read as Text.
    */
   laneDelivers?: LaneDelivers | null
 }

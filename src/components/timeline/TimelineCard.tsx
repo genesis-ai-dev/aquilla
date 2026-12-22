@@ -16,6 +16,7 @@ import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from "@/components/ui/context-menu"
 import { cn } from "@/lib/utils"
+import { referenceCardText } from "@/lib/dub/reference-lane"
 import { TRACK_HOVER_FILL_CLASS } from "@/lib/timeline/track-colors"
 import { secToPx, pxToSec, clampRange, chipRadiusPx } from "@/lib/timeline/scale"
 import {
@@ -100,7 +101,7 @@ export interface TimelineCardProps {
    *  tells the two subtitle-shaped rows apart, and because this component stays
    *  the single home of per-variant text policy (see `labelText`). It borrows
    *  the subtitle look wholesale — only the words differ. */
-  variant: "subtitle" | "dialogue" | "target-subtitle"
+  variant: "subtitle" | "dialogue" | "target-subtitle" | "reference"
   selected: boolean
   /** AQU-928: in the selection, but not the primary chip — a batch-scope
    *  member. Rung more lightly so "the chip the strip describes" stays
@@ -342,8 +343,13 @@ export function TimelineCard({
   // AQU-646: a media cell rendered in the SUBTITLE lane is the mirror card of
   // an audio block — it shows the translation once translated, else the
   // transcript (never the filename-ish `original`).
+  // COMEANDSEE batch 1 (M1, board 9): a reference card reads "85 · ni se…",
+  // its number, then its translation, else its English.
+  const isReference = variant === "reference"
   const labelText =
-    variant === "target-subtitle"
+    isReference
+      ? referenceCardText(cell)
+      : variant === "target-subtitle"
       ? cell.translated
       : isDialogue
         ? cell.transcription || cell.original
@@ -457,6 +463,9 @@ export function TimelineCard({
         // The Source track reserves it for the opposite — audio with no cell —
         // so a blank cell there is an ordinary chip with nothing written on it.
         blank && !isDialogue && "border-dashed bg-transparent",
+        // COMEANDSEE batch 1 (M1, board 9): another file's line, read-only —
+        // dashed, faint, in muted text, whatever it holds.
+        isReference && "border-dashed bg-card/55 text-muted-foreground opacity-85",
         // AQU-2204: a stand-in length is not a real time — dashed, like the
         // app's other placeholders, so it never reads as a measured span.
         standIn && "border-dashed",

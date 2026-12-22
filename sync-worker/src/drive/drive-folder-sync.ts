@@ -133,7 +133,8 @@ export async function syncDriveFolderLink(env: DriveSyncEnv, linkId: string, dep
     const accessToken = await serviceAccountAccessToken(parseServiceAccountKey(env.GOOGLE_SERVICE_ACCOUNT_JSON), fetchFn, now)
     // Re-checked every pass: someone who loses edit access to the folder in
     // Drive stops feeding it into this project.
-    const user = await db.prepare('SELECT email FROM users WHERE id = ?').bind(link.user_id).first<{ email: string | null }>()
+    const user = await db.prepare('SELECT email FROM users WHERE id = ? AND email_verified_at IS NOT NULL')
+      .bind(link.user_id).first<{ email: string }>()
     if (!mayLinkDriveFolder(await getDriveFolder(accessToken, link.folder_id, fetchFn), user?.email, env.ENVIRONMENT)) {
       throw new Error(`${link.username} is no longer an owner or editor of this folder in Google Drive`)
     }

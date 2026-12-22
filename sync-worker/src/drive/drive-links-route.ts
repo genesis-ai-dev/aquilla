@@ -12,6 +12,7 @@
 import { withCors } from '../cors'
 import { verifyTokenForProject } from '../auth'
 import { ROLE } from '../events/role-policy'
+import { resolveProjectRoleShared } from '../../../db/shared/project-roles'
 import { uuidv7 } from '../external/uuid'
 import { parseServiceAccountKey, serviceAccountAccessToken } from './google-auth'
 import { driveFolderIdFromInput, getDriveFolder, mayLinkDriveFolder, type DriveFolder } from './drive-api'
@@ -103,6 +104,10 @@ export async function handleDriveLinksRequest(request: Request, env: DriveLinksE
   }
 
   if (!isLead) return reply('only a project lead can change Drive links', 403)
+  // A cached token can outlast the grant. Check before contacting Drive or
+  // changing a poller that can continue writing after this request returns.
+  const role = await resolveProjectRoleShared(db, { id: String(auth.claims.userId) }, projectId)
+  if (!role || role.level < ROLE.PROJECT_LEAD) return reply('only a project lead can change Drive links', 403)
 
   if (list && request.method === 'POST') {
     const body = (await request.json().catch(() => null)) as { folder?: unknown } | null
@@ -118,9 +123,10 @@ export async function handleDriveLinksRequest(request: Request, env: DriveLinksE
       const detail = err instanceof Error ? err.message : String(err)
       return json({ error: `Cannot open that folder. Share it with ${email} (Viewer is enough). ${detail}` }, 422)
     }
-    const user = await db.prepare('SELECT email FROM users WHERE id = ?').bind(auth.claims.userId).first<{ email: string | null }>()
+    const user = await db.prepare('SELECT email FROM users WHERE id = ? AND email_verified_at IS NOT NULL')
+      .bind(auth.claims.userId).first<{ email: string }>()
     if (!mayLinkDriveFolder(folder, user?.email, env.ENVIRONMENT)) {
-      return json({ error: 'Only an owner or editor of this folder in Google Drive can link it. Sign in to Aquilla with the same email you use in Drive.' }, 403)
+      return json({ error: 'Only an owner or editor of this folder in Google Drive can link it. Verify the same email in Aquilla that you use in Drive.' }, 403)
     }
     const existing = await db
       .prepare('SELECT id FROM drive_folder_links WHERE project_id = ? AND folder_id = ?')

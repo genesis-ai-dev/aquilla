@@ -122,7 +122,7 @@ function fakeDrive() {
 async function setup(opts: { linkUserId?: number } = {}) {
   const { db, rows } = await makeTestDb({
     users: [
-      { id: 1, username: 'lead', email: 'lead@x', password_hash: 'x' },
+      { id: 1, username: 'lead', email: 'lead@x', password_hash: 'x', email_verified_at: '2026-11-01' },
       { id: 2, username: 'ex-lead', email: 'ex@x', password_hash: 'x' },
     ],
     projects: [{ id: PROJECT, name: 'P', created_by: 1 }],
@@ -254,6 +254,14 @@ describe('Drive folder sync', () => {
 
     expect(result.created).toEqual([])
     expect(result.errors.join(' ')).toMatch(/no longer an owner or editor/)
+    expect(t.drive.calls.list).toBe(0)
+  })
+
+  it('suspends polling if the matching email has not been verified', async () => {
+    const t = await setup()
+    await t.db.prepare('UPDATE users SET email_verified_at = NULL WHERE id = 1').run()
+    const result = await t.sync()
+    expect(result.errors).toHaveLength(1)
     expect(t.drive.calls.list).toBe(0)
   })
 

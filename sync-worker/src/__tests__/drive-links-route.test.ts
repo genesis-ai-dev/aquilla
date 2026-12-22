@@ -43,8 +43,9 @@ function fakePoller() {
 
 async function setup() {
   const { db, rows } = await makeTestDb({
-    users: [{ id: 1, username: 'lead', email: 'lead@x', password_hash: 'x' }],
+    users: [{ id: 1, username: 'lead', email: 'lead@x', password_hash: 'x', email_verified_at: '2026-11-01' }],
     projects: [{ id: PROJECT, name: 'P', created_by: 1 }],
+    project_members: [{ project_id: PROJECT, user_id: 1, role_level: 700, granted_by: 1 }],
   })
   const poller = fakePoller()
   const env: DriveLinksEnv = { AQUILLA_PG: db, SYNC_SECRET_KEY: SECRET, GOOGLE_SERVICE_ACCOUNT_JSON: await serviceAccountJson(), DriveFolderPoller: poller.ns }
@@ -100,6 +101,18 @@ describe('Drive links route', () => {
     expect(res?.status).toBe(422)
     expect(((await res!.json()) as { error: string }).error).toContain(EMAIL)
     expect(await t.rows('drive_folder_links')).toEqual([])
+  })
+
+  it('requires a current lead grant and verified email even with a cached lead token', async () => {
+    const t = await setup()
+    stubGoogle(200)
+    await t.db.prepare('UPDATE users SET email_verified_at = NULL WHERE id = 1').run()
+    expect((await t.call('POST', '', 500, { folder: FOLDER_URL }))?.status).toBe(403)
+    await t.db.prepare('UPDATE users SET email_verified_at = now() WHERE id = 1').run()
+    await t.db.prepare('DELETE FROM project_members WHERE user_id = 1').run()
+    expect((await t.call('POST', '', 500, { folder: FOLDER_URL }))?.status).toBe(403)
+    expect(await t.rows('drive_folder_links')).toEqual([])
+    expect(t.poller.started).toEqual([])
   })
 
   it("refuses a folder the lead does not own or edit in Drive, even though it is shared with the service account", async () => {

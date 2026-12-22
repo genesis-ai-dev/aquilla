@@ -9,6 +9,7 @@
 import { Hono, type Context } from "hono"
 import { z } from "zod"
 import { orderCellsByAnchor } from "../../../db/shared/link-file-match"
+import { visibleTagsForMember } from "../../../db/shared/lane-visibility"
 import { loadVirtualSourceFile, type ManifestR2Bucket } from "../../../db/shared/virtual-source-store"
 import {
   declaresOversizeBody,
@@ -45,6 +46,7 @@ import {
 import { getEffectiveOrgRole } from "../services/org-permissions"
 import { resolveProjectRoles } from "../services/project-permissions"
 import { ROLE } from "../types"
+import { laneTagAllowed } from "../../../src/lib/lanes/read-wall"
 
 const MAX_ORG_FILE_BYTES = 50 * 1024 * 1024
 
@@ -346,6 +348,8 @@ interface ViewerAccess {
   canManage: boolean
   projects: OrgFileProjectDto[]
   manageableProjectIds: Set<string>
+  /** The viewer's role on each manageable project, for the lane read wall. */
+  projectRoles: ReadonlyMap<string, number>
 }
 
 async function resolveViewerAccess(
@@ -363,6 +367,7 @@ async function resolveViewerAccess(
       canManage: true,
       projects,
       manageableProjectIds: new Set(projects.map((p) => p.id)),
+      projectRoles: new Map(projects.map((p) => [p.id, genuineOrg ?? 0])),
     }
   }
 
@@ -373,12 +378,14 @@ async function resolveViewerAccess(
     projects.map((p) => p.id),
   )
   const leadIds = new Set<string>()
+  const projectRoles = new Map<string, number>()
   for (const project of projects) {
     const resolved = roles.get(project.id)
     if (!resolved) continue
     const effective = await roleWithoutUnelevatedAdmin(c, viewer, project.id, resolved)
-    if ((effective?.level ?? 0) >= ROLE.PROJECT_LEAD) {
+    if (effective && effective.level >= ROLE.PROJECT_LEAD) {
       leadIds.add(project.id)
+      projectRoles.set(project.id, effective.level)
     }
   }
   if (leadIds.size === 0) return null
@@ -387,6 +394,7 @@ async function resolveViewerAccess(
     canManage: false,
     projects: projects.filter((p) => leadIds.has(p.id)),
     manageableProjectIds: leadIds,
+    projectRoles,
   }
 }
 
@@ -878,17 +886,26 @@ route.get("/:orgId/files/:nodeId/projects/:projectId/export-preview", authMiddle
   }
 
   const db = c.env.AQUILLA_PG
-  const lane0 = await db
+  const { results: targetLanes } = await db
     .prepare(
       `SELECT id, language, name, lang_code, legacy_tag
          FROM lanes
         WHERE project_id = ? AND role = 'target'
-        ORDER BY (legacy_tag = '') DESC, (archived_at IS NULL) DESC, position ASC, id ASC
-        LIMIT 1`,
+        ORDER BY (legacy_tag = '') DESC, (archived_at IS NULL) DESC, position ASC, id ASC`,
     )
     .bind(projectId)
-    .first<RawLaneRow>()
-    .catch(() => null)
+    .all<RawLaneRow>()
+    .catch(() => ({ results: [] as RawLaneRow[] }))
+  // A project lead sees only the target lanes they are granted, so preview the
+  // first lane they may read. With none, the preview shows no translation.
+  const { visible } = await visibleTagsForMember(
+    db,
+    c.env.LANE_READ_WALL,
+    projectId,
+    c.get("user").id,
+    access.projectRoles.get(projectId) ?? 0,
+  )
+  const lane0 = (targetLanes ?? []).find((lane) => laneTagAllowed(visible, lane.id)) ?? null
 
   const targetLanguage = lane0?.lang_code ?? lane0?.language ?? null
   const laneName = lane0?.name ?? lane0?.language ?? null

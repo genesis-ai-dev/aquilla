@@ -519,14 +519,13 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
   const shouldSurface = (): boolean => deps.ownerScope?.shouldSurface?.() ?? true
   const fetchFn = deps.fetchImpl ?? fetch
   const offlineWaiting = isTauriRuntime() ? await offlineQueueWaitingIds() : null
-  const records = await peekPendingOutboxBatch(MAX_BATCH * 2, outboxScope, holdBackFor(offlineWaiting))
+  const records = await peekPendingOutboxBatch(MAX_BATCH * 2, outboxScope, holdBackFor(offlineWaiting), true)
   if (records.length === 0 || !(await isCredentialCurrent())) {
     return { posted: 0, accepted: 0, networkError: false, authError: false, quarantined: 0, staleSiblingCount: 0, staleSourceCount: 0 }
   }
   // Records queued before monotonic stamps (or by another device clock) can
-  // still sit ahead of the write they chain on; send parents first. Only
-  // within this peeked window: a parent stamped later than the window's end
-  // is not here to move, and its child still goes first.
+  // still sit ahead of the write they chain on. The peek includes pending
+  // ancestors beyond the timestamp window so we can send parents first.
   //
   // The AQU-1368 check comes first: a head the server already refused is
   // posted alone. Reordering first could put another record ahead of it,

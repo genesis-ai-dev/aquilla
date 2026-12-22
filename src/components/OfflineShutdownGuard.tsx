@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { shutdownOfflineStoreGracefully } from "@/lib/offline/shutdown"
-import { whenOutboxWritesSettled } from "@/lib/sync/outbox"
+import { rescueUnpersistedOfflineWrites, whenOutboxWritesSettled } from "@/lib/sync/outbox"
 import { flushPendingEdits } from "@/lib/sync/pending-edits"
 
 const PREPARE_SHUTDOWN_EVENT = "offline://prepare-shutdown"
@@ -57,20 +57,27 @@ export function OfflineShutdownGuard(): null {
           // Text still inside an editor's idle debounce goes to its queue
           // first; then wait for those writes to land in the store, which
           // the drain below can only see once they have.
-          const deadline = Date.now() + SHUTDOWN_BUDGET_MS
+          // Rust uses elapsed time. A wall-clock change must not extend
+          // this deadline past the native exit, or cut the drain short.
+          const deadline = performance.now() + SHUTDOWN_BUDGET_MS
           flushPendingEdits()
-          await whenOutboxWritesSettled(WRITES_SETTLE_MS).catch(() => {})
+          const remaining = () => Math.max(0, deadline - performance.now())
+          const queued = await whenOutboxWritesSettled(Math.min(WRITES_SETTLE_MS, remaining()))
           const current = storeRef.current
+          let persisted = true
           if (current) {
             // One deadline for both waits: the sync wait gets what's left,
             // and nothing past it. A floor here would eat the second kept for
             // the store's own shutdown when the editor flush ran long, and
             // Rust cutting that off can cost the whole copy, not one write.
-            const remaining = Math.max(0, deadline - Date.now())
-            await shutdownOfflineStoreGracefully(current, remaining).catch(() => {
-              // Best-effort — Rust's own 6s timeout is the real backstop,
-              // so a failed flush here still must not hang the confirm.
-            })
+            persisted = await shutdownOfflineStoreGracefully(current, remaining()).catch(() => false)
+          }
+          // The watchdog's rescue copies only writes the leader has not
+          // acknowledged. On failure it retains their restart journal.
+          if (!persisted) persisted = await rescueUnpersistedOfflineWrites().catch(() => false)
+          if (!queued || !persisted) {
+            console.error("[offline] Cannot confirm all pending edits reached local storage before quit")
+            return
           }
           await invoke(CONFIRM_SHUTDOWN_COMMAND).catch(() => {})
         })()

@@ -96,7 +96,7 @@ describe("shutdownOfflineStoreGracefully", () => {
       shutdownPromise,
     })
 
-    await shutdownOfflineStoreGracefully(store, 1000)
+    expect(await shutdownOfflineStoreGracefully(store, 1000)).toBe(true)
     expect(shutdownPromise).toHaveBeenCalledTimes(1)
   })
 
@@ -112,7 +112,7 @@ describe("shutdownOfflineStoreGracefully", () => {
 
       const promise = shutdownOfflineStoreGracefully(store, 500)
       await vi.advanceTimersByTimeAsync(500)
-      await promise
+      expect(await promise).toBe(false)
       expect(shutdownPromise).toHaveBeenCalledTimes(1)
     } finally {
       vi.useRealTimers()

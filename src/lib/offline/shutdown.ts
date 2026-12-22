@@ -49,9 +49,12 @@ export function waitForOfflineStoreSynced(store: Store<typeof schema>, timeoutMs
  * down cleanly (releases its OPFS lock) so the next launch can read
  * persisted data without racing a torn-down leader for it. Total time is
  * bounded by `timeoutMs` (applied to the sync wait only — `shutdownPromise`
- * itself is fast once nothing is pending).
+ * itself is fast once nothing is pending). Report whether the leader
+ * actually confirmed the writes. A timeout alone cannot establish that.
  */
-export async function shutdownOfflineStoreGracefully(store: Store<typeof schema>, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<void> {
+export async function shutdownOfflineStoreGracefully(store: Store<typeof schema>, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<boolean> {
   await waitForOfflineStoreSynced(store, timeoutMs)
+  const synced = store.syncStatus().isSynced
   await store.shutdownPromise()
+  return synced
 }

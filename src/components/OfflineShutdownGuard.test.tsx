@@ -12,7 +12,7 @@ vi.mock("@/context/OfflineStoreContext", () => ({
   useOfflineStore: () => ({ store: mockStore, loading: false, error: null }),
 }))
 
-const shutdownGracefully = vi.fn(async (_store: unknown, _timeoutMs?: number) => {})
+const shutdownGracefully = vi.fn(async (_store: unknown, _timeoutMs?: number) => true)
 vi.mock("@/lib/offline/shutdown", () => ({
   shutdownOfflineStoreGracefully: (store: unknown, timeoutMs?: number) => shutdownGracefully(store, timeoutMs),
 }))
@@ -20,9 +20,12 @@ vi.mock("@/lib/offline/shutdown", () => ({
 const calls: string[] = []
 const settled = vi.fn(async () => {
   calls.push("settled")
+  return true
 })
+const rescue = vi.fn(async () => true)
 vi.mock("@/lib/sync/outbox", () => ({
   whenOutboxWritesSettled: () => settled(),
+  rescueUnpersistedOfflineWrites: () => rescue(),
 }))
 const onFlushEdits = () => calls.push("flush-edits")
 window.addEventListener("aquilla:flush-pending-edits", onFlushEdits)
@@ -48,6 +51,7 @@ beforeEach(() => {
   eventHandler = undefined
   shutdownGracefully.mockClear()
   settled.mockClear()
+  rescue.mockClear()
   calls.length = 0
   invoke.mockClear()
   listen.mockClear()
@@ -91,9 +95,12 @@ describe("OfflineShutdownGuard", () => {
     tauriRuntime = true
     mockStore = { id: "fake-store" }
     let now = 1_000_000
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now)
+    const wall = vi.spyOn(Date, "now").mockReturnValue(now)
     settled.mockImplementationOnce(async () => {
       now += 1_500
+      wall.mockReturnValue(now - 86_400_000)
+      return true
     })
     try {
       render(<OfflineShutdownGuard />)
@@ -104,6 +111,7 @@ describe("OfflineShutdownGuard", () => {
       })
     } finally {
       clock.mockRestore()
+      wall.mockRestore()
     }
 
     expect(shutdownGracefully).toHaveBeenCalledWith(mockStore, 3_500)
@@ -117,6 +125,7 @@ describe("OfflineShutdownGuard", () => {
     mockStore = { id: "fake-store" }
     shutdownGracefully.mockImplementationOnce(async () => {
       calls.push("drain")
+      return true
     })
     invoke.mockImplementationOnce(async (cmd: string) => {
       calls.push(cmd)
@@ -148,7 +157,7 @@ describe("OfflineShutdownGuard", () => {
     expect(invoke).toHaveBeenCalledWith("confirm_offline_shutdown")
   })
 
-  it("still confirms shutdown even if flushing throws", async () => {
+  it("confirms shutdown after rescuing pending edits when flushing throws", async () => {
     tauriRuntime = true
     mockStore = { id: "fake-store" }
     shutdownGracefully.mockRejectedValueOnce(new Error("leader unreachable"))
@@ -160,7 +169,29 @@ describe("OfflineShutdownGuard", () => {
       await new Promise((r) => setTimeout(r, 0))
     })
 
+    expect(rescue).toHaveBeenCalledOnce()
     expect(invoke).toHaveBeenCalledWith("confirm_offline_shutdown")
+  })
+
+  it("does not confirm an incomplete enqueue or a drain whose backup failed", async () => {
+    tauriRuntime = true
+    mockStore = { id: "fake-store" }
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      render(<OfflineShutdownGuard />)
+      await act(async () => {})
+      settled.mockResolvedValueOnce(false)
+      await act(async () => { eventHandler?.() })
+      expect(error).toHaveBeenCalledOnce()
+      shutdownGracefully.mockResolvedValueOnce(false)
+      rescue.mockResolvedValueOnce(false)
+      await act(async () => { eventHandler?.() })
+      expect(rescue).toHaveBeenCalledOnce()
+      expect(error).toHaveBeenCalledTimes(2)
+      expect(invoke).not.toHaveBeenCalled()
+    } finally {
+      error.mockRestore()
+    }
   })
 
   it("unlistens on unmount", async () => {

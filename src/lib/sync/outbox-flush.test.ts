@@ -30,6 +30,7 @@ import { CellStore } from "@/hooks/useActiveCellStore"
 import type { CellRow } from "./cells-read-types"
 import {
   enqueueOutboxEvent,
+  enqueueOutboxEvents,
   outboxPendingCount,
   readOutboxCounts,
   peekOutboxBatch,
@@ -1471,6 +1472,23 @@ describe("flushOutboxBatch", () => {
     // Round 3: the poison alone.
     await flushOutboxBatch(deps)
     expect(bodies[2]).toEqual(["poison"])
+  })
+
+  it("sends ancestors outside the 200-row peek before an older-stamped child", async () => {
+    await enqueueOutboxEvents([
+      makeEvent("child", "f1", { parentId: "parent" }),
+      ...Array.from({ length: 201 }, (_, i) => makeEvent("other-" + i, "f2")),
+      makeEvent("parent", "f1", { parentId: "root" }),
+      makeEvent("root", "f1"),
+    ])
+    const sent: string[] = []
+    const post = async (_url: string, init: RequestInit) => {
+      const events: CqrsRawEvent[] = JSON.parse(init.body as string).events
+      sent.push(...events.map((event) => event.id))
+      return jsonResponse({ accepted: events.map(({ id }) => ({ id })), rejected: [] })
+    }
+    await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: post as typeof fetch })
+    expect(sent).toEqual(["root", "parent", "child"])
   })
 
   // WHY: a batch refused whole burns an attempt on every record in it, the

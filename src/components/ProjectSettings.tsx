@@ -1434,11 +1434,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
   )
 
   if (loading) {
-    const loadingContent = (
-      <Page size={pageSize}>
-        <LoadingPanel label={t("projectSettings.loadingLabel")} />
-      </Page>
-    )
+    const loadingContent = <LoadingPanel label={t("projectSettings.loadingLabel")} />
     if (modal) {
       return (
         <Dialog open onOpenChange={(open) => { if (!open) closeSettings() }}>

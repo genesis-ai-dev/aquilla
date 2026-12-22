@@ -43,7 +43,6 @@ import {
 } from "@/lib/editor/milestone-jump-targets"
 import { CellAreaPlaceholder, CellRowsLoadStatus as CellRowsLoadStatusImpl } from "./CellAreaPlaceholder"
 import { WorkspaceMainSkeleton } from "./WorkspaceSkeleton"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { LoadingPanel } from "@/components/ui/loading-overlay"
 import { ProjectNoAccess } from "@/components/ProjectNoAccess"
 import { RecentlyDeletedRow } from "@/components/RecentlyDeletedRow"
@@ -284,7 +283,6 @@ import { ToolsDockPanel } from "./tools/ToolMounts"
 import { ExtensionEditorSurface, useExtensionEditorChoice } from "./tools/ExtensionEditor"
 import { extensionEditorReadOnlyBanner, extensionEditorWriteCaps } from "@/lib/tools/editor-write-caps"
 import { lockHoldersOnLane } from "@/lib/tools/editor-parity-rev5"
-import { Spinner } from "@/components/ui/spinner"
 import type { ToolHostServices } from "@/lib/tools/live-data"
 import type { ToolOrigin } from "../../shared/tools/manifest"
 import { useExtensionEditorServices } from "./tools/useExtensionEditorServices"
@@ -22184,11 +22182,7 @@ export function ProjectWorkspace() {
           <LeftDock
             activeTab={dockTab}
             onActiveTabChange={setDockTab}
-            filesPanel={
-              <div className="flex flex-col gap-2 p-3" aria-hidden="true">
-                <div className="flex h-8 items-center px-2"><LoadingCursor /></div>
-              </div>
-            }
+            filesPanel={null}
             agentPanel={null}
             searchPanel={null}
           />
@@ -23092,7 +23086,8 @@ export function ProjectWorkspace() {
                 {t("workspace.readOnlyGitBanner")}
               </div>
             )}
-            {!isReadOnly && lanesPending && (
+            {/* Not over the editor while its own loading line is there to say it. */}
+            {!isReadOnly && lanesPending && !(centerSurface === "editor" && (cellAreaState.kind === "lanes-loading" || extensionEditorChoice.pending)) && (
               <div
                 role="status"
                 aria-busy="true"
@@ -23425,9 +23420,7 @@ export function ProjectWorkspace() {
           // Smart Extensions: the default editor may be the first-party
           // extension — wait for the project's extensions rather than flash
           // the built-in editor first.
-          <div className="flex h-full w-full items-center justify-center" data-testid="editor-choice-pending">
-            <Spinner />
-          </div>
+          <LoadingPanel data-testid="editor-choice-pending" />
         ) : cellAreaState.kind === "ready" ? (
           // FRO-309: relative wrapper so the search-expanded overlay can cover the editor
           <div

@@ -14,7 +14,6 @@ import { useT } from "@/lib/i18n/I18nProvider"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { EmptyState } from "@/components/ui/empty"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { LoadingTemplate } from "@/components/ui/loading-overlay"
 import type { LivingMemoryCell } from "@/hooks/useLivingMemory"
 
@@ -26,18 +25,8 @@ function LivingMemorySkeleton() {
     <LoadingTemplate
       label={t("terminology.livingMemory.loadingValidatedTranslations")}
       className="min-h-96"
-      templateClassName="min-h-96"
-    >
-      <div className="flex flex-col gap-3">
-        {Array.from({ length: 6 }).map((_, i) => (
-          <Card key={i} className="overflow-hidden">
-            <CardContent className="flex flex-col gap-2 p-3">
-              {i === 0 ? <LoadingCursor /> : null}
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-    </LoadingTemplate>
+      lineClassName="p-0"
+    />
   )
 }
 

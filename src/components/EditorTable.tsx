@@ -4654,6 +4654,9 @@ function CellSourceMenu({
           // label on the left, so the right corner is the free one whichever
           // way the source text runs.
           "absolute right-1 top-1 flex size-5 shrink-0 items-center justify-center rounded-md",
+          // Touch screens: drawn the same, but taps land on a 32px square around it
+          // (the hit-area pattern CellAudioPlayControl uses).
+          "pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5 pointer-coarse:after:content-['']",
           // AQU-1134: the term action rail pops up over this corner and must
           // render in FRONT of it. Both layers are owned by
           // source-cell-layers.ts — don't hand-edit this one.
@@ -9618,7 +9621,11 @@ function EditorRow({
               onPointerDown={onSelectionPointerDown}
               onClick={(e) => e.stopPropagation()}
               className={cn(
-                "grid h-5 w-5 place-items-center rounded-md border",
+                "relative grid h-5 w-5 place-items-center rounded-md border",
+                // Touch screens: drawn the same, taps land on a 32px square. Below `md`
+                // the gutter stacks the voice circle right above the dot, so there the
+                // area grows sideways only and never takes the circle's taps.
+                "pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1.5 pointer-coarse:after:inset-y-0 md:pointer-coarse:after:-inset-y-1.5 pointer-coarse:after:content-['']",
                 "touch-none cursor-ns-resize transition-[opacity,transform,color,background-color] duration-150 ease-out",
                 "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2",
                 isMultiSelected

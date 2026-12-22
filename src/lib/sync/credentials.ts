@@ -5,8 +5,58 @@
 // header, thrown Error on non-OK responses. See auth-worker/src/routes/credentials.ts
 // for the server-side contract (READ ONLY from this repo's ownership boundary).
 
+import { withLocalDeadline } from "./token-deadline"
+import { notifySessionExpiredIfCurrent } from "../frontier/session-expiry"
 import { AUTH_BASE } from "../frontier/auth"
 import { fetchWithTimeout } from "../frontier/orgs"
+
+export interface TokenExpiry {
+  id: string
+  days: 1 | 7
+  remainingMs?: number
+  count?: number
+  others?: { id: string; days: 1 | 7 }[]
+  expiresAt: string
+  prefix: string
+  oauth: boolean
+}
+
+export type ExpiredToken = { id: string; prefix: string; oauth: boolean; retried: boolean; failureVersion?: string }
+export type ExpiryNotices = { next: TokenExpiry | null; expired?: ExpiredToken[] }
+
+export async function nextTokenExpiry(jwt: string): Promise<ExpiryNotices> {
+  const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/credentials/next-expiry`, {
+    headers: { Authorization: `Bearer ${jwt}` },
+  })
+  if (response.status === 401) void notifySessionExpiredIfCurrent(jwt)
+  if (!response.ok) throw new Error(`Token reminder unavailable: HTTP ${response.status}`)
+  const notices = await response.json() as ExpiryNotices
+  if (!notices || (notices.next !== null && typeof notices.next?.expiresAt !== "string") ||
+      (notices.expired !== undefined && (!Array.isArray(notices.expired) ||
+        notices.expired.some(item => typeof item?.id !== "string")))) {
+    throw new Error("Invalid token reminder response")
+  }
+  return notices
+}
+
+type NoticeAction = { id: string; acknowledged: boolean } | {
+  ids: string[]
+  failureVersions?: Record<string, string>
+  upcoming?: Pick<TokenExpiry, "id" | "days" | "others">
+}
+
+export async function updateTokenNotice(jwt: string, action: NoticeAction) {
+  const path = "ids" in action ? "dismiss-notices" : `${encodeURIComponent(action.id)}/acknowledgement`
+  const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/credentials/${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
+    body: JSON.stringify(action),
+  })
+  if (response.status === 401) void notifySessionExpiredIfCurrent(jwt)
+  if (!response.ok || (await response.json())?.ok !== true) {
+    throw new Error(`Token reminder update failed: HTTP ${response.status}`)
+  }
+}
 
 export type CredentialMode = "ask" | "act"
 
@@ -32,6 +82,7 @@ export interface ApiCredential {
   tokenPrefix: string
   createdAt: string
   expiresAt: string | null
+  localDeadline?: number
   lastUsedAt: string | null
   revokedAt: string | null
   /** AQU-1180: does this token see real human identities in agent-facing
@@ -43,6 +94,7 @@ export interface ApiCredential {
   /** An app connected through OAuth (ChatGPT, Zapier). Optional: an older
    *  auth-worker omits it, and treating that as a plain token is harmless. */
   oauth?: boolean
+  acknowledged?: boolean
 }
 
 export interface MintCredentialInput {
@@ -53,7 +105,9 @@ export interface MintCredentialInput {
   access?: CredentialAccess
   orgId?: string
   projectId?: string
-  /** ISO-8601 timestamp; omit for "never expires". */
+  /** Duration from issuance. Takes precedence over the legacy timestamp. */
+  lifetimeDays?: 30 | 90
+  /** ISO-8601 fallback. Omit both fields for "never expires". */
   expiresAt?: string
   /** AQU-1180: expose translator names/user ids to the agent. Omit for the
    *  safe default (pseudonymous ids). Server-side this requires OWNER of the
@@ -72,15 +126,23 @@ export interface MintCredentialResult {
 
 /** GET /api/v2/credentials — the caller's own credentials, newest first. */
 export async function listCredentials(jwt: string): Promise<ApiCredential[]> {
+  const started = Date.now()
   const res = await fetchWithTimeout(`${AUTH_BASE}/api/v2/credentials`, {
     headers: { Authorization: `Bearer ${jwt}` },
   })
+  if (res.status === 401) void notifySessionExpiredIfCurrent(jwt)
   if (!res.ok) {
     const body = await res.text().catch(() => "")
     throw new Error(`credentials list failed: HTTP ${res.status} — ${body.slice(0, 200)}`)
   }
-  return ((await res.json()) as { credentials: ApiCredential[] }).credentials
+  const { credentials, serverTime } = await res.json() as { serverTime?: number; credentials: ApiCredential[] }
+  if (!Array.isArray(credentials) || credentials.some(row => typeof row?.id !== "string")) {
+    throw new Error("Invalid credentials list")
+  }
+  return credentials.map(row => withLocalDeadline(row, serverTime, started))
 }
+
+export class MintRejectedError extends Error {}
 
 /**
  * POST /api/v2/credentials — mint a new credential. The server enforces the
@@ -99,11 +161,17 @@ export async function mintCredential(
     },
     body: JSON.stringify(input),
   })
+  if (res.status === 401) void notifySessionExpiredIfCurrent(jwt)
   if (!res.ok) {
     const body = await res.text().catch(() => "")
-    throw new Error(`credentials mint failed: HTTP ${res.status} — ${body.slice(0, 200)}`)
+    const Failure = res.status >= 400 && res.status < 500 ? MintRejectedError : Error
+    throw new Failure(`credentials mint failed: HTTP ${res.status} — ${body.slice(0, 200)}`)
   }
-  return (await res.json()) as MintCredentialResult
+  const minted = await res.json() as MintCredentialResult
+  if (typeof minted?.token !== "string" || !minted.token.trim() || !minted.credential?.id) {
+    throw new Error("Missing token. Check your token list before creating another.")
+  }
+  return minted
 }
 
 /** DELETE /api/v2/credentials/:id — revoke a credential. Idempotent server-side. */
@@ -112,8 +180,10 @@ export async function revokeCredential(jwt: string, id: string): Promise<void> {
     `${AUTH_BASE}/api/v2/credentials/${encodeURIComponent(id)}`,
     { method: "DELETE", headers: { Authorization: `Bearer ${jwt}` } },
   )
+  if (res.status === 401) void notifySessionExpiredIfCurrent(jwt)
   if (!res.ok) {
     const body = await res.text().catch(() => "")
     throw new Error(`credentials revoke failed: HTTP ${res.status} — ${body.slice(0, 200)}`)
   }
+  if ((await res.json())?.ok !== true) throw new Error("Token revocation was not confirmed")
 }

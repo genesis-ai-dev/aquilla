@@ -31,6 +31,7 @@ import { Hono, type Context } from "hono"
 import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import { sha256Hex } from "../../../db/shared/api-credentials"
+import { accountMutation } from "../lib/account-mutation"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { isPlatformAdminEmail, parseAdminEmails } from "../middleware/platform-admin"
 import { auditMembershipChange } from "../services/admin-audit"
@@ -129,23 +130,10 @@ async function identityRefusal(
   return null
 }
 
-async function mintAccountLink(
-  env: Env,
-  user: { id: number; username: string; email: string },
-  origin: "account_setup" | "rescue" | null,
-): Promise<string> {
-  const token = crypto.randomUUID()
-  // A new link supersedes every earlier one for the account.
-  await env.AQUILLA_PG.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(user.id).run()
-  await env.AQUILLA_PG.prepare(
-    `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, email_at_issue, origin)
-     VALUES (?, ?, ?, ?, ?)`,
-  )
-    .bind(user.id, await sha256Hex(token), new Date(Date.now() + ACCOUNT_LINK_TTL_MS[origin ?? "rescue"]).toISOString(), user.email, origin)
-    .run()
+function accountLink(env: Env, token: string, username: string, setup: boolean) {
   const base = env.BASE_URL || "https://aquilla.app"
-  return `${base}/reset-password?token=${token}&username=${encodeURIComponent(user.username)}`
-    + (origin === "account_setup" ? "&setup=1" : "")
+  return `${base}/reset-password?token=${token}&username=${encodeURIComponent(username)}`
+    + (setup ? "&setup=1" : "")
 }
 
 async function orgName(env: Env, orgId: number): Promise<string | null> {
@@ -185,19 +173,24 @@ orgAccounts.post("/:orgId/accounts", authMiddleware, zValidator("json", createBo
     return c.json({ error: "Account creation is temporarily unavailable", code: "unavailable" }, 503)
   }
 
-  // One statement, so an account never exists without its membership.
+  // A failure to save the initial link must leave account creation retryable.
+  const token = crypto.randomUUID()
+  const hash = await sha256Hex(token)
   let created: { id: number } | null
   try {
     created = await c.env.AQUILLA_PG.prepare(
       `WITH account AS (
          INSERT INTO users (username, email, password_hash, created_by_user_id, created_in_org_id)
-         VALUES (?, ?, NULL, ?, ?) RETURNING id
+         VALUES (?, ?, NULL, ?, ?) RETURNING id, email
        ), membership AS (
          INSERT INTO org_members (org_id, user_id, role_level, granted_by)
          SELECT ?, id, ?, ? FROM account
+       ), setup AS (
+         INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, email_at_issue, origin)
+         SELECT id, ?, now() + ?::int * interval '1 millisecond', email, 'account_setup' FROM account
        ) SELECT id FROM account`,
     )
-      .bind(username, email, caller.id, orgId, orgId, body.role, caller.id)
+      .bind(username, email, caller.id, orgId, orgId, body.role, caller.id, hash, ACCOUNT_LINK_TTL_MS.account_setup)
       .first<{ id: number }>()
   } catch (err) {
     const message = String(err instanceof Error ? err.message : err)
@@ -216,7 +209,7 @@ orgAccounts.post("/:orgId/accounts", authMiddleware, zValidator("json", createBo
   }
   if (!created) throw new Error("account insert returned no row")
 
-  const link = await mintAccountLink(c.env, { id: created.id, username, email }, "account_setup")
+  const link = accountLink(c.env, token, username, true)
   const emailSent = await sendAccountLinkEmail(c.env, "setup", email, link, {
     orgName: name, actor: caller.username, username,
   })
@@ -328,19 +321,31 @@ orgAccounts.post("/:orgId/accounts/:userId/rescue", authMiddleware, async (c) =>
   await recordAuthEvent(c.env.AQUILLA_PG, "org_account_rescue", limitKey, true)
 
   const account = { id: Number(target.id), username: target.username, email: target.email }
-  // In the account's own activity log, so its holder can see who did this.
-  // Written before the link exists and not best-effort: no record, no link.
-  await c.env.AQUILLA_PG.prepare(
-    "INSERT INTO activity_logs (user_id, activity_type, description) VALUES (?, 'password_reset_requested', ?)",
-  )
-    .bind(account.id, `Set-password link created by ${caller.username} (${name})`)
-    .run()
   // Asked before the link is minted. A link the rescuer is shown is marked
   // 'rescue' and is checked again when it is used. A link that is only mailed
   // is an ordinary reset link: it reaches nobody but the mailbox, so it must
   // keep working for the holder.
   const outside = await hasStandingOutsideOrg(c.env, account.id, orgId)
-  const link = await mintAccountLink(c.env, account, outside ? null : "rescue")
+  const token = crypto.randomUUID()
+  const hash = await sha256Hex(token)
+  const issued = await accountMutation(c.env.AQUILLA_PG, account.id, async tx => {
+    const current = await tx.prepare(
+      "SELECT id FROM users WHERE id = ? AND email = ? AND username = ? AND NOT password_login_disabled",
+    ).bind(account.id, account.email, account.username).first()
+    if (!current) return false
+    // Keep the required activity record and replacement link atomic.
+    await tx.prepare(
+      "INSERT INTO activity_logs (user_id, activity_type, description) VALUES (?, 'password_reset_requested', ?)",
+    ).bind(account.id, `Set-password link created by ${caller.username} (${name})`).run()
+    await tx.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(account.id).run()
+    await tx.prepare(
+      `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, email_at_issue, origin)
+       VALUES (?, ?, now() + ?::int * interval '1 millisecond', ?, ?)`,
+    ).bind(account.id, hash, ACCOUNT_LINK_TTL_MS.rescue, account.email, outside ? null : "rescue").run()
+    return true
+  })
+  if (!issued) return denied()
+  const link = accountLink(c.env, token, account.username, false)
   const emailSent = await sendAccountLinkEmail(c.env, "rescue", target.email, link, {
     orgName: name, actor: caller.username, username: target.username,
   })

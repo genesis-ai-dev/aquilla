@@ -18,7 +18,7 @@ import type {
 } from "../middleware/auth"
 import { authMiddleware } from "../middleware/auth"
 import { JWTService, SessionInvalidatedError, isPastHalfLife } from "../auth/jwt"
-import { sendPasswordResetEmail, sendVerificationEmail, sendWelcomeEmail } from "../services/email"
+import { sendPasswordResetConfirmation, sendPasswordResetEmail, sendVerificationEmail, sendWelcomeEmail } from "../services/email"
 import {
   absorbPasswordVerificationCost,
   hashPasswordWerkzeugScrypt,
@@ -1289,7 +1289,7 @@ async function deliverPasswordReset(c: Context<AuthHonoEnv>, email: string, retu
     // send failed must all be indistinguishable from here — see the
     // per-branch notes below.
     const genericResponse = { message: "Password reset link sent to your email" }
-    let user: { id: number; username: string; email: string }
+    let user: { id: number; session_version: number; email: string; requested_at: string }
     try {
       // [Pen test] Auth & session mgmt (2026-07-20): this endpoint had no
       // limit on how many reset emails could be triggered for one address —
@@ -1316,10 +1316,10 @@ async function deliverPasswordReset(c: Context<AuthHonoEnv>, email: string, retu
       // from the migration source), returning the generic 200 without ever
       // minting a token or sending the reset email.
       const found = await c.env.AQUILLA_PG.prepare(
-        "SELECT id, username, email FROM users WHERE LOWER(email) = LOWER(?) AND NOT password_login_disabled",
+        "SELECT id, session_version, email, statement_timestamp()::text AS requested_at FROM users WHERE LOWER(email) = LOWER(?) AND NOT password_login_disabled",
       )
         .bind(email)
-        .first<{ id: number; username: string; email: string }>()
+        .first<{ id: number; session_version: number; email: string; requested_at: string }>()
       if (!found || throttled) {
         // Don't disclose whether the email is registered, and don't disclose
         // that the request was throttled either — same message either way.
@@ -1379,18 +1379,27 @@ async function deliverPasswordReset(c: Context<AuthHonoEnv>, email: string, retu
           const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000)
           // [Pen test] Auth & session mgmt (2026-10-12): a fresh request supersedes
           // earlier links, so a stale/leaked older email can't be redeemed.
-          await db.prepare(`DELETE FROM password_reset_tokens WHERE user_id = ?`)
-            .bind(user.id)
-            .run()
-          await db.prepare(
-            `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, email_at_issue)
-             VALUES (?, ?, ?, ?)
-             ON CONFLICT (token_hash) DO UPDATE SET user_id = excluded.user_id, expires_at = excluded.expires_at`,
-          )
-            .bind(user.id, tokenHash, expiresAt.toISOString(), user.email)
-            .run()
+          // Replace links atomically. A failed insert must leave the previous
+          // recovery link usable. Release the account lock before sending.
+          const issued = await accountMutation(db, user.id, async tx => {
+            // This deferred request may predate a change of email or login
+            // method. Leave any newer recovery link intact in that case.
+            const current = await tx.prepare(
+              `SELECT username FROM users WHERE id = ? AND email = ? AND session_version = ? AND NOT password_login_disabled
+                 AND NOT EXISTS (SELECT 1 FROM password_reset_tokens
+                   WHERE user_id = users.id AND created_at >= ?::timestamptz)`,
+            ).bind(user.id, user.email, user.session_version, user.requested_at).first<{ username: string }>()
+            if (!current) return null
+            await tx.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(user.id).run()
+            await tx.prepare(
+              `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, email_at_issue, created_at)
+               VALUES (?, ?, ?, ?, ?::timestamptz)`,
+            ).bind(user.id, tokenHash, expiresAt.toISOString(), user.email, user.requested_at).run()
+            return current
+          })
+          if (!issued) return
 
-          const encodedUsername = encodeURIComponent(user.username)
+          const encodedUsername = encodeURIComponent(issued.username)
           const baseUrl = c.env.BASE_URL || "https://aquilla.app"
           const returnTo = passwordResetReturnTo(return_to)
           const resetUrl = `${baseUrl}/reset-password?token=${token}&username=${encodedUsername}`
@@ -1402,14 +1411,16 @@ async function deliverPasswordReset(c: Context<AuthHonoEnv>, email: string, retu
           // whenever the email provider hiccups). The token is already minted and
           // usable via the emailed link regardless of whether the SEND itself
           // succeeds, so a delivery failure shouldn't change the response.
+          let accepted = false
           try {
             // Send to the address of record (user.email), not the requester-typed
             // casing, so the mail always targets the account's canonical email.
             await sendPasswordResetEmail(c.env, user.email, resetUrl)
+            accepted = true
           } catch (err) {
             console.warn("[password-reset] email send failed (non-fatal):", err)
           }
-          await logActivity(db, user.id, "password_reset_requested", "Password reset email sent")
+          await logActivity(db, user.id, "password_reset_requested", accepted ? "Password reset email sent" : "Password reset email delivery unconfirmed")
         })
       } catch (error) {
         console.error("Password reset request error (post-lookup, response unchanged):", error)
@@ -1483,7 +1494,11 @@ auth.post(
       // rollover arm was dropped on 2026-09-07 (OPS-31) once the 24-hour
       // window had long elapsed; migration 0081 dropped the column it read.
       const resetToken = await c.env.AQUILLA_PG.prepare(
-        `SELECT expires_at FROM password_reset_tokens
+        // Older databases without the origin column default to a normal reset.
+        `SELECT expires_at, to_jsonb(password_reset_tokens)->>'origin' AS origin,
+           EXISTS (SELECT 1 FROM api_credentials c WHERE c.user_id = password_reset_tokens.user_id::text
+             AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > now())) AS has_active_tokens
+         FROM password_reset_tokens
          WHERE user_id = ?
            AND token_hash = ? AND EXISTS (
              SELECT 1 FROM users u WHERE u.id=password_reset_tokens.user_id AND NOT u.password_login_disabled
@@ -1492,20 +1507,24 @@ auth.post(
            )`,
       )
         .bind(user.id, await sha256Hex(token))
-        .first<ResetTokenRow>()
+        .first<ResetTokenRow & { origin: string | null; has_active_tokens: boolean }>()
       if (!resetToken) return refuseResetAttempt(c, identifier, locked, "Invalid token")
 
       const expiresAt = new Date(resetToken.expires_at)
       if (expiresAt < new Date()) {
         await c.env.AQUILLA_PG.prepare(
-          "DELETE FROM password_reset_tokens WHERE user_id = ?",
+          "DELETE FROM password_reset_tokens WHERE user_id = ? AND token_hash = ?",
         )
-          .bind(user.id)
+          .bind(user.id, await sha256Hex(token))
           .run()
         return refuseResetAttempt(c, identifier, locked, "Token expired")
       }
       await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, true)
-      return c.json({ message: "Token is valid" })
+      const setup = resetToken.origin === "account_setup"
+      return c.json({
+        message: "Token is valid", setup,
+        ...(setup ? { hasActiveTokens: resetToken.has_active_tokens } : {}),
+      })
     } catch (error) {
       console.error("Token verification error:", error)
       return c.json({ error: "Verification temporarily unavailable" }, 503)
@@ -1559,9 +1578,9 @@ auth.post(
       const expiresAt = new Date(resetToken.expires_at)
       if (expiresAt < new Date()) {
         await c.env.AQUILLA_PG.prepare(
-          "DELETE FROM password_reset_tokens WHERE user_id = ?",
+          "DELETE FROM password_reset_tokens WHERE user_id = ? AND token_hash = ?",
         )
-          .bind(user.id)
+          .bind(user.id, await sha256Hex(token))
           .run()
         return refuseResetAttempt(c, identifier, locked, "Token expired")
       }
@@ -1598,7 +1617,8 @@ auth.post(
       // asked again here because the account may have gained access elsewhere
       // since the link was minted.
       if (linkOrigin === "rescue" && !(await rescueLinkStillAllowed(c.env, user.id))) {
-        await c.env.AQUILLA_PG.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(user.id).run()
+        await c.env.AQUILLA_PG.prepare("DELETE FROM password_reset_tokens WHERE user_id = ? AND token_hash = ?")
+          .bind(user.id, await sha256Hex(token)).run()
         return c.json({ error: "This link can no longer be used. Request a new one from the sign-in page." }, 400)
       }
       // The first link is only ever mailed, so redeeming it proves the mailbox.
@@ -1629,11 +1649,13 @@ auth.post(
         ) RETURNING user_id
       ), changed AS (
         UPDATE users SET password_hash=?, updated_at=now(),
+          email_verified_at=CASE WHEN ? THEN COALESCE(email_verified_at,now()) ELSE email_verified_at END,
           password_changed_at=now(), session_version=session_version+1
-        WHERE id IN (SELECT user_id FROM claimed) RETURNING id
+        WHERE id IN (SELECT user_id FROM claimed) RETURNING id, email
       ), revoked AS (
-        UPDATE api_credentials SET revoked_at=COALESCE(revoked_at,now())
-        WHERE user_id IN (SELECT id::text FROM changed) RETURNING id
+        UPDATE api_credentials SET revoked_at=now()
+        WHERE user_id IN (SELECT id::text FROM changed) AND revoked_at IS NULL
+        RETURNING expires_at
       ), device_grants AS (
         -- A grant approved before the reset would mint a credential after it.
         DELETE FROM agent_authorizations
@@ -1644,22 +1666,28 @@ auth.post(
       ), logged AS (
         INSERT INTO activity_logs(user_id,activity_type,description)
         SELECT id,'password_reset_completed','Password changed via reset link' FROM changed
-      ) SELECT id FROM changed`)
-        .bind(user.id, user.id, await sha256Hex(token), passwordHash)
-        .first<{ id: number }>()
+      ) SELECT id, email, EXISTS (
+        SELECT 1 FROM revoked WHERE expires_at IS NULL OR expires_at > now()
+      ) AS tokens_revoked FROM changed`)
+        .bind(user.id, user.id, await sha256Hex(token), passwordHash, setupLink)
+        .first<{ id: number; email: string | null; tokens_revoked: boolean }>()
       })
       if (!changed) return c.json({ error: "Invalid or expired token" }, 400)
       evictUserSessions(user.id)
-      if (setupLink) {
-        await c.env.AQUILLA_PG.prepare(
-          "UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = ?",
-        )
-          .bind(user.id)
-          .run()
-          .catch((err: unknown) => console.warn("[org-accounts] verify-on-setup failed (non-fatal):", err))
+      if ((!setupLink || changed.tokens_revoked) && changed.email) {
+        const delivery = sendPasswordResetConfirmation(c.env, changed.email)
+        try {
+          c.executionCtx.waitUntil(delivery)
+        } catch {
+          // Direct requests in tests have no execution context.
+          await delivery
+        }
       }
 
-      return c.json({ message: "Password reset successful" })
+      return c.json({
+        message: "Password reset successful",
+        ...(setupLink ? { tokensRevoked: changed.tokens_revoked } : {}),
+      })
     } catch (error) {
       // A wrong authenticator code counts toward the day's cap, here as in settings.
       await noteWrongFactorCode(c, error)

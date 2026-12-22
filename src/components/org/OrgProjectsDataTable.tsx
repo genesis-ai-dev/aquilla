@@ -59,6 +59,8 @@ import { assignLaneOptionsForPortfolio, displayLanes, resolveDefaultLaneLabel } 
 import { isManagedBy } from "./project-pm-filter"
 import { UsernameWithAvatar } from "@/components/UsernameWithAvatar"
 import { cn } from "@/lib/utils"
+import { useMediaQuery } from "@/hooks/useIsLgUp"
+import { useIsPhone } from "@/hooks/useIsPhone"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { canOpenAssignUi } from "@/lib/sync/role-policy"
 import { progressPercent, progressPercentOfFraction } from "@/lib/progress/progress-percent"
@@ -232,6 +234,14 @@ function OfflineRowMenuItems({ projectId, jwt }: { projectId: string; jwt: strin
  * - `page`: standalone card shell (org Projects list).
  * - `embedded`: in-card borderless table for Section panels (all-orgs overview).
  */
+/** q328: a touch screen under 900px wide (phones are excluded by useIsPhone). */
+const NARROW_TABLE_QUERY = "(max-width: 899.98px) and (pointer: coarse)"
+const NARROW_HIDDEN = new Set(["pm", "units"])
+const NARROW_HIDDEN_EMBEDDED = new Set(["org", "units"])
+/** Narrow tablets: Updated and the row ⋯ pinned together at the end (the md+ pair, from any width). */
+const NARROW_UPDATED_CLASS = "sticky end-10 z-[1] w-[6.75rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent"
+const NARROW_ACTIONS_CLASS = "w-10 sticky end-0 z-[1] bg-card group-has-aria-expanded/row:bg-transparent"
+
 export function OrgProjectsDataTable({
   projects,
   now,
@@ -355,6 +365,22 @@ export function OrgProjectsDataTable({
     [jwt, author, embedded, archivedProjectIds, roleByProjectId, allowSelfAssignment, assignmentMinRole],
   )
 
+  // q328 (Sam, Dec 20): a tablet narrower than about 900px (an iPad upright,
+  // an iPad mini) hides the least-needed columns so the rest fit uncut and a
+  // row's ⋯ stays on screen: Org and Done on All organizations, PM and Done on
+  // an organization's Projects. A touch screen only: a narrow desktop window
+  // keeps every column, and so do phones (their table swipes sideways). The
+  // column the table is sorted by is never hidden, so the sort stays visible.
+  const coarseNarrow = useMediaQuery(NARROW_TABLE_QUERY, false)
+  const phone = useIsPhone()
+  const narrowTable = coarseNarrow && !phone
+  // The column sorted by now: a header click, else the starting sort.
+  const [sortedBy, setSortedBy] = useState<{ for: unknown; id: string | null }>({ for: initialSort, id: null })
+  const startSortEarly = initialSort ?? (rememberSort ? readProjectSort() : DEFAULT_PROJECT_SORT)
+  const startColumn = !embedded && startSortEarly.column === "validated" ? "translated" : startSortEarly.column
+  // A new starting sort (the Sort by menu) replaces any header click.
+  const sortedColumn = (sortedBy.for === initialSort ? sortedBy.id : null) ?? startColumn
+
   const columns = useMemo<ColumnDef<OrgProjectRow>[]>(
     () => {
       const cols: ColumnDef<OrgProjectRow>[] = [
@@ -436,7 +462,10 @@ export function OrgProjectsDataTable({
                   projectId={p.id}
                   lanes={displayLanes(p)}
                   defaultLaneLabel={resolveDefaultLaneLabel(p)}
-                  maxVisible={2}
+                  // q328: a narrow tablet shows the first language and "+N",
+                  // without the chip's bar so the name has room.
+                  maxVisible={narrowTable ? 1 : 2}
+                  compact={narrowTable && displayLanes(p).length > 1}
                   className="w-full flex-nowrap"
                 />
               </div>
@@ -675,7 +704,7 @@ export function OrgProjectsDataTable({
         // Opaque so cells scrolling sideways pass under it. A row with a note
         // or menu open is washed on the <tr>, not on its cells as hover is,
         // so the cell steps aside there or it shows as a white block.
-        meta: { className: "sticky end-0 z-[1] w-[6.75rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent", ...(embedded ? { hidden: true } : {}) },
+        meta: { className: "sticky end-0 md:end-10 z-[1] w-[6.75rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent", ...(embedded ? { hidden: true } : {}) },
         cell: ({ row }) => {
           const at = latestActivityAt(row.original)
           if (at == null) return <span className="text-muted-foreground">—</span>
@@ -692,7 +721,12 @@ export function OrgProjectsDataTable({
           id: "actions",
           enableSorting: false,
           header: () => <span className="sr-only">{t("org.orgProjectsDataTable.actionsColumnSrOnly")}</span>,
-          meta: { align: "right" as const, className: "w-10" },
+          // Pinned to the right edge, with Updated just left of it, from `md` up: on
+          // an iPad in portrait (820) the table is a little wider than its card and
+          // the row's ⋯ sat past the card's edge, out of sight. Below `md` (iPad
+          // mini, phones) the table is far wider than the card and two pinned cells
+          // would cover Status, so there it keeps today's layout.
+          meta: { align: "right" as const, className: "w-10 md:sticky md:end-0 md:z-[1] md:bg-card md:group-has-aria-expanded/row:bg-transparent" },
           cell: ({ row }) => {
             const p = row.original
             // AQU-1070: an archived row has no menu (see renderRowMenuItems), so
@@ -710,9 +744,24 @@ export function OrgProjectsDataTable({
         })
       }
 
+      if (narrowTable) {
+        const hide = embedded ? NARROW_HIDDEN_EMBEDDED : NARROW_HIDDEN
+        for (const c of cols) {
+          if (c.id && hide.has(c.id) && c.id !== sortedColumn) c.meta = { ...(c.meta ?? {}), hidden: true }
+        }
+        // With those gone the table fits, so Updated and the ⋯ are pinned
+        // together at every narrow width (below md, Updated alone was pinned,
+        // over the ⋯ and part of Status, on an iPad mini).
+        for (const c of cols) {
+          if (c.id === "edited") c.meta = { ...(c.meta ?? {}), className: NARROW_UPDATED_CLASS }
+          if (c.id === "actions") c.meta = { ...(c.meta ?? {}), className: NARROW_ACTIONS_CLASS }
+        }
+      }
       return cols
     },
     [
+      narrowTable,
+      sortedColumn,
       showOrg,
       tableNow,
       locale,
@@ -748,7 +797,10 @@ export function OrgProjectsDataTable({
         onRowClick={(p) => navigate(`/projects/${p.id}`)}
         rowLink={{ columnId: "name", to: (p) => `/projects/${p.id}` }}
         initialSorting={[{ id: !embedded && startSort.column === "validated" ? "translated" : startSort.column, desc: startSort.desc }]}
-        onSortingChange={rememberSort ? rememberProjectSort : undefined}
+        onSortingChange={(next) => {
+          setSortedBy({ for: initialSort, id: next[0]?.id ?? null })
+          if (rememberSort) rememberProjectSort(next)
+        }}
         searchPlaceholder={t("org.multiProjectInviteDialog.searchPlaceholder")}
         searchValue={searchValue}
         onSearchChange={onSearchChange}
@@ -888,7 +940,9 @@ export function OrgProjectsDataTable({
                 "has-[thead]:pt-0 [&_thead_th]:h-11 [&_thead_th]:pt-4!",
               )
         }
-        tableClassName={embedded ? undefined : "min-w-[48rem] table-fixed"}
+        // q328: with PM and Done hidden the table fits a narrow tablet, so it
+        // drops its 48rem floor there (the name column takes what is left).
+        tableClassName={embedded ? undefined : narrowTable ? "w-full table-fixed" : "min-w-[48rem] table-fixed"}
         dense
       />
       {assignTarget && assignProject && jwt && author != null && (

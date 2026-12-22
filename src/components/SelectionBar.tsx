@@ -13,7 +13,7 @@ import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { recordGroup, type StepInput } from "@/lib/history/history"
-import { AudioLines, Copy, Languages, Play, Sparkles, Wand2, X } from "lucide-react"
+import { ArrowDownToLine, AudioLines, Copy, Languages, Play, Sparkles, Wand2, X } from "lucide-react"
 import { toast } from "@/components/ui/toast"
 import { Spinner } from "@/components/ui/spinner"
 import type { CellData } from "@/hooks/useCells"
@@ -154,6 +154,14 @@ interface Props {
    */
   canHarmonize?: boolean
   /**
+   * COMEANDSEE slice 1 (board 80 C): on a Dub file, fill the selected empty
+   * lines from their linked subtitles. `countPullLinked` says how many of the
+   * selected lines it would fill; the button shows only when that is above 0.
+   * Both absent everywhere else.
+   */
+  onPullLinked?: (cells: CellData[]) => void
+  countPullLinked?: (cells: CellData[]) => number
+  /**
    * AQU-616: called right after a bulk validate/unvalidate enqueues its events,
    * so the parent can flush the outbox immediately + revalidate. Without this,
    * bulk validations sit in the outbox until the periodic ~5s flusher drains
@@ -192,7 +200,7 @@ function runRows(chosen: CellData[], lines: readonly CellData[]): CellData[] {
   return kept.length === chosen.length ? chosen : kept
 }
 
-export function SelectionBar({ project, cellStore, session, username, activeLane, myScopes, audioByCellId, linkedTakesByCell, completeBatch, audioMode, playbackLines, freeTiming = false, programmeTracks, clockRun = null, audioOnlyLane = false, orderedBy, mediaLayer = false, onVoiceTogether, onHarmonize, canHarmonize = true, onValidationCommitted, prepareBulkRepetitions, reportBulkRepetitions }: Props) {
+export function SelectionBar({ project, cellStore, session, username, activeLane, myScopes, audioByCellId, linkedTakesByCell, completeBatch, audioMode, playbackLines, freeTiming = false, programmeTracks, clockRun = null, audioOnlyLane = false, orderedBy, mediaLayer = false, onVoiceTogether, onHarmonize, canHarmonize = true, onPullLinked, countPullLinked, onValidationCommitted, prepareBulkRepetitions, reportBulkRepetitions }: Props) {
   const analytics = useAccountAnalytics()
   const t = useT()
   // AQU-1503: skip clauses join the way a list is written in the reader's
@@ -571,6 +579,10 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
     [selectedCells],
   )
   const isBusy = running.kind !== "idle"
+  const pullLinkedCount = useMemo(
+    () => (countPullLinked ? countPullLinked(selectedCells) : 0),
+    [countPullLinked, selectedCells],
+  )
 
   /**
    * AQU-1459: the SAME permission `commitCompletedCells` applies, asked BEFORE
@@ -1346,6 +1358,42 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         disabled: isBusy || !canHarmonize,
         disabledReason: canHarmonize ? undefined : t("editor.selection.harmonizeNeedLead"),
         onClick: harmonize,
+      },
+    })
+  }
+
+  // COMEANDSEE slice 1 (board 80 C): offered in every lens and on an
+  // audio-only language too — a Dub starts audio only (Q84) and its script
+  // is still pulled. Last of the actions, so it is among the first to go
+  // under More when the bar is tight (question 130).
+  if (onPullLinked != null && pullLinkedCount > 0) {
+    const pull = () => onPullLinked(selectedCells)
+    actions.push({
+      id: "pull-linked",
+      sizeKey: `${pullLinkedCount}`,
+      inline: (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={pull}
+          disabled={isBusy}
+          data-testid="selection-pull-linked-btn"
+        >
+          <ArrowDownToLine className="me-1 h-3.5 w-3.5" />
+          {t("editor.dub.pullLinked")}
+          <span className="ms-1 rounded-md bg-muted px-1.5 py-0.5 tabular-nums text-muted-foreground">
+            {pullLinkedCount}
+          </span>
+        </Button>
+      ),
+      menu: {
+        id: "pull-linked",
+        label: t("editor.dub.pullLinked"),
+        icon: ArrowDownToLine,
+        badge: menuBadge(pullLinkedCount),
+        disabled: isBusy,
+        onClick: pull,
       },
     })
   }

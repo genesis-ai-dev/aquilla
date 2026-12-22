@@ -99,7 +99,10 @@ export interface FramesAsHundredths {
   times: number
   /** The highest "frame" seen: the largest hundredths value, so 23 for `.230`. */
   maxFrame: number
-  /** The rate to offer first: the smallest whose frames reach `maxFrame`. */
+  /** The rate to offer first. The frame numbers give the count (24 or 30 to a
+   *  second) but not the speed, and film delivered for TV and streaming runs
+   *  0.1% slow: 23.976 and 29.97, not 24 and 30. Every episode of The Chosen
+   *  measured so far does. The linked film's own rate still comes first. */
   suggested: FrameRateLabel
   /** Rates a person may pick: those whose frame count is above `maxFrame`. */
   rates: FrameRateLabel[]
@@ -109,6 +112,13 @@ export interface FramesAsHundredths {
 function millisOf(t: number): number {
   const ms = Math.round((t - Math.floor(t)) * 1000)
   return ms >= 1000 ? 0 : ms
+}
+
+/** Could this one time be a frame number written as hundredths? Proves nothing
+ *  alone: a real `.200` could be too. */
+export function couldBeFramesAsHundredths(t: number): boolean {
+  const ms = millisOf(t)
+  return ms % 10 === 0 && ms <= 290
 }
 
 /**
@@ -136,15 +146,15 @@ export function detectFramesAsHundredths(
   let maxMs = 0
   let withFraction = 0
   for (const t of times) {
+    if (!couldBeFramesAsHundredths(t)) return null
     const ms = millisOf(t)
-    if (ms % 10 !== 0 || ms > 290) return null
     if (ms > 0) withFraction++
     if (ms > maxMs) maxMs = ms
   }
   if (withFraction < Math.max(5, Math.ceil(times.length * 0.1))) return null
   const maxFrame = maxMs / 10
   const rates = FRAME_RATES.filter((r) => r.nominal > maxFrame).map((r) => r.label)
-  const suggested: FrameRateLabel = maxFrame <= 23 ? "24" : maxFrame <= 24 ? "25" : "30"
+  const suggested: FrameRateLabel = maxFrame <= 23 ? "23.976" : maxFrame <= 24 ? "25" : "29.97"
   return { times: times.length, maxFrame, suggested, rates }
 }
 
@@ -188,19 +198,21 @@ export function convertFramesAsHundredthsSeconds(t: number, label: FrameRateLabe
   return framesAsHundredthsToSeconds(t, frameRateFor(label))
 }
 
-function framesAsHundredthsToSeconds(t: number, rate: FrameRate): number {
+/** The timecode such a time was written from: `66.15` is `00:01:06:15`. */
+export function framesAsHundredthsToTimecode(t: number): Timecode {
   const whole = Math.floor(t + 1e-9)
-  const frames = Math.round((t - whole) * 100)
-  return timecodeToSeconds(
-    {
-      hours: Math.floor(whole / 3600),
-      minutes: Math.floor((whole % 3600) / 60),
-      seconds: whole % 60,
-      frames: Math.min(frames, rate.nominal - 1),
-      dropFrame: false,
-    },
-    rate,
-  )!
+  return {
+    hours: Math.floor(whole / 3600),
+    minutes: Math.floor((whole % 3600) / 60),
+    seconds: whole % 60,
+    frames: Math.round((t - whole) * 100),
+    dropFrame: false,
+  }
+}
+
+function framesAsHundredthsToSeconds(t: number, rate: FrameRate): number {
+  const tc = framesAsHundredthsToTimecode(t)
+  return timecodeToSeconds({ ...tc, frames: Math.min(tc.frames, rate.nominal - 1) }, rate)!
 }
 
 function pad(n: number, width = 2): string {

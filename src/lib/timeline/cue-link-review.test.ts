@@ -11,7 +11,7 @@ import os from "node:os"
 import path from "node:path"
 import { describe, it, expect } from "vitest"
 
-import { reviewCueLinks } from "./cue-link-review"
+import { autoPairs, reviewCueLinks } from "./cue-link-review"
 import { autoLinkable, planCueLinks, type LinkableCue } from "./cue-links"
 import { applyTimebaseScale } from "@/lib/import/timebase"
 import type { CueLink } from "@/lib/sync/cell-links-read"
@@ -363,5 +363,61 @@ describe.skipIf(!haveSamples)("against The Chosen episode 101", () => {
     for (const id of r.unpairedCues) {
       expect((byId.get(id)?.original ?? "").length).toBeLessThan(60)
     }
+  })
+})
+
+describe("autoPairs (Sam, Dec 11: the near-certain rows pair without asking)", () => {
+  // Made-up lines: c2/s2 never overlap in time, so the matcher alone cannot
+  // pair them; they are the only candidate in the hole between paired lines.
+  const textCells = [
+    cue("s1", 0, 2, "Good morning to you"),
+    cue("s2", 4, 6, "No."),
+    cue("s3", 8, 10, "The boat is ready"),
+  ]
+  const audioCues = [
+    cue("c1", 0, 2, "Good morning to you"),
+    cue("c2", 3, 3.4, "No."),
+    cue("c3", 8, 10, "The boat is ready"),
+  ]
+
+  it("adds the review's 'almost certainly the same line' rows to the matcher's pairs", () => {
+    const pairs = autoPairs({ textCells, audioCues })
+    expect(pairs.map((p) => `${p.textCellId}-${p.cueCellId}`).sort()).toEqual(["s1-c1", "s2-c2", "s3-c3"])
+    // Nothing is left in that group once they are written.
+    const links = pairs.map((p) => link(p.textCellId, p.cueCellId, p.confidence))
+    expect(reviewCueLinks({ textCells, audioCues, links }).confident).toEqual([])
+  })
+
+  it("never writes a pair a person rejected, from either source", () => {
+    const pairs = autoPairs({
+      textCells, audioCues,
+      rejected: [{ fromCellId: "s2", toCellId: "c2" }, { fromCellId: "s1", toCellId: "c1" }],
+    })
+    expect(pairs.map((p) => `${p.textCellId}-${p.cueCellId}`)).toEqual(["s3-c3"])
+  })
+
+  it("a 'not a pair' record kept the other way round (pairs stored from the other file) still holds", () => {
+    // Everything was unpaired on the other file's side: the records name the
+    // heard line first, and with no pairs left the view no longer flips them.
+    const rejected = [{ fromCellId: "c2", toCellId: "s2" }, { fromCellId: "c1", toCellId: "s1" }]
+    expect(autoPairs({ textCells, audioCues, rejected }).map((p) => `${p.textCellId}-${p.cueCellId}`)).toEqual(["s3-c3"])
+    expect(reviewCueLinks({ textCells, audioCues, links: [link("s3", "c3", 1)], rejected }).confident).toEqual([])
+  })
+
+  it("a hole with two candidates stays for a person, and no pair is written twice", () => {
+    const text = [cue("s1", 0, 2, "Good morning to you"), cue("s2", 4, 5, "Yes."), cue("s3", 9, 10, "Yes."), cue("s4", 14, 16, "The boat is ready")]
+    const heard = [cue("c1", 0, 2, "Good morning to you"), cue("c2", 3, 3.4, "Yes."), cue("c4", 14, 16, "The boat is ready")]
+    const pairs = autoPairs({ textCells: text, audioCues: heard })
+    const keys = pairs.map((p) => `${p.textCellId}-${p.cueCellId}`)
+    expect(keys.sort()).toEqual(["s1-c1", "s4-c4"])
+    expect(new Set(keys).size).toBe(keys.length)
+  })
+
+  it("leaves a words-disagree row for a person", () => {
+    const pairs = autoPairs({
+      textCells: [cue("s1", 0, 2, "Good morning to you"), cue("s2", 4, 6, "Right here."), cue("s3", 8, 10, "The boat is ready")],
+      audioCues: [cue("c1", 0, 2, "Good morning to you"), cue("c2", 3, 3.4, "Matthew! Psst."), cue("c3", 8, 10, "The boat is ready")],
+    })
+    expect(pairs.some((p) => p.cueCellId === "c2")).toBe(false)
   })
 })

@@ -73,6 +73,9 @@ export interface BibleDocumentViewProps {
   getToken: (fileId: string) => Promise<string | null>
   /** The workspace's file toolbar (layout switch, lens switch, file options). */
   toolbar?: ReactNode
+  /** History, and References on a joined file: first on the left
+   *  (question 279). */
+  toolbarLeading?: ReactNode
   sourceDir?: "ltr" | "rtl"
   targetDir?: "ltr" | "rtl"
   sourceFontSize?: number
@@ -206,6 +209,7 @@ export function BibleDocumentView(props: BibleDocumentViewProps) {
     <div className="flex h-full min-h-0 flex-col" data-testid="bible-document-view">
       <div className={cn(EDITOR_SURFACE_TOOLBAR_CLASS, "justify-between")} data-testid="bible-document-toolbar">
         <div className="flex min-w-0 items-center gap-1.5">
+          {props.toolbarLeading}
           {/* Added layout only reaches a USFM export (decision 0010). */}
           {usfm ? (
             <>

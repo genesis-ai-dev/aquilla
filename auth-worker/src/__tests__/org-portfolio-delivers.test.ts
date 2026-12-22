@@ -229,3 +229,28 @@ describe("org portfolio — existing languages keep their numbers (P1.7)", () =>
     expect(portfolioMeasure(row)).toMatchObject({ total: 90, done: 33 })
   })
 })
+
+describe("org portfolio — a file's own Delivers (question 276)", () => {
+  it("counts a file set to Audio by its recordings inside a Text language, and the rest by text", async () => {
+    await seedOrg()
+    await seedAudioBible("pa", [{ id: "pa-sw", tag: "sw", delivers: "text" }])
+    await env.AQUILLA_PG.prepare(`UPDATE files SET meta = '{"delivers":"audio"}' WHERE id = 'pa-r2'`).run()
+    // Ruth 1 (Text): 10 with text, 4 validated by two. Ruth 2 (Audio): 5 recorded, 2 approved.
+    await progress({ project: "pa", file: "pa-r1", lane: "pa-src", total: 22 })
+    await progress({ project: "pa", file: "pa-r2", lane: "pa-src", total: 23 })
+    await progress({ project: "pa", file: "pa-r1", lane: "pa-sw", total: 22, filled: 10, text: { "2": 4, "1": 6 } })
+    await progress({ project: "pa", file: "pa-r2", lane: "pa-sw", total: 23, filled: 3, text: { "2": 3 }, recorded: 5, audio: { "2": 2, "0": 3 } })
+
+    const row = (await portfolio()).get("pa")!
+    // Done: Ruth 1's 4 validated lines + Ruth 2's 2 approved recordings, over 22 + 23.
+    expect(portfolioMeasure(row)).toEqual({ total: 45, started: 15, done: 6, headline: 12 })
+    // The text tiles read Ruth 1 alone: Ruth 2 delivers no text.
+    expect(translatedPct(row)).toBeCloseTo(10 / 22)
+    expect(portfolioDeliversText(row)).toBe(true)
+
+    // Cleared: the language's Text counts both files again, and no byFile is sent.
+    await env.AQUILLA_PG.prepare(`UPDATE files SET meta = '{}' WHERE id = 'pa-r2'`).run()
+    const plain = (await portfolio()).get("pa")!
+    expect((swahili(plain) as Lane & { byFile?: unknown }).byFile).toBeUndefined()
+  })
+})

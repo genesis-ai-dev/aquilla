@@ -969,6 +969,11 @@ CREATE TABLE cells (
     -- and survives both. Nothing is deleted — text, translations, recordings,
     -- comments and validations all come back untouched on show.
     hidden_at         BIGINT,
+    -- COMEANDSEE slice 2 (migration 0221): on a Dub line, the exact text the
+    -- last Pull linked text put there (`pulled_from.text` on the commit).
+    -- Cleared when the line is emptied; kept across a person's edits, so the
+    -- app can tell "the subtitle changed" from "you edited it". NULL elsewhere.
+    pulled_text       TEXT,
     -- Replaces SQLite FTS5. Maintained automatically; no triggers needed.
     value_tsv         tsvector GENERATED ALWAYS AS (to_tsvector('simple', value)) STORED,
     -- Identity is lane_id (AQU-1420). The projection target_lang column was

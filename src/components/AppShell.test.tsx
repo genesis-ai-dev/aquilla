@@ -7,6 +7,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { DOCK_PINNED_FINE_POINTER_QUERY } from "@/hooks/useIsLgUp"
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom"
 import { render, screen, fireEvent, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -18,7 +19,8 @@ const originalMatchMedia = window.matchMedia
 
 function stubLgUp(matches: boolean) {
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-    matches: query === "(min-width: 1024px)" ? matches : false,
+    // A mouse screen: the dock is pinned from lg up (q332 query included).
+    matches: query === "(min-width: 1024px)" || query === DOCK_PINNED_FINE_POINTER_QUERY ? matches : false,
     media: query,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -471,6 +473,34 @@ describe("AppShell mobile sidebar sheet", () => {
     const sheet = await screen.findByRole("dialog", { name: "Navigation" })
     expect(sheet).toBeInTheDocument()
     expect(sheet.querySelector('[data-testid="sidebar"]')).toHaveTextContent("sidebar")
+  })
+
+  it("q332: a touch screen below 1280px (an iPad sideways) opens the editor leftDock as a sheet, though it is lg-wide", async () => {
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(min-width: 1024px)",
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+      onchange: null,
+    })) as unknown as typeof window.matchMedia
+    render(
+      <MemoryRouter>
+        <AppShell
+          header={<div data-testid="header">header</div>}
+          statusBar={null}
+          leftDock={<div data-testid="left-dock">dock</div>}
+          logoSlot={<span>logo</span>}
+          main={<div data-testid="content">content</div>}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.queryByTestId("left-dock")).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Open sidebar" }))
+    const sheet = await screen.findByRole("dialog", { name: "Navigation" })
+    expect(sheet.querySelector('[data-testid="left-dock"]')).toHaveTextContent("dock")
   })
 
   it("opens the editor leftDock in a left sheet from a PanelLeft control beside the header", async () => {

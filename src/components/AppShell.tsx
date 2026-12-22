@@ -27,13 +27,13 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
-import { useIsLgUp } from "@/hooks/useIsLgUp"
+import { useIsDockPinned } from "@/hooks/useIsLgUp"
 import { useAppFrame } from "@/hooks/useAppFrame"
 import { usePhoneTyping } from "@/hooks/usePhoneTyping"
 import { useAppShellTitlebar } from "@/hooks/useAppShellTitlebar"
 import { TRAFFIC_LIGHTS_HEIGHT, useMacTitlebarOverlay, useTitlebarDrag } from "@/hooks/useMacTitlebarOverlay"
 
-export { useIsLgUp } from "@/hooks/useIsLgUp"
+export { useIsDockPinned, useIsLgUp } from "@/hooks/useIsLgUp"
 
 // Project-wide z-index scale (Tailwind v4 dynamic):
 //   (no z) — in-flow chrome (workspace header, status bar, sidebar). It sits
@@ -224,10 +224,10 @@ export function AppShell({
   const snappedState = useRef<boolean | null>(null)
   const dockSizeRef = useRef<number | null>(null)
   const [videoHeight] = useState(() => readStoredVideoHeight())
-  const lgUp = useIsLgUp()
-  // Below lg (1024px), both org chrome and the editor dock hide in-flow and
-  // open from a PanelLeft control beside the breadcrumbs.
-  const mobileNav = Boolean(dockContent) && !lgUp
+  // Below lg (1024px), and on touch screens below 1280px (q332), the editor
+  // dock hides in-flow and opens from a PanelLeft control beside the breadcrumbs.
+  const dockPinned = useIsDockPinned()
+  const mobileNav = Boolean(dockContent) && !dockPinned
   const chromeCollapsed = Boolean(railCollapsed) && !mobileNav
   // q262 / q284 (Sam, Dec 10 and 12): a collapsed project dock on lg+ is only
   // the Expand strip; the sidebar itself slides out over the page on hover.
@@ -393,8 +393,8 @@ export function AppShell({
   const phoneTyping = usePhoneTyping(frameRef)
 
   useEffect(() => {
-    if (lgUp) setNavOpen(false)
-  }, [lgUp])
+    if (dockPinned) setNavOpen(false)
+  }, [dockPinned])
 
   // Keep the resizable dock panel in sync with tab collapse/expand.
   useEffect(() => {

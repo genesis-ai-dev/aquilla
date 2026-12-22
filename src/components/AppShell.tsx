@@ -336,6 +336,9 @@ export function AppShell({
         writeStoredDockWidth(dockStorageKey, pendingWidthRef.current)
         pendingWidthRef.current = null
       }
+      // A drag let go over the strip (the one that closed the dock) is not
+      // someone resting on it either.
+      if (isInside(stripRef.current, { x: event.clientX, y: event.clientY })) heldBackRef.current = true
       if (!pressedInDockRef.current) return
       pressedInDockRef.current = false
       if (!isInside(overlayRef.current, { x: event.clientX, y: event.clientY })) schedulePeek(false, PEEK_CLOSE_DELAY_MS)
@@ -541,7 +544,7 @@ export function AppShell({
       className="flex h-full w-full min-w-0 flex-col overflow-hidden"
       onPointerDownCapture={markPressInside}
       onPointerEnter={(event) => {
-        if (event.pointerType === "mouse" && !heldBackRef.current) schedulePeek(true, PEEK_OPEN_DELAY_MS)
+        if (event.pointerType === "mouse" && event.buttons === 0 && !heldBackRef.current) schedulePeek(true, PEEK_OPEN_DELAY_MS)
       }}
       onPointerLeave={(event) => {
         if (event.pointerType === "mouse") schedulePeek(false, PEEK_CLOSE_DELAY_MS)

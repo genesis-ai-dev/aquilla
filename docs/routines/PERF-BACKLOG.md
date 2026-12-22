@@ -103,6 +103,13 @@ render is about 98.
    that re-schedules itself, a `?.`/`??`/ternary inside `try` (see `attemptAsync`), and a
    `useCallback`/`useMemo` whose deps miss a value its body reads. Vitest runs with the
    compiler off; `E2E_REACT_COMPILER=1 pnpm vitest run …` runs it on.
+   *2026-12-22:* both had stopped compiling again: `EditorRow` in late November, for an
+   `eslint-disable` of `exhaustive-deps`, and `EditorTable` by 2026-12-07, for three props
+   missing from `renderListItem`'s deps. Fixed, and now guarded: the benchmark fails when its
+   build shows one of the three skipped (`scripts/perf/lib/compiled-components.ts`), and
+   `structure-ratchet.test.ts` rejects a suppressed hooks rule in these files. *Left:* the
+   compiler needs about a minute of CPU for `EditorTable.tsx` alone (one 4,000-line
+   `EditorRow`), which every build pays. Splitting `EditorRow` is what would shorten it.
 9. **`AppShell` re-renders with every workspace render**: all eight slot props (`logoAccessory`,
    `leftDock`, `header`, `aboveCard`, `beforeMain`, `main`, `asideEdge`, `statusBar`) are
    elements built in the workspace's render. *Traced 2026-11-20* (`surfaces-probe --why

@@ -476,6 +476,23 @@ export const settings = defineNamespace({
 
     // ── OrgSettingsIdentity ──
     "settings.orgIdentity.nameDescription": "Shown across the organization.",
+    // ── q307: the organization's own image ──
+    "settings.orgIdentity.imageLabel": "Organization image",
+    "settings.orgIdentity.imageDescription": "Shown beside the organization's name.",
+    "settings.orgIdentity.imageInfoLabel": "About the organization image",
+    "settings.orgIdentity.imageInfo":
+      "A PNG, JPEG or WebP picture. It is cropped to its centre square. Without one, the organization shows the first letters of its name on a colour.",
+    "settings.orgIdentity.imageUpload": "Upload",
+    "settings.orgIdentity.imageChange": "Change",
+    "settings.orgIdentity.imageRemove": "Remove",
+    "settings.orgIdentity.imageUploading": "Uploading…",
+    "settings.orgIdentity.imageUpdated": "Organization image updated",
+    "settings.orgIdentity.imageRemoved": "Organization image removed",
+    "settings.orgIdentity.imageWrongType": "Choose a PNG, JPEG or WebP picture.",
+    "settings.orgIdentity.imageTooLarge": "That picture is too large. Choose one under 2 MB.",
+    "settings.orgIdentity.imageFailed": "Couldn't change the organization image.",
+    "settings.orgIdentity.imageNotAllowed":
+      "Only the organization's Owners and Admins change its image. A platform admin needs an elevated session.",
     "settings.orgIdentity.deleteOrganization": "Delete organization",
     "settings.orgIdentity.deleteRowDescription":
       "Permanently delete this organization and everything that belongs only to it. Projects must be removed first.",

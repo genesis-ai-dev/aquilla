@@ -74,7 +74,8 @@ CREATE TABLE organizations (
     created_at    TIMESTAMPTZ DEFAULT now(),
     updated_at    TIMESTAMPTZ DEFAULT now(),
     legacy_uuid   TEXT,
-    billing_scope TEXT CHECK (billing_scope IN ('personal', 'team'))
+    billing_scope TEXT CHECK (billing_scope IN ('personal', 'team')),
+    image_key     TEXT
 );
 
 CREATE TABLE org_members (

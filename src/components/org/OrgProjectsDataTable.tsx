@@ -11,6 +11,7 @@ import { Check, UserPlus, Users, CloudDownload, CloudOff, HardDriveDownload } fr
 import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
+import { useActiveOrgOptional } from "@/context/OrgContext"
 import {
   downloadProjectOffline,
   removeOfflineProject,
@@ -365,6 +366,15 @@ export function OrgProjectsDataTable({
     [jwt, author, embedded, archivedProjectIds, roleByProjectId, allowSelfAssignment, assignmentMinRole],
   )
 
+  // q307: each org's own image beside its name, from the orgs already loaded
+  // (memberships). A project shared from a guest org, or one seen through the
+  // operator catalog, keeps its initials.
+  const memberOrgs = useActiveOrgOptional()?.orgs
+  const orgImageById = useMemo(
+    () => new Map((memberOrgs ?? []).map((o) => [o.id, o.imageUrl ?? null] as const)),
+    [memberOrgs],
+  )
+
   // q328 (Sam, Dec 20): a tablet narrower than about 900px (an iPad upright,
   // an iPad mini) hides the least-needed columns so the rest fit uncut and a
   // row's ⋯ stays on screen: Org and Done on All organizations, PM and Done on
@@ -437,6 +447,7 @@ export function OrgProjectsDataTable({
               >
                 <OrgWithAvatar
                   name={row.original.orgName}
+                  imageUrl={row.original.orgId != null ? orgImageById.get(row.original.orgId) : null}
                   size="xs"
                   className="w-full max-w-full"
                   nameClassName="font-normal"
@@ -767,6 +778,7 @@ export function OrgProjectsDataTable({
       locale,
       embedded,
       viewerUsername,
+      orgImageById,
       t,
     ],
   )

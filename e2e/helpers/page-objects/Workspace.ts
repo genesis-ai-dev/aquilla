@@ -217,6 +217,16 @@ export class Workspace {
       .toBeVisible({ timeout: EDITOR_READY_TIMEOUT_MS })
   }
 
+  /** The file menu's "Add captions as a reference…": the captions come in as
+   *  their own file, linked to the open one. */
+  async addCaptionsAsReference(captions: FilePayload): Promise<void> {
+    await this.openFileOverflowMenu()
+    await this.page.getByTestId("file-menu-add-captions-reference").click()
+    await this.page.getByLabel("Caption file", { exact: true }).setInputFiles(captions)
+    await this.page.getByRole("button", { name: "Add as a reference", exact: true }).click({ timeout: EDITOR_READY_TIMEOUT_MS })
+    await expect(this.modalDialogs()).toHaveCount(0, { timeout: EDITOR_READY_TIMEOUT_MS })
+  }
+
   async confirmCaptionTrack(overwrite = false): Promise<void> {
     await this.page.getByRole("button", {
       name: overwrite ? "Overwrite caption track" : "Add caption track", exact: true,

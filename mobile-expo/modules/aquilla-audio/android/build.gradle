@@ -1,0 +1,21 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.frontierrnd.aquilla'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.aquillaaudio"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+}
+
+dependencies {
+  implementation 'androidx.core:core-ktx:1.13.1'
+  implementation 'androidx.activity:activity-ktx:1.9.3'
+  implementation 'androidx.fragment:fragment-ktx:1.8.5'
+}

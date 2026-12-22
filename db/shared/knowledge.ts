@@ -32,6 +32,15 @@ export interface KnowledgeNode {
   children?: KnowledgeNode[]
 }
 
+/** What a document is, when whoever added it said (AQU-2968). Keep in step with
+ *  the CHECK on knowledge_docs.doc_type. */
+export const KB_DOC_TYPES = ["style_guide", "reference_translation", "glossary", "other"] as const
+export type KnowledgeDocType = (typeof KB_DOC_TYPES)[number]
+
+export function isKnowledgeDocType(value: unknown): value is KnowledgeDocType {
+  return (KB_DOC_TYPES as readonly unknown[]).includes(value)
+}
+
 export interface KnowledgeDocMeta {
   id: string
   orgId: number | null
@@ -55,6 +64,8 @@ export interface KnowledgeDocMeta {
    *  it is always a number and never null. Derived in SQL from `index_tree`
    *  (see META_COLS) rather than shipped as the tree itself. */
   nodeCount: number
+  /** null when no type was given, as for every in-app upload. */
+  docType: KnowledgeDocType | null
   createdBy: string
   createdAt: string
   updatedAt: string
@@ -67,7 +78,10 @@ export interface KnowledgeSnippet {
 }
 
 export const MAX_KB_ORIGINAL_BYTES = 25 * 1024 * 1024
-export const MAX_KB_EXTRACT_INPUT_BYTES = 2_000_000 // docx/pdf raw-bytes cap
+// A DOCX's raw bytes are also capped by MAX_DOCX_BYTES (shared/docx-limit.ts),
+// the server extractor's limit, shared with the rule import. PDFs are not: the
+// app reads a PDF's text in the browser (AQU-2551) and sends it with the
+// original, which only MAX_KB_ORIGINAL_BYTES limits.
 export const MAX_KB_TEXT_CHARS = 2_000_000 // extracted_text truncation
 export const KB_EXTENSIONS = [".md", ".txt", ".docx", ".pdf"] as const
 
@@ -89,7 +103,7 @@ const NODE_COUNT_COL = `jsonb_array_length(
 
 const META_COLS = `id, org_id, project_id, name, content_type, size_bytes, sha256,
   r2_key, doc_summary, index_status, index_error, ${NODE_COUNT_COL},
-  created_by, created_at, updated_at`
+  doc_type, created_by, created_at, updated_at`
 
 interface Row {
   id: string
@@ -104,6 +118,7 @@ interface Row {
   index_status: string
   index_error: string | null
   index_node_count: number | null
+  doc_type: string | null
   created_by: string
   created_at: string
   updated_at: string
@@ -126,6 +141,7 @@ function rowToMeta(r: Row): KnowledgeDocMeta {
     // jsonb_array_length comes back as a number from postgres.js and PGlite
     // alike; Number() guards a driver that hands integers back as strings.
     nodeCount: Number(r.index_node_count ?? 0),
+    docType: isKnowledgeDocType(r.doc_type) ? r.doc_type : null,
     createdBy: r.created_by,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -192,6 +208,7 @@ export interface CreateDocInput {
   r2Key: string
   extractedText: string
   createdBy: string
+  docType?: KnowledgeDocType | null
 }
 
 export async function createDoc(db: AquillaDb, doc: CreateDocInput): Promise<void> {
@@ -200,8 +217,8 @@ export async function createDoc(db: AquillaDb, doc: CreateDocInput): Promise<voi
   await db
     .prepare(
       `INSERT INTO knowledge_docs
-         (id, org_id, project_id, name, content_type, size_bytes, sha256, r2_key, extracted_text, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, org_id, project_id, name, content_type, size_bytes, sha256, r2_key, extracted_text, created_by, doc_type)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       doc.id,
@@ -214,6 +231,7 @@ export async function createDoc(db: AquillaDb, doc: CreateDocInput): Promise<voi
       doc.r2Key,
       doc.extractedText,
       doc.createdBy,
+      doc.docType ?? null,
     )
     .run()
 }

@@ -52,10 +52,12 @@ import { tabConnId } from "@/lib/sync/ws-reconciler"
  */
 export type SkipReason = "changed" | "gone" | "unavailable" | "approved" | "notAllowed" | "linesChanged" | "otherDevice"
 
-/** What an undo or redo did. `skipped` is not an error: it is the guard working. */
+/** What an undo or redo did. `skipped` is not an error: it is the guard working.
+ *  `reported`: the change itself has told the person why (AQU-2503: a refused
+ *  Show or Hide says so once, wherever it was asked for), so nothing more is said. */
 export type StepOutcome =
   | { kind: "done"; partial?: { skipped: number } }
-  | { kind: "skipped"; reason: SkipReason; by?: string }
+  | { kind: "skipped"; reason: SkipReason; by?: string; reported?: true }
   // `elsewhere`: its file is not open. `language`: its language could not be opened.
   // `offline` (AQU-2492, review Nov 9): it can only be written online, like the
   // change itself (a file's timing).
@@ -147,7 +149,7 @@ let activeUser: string | null = null
 let activeLane = ""
 let busy = false
 let openFileProbe: ((fileId: string) => boolean) | null = null
-let laneSwitcher: ((lane: string) => Promise<LaneSwitch>) | null = null
+let laneSwitcher: ((lane: string, kinds: readonly string[]) => Promise<LaneSwitch>) | null = null
 let remote: HistoryRemote | null = null
 let idCounter = 0
 
@@ -246,7 +248,7 @@ function writeLocal(key: string): Promise<void> {
 // after an action (or an undo) must find the history as it was left, or the
 // step is missing, or an undone step is offered again (slow-network pass,
 // 2026-10-13). Changes made in the same task still share one write. The
-// server copy follows right after (see `schedulePush`).
+// server copy follows once the changes pause (see `schedulePushSoon`).
 function scheduleSave(scope: string): void {
   const s = stacks.get(scope)
   if (s) s.unpushed = true
@@ -256,10 +258,44 @@ function scheduleSave(scope: string): void {
     saveTimer = null
     for (const key of dirtyScopes) {
       void writeLocal(key)
-      schedulePush(key)
+      schedulePushSoon(key)
     }
     dirtyScopes.clear()
   }, 0)
+}
+
+/**
+ * AQU-2836 (review, #2037): how long the server copy waits after the last
+ * change. Every push sends the whole history (up to 1.5 MB), so 100 timeline
+ * nudges in a row sent it 100 times on a hotspot; now a burst sends it once.
+ * This device's own copy is still saved at once (above), so nothing is lost
+ * if the page goes meanwhile: the next load finds it unpushed and sends it.
+ */
+export const HISTORY_PUSH_QUIET_MS = 1_750
+const pushSoon = new Map<string, ReturnType<typeof setTimeout>>()
+
+function schedulePushSoon(key: string): void {
+  const was = pushSoon.get(key)
+  if (was) clearTimeout(was)
+  pushSoon.set(key, setTimeout(() => {
+    pushSoon.delete(key)
+    schedulePush(key)
+  }, HISTORY_PUSH_QUIET_MS))
+}
+
+/** Send every waiting push now (the page is being hidden or closed). */
+function pushWaitingNow(): void {
+  for (const [key, timer] of pushSoon) {
+    clearTimeout(timer)
+    schedulePush(key)
+  }
+  pushSoon.clear()
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") pushWaitingNow()
+  })
 }
 
 /** Read the saved history for a scope once, merge it with anything recorded
@@ -652,7 +688,7 @@ export type LaneSwitch = "ready" | "denied" | "blocked"
  * workspace registers it; it resolves once that language is on screen and its
  * lines and takes have loaded.
  */
-export function setLaneSwitcher(fn: ((lane: string) => Promise<LaneSwitch>) | null): void {
+export function setLaneSwitcher(fn: ((lane: string, kinds: readonly string[]) => Promise<LaneSwitch>) | null): void {
   laneSwitcher = fn
 }
 
@@ -790,6 +826,20 @@ export function completeStep(id: string, update: (data: unknown) => unknown): vo
     emit()
     return
   }
+}
+
+/**
+ * AQU-2503 (fourth review, finding 7): a step whose change the server refused
+ * after it was taken for done — its save had gone on in the background — is
+ * taken off whichever stack holds it, as a refusal at once takes it off, so a
+ * later Undo or Redo never skips it as "changed since". Found by its data,
+ * the object its handlers are handed; a step not held here is passed over.
+ */
+export function dropStepOf(data: unknown): void {
+  const key = activeScope
+  const s = key ? stacks.get(key) : undefined
+  const record = s ? [...s.undo, ...s.redo].find((r) => r.data === data) : undefined
+  if (key && record) dropRecord(key, record.id)
 }
 
 /** A recorded step whose action was refused: take it off whichever stack holds it. */
@@ -1009,6 +1059,12 @@ function run(which: "undo" | "redo", pickId?: string): Promise<HistoryResult | n
   return turn
 }
 
+/** A step's kinds: its own, or a group's members'. */
+function stepKinds(record: StepRecord): string[] {
+  if (record.kind !== GROUP_KIND) return [record.kind]
+  return ((record.data as { steps?: ReadonlyArray<{ kind: string }> }).steps ?? []).map((p) => p.kind)
+}
+
 function takeOut(list: StepRecord[], id: string): StepRecord | null {
   const at = list.findIndex((r) => r.id === id)
   return at >= 0 ? (list.splice(at, 1)[0] ?? null) : null
@@ -1041,7 +1097,9 @@ async function runNow(which: "undo" | "redo", scope: string, pickId?: string): P
     // A step lives in its language: open it there first, so the change happens
     // where the person can see it (gap 24).
     if (top.lane !== undefined && top.lane !== activeLane) {
-      const opened = laneSwitcher ? await laneSwitcher(top.lane) : "blocked"
+      // AQU-2426 (review, Nov 9): with what the step is, so the language waits
+      // for its recordings only when the step reads them.
+      const opened = laneSwitcher ? await laneSwitcher(top.lane, stepKinds(top)) : "blocked"
       if (activeScope !== scope) return null
       if (!stillOn(fromList(), top.id)) return { step: label, outcome: { kind: "moved" } }
       if (opened === "denied") {
@@ -1229,14 +1287,19 @@ export function newestStepAt(): number | null {
  * open, even when you have changed other things since; ⌘Z stays the
  * project's newest step.
  */
-export function newestMatchingStep(match: (kind: string, data: unknown) => boolean): StepSummary | null {
+export function newestMatchingStep(
+  match: (kind: string, data: unknown) => boolean,
+  // AQU-2493 (review, Nov 9): whether a group counts, given its parts. By
+  // default when any part does; the Station passes its own rule (own-steps.ts).
+  groupCounts: (parts: ReadonlyArray<{ kind: string; data: unknown }>) => boolean = (parts) => parts.some((p) => match(p.kind, p.data)),
+): StepSummary | null {
   const s = activeScope ? stacks.get(activeScope) : undefined
   if (!s) return null
   for (let i = s.undo.length - 1; i >= 0; i--) {
     const r = s.undo[i]
     const hit =
       r.kind === GROUP_KIND
-        ? ((r.data as { steps?: ReadonlyArray<{ kind: string; data: unknown }> }).steps ?? []).some((p) => match(p.kind, p.data))
+        ? groupCounts((r.data as { steps?: ReadonlyArray<{ kind: string; data: unknown }> }).steps ?? [])
         : match(r.kind, r.data)
     if (hit) return summary(r)
   }
@@ -1262,6 +1325,8 @@ export function resetHistoryForTests(): void {
   loaded.clear()
   dirtyScopes.clear()
   pushes.clear()
+  for (const timer of pushSoon.values()) clearTimeout(timer)
+  pushSoon.clear()
   pulls.clear()
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = null
@@ -1294,7 +1359,12 @@ export async function flushHistorySaveForTests(): Promise<void> {
   saveTimer = null
   const pending = [...dirtyScopes]
   dirtyScopes.clear()
-  for (const key of pending) schedulePush(key)
+  for (const key of pending) {
+    const waiting = pushSoon.get(key)
+    if (waiting) clearTimeout(waiting)
+    pushSoon.delete(key)
+    schedulePush(key)
+  }
   await Promise.all(pending.map((key) => writeLocal(key)))
 }
 
@@ -1303,6 +1373,8 @@ export async function settleHistorySyncForTests(): Promise<void> {
   for (let i = 0; i < 50; i += 1) {
     await new Promise((r) => setTimeout(r, 0))
     if (saveTimer) continue
+    // Tests do not sit out the quiet time before a push (AQU-2836).
+    if (pushSoon.size > 0) pushWaitingNow()
     if ([...pushes.values()].some((p) => p.running) || pulls.size > 0) continue
     return
   }

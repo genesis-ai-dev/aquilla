@@ -107,3 +107,47 @@ describe("a concept's Bible entity link", () => {
     expect(emitTermUpdate.mock.calls[0][0]).not.toHaveProperty("externalIds")
   })
 })
+
+// How a term is said (a spelling and/or a recorded clip). A voice actor plays
+// the clip before recording, so it must reach the server when saved, a removal
+// must really clear it, and an edit elsewhere on the concept must not send it
+// (a stale snapshot would otherwise undo a colleague's new recording).
+describe("a concept's pronunciation", () => {
+  const CLIP = "0198abc1-2345-7def-89ab-0123456789ab.wav"
+  const exegesis = (p: Partial<Concept> = {}): Concept => ({
+    id: "c1",
+    sourceTerm: "ἐξήγησις",
+    renderings: [{ rendering: "exegesis", status: "preferred" }],
+    status: "active",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    pronunciation: { phonetic: "eks-AY-gay-sis", audioId: CLIP },
+    ...p,
+  })
+
+  it("a created concept carries its pronunciation", async () => {
+    await emitConceptDelta({ ...base, prev: [], next: [exegesis()] })
+    expect(emitTermCreate.mock.calls[0][0]).toMatchObject({
+      pronunciation: { phonetic: "eks-AY-gay-sis", audioId: CLIP },
+    })
+  })
+
+  it("saving a clip on an existing concept sends the whole pronunciation", async () => {
+    await emitConceptDelta({ ...base, prev: [exegesis({ pronunciation: undefined })], next: [exegesis()] })
+    expect(emitTermUpdate).toHaveBeenCalledWith({
+      ...base,
+      conceptId: "c1",
+      pronunciation: { phonetic: "eks-AY-gay-sis", audioId: CLIP },
+    })
+  })
+
+  it("clearing sends `{}`, because an absent key would leave the stored clip in place", async () => {
+    await emitConceptDelta({ ...base, prev: [exegesis()], next: [exegesis({ pronunciation: undefined })] })
+    expect(emitTermUpdate).toHaveBeenCalledWith({ ...base, conceptId: "c1", pronunciation: {} })
+  })
+
+  it("an edit that leaves the pronunciation alone does not send it", async () => {
+    await emitConceptDelta({ ...base, prev: [exegesis()], next: [exegesis({ notes: "checked" })] })
+    expect(emitTermUpdate).toHaveBeenCalledTimes(1)
+    expect(emitTermUpdate.mock.calls[0][0]).not.toHaveProperty("pronunciation")
+  })
+})

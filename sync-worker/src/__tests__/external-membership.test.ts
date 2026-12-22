@@ -26,8 +26,7 @@ import { makeTestDb, type TestDb } from './helpers/pg-test-db'
 const SECRET = 'test-secret'
 const PROJECT = 'proj-m'
 
-// Users. `creator` owns PROJECT through the creator path (no direct row), which
-// is the case the widened target cap exists for.
+// Users. `creator` holds an ordinary Owner grant on PROJECT (AQU-2357).
 const CREATOR = { id: 1, name: 'creator' }
 const CALLER = { id: 2, name: 'maintainer' }
 const TARGET = { id: 3, name: 'ana' }
@@ -43,13 +42,23 @@ const ROLE = {
   OWNER: 700,
 }
 
+/** Set by stubIdentity; null = the test expects no call to auth-worker. */
+let identityFetch: ReturnType<typeof vi.fn> | null = null
+
 function makeEnv(db: AquillaDb) {
-  return { AQUILLA_PG: db, SYNC_SECRET_KEY: SECRET, BASE_URL: 'https://aquilla.app' }
+  return {
+    AQUILLA_PG: db,
+    SYNC_SECRET_KEY: SECRET,
+    BASE_URL: 'https://aquilla.app',
+    AUTH_WORKER_URL: 'https://identity.test',
+    ...(identityFetch ? { AUTH_WORKER: { fetch: identityFetch as unknown as typeof fetch } } : {}),
+  }
 }
 
 let tdb: TestDb
 beforeEach(async () => {
   tdb = await makeTestDb({})
+  identityFetch = null
 })
 
 async function seedUser(u: { id: number; name: string }): Promise<void> {
@@ -60,13 +69,17 @@ async function seedUser(u: { id: number; name: string }): Promise<void> {
   )
 }
 
-/** Seed the project (owned via creator path by CREATOR) plus every user. */
+/** Seed the project, the creator's Owner grant, and every user. */
 async function seedProject(): Promise<void> {
   for (const u of [CREATOR, CALLER, TARGET, PEER, OWNER_ROW]) await seedUser(u)
   await tdb.pg.query(`INSERT INTO projects (id, name, created_by) VALUES ($1, 'P', $2)`, [
     PROJECT,
     CREATOR.id,
   ])
+  await tdb.pg.query(
+    `INSERT INTO project_members (project_id, user_id, role_level) VALUES ($1, $2, $3)`,
+    [PROJECT, CREATOR.id, ROLE.OWNER],
+  )
 }
 
 async function setDirectRole(userId: number, level: number): Promise<void> {
@@ -281,10 +294,10 @@ describe('membership — target named by email (AQU-2576)', () => {
     expect(await directRole(TARGET.id)).toBe(ROLE.CONTRIBUTOR)
   })
 
-  it('still 404s for an address no account uses', async () => {
+  it('still 404s when re-roling an address no account uses', async () => {
     const { token } = await seedMaintainerCallerVerifiedTarget()
     const { res, body } = await prepare(token, [
-      { kind: 'InviteMember', projectId: PROJECT, email: 'nobody@proton.me', role: ROLE.CONTRIBUTOR },
+      { kind: 'SetRole', projectId: PROJECT, email: 'nobody@proton.me', role: ROLE.CONTRIBUTOR },
     ])
     expect(res.status).toBe(404)
     expect(body.error.details.code).toBe('user_not_found')
@@ -312,14 +325,123 @@ describe('membership — target named by email (AQU-2576)', () => {
   // proves the email it stores, so an unverified match may be an account that
   // registered the invitee's address first. An agent told "invite
   // reviewer@org" must not hand that account the project.
-  it('does not resolve an address its account has not verified', async () => {
-    const { token } = await seedMaintainerCaller() // TARGET's email unverified
+  it('does not add the account behind an unverified address: the address gets an invite', async () => {
+    const { token, credentialId } = await seedMaintainerCaller() // TARGET's email unverified
     const { res, body } = await prepare(token, [
       { kind: 'InviteMember', projectId: PROJECT, email: `${TARGET.name}@x.com`, role: ROLE.CONTRIBUTOR },
     ])
-    expect(res.status).toBe(404)
-    expect(body.error.details.code).toBe('user_not_found')
+    expect(res.status).toBe(200)
+    expect(body.summary.membershipChanges[0]).toMatch(/^Email ana@x\.com an invite/)
+    const identity = stubIdentity()
+    await approve(body.changeset.id, body.digest, CALLER.id, credentialId)
+    expect((await commit(token, body.changeset.id)).res.status).toBe(200)
+    expect(identity).toHaveBeenCalledTimes(1)
     expect(await directRole(TARGET.id)).toBeNull()
+  })
+})
+
+// ── emailed invites (AQU-2966) ───────────────────────────────────────────────
+
+/** Stand in for auth-worker's internal invite route. */
+function stubIdentity(respond?: () => Response) {
+  identityFetch = vi.fn(async () =>
+    respond?.() ??
+    Response.json({ status: 'invited', emailed: true, expiresAt: '2027-01-15T00:00:00.000Z' }),
+  )
+  return identityFetch
+}
+
+async function seedPendingInvite(email: string, role: number): Promise<void> {
+  await tdb.pg.query(
+    `INSERT INTO project_invites (token, project_id, role_level, created_by, email, expires_at)
+     VALUES ($1, $2, $3, $4, $5, now() + interval '30 days')`,
+    [`tok-${email}`, PROJECT, role, CALLER.id, email],
+  )
+}
+
+describe('membership — inviting an address with no account (AQU-2966)', () => {
+  const INVITE = { kind: 'InviteMember', projectId: PROJECT, email: 'new@partner.org', role: ROLE.CONTRIBUTOR }
+
+  it('sends nothing until a human approves, then sends one invite and reports it pending', async () => {
+    const { token, credentialId } = await seedMaintainerCaller()
+    const identity = stubIdentity()
+    const { res, body } = await prepare(token, [INVITE])
+    expect(res.status).toBe(200)
+    expect(body.summary.membershipChanges).toEqual([
+      `Email new@partner.org an invite to ${PROJECT} as contributor (400), with access to every language in the project`,
+    ])
+    expect((await commit(token, body.changeset.id)).body.error.code).toBe('confirmation_required')
+    expect(identity).not.toHaveBeenCalled()
+
+    await approve(body.changeset.id, body.digest, CALLER.id, credentialId)
+    const committed = await commit(token, body.changeset.id)
+    expect(committed.res.status).toBe(200)
+    expect(committed.body.receipt.membership).toEqual([
+      {
+        kind: 'InviteMember',
+        userId: null,
+        username: 'new@partner.org',
+        role: ROLE.CONTRIBUTOR,
+        previousRole: null,
+        invite: { status: 'pending', emailed: true, expiresAt: '2027-01-15T00:00:00.000Z' },
+      },
+    ])
+    expect(identity).toHaveBeenCalledTimes(1)
+    const [calledUrl, init] = identity.mock.calls[0] as [string, RequestInit]
+    expect(calledUrl).toBe(`https://identity.test/api/v2/internal/projects/${PROJECT}/invites`)
+    expect(JSON.parse(init.body as string)).toEqual({ email: 'new@partner.org', role: ROLE.CONTRIBUTOR })
+    expect((init.headers as Record<string, string>)['x-acting-user-id']).toBe(String(CALLER.id))
+  })
+
+  it('refuses to invite somebody who already has a pending invite', async () => {
+    const { token } = await seedMaintainerCaller()
+    await seedPendingInvite('New@Partner.org', ROLE.REVIEWER)
+    const { res, body } = await prepare(token, [INVITE])
+    expect(res.status).toBe(409)
+    expect(body.error.details).toMatchObject({ code: 'already_invited', role: ROLE.REVIEWER })
+  })
+
+  it('refuses a role an emailed invite cannot carry instead of lowering it', async () => {
+    const { token } = await seedMaintainerCaller()
+    const { res, body } = await prepare(token, [{ ...INVITE, role: ROLE.PROJECT_LEAD }])
+    expect(res.status).toBe(400)
+    expect(body.error.details.code).toBe('email_invite_role_cap')
+  })
+
+  it('refuses a mistyped address before asking for approval', async () => {
+    const { token } = await seedMaintainerCaller()
+    const { res, body } = await prepare(token, [{ ...INVITE, email: 'new@partner' }])
+    expect(res.ok).toBe(false)
+    expect(body.changeset).toBeUndefined()
+  })
+
+  it('adds the person directly when they verified an account before the commit', async () => {
+    const { token, credentialId } = await seedMaintainerCaller()
+    const identity = stubIdentity()
+    const { body } = await prepare(token, [{ ...INVITE, email: `${TARGET.name}@x.com` }])
+    await approve(body.changeset.id, body.digest, CALLER.id, credentialId)
+    await tdb.pg.query(`UPDATE users SET email_verified_at = now() WHERE id = $1`, [TARGET.id])
+    expect((await commit(token, body.changeset.id)).res.status).toBe(200)
+    expect(identity).not.toHaveBeenCalled()
+    expect(await directRole(TARGET.id)).toBe(ROLE.CONTRIBUTOR)
+  })
+
+  it('can be retried after the invite fails to send, and writes no member row meanwhile', async () => {
+    const { token, credentialId } = await seedMaintainerCaller()
+    const { body } = await prepare(token, [
+      INVITE,
+      { kind: 'InviteMember', projectId: PROJECT, username: TARGET.name, role: ROLE.CONTRIBUTOR },
+    ])
+    await approve(body.changeset.id, body.digest, CALLER.id, credentialId)
+    stubIdentity(() => new Response('bad gateway', { status: 502 }))
+    expect((await commit(token, body.changeset.id)).body.error.code).toBe('job_failed')
+    expect(await directRole(TARGET.id)).toBeNull()
+
+    stubIdentity()
+    const retried = await commit(token, body.changeset.id)
+    expect(retried.res.status).toBe(200)
+    expect(retried.body.receipt.membership).toHaveLength(2)
+    expect(await directRole(TARGET.id)).toBe(ROLE.CONTRIBUTOR)
   })
 })
 
@@ -374,7 +496,7 @@ describe('membership — escalation is refused server-side', () => {
     expect(await directRole(OWNER_ROW.id)).toBe(ROLE.OWNER)
   })
 
-  it('a MAINTAINER cannot remove an OWNER who holds the project via the creator path (no direct row)', async () => {
+  it('a MAINTAINER cannot remove the creator once they hold an Owner grant', async () => {
     // The UI's cap reads the DIRECT row, which is absent here — this asserts the
     // widened effective-role cap that keeps the agent surface from no-op
     // "succeeding" against a project's actual owner.

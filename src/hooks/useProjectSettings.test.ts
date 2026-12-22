@@ -15,6 +15,16 @@ import posthog from "@/lib/posthog"
 
 vi.mock("@/lib/posthog", () => ({ default: { scope() { return { ...this, enabled: () => true } }, capture: vi.fn(), captureException: vi.fn() } }))
 
+// AQU-2654: the real hook returns a NEW scope object whenever the account's
+// analytics generation moves (several times per return to the tab). A test
+// swaps `analyticsScope.current` and re-renders to reproduce that; left null,
+// the hook returns the one mocked SDK object, as src/test-setup.ts does.
+const analyticsScope = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }))
+vi.mock("@/hooks/useAccountAnalytics", async () => {
+  const { default: sdk } = await import("@/lib/posthog")
+  return { useAccountAnalytics: () => analyticsScope.current ?? sdk }
+})
+
 vi.mock("@/hooks/useFrontierSession", () => ({
   useFrontierSession: () => ({ session: { jwt: "test-jwt", username: "ryder" } }),
 }))
@@ -47,7 +57,10 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  analyticsScope.current = null
+  vi.restoreAllMocks()
+})
 
 describe("useProjectSettings — StrictMode race (BUG-TERM-1)", () => {
   it("applies server settings (incl. rules/sourceLanguage) after StrictMode mount→cleanup→remount", async () => {
@@ -579,6 +592,120 @@ describe("useProjectSettings — write path", () => {
     })
   })
 
+  // AQU-2940: a voice or cast edit goes to the per-item route as its ops, so
+  // the server writes the rows the edit names and not the whole cast.
+  describe("a voice edit is sent as ops (AQU-2940)", () => {
+    const narrator = { id: "narrator", name: "Narrator" }
+    const mary = { id: "v-mary", name: "Mary" }
+    const stored = { voices: [narrator, mary], castAssignments: { c1: "narrator" } }
+    const renamed = { ...stored, voices: [narrator, { ...mary, name: "Maria" }] }
+    const ops = [{ op: "voice.put" as const, voice: { ...mary, name: "Maria" } }]
+
+    it("posts the ops and not the settings document, and shows the result without reading it back", async () => {
+      const fetchSpy = mockSettingsFetch({
+        version: 4, updatedAt: "x", updatedBy: null,
+        settings: { sourceLanguage: "en", ttsSettings: stored },
+      })
+      const opsSpy = vi.spyOn(restClient, "postProjectTtsOps").mockResolvedValue({ kind: "ok", version: 5, changed: true })
+      const patchSpy = vi.spyOn(restClient, "patchProjectSettings")
+      const { result } = renderHook(() => useProjectSettings("p1", 700))
+      await waitFor(() => expect(result.current.hasFetched).toBe(true))
+      const reads = fetchSpy.mock.calls.length
+
+      let got!: PatchOutcome
+      await act(async () => {
+        got = await result.current.patch({ ttsSettings: renamed }, { ttsOps: ops })
+      })
+      expect(got.kind).toBe("ok")
+      expect(opsSpy).toHaveBeenCalledWith("test-jwt", "p1", ops)
+      expect(patchSpy).not.toHaveBeenCalled()
+      // The version the server reported is the one after ours, so nobody else
+      // wrote in between and the row is known without another read.
+      expect(fetchSpy.mock.calls.length).toBe(reads)
+      expect(result.current.version).toBe(5)
+      expect(result.current.settings.ttsSettings).toEqual(renamed)
+      expect(result.current.settings.sourceLanguage).toBe("en")
+    })
+
+    it("reads the row once when someone else wrote in between", async () => {
+      const fetchSpy = mockSettingsFetch({
+        version: 4, updatedAt: "x", updatedBy: null, settings: { ttsSettings: stored },
+      })
+      vi.spyOn(restClient, "postProjectTtsOps").mockResolvedValue({ kind: "ok", version: 9, changed: true })
+      const { result } = renderHook(() => useProjectSettings("p1", 700))
+      await waitFor(() => expect(result.current.hasFetched).toBe(true))
+      const theirs = { ...renamed, castAssignments: { c1: "narrator", c2: "v-mary" } }
+      fetchSpy.mockResolvedValue({
+        ok: true,
+        value: { version: 9, updatedAt: "y", updatedBy: null, settings: { ttsSettings: theirs } },
+      })
+      const reads = fetchSpy.mock.calls.length
+      await act(async () => {
+        await result.current.patch({ ttsSettings: renamed }, { ttsOps: ops })
+      })
+      expect(fetchSpy.mock.calls.length).toBe(reads + 1)
+      expect(result.current.version).toBe(9)
+      expect(result.current.settings.ttsSettings).toEqual(theirs)
+    })
+
+    it("saves the whole value when the server cannot take ops", async () => {
+      mockSettingsFetch({
+        version: 4, updatedAt: "x", updatedBy: null, settings: { ttsSettings: stored },
+      })
+      vi.spyOn(restClient, "postProjectTtsOps").mockResolvedValue({ kind: "unsupported" })
+      const patchSpy = vi.spyOn(restClient, "patchProjectSettings").mockResolvedValue({
+        kind: "ok",
+        value: { version: 5, updatedAt: "y", updatedBy: null, settings: { ttsSettings: renamed } },
+      })
+      const { result } = renderHook(() => useProjectSettings("p1", 700))
+      await waitFor(() => expect(result.current.hasFetched).toBe(true))
+      let got!: PatchOutcome
+      await act(async () => {
+        got = await result.current.patch({ ttsSettings: renamed }, { ttsOps: ops })
+      })
+      expect(got.kind).toBe("ok")
+      expect(patchSpy).toHaveBeenCalledTimes(1)
+      expect(patchSpy.mock.calls[0]?.[2]).toMatchObject({ ttsSettings: renamed })
+    })
+
+    it("hands a refusal back and does not fall through to a whole save", async () => {
+      mockSettingsFetch({
+        version: 4, updatedAt: "x", updatedBy: null, settings: { ttsSettings: stored },
+      })
+      vi.spyOn(restClient, "postProjectTtsOps").mockResolvedValue({
+        kind: "error", status: 422, message: "ttsSettings.voices holds 2001 voices, over the limit of 2000.",
+      })
+      const patchSpy = vi.spyOn(restClient, "patchProjectSettings")
+      const { result } = renderHook(() => useProjectSettings("p1", 700))
+      await waitFor(() => expect(result.current.hasFetched).toBe(true))
+      let got!: PatchOutcome
+      await act(async () => {
+        got = await result.current.patch({ ttsSettings: renamed }, { ttsOps: ops })
+      })
+      expect(got.kind).toBe("error")
+      if (got.kind === "error") expect(got.status).toBe(422)
+      expect(patchSpy).not.toHaveBeenCalled()
+    })
+
+    it("sends ops only for a patch of the voice settings alone", async () => {
+      mockSettingsFetch({
+        version: 4, updatedAt: "x", updatedBy: null, settings: { ttsSettings: stored },
+      })
+      const opsSpy = vi.spyOn(restClient, "postProjectTtsOps")
+      const patchSpy = vi.spyOn(restClient, "patchProjectSettings").mockResolvedValue({
+        kind: "ok",
+        value: { version: 5, updatedAt: "y", updatedBy: null, settings: { ttsSettings: renamed, validationCount: 2 } },
+      })
+      const { result } = renderHook(() => useProjectSettings("p1", 700))
+      await waitFor(() => expect(result.current.hasFetched).toBe(true))
+      await act(async () => {
+        await result.current.patch({ ttsSettings: renamed, validationCount: 2 }, { ttsOps: ops })
+      })
+      expect(opsSpy).not.toHaveBeenCalled()
+      expect(patchSpy).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe("autopilotEnabled-only carve-out (AQU-1246)", () => {
     it("lets a project lead (500) opt the project in", async () => {
       mockSettingsFetch({
@@ -787,6 +914,92 @@ describe("useProjectSettings — write path", () => {
     )
     expect(result.current.settings.sourceLanguage).toBe("fr")
     expect(result.current.version).toBe(2)
+  })
+
+  // A change must go from "what I chose" straight to "what the server holds".
+  // These three pin the ways it used to show, fall back to the old value, and
+  // show again.
+  describe("a change stays on screen until its own answer arrives", () => {
+    const row = (version: number, sourceLanguage: string): restClient.ProjectSettingsResponse => ({
+      version, updatedAt: `t${version}`, updatedBy: null,
+      settings: { sourceLanguage, targetLanguage: "swh" },
+    })
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void
+      const promise = new Promise<T>((res) => { resolve = res })
+      return { promise, resolve }
+    }
+
+    it("shows the new value before the server has said anything", async () => {
+      const fetchSpy = mockSettingsFetch(row(1, "en"))
+      const { result } = renderHook(() => useProjectSettings("p1", 700))
+      await waitFor(() => expect(result.current.version).toBe(1))
+
+      // The pre-write probe never answers: the value must not wait for it.
+      fetchSpy.mockImplementation(() => new Promise(() => {}))
+      act(() => {
+        void result.current.patch({ sourceLanguage: "fr" })
+      })
+      expect(result.current.settings.sourceLanguage).toBe("fr")
+    })
+
+    it("keeps the new value when a read from before the write lands during it", async () => {
+      const fetchSpy = mockSettingsFetch(row(1, "en"))
+      const write = deferred<restClient.PatchResult>()
+      vi.spyOn(restClient, "patchProjectSettings").mockReturnValue(write.promise)
+      const { result } = renderHook(() => useProjectSettings("p1", 700))
+      await waitFor(() => expect(result.current.version).toBe(1))
+
+      let outcome!: Promise<PatchOutcome>
+      act(() => {
+        outcome = result.current.patch({ sourceLanguage: "fr" })
+      })
+      await waitFor(() => expect(restClient.patchProjectSettings).toHaveBeenCalled())
+      // A re-read (focus, a relayed frame) answers with the row as it was.
+      await act(async () => {
+        await result.current.refresh()
+      })
+      expect(fetchSpy.mock.calls.length).toBeGreaterThanOrEqual(3)
+      expect(result.current.settings.sourceLanguage).toBe("fr")
+
+      await act(async () => {
+        write.resolve({ kind: "ok", value: row(2, "fr") })
+        await outcome
+      })
+      expect(result.current.settings.sourceLanguage).toBe("fr")
+      expect(result.current.version).toBe(2)
+    })
+
+    it("drops a read older than the row it already holds", async () => {
+      const fetchSpy = mockSettingsFetch(row(1, "en"))
+      vi.spyOn(restClient, "patchProjectSettings").mockResolvedValue({ kind: "ok", value: row(2, "fr") })
+      const { result } = renderHook(() => useProjectSettings("p1", 700))
+      await waitFor(() => expect(result.current.version).toBe(1))
+      await act(async () => {
+        await result.current.patch({ sourceLanguage: "fr" })
+      })
+      expect(result.current.version).toBe(2)
+
+      // Still answering with version 1: a request that left before the write.
+      const before = fetchSpy.mock.calls.length
+      await act(async () => {
+        await result.current.refresh()
+      })
+      expect(fetchSpy.mock.calls.length).toBe(before + 1)
+      expect(result.current.settings.sourceLanguage).toBe("fr")
+      expect(result.current.version).toBe(2)
+    })
+
+    it("falls back to the server's value once, when the write is refused", async () => {
+      mockSettingsFetch(row(1, "en"))
+      vi.spyOn(restClient, "patchProjectSettings").mockResolvedValue({ kind: "error", status: 500, message: "boom" })
+      const { result } = renderHook(() => useProjectSettings("p1", 700))
+      await waitFor(() => expect(result.current.version).toBe(1))
+      await act(async () => {
+        await result.current.patch({ sourceLanguage: "fr" })
+      })
+      expect(result.current.settings.sourceLanguage).toBe("en")
+    })
   })
 
   it("snaps to server on conflict (including local state + IDB)", async () => {
@@ -1154,6 +1367,22 @@ describe("useProjectSettings — same-tab propagation after a write (AQU-979)", 
     await waitFor(() => expect(result.current.settings.targetLanguage).toBe("zh-Hant-x-test"))
   })
 
+  it("does not re-GET for the relayed frame of a version it already holds", async () => {
+    // The project DO relays every settings write back to the tab that made it,
+    // without an origin. Re-reading for it is what put a pre-write row over the
+    // NEXT change a person made.
+    const fetchSpy = mockSettingsFetch({
+      version: 3, updatedAt: "x", updatedBy: null, settings: { targetLanguage: "swh" },
+    })
+    renderHook(() => useProjectSettings("p1", 700))
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1))
+    act(() => {
+      broadcastProjectSettingsUpdated({ projectId: "p1", version: 3 })
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+  })
+
   it("ignores a broadcast for a different project", async () => {
     const fetchSpy = mockSettingsFetch({
       version: 1, updatedAt: "x", updatedBy: null, settings: { targetLanguage: "swh" },
@@ -1214,8 +1443,9 @@ describe("useProjectSettings — refreshAfterWrite (AQU-1816)", () => {
     await waitFor(() => expect(laneIds(overview)).toEqual(["ln-src", "ln-fr", "ln-es"]))
     // …and so does the writer, through its own refresh.
     expect(laneIds(dialog)).toEqual(["ln-src", "ln-fr", "ln-es"])
-    // One GET per instance: the writer skips its own broadcast.
-    expect(fetchSpy.mock.calls.length).toBe(before + 2)
+    // One GET for both (AQU-2654): the sibling's read, started by the broadcast
+    // after the write, is the one the writer's own refresh joins.
+    expect(fetchSpy.mock.calls.length).toBe(before + 1)
   })
 
   it("tells the page behind with the project id and its own origin", async () => {
@@ -1328,7 +1558,8 @@ describe("useProjectSettings — hydration event once per open (AQU-1470)", () =
       useProjectSettings("aqu1470-a", 700),
     ])
     await waitFor(() => expect(result.current.every((s) => s.hasFetched)).toBe(true))
-    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    // AQU-2654: the two consumers share one read.
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
     expect(hydratedCaptures()).toHaveLength(1)
     expect(hydratedCaptures()[0][1]).toMatchObject({
       project_id: "aqu1470-a",
@@ -1359,5 +1590,114 @@ describe("useProjectSettings — hydration event once per open (AQU-1470)", () =
     await waitFor(() => expect(hydratedCaptures()).toHaveLength(2))
     expect(hydratedCaptures()[1][1]).toMatchObject({ project_id: "aqu1470-d" })
     expect(result.current.hasFetched).toBe(true)
+  })
+})
+
+// AQU-2654 — "coming back to the tab is one refresh, not one per hook". One
+// return to the tab sent GET /settings 8 to 13 times: every mounted instance
+// read on its own, and each re-read every time the analytics scope changed
+// identity, which it does several times per return.
+describe("useProjectSettings — one shared read (AQU-2654)", () => {
+  const row = (): restClient.ProjectSettingsResponse => ({
+    version: 4,
+    updatedAt: "2026-11-19T00:00:00Z",
+    updatedBy: null,
+    settings: { sourceLanguage: "fr", validationCount: 2 },
+    lanes: [],
+  })
+  // A new, equal object per GET, as the network gives.
+  const mockFreshRows = () =>
+    vi.spyOn(restClient, "fetchProjectSettingsResult").mockImplementation(async () => ({ ok: true, value: row() }))
+
+  it("does not re-send the GET when the analytics generation moves", async () => {
+    const fetchSpy = mockFreshRows()
+    const { result, rerender } = renderHook(() => useProjectSettings("aqu2654-a", 700))
+    await waitFor(() => expect(result.current.hasFetched).toBe(true))
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    const refreshBefore = result.current.refresh
+    const patchBefore = result.current.patch
+    // What hiding the tab and coming back does to the analytics account: a
+    // new scope object, more than once.
+    for (let generation = 0; generation < 2; generation++) {
+      analyticsScope.current = { capture: vi.fn(), captureException: vi.fn(), enabled: () => true }
+      await act(async () => {
+        rerender()
+        await Promise.resolve()
+      })
+    }
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(result.current.refresh).toBe(refreshBefore)
+    expect(result.current.patch).toBe(patchBefore)
+  })
+
+  it("two mounted consumers send one GET for a focus wave, and nothing re-renders when nothing changed", async () => {
+    const fetchSpy = mockFreshRows()
+    let renders = 0
+    const { result } = renderHook(() => {
+      renders += 1
+      return [useProjectSettings("aqu2654-b", 700), useProjectSettings("aqu2654-b", 700)]
+    })
+    await waitFor(() => expect(result.current.every((s) => s.hasFetched)).toBe(true))
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    const settingsBefore = result.current.map((s) => s.settings)
+    const lanesBefore = result.current.map((s) => s.lanes)
+    const rendersBefore = renders
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"))
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    result.current.forEach((s, i) => {
+      expect(s.settings).toBe(settingsBefore[i])
+      expect(s.lanes).toBe(lanesBefore[i])
+    })
+    expect(renders).toBe(rendersBefore)
+  })
+
+  it("still applies a focus read that did change (AQU-349)", async () => {
+    const fetchSpy = mockFreshRows()
+    const { result } = renderHook(() => [
+      useProjectSettings("aqu2654-c", 700),
+      useProjectSettings("aqu2654-c", 700),
+    ])
+    await waitFor(() => expect(result.current.every((s) => s.hasFetched)).toBe(true))
+    fetchSpy.mockImplementation(async () => ({
+      ok: true,
+      value: { ...row(), version: 5, settings: { sourceLanguage: "fr", validationCount: 1 } },
+    }))
+    act(() => { window.dispatchEvent(new Event("focus")) })
+    await waitFor(() => expect(result.current.every((s) => s.settings.validationCount === 1)).toBe(true))
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it("a consumer that mounts just after another's read is hydrated from it; one that mounts after a write is not", async () => {
+    const fetchSpy = mockFreshRows()
+    const first = renderHook(() => useProjectSettings("aqu2654-d", 700))
+    await waitFor(() => expect(first.result.current.hasFetched).toBe(true))
+    // A panel that renders once the project resolved, a lazy chunk…
+    const late = renderHook(() => useProjectSettings("aqu2654-d", 700))
+    await waitFor(() => expect(late.result.current.hasFetched).toBe(true))
+    expect(late.result.current.settings.validationCount).toBe(2)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+    // Someone changes the row; every mounted consumer is told and re-reads once.
+    fetchSpy.mockImplementation(async () => ({
+      ok: true,
+      value: { ...row(), version: 5, settings: { sourceLanguage: "fr", validationCount: 1 } },
+    }))
+    act(() => broadcastProjectSettingsUpdated({ projectId: "aqu2654-d" }))
+    await waitFor(() => expect(late.result.current.settings.validationCount).toBe(1))
+    expect(first.result.current.settings.validationCount).toBe(1)
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+
+    // A consumer mounting now gets the written row, never the one kept from before.
+    const afterWrite = renderHook(() => useProjectSettings("aqu2654-d", 700))
+    await waitFor(() => expect(afterWrite.result.current.hasFetched).toBe(true))
+    expect(afterWrite.result.current.settings.validationCount).toBe(1)
   })
 })

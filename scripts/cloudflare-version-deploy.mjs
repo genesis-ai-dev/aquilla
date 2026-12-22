@@ -4,27 +4,42 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { randomUUID } from "node:crypto"
+// The real stream by name: under the root vitest config the `process` global
+// is a browser shim that has no stderr.
+import { stderr as parentStderr } from "node:process"
 import { deploymentExpectation } from "./cloudflare-deployment-manifest.mjs"
 import { assertSafeDeploymentArtifacts } from "./verify-deployment-artifacts.mjs"
 import { verifyLiveEnvironment } from "./verify-live-environment.mjs"
 import {
+  retryWhileVersionNotFound,
   verifyActiveDeployment,
   verifyWorkerVersion,
 } from "./verify-worker-deployment.mjs"
 
-function spawnAndWait(spawnCommand, command, args, { cwd, env }) {
+// `teeStderr` is for a caller that has to read what the command said when it
+// failed: stderr still reaches the log as it is written, and a failure carries
+// a copy on `error.stderr`.
+function spawnAndWait(spawnCommand, command, args, { cwd, env, teeStderr = false }) {
   const child = spawnCommand(command, args, {
     cwd,
     env,
-    stdio: "inherit",
+    stdio: teeStderr ? ["inherit", "inherit", "pipe"] : "inherit",
+  })
+  let stderr = ""
+  child.stderr?.on("data", (chunk) => {
+    stderr += chunk
+    parentStderr.write(chunk)
   })
 
   return new Promise((resolve, reject) => {
     child.once("error", reject)
-    child.once("exit", (code, signal) => {
+    // With a pipe open, `exit` can fire before the last of stderr has been
+    // read; `close` is after it.
+    child.once(child.stderr ? "close" : "exit", (code, signal) => {
       if (signal) reject(new Error(`${command} terminated by ${signal}`))
-      else if (code !== 0) reject(new Error(`${command} exited with status ${code ?? 1}`))
-      else resolve()
+      else if (code !== 0) {
+        reject(Object.assign(new Error(`${command} exited with status ${code ?? 1}`), { stderr }))
+      } else resolve()
     })
   })
 }
@@ -140,23 +155,32 @@ async function promoteWorkerVersion({
   versionId,
   message,
   spawnCommand,
+  poll,
 }) {
   const commandEnvironment = process.env
-  await spawnAndWait(
-    spawnCommand,
-    "pnpm",
-    [
-      "exec",
-      "wrangler",
-      "versions",
-      "deploy",
-      `${versionId}@100%`,
-      `--env=${expectation.environment}`,
-      "--message",
-      message,
-      "--yes",
-    ],
-    { cwd: expectation.directory, env: commandEnvironment },
+  // `versions deploy` reads the version itself before it creates the
+  // deployment, and that read can miss a version uploaded a moment ago even
+  // after the binding check found it (retryWhileVersionNotFound has the
+  // measurements). Nothing is promoted when it misses, and promoting one
+  // version to 100% twice ends in the same place, so the command can run again.
+  await retryWhileVersionNotFound(
+    () => spawnAndWait(
+      spawnCommand,
+      "pnpm",
+      [
+        "exec",
+        "wrangler",
+        "versions",
+        "deploy",
+        `${versionId}@100%`,
+        `--env=${expectation.environment}`,
+        "--message",
+        message,
+        "--yes",
+      ],
+      { cwd: expectation.directory, env: commandEnvironment, teeStderr: true },
+    ),
+    { versionId, poll },
   )
   await spawnAndWait(
     spawnCommand,
@@ -195,6 +219,7 @@ export async function runVerifiedDeployment({
   verifyDeployment = verifyActiveDeployment,
   verifyArtifacts = assertSafeDeploymentArtifacts,
   verifyWebPreview = verifyImmutableWebVersion,
+  poll,
 } = {}) {
   const expectation = deploymentExpectation(surface, environment)
   const workerName = expectedWorker ?? expectation.worker
@@ -230,6 +255,7 @@ export async function runVerifiedDeployment({
       versionId,
       message,
       spawnCommand,
+      poll,
     })
     await verifyDeployment(surface, environment, versionId, { workerName })
   }

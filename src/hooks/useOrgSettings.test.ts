@@ -328,6 +328,68 @@ describe("useOrgSettings — rollback on rejected writes (AQU-255 follow-up)", (
     expect(result.current.version).toBe(4)
   })
 
+  // A change must go from "what I chose" straight to "what the server holds",
+  // never back through the old value on the way.
+  it("shows a change before the server has said anything", async () => {
+    mockFetchResponse = serverTruth()
+    const { result } = renderHook(() => useOrgSettings(1, 600))
+    await waitFor(() => expect(result.current.hasFetched).toBe(true))
+
+    // The pre-write read never answers: the value must not wait for it.
+    vi.mocked(restClient.fetchOrgSettings).mockImplementationOnce(() => new Promise(() => {}))
+    act(() => {
+      void result.current.patch({ rules: [rule("r1"), rule("r2")] })
+    })
+    expect(result.current.orgRules.map((r) => r.id)).toEqual(["r1", "r2"])
+  })
+
+  it("keeps a change when a read from before the write lands during it", async () => {
+    mockFetchResponse = serverTruth()
+    let answer!: (result: OrgPatchResult) => void
+    vi.mocked(restClient.patchOrgSettings).mockImplementationOnce(
+      () => new Promise<OrgPatchResult>((resolve) => { answer = resolve }),
+    )
+    const { result } = renderHook(() => useOrgSettings(1, 600))
+    await waitFor(() => expect(result.current.hasFetched).toBe(true))
+
+    let outcome!: Promise<unknown>
+    act(() => {
+      outcome = result.current.patch({ rules: [rule("r1"), rule("r2")] })
+    })
+    await waitFor(() => expect(restClient.patchOrgSettings).toHaveBeenCalled())
+    // A re-read (a return to the tab) answers with the row as it was.
+    await act(async () => {
+      await result.current.refresh()
+    })
+    expect(result.current.orgRules.map((r) => r.id)).toEqual(["r1", "r2"])
+
+    const saved: OrgSettingsResponse = { ...serverTruth(), settings: { rules: [rule("r1"), rule("r2")] }, version: 4 }
+    await act(async () => {
+      answer({ kind: "ok", value: saved })
+      await outcome
+    })
+    expect(result.current.version).toBe(4)
+
+    // And one that lands after it, still holding the old row, is dropped.
+    await act(async () => {
+      await result.current.refresh()
+    })
+    expect(result.current.orgRules.map((r) => r.id)).toEqual(["r1", "r2"])
+    expect(result.current.version).toBe(4)
+  })
+
+  it("keeps the settings it holds when a re-read fails", async () => {
+    mockFetchResponse = serverTruth()
+    const { result } = renderHook(() => useOrgSettings(1, 600))
+    await waitFor(() => expect(result.current.orgRules.map((r) => r.id)).toEqual(["r1"]))
+
+    mockFetchResponse = null
+    await act(async () => {
+      await result.current.refresh()
+    })
+    expect(result.current.orgRules.map((r) => r.id)).toEqual(["r1"])
+  })
+
   it("a save whose reply lacks the override counts keeps the last known counts (AQU-1771)", async () => {
     // The reset prompt reads these before each change; losing them after one
     // save meant it never came back.
@@ -814,9 +876,10 @@ describe("useOrgSettings — cross-instance sync of confirmed writes", () => {
     // The sibling now evaluates against the promoted rule …
     expect(sibling.result.current.orgRules.map((r) => r.id)).toEqual(["r1", "promoted"])
     expect(sibling.result.current.version).toBe(4)
-    // … without any network of its own: two initial loads + patch()'s own
+    // … without any network of its own: one initial load (the two instances
+    // mount in the same turn and share it, AQU-2655) + patch()'s own
     // pre-write re-read of truth, nothing else.
-    expect(vi.mocked(restClient.fetchOrgSettings)).toHaveBeenCalledTimes(3)
+    expect(vi.mocked(restClient.fetchOrgSettings)).toHaveBeenCalledTimes(2)
     // … and at the cost of exactly one extra render (setServer; hasFetched was
     // already true so that setter bails out).
     expect(renders()).toBe(rendersBefore + 1)
@@ -933,5 +996,55 @@ describe("useOrgSettings — re-reads when the tab comes back", () => {
     expect(result.current.countStructuralCells).toBe(false)
     expect(fetches()).toBe(first + 1)
     now.mockRestore()
+  })
+
+  // AQU-2654: a return that finds the row unchanged is not a change.
+  it("keeps what it holds when the row read on return says the same thing", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(2_000_000)
+    // A new, equal object per read, as the network gives.
+    vi.mocked(restClient.fetchOrgSettings).mockImplementation(async () => makeResponse())
+    let renders = 0
+    const { result } = renderHook(() => {
+      renders += 1
+      return useOrgSettings(1, 600)
+    })
+    await waitFor(() => expect(result.current.hasFetched).toBe(true))
+    const fetches = () => vi.mocked(restClient.fetchOrgSettings).mock.calls.length
+    const first = fetches()
+    const settingsBefore = result.current.settings
+    const rendersBefore = renders
+
+    now.mockReturnValue(2_020_000)
+    act(() => { window.dispatchEvent(new Event("focus")) })
+    await waitFor(() => expect(fetches()).toBe(first + 1))
+    await act(async () => { await Promise.resolve() })
+
+    expect(result.current.settings).toBe(settingsBefore)
+    expect(renders).toBe(rendersBefore)
+    now.mockRestore()
+  })
+})
+
+// AQU-2655: every org route mounts this hook twice for one org (the sidebar
+// and the page), and each instance used to GET the row on its own.
+describe("useOrgSettings — one read per mount, not one per instance", () => {
+  it("two instances mounted together share one GET and both get the row", async () => {
+    mockFetchResponse = makeResponse(700)
+    vi.mocked(restClient.fetchOrgSettings).mockImplementation(async () => mockFetchResponse)
+    const { result } = renderHook(() => [useOrgSettings(1, 600), useOrgSettings(1, 600)] as const)
+    await waitFor(() => expect(result.current[0].hasFetched && result.current[1].hasFetched).toBe(true))
+    expect(restClient.fetchOrgSettings).toHaveBeenCalledTimes(1)
+    expect(result.current[0].exportMinRole).toBe(700)
+    expect(result.current[1].exportMinRole).toBe(700)
+  })
+
+  it("a re-read after a reset gets its own GET, so it sees what the reset cleared", async () => {
+    mockFetchResponse = makeResponse()
+    const { result } = renderHook(() => useOrgSettings(1, 700))
+    await waitFor(() => expect(result.current.hasFetched).toBe(true))
+    vi.mocked(restClient.fetchOrgSettings).mockClear()
+    await act(async () => { await result.current.refresh() })
+    await act(async () => { await result.current.refresh() })
+    expect(restClient.fetchOrgSettings).toHaveBeenCalledTimes(2)
   })
 })

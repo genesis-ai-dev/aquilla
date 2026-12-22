@@ -24,10 +24,16 @@ import {
   updateExternalDubCells,
   getExternalDubsSnapshot,
   setQueueAudibility,
+  setQueueTimingMode,
   planTargetOverlay,
+  __resetPlayerCeilingForTests,
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
+import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review 2, Nov 9), finding 7: with an audio context, as in the app.
+withQueueAudioContext()
 
 class FakeAudio {
   static instances: FakeAudio[] = []
@@ -142,6 +148,25 @@ describe("dubs driven by a linked picture", () => {
     const cells = [line("a", 10, 12, 1500)]
     expect(planTargetOverlay(cells, 0, new Set(), "advance", 10.1).kind).toBe("keep")
     expect(planTargetOverlay(cells, 0, new Set(), "advance", 10.1, { masterIsExternal: true }).kind).toBe("fire")
+  })
+
+  // AQU-2253: a file with a film may switch timing now. Following the source
+  // the picture drives the dubs; the workspace starts that driver in the same
+  // commit that tells the queue the mode changed — and the queue's stop on a
+  // flip used to drop the context the driver had just been given, so the film
+  // played on with every take silent.
+  it("a timing switch made while the picture takes over leaves its dubs sounding", async () => {
+    setQueueTimingMode("audioFirst")
+    try {
+      startExternalDubs(ctxFor([line("a", 10, 12, 1500)]))
+      setQueueTimingMode("dubbing")
+      setExternalDubsPlaying(true)
+      tickExternalDubs(10.1)
+      await settle()
+      expect(poolIds()).toEqual(["a"])
+    } finally {
+      setQueueTimingMode("dubbing")
+    }
   })
 
   it("does not fire before the take is due", async () => {
@@ -335,6 +360,52 @@ describe("dubs driven by a linked picture", () => {
     tickExternalDubs(10.1)
     await settle()
     expect(poolIds()).toEqual([])
+  })
+})
+
+// AQU-2471 (Sam, Nov 9): players are made as clips need them. There used to be
+// three per track; now the only limit is a safety ceiling, 32 on a computer
+// and 16 on a phone or an iPad. Past it the rule that held at the old cap
+// holds: a take fired over a film pushes out the oldest one sounding.
+describe("many takes sounding at once (AQU-2471)", () => {
+  const takes = (n: number) => Array.from({ length: n }, (_, i) => line(`t${i}`, 10, 12, 5000))
+  const fireAll = async (n: number) => {
+    startExternalDubs(ctxFor(takes(n)))
+    setExternalDubsPlaying(true)
+    tickExternalDubs(10.1)
+    await settle()
+  }
+  const sounding = () => FakeAudio.instances.filter((a) => !a.paused).length
+
+  afterEach(() => {
+    for (const key of ["userAgent", "maxTouchPoints"]) delete (navigator as unknown as Record<string, unknown>)[key]
+    __resetPlayerCeilingForTests()
+  })
+
+  it("every one sounds — there is no three-per-track limit", async () => {
+    await fireAll(20)
+    expect(poolIds()).toHaveLength(20)
+    expect(sounding()).toBe(20)
+  })
+
+  it("a computer stops at 32 players: the newest take pushes out the oldest", async () => {
+    await fireAll(40)
+    expect(poolIds()).toHaveLength(32)
+    expect(poolIds()).toContain("t39")
+    expect(poolIds()).not.toContain("t0")
+    expect(sounding()).toBe(32)
+  })
+
+  it("an iPad, which reports itself as a Mac, stops at 16", async () => {
+    Object.defineProperty(navigator, "userAgent", {
+      configurable: true,
+      value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+    })
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 })
+    __resetPlayerCeilingForTests()
+    await fireAll(20)
+    expect(poolIds()).toHaveLength(16)
+    expect(sounding()).toBe(16)
   })
 })
 

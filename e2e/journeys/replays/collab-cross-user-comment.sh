@@ -20,6 +20,8 @@ abA find testid "project-source-scratch" click >/dev/null || fail "Start from sc
 abA find label "Project name" fill "$NAME" >/dev/null || fail "name field"
 abA find label "Source language" fill "en" >/dev/null || fail "source field"
 abA find label "Language lanes" fill "fr" >/dev/null || fail "lanes field"
+# The button enables a moment after the last field is filled.
+abA wait --fn "[...document.querySelectorAll('[role=dialog] button')].some(b => b.textContent.trim() === 'Create project' && !b.disabled)" >/dev/null || fail "Create project stayed disabled"
 abA find role button click --name "Create project" >/dev/null || fail "Create project button"
 abA wait --text "Open project" >/dev/null || fail "overview did not load"
 projectUrl=$(abA get url)
@@ -57,7 +59,13 @@ sleep 1
 # race — on this stack it intermittently fires no request at all (the
 # checkbox re-render can land after Add already fired, or before Add
 # enables). Click Add directly off the typed username instead.
-addBtn=$(abA snapshot -i -c | grep -o 'button "Add" \[ref=e[0-9]*' | grep -o 'e[0-9]*$' | head -1)
+# The suggestion list drops over the Add button and stays while the field has
+# focus (Tab only moves into the list). Click the line of text above the field
+# to close it, so the click on Add reaches the button.
+abA click '[role=tabpanel] p' >/dev/null || fail "leave the username field"
+# The button's name carries the scope of the grant when it is narrower than the
+# whole project ("Add — fr language lane only").
+addBtn=$(abA snapshot -i -c | grep -oE 'button "Add( — [^"]*)?" \[ref=e[0-9]+' | grep -o 'e[0-9]*$' | head -1)
 [ -n "$addBtn" ] || fail "Add button not found or still disabled"
 abA click "@$addBtn" >/dev/null || fail "click Add"
 abA wait --fn "document.body.innerText.includes('bob@local.test')" >/dev/null || fail "bob not listed as a member"
@@ -83,32 +91,23 @@ abA wait --text "Confirm import" >/dev/null || fail "import preview"
 abA find role button click --name "Confirm import" >/dev/null || fail "Confirm import button"
 abA wait "[data-cell-id]" >/dev/null || fail "editor did not show cells"
 
-# 4. Alice expands row 1 via "Open cell details" instead of hovering it: the
-# action rail (including Add comment) only renders on hover, and a hover
-# command followed by a separate click command loses that hover state before
-# the click lands — "Open cell details" expands the row into a persistent
-# state that keeps the whole action set in the DOM with no hover needed.
-# All seven rows carry an identically-named "Open cell details" / "Add
-# comment" button, so `find role button --name` (and a CSS `:first-of-type`
-# scope, which this snapshot tree does not support cleanly) can't target row
-# 1 specifically. Rows render in document order, so the first match in a
-# full snapshot is always row 1 — pull that ref out directly.
-openRef=$(abA snapshot -i -c | grep -o 'button "Open cell details" \[ref=e[0-9]*' | grep -o 'e[0-9]*$' | head -1)
-[ -n "$openRef" ] || fail "Open cell details button not in snapshot"
-abA click "@$openRef" >/dev/null || fail "click Open cell details"
-# AQU-764: the expansion panel's first tab is named "Health" (was "Retrieval
-# support"). Match the tab itself rather than body text — "Health" is a short
-# word that also appears on the project health surfaces, so an innerText probe
-# could pass before the row actually expanded.
-abA wait --fn "[...document.querySelectorAll('[role=tab]')].some(t => t.textContent.trim() === 'Health')" >/dev/null || fail "row did not expand"
-addRef=$(abA snapshot -i -c | grep -o 'button "Add comment" \[ref=e[0-9]*' | grep -o 'e[0-9]*$' | head -1)
-[ -n "$addRef" ] || fail "Add comment button not in snapshot"
-abA click "@$addRef" >/dev/null || fail "click Add comment"
+# 4. Alice opens row 1's `⋯` and clicks Add comment in its popup. The popup's
+# buttons mount only while it is open; the `⋯` is always there, no hover
+# needed. Every row has one, and they render in document order, so the first
+# match is row 1. The popup is portalled out of the row and only one is open
+# at a time, so Add comment is looked up page-wide.
+# Right after an import the first row is drawn, then replaced within about
+# 200 ms, and that closes a popup opened in between. Let the row settle first.
+sleep 1
+rowMenu='[data-cell-id] [data-slot="cell-action-rail-overflow"]'
+abA click "$rowMenu" >/dev/null || fail "click row 1's More actions"
+abA wait 'button[aria-label="Add comment"]' >/dev/null || fail "Add comment is not in row 1's More actions popup"
+abA click 'button[aria-label="Add comment"]' >/dev/null || fail "click Add comment"
 abA wait "[data-testid='comments-drawer']" >/dev/null || fail "comments drawer did not open"
 
 # 5. Alice posts a comment.
 COMMENT="cross-comment-$(date +%s)"
-boxRef=$(abA snapshot -i -c -s "[data-testid='comments-drawer']" | grep -o 'textbox "Start a new comment thread[^"]*" \[ref=e[0-9]*' | grep -o 'e[0-9]*$' | head -1)
+boxRef=$(abA snapshot -i -c -s "[data-testid='comments-drawer']" | grep -o 'textbox "New thread" \[ref=e[0-9]*' | grep -o 'e[0-9]*$' | head -1)
 [ -n "$boxRef" ] || fail "new-thread textbox not found in drawer"
 abA fill "@$boxRef" "$COMMENT" >/dev/null || fail "type comment"
 postRef=$(abA snapshot -i -c -s "[data-testid='comments-drawer']" | grep -o 'button "Post" \[ref=e[0-9]*' | grep -o 'e[0-9]*$' | head -1)

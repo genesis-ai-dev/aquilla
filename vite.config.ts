@@ -10,6 +10,7 @@ import { nodePolyfills } from "vite-plugin-node-polyfills"
 import { brandingHtmlPlugin } from "./scripts/vite-html-branding.ts"
 import { stripI18nContextPlugin } from "./scripts/vite-strip-i18n-context.ts"
 import { resolveBuildBranch, resolveBuildDate, resolveBuildSha } from "./scripts/build-info.ts"
+import { injectBuildIdentityMeta, stampContentDigest } from "./scripts/content-digest.ts"
 import { TRANSFORMERS_ORT_SPECIFIER, resolveTransformersOrtExternWasm } from "./scripts/transformers-ort-extern-wasm.ts"
 import { BRAND_DATA, BRAND_DATA_IDS } from "./src/branding/brands/data.ts"
 import type { BrandId } from "./src/branding/types.ts"
@@ -57,9 +58,13 @@ export default defineConfig(({ mode }) => ({
     "import.meta.env.VITE_BRAND": JSON.stringify(brandId),
     "import.meta.env.VITE_BETA_FLAG": JSON.stringify(process.env.VITE_BETA_FLAG ?? "1"),
     __APP_VERSION__: JSON.stringify(appVersion),
-    __APP_BRANCH__: JSON.stringify(buildBranch),
-    __APP_SHA__: JSON.stringify(buildSha),
-    __APP_BUILT_AT__: JSON.stringify(buildDate),
+    // AQU-2993: `branch`/`sha`/`builtAt` are deliberately NOT defined here. A
+    // value substituted into the bundle changes the bytes of every chunk that
+    // mentions it on a metadata-only rebuild, which changes that chunk's
+    // content hash and the filename its importers reference, and the rename
+    // cascades through the import graph. They ride the served document instead
+    // (the `aq-build-*` meta tags below), which is where a running tab should
+    // read its own identity from anyway. src/lib/build-identity.ts.
   },
   server: {
     // Bind to 127.0.0.1 explicitly; "localhost" can resolve to ::1 on
@@ -111,26 +116,43 @@ export default defineConfig(({ mode }) => ({
     // AQU-2090: translator notes are for the catalog tooling, never the browser.
     stripI18nContextPlugin(),
     {
-      name: "version-json",
-      writeBundle() {
-        mkdirSync("dist", { recursive: true })
-        // `sha` drives useUpdateCheck; `branch`/`builtAt` let support date a
-        // deployed build without a screenshot of the footer (AQU-1023).
-        writeFileSync(
-          "dist/version.json",
-          JSON.stringify({ sha: buildSha, branch: buildBranch, builtAt: buildDate }),
-        )
+      name: "build-identity",
+      // AQU-1023 / AQU-2993: the build's identity goes into the document it is
+      // served as, so an already-loaded tab keeps reporting the build it
+      // actually loaded and a release published afterwards cannot impersonate
+      // it. In dev there is no bundle to digest, so the content-hash tag (whose
+      // value is a placeholder until `stampContentDigest` fills it in) is left
+      // out rather than left unreplaced.
+      transformIndexHtml: {
+        order: "post" as const,
+        handler(html: string, ctx: { server?: unknown }) {
+          return injectBuildIdentityMeta(
+            html,
+            { sha: buildSha, branch: buildBranch, builtAt: buildDate },
+            { contentHash: !ctx.server },
+          )
+        },
+      },
+      writeBundle(options: { dir?: string }) {
+        const outDir = options.dir ?? path.resolve(import.meta.dirname, "dist")
+        mkdirSync(outDir, { recursive: true })
         // Desktop window behaviour this build handles. The Tauri shell reads it
         // from a downloaded hot bundle before building the window and turns a
         // feature on only when it is listed, since that bundle may predate the
         // shell (src-tauri/src/hot_bundle/mod.rs `serves_feature`).
         // "mac-titlebar-overlay": src/hooks/useMacTitlebarOverlay.ts.
-        writeFileSync("dist/shell-features.json", JSON.stringify(["mac-titlebar-overlay"]))
+        // Written before the digest, because the digest covers it: a build that
+        // serves different shell features is a different build.
+        writeFileSync(path.join(outDir, "shell-features.json"), JSON.stringify(["mac-titlebar-overlay"]))
+        // `sha` drives every legacy reader (scripts/tag-release.ts, the
+        // adversarial runner); `contentHash` is what useUpdateCheck compares, so
+        // a release that changed nothing executable prompts nobody.
+        stampContentDigest(outDir, { sha: buildSha, branch: buildBranch, builtAt: buildDate })
       },
     },
   ],
-  // format: "es" is required by LiveStore's web adapter (its worker/shared-worker
-  // entries are ES modules, imported via the `?worker`/`?sharedworker` suffixes).
+  // format: "es" is required by LiveStore's web adapter (its leader worker entry
+  // is an ES module, imported via the `?worker` suffix in src/lib/offline/store.ts).
   worker: {
     format: "es",
   },
@@ -161,6 +183,7 @@ export default defineConfig(({ mode }) => ({
     ],
   },
   optimizeDeps: {
+    exclude: ["@frontierrnd/translation-consistency", "@frontierrnd/translation-naturalness"],
     // Shims are injected by vite-plugin-node-polyfills at transform time, so
     // Vite's static scanner misses them. Pre-including them avoids a second
     // optimization pass that re-hashes every shared chunk mid-page-load.
@@ -189,6 +212,12 @@ export default defineConfig(({ mode }) => ({
       "@livestore/livestore",
       "@livestore/adapter-web",
       "@livestore/react",
+      // Imported only by the leader worker (livestore.worker.ts), which the
+      // crawler doesn't reach either. Pre-bundled with the rest so the first
+      // boot doesn't re-optimize, and so Effect resolves to one shared chunk.
+      "@livestore/adapter-web/worker",
+      "@livestore/utils/effect",
+      "@livestore/common", // opfs-handles.ts (storage format version)
     ],
   },
   build: {
@@ -276,6 +305,10 @@ export default defineConfig(({ mode }) => ({
             "worker/**",
             // The Zapier app has its own package.json + jest suite (cd zapier && npm test).
             "zapier/**",
+            // The phone apps (mobile-expo/, and the earlier mobile/) run their own suites with bun test
+            // (cd mobile-expo && bun test); their tests import bun:test.
+            "mobile/**",
+            "mobile-expo/**",
             // Parity-run acceptance/roundtrip suites run via `pnpm parity:score` /
             // `pnpm roundtrip:score` with parity/vitest.config.ts — rows there are
             // red by design until implemented, so they must not fail the default
@@ -292,6 +325,7 @@ export default defineConfig(({ mode }) => ({
             "scripts/lib/playwright-loader-env.test.ts",
             "scripts/lib/listening-pids.test.ts",
             "scripts/lib/desktop-bundle.test.ts",
+            "scripts/lib/desktop-release.test.ts",
             // Owned by the "qa-biblica-python" project below: a Node-env test
             // that shells out to the QA runner's Python suite (AQU-2365).
             "agents/**",

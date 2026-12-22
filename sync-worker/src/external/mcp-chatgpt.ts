@@ -3,6 +3,7 @@ import type { ApiCredentialContext } from '../../../db/shared/api-credentials'
 import { callTool, UNKNOWN_TOOL, type McpToolResult } from './mcp-handlers'
 import { CHATGPT_TOOLS, CHATGPT_OPERATIONS, CHATGPT_COMMAND_KINDS,
   CHATGPT_INSTRUCTIONS, type ObjectSchema } from './mcp-chatgpt-tools'
+import { CLIENT_ONLY_FORMATS, SERVER_PARSEABLE_FILE_TYPES } from './import-parse-formats'
 import { loadChangeset } from './store'
 import type { Command } from './commands'
 import type { ExternalEnv } from './types'
@@ -20,12 +21,17 @@ function validObject(value: unknown, schema: ObjectSchema): value is Record<stri
     (schema.required ?? []).every(k => k in value)
 }
 
-/** The engine normalizes HideCell/ShowCell into visibility events. These are
- * the same reviewed operations, not permission to commit arbitrary events. */
+/** What prepare_set_terms stages: adds and edits, never deletions (AQU-2968). */
+const TERM_LIST_EVENTS: ReadonlySet<string> = new Set(['term.create', 'term.update'])
+
+/** The engine normalizes HideCell/ShowCell into visibility events, and
+ * prepare_set_terms compiles to term events. These are the same reviewed
+ * operations, not permission to commit arbitrary events. */
 function isReviewedCommand(command: Command): boolean {
   if (CHATGPT_COMMAND_KINDS.has(command.kind)) return true
   return command.kind === 'EmitEvents' && command.events.length > 0 &&
-    command.events.every(event => event.kind === 'source.cell.visibility.set')
+    (command.events.every(event => event.kind === 'source.cell.visibility.set') ||
+      command.events.every(event => TERM_LIST_EVENTS.has(event.kind)))
 }
 
 export async function callChatGptTool(
@@ -44,6 +50,18 @@ export async function callChatGptTool(
       apiVersion: capabilities.apiVersion, credentialMode: cred.mode, credentialAccess: cred.access,
       orgIds: cred.orgIds, limits: capabilities.limits, errorCodes: capabilities.errorCodes,
       operations: CHATGPT_TOOLS.map(t => t.name),
+      // This connection's capabilities used to carry no format list, so the
+      // only statement an agent could read was a stale tool hint, and it told
+      // a user Aquilla cannot import .docx. Same tables as the parse route.
+      importing: {
+        serverParseableFormats: SERVER_PARSEABLE_FILE_TYPES,
+        clientOnlyFormats: CLIENT_ONLY_FORMATS,
+        note: 'upload_artifact (or create_upload_url for larger files) stores the ORIGINAL ' +
+          'bytes; preview_import and prepare_import parse every format in ' +
+          'serverParseableFormats on the server. Do not convert a file to another format ' +
+          'first: that loses round-trip export. Formats in clientOnlyFormats are imported ' +
+          'through the Import dialog in the Aquilla app.',
+      },
       quickstart: CHATGPT_INSTRUCTIONS,
       humanValidation: 'Saving does not establish human translation validation.',
     })

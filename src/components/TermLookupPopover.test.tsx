@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from "vitest"
-import { render, screen, fireEvent } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { TermLookupPopover } from "./TermLookupPopover"
 import type { Concept } from "@/lib/terminology/types"
+import { TermAudioContext } from "@/components/terminology/term-audio-context"
 
 function makeConcept(overrides: Partial<Concept> = {}): Concept {
   return {
@@ -179,6 +180,67 @@ describe("TermLookupPopover", () => {
     expect(actions).toHaveLength(1)
     fireEvent.click(actions[0]!)
     expect(onViewConcept).toHaveBeenCalledWith("own")
+  })
+
+  // ── Pronunciation ─────────────────────────────────────────────────────────
+
+  it("offers the pronunciation where a voice actor meets the term, subscribed terms included", async () => {
+    // AQU-2825: a subscribed termbase's clip lives in THAT project's storage,
+    // so this project's token alone cannot name it. The read sends the
+    // subscription alongside the token instead, and the voice actor hears the
+    // Greek term either way — which is the whole point of the clip.
+    const pronunciation = { phonetic: "SPIR-it", audioId: "0198abc1-2345-7def-89ab-0123456789ab.wav" }
+    const concepts: Concept[] = [
+      makeConcept({ id: "own", pronunciation }),
+      makeConcept({ id: "upstream", termbaseProjectId: "org-termbase", pronunciation }),
+    ]
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "audio/wav" } }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+    try {
+      render(
+        <TermAudioContext.Provider value={{ projectId: "p1", getToken: async () => "jwt" }}>
+          <TermLookupPopover sourceTerm="spirit" concepts={concepts}>
+            <span>spirit</span>
+          </TermLookupPopover>
+        </TermAudioContext.Provider>,
+      )
+      fireEvent.click(screen.getByText("spirit"))
+
+      expect(screen.getAllByText("SPIR-it")).toHaveLength(2)
+      const play = screen.getAllByRole("button", { name: "Play the pronunciation of spirit" })
+      expect(play).toHaveLength(2)
+
+      // The project's own clip: its own project in the path, no subscription.
+      fireEvent.click(play[0])
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+      expect(fetchMock.mock.calls[0][0]).toContain("/api/v1/projects/p1/term-audio/")
+      expect(fetchMock.mock.calls[0][0]).not.toContain("subscriberProjectId")
+
+      // The subscribed one: the TERMBASE in the path, this project named as the
+      // subscriber, and still this project's token.
+      fireEvent.click(play[1])
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+      expect(fetchMock.mock.calls[1][0]).toContain(
+        "/api/v1/projects/org-termbase/term-audio/0198abc1-2345-7def-89ab-0123456789ab.wav",
+      )
+      expect(fetchMock.mock.calls[1][0]).toContain("subscriberProjectId=p1")
+      expect(fetchMock.mock.calls[1][1]).toMatchObject({ headers: { Authorization: "Bearer jwt" } })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("shows no pronunciation row for a term that has none", () => {
+    render(
+      <TermLookupPopover sourceTerm="spirit" concepts={CONCEPTS}>
+        <span>spirit</span>
+      </TermLookupPopover>,
+    )
+    fireEvent.click(screen.getByText("spirit"))
+    expect(screen.queryByTestId("term-lookup-pronunciation")).toBeNull()
   })
 
   // ── Notes displayed ────────────────────────────────────────────────────────

@@ -235,6 +235,7 @@ export function languagePairLabel(p: {
 }
 
 export interface OrgPortfolio {
+  orgName?: string
   orgId: number
   projects: PortfolioProject[]
 }
@@ -271,7 +272,10 @@ export async function getOrgPortfolioSummary(
   return summary
 }
 
-export async function getPortfolio(jwt: string, orgId: number): Promise<PortfolioProject[]> {
+export async function getPortfolio(jwt: string, orgId: number, projectId?: string): Promise<PortfolioProject[]> {
+  if (projectId !== undefined) {
+    return (await getPortfolioPage(jwt, orgId, { projectId, limit: 1 })).projects
+  }
   return (await getOrgPortfolioSummary(jwt, orgId)).projects
 }
 
@@ -286,6 +290,7 @@ export async function getPortfolioPage(
   jwt: string,
   orgId: number,
   opts: {
+    projectId?: string
     q?: string
     limit?: number
     cursor?: string | null
@@ -296,6 +301,8 @@ export async function getPortfolioPage(
   const q = opts.q?.trim()
   if (q) params.set("q", q)
   params.set("limit", String(opts.limit ?? PORTFOLIO_PAGE_SIZE))
+  params.set("fields", "projects")
+  if (opts.projectId !== undefined) params.set("projectId", opts.projectId)
   if (opts.cursor) params.set("cursor", opts.cursor)
   const res = await fetchWithTimeout(
     `${FRONTIER_BASE}/api/v2/orgs/${orgId}/portfolio?${params}`,
@@ -311,20 +318,22 @@ export async function getPortfoliosPage(
   jwt: string,
   orgIds: number[],
   opts: {
+    adminSearch?: boolean
     q?: string
     limit?: number
     cursor?: string | null
     signal?: AbortSignal
   } = {},
-): Promise<{ projects: Array<PortfolioProject & { orgId: number }>; nextCursor: string | null }> {
+): Promise<{ projects: Array<PortfolioProject & { orgId: number; orgName?: string }>; nextCursor: string | null }> {
   const uniqueOrgIds = [...new Set(orgIds)].filter((id) => Number.isInteger(id) && id > 0)
-  if (uniqueOrgIds.length === 0) return { projects: [], nextCursor: null }
+  if (uniqueOrgIds.length === 0 && !opts.adminSearch) return { projects: [], nextCursor: null }
   const res = await fetchWithTimeout(`${FRONTIER_BASE}/api/v2/orgs/portfolio`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` },
     signal: opts.signal,
     body: JSON.stringify({
       orgIds: uniqueOrgIds,
+      adminSearch: opts.adminSearch || undefined,
       q: opts.q?.trim() || undefined,
       limit: opts.limit ?? PORTFOLIO_PAGE_SIZE,
       cursor: opts.cursor || undefined,
@@ -336,7 +345,7 @@ export async function getPortfoliosPage(
     nextCursor?: string | null
   }
   const projects = (body.portfolios ?? []).flatMap((portfolio) =>
-    portfolio.projects.map((project) => ({ ...project, orgId: portfolio.orgId })),
+    portfolio.projects.map((project) => ({ ...project, orgId: portfolio.orgId, ...(portfolio.orgName ? { orgName: portfolio.orgName } : {}) })),
   )
   rememberPortfolioRows(jwt, projects)
   return { projects, nextCursor: body.nextCursor ?? null }

@@ -61,6 +61,7 @@ async function makeAuthorized<K extends EventKind>(kind: K, role = 500) {
     'cell.audio.rename': { audioId: 'audio-1.wav', label: 'Take 3' },
     'cell.audio.trim': { audioId: 'audio-1.wav', trimStartMs: 250, trimEndMs: 3000 },
     'cell.audio.gain': { audioId: 'audio-1.wav', gainDb: -3, fadeInMs: 300, fadeOutMs: null },
+    'cell.audio.even': { audioId: 'audio-1.wav', evenTargetLufs: -16 },
     'cell.audio.place': { audioId: 'audio-1.wav', targetOffsetMs: -250 },
     'cell.audio.cut': { audioId: 'audio-1.wav', atMs: 1500, newAudioId: 'audio-2.wav' },
     'cell.audio.uncut': { audioId: 'audio-1.wav', pieceAudioId: 'audio-2.wav', trimStartMs: null, trimEndMs: null },
@@ -158,7 +159,8 @@ describe('dispatchEvent', () => {
     if (!outcome.ok) throw new Error('unreachable')
     // 1 events INSERT
     // + 1 blank-target bridge (AQU-1615; inserts only when the project has no target lane)
-    // + 1 grant for that bridge (AQU-1781)
+    // + 1 grant for that bridge as a project's first lane (AQU-2355; selects
+    //   nothing once the project has a target lane)
     // + 1 chain-claim INSERT (AD-2 atomic arbitration)
     // + 1 cells UPSERT + 1 files-counter recompute = 6
     // (Postgres auto-maintains FTS via the value_tsv generated column).

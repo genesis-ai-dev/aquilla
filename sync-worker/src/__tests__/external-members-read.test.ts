@@ -53,7 +53,7 @@ const ROLE = {
 }
 
 // One user per grant path, so the roster is exercised on all four at once.
-const CREATOR = { id: 1, name: 'cora' }        // owner via the creator path, no row
+const CREATOR = { id: 1, name: 'cora' }        // Owner via a direct grant (AQU-2357)
 const CALLER = { id: 2, name: 'mack' }         // direct MAINTAINER — the agent's user
 const DIRECT = { id: 3, name: 'ana' }          // direct CONTRIBUTOR
 const ORG_MAINT = { id: 4, name: 'olga' }      // org MAINTAINER, no project row
@@ -84,8 +84,8 @@ beforeEach(async () => {
     [PROJECT, CREATOR.id],
   )
   await tdb.pg.query(
-    `INSERT INTO project_members (project_id, user_id, role_level) VALUES ($1, $2, $3), ($1, $4, $5)`,
-    [PROJECT, CALLER.id, ROLE.MAINTAINER, DIRECT.id, ROLE.CONTRIBUTOR],
+    `INSERT INTO project_members (project_id, user_id, role_level) VALUES ($1, $2, $3), ($1, $4, $5), ($1, $6, $7)`,
+    [PROJECT, CALLER.id, ROLE.MAINTAINER, DIRECT.id, ROLE.CONTRIBUTOR, CREATOR.id, ROLE.OWNER],
   )
   await tdb.pg.query(
     `INSERT INTO org_members (org_id, user_id, role_level) VALUES (7, $1, $2), (7, $3, $4)`,
@@ -149,12 +149,30 @@ describe('list_members roster', () => {
     expect(body.truncated).toBe(false)
     expect(body.data).toEqual([
       // Highest role first, then username.
-      { userId: String(CREATOR.id), username: 'cora', role: 700, roleName: 'owner', roleSource: 'creator', direct: false },
+      { userId: String(CREATOR.id), username: 'cora', role: 700, roleName: 'owner', roleSource: 'override', direct: true },
       { userId: String(CALLER.id), username: 'mack', role: 600, roleName: 'maintainer', roleSource: 'override', direct: true },
       { userId: String(ORG_MAINT.id), username: 'olga', role: 600, roleName: 'maintainer', roleSource: 'org', direct: false },
       { userId: String(TEAM.id), username: 'tess', role: 500, roleName: 'project_lead', roleSource: 'group', direct: false },
       { userId: String(DIRECT.id), username: 'ana', role: 400, roleName: 'contributor', roleSource: 'override', direct: true },
     ])
+  })
+
+  it('lists open emailed invites apart from members, and drops used, expired and link-only ones', async () => {
+    await tdb.pg.query(
+      `INSERT INTO project_invites (token, project_id, role_level, created_by, email, expires_at, used_at) VALUES
+         ('t1', $1, 400, $2, 'new@partner.org', now() + interval '30 days', NULL),
+         ('t2', $1, 400, $2, 'joined@partner.org', now() + interval '30 days', now()),
+         ('t3', $1, 400, $2, 'late@partner.org', now() - interval '1 day', NULL),
+         ('t4', $1, 400, $2, NULL, now() + interval '30 days', NULL)`,
+      [PROJECT, CALLER.id],
+    )
+    const { body } = await restMembers(await credToken(CALLER.id))
+    expect(body.pendingInvites).toEqual([
+      expect.objectContaining({ email: 'new@partner.org', role: 400, roleName: expect.any(String) }),
+    ])
+    // The link token would let anyone holding it join.
+    expect(JSON.stringify(body)).not.toContain('t1')
+    expect(body.data.map((m: { username: string }) => m.username)).not.toContain('new@partner.org')
   })
 
   it('omits a sub-maintainer org member with no other path into the project', async () => {
@@ -237,6 +255,23 @@ describe('membership operations on the OAuth connector', () => {
       expect(Object.keys(item.properties)).not.toContain('kind')
       expect(Object.keys(item.properties)).toContain('username')
     }
+  })
+
+  it('lets the connector invite by email alone (AQU-2966)', async () => {
+    const token = await credToken(CALLER.id, 'act')
+    const req = new Request('https://w/api/v1/external/mcp', { headers: { Authorization: `Bearer ${token}` } })
+    const cred = await validateApiCredentialRequest(tdb.db, req)
+    const res = await callChatGptTool(
+      'prepare_invite_member',
+      { projectId: PROJECT, updates: [{ projectId: PROJECT, email: 'new@partner.org', role: ROLE.CONTRIBUTOR }] },
+      makeEnv(tdb.db),
+      cred!,
+      token,
+    )
+    const payload = JSON.parse((res as { content: { text: string }[] }).content[0].text)
+    expect(payload.error).toBeUndefined()
+    expect(payload.approvalUrl).toBeTruthy()
+    expect(payload.summary.membershipChanges[0]).toMatch(/^Email new@partner\.org an invite/)
   })
 
   it('stages an invite through the connector dispatch itself, not just the catalog', async () => {

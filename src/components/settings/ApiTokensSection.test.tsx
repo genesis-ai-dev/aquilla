@@ -8,7 +8,7 @@
 // the server will just 403 on anyway with no warning up front.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import { pickSelectOption } from "@/test-utils/select"
 import { pickComboboxOption } from "@/test-utils/combobox"
 import { ApiTokensSection } from "./ApiTokensSection"
@@ -19,12 +19,19 @@ import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
 vi.mock("@/hooks/useFrontierSession", () => ({
   useFrontierSession: vi.fn(() => ({ session: { jwt: "test-jwt" }, loading: false })),
 }))
-vi.mock("@/lib/sync/credentials", () => ({
+vi.mock("@/lib/sync/credentials", async importActual => ({
+  ...(await importActual<typeof import("@/lib/sync/credentials")>()),
   listCredentials: vi.fn(),
   mintCredential: vi.fn(),
   revokeCredential: vi.fn(),
+  updateTokenNotice: vi.fn(),
 }))
-vi.mock("@/lib/frontier/orgs", () => ({ listMyOrgs: vi.fn() }))
+vi.mock("@/lib/sync/agent-connect", async (importActual) => ({
+  ...(await importActual<typeof import("@/lib/sync/agent-connect")>()),
+  listUncollectedGrants: vi.fn(),
+  revokeUncollectedGrant: vi.fn(),
+}))
+vi.mock("@/lib/frontier/orgs", () => ({ listMyOrgs: vi.fn(), fetchWithTimeout: vi.fn() }))
 // AQU-1357: partial mock — see src/lib/sync/cloud-projects-mock-guard.test.ts.
 vi.mock("@/lib/sync/cloud-projects", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/sync/cloud-projects")>()),
@@ -37,7 +44,8 @@ vi.mock("@/lib/sync/cloud-projects", async (importActual) => ({
 }))
 
 import { useFrontierSession } from "@/hooks/useFrontierSession"
-import { listCredentials, mintCredential, revokeCredential } from "@/lib/sync/credentials"
+import { listCredentials, mintCredential, revokeCredential, updateTokenNotice } from "@/lib/sync/credentials"
+import { listUncollectedGrants, revokeUncollectedGrant, type UncollectedGrant } from "@/lib/sync/agent-connect"
 import { listMyOrgs } from "@/lib/frontier/orgs"
 import { fetchAccessibleProjectsResult } from "@/lib/sync/cloud-projects"
 import { STALL_WATCHDOG_MS } from "@/test-utils/timeouts"
@@ -113,8 +121,52 @@ beforeEach(() => {
     projects: [PROJECT_CONTRIBUTOR, PROJECT_MAINTAINER],
   })
   mockListCredentials.mockResolvedValue([ASK_CREDENTIAL, REVOKED_CREDENTIAL])
+  vi.mocked(listUncollectedGrants).mockResolvedValue([])
 })
 afterEach(() => vi.restoreAllMocks())
+
+const GRANT: UncollectedGrant = {
+  id: "grant-1", agentName: "Night agent", mode: "ask", orgId: null,
+  projectId: "proj-maint", expiresAt: "2030-01-01T00:00:00.000Z",
+}
+
+describe("approved connections the agent has not collected", () => {
+  async function openRevoke() {
+    vi.mocked(listUncollectedGrants).mockResolvedValueOnce([GRANT])
+    render(<ApiTokensSection />)
+    const row = (await screen.findByText("Night agent")).closest("li")!
+    fireEvent.click(within(row).getByRole("button", { name: "Revoke" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke connection" }))
+  }
+
+  it("stays out of the way when there are none", async () => {
+    render(<ApiTokensSection />)
+    await screen.findByText("Import agent")
+    expect(screen.queryByText("Approved, not collected yet")).not.toBeInTheDocument()
+  })
+
+  it("revokes one and drops it from the list", async () => {
+    vi.mocked(revokeUncollectedGrant).mockResolvedValue("revoked")
+    await openRevoke()
+    await waitFor(() => expect(screen.queryByText("Night agent")).not.toBeInTheDocument())
+    expect(revokeUncollectedGrant).toHaveBeenCalledWith("test-jwt", "grant-1")
+  })
+
+  it("says so when the agent collected first, because its token is still live", async () => {
+    vi.mocked(revokeUncollectedGrant).mockResolvedValue("gone")
+    await openRevoke()
+    expect(await screen.findByRole("alert")).toHaveTextContent("revoke it under Your tokens")
+    // The tokens list is refetched so the live token is there to revoke.
+    await waitFor(() => expect(mockListCredentials).toHaveBeenCalledTimes(2))
+  })
+
+  it("keeps the tokens list usable when this list fails to load", async () => {
+    vi.mocked(listUncollectedGrants).mockRejectedValue(new Error("500"))
+    render(<ApiTokensSection />)
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load approved connections")
+    expect(await screen.findByText("Import agent")).toBeInTheDocument()
+  })
+})
 
 describe("ApiTokensSection", () => {
   it("copies connection instructions without minting or disclosing a token", async () => {
@@ -150,7 +202,7 @@ describe("ApiTokensSection", () => {
   it("labels an OAuth grant as a connected app, revocable but with no agent setup", async () => {
     mockListCredentials.mockResolvedValue([{ ...ASK_CREDENTIAL, name: "Zapier", oauth: true }])
     render(<ApiTokensSection />)
-    expect(await screen.findByText("connected app")).toBeInTheDocument()
+    expect(await screen.findByText("Connected app")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Revoke" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Agent setup" })).not.toBeInTheDocument()
   })
@@ -407,7 +459,7 @@ describe("ApiTokensSection", () => {
       const clearSpy = vi.spyOn(globalThis, "clearTimeout")
       try {
         fireEvent.click(screen.getByRole("button", { name: /Copy agent instructions/i }))
-        expect(screen.getByRole("button", { name: /Copied/i })).toBeInTheDocument()
+        expect(await screen.findByRole("button", { name: /Copied/i })).toBeInTheDocument()
         // The 1.5 s "Copied" reset is pending; tearing the tree down must
         // cancel it rather than let it fire into an unmounted component.
         const reset = setSpy.mock.results.find((_, i) => setSpy.mock.calls[i][1] === 1500)
@@ -567,11 +619,11 @@ describe("ApiTokensSection", () => {
 
       const readOnlyRow = screen.getByText(/aqk_ro1234/).closest("li")!
       const writeRow = screen.getByText(/aqk_rw1234/).closest("li")!
-      expect(readOnlyRow).toHaveTextContent("read-only")
+      expect(readOnlyRow).toHaveTextContent("Read-only")
       // "ask" would suggest writes are merely gated on approval, not impossible.
       expect(readOnlyRow).not.toHaveTextContent(/\bask\b/)
       expect(writeRow).toHaveTextContent("ask")
-      expect(writeRow).not.toHaveTextContent("read-only")
+      expect(writeRow).not.toHaveTextContent("Read-only")
     })
   })
   // AQU-2102: the closed trigger used to print whatever was stored — a numeric org
@@ -598,6 +650,19 @@ describe("ApiTokensSection", () => {
       await screen.findByText("New API token")
     }
 
+    it.each([90, 30, null])("sends the selected lifetime and an older-worker fallback (%s)", async days => {
+      mockMintCredential.mockResolvedValueOnce({ token: "aqk_once", credential: ASK_CREDENTIAL })
+      await openMintDialog()
+      if (days !== 90) await pickSelectOption(/Expiry/i, days ? /^30 days$/ : /^No expiry$/)
+      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Replacement" } })
+      fireEvent.click(screen.getByRole("button", { name: "Mint token" }))
+      await waitFor(() => expect(mockMintCredential).toHaveBeenCalledOnce())
+      const input = mockMintCredential.mock.calls[0][1]
+      expect(input.lifetimeDays).toBe(days ?? undefined)
+      if (days) expect(Date.parse(input.expiresAt!)).toBeGreaterThan(Date.now() + (days - 1) * 86400_000)
+      else expect(input.expiresAt).toBeUndefined()
+    })
+
     it("shows the expiry preset's label, never its internal id", async () => {
       await openMintDialog()
 
@@ -607,8 +672,11 @@ describe("ApiTokensSection", () => {
       expect(expiry).not.toHaveTextContent("90d")
 
       expect(await pickSelectOption(/Expiry/i, /^30 days$/)).toHaveTextContent("30 days")
+      expect(screen.queryByText(/This token never expires/)).not.toBeInTheDocument()
       expect(await pickSelectOption(/Expiry/i, /^No expiry$/)).toHaveTextContent("No expiry")
+      expect(screen.getByText(/This token never expires/)).toHaveTextContent(/revoke it or reset your password/)
       expect(await pickSelectOption(/Expiry/i, /^90 days$/)).toHaveTextContent("90 days")
+      expect(screen.queryByText(/This token never expires/)).not.toBeInTheDocument()
     })
 
     it("shows the org's name and the project's name once picked, not their ids", async () => {
@@ -675,4 +743,238 @@ describe("ApiTokensSection", () => {
       expect(project).not.toHaveTextContent(PROJECT_MAINTAINER.id)
     })
   })
+})
+
+it("lets owners hide advance reminders and directs them to replace expired credentials", async () => {
+  const due = { ...ASK_CREDENTIAL, expiresAt: new Date(Date.now() + 86400_000).toISOString() }
+  const expired = { ...ASK_CREDENTIAL, id: "old", name: "Expired import", expiresAt: new Date(Date.now() - 86400_000).toISOString() }
+  mockListCredentials.mockResolvedValue([due, expired])
+  render(<ApiTokensSection />)
+  const old = (await screen.findByText("Expired import")).closest("li")!
+  expect(within(old).getByText(/Choose New token/)).toBeInTheDocument()
+  expect(within(old).queryByRole("button", { name: "Agent setup" })).toBeNull()
+  mockListCredentials.mockResolvedValue([{ ...due, acknowledged: true }, expired])
+  fireEvent.click(screen.getByRole("button", { name: "Hide reminder until expiry" }))
+  expect(updateTokenNotice).toHaveBeenCalledWith("test-jwt", { id: due.id, acknowledged: true })
+  fireEvent.click(await screen.findByRole("button", { name: "Show reminder again" }))
+  expect(updateTokenNotice).toHaveBeenCalledWith("test-jwt", { id: due.id, acknowledged: false })
+})
+
+it("removes the previous owner's credentials immediately during an account switch", async () => {
+  const view = render(<ApiTokensSection />)
+  await screen.findByText(ASK_CREDENTIAL.name)
+  const previous = mockUseFrontierSession()
+  mockUseFrontierSession.mockReturnValue({ ...previous, session: { ...previous.session!, username: "second", jwt: "second-jwt" } })
+  mockListCredentials.mockReturnValue(new Promise(() => {}))
+  view.rerender(<ApiTokensSection />)
+  expect(screen.queryByText(ASK_CREDENTIAL.name)).toBeNull()
+})
+
+it("switches an open token settings row to expired without reloading", async () => {
+  vi.useFakeTimers()
+  try {
+    mockListCredentials.mockResolvedValue([{ ...ASK_CREDENTIAL, expiresAt: new Date(Date.now() + 60000).toISOString() }])
+    render(<ApiTokensSection />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText("Hide reminder until expiry")).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(60100) })
+    expect(screen.getByText(/Choose New token/)).toBeInTheDocument()
+    expect(screen.queryByText("Hide reminder until expiry")).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it("recovers both the token list and replacement scopes when connectivity returns", async () => {
+  mockListCredentials.mockRejectedValueOnce(new Error("offline"))
+  mockListMyOrgs.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+  render(<ApiTokensSection />)
+  await screen.findByText("offline")
+  fireEvent(window, new Event("online"))
+  await screen.findByText(ASK_CREDENTIAL.name)
+  await waitFor(() => expect(screen.getByRole("button", { name: "New token" })).toBeEnabled())
+})
+
+it("refreshes revocations and replacements made in another tab on focus", async () => {
+  render(<ApiTokensSection />)
+  await screen.findByText(ASK_CREDENTIAL.name)
+  mockListCredentials.mockResolvedValue([{ ...ASK_CREDENTIAL, id: "new", name: "Replacement" }])
+  fireEvent(window, new Event("focus"))
+  await screen.findByText("Replacement")
+  expect(screen.queryByText(ASK_CREDENTIAL.name)).toBeNull()
+})
+
+it("retires open setup instructions when the token expires", async () => {
+  vi.useFakeTimers()
+  try {
+    mockListCredentials.mockResolvedValue([{ ...ASK_CREDENTIAL, expiresAt: new Date(Date.now() + 10000).toISOString() }])
+    render(<ApiTokensSection />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+    fireEvent.click(screen.getByRole("button", { name: "Agent setup" }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+    expect(screen.getByRole("button", { name: /Copy instructions/i })).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(11000) })
+    expect(screen.queryByRole("button", { name: /Copy instructions/i })).toBeNull()
+  } finally { vi.useRealTimers() }
+})
+
+it.each([/^Copy$/i, /Copy agent instructions/i])("keeps the one-time token accessible when the clipboard rejects %s", async name => {
+  const writeText = vi.fn().mockRejectedValue(new Error("clipboard unavailable"))
+  Object.defineProperty(navigator, "clipboard", { configurable: true, writable: true, value: { writeText } })
+  mockMintCredential.mockResolvedValue({ token: "aqk_once", credential: ASK_CREDENTIAL })
+  render(<ApiTokensSection />)
+  await screen.findByText(ASK_CREDENTIAL.name)
+  fireEvent.click(screen.getByRole("button", { name: "New token" }))
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Replacement" } })
+  fireEvent.click(screen.getByRole("button", { name: "Mint token" }))
+  await screen.findByText("aqk_once")
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name })) })
+  expect(screen.queryByRole("button", { name: /copied/i })).toBeNull()
+  expect(screen.getByText(/Could not copy/)).toBeInTheDocument()
+  expect(screen.getByText("aqk_once")).toBeInTheDocument()
+})
+
+it("allows a failed pending grant list to be retried alongside live tokens", async () => {
+  vi.mocked(listUncollectedGrants).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([GRANT])
+  render(<ApiTokensSection />)
+  await screen.findByRole("alert")
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+  await screen.findByText(GRANT.agentName)
+})
+
+it("refreshes pending and active tokens when a collection deadline passes", async () => {
+  vi.useFakeTimers()
+  try {
+    vi.mocked(listUncollectedGrants).mockResolvedValueOnce([{ ...GRANT, expiresAt: new Date(Date.now() + 10000).toISOString() }])
+    render(<ApiTokensSection />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(screen.getByText(GRANT.agentName)).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(11000) })
+    expect(screen.queryByText(GRANT.agentName)).toBeNull()
+    expect(mockListCredentials).toHaveBeenCalledTimes(2)
+  } finally { vi.useRealTimers() }
+})
+
+it("stops offering the one-time token when a refresh confirms it was revoked elsewhere", async () => {
+  const credential = { ...ASK_CREDENTIAL, id: "just-minted" }
+  mockMintCredential.mockResolvedValue({ token: "aqk_once", credential })
+  render(<ApiTokensSection />)
+  await screen.findByText(ASK_CREDENTIAL.name)
+  fireEvent.click(screen.getByRole("button", { name: "New token" }))
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Replacement" } })
+  fireEvent.click(screen.getByRole("button", { name: "Mint token" }))
+  await screen.findByText("aqk_once")
+  mockListCredentials.mockResolvedValue([{ ...credential, revokedAt: new Date().toISOString() }])
+  await act(async () => { fireEvent(window, new Event("focus")) })
+  await waitFor(() => expect(screen.queryByText("aqk_once")).toBeNull())
+})
+
+describe("replacement token permissions", () => {
+  async function startReplacement() {
+    const role = { level: 700, name: "owner" }
+    mockListMyOrgs.mockResolvedValue([{ ...ORG, role }, { id: 2, name: "Second Org", role }])
+    render(<ApiTokensSection />)
+    await screen.findByText(ASK_CREDENTIAL.name)
+    fireEvent.click(screen.getByRole("button", { name: "New token" }))
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Replacement" } })
+    await pickSelectOption(/Organization/i, /^Acme Org$/)
+    fireEvent.click(screen.getByRole("radio", { name: /Act/i }))
+  }
+
+  it("requires fresh identity and project creation choices after switching organizations", async () => {
+    await startReplacement()
+    const identity = screen.getByTestId("token-pii")
+    const create = screen.getByTestId("token-can-create-projects")
+    fireEvent.click(identity)
+    fireEvent.click(create)
+    expect(identity).toBeChecked()
+    expect(create).toBeChecked()
+    await pickSelectOption(/Organization/i, /^Second Org$/)
+    expect(identity).not.toBeChecked()
+    expect(create).not.toBeChecked()
+  })
+
+  it("does not silently restore project creation after switching to ask and back", async () => {
+    await startReplacement()
+    const create = screen.getByTestId("token-can-create-projects")
+    fireEvent.click(create)
+    expect(create).toBeChecked()
+    fireEvent.click(screen.getByRole("radio", { name: /^Ask/i }))
+    expect(create).not.toBeChecked()
+    fireEvent.click(screen.getByRole("radio", { name: /Act/i }))
+    expect(create).not.toBeChecked()
+  })
+
+  it("keeps the submitted options fixed and the dialog open during issuance", async () => {
+    await startReplacement()
+    mockMintCredential.mockImplementationOnce(() => new Promise(() => {}))
+    fireEvent.click(screen.getByRole("button", { name: "Mint token" }))
+    expect(mockMintCredential).toHaveBeenCalledOnce()
+    fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Escape", code: "Escape" })
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+    expect(screen.getByLabelText("Name")).toBeDisabled()
+    expect(screen.getByRole("combobox", { name: /Expiry/i })).toBeDisabled()
+  })
+})
+
+it.each([-1, 1])("uses server time for settings with a skewed clock (%i)", async sign => {
+  const credential = { ...ASK_CREDENTIAL, expiresAt: new Date(Date.now() - sign * 3600000).toISOString(),
+    localDeadline: Date.now() + sign * 60000 }
+  mockListCredentials.mockResolvedValue([credential])
+  render(<ApiTokensSection />)
+  await screen.findByText(ASK_CREDENTIAL.name)
+  expect(Boolean(screen.queryByRole("button", { name: "Agent setup" }))).toBe(sign > 0)
+  expect(Boolean(screen.queryByText(/Choose New token/))).toBe(sign < 0)
+})
+
+it("checks for a collected credential at the server deadline even when the local clock is slow", async () => {
+  vi.useFakeTimers()
+  try {
+    const grant = { ...GRANT, expiresAt: new Date(Date.now() + 3600000).toISOString(), localDeadline: Date.now() + 10000 }
+    vi.mocked(listUncollectedGrants).mockResolvedValueOnce([grant])
+    render(<ApiTokensSection />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(screen.getByText(GRANT.agentName)).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(11000) })
+    expect(screen.queryByText(GRANT.agentName)).toBeNull()
+    expect(mockListCredentials).toHaveBeenCalledTimes(2)
+  } finally { vi.useRealTimers() }
+})
+
+it("surfaces a newly created token after the one-time mint response was lost", async () => {
+  mockMintCredential.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+  render(<ApiTokensSection />)
+  await screen.findByText(ASK_CREDENTIAL.name)
+  fireEvent.click(screen.getByRole("button", { name: "New token" }))
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Replacement" } })
+  mockListCredentials.mockResolvedValue([{ ...ASK_CREDENTIAL, id: "lost", name: "Replacement", tokenPrefix: "aqk_lost" }])
+  fireEvent.click(screen.getByRole("button", { name: "Mint token" }))
+  await screen.findByRole("alert")
+  expect(mockListCredentials).toHaveBeenCalledTimes(2)
+  expect(screen.getByRole("alert")).toHaveTextContent(/check your token list/i)
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+  expect(await screen.findByText(/aqk_lost/)).toBeInTheDocument()
+  expect(mockMintCredential).toHaveBeenCalledOnce()
+})
+
+it("retires stale setup and revoke actions when a committed revoke loses its response", async () => {
+  mockRevokeCredential.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+  render(<ApiTokensSection />)
+  await screen.findByText(ASK_CREDENTIAL.name)
+  fireEvent.click(screen.getByRole("button", { name: "Revoke" }))
+  mockListCredentials.mockResolvedValue([{ ...ASK_CREDENTIAL, revokedAt: new Date().toISOString() }])
+  fireEvent.click(await screen.findByRole("button", { name: "Revoke token" }))
+  await waitFor(() => expect(mockListCredentials).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(screen.queryByText("Revoke token?")).toBeNull())
+  expect(screen.queryByText("Agent setup")).toBeNull()
+})
+
+it("shows the optional permissions needed to replace an expired integration", async () => {
+  mockListCredentials.mockResolvedValue([{ ...ASK_CREDENTIAL, mode: "act", orgId: "1", pii: true,
+    canCreateProjects: true, expiresAt: new Date(Date.now() - 3600000).toISOString() }])
+  render(<ApiTokensSection />)
+  const row = (await screen.findByText(ASK_CREDENTIAL.name)).closest("li")!
+  expect(row).toHaveTextContent(/translator names/i)
+  expect(row).toHaveTextContent(/creat.*projects/i)
 })

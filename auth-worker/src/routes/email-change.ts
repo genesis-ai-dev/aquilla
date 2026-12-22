@@ -1,3 +1,4 @@
+import { requireSettingsProof } from "../lib/account-security"
 import { accountMutation } from "../lib/account-mutation"
 import { legacyD1Config } from "./auth"
 import { hasLegacyIdentityCollision } from "../services/frontier-d1"
@@ -12,7 +13,15 @@ import {
   hasActiveElevation,
 } from "../middleware/platform-admin"
 import { checkDevAccess } from "../services/dev-access"
-import { countRecentEvents, recordAuthEvent } from "../utils/rate-limit"
+import {
+  countRecentEvents,
+  recordAuthEvent,
+  userIdentifier,
+  EMAIL_CHANGE_DAY_MINUTES,
+  EMAIL_CHANGE_MAX_WRONG_CODES_PER_DAY,
+  EMAIL_CHANGE_MAX_SENDS_PER_DESTINATION_PER_DAY,
+} from "../utils/rate-limit"
+import { sha256Hex } from "../../../db/shared/api-credentials"
 import { evictUserSessions } from "../lib/session-cache"
 
 function sixDigitCode(): string {
@@ -38,6 +47,7 @@ routes.use(
   authMiddleware,
   async (c, next) => {
     c.header("Cache-Control", "no-store")
+    await requireSettingsProof(c)
     await next()
   },
 )
@@ -90,6 +100,10 @@ async function guard(
     return "destination_dev_access_required"
   return null
 }
+const wrongCodesToday = (db: Parameters<typeof countRecentEvents>[0], userId: number) =>
+  countRecentEvents(db, "email_change_confirm", userIdentifier(userId), {
+    onlyFailures: true, windowMinutes: EMAIL_CHANGE_DAY_MINUTES,
+  })
 const requestSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
   password: z.string().min(1).max(1024).optional(),
@@ -114,6 +128,18 @@ routes.post("/request", zValidator("json", requestSchema), async (c) => {
   if (!password || !(await verifyPassword(password, old.password_hash)).isValid)
     return c.json({ error: "incorrect_password" }, 401)
   if (!c.env.EMAIL) return c.json({ error: "email_delivery_unavailable" }, 503)
+  // Day-long caps (utils/rate-limit.ts): no new code once this account has
+  // spent its wrong guesses, and a bounded number of mails to one address
+  // whichever accounts ask.
+  const destination = `email-change:${await sha256Hex(email)}`
+  if (
+    (await wrongCodesToday(c.env.AQUILLA_PG, old.id)) >= EMAIL_CHANGE_MAX_WRONG_CODES_PER_DAY ||
+    (await countRecentEvents(c.env.AQUILLA_PG, "email_change_destination", destination, {
+      onlyFailures: false, windowMinutes: EMAIL_CHANGE_DAY_MINUTES,
+    })) >= EMAIL_CHANGE_MAX_SENDS_PER_DESTINATION_PER_DAY
+  )
+    return c.json({ error: "rate_limited" }, 429)
+  await recordAuthEvent(c.env.AQUILLA_PG, "email_change_destination", destination, true)
   const token = sixDigitCode()
   const hash = await codeHash(c.env.SECRET_KEY, old.id, token)
   const saved = await c.env.AQUILLA_PG.prepare(
@@ -164,6 +190,8 @@ routes.post(
   async (c) => {
     const old = await account(c)
     if (!old) return c.json({ error: "session_expired" }, 401)
+    if ((await wrongCodesToday(c.env.AQUILLA_PG, old.id)) >= EMAIL_CHANGE_MAX_WRONG_CODES_PER_DAY)
+      return c.json({ error: "rate_limited" }, 429)
     const hash = await codeHash(c.env.SECRET_KEY, old.id, c.req.valid("json").token)
     const pending = await c.env.AQUILLA_PG.prepare(
       `UPDATE email_change_requests SET confirmation_attempts=confirmation_attempts+1
@@ -172,11 +200,15 @@ routes.post(
     )
       .bind(old.id)
       .first<{ new_email: string; token_hash: string }>()
-    if (!pending || pending.token_hash !== hash) return c.json({ error: "invalid_or_expired_code" }, 400)
+    if (!pending || pending.token_hash !== hash) {
+      // Only a guess that was actually compared counts toward the day's cap.
+      if (pending) await recordAuthEvent(c.env.AQUILLA_PG, "email_change_confirm", userIdentifier(old.id), false)
+      return c.json({ error: "invalid_or_expired_code" }, 400)
+    }
     const refusal = await guard(c, old, pending.new_email)
     if (refusal) return c.json({ error: refusal }, 403)
     try {
-      const changed = await accountMutation(c.env.AQUILLA_PG, old.id, tx => tx.prepare(
+      const changed = await accountMutation(c.env.AQUILLA_PG, old.id, async tx => { await requireSettingsProof(c,tx); return tx.prepare(
         `WITH changed AS (
       UPDATE users u SET email=r.new_email,email_verified_at=now(),email_changed_at=now(),updated_at=now(),
         password_changed_at=now(),session_version=u.session_version+1
@@ -196,11 +228,13 @@ routes.post(
     verification AS (DELETE FROM email_verification_tokens WHERE user_id IN(SELECT id FROM changed)),
     elevation AS (DELETE FROM admin_elevations WHERE user_id IN(SELECT id FROM changed)),
     credentials AS (UPDATE api_credentials SET revoked_at=COALESCE(revoked_at,now()) WHERE user_id IN(SELECT id::text FROM changed)),
+    device_grants AS (DELETE FROM agent_authorizations WHERE status='approved' AND user_id IN(SELECT id::text FROM changed)),
+    oauth_codes AS (DELETE FROM mcp_oauth_codes WHERE status='issued' AND user_id IN(SELECT id::text FROM changed)),
     audit AS (INSERT INTO activity_logs(user_id,activity_type,description) SELECT id,'email_changed','Verified account email change' FROM changed)
     SELECT id FROM changed`,
       )
         .bind(old.id, hash, old.admin, old.email, old.email)
-        .first())
+        .first() })
       if (!changed) return c.json({ error: "restart" }, 409)
       evictUserSessions(old.id)
       // [Pen test] Auth & session (2026-11-16): tell the mailbox that just lost
@@ -222,7 +256,8 @@ routes.post(
       })()
       try { c.executionCtx.waitUntil(notice) } catch { await notice }
       return c.json({ changed: true, login_required: true })
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && ["settings_verification_required", "fresh_verification_required"].includes(error.message)) throw error
       return c.json({ error: "email_unavailable" }, 409)
     }
   },

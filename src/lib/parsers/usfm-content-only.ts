@@ -25,6 +25,7 @@
  */
 
 import { segmentUsfmForDisplay, type UsfmNoteSegment } from "./usfm-display"
+import type { UsfmNoteRecord } from "../../../db/shared/usfm-notes"
 
 export interface UsfmContentOnlyResult {
   /** Marker-free text; breaks rendered as "\n". */
@@ -41,20 +42,38 @@ export function usfmContentOnly(raw: string): UsfmContentOnlyResult {
     return { text: raw.replace(USFM_NO_BREAK_SPACE_RE, " "), notes: [] }
   }
 
-  let text = ""
+  // The text is gathered in pieces and joined once. Appending to one string,
+  // and trimming that whole string again at every break, cost the square of
+  // the input on text with many breaks. `trimStart`/`trimEnd` strip exactly
+  // what `\s` matches.
+  const pieces: string[] = []
+  let endsWithNewline = false
   const notes: UsfmNoteSegment[] = []
   for (const seg of segments) {
     if (seg.kind === "text") {
       // The segmenter consumes the single space after an opening marker; any
       // newline that preceded a structural marker is folded into the break.
-      text += text.endsWith("\n") ? seg.text.replace(/^\s+/, "") : seg.text
+      const piece: string = endsWithNewline ? seg.text.trimStart() : seg.text
+      if (piece === "") continue
+      pieces.push(piece)
+      endsWithNewline = piece.endsWith("\n")
     } else if (seg.kind === "break") {
-      text = text.replace(/\s+$/, "") + "\n"
+      while (pieces.length > 0) {
+        const trimmed = pieces[pieces.length - 1].trimEnd()
+        if (trimmed !== "") {
+          pieces[pieces.length - 1] = trimmed
+          break
+        }
+        pieces.pop()
+      }
+      pieces.push("\n")
+      endsWithNewline = true
     } else {
       notes.push({ ...seg, text: seg.text.replace(USFM_NO_BREAK_SPACE_RE, " ") })
     }
   }
 
+  let text = pieces.join("")
   text = text
     .replace(USFM_NO_BREAK_SPACE_RE, " ")
     .replace(/\r\n?/g, "\n")
@@ -64,4 +83,37 @@ export function usfmContentOnly(raw: string): UsfmContentOnlyResult {
     .trim()
 
   return { text, notes }
+}
+
+/** The projection every USFM IMPORT path applies to a parsed span before it
+ *  becomes a cell (AQU-2743).
+ *
+ *  `parseUsfmLossless` hands back the verse/heading span verbatim — markers,
+ *  note spans, line endings and all. That is the right thing to keep as the
+ *  file's source bytes and the wrong thing to store as a cell's text, so this
+ *  is where the two part company: the bytes stay in the source blob (which is
+ *  what export serializes from, so round-trip is untouched) and the cell gets
+ *  the content. Notes come back as `UsfmNoteRecord`s for `metadata.usfmNotes`,
+ *  `raw` included, which is what the exporter re-attaches to a translated
+ *  verse (AQU-1295).
+ *
+ *  Trimmed after the projection, not before: `usfmContentOnly` returns
+ *  marker-free input unchanged apart from `~`, so it is this trim that handles
+ *  a plain verse's edge whitespace. */
+export function projectUsfmCellText(raw: string): {
+  text: string
+  usfmNotes?: UsfmNoteRecord[]
+} {
+  const { text, notes } = usfmContentOnly(raw)
+  if (notes.length === 0) return { text: text.trim() }
+  return {
+    text: text.trim(),
+    usfmNotes: notes.map((n) => ({
+      kind: n.noteKind,
+      caller: n.caller,
+      ref: n.ref,
+      text: n.text,
+      raw: n.raw,
+    })),
+  }
 }

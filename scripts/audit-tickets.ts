@@ -1,8 +1,8 @@
-// Files one Linear ticket per audited (directory, package) for the weekly
+// Files one Leisure ticket per audited (directory, package) for the weekly
 // dependency audit. Input is the JSON that scripts/audit-deps.mjs writes
 // (AUDIT_REPORT_JSON), plus optionally `cargo audit --json` output.
 //
-// It reuses the Jev nightly's Linear client (smart-tests/adversarial/linear.ts)
+// It reuses the Jev nightly's Leisure client (smart-tests/adversarial/leisure.ts)
 // and its fingerprint marker, so dedup works the same way: a ticket is found by
 // the marker in its description. A found ticket gets its title and description
 // brought up to date and nothing else. This script never changes a ticket's
@@ -12,14 +12,14 @@
 // Usage:
 //   pnpm exec tsx scripts/audit-tickets.ts --report audit-report.json [--cargo cargo-audit.json] [--dry-run]
 //
-// Without LINEAR_API_KEY it behaves as --dry-run: it prints what it would file.
+// Without LEISURE_TOKEN it behaves as --dry-run: it prints what it would file.
 
 import { createHash } from "node:crypto"
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { marker } from "../smart-tests/adversarial/fingerprint"
-import { LinearClient } from "../smart-tests/adversarial/linear"
+import { LeisureClient, type LeisureIssue } from "../smart-tests/adversarial/leisure"
 
 export interface AuditFinding {
   dir: string
@@ -229,7 +229,7 @@ export function planTickets(findings: AuditFinding[], holds: Hold[]): PlannedTic
       fingerprint: auditFingerprint(group),
       title: ticketTitle(group),
       body: ticketBody(group, hold),
-      labels: ["Bug", `<${DEPENDENCY_LABELS.join("|")} if the team has one>`, ...(hold ? ["HITL"] : [])],
+      labels: ["Bug", ...DEPENDENCY_LABELS, ...(hold ? ["HITL"] : [])],
     }
   })
 }
@@ -238,55 +238,34 @@ export type FileResult = { identifier: string; action: "created" | "updated" | "
 
 const normalise = (text: string) => text.replace(/\r\n/g, "\n").trim()
 
-/** The Jev client, plus the three calls the audit needs. It reuses its key handling, GraphQL transport and Triage lookup. */
-export class AuditLinearClient extends LinearClient {
-  private labelIds: Promise<Map<string, string>> | null = null
-
-  private async labelsByName(): Promise<Map<string, string>> {
-    this.labelIds ??= (async () => {
-      const { teamId } = await this.resolve()
-      const data = await this.request<{ issueLabels: { nodes: { id: string; name: string; team: { id: string } | null }[] } }>(
-        `query { issueLabels(first: 250) { nodes { id name team { id } } } }`, {})
-      const out = new Map<string, string>()
-      for (const label of data.issueLabels.nodes) {
-        // A label on this team beats a workspace-wide one of the same name.
-        if (label.team && label.team.id !== teamId) continue
-        if (!out.has(label.name) || label.team) out.set(label.name, label.id)
-      }
-      return out
-    })()
-    return this.labelIds
-  }
-
-  /** Never creates labels: a missing one is skipped. */
-  async labelIdsFor(hold: boolean): Promise<string[]> {
-    const known = await this.labelsByName()
-    const wanted = ["Bug", DEPENDENCY_LABELS.find((name) => known.has(name)) ?? "", ...(hold ? ["HITL"] : [])]
-    return wanted.map((name) => known.get(name)).filter((id): id is string => Boolean(id))
-  }
-
+/** The Jev Leisure client, plus the ticket create/update flow the dependency audit needs. */
+export class AuditLeisureClient extends LeisureClient {
   async fileTicket(ticket: PlannedTicket): Promise<FileResult> {
-    const found = await this.request<{ issues: { nodes: { id: string; identifier: string; description: string | null }[] } }>(
-      `query($m: String!) { issues(first: 1, filter: { description: { contains: $m } }) { nodes { id identifier description } } }`,
-      { m: marker(ticket.fingerprint) })
-    const existing = found.issues.nodes[0]
+    const existing = await this.findByMarker(marker(ticket.fingerprint), {
+      openOnly: false,
+      includeArchived: true,
+    })
     if (existing) {
       if (normalise(existing.description ?? "") === normalise(ticket.body)) {
-        return { identifier: existing.identifier, action: "unchanged" }
+        return { identifier: existing.id, action: "unchanged" }
       }
-      await this.request(`mutation($id: String!, $i: IssueUpdateInput!) { issueUpdate(id: $id, input: $i) { success } }`,
-        { id: existing.id, i: { title: ticket.title, description: ticket.body } })
-      return { identifier: existing.identifier, action: "updated" }
+      await this.request<LeisureIssue>(`/v1/issues/${encodeURIComponent(existing.id)}`, {
+        method: "PATCH",
+        body: { title: ticket.title, description: ticket.body },
+      })
+      return { identifier: existing.id, action: "updated" }
     }
-    const ids = await this.resolve()
-    const created = await this.request<{ issueCreate: { issue: { identifier: string } } }>(
-      `mutation($i: IssueCreateInput!) { issueCreate(input: $i) { issue { identifier } } }`,
-      { i: {
-        teamId: ids.teamId, stateId: ids.triageId,
-        labelIds: await this.labelIdsFor(ticket.labels.includes("HITL")),
-        title: ticket.title, description: ticket.body,
-      } })
-    return { identifier: created.issueCreate.issue.identifier, action: "created" }
+    const created = await this.request<LeisureIssue>("/v1/issues", {
+      method: "POST",
+      body: {
+        title: ticket.title,
+        description: ticket.body,
+        status: "Triage",
+        project: "Prototype Debugging",
+        labels: ["Bug", ...DEPENDENCY_LABELS, ...(ticket.labels.includes("HITL") ? ["HITL"] : [])],
+      },
+    })
+    return { identifier: created.id, action: "created" }
   }
 }
 
@@ -344,21 +323,21 @@ async function main() {
   const holds = parseHolds(readFileSync(resolve(root, "docs/DEPENDENCY-RULES.md"), "utf8"))
   const tickets = planTickets(report.findings, holds)
 
-  const apiKey = process.env.LINEAR_API_KEY
-  const dryRun = args.includes("--dry-run") || !apiKey
+  const token = process.env.LEISURE_TOKEN
+  const dryRun = args.includes("--dry-run") || !token
   const lines: string[] = []
 
   if (dryRun) {
     lines.push(
-      args.includes("--dry-run") ? "Dry run: nothing was filed." : "LINEAR_API_KEY is not set: nothing was filed.",
+      args.includes("--dry-run") ? "Dry run: nothing was filed." : "LEISURE_TOKEN is not set: nothing was filed.",
       "",
-      "Tickets that would be filed or updated in Linear (team Aquilla, state Triage):",
+      "Tickets that would be filed or updated in Leisure (state Triage):",
       listing(tickets),
     )
   } else {
-    const client = new AuditLinearClient(apiKey)
+    const client = new AuditLeisureClient(token)
     let failed = 0
-    lines.push("Linear tickets (team Aquilla, state Triage):", "")
+    lines.push("Leisure tickets (state Triage):", "")
     for (const ticket of tickets) {
       try {
         const result = await client.fileTicket(ticket)

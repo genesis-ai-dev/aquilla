@@ -215,8 +215,8 @@ describe('buildEventProjectionStmts — target.cell.commit', () => {
     )
     const aiStmt = recorded.find((row) => row.sql.includes('INSERT INTO cells'))!
     expect(aiStmt.sql).toContain('ai_draft')
-    expect(aiStmt.args[11]).toBe(1)
-    expect(JSON.parse(String(aiStmt.args[12]))).toEqual(provenance)
+    expect(aiStmt.args[12]).toBe(1)
+    expect(JSON.parse(String(aiStmt.args[13]))).toEqual(provenance)
 
     const human = makeD1Stub()
     buildEventProjectionStmts(
@@ -225,8 +225,8 @@ describe('buildEventProjectionStmts — target.cell.commit', () => {
       [],
     )
     const humanStmt = human.recorded.find((row) => row.sql.includes('INSERT INTO cells'))!
-    expect(humanStmt.args[11]).toBe(0)
-    expect(humanStmt.args[12]).toBeNull()
+    expect(humanStmt.args[12]).toBe(0)
+    expect(humanStmt.args[13]).toBeNull()
   })
 })
 
@@ -309,7 +309,9 @@ describe('buildEventProjectionStmts — source.cell.metadata.patch', () => {
       stmts,
     )
     expect(stmts).toHaveLength(2)
-    expect(recorded[0].sql).toContain("COALESCE(metadata, '{}'::jsonb) ||")
+    // The merge builds on the stored value read as an object (a link-mirrored
+    // envelope is a JSON string): metadata-patch-stored-shapes.test.ts.
+    expect(recorded[0].sql).toMatch(/metadata = \(CASE WHEN metadata IS NULL THEN '\{\}'::jsonb .* END \|\| \?::text::jsonb\)/)
     expect(recorded[0].sql).toContain("side = 'source'")
     expect(recorded[0].sql).not.toContain('event_id')
     expect(recorded[0].args).toEqual([
@@ -557,9 +559,12 @@ describe('buildEventProjectionStmts — cell.audio.validate / cell.audio.unvalid
     // cannot take the lane of whoever happened to cast it. See
     // audio-lane-projection.test.ts for the row that proves it.
     expect(recorded[0].sql).toContain('SELECT lane_id FROM cell_audio')
+    // AQU-2733: the last bind is the vote's `auto` marker; a vote without it
+    // (a person's click, or an older client) is stored as a person's.
     expect(recorded[0].args).toEqual([
       'proj-1', 'file-a', 'cell-1', 'a1', 'alice', 2000,
       'proj-1', 'file-a', 'cell-1', 'a1',
+      false,
     ])
     expect(recorded[1].sql).toContain('SET validator_count')
   })
@@ -1056,6 +1061,8 @@ describe('isChainMutatingKind', () => {
     'cell.audio.trim': false,
     // AQU-2327: a take's volume and fades; never the text chain.
     'cell.audio.gain': false,
+    // AQU-2664: a take's evened-out loudness; never the text chain.
+    'cell.audio.even': false,
     'cell.audio.place': false,
     // AQU-1767: a cut makes a second take row; it never moves the text chain.
     'cell.audio.cut': false,

@@ -26,11 +26,14 @@ import {
   targetCellDeleteEventId,
   targetCommitEventId,
   validateEventId,
+  revalidateEventId,
+  REVALIDATION_IDS_SINCE,
 } from "./ids"
 import type { IngestEvent } from "./types"
 import { decodeHtmlEntities } from "../html-entities"
+import { codexFootnotesToUsfm } from "./codex-footnotes"
 import { isKnownBookCode } from "../file-labeling/bible-book-names"
-import { legacyCodexFileMeta, legacyFileTypeFor } from "./file-type"
+import { legacyCodexFileMeta, legacyFileTypeFor, migratedFilmUrl } from "./file-type"
 import { validateIdmlTranslation } from "@aquilla/idml-roundtrip"
 import {
   canonicalIdmlCellMetadata,
@@ -193,9 +196,11 @@ const editValueHtml = (e: EditHistory): string =>
 
 export interface FilePairInput {
   /** Stem shared by the source/target pair (UUID suffix included), used for
-   *  the deterministic file id and as the display name, e.g.
+   *  the deterministic file id, e.g.
    *  "TheChosen_101_en_52-aa53cdc6-17ed-4420-8466-a0746b". */
   relPath: string
+  /** The stem again, as callers pass it. It is the book-code key and the
+   *  fallback file name; the name shown in Aquilla is `migratedFileName`. */
   name: string
   /** Parsed `.source` notebook (absent for target-only files). */
   source?: CodexNotebookFile
@@ -259,6 +264,20 @@ export function legacyBookCodeFor(fileName: string): string | undefined {
   return isKnownBookCode(stem) ? stem.toUpperCase() : undefined
 }
 
+/**
+ * The name a migrated file gets: the name Codex showed for it
+ * (`metadata.fileDisplayName`, target notebook first, then source), else the
+ * stem. Codex names its notebooks after the importer and a UUID
+ * ("subcue_source-c3b7997b-…"), which is not a name a person gave the file.
+ */
+export function migratedFileName(pair: FilePairInput): string {
+  const shown = (nb: CodexNotebookFile | undefined): string | undefined => {
+    const v = nb?.metadata?.fileDisplayName
+    return typeof v === "string" && v.trim() ? v.trim() : undefined
+  }
+  return shown(pair.target) ?? shown(pair.source) ?? pair.name
+}
+
 /** Map one source/target file pair to its deterministic event stream. */
 export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): IngestEvent[] {
   const { projectId, projectKey, fallbackAuthor, fallbackTs } = opts
@@ -279,6 +298,18 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
   // as `meta.legacyCodex`, so nothing is lost where no mapping has been decided.
   const legacyMeta = legacyCodexFileMeta(pair)
   const fileType = idml ? "idml" : legacyFileTypeFor(legacyMeta) ?? "codex"
+  // The film Codex linked to a subtitle file becomes the file's film: the same
+  // `files.meta.coreMediaUrl` a person's "link a video" (file.video.set)
+  // writes. It rides on the file.create, not a file.video.set of its own, so
+  // it is set when the file is made and never again: a re-run is a replay and
+  // cannot replace a film someone has since linked in Aquilla, and a later
+  // file.video.set from the app always wins on rebuild. Links it cannot play
+  // stay in legacyCodex only (see migratedFilmUrl).
+  const filmUrl = migratedFilmUrl(legacyMeta, fileType)
+  const projectionMeta = {
+    ...(legacyMeta ? { legacyCodex: legacyMeta } : {}),
+    ...(filmUrl ? { coreMediaUrl: filmUrl } : {}),
+  }
 
   events.push({
     id: fileCreateEventId(projectId, fileId),
@@ -289,10 +320,10 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
     author: fallbackAuthor,
     clientTs: fallbackTs,
     payload: {
-      name: pair.name,
+      name: migratedFileName(pair),
       fileType,
       ...(bookCode ? { bookCode } : {}),
-      ...(legacyMeta ? { projectionMeta: { legacyCodex: legacyMeta } } : {}),
+      ...(Object.keys(projectionMeta).length > 0 ? { projectionMeta } : {}),
       ...(idml
         ? {
             kind: "idml",
@@ -402,9 +433,12 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
       : legacyIdmlStructure(t) || t?.metadata.idml
         ? t
         : undefined
-    const srcHtml = proof
+    // Codex footnotes live in a `data-footnote` attribute. Convert them to
+    // `\f…\f*` before the plain-text projection, or the note is stripped and
+    // the caller digit is left in the verse (AQU-2735).
+    const srcHtml = codexFootnotesToUsfm(proof
       ? proof.sourceHtml
-      : s?.value ?? ordered.value ?? ""
+      : s?.value ?? ordered.value ?? "")
     const sourceMetadata = proof && carrier && idmlAssessment?.sourceSha256
       ? {
           ...canonicalIdmlCellMetadata(proof.unit, carrier, physicalOrder),
@@ -506,7 +540,7 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
       // exists but predates the edit ledger. (Milestone cells never get here —
       // they are retracted above, AQU-930.)
       if (t.value && t.value.trim() !== "") {
-        const targetHtml = canonicalTargetWithProof(proof, s, t, t.value)
+        const targetHtml = codexFootnotesToUsfm(canonicalTargetWithProof(proof, s, t, t.value))
         events.push({
           id: targetCommitEventId(projectId, fileId, cellId, 0),
           kind: "target.cell.commit",
@@ -525,9 +559,10 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
     // source create (establishing the AD-9 source pin); then each prior commit.
     let parent = srcCreateId
     let headEdit: EditHistory | undefined
+    let headIdx = -1
     for (const { e, i } of valueEdits) {
       const html = editValueHtml(e)
-      const targetHtml = canonicalTargetWithProof(proof, s, t, html)
+      const targetHtml = codexFootnotesToUsfm(canonicalTargetWithProof(proof, s, t, html))
       const id = targetCommitEventId(projectId, fileId, cellId, i)
       events.push({
         id,
@@ -541,6 +576,7 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
       })
       parent = id
       headEdit = e
+      headIdx = i
     }
 
     // Validations: only those on the HEAD value-edit "stick" — the projection
@@ -574,8 +610,29 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
         }
         continue
       }
+      // A validator who signed off an earlier edit of this cell and now signs
+      // off the head has made a second, separate validation, and it needs an
+      // id of its own: the first one's id is already in the log, so reusing it
+      // makes the ingest drop this one as a replay and the cell reads
+      // unvalidated for good. Tombstoned earlier entries count too, because the
+      // first id may have been ingested while that entry was still live.
+      // Sign-offs older than REVALIDATION_IDS_SINCE keep the id they have
+      // always had (see ids.ts for why history is not re-derived).
+      const returning =
+        username !== "" &&
+        typeof v.creationTimestamp === "number" &&
+        v.creationTimestamp >= REVALIDATION_IDS_SINCE &&
+        valueEdits.some(
+          ({ e, i }) =>
+            i !== headIdx &&
+            (e.validatedBy ?? []).some(
+              (earlier) => typeof earlier.username === "string" && earlier.username.trim() === username,
+            ),
+        )
       events.push({
-        id: validateEventId(projectId, fileId, cellId, validatorKey),
+        id: returning
+          ? revalidateEventId(projectId, fileId, cellId, validatorKey, headIdx)
+          : validateEventId(projectId, fileId, cellId, validatorKey),
         kind: "cell.validate",
         fileId,
         cellId,

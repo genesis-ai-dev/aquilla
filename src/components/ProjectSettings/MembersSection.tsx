@@ -29,9 +29,11 @@ import { RoleLabel } from "@/components/RoleLabel"
 import { RevokeAllDialog } from "@/components/ProjectSettings/RevokeAllDialog"
 import { AddProjectMemberDialog } from "@/components/ProjectSettings/AddProjectMemberDialog"
 import { RoleDialog } from "@/components/access/RoleDialog"
+import { ManageAccessLink } from "@/components/org/access/ManageAccessLink"
 import { useProjectMembers } from "@/hooks/useProjectMembers"
 import { useProjectScopePath } from "@/hooks/useProjectScopePath"
-import { ScopeBreadcrumb } from "@/components/access/ScopeBreadcrumb"
+import { ScopeBreadcrumb, ScopeGrantChip } from "@/components/access/ScopeBreadcrumb"
+import { viaTeamName } from "@/lib/access/scope-path"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { type ProjectMember } from "@/lib/frontier/members"
 import { ROLE, resolveRoleName } from "@/lib/frontier/roles"
@@ -86,6 +88,9 @@ export function MembersSection({ projectId }: { projectId: string }) {
     [members, callerUsername],
   )
   const canManageMembers = canManageProjectMembers(callerLevel)
+  // The org this project sits in, read off the scope breadcrumb's root.
+  const orgCrumb = scopePath[0]?.type === "org" ? Number(scopePath[0].id) : null
+  const projectOrgId = orgCrumb != null && Number.isSafeInteger(orgCrumb) && orgCrumb > 0 ? orgCrumb : null
 
   const [accessFilter, setAccessFilter] = useState<AccessFilter>("all")
   const [addOpen, setAddOpen] = useState(false)
@@ -112,11 +117,27 @@ export function MembersSection({ projectId }: { projectId: string }) {
         cell: ({ row }) => {
           const m = row.original
           const sourceKey = SOURCE_LABEL_KEYS[m.role.source]
+          const viaTeam = m.role.source === "group" ? (viaTeamName(m.inheritedFrom ?? []) ?? "") : null
+          const chipCoversSource = m.role.source === "group" && scopePath.length > 0
           return (
             <UsernameWithAvatar userId={m.userId} username={m.username}>
-              <span className="truncate text-xs font-normal text-muted-foreground">
-                {sourceKey ? t(sourceKey) : m.role.source}
-              </span>
+              {scopePath.length > 0 && (
+                <ScopeGrantChip
+                  path={scopePath}
+                  viaTeam={viaTeam}
+                  className="truncate text-xs font-normal text-muted-foreground"
+                />
+              )}
+              {!chipCoversSource && (
+                <span className="truncate text-xs font-normal text-muted-foreground">
+                  {sourceKey ? t(sourceKey) : m.role.source}
+                </span>
+              )}
+              {m.createdThisProject && (
+                <span className="truncate text-xs font-normal text-muted-foreground">
+                  {t("org.membersPage.createdThisProject")}
+                </span>
+              )}
             </UsernameWithAvatar>
           )
         },
@@ -158,7 +179,7 @@ export function MembersSection({ projectId }: { projectId: string }) {
         },
       },
     ],
-    [t],
+    [scopePath, t],
   )
 
   // AQU-485: below-floor callers must not see this pane at all (ProjectSettings
@@ -171,10 +192,25 @@ export function MembersSection({ projectId }: { projectId: string }) {
     <>
       <div id="section-members" data-testid="settings-members-section" className="space-y-4">
         {/* AQU-1352 §3.9 rule 1: the scope's breadcrumb is the page title. */}
-        {scopePath.length > 0 && (
-          <h2 className="font-heading text-base font-semibold" data-testid="settings-members-scope">
-            <ScopeBreadcrumb path={scopePath} />
-          </h2>
+        {(scopePath.length > 0 || canManageMembers) && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {scopePath.length > 0 && (
+              <h2 className="font-heading text-base font-semibold" data-testid="settings-members-scope">
+                <ScopeBreadcrumb path={scopePath} />
+              </h2>
+            )}
+            {/* AQU-2324: this project on the Places lens. Add, the invite link,
+                bulk add and a Project lead's Remove stay below — the access
+                page has no equivalent for them yet, and a guest cannot open it
+                at all (the link hides itself for them). */}
+            {canManageMembers && (
+              <ManageAccessLink
+                orgId={projectOrgId}
+                open={{ place: { type: "project", id: projectId } }}
+                className="ml-auto"
+              />
+            )}
+          </div>
         )}
         {/* AQU-2260: below the Project lead floor nothing here can be
             changed; one line says so, instead of a hover on Add a member. */}
@@ -205,7 +241,7 @@ export function MembersSection({ projectId }: { projectId: string }) {
             data={tableData}
             getRowId={(m) => String(m.userId)}
             initialSorting={[{ id: "name", desc: false }]}
-            searchPlaceholder="Search by name or email"
+            searchPlaceholder={t("org.membersTable.searchPlaceholder")}
             globalFilterFn={(row, _columnId, filterValue) => {
               const q = String(filterValue).trim().toLowerCase()
               if (!q) return true

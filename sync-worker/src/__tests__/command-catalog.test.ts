@@ -75,6 +75,11 @@ describe('command catalog — invariants', () => {
       RenameProject: { kind: 'RenameProject', projectId: 'p', name: 'New name' },
       ArchiveProject: { kind: 'ArchiveProject', projectId: 'p' },
       UnarchiveProject: { kind: 'UnarchiveProject', projectId: 'p' },
+      PatchOrthographyExceptions: {
+        kind: 'PatchOrthographyExceptions',
+        projectId: 'p',
+        ops: [{ action: 'add', word: 'asʼhob' }],
+      },
       SetBrief: { kind: 'SetBrief', projectId: 'p', parameters: { audience: 'Rural youth' }, ifMatchVersion: 0 },
       RegenerateBriefSummary: { kind: 'RegenerateBriefSummary', projectId: 'p', ifMatchVersion: 0 },
       ProjectSetup: { kind: 'ProjectSetup', projectId: 'p', lanes: [{ role: 'target', language: 'fr' }] },
@@ -89,6 +94,9 @@ describe('command catalog — invariants', () => {
         kind: 'ReviewStyleRules',
         projectId: 'p',
         decisions: [{ ruleId: 'r1', action: 'approve', ifMatchVersion: 1 }],
+      },
+      AddKnowledgeDocument: {
+        kind: 'AddKnowledgeDocument', projectId: 'p', artifactId: 'a', title: 'Guide', documentType: 'style_guide',
       },
       InsertCell: { kind: 'InsertCell', fileId: 'f', value: 'v' },
       DeleteCell: { kind: 'DeleteCell', fileId: 'f', cellId: 'c' },

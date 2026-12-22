@@ -75,6 +75,11 @@ describe("overlaySettings", () => {
     expect(out.harmonize_min_role).toBe("maintainer")
   })
 
+  it("carries the milestone floor (AQU-2309)", () => {
+    const out = overlaySettings(makeRecord(), { milestoneFloor: "project_lead" })
+    expect(out.milestoneFloor).toBe("project_lead")
+  })
+
   // AQU-1686: the settings card showed a stored {voices: "off"} as a switch
   // that is on. The overlay now reads the value the way the server does.
   it("drops unknown enrichment ids and values that are not booleans", () => {
@@ -140,6 +145,16 @@ describe("overlaySettings", () => {
     const out = overlaySettings(record, { validationCount: 3 })
     expect(out).not.toBe(record)
     expect(record.validationCount).toBe(2)
+  })
+})
+
+describe("overlaySettings — AQU-2647 source text floor", () => {
+  it("uses the project's own tier, else the organization's, and leaves inherit visible when neither is passed", () => {
+    expect(overlaySettings(makeRecord(), { sourceTextFloor: "contributor" }, undefined, {
+      sourceTextFloor: "maintainer",
+    }).sourceTextFloor).toBe("contributor")
+    expect(overlaySettings(makeRecord(), {}, undefined, { sourceTextFloor: "project_lead" }).sourceTextFloor).toBe("project_lead")
+    expect(overlaySettings(makeRecord(), {}).sourceTextFloor).toBeUndefined()
   })
 })
 

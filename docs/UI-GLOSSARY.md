@@ -30,6 +30,7 @@ there, not here alone.
 | **Language lane** / **Language lanes** (lower case mid-sentence) | ~~lane~~, ~~target lane~~, ~~translation lane~~, "language" meaning a lane |
 | Role names alone (**Project lead**) | ~~Project lead (500)~~ |
 | **Film** (the video linked to a file) | ~~Link video~~, ~~Change video~~, ~~Linked video~~ on the film's own controls |
+| **Hide film** · **Show film** (putting the film away and back, in the media view and the recorder) | ~~Collapse film~~, ~~Collapse video~~ |
 | **Organization settings** · **Billing** · **Archived projects** · **Member list** · **Project name** | ~~Settings~~ (for the org's), ~~Billing & usage~~, ~~Archived~~ (the page), ~~roster~~, ~~Project title~~, ~~Project Name~~ |
 | Sentence case everywhere (**Font size**) | ~~Font Size~~ |
 

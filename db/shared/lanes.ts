@@ -53,7 +53,7 @@ import {
 import { laneNameProblem } from "../../src/lib/lanes/lane-name"
 import { isPrimaryRegistryLane } from "../../src/lib/lanes/registry-lanes"
 import { isLaneId, newLaneId } from "../../src/lib/lanes/lane-id"
-import { grantNewLaneStmt } from "./lane-grants"
+import { firstTargetLaneStmts } from "./lane-grants"
 import { seedLaneProgressStmt } from "./lane-progress"
 import type { AquillaDb, AquillaStatement } from "../shim/postgres"
 
@@ -462,12 +462,13 @@ export function ensureProjectLaneStmts(
         position,
       ),
     )
-    // AQU-1781: a target lane nobody is granted is invisible to every member
-    // below Maintainer under the read wall. The grant rides the same batch, so
-    // the lane and the grants that make it readable commit together. Keyed by
-    // the tag because the INSERT above upserts: the row the batch ends up with
-    // may be one an earlier writer created.
-    stmts.push(grantNewLaneStmt(db, projectId, { legacyTag }, null))
+    // AQU-2355: a lane created later reaches nobody below Maintainer. Only a
+    // project's FIRST target lane goes to the members it already has (and links
+    // its attached teams), in the same batch, so a lane-less project's members
+    // are not left reading source only. Keyed by the tag because the INSERT
+    // above upserts: the row the batch ends up with may be one an earlier
+    // writer created. The Codex sweep links its team to later lanes itself.
+    stmts.push(...firstTargetLaneStmts(db, projectId, { legacyTag }, null))
   }
   return stmts
 }
@@ -717,14 +718,15 @@ export async function insertTargetLane(
     /** Media redesign slice 1: what it delivers. Omitted, the column's default (Text). */
     delivers?: LaneDelivers
   },
+  afterInsert?: (tx: AquillaDb, laneId: string) => Promise<void>,
 ): Promise<void> {
   const existing = await listProjectLanes(db, projectId)
   const position = existing.reduce((max, row) => Math.max(max, row.position), -1) + 1
   const delivers = lane.delivers ?? "text"
   // The new language owes every file from now on: its progress rows land with
   // it, or each reader would count it short until every file was next edited.
-  await db.batch([
-    db
+  const insert = (target: AquillaDb) =>
+    target
       .prepare(
         `INSERT INTO lanes (id, project_id, role, language, name, lang_code, legacy_tag, position,
                             delivers, records_audio)
@@ -733,9 +735,17 @@ export async function insertTargetLane(
       .bind(
         lane.id, projectId, lane.language, lane.name, lane.langCode, lane.legacyTag, position,
         delivers, deliversRecordsAudio(delivers),
-      ),
-    seedLaneProgressStmt(db, projectId),
-  ])
+      )
+  if (afterInsert) {
+    if (!db.transaction) throw new Error("Lane creation with grants requires a transaction")
+    await db.transaction(async (tx) => {
+      await insert(tx).run()
+      await seedLaneProgressStmt(tx, projectId).run()
+      await afterInsert(tx, lane.id)
+    })
+    return
+  }
+  await db.batch([insert(db), seedLaneProgressStmt(db, projectId)])
 }
 
 /**
@@ -759,6 +769,7 @@ export async function createTargetLane(
     /** Media redesign slice 1: what the new language delivers. Omitted, Text. */
     delivers?: LaneDelivers
   },
+  afterInsert?: (tx: AquillaDb, laneId: string) => Promise<void>,
 ): Promise<
   | { ok: true; laneId: string; language: string; name: string | null; legacyTag: string; langCode: string | null }
   | { ok: false; problem: NewTargetLaneProblem }
@@ -782,7 +793,7 @@ export async function createTargetLane(
       langCode: plan.langCode,
       legacyTag: plan.legacyTag,
       delivers: input.delivers,
-    })
+    }, afterInsert)
     return {
       inserted: true as const,
       laneId,

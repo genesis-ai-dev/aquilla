@@ -38,6 +38,7 @@
 // read the same on the plan board, the Team card and the org's Team workload.
 
 import type { Env } from "../types"
+import { ASSIGNMENT_MEMBER_CELLS_SQL } from "../../../db/shared/assignment-member-cells-sql"
 import { planKeysJoinSql, unitBookKeyExpr } from "../../../db/shared/plan-keys"
 import { audioLaneTagSql, takeSoundsOnItsTrackSql } from "../../../db/shared/audio-progress"
 
@@ -122,8 +123,19 @@ export async function loadValidationProgress(
     : ""
   const unitBinds = unit ? [unit.fileId, ...(unit.sectionKey !== "" ? [unit.sectionKey] : [])] : []
 
+  // One assignment at a time, through LATERAL, and not `assignment_id IN (…)`.
+  // An equality reaches inside the membership view's UNION ALL and reads only
+  // that assignment's scope; a list of two or more does not, so Postgres built
+  // the membership of every assignment in the database first. On production
+  // that was 42 s for five book-sized assignments against 1.1 s this way, and
+  // the client gives up at 15 — "My assignments" errored and the Team card
+  // said there were none. The GROUP BY keeps the subquery from being flattened
+  // back into a join.
   const rows = await env.AQUILLA_PG.prepare(
-    `SELECT a.assignment_id AS assignment_id,
+    `SELECT own.*
+       FROM (VALUES ${assignmentIds.map(() => "(CAST(? AS TEXT))").join(", ")}) AS wanted(assignment_id)
+      CROSS JOIN LATERAL (
+     SELECT a.assignment_id AS assignment_id,
             COUNT(*) FILTER (WHERE NOT x.text_cant)::integer AS text_total,
             COUNT(*) FILTER (WHERE x.text_mine)::integer AS text_validated,
             COUNT(*) FILTER (WHERE NOT x.text_cant AND NOT x.text_mine AND NOT x.translated)::integer AS text_waiting,
@@ -138,7 +150,7 @@ export async function loadValidationProgress(
        LEFT JOIN lanes ln ON ln.project_id = a.project_id AND ln.id = a.lane_id
        LEFT JOIN project_settings ps ON ps.project_id = a.project_id
        -- The live SOURCE membership, as every assignment reader counts it.
-       JOIN assignment_member_cells ac ON ac.assignment_id = a.assignment_id
+       JOIN ${ASSIGNMENT_MEMBER_CELLS_SQL} ac ON ac.assignment_id = a.assignment_id
        ${unitJoin}
        -- The line in the assignment's own lane, and the assignee's one vote on
        -- it there (cell_validators keys one row per person per cell per lane).
@@ -182,7 +194,7 @@ export async function loadValidationProgress(
                   AND t.last_editor IS NOT NULL AND t.last_editor = u.username) AS text_cant,
                 (NOT y.audio_mine AND ${SELF_VALIDATION_AUDIO_OFF_SQL} AND au.own_take) AS audio_cant
        ) x
-      WHERE a.assignment_id IN (${assignmentIds.map(() => "?").join(", ")})
+      WHERE a.assignment_id = wanted.assignment_id
         AND a.kind = 'validate'
         -- AQU-1083 / AQU-1493: headings leave the count when the project (or
         -- its org) does not count them — the same policy every other
@@ -195,7 +207,8 @@ export async function loadValidationProgress(
                WHERE p.id = a.project_id), false)
              AND COALESCE(ac.type, '') IN ('heading', 'paratext'))
         ${unitPredicate}
-      GROUP BY a.assignment_id`,
+      GROUP BY a.assignment_id
+      ) own`,
   )
     // Positional, in statement order: the id list, then the unit's file and
     // section key when a unit was asked for.

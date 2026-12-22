@@ -1,0 +1,251 @@
+name: Dispatch QA walk
+run-name: "Dispatch QA walk — ${{ github.event_name }}${{ (github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.check_run.pull_requests[0].number) && format(' #{0}', github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.check_run.pull_requests[0].number) || '' }}"
+
+# Thin dispatch bridge from public `aquilla` to private `aquilla-bots`
+# (QA Walk Plan v4, Steps 4 & 6).
+#
+# - `preview_ready`: joins on ALL readiness gates before dispatching — the PR
+#   must be open against `dev`, not draft, not `on hold`, not already walked at
+#   `head.sha`, AND both `CI` (`ci.yml`) and `Workers Builds: aquilla-web-preview`
+#   must be green at `head.sha`. Triggers on `CI` completion, preview check
+#   completion, custom `<!-- aquilla-qa-preview -->` comment updates, and
+#   `ready_for_review` / removing `on hold` so whichever gate clears last
+#   dispatches once without interrupting an in-progress walk.
+# - `qa_pr_closed`: fires when an unmerged org-branch PR closes so any open
+#   `[qa-walk-failure:pr-N]` Leisure ticket transitions to `Canceled`.
+#
+# Uses the dedicated `aquilla-dispatch` GitHub App (installed ONLY on private
+# `aquilla-bots` with `Contents: Read and write` for `repository_dispatch`).
+# Never checks out or executes untrusted PR code.
+
+on:
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
+  check_run:
+    types: [completed]
+  issue_comment:
+    types: [created, edited]
+  pull_request:
+    types: [closed, ready_for_review, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+  checks: read
+  issues: read
+
+jobs:
+  dispatch_preview_ready:
+    name: Dispatch preview_ready to aquilla-bots
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'check_run' &&
+       github.event.check_run.name == 'Workers Builds: aquilla-web-preview' &&
+       github.event.check_run.conclusion == 'success') ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request &&
+       contains(github.event.comment.body, '<!-- aquilla-qa-preview -->')) ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.state == 'open' &&
+       github.event.pull_request.base.ref == 'dev' &&
+       github.event.pull_request.draft == false &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.event.action == 'ready_for_review' ||
+        (github.event.action == 'unlabeled' &&
+         github.event.label.name == 'on hold')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Resolve open eligible PR number
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          ISSUE_PR: ${{ github.event.issue.number }}
+          PULL_PR: ${{ github.event.pull_request.number }}
+          WF_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          WF_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WF_SHA: ${{ github.event.workflow_run.head_sha }}
+          CR_PR: ${{ github.event.check_run.pull_requests[0].number }}
+          CR_SHA: ${{ github.event.check_run.head_sha }}
+        run: |
+          set -euo pipefail
+          pr=""
+          event_sha=""
+          if [ "$EVENT_NAME" = "issue_comment" ]; then
+            pr="$ISSUE_PR"
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            pr="$PULL_PR"
+          elif [ "$EVENT_NAME" = "workflow_run" ]; then
+            pr="$WF_PR"
+            event_sha="$WF_SHA"
+            if [ -z "$pr" ] && [ -n "$WF_BRANCH" ]; then
+              owner="${REPO%%/*}"
+              pr="$(gh api "repos/${REPO}/pulls?state=open&head=${owner}:${WF_BRANCH}&per_page=5" \
+                | jq -r --arg sha "$WF_SHA" '[.[] | select(.head.sha == $sha)][0].number // empty' || true)"
+            fi
+          elif [ "$EVENT_NAME" = "check_run" ]; then
+            pr="$CR_PR"
+            event_sha="$CR_SHA"
+            if [ -z "$pr" ] && [ -n "$CR_SHA" ]; then
+              pr="$(gh api "repos/${REPO}/commits/${CR_SHA}/pulls" \
+                --jq '[.[] | select(.state == "open")][0].number // empty' || true)"
+            fi
+          fi
+
+          if ! [[ "$pr" =~ ^[0-9]+$ ]]; then
+            echo "No open PR resolved for ${EVENT_NAME}; skipping dispatch."
+            exit 0
+          fi
+
+          # Gate to open, non-draft, non-on-hold PRs targeting dev from this repo
+          # (or explicitly labeled `qa-walk` by a maintainer).
+          pr_json="$(gh api "repos/${REPO}/pulls/${pr}")"
+          eligible="$(printf '%s' "$pr_json" \
+            | jq -r --arg repo "$REPO" '
+              if .state == "open" and .base.ref == "dev" and .draft == false and
+                 ([.labels[].name] | index("on hold") == null) and
+                 (.head.repo.full_name == $repo or ([.labels[].name] | index("qa-walk") != null))
+              then "true" else "false" end
+            ')"
+          if [ "$eligible" != "true" ]; then
+            echo "PR #${pr} is not eligible (closed, non-dev base, draft, on hold, or unlabeled fork); skipping dispatch."
+            exit 0
+          fi
+
+          head_sha="$(printf '%s' "$pr_json" | jq -r '.head.sha // empty')"
+          if ! [[ "$head_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "PR #${pr} has no valid head SHA; skipping dispatch."
+            exit 0
+          fi
+          if [ -n "$event_sha" ] && [ "$event_sha" != "$head_sha" ]; then
+            echo "Event SHA ${event_sha} is stale (PR #${pr} head is ${head_sha}); skipping dispatch."
+            exit 0
+          fi
+
+          # Join gate: require BOTH CI (ci.yml) and Cloudflare preview to be green
+          # at head_sha so whichever completes last dispatches once.
+          ci_state="$(gh api "repos/${REPO}/actions/runs?head_sha=${head_sha}&per_page=30" \
+            | jq -r '
+              [.workflow_runs[]? | select(.name == "CI" or ((.path // "") | endswith("/ci.yml")))]
+              | sort_by(.created_at // "") | reverse | .[0] as $r
+              | if $r == null then "missing"
+                elif $r.status != "completed" then "pending:\($r.status)"
+                elif ($r.conclusion == "success" or $r.conclusion == "neutral" or $r.conclusion == "skipped") then "green"
+                else "red:\($r.conclusion // "unknown")"
+                end
+            ')"
+          if [ "$ci_state" != "green" ]; then
+            echo "PR #${pr} CI is not green at ${head_sha} (${ci_state}); skipping dispatch."
+            exit 0
+          fi
+
+          preview_state="$(gh api "repos/${REPO}/commits/${head_sha}/check-runs?check_name=Workers%20Builds:%20aquilla-web-preview&per_page=30" \
+            | jq -r '
+              [.check_runs[]? | select(.name == "Workers Builds: aquilla-web-preview")]
+              | sort_by(.id) | reverse | .[0] as $r
+              | if $r == null then "missing"
+                elif $r.status != "completed" then "pending:\($r.status)"
+                elif $r.conclusion == "success" then "green"
+                else "red:\($r.conclusion // "unknown")"
+                end
+            ')"
+          if [ "$preview_state" != "green" ]; then
+            echo "PR #${pr} preview build is not green at ${head_sha} (${preview_state}); skipping dispatch."
+            exit 0
+          fi
+
+          already_walked="$(gh api --paginate "repos/${REPO}/issues/${pr}/comments?per_page=100" --slurp \
+            | jq -r --arg sha "$(printf '%s' "$head_sha" | tr '[:upper:]' '[:lower:]')" '
+              add // []
+              | any(
+                  (.body // "") as $b
+                  | [
+                      ($b | scan("(?im)^<!-- aquilla-qa-walk (?:sha=)?([0-9a-f]{7,40}) -->[ \\t\\r]*$") | .[0]),
+                      ($b | scan("(?im)^## (?:Bot|QA) walk — (?:PR )?#?[0-9]+ @ `?([0-9a-f]{7,40})`?(?: \\([^)\\n]*\\))?[ \\t\\r]*$") | .[0])
+                    ]
+                  | any(. as $m | ($m | length) >= 7 and ($sha | startswith($m | ascii_downcase)))
+                )
+            ')"
+          if [ "$already_walked" = "true" ]; then
+            echo "PR #${pr} already has a walk comment at ${head_sha}; skipping dispatch."
+            exit 0
+          fi
+
+          pr_title="$(printf '%s' "$pr_json" \
+            | jq -r '(.title // "") | gsub("[\r\n\t]+"; " ") | gsub("  +"; " ") | .[0:100]')"
+
+          {
+            echo "pr_number=${pr}"
+            echo "pr_title=${pr_title}"
+            echo "head_sha=${head_sha}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Mint aquilla-dispatch token
+        id: app
+        if: steps.resolve.outputs.pr_number != '' && vars.AQUILLA_DISPATCH_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AQUILLA_DISPATCH_CLIENT_ID }}
+          private-key: ${{ secrets.AQUILLA_DISPATCH_PRIVATE_KEY }}
+          owner: genesis-ai-dev
+          repositories: aquilla-bots
+          permission-contents: write
+
+      - name: Dispatch preview_ready to aquilla-bots
+        if: steps.resolve.outputs.pr_number != '' && steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR_NUMBER: ${{ steps.resolve.outputs.pr_number }}
+          PR_TITLE: ${{ steps.resolve.outputs.pr_title }}
+          HEAD_SHA: ${{ steps.resolve.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          args=(
+            repos/genesis-ai-dev/aquilla-bots/dispatches
+            -f event_type=preview_ready
+            -F "client_payload[pr_number]=${PR_NUMBER}"
+            -f "client_payload[head_sha]=${HEAD_SHA}"
+          )
+          if [ -n "$PR_TITLE" ]; then
+            args+=(-f "client_payload[pr_title]=${PR_TITLE}")
+          fi
+          gh api "${args[@]}"
+          echo "Dispatched preview_ready for PR #${PR_NUMBER} @ ${HEAD_SHA} (${PR_TITLE})"
+
+  dispatch_pr_closed:
+    name: Dispatch qa_pr_closed to aquilla-bots
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.merged == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.AQUILLA_DISPATCH_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mint aquilla-dispatch token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AQUILLA_DISPATCH_CLIENT_ID }}
+          private-key: ${{ secrets.AQUILLA_DISPATCH_PRIVATE_KEY }}
+          owner: genesis-ai-dev
+          repositories: aquilla-bots
+          permission-contents: write
+
+      - name: Dispatch qa_pr_closed to aquilla-bots
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh api repos/genesis-ai-dev/aquilla-bots/dispatches \
+            -f event_type=qa_pr_closed \
+            -F "client_payload[pr_number]=${PR_NUMBER}"
+          echo "Dispatched qa_pr_closed for unmerged PR #${PR_NUMBER}"

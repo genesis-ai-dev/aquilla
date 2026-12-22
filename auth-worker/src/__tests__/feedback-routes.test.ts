@@ -110,6 +110,12 @@ async function seedProject(id: string, name: string, orgId: number, createdBy: n
   await env.AQUILLA_PG.prepare("INSERT INTO projects (id, name, org_id, created_by) VALUES (?, ?, ?, ?)")
     .bind(id, name, orgId, createdBy)
     .run()
+  // AQU-2357: creation writes this Owner row. created_by grants nothing.
+  await env.AQUILLA_PG.prepare(
+    "INSERT INTO project_members (project_id, user_id, role_level, granted_by) VALUES (?, ?, 700, ?)",
+  )
+    .bind(id, createdBy, createdBy)
+    .run()
 }
 
 describe("admin feedback-routes CRUD", () => {
@@ -298,5 +304,60 @@ describe("POST /api/v2/feedback with routes", () => {
       EMAIL: { send: vi.fn() } as unknown as Env["EMAIL"],
     })
     expect(none.status).toBe(201)
+  })
+
+  it("uses form-supplied contactEmail as Reply-To instead of the account email", async () => {
+    await seedUser(7, "root")
+    const adminJwt = await jwtFor("root")
+    await seedUser(861, "fr-burner")
+    await seedOrg(8601, "Burner Org", 7)
+    await env.AQUILLA_PG.prepare(
+      "INSERT INTO org_members (org_id, user_id, role_level) VALUES (?, ?, 100)",
+    ).bind(8601, 861).run()
+    await adminReq(adminJwt, "POST", "", { orgId: 8601, emails: ["support@example.com"] })
+    const send = vi.fn(async (_msg: unknown) => ({ messageId: "m-contact" }))
+
+    const res = await sendFeedback(
+      await jwtFor("fr-burner"),
+      {
+        whatHappened: "Export failed",
+        contactEmail: "real.user@church.org",
+        route: "/",
+      },
+      { EMAIL: { send } as unknown as Env["EMAIL"] },
+    )
+    expect(res.status).toBe(201)
+    expect(send).toHaveBeenCalledTimes(1)
+    const msg = send.mock.calls[0][0] as { replyTo: string; text: string; html: string }
+    expect(msg.replyTo).toBe("real.user@church.org")
+    expect(msg.text).toContain("Reply email: real.user@church.org")
+    expect(msg.text).toContain("Email: fr-burner@example.com")
+    expect(msg.html).toContain("real.user@church.org")
+  })
+
+  it("falls back to account email for Reply-To when contactEmail is on an unreplyable domain", async () => {
+    await seedUser(7, "root")
+    const adminJwt = await jwtFor("root")
+    await seedUser(862, "fr-fallback")
+    await seedOrg(8602, "Fallback Org", 7)
+    await env.AQUILLA_PG.prepare(
+      "INSERT INTO org_members (org_id, user_id, role_level) VALUES (?, ?, 100)",
+    ).bind(8602, 862).run()
+    await adminReq(adminJwt, "POST", "", { orgId: 8602, emails: ["support@example.com"] })
+    const send = vi.fn(async (_msg: unknown) => ({ messageId: "m-fallback" }))
+
+    const res = await sendFeedback(
+      await jwtFor("fr-fallback"),
+      {
+        whatHappened: "Export failed",
+        contactEmail: "someone@placeholder.invalid",
+        route: "/",
+      },
+      { EMAIL: { send } as unknown as Env["EMAIL"] },
+    )
+    expect(res.status).toBe(201)
+    const msg = send.mock.calls[0][0] as { replyTo: string; text: string }
+    expect(msg.replyTo).toBe("fr-fallback@example.com")
+    expect(msg.text).toContain("Reply email: someone@placeholder.invalid")
   })
 })

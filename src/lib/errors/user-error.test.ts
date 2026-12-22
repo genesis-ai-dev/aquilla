@@ -184,7 +184,7 @@ describe("messageForStatus 403 role_required", () => {
   it("names role, origin and required role", () => {
     const r = messageForStatus(403, body({ roleLevel: 400, source: "group" }))
     expect(r.category).toBe("forbidden")
-    expect(r.message).toBe("You are Contributor here (Via group). Maintainer is required.")
+    expect(r.message).toBe("You are Contributor here (Via team). Maintainer is required.")
   })
 
   it("never renders a numeric level", () => {
@@ -196,6 +196,22 @@ describe("messageForStatus 403 role_required", () => {
     expect(messageForStatus(403, body({ roleLevel: null, source: null })).message).toBe(
       "You don't have a role here. Maintainer is required.",
     )
+  })
+
+  it("names only the scopes a walled member can see", () => {
+    const r = messageForStatus(403, body({
+      roleLevel: 400,
+      source: "group",
+      scopePath: [
+        { type: "org", id: "o", name: "Secret Org", hidden: true },
+        { type: "project", id: "p", name: "Alpha" },
+        { type: "lane", id: "fr", name: "French" },
+        { type: "lane", id: "es", name: "Spanish", hidden: true },
+      ],
+    }))
+    expect(r.message).toContain("… › Alpha › French")
+    expect(r.message).not.toContain("Secret Org")
+    expect(r.message).not.toContain("Spanish")
   })
 
   it("falls back to the generic copy for an unstructured 403", () => {
@@ -265,15 +281,21 @@ describe("AQU-1821: localized context noun", () => {
   })
 
   it("drops the whole clause when this locale has no word for the noun", () => {
-    setLocale("my")
-    // `error.network.context.invite` is new, so no catalogue translates it yet.
-    expect(CATALOGS.my["error.network.context.invite"]).toBeUndefined()
-
-    const withContext = toUserFacingError(new Error("HTTP 404"), "invite").message
-    const withNone = toUserFacingError(new Error("HTTP 404")).message
-    expect(withContext).toBe(withNone)
-    expect(withContext).not.toMatch(/[A-Za-z]/)
-    expect(withContext).not.toContain("invite")
+    // Every locale has every noun since the backlog was filled (AQU-2748), so
+    // the gap is made here. The rule is for the next noun English adds, which
+    // no catalogue carries until the fill translates it.
+    const { ["error.network.context.invite"]: _noun, ...myWithoutNoun } = CATALOGS.my
+    answerFromCatalogsForTests({ ...CATALOGS, my: myWithoutNoun })
+    try {
+      setLocale("my")
+      const withContext = toUserFacingError(new Error("HTTP 404"), "invite").message
+      const withNone = toUserFacingError(new Error("HTTP 404")).message
+      expect(withContext).toBe(withNone)
+      expect(withContext).not.toMatch(/[A-Za-z]/)
+      expect(withContext).not.toContain("invite")
+    } finally {
+      answerFromCatalogsForTests(CATALOGS)
+    }
   })
 
   it("drops the clause when the locale has the noun but not the frame around it", () => {

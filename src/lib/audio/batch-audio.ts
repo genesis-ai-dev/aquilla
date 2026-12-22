@@ -11,7 +11,8 @@
 // tts-status stores — the banner shows aggregate throughput, per-cell badges
 // show per-cell state.
 
-import { addBatchWait, getBatchProgress, removeBatchWait, setBatchProgress, type BatchKind } from "./batch-progress"
+import { addBatchConnectionWait, addBatchWait, getBatchProgress, removeBatchConnectionWait, removeBatchWait, setBatchProgress, type BatchKind } from "./batch-progress"
+import { browserOffline, isNetworkFailureMessage, waitForOnline } from "@/lib/net/online"
 
 export { getBatchProgress, useBatchProgress, type BatchKind, type BatchProgress } from "./batch-progress"
 
@@ -37,6 +38,61 @@ async function waitOutTranscriptionLimit(
     removeBatchWait(until)
     onWaiting?.(null)
   }
+}
+
+// ---------------------------------------------------------------------------
+// AQU-2836: offline means pause, not fail
+// ---------------------------------------------------------------------------
+
+/** How long a job waits, in all, for the connection before it fails as before
+ *  (the fallback: the run's report offers Retry for those rows). */
+export const MAX_CONNECTION_WAIT_MS = 10 * 60_000
+/** With the browser saying "online" yet requests failing (a hotspot that lost
+ *  its signal), the waits between tries. */
+const CONNECTION_RETRY_MS = [5_000, 10_000, 20_000, 30_000] as const
+
+/**
+ * Run `job` again for as long as it fails because the connection went:
+ * "Waiting for connection…" shows in the batch banner meanwhile, and the job
+ * goes on as soon as the browser is back online (or after a short wait when
+ * it never said it was offline). Cancel ends the wait at once. After
+ * `MAX_CONNECTION_WAIT_MS` the last result stands.
+ */
+export async function pauseWhileOffline<T>(
+  job: () => Promise<T>,
+  failedForNetwork: (result: T) => boolean,
+  isCancelled: () => boolean,
+): Promise<T> {
+  const since = Date.now()
+  for (let attempt = 0; ; attempt += 1) {
+    const result = await job()
+    if (!failedForNetwork(result) || isCancelled()) return result
+    const left = MAX_CONNECTION_WAIT_MS - (Date.now() - since)
+    if (left <= 0) return result
+    const until = Date.now() + Math.min(left, CONNECTION_RETRY_MS[Math.min(attempt, CONNECTION_RETRY_MS.length - 1)]!)
+    addBatchConnectionWait()
+    try {
+      // A second at a time, so Cancel never waits long.
+      while (!isCancelled()) {
+        if (browserOffline()) {
+          if (Date.now() - since >= MAX_CONNECTION_WAIT_MS) break
+          await waitForOnline(undefined, 1_000)
+          continue
+        }
+        const now = Date.now()
+        if (now >= until) break
+        await new Promise<void>((resolve) => setTimeout(resolve, Math.min(1_000, until - now)))
+      }
+    } finally {
+      removeBatchConnectionWait()
+    }
+    if (isCancelled()) return result
+  }
+}
+
+/** A row that failed because the connection went, not because of the row. */
+export function rowFailedForNetwork(outcome: TranscribeRowOutcome): boolean {
+  return outcome.kind === "failed" && (browserOffline() || isNetworkFailureMessage(outcome.message))
 }
 
 // ---------------------------------------------------------------------------
@@ -104,7 +160,8 @@ export async function runBatchJobs<T>(
 
 import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
-import { transcribeCell, type TranscriptionResult } from "./transcribe"
+import { sessionKey } from "@/lib/frontier/session-store"
+import { transcribeCellOutcome, type TranscribeRowOutcome, type TranscriptionResult } from "./transcribe"
 import { planTranscriptionChunks, transcribeChunk, type TranscriptionChunk } from "./transcribe-chunked"
 import { sourceClipWindowSeconds } from "./transcribe-hosted"
 import { pinSharedClipPcm } from "./shared-clip-pcm"
@@ -114,6 +171,7 @@ import { batchAudioSeconds, zeroShotBatchCostLine } from "./zero-shot-batch"
 import { confirmZeroShotBatch } from "./omni-warmup-toast"
 import { audioIdSeededWith } from "./upload"
 import { getTranscribeStatus } from "./transcribe-status"
+import { pageIsLeaving, startStoredTranscribeRun, type StoredTranscribeRun, type TranscribeRunHandle, type TranscribeRunKind } from "./transcribe-runs"
 import { generateCellVoice } from "./voice-generate-helpers"
 import { ttsStatusKey, getTtsStatus } from "./tts"
 import type { ProjectRecord } from "@/lib/parsers/types"
@@ -184,7 +242,67 @@ export interface TranscribeAllArgs {
   /** AQU-1681: the hosted limit paused the batch until this time (epoch ms);
    *  null when it carries on. For a caller showing its own progress. */
   onWaiting?: (untilMs: number | null) => void
+  /**
+   * AQU-2375: keep this run so a page reload does not end it. The page that
+   * next opens `fileId` carries it on (see transcribe-runs.ts). Omitted, the
+   * run lives and dies with the page, as before.
+   */
+  keep?: { fileId: string; fileName: string; kind: TranscribeRunKind }
+  /**
+   * AQU-2375: this run carries on a kept run that a reload stopped. `cells`
+   * are its rows still to do; what already landed or failed is in `stored`,
+   * so the progress and the report count the whole run. The run's own cost
+   * choice is reused: nobody is asked again.
+   */
+  carryOn?: {
+    stored: StoredTranscribeRun
+    handle: TranscribeRunHandle
+    /** The rows that failed before the reload, as this page has them, so the
+     *  report's Retry can reach them too. */
+    failedCells?: CellData[]
+  }
 }
+
+/** AQU-2375: one row that did not transcribe, and why. `cell` is there for a
+ *  row of this page's run; a row that failed before a reload has only its id. */
+export interface TranscribeRowFailure {
+  cellId: string
+  message: string
+  cell?: CellData
+}
+
+/**
+ * AQU-2375: what a run did, counted per row — so the end of a run can say how
+ * many landed and how many did not, instead of one flat "Transcribed N".
+ * A run that carried on after a reload counts the whole run.
+ */
+export interface TranscribeRunReport {
+  /** Rows the run set out to transcribe. 0 when there was nothing to do or
+   *  the cost was declined (`started` is then false). */
+  total: number
+  /** Rows whose transcript (or word timings) landed. */
+  transcribed: number
+  /** Rows that failed. */
+  failed: TranscribeRowFailure[]
+  /** Rows never reached, because the run was cancelled. */
+  notRun: number
+  cancelled: boolean
+  /** False when nothing ran at all. */
+  started: boolean
+  /** AQU-2375 (review, Nov 9): the page went away mid-run (a reload). Nothing
+   *  failed and the run is still kept, for the next page to carry on; callers
+   *  say nothing. */
+  interrupted?: boolean
+  /**
+   * Of the rows counted in `transcribed`, those whose audio held no speech
+   * (music, silence), so there were no words to keep (Sam, Nov 12: the one
+   * closing message, with AQU-2521's reasons added). Said by a run that counts
+   * them; absent, they count as transcribed.
+   */
+  heardNothing?: number
+}
+
+const NOTHING_RAN: TranscribeRunReport = { total: 0, transcribed: 0, failed: [], notRun: 0, cancelled: false, started: false }
 
 /** AQU-928: is there any audio on this cell to run ASR over? The first gate of
  *  `needsTranscription`, split out because a forced (user-selected) run needs
@@ -221,8 +339,8 @@ export function isSourceSegmentSelected(c: CellData): boolean {
  * Run ASR on every cell that needs it (see `needsTranscription`).
  * Uses the same per-cell `transcribeCell` path the per-cell badge uses.
  */
-export async function runTranscribeAll(args: TranscribeAllArgs): Promise<void> {
-  const { cells, projectId, session } = args
+export async function runTranscribeAll(args: TranscribeAllArgs): Promise<TranscribeRunReport> {
+  const { cells, projectId, session, carryOn } = args
   const targetLanguage = args.targetLanguage ?? args.language
 
   const targets = cells.filter((c) => {
@@ -236,23 +354,73 @@ export async function runTranscribeAll(args: TranscribeAllArgs): Promise<void> {
     return true
   })
 
-  if (targets.length === 0) return
+  // AQU-2375: carrying a run on counts what landed before the reload.
+  const priorDone = carryOn ? carryOn.stored.doneIds.length : 0
+  const priorFailed: TranscribeRowFailure[] = carryOn
+    ? carryOn.stored.failed
+        .filter((f) => !targets.some((c) => c.id === f.cellId))
+        .map((f) => {
+          const cell = carryOn.failedCells?.find((c) => c.id === f.cellId)
+          return cell ? { ...f, cell } : { ...f }
+        })
+    : []
+  const total = carryOn ? Math.max(carryOn.stored.cellIds.length, priorDone + priorFailed.length + targets.length) : targets.length
 
-  // A zero-shot batch shows its cost first; a single run never does.
-  let forceAutoModel = false
-  if (session && usesHostedTranscription(session, projectId)
+  if (targets.length === 0) {
+    if (!carryOn) return NOTHING_RAN
+    carryOn.handle.end()
+    return { total, transcribed: priorDone, failed: priorFailed, notRun: total - priorDone - priorFailed.length, cancelled: false, started: true }
+  }
+
+  // A zero-shot batch shows its cost first; a single run never does. A run
+  // carried on after a reload was already agreed to, so it keeps its choice.
+  let forceAutoModel = carryOn?.stored.forceAutoModel ?? false
+  if (!carryOn && session && usesHostedTranscription(session, projectId)
     && getTranscriptionModel(session.username) === "omni-zs") {
     const costLine = await zeroShotBatchCostLine({
       jwt: session.jwt, projectId, orgId: args.orgId, audioSec: batchAudioSeconds(targets),
     })
     const choice = await (args.confirmZeroShot ?? confirmZeroShotBatch)({ count: targets.length, costLine })
-    if (choice === "cancel") return
+    if (choice === "cancel") return NOTHING_RAN
     forceAutoModel = choice === "auto"
   }
 
+  // AQU-2375: keep the run (or the one carried on) until it ends.
+  const kept: TranscribeRunHandle | null = carryOn?.handle ?? (args.keep
+    ? startStoredTranscribeRun({
+        id: `${args.keep.fileId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        projectId,
+        fileId: args.keep.fileId,
+        fileName: args.keep.fileName,
+        kind: args.keep.kind,
+        cellIds: targets.map((c) => c.id),
+        force: Boolean(args.force),
+        // AQU-2375 (review, Nov 9): whose run (the account's key, as dev keeps
+        // local data), and in which language.
+        ...(session?.username ? { username: sessionKey(session) } : {}),
+        lane: args.targetLang ?? "",
+        ...(forceAutoModel ? { forceAutoModel } : {}),
+        ...(args.sourceLanguage ? { sourceLanguage: args.sourceLanguage } : {}),
+        ...(targetLanguage ? { targetLanguage } : {}),
+        ...(args.targetLang ? { targetLang: args.targetLang } : {}),
+      })
+    : null)
+
+  const outcomes = new Map<string, TranscribeRowOutcome>()
+  const noteRow = (cell: CellData, outcome: TranscribeRowOutcome) => {
+    // Cancel ends a row that was waiting out the limit by throwing, which
+    // the row reports as a failure; it was stopped, not failed.
+    // AQU-2375 (review, Nov 9): nor did a row fail whose request a reload cut
+    // off. Written down as failed, the run carried on would skip it and report
+    // "Failed to fetch"; unwritten, it is simply still to do.
+    const ended: TranscribeRowOutcome = outcome.kind === "failed" && (_transcribeCancelFlag || pageIsLeaving()) ? { kind: "skipped" } : outcome
+    outcomes.set(cell.id, ended)
+    kept?.row(cell.id, ended)
+  }
+
   _transcribeCancelFlag = false
-  args.onProgress?.(0, targets.length)
-  let completed = 0
+  args.onProgress?.(priorDone, total)
+  let completed = priorDone
 
   // AQU-646/SUB-29: language follows the audio by PROVENANCE — source
   // segments are source speech; every take (incl. dub takes on media cells)
@@ -260,8 +428,12 @@ export async function runTranscribeAll(args: TranscribeAllArgs): Promise<void> {
   const languageFor = (cell: CellData) =>
     isSourceSegmentSelected(cell) ? (args.sourceLanguage ?? targetLanguage) : targetLanguage
   const waitForLimit = (retryAfterSeconds: number) => waitOutTranscriptionLimit(retryAfterSeconds, args.onWaiting)
+  const stopped = () => _transcribeCancelFlag || pageIsLeaving()
+  // AQU-2836: a row the connection failed waits for it and goes again.
   const transcribeRow = (cell: CellData, prerecognised?: TranscriptionResult) =>
-    transcribeCell({
+    pauseWhileOffline(() => transcribeRowOnce(cell, prerecognised), rowFailedForNetwork, stopped)
+  const transcribeRowOnce = (cell: CellData, prerecognised?: TranscriptionResult) =>
+    transcribeCellOutcome({
       cell,
       session,
       projectId,
@@ -296,9 +468,12 @@ export async function runTranscribeAll(args: TranscribeAllArgs): Promise<void> {
   try {
     await runBatchJobs(
       jobs,
-      (job) =>
-        "chunk" in job
-          ? transcribeChunk(job.chunk, {
+      async (job) => {
+        if ("chunk" in job) {
+          // AQU-2836: a minute whose request the connection failed (every row
+          // failed with it) waits for the connection and is sent again.
+          const byRow = await pauseWhileOffline(
+            () => transcribeChunk(job.chunk, {
               session: session!,
               projectId,
               language: languageFor(job.chunk.rows[0]!.cell),
@@ -306,22 +481,53 @@ export async function runTranscribeAll(args: TranscribeAllArgs): Promise<void> {
               onWarming: waitForLimit,
               transcribeRow,
               isCancelled: () => _transcribeCancelFlag,
-            })
-          : transcribeRow(job.cell),
+            }),
+            (outcomes) => outcomes.size > 0 && [...outcomes.values()].every(rowFailedForNetwork),
+            stopped,
+          )
+          for (const { cell } of job.chunk.rows) noteRow(cell, byRow.get(cell.id) ?? { kind: "skipped" })
+        } else {
+          noteRow(job.cell, await transcribeRow(job.cell))
+        }
+      },
       {
         kind: "transcribe",
-        isCancelled: () => _transcribeCancelFlag,
+        // A page that is going sends nothing more.
+        isCancelled: () => _transcribeCancelFlag || pageIsLeaving(),
         weightOf,
         onItemDone: (job) => {
           // The per-cell badge handles its own state; this is for whoever is
           // watching the whole batch rather than one line.
           completed += weightOf(job)
-          args.onProgress?.(completed, targets.length)
+          args.onProgress?.(completed, total)
         },
       },
     )
   } finally {
     unpin()
+    // Ended, cancelled or thrown: the run is over, so nothing carries it on.
+    // AQU-2375 (review, Nov 9): unless the page is going. A reload fails the
+    // request in flight and script outlives it long enough to get here; ending
+    // the run then deleted the record the next page carries on from.
+    if (!pageIsLeaving()) kept?.end()
+  }
+  const interrupted = pageIsLeaving()
+
+  const failed: TranscribeRowFailure[] = [...priorFailed]
+  let transcribed = priorDone
+  for (const cell of targets) {
+    const outcome = outcomes.get(cell.id)
+    if (outcome?.kind === "done") transcribed++
+    else if (outcome?.kind === "failed") failed.push({ cellId: cell.id, message: outcome.message, cell })
+  }
+  return {
+    total,
+    transcribed,
+    failed,
+    notRun: Math.max(0, total - transcribed - failed.length),
+    cancelled: _transcribeCancelFlag,
+    started: true,
+    ...(interrupted ? { interrupted: true } : {}),
   }
 }
 
@@ -387,6 +593,8 @@ import { audioCacheGet, audioCachePut } from "./bytes-cache"
 import { makeAudioSyncTokenFetcher } from "./sync-token-fetcher"
 import { probeDurationMsSafe } from "@/lib/import"
 import { emitCellAudioMeasure } from "@/lib/sync/events-emit"
+import { isOwnSelection } from "./own-take"
+import { normaliseAudioIdSeed } from "../../../db/shared/audio-id"
 import {
   injectOptimisticAudioAttachment,
   notifyAudioAttachmentsChanged,
@@ -410,17 +618,29 @@ import {
  *     so on cells 2..N it looks like an ordinary foreign-seeded take, and on
  *     cell 1 it looks like that cell's own take.
  *
- * So a take qualifies only when it is seeded with its OWN cell's id AND no
- * other cell in the file carries the same object. Legacy ids that predate the
- * seeding convention fail the first test and are simply left alone: a chip
- * that keeps its guessed width is a far better outcome than one measured
- * wrong and unfixable.
+ * So a take qualifies only when it is the line's own take AND no other cell
+ * in the file carries the same object, AND it is not seeded with another
+ * line of this file: a chip that keeps its guessed width is a far better
+ * outcome than one measured wrong and unfixable.
+ *
+ * AQU-2498 (review, Nov 9): "the line's own take" is the app's one rule
+ * (own-take.ts), in its form for when only the file's audio is known
+ * (`isOwnSelection`: a recording carried by more than one line is nobody's
+ * take). Takes migrated from Codex keep Codex's file name: `audio-<time>-
+ * <random>` before Oct 2025, `audio-gen-1:1-<time>-<random>` until Dec 2025.
+ * Since AQU-2411 both are the line's own everywhere else: they draw on the
+ * timeline, play and count. Measure offered only the first, so one of the
+ * second that came without a length stayed at a guessed width and could not
+ * be trimmed or cut. The voiced-together clip stays out even once only one
+ * line still holds it: its seed is another line of this file
+ * (`isLineOfThisFile`, given the seed an id built for that line carries).
  */
 export function attachmentNeedsMeasure(
   fileId: string,
   cellId: string,
   att: AudioAttachmentOut,
   isSharedAcrossCells: (audioId: string) => boolean,
+  isLineOfThisFile: (seed: string) => boolean,
 ): boolean {
   if (att.durationMs != null) return false
   if (att.pendingSync) return false
@@ -428,9 +648,21 @@ export function attachmentNeedsMeasure(
   // measure event to fill — and emitting one would queue a second undeliverable
   // event behind the first. Retrying the attach is the only thing that helps.
   if (att.syncFailed) return false
-  if (audioIdSeededWith(att.audioId, fileId)) return false
-  if (!audioIdSeededWith(att.audioId, cellId)) return false
-  return !isSharedAcrossCells(att.audioId)
+  if (isSharedAcrossCells(att.audioId)) return false
+  // Carried by this line alone (the shared case is out above).
+  if (!isOwnSelection({ id: cellId, fileId }, att.audioId, att, NOT_SHARED)) return false
+  if (audioIdSeededWith(att.audioId, cellId)) return true
+  const seed = seedOf(att.audioId)
+  return seed === null || !isLineOfThisFile(seed)
+}
+
+const NOT_SHARED: ReadonlySet<string> = new Set()
+
+/** The seed of an id built the way `buildAudioId` builds one,
+ *  `audio-{seed}-{timestamp}-{random}` with its extension or without; null
+ *  for one that is not (a Codex take's `audio-<time>-<random>`). */
+function seedOf(audioId: string): string | null {
+  return /^audio-(.+)-\d+-[a-z0-9]+(?:\.[a-z0-9]+)?$/i.exec(audioId)?.[1] ?? null
 }
 
 export interface MeasureTarget {
@@ -452,11 +684,14 @@ export function takesNeedingMeasure(
     }
   }
   const isShared = (audioId: string) => (cellsPerAudioId.get(audioId) ?? 0) > 1
+  // The seed an id built for each line carries (`buildAudioId`).
+  const lineSeeds = new Set(Array.from(byCellId.keys(), normaliseAudioIdSeed))
+  const isLineOfThisFile = (seed: string) => lineSeeds.has(seed)
 
   const out: MeasureTarget[] = []
   for (const [cellId, entry] of byCellId) {
     for (const att of Object.values(entry.attachments)) {
-      if (attachmentNeedsMeasure(fileId, cellId, att, isShared)) out.push({ cellId, att })
+      if (attachmentNeedsMeasure(fileId, cellId, att, isShared, isLineOfThisFile)) out.push({ cellId, att })
     }
   }
   return out

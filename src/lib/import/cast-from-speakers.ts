@@ -1,5 +1,5 @@
 import type { CharacterResolution, ProjectTtsSettings, Voice } from "@/lib/parsers/types"
-import { VOICE_PALETTE, getVoiceLibrary } from "@/lib/audio/voices"
+import { VOICE_PALETTE, getVoiceLibrary, voiceLookup } from "@/lib/audio/voices"
 import { buildCharacterCastWrite, type CharacterCastWrite } from "@/lib/audio/character-cast"
 
 export interface SpeakerAssignment {
@@ -43,6 +43,8 @@ const SCRIPTURE_REFERENCE_LABEL = /^[1-3]?\s*[A-Z]{2,3}\s+\d+:\d+[a-z]?(?:\s*[-�
  *  references ("GEN 1:1", "1JN 2:3-5" — see `SCRIPTURE_REFERENCE_LABEL`). */
 const NON_SPEAKER_LABEL: readonly RegExp[] = [
   /^\d+([.,:]\d+)*$/,
+  // Verse bridges and part-verses from scripture projects: "1-2", "12a", "3b-4a".
+  /^\d+[a-z]?(\s*[-–—,]\s*\d+[a-z]?)+$|^\d+[a-z]$/i,
   /^(clip|cue|segment|section|cell|line|track|part|chunk|take|item|row)[\s_-]*\d+$/i,
   /\.(wav|mp3|m4a|aac|ogg|opus|flac|webm|mp4|mov|mkv|vtt|srt|txt|json)$/i,
   SCRIPTURE_REFERENCE_LABEL,
@@ -89,9 +91,12 @@ export function castLikeSpeakers(pairs: readonly SpeakerAssignment[]): SpeakerAs
 
 /**
  * Given parsed (cellId, speaker) pairs and the current settings, mint one Voice
- * per *new* distinct speaker name (case-sensitive, trimmed) and build the
- * cellId→voiceId assignment map. Names already in the cast are reused. `mintId`
- * is injected for testability (production passes uuidv7).
+ * per *new* distinct speaker name (trimmed) and build the cellId→voiceId
+ * assignment map. Names already in the cast are reused (see `voiceLookup`):
+ * subtitle scripts write speakers in capitals, so a "NARRATOR" label joins the
+ * built-in "Narrator" preset instead of minting a second narrator beside it,
+ * unless the project already has a voice named exactly "NARRATOR". A new voice keeps the label as written. `mintId` is injected for
+ * testability (production passes uuidv7).
  *
  * Seeds the voice list from `getVoiceLibrary(settings)` so that a project that
  * has never opened Voice Studio still starts with the built-in Narrator preset
@@ -103,19 +108,18 @@ export function buildCastAdditions(
   mintId: () => string,
 ): CastAdditions {
   const voices: Voice[] = [...getVoiceLibrary(settings)]
-  const byName = new Map<string, string>() // name → voiceId
-  for (const v of voices) byName.set(v.name, v.id)
+  const lookup = voiceLookup(voices)
 
   const castAssignments: Record<string, string> = {}
   for (const { cellId, speaker } of pairs) {
     const name = speaker?.trim()
     if (!name) continue
-    let voiceId = byName.get(name)
+    let voiceId = lookup.get(name)
     if (!voiceId) {
       voiceId = mintId()
       const color = VOICE_PALETTE[voices.length % VOICE_PALETTE.length]
       voices.push({ id: voiceId, name, color })
-      byName.set(name, voiceId)
+      lookup.add(name, voiceId)
     }
     castAssignments[cellId] = voiceId
   }

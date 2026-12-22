@@ -27,12 +27,17 @@ tauri-plugin-log = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-dialog = "2"
 url = "2"
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["json", "macros"] }
 tower-http = { version = "0.7", features = ["cors"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+# reqwest 0.12.28 exports no aws-lc feature. `rustls-tls` is `rustls-tls-webpki-roots`,
+# which selects ring. This keeps those same bundled webpki roots and does not select ring.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-webpki-roots-no-provider"] }
+# Default features are aws-lc-rs and prefer-post-quantum: X25519MLKEM768 first, classical groups still offered.
+rustls = "0.23"
 tauri-plugin-mcp-bridge = "0.13"
 tauri-plugin-wdio-webdriver = { version = "1.4", optional = true }
 # Paratext bridge (src/paratext.rs)
@@ -65,3 +70,6 @@ tempfile = "3"
 # Embedded WebDriver server for the e2e smoke suite (e2e/tauri/smoke.spec.ts). Debug-build-only
 # test harness — must never be enabled for the signed release binary tauri-action publishes.
 e2e-webdriver = ["dep:tauri-plugin-wdio-webdriver"]
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"

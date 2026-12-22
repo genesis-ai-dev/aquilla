@@ -2,12 +2,13 @@ import { Plugin, PluginKey } from "@tiptap/pm/state"
 import { Decoration, DecorationSet } from "@tiptap/pm/view"
 import type { Node as PMNode } from "@tiptap/pm/model"
 import { Extension } from "@tiptap/core"
-import { HEALTH_SPAN_CLASS, type DraftHealthSpan } from "@/lib/completion/draft-health-spans"
+import { HEALTH_SPAN_CLASS, type DraftHealthSpan, type HealthSpanKind } from "@/lib/completion/draft-health-spans"
 import { buildUsfmPlainTextMap } from "@/lib/richtext/usfm-plain-text"
 
 export const healthScorePluginKey = new PluginKey<DecorationSet>("healthScoreDecorations")
 
-export interface HealthScoreDecorationSpan extends DraftHealthSpan {
+export interface HealthScoreDecorationSpan extends Omit<DraftHealthSpan, "kind"> {
+  kind: HealthSpanKind
   title?: string
 }
 

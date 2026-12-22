@@ -57,6 +57,17 @@ function subscribe(listener: () => void): () => void {
 }
 
 /** MediaVideoPane's standalone arrangement calls this from `timeupdate`. */
+/**
+ * Sam, Dec 7 ("Play through" off): counts every seek a person asks of the
+ * film or of the virtual clock (a scrub, a timeline click, Next, Previous, a
+ * start or stop of the virtual clock). The clock running on by itself never
+ * changes it, so the play bar can tell Play running on into the next chapter
+ * from being sent there.
+ */
+let clockSeekSerial = 0
+export function noteClockSeek(): void { clockSeekSerial++ }
+export function getClockSeekSerial(): number { return clockSeekSerial }
+
 export function setVideoClockSec(sec: number | null): void {
   const next = sec == null || !Number.isFinite(sec) ? null : Math.max(0, sec)
   // A cleared clock cannot be playing. The pane pushes null to hand the

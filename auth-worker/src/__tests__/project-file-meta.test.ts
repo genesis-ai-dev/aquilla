@@ -155,4 +155,22 @@ describe("what files.meta projects into a file summary", () => {
     expect(file.corpusMarker).toBe("My Notes")
     expect(file.importProfile).toBe("builtin:biblica-study-notes")
   })
+
+  it("forwards orgFileLink provenance when a file is linked from organization files", async () => {
+    await seed("meta-org-link", {
+      aquillaImport: {
+        origin: { kind: "org-file", orgId: 4, nodeId: "org-node-7", versionNumber: 2 },
+      },
+    })
+    await seed("meta-other-origin", {
+      aquillaImport: { origin: { kind: "google_drive", fileId: "drv-1" } },
+    })
+    const files = (await loadFilesByProject(env, ["proj-meta-test"])).get("proj-meta-test")!
+    expect(files.find((f) => f.id === "meta-org-link")!.orgFileLink).toEqual({
+      orgId: 4,
+      nodeId: "org-node-7",
+      versionNumber: 2,
+    })
+    expect(files.find((f) => f.id === "meta-other-origin")!.orgFileLink).toBeUndefined()
+  })
 })

@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "phonenative"
+  ],
+  "apple": {
+    "moduleName": "PhoneNative"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "phonenative"
+    ],
+    "cxxLibName": "PhoneNative"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

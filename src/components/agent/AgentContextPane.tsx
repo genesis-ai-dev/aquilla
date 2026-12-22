@@ -87,6 +87,8 @@ export interface AgentContextPaneProps {
   scrollContainerRef?: RefObject<HTMLDivElement | null>
   onScroll?: UIEventHandler<HTMLDivElement>
   editable?: boolean
+  /** AQU-2675: why `editable` is false, shown on the AI-draft button. */
+  readOnlyReason?: string | null
   onCommitTarget?: (
     cellId: string,
     snapshot: TranslatedEditorCommit,
@@ -103,6 +105,8 @@ export interface AgentContextPaneProps {
   currentUsername?: string
   validationRequirement?: number
   canValidate?: boolean
+  /** Named in the Validate note when a minimum role is what blocks the vote. */
+  validationRoleFloor?: "reviewer" | "project_lead" | "maintainer" | null
   onValidationChange?: (cellId: string, validated: boolean) => unknown
   /** AQU-1497: a settled human validation in this pane — the workspace fills
    *  the file's repeated source segments from it (AQU-1391). The explicit
@@ -174,6 +178,7 @@ export function AgentContextRows({
   paired = false,
   sourceLanguage,
   editable = false,
+  readOnlyReason = null,
   onCommitTarget,
   isAnonymous = false,
   isCompletionConfigured = false,
@@ -187,6 +192,7 @@ export function AgentContextRows({
   currentUsername = "",
   validationRequirement = 1,
   canValidate = false,
+  validationRoleFloor = null,
   onValidationChange,
   onCellValidated,
   cellLockHolders,
@@ -318,6 +324,7 @@ export function AgentContextRows({
                 canValidate={canValidate}
                 canValidateThisCell={Boolean(cell.canValidate)}
                 blockedReason={cell.validationBlock ?? null}
+                validationRoleFloor={validationRoleFloor}
                 onValidationChange={(validated) => handleValidationChange(cell.cellId, validated)}
               />
             ) : null
@@ -338,6 +345,7 @@ export function AgentContextRows({
                     targetText={cell.target}
                     status={cell.status}
                     editable={canEditCell}
+                    readOnlyReason={heldByLabel ? t("agentWorkspace.editing", { name: heldByLabel }) : readOnlyReason}
                     isAnonymous={isAnonymous}
                     isCompletionConfigured={isCompletionConfigured}
                     isCompletionAvailable={isCompletionAvailable}

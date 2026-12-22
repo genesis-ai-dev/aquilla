@@ -220,6 +220,38 @@ export function readWavFormat(bytes: Uint8Array): WavFormat | null {
 }
 
 /**
+ * AQU-2488 (sixth review, Nov 11): DOES A WAV PASS FULL SCALE IN ITS OWN
+ * SAMPLES? Decoding resamples to 48 kHz, so a WAV at another rate that peaks
+ * at full scale decodes a little over it between its samples; judged on that,
+ * the export wrote it again, turned down 0.1 to 0.5 dB, though the file
+ * itself never passes full scale. Whole-number samples (PCM, plain or
+ * WAVE_FORMAT_EXTENSIBLE) cannot: false. Float samples are read: true when
+ * one is past full scale. Null when this cannot tell (not a WAV, or a
+ * compressed payload in a WAV wrapper): the caller judges by the decoded
+ * sound.
+ */
+export function wavPassesFullScale(wav: Uint8Array): boolean | null {
+  const fmt = readWavFormat(wav)
+  if (!fmt) return null
+  const { chunks } = readChunks(wav)
+  const fmtChunk = chunks.find((c) => c.id === "fmt ")
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength)
+  // WAVE_FORMAT_EXTENSIBLE names its sample kind in the first two bytes of
+  // its sub-format GUID.
+  const kind = fmt.audioFormat === 0xfffe && fmtChunk && fmtChunk.size >= 40 ? view.getUint16(fmtChunk.start + 24, true) : fmt.audioFormat
+  if (kind === 1) return false
+  if (kind !== 3 || (fmt.bitsPerSample !== 32 && fmt.bitsPerSample !== 64)) return null
+  const data = chunks.find((c) => c.id === "data")
+  if (!data) return null
+  const step = fmt.bitsPerSample / 8
+  for (let at = data.start; at + step <= data.start + data.size; at += step) {
+    const v = step === 4 ? view.getFloat32(at, true) : view.getFloat64(at, true)
+    if (v > 1 || v < -1) return true
+  }
+  return false
+}
+
+/**
  * Return `wav` cut down to `[trimStartMs, trimEndMs)`.
  *
  * Returns the input UNCHANGED — never a throw — whenever the cut cannot be

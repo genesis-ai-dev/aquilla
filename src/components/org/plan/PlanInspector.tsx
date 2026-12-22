@@ -28,12 +28,13 @@ import { fmtDeadlineDate } from "@/lib/format-date"
 import { formatRelativeTime } from "@/lib/i18n/format"
 import { isKnownBookCode } from "@/lib/file-labeling/bible-book-names"
 import {
-  planAudioTotal, planOpenKind, planPct, planUnitExpectsAudio,
+  planAudioTotal, planDoneCheck, planOpenKind, planPct, planUnitExpectsAudio,
   planUnitShowsWayToWork, planUnitLabel, planUnitNote,
   planUnitExpectsText, planUnitShortfall, planUnitStatus, type PlanOpenKind, type PlanUnit,
 } from "@/lib/plan/plan-status"
 import { classifyPlanSection, numberedBookCodes } from "@/lib/plan/plan-section"
 import type { PlanUnitPatch } from "@/lib/sync/plan"
+import { laneCountsText, type LaneDelivers } from "@/lib/lanes/lane-delivers"
 import { usePlanUnitSections, type PlanSection } from "@/hooks/usePlanUnitSections"
 import { PlanStatusPill } from "./PlanStatusPill"
 import { PlanBar } from "./PlanBar"
@@ -50,7 +51,7 @@ import { shortVerses, verseChipLabel, wordChipPlaces, type ShortVerse } from "./
  */
 export function PlanInspector({
   unit, now, canPlan, showAudio, projectId, getToken, lane, dataVersion = 0, languageLabel,
-  assignments, audioFiles, textFiles, onPatch, onClose, onStep, onGoToFirstOpen, onOpenCell, onOpenUnit,
+  assignments, audioFiles, textFiles, delivers = null, onPatch, onClose, onStep, onGoToFirstOpen, onOpenCell, onOpenUnit,
 }: {
   unit: PlanUnit
   now: number
@@ -68,6 +69,13 @@ export function PlanInspector({
    * started. Absent, the unit's own expectation stands in.
    */
   textFiles?: ReadonlySet<string>
+  /**
+   * AQU-2498 (review, Nov 9): what the plan's language delivers (Project
+   * settings → Languages), the board's `planDelivers`. Mark done pauses only on
+   * what counts as done there. Absent or null: nobody has chosen, which counts
+   * by text, as every language did before.
+   */
+  delivers?: LaneDelivers | null
   /** MAINTAINER+: may set target dates and mark units done. */
   canPlan: boolean
   showAudio: boolean
@@ -141,10 +149,6 @@ export function PlanInspector({
   // `usePlanStatusNote` is a hook and cannot be called conditionally.
   const noteKind = planUnitNote(unit, now, audioFiles, textFiles)?.kind ?? null
   const validatedPct = planPct(unit.validatedCount, unit.totalCount)
-  // AQU-1493: whether Mark done should pause to say the unit is short, judged
-  // on the COUNTS. A rounded percentage once read 100 on a book six cells short
-  // and let it through without a word. An empty unit still pauses, as it did.
-  const validatedShort = unit.totalCount === 0 || unit.validatedCount < unit.totalCount
   const readoutTips = usePlanReadoutTips()
   const { sections } = usePlanUnitSections({ projectId, unit, getToken, lane, version: dataVersion })
 
@@ -160,6 +164,30 @@ export function PlanInspector({
   // consult.
   const hasAudio = audioFiles ? audioFiles.has(unit.fileId) : planUnitExpectsAudio(unit)
   const shortfall = planUnitShortfall(unit, hasAudio, hasText)
+  // AQU-1493: whether Mark done should pause to say the unit is short, judged
+  // on the COUNTS. A rounded percentage once read 100 on a book six cells short
+  // and let it through without a word. An empty unit still pauses, as it did.
+  //
+  // AQU-2498 (review, Nov 9): text is judged where the language counts it
+  // (lane-delivers.ts): Text, a language nobody has chosen for, and Text and
+  // audio. Audio is judged wherever the book HAS audio, in any language
+  // (AQU-2674, Matthew): "a unit whose text is finished and whose takes are not
+  // now pauses". The pause names the half that is short: a bare "Validated is
+  // at 0%" sat under a TXT bar reading 100%. See `planDoneCheck`.
+  //
+  // Sam, Nov 27 (q119): and the mirror. `planDoneCheck` also judges any half
+  // the BOOK holds, so an Audio language's book with its takes approved and
+  // its text not pauses on "Text validated is at 60%". One rule both ways; the
+  // text bar and "Nothing left" below read the same judge, so the panel never
+  // says "Nothing left" over a pause.
+  const judgeText = hasText && laneCountsText(delivers)
+  const doneCheck = planDoneCheck(unit, hasAudio, judgeText)
+  const doneShortWords =
+    doneCheck.shortOn === "both"
+      ? t("org.projectOverview.plan.doneShortBoth", { text: doneCheck.textPct, audio: doneCheck.audioPct })
+      : doneCheck.shortOn === "audio"
+        ? t("org.projectOverview.plan.doneShortAudio", { validated: doneCheck.audioPct })
+        : t("org.projectOverview.plan.doneShortText", { validated: doneCheck.textPct })
   // AQU-1278: the cue sheet's cell count on a dubbing project, the unit's own
   // everywhere else. See `planAudioTotal`. The bars here are the only place it
   // is needed — the "Assigned to" block is handed its own audio gate by
@@ -406,7 +434,7 @@ export function PlanInspector({
             {/* AQU-955: per FILE, like the audio bar below and the tiles
                 further down. On an audio-only file this bar sat pinned at 0%
                 above a full audio bar and read as the book not being started. */}
-            {hasText && (
+            {(hasText || doneCheck.judgesText) && (
               <PlanBar
                 label={t("org.projectOverview.plan.textBarLabel")}
                 outer={planPct(unit.filledCount, unit.totalCount)}
@@ -658,7 +686,7 @@ export function PlanInspector({
                     cannot make, so this acknowledges the mismatch and moves on. */}
                 <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-[13px] leading-relaxed"
                    data-testid="plan-done-nudge">
-                  {t("org.projectOverview.plan.doneBelowFullNudge", { validated: validatedPct })}
+                  {doneShortWords}
                 </p>
                 <div className="flex items-center gap-2">
                   <Button size="sm" disabled={busy} data-testid="plan-mark-done-anyway" onClick={markDone}>
@@ -675,7 +703,7 @@ export function PlanInspector({
                     nudge sits DIRECTLY ABOVE the button rather than beside it,
                     because it is the reason to press it — the hint beside the
                     button says what the button does, which is a different job. */}
-                {shortfall.worst === 0 && unit.totalCount > 0 && (
+                {!doneCheck.short && (
                   <p className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[13px]"
                      data-testid="plan-nothing-left">
                     {t("org.projectOverview.plan.nothingLeft")}
@@ -692,7 +720,7 @@ export function PlanInspector({
                   rowClassName="gap-2"
                 >
                   <Button size="sm" disabled={busy} data-testid="plan-mark-done"
-                    onClick={() => (validatedShort ? setConfirmingDone(true) : markDone())}>
+                    onClick={() => (doneCheck.short ? setConfirmingDone(true) : markDone())}>
                     {t("org.projectOverview.plan.markDone")}
                   </Button>
                 </InfoLabel>

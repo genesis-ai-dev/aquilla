@@ -1,7 +1,13 @@
 import { describe, it, expect } from "vitest";
 import fs from "fs";
 import JSZip from "jszip";
-import { mergeBibleHeadingStylesIntoStudyStylesXml } from "../headingStyleMerge";
+import {
+    applyTranslatedBiblePreferences,
+    applyTranslatedBibleTypography,
+    mergeBibleHeadingStylesIntoStudyStylesXml,
+    retargetFootnoteCharacterFonts,
+    stampPortugueseHyphenationLanguage,
+} from "../headingStyleMerge";
 
 const studyStyles = `<?xml version="1.0"?>
 <idPkg:Styles>
@@ -86,6 +92,109 @@ describe("mergeBibleHeadingStylesIntoStudyStylesXml", () => {
         expect(s1).toContain('<AppliedFont type="string">Source Sans 3</AppliedFont>');
         expect(s1).toContain("CharacterStyle/#base.bd");
         expect(s1).toContain('FontStyle="Regular"');
+        expect(s1).toContain('BalanceRaggedLines="Off"');
+
+        const veeStudy = studyStyles.replace(
+            "</RootParagraphStyleGroup>",
+            '<ParagraphStyle Self="ParagraphStyle/title%3as1" Name="title:s1" BalanceRaggedLines="VeeShape"></ParagraphStyle></RootParagraphStyleGroup>'
+        );
+        const patched = mergeBibleHeadingStylesIntoStudyStylesXml(veeStudy, bibleStyles);
+        const existing = patched.match(
+            /<ParagraphStyle Self="ParagraphStyle\/title%3as1"[^>]*>/
+        )?.[0];
+        expect(existing).toContain('BalanceRaggedLines="Off"');
+    });
+
+    it("stamps Portuguese on a hyphenating English paragraph style", () => {
+        const sheet = [
+            '<ParagraphStyle Self="ParagraphStyle/notes%3af" AppliedLanguage="$ID/English: UK" Hyphenation="true"></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/text%3ap" AppliedLanguage="$ID/English: USA" Hyphenation="false"></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/text%3ap_pt" AppliedLanguage="$ID/Portuguese: Brazilian" Hyphenation="true"></ParagraphStyle>',
+        ].join("");
+        const stamped = stampPortugueseHyphenationLanguage(sheet);
+        expect(stamped).toContain(
+            'Self="ParagraphStyle/notes%3af" AppliedLanguage="$ID/Portuguese: Brazilian"'
+        );
+        expect(stamped).toContain('AppliedLanguage="$ID/English: USA"');
+        expect(stamped).toContain(
+            'Self="ParagraphStyle/text%3ap_pt" AppliedLanguage="$ID/Portuguese: Brazilian"'
+        );
+    });
+
+    it("stamps the English base when a descendant hyphenates through it", () => {
+        const sheet = [
+            '<ParagraphStyle Self="ParagraphStyle/$ID/[No paragraph style]" AppliedLanguage="$ID/Portuguese: Brazilian" Hyphenation="true"></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/#base.text" AppliedLanguage="$ID/English: UK"><BasedOn type="string">$ID/[No paragraph style]</BasedOn></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/#base.note"><BasedOn type="object">ParagraphStyle/#base.text</BasedOn></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/notes%3af"><BasedOn type="object">ParagraphStyle/#base.note</BasedOn></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/text%3aq" Hyphenation="false"><BasedOn type="object">ParagraphStyle/#base.text</BasedOn></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/text%3aq1" Hyphenation="true"><BasedOn type="object">ParagraphStyle/text%3aq</BasedOn></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/text%3ap" AppliedLanguage="$ID/English: USA" Hyphenation="false"></ParagraphStyle>',
+        ].join("");
+        const stamped = stampPortugueseHyphenationLanguage(sheet);
+        expect(stamped).toContain(
+            'Self="ParagraphStyle/#base.text" AppliedLanguage="$ID/Portuguese: Brazilian"'
+        );
+        expect(stamped).toContain('AppliedLanguage="$ID/English: USA"');
+        expect(stamped).not.toContain('Self="ParagraphStyle/notes%3af" AppliedLanguage');
+        expect(stamped).not.toContain('Self="ParagraphStyle/text%3aq1" AppliedLanguage');
+    });
+
+    it("copies the translated Bible's language and hyphenation onto the study styles", () => {
+        const study = [
+            '<ParagraphStyle Self="ParagraphStyle/$ID/[No paragraph style]" AppliedLanguage="$ID/English: USA" Hyphenation="true" HyphenateWordsLongerThan="5" Composer="HL Composer"></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/#base.text" AppliedLanguage="$ID/English: UK" HyphenateWordsLongerThan="9" HyphenateLadderLimit="0"><BasedOn type="string">$ID/[No paragraph style]</BasedOn></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/text%3aq1" Hyphenation="true" HyphenateWordsLongerThan="25"><BasedOn type="object">ParagraphStyle/#base.text</BasedOn></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/notes%3af" AppliedLanguage="$ID/English: UK" Hyphenation="true"><BasedOn type="object">ParagraphStyle/#base.text</BasedOn></ParagraphStyle>',
+        ].join("");
+        const bible = [
+            '<ParagraphStyle Self="ParagraphStyle/$ID/[No paragraph style]" AppliedLanguage="$ID/English: USA" Hyphenation="true" HyphenateWordsLongerThan="5" Composer="HL Composer"></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/#base.text" AppliedLanguage="[No Language]" HyphenateWordsLongerThan="6" HyphenateLadderLimit="2"><BasedOn type="string">$ID/[No paragraph style]</BasedOn></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/text%3aq1" Hyphenation="true" HyphenateWordsLongerThan="25"><BasedOn type="object">ParagraphStyle/#base.text</BasedOn></ParagraphStyle>',
+        ].join("");
+        const stamped = applyTranslatedBibleTypography(study, bible);
+        expect(stamped).toContain(
+            'Self="ParagraphStyle/#base.text" AppliedLanguage="[No Language]"'
+        );
+        expect(stamped).toContain('HyphenateWordsLongerThan="6"');
+        expect(stamped).toContain(
+            'Self="ParagraphStyle/notes%3af" AppliedLanguage="[No Language]"'
+        );
+        const poetry = stamped.match(
+            /<ParagraphStyle Self="ParagraphStyle\/text%3aq1"[^>]*>/
+        )?.[0];
+        expect(poetry).toContain('HyphenateWordsLongerThan="25"');
+        expect(poetry).not.toContain("AppliedLanguage");
+        expect(stamped).toContain('AppliedLanguage="$ID/English: USA"');
+    });
+
+    it("copies the document language from the translated Bible preferences", () => {
+        const study = '<DocumentPreference AppliedLanguage="$ID/English: USA"></DocumentPreference>';
+        const bible = '<DocumentPreference AppliedLanguage="[No Language]"></DocumentPreference>';
+        expect(applyTranslatedBiblePreferences(study, bible)).toContain(
+            'AppliedLanguage="[No Language]"'
+        );
+    });
+
+    it("points the footnote space and drop-cap call at the note fonts", () => {
+        const sheet = [
+            '<CharacterStyle Self="CharacterStyle/notes%3af" AppliedFont="Myriad Pro"></CharacterStyle>',
+            '<CharacterStyle Self="CharacterStyle/notes%3afr_sp" AppliedFont="Charis SIL"></CharacterStyle>',
+            '<CharacterStyle Self="CharacterStyle/notes%3af_call" AppliedFont="Karmina"></CharacterStyle>',
+            '<CharacterStyle Self="CharacterStyle/notes%3af_call_dc" AppliedFont="Source Sans 3"></CharacterStyle>',
+        ].join("");
+        const retargeted = retargetFootnoteCharacterFonts(sheet);
+        expect(retargeted).toContain(
+            'Self="CharacterStyle/notes%3afr_sp" AppliedFont="Myriad Pro"'
+        );
+        expect(retargeted).toContain(
+            'Self="CharacterStyle/notes%3af_call_dc" AppliedFont="Karmina"'
+        );
+        expect(retargeted).toContain(
+            'Self="CharacterStyle/notes%3af" AppliedFont="Myriad Pro"'
+        );
+        expect(retargeted).not.toContain("Charis SIL");
+        expect(retargeted).not.toContain("Source Sans 3");
     });
 
     it("does not rewrite a Study stylesheet that already has the heading styles", () => {

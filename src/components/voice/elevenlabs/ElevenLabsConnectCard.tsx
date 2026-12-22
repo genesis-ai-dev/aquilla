@@ -8,6 +8,9 @@
 // connects (the worker checks it against the voice list): its line says
 // "Connected" in place of a quota.
 //
+// AQU-2811: under the key input, the permissions a restricted key needs
+// (ElevenLabsKeyPermissions), so the key is made right the first time.
+//
 // The key lives on this device for this user only (src/lib/audio/elevenlabs/key.ts);
 // it never enters project settings.
 import { useState, type FormEvent, type ReactNode } from "react"
@@ -26,6 +29,7 @@ import {
   type ElevenLabsAccountScope,
   type ElevenLabsAccountState,
 } from "./useElevenLabsAccount"
+import { ElevenLabsKeyPermissions } from "./ElevenLabsKeyPermissions"
 
 export const ELEVENLABS_KEYS_URL = "https://elevenlabs.io/app/settings/api-keys"
 
@@ -96,6 +100,7 @@ function ConnectRow({ projectId, fileId, session, className }: ElevenLabsAccount
         </Button>
       </div>
       {error && <p className="select-text break-words text-xs text-destructive" role="alert">{error}</p>}
+      <ElevenLabsKeyPermissions />
       <p className="text-[11px] text-muted-foreground">
         {t("audio.elevenLabs.keyStaysOnDevice")}
         {" · "}

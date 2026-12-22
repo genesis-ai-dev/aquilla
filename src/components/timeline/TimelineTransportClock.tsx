@@ -9,11 +9,12 @@
 // through `PlayheadStore` when a handler needs it, and subscribes only to what
 // changes at a line boundary.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from "react"
 import type { CellData } from "@/hooks/useCells"
-import { queueClockIsFileTime, useQueueForFile } from "@/lib/audio/play-queue"
+import { queueClockIsFileTime, queueLivePlace, useQueueForFile } from "@/lib/audio/play-queue"
 import { armOutputLatency, displaySec } from "@/lib/audio/output-latency"
 import { computeFollowScroll } from "@/lib/timeline/follow"
+import { programmeSecOfLine, type Programme, type ProgrammeSlot } from "@/lib/timeline/programme"
 import { secToPx } from "@/lib/timeline/scale"
 import { useVideoClockPlaying, useVideoClockSec } from "@/lib/timeline/video-clock"
 import { useVirtualClockPlaying, useVirtualClockSec } from "@/lib/timeline/virtual-clock"
@@ -26,6 +27,13 @@ export interface TimelineTransportClockProps {
   cellIds: ReadonlySet<string>
   cells: readonly CellData[]
   audioFirst: boolean
+  /** The programme the timeline draws following the recordings (null
+   *  following the source): where a Play selected run's line sits on it. */
+  programme?: Programme | null
+  /** Following the source: where the timeline draws a take's sample zero
+   *  (its chip's anchor), so a Play selected run playing that take on its own
+   *  clock is placed on the timeline. Null when the take is not drawn. */
+  takeZeroSec?: (cellId: string, audioId: string) => number | null
   /** True from the moment the head is grabbed. The writers stand down. */
   scrubbingRef: RefObject<boolean>
   pxPerSec: number
@@ -34,11 +42,15 @@ export interface TimelineTransportClockProps {
   trackWidthPx: number
   scrollRef: RefObject<HTMLDivElement | null>
   scrollTrackTo: (left: number) => void
+  /** Sam, Nov 27: the second the canvas's left edge stands for (with Split
+   *  into milestones on, the open milestone's start on the film's clock).
+   *  0: the file's start, as always. */
+  originSec?: number
 }
 
 export function TimelineTransportClock({
-  store, cellIds, cells, audioFirst, scrubbingRef, pxPerSec,
-  follow, viewportPx, trackWidthPx, scrollRef, scrollTrackTo,
+  store, cellIds, cells, audioFirst, programme = null, takeZeroSec, scrubbingRef, pxPerSec,
+  follow, viewportPx, trackWidthPx, scrollRef, scrollTrackTo, originSec = 0,
 }: TimelineTransportClockProps) {
   const sec = useSyncExternalStore(store.subscribe, store.sec, store.sec)
   const scrubSec = useSyncExternalStore(store.subscribe, store.scrubSec, store.scrubSec)
@@ -58,9 +70,28 @@ export function TimelineTransportClock({
   // AQU-1747: in FREE TIMING the x-axis is the programme, the verses laid end
   // to end, so a shared source clip's file position is the wrong number there.
   // Each mode is asked for the clock IT draws, and nothing else is accepted.
+  // Sam, Nov 30: "play selected does not move the playhead along the
+  // timeline with what is playing." Following the recordings, Play selected
+  // runs on a clock of its chosen lines alone; the queue names the line and
+  // how far into it the run is (`runLine`), and the head goes to that place
+  // on the timeline's own layout — through a silent line, and across the
+  // jump to the next chosen line.
+  const slotsById = useMemo(() => {
+    const byId = new Map<string, ProgrammeSlot>()
+    for (const slot of programme?.slots ?? []) byId.set(slot.cellId, slot)
+    return byId
+  }, [programme])
+  const runLineSec = audioFirst && queueProgress.runLine ? programmeSecOfLine(slotsById, queueProgress.runLine) : null
+  // Following the source, a line Play selected plays from its own take runs
+  // on that take's clock (`runTake`); the head goes to where the timeline
+  // draws that take, that far into it.
+  const runTake = audioFirst ? undefined : queueProgress.runTake
+  const runTakeZero = runTake && takeZeroSec ? takeZeroSec(runTake.cellId, runTake.audioId) : null
+  const runTakeSec = runTake && runTakeZero != null ? runTakeZero + runTake.sec : null
+  const queueSec = runLineSec ?? runTakeSec ?? queueProgress.currentTime
   const queueClockOnTimeline = audioFirst
-    ? queueProgress.programmeClock
-    : queueClockIsFileTime(queueSoundingCell)
+    ? queueProgress.programmeClock || runLineSec != null
+    : queueClockIsFileTime(queueSoundingCell) || runTakeSec != null
 
   // THREE WRITERS, each gated on the others being idle: two writers on one
   // clock is what made the playhead and the film detach. While the head is
@@ -68,8 +99,8 @@ export function TimelineTransportClock({
   // behind the pointer, and letting it write yanked the head back to it.
   useEffect(() => {
     if (scrubbingRef.current) return
-    if (queueActive && queueClockOnTimeline) store.write(queueProgress.currentTime)
-  }, [store, scrubbingRef, queueActive, queueClockOnTimeline, queueProgress.currentTime])
+    if (queueActive && queueClockOnTimeline) store.write(queueSec)
+  }, [store, scrubbingRef, queueActive, queueClockOnTimeline, queueSec])
   // A file with a linked video but no audio never starts the queue; the
   // picture plays itself and owns the playhead.
   const videoClockSec = useVideoClockSec()
@@ -89,8 +120,11 @@ export function TimelineTransportClock({
   // Parking matters, not just withholding seconds: the playhead extrapolates
   // from its last anchor while playing, so running it against a position
   // nobody updates draws steady, confident, wrong motion.
+  // A hold parks it too, from its first moment: the queue's state says
+  // "playing" for a hold's first HOLD_SAYS_LOADING_MS, but its clock stands
+  // still (play-queue `QueueProgress.held`; dev-port review, SHOULD 1).
   const transportPlaying = queueActive
-    ? queuePlaying && queueClockOnTimeline
+    ? queuePlaying && queueClockOnTimeline && !queueProgress.held
     : videoClockSec != null
       ? videoPlaying
       : virtualPlaying
@@ -117,6 +151,24 @@ export function TimelineTransportClock({
   // While scrubbing the hand IS the position: latency describes where a sound
   // will be heard, and means nothing for a picture being dragged.
   const shownSec = scrubSec != null ? scrubSec : displaySec(sec, outputLatencySec, compensating)
+  // Sam (Nov 30): the queue's clock read on every frame, shifted the same way,
+  // so the head glides over a take instead of correcting at each tick.
+  const queueOwnsHead = queueActive && queueClockOnTimeline && scrubSec == null
+  // Play selected's run speaks its own clock: the live place is put on the
+  // timeline the way its published ticks are (`runLine`, `runTake` above).
+  const runMapped = runLineSec != null || runTakeSec != null
+  const liveSec = useCallback(() => {
+    if (!queueOwnsHead) return null
+    const place = queueLivePlace()
+    if (!place) return null
+    let live: number | null = place.sec
+    if (audioFirst && place.runLine) live = programmeSecOfLine(slotsById, place.runLine)
+    else if (!audioFirst && place.runTake) {
+      const zero = takeZeroSec ? takeZeroSec(place.runTake.cellId, place.runTake.audioId) : null
+      live = zero != null ? zero + place.runTake.sec : null
+    } else if (runMapped) live = null
+    return live == null ? null : displaySec(live, outputLatencySec, compensating)
+  }, [queueOwnsHead, outputLatencySec, compensating, audioFirst, slotsById, takeZeroSec, runMapped])
   useLayoutEffect(() => {
     store.publish(shownSec, transportPlaying)
   }, [store, shownSec, transportPlaying])
@@ -130,9 +182,9 @@ export function TimelineTransportClock({
     if (!follow || !transportPlaying) return
     const el = scrollRef.current
     if (!el) return
-    const target = computeFollowScroll(secToPx(shownSec, pxPerSec), el.scrollLeft, viewportPx, trackWidthPx)
+    const target = computeFollowScroll(secToPx(shownSec - originSec, pxPerSec), el.scrollLeft, viewportPx, trackWidthPx)
     if (target != null) scrollTo.current(target)
-  }, [follow, transportPlaying, shownSec, pxPerSec, viewportPx, trackWidthPx, scrollRef])
+  }, [follow, transportPlaying, shownSec, pxPerSec, viewportPx, trackWidthPx, scrollRef, originSec])
 
   return (
     <TimelinePlayhead
@@ -143,6 +195,8 @@ export function TimelineTransportClock({
       // extrapolating FORWARD over the scrub position.
       playing={transportPlaying && scrubSec == null}
       rate={transportRate}
+      liveSec={liveSec}
+      originSec={originSec}
     />
   )
 }

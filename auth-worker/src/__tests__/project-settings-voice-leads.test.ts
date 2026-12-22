@@ -5,7 +5,7 @@
 import { env } from "cloudflare:test"
 import { describe, it, expect, afterEach } from "vitest"
 import app from "../index"
-import { seedUser, jwtFor, authHeader } from "./helpers/db"
+import { seedUser, jwtFor, authHeader, storedProjectSettings } from "./helpers/db"
 
 const TTS = {
   voices: [
@@ -60,12 +60,9 @@ async function seed(flag: boolean): Promise<void> {
   ).bind(JSON.stringify(stored(flag))).run()
 }
 
-async function storedSettings(): Promise<Record<string, unknown>> {
-  const row = await env.AQUILLA_PG.prepare(
-    "SELECT settings FROM project_settings WHERE project_id = 'p1'",
-  ).first<{ settings: string }>()
-  return JSON.parse(row?.settings ?? "{}") as Record<string, unknown>
-}
+// AQU-2940: voices and cast are rows, so `ttsSettings` is read back through
+// the reader (see `storedProjectSettings`). Every other key is the document's.
+const storedSettings = (): Promise<Record<string, unknown>> => storedProjectSettings("p1")
 
 function splitOrigin(from: string): string {
   return JSON.stringify({ aquillaOrigin: { version: 1, kind: "user-insert", splitFrom: from } })

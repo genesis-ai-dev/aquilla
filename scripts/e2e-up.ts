@@ -535,13 +535,6 @@ async function main(): Promise<void> {
     // strips the `/chat` prefix the same way production `api.*.aquilla.app/chat` does.
     VITE_CHAT_BASE: `http://127.0.0.1:${IDENTITY_PORT}/chat`,
     VITE_SYNC_WORKER_HOST: `127.0.0.1:${SYNC_WORKER_PORT}`,
-    // Smart Extensions: the product default is "Aquilla editor (Smart
-    // Extension)", but the editor smoke journeys were written for (and keep
-    // guarding) the built-in "Aquilla editor", so the e2e build pins the
-    // default off. Specs that exercise the extension editor restore the
-    // product default per page (localStorage aquilla.extensions.defaultEditor
-    // = "on", or E2E_EDITOR=extension).
-    VITE_EXTENSION_DEFAULT_EDITOR: "off",
     // Pin Google Drive import to unconfigured regardless of the developer's
     // .env.local — import-dialog.smoke.spec asserts the not-configured notice,
     // and real creds leaking into the e2e build would flip that panel state.
@@ -626,7 +619,7 @@ async function main(): Promise<void> {
     env: { ...HYPERDRIVE_ENV },
     // ADMIN_EMAILS: site-admin identity is by account email; the admin-console
     // specs need alice to be a platform admin. Her seeded email is
-    // alice@example.test (e2e/helpers/seed.ts). WRANGLER_LOCAL=1 + the unset
+    // alice@mail.aquilla-e2e.internal (e2e/helpers/seed.ts). WRANGLER_LOCAL=1 + the unset
     // ADMIN_REQUIRE_ELEVATION here keep the step-up off so the console opens.
     // OPENROUTER_* point the agent/chat loops at the scripted mock above.
     // SYNC_WORKER_URL/ENVIRONMENT let identity reach the isolated sync worker.
@@ -638,7 +631,7 @@ async function main(): Promise<void> {
       "--var", `BASE_URL:http://127.0.0.1:${VITE_PORT}`,
       "--var", "ADMIN_REQUIRE_ELEVATION:false",
       "--var", "ADMIN_TOTP_KEY:e2e-only-authenticator-encryption-key-not-for-hosted-use",
-      "--var", "ADMIN_EMAILS:alice@example.test",
+      "--var", "ADMIN_EMAILS:alice@mail.aquilla-e2e.internal",
       "--var", `OPENROUTER_BASE_URL:http://127.0.0.1:${OPENROUTER_MOCK_PORT}/api/v1`,
       "--var", "OPENROUTER_API_KEY:mock",
       "--var", "LEGACY_USER_MIGRATION_ENABLED:true",

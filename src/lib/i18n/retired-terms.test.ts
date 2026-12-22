@@ -71,6 +71,14 @@ describe("retired words in English messages (AQU-2261)", () => {
     expect(check({ a: value })).toEqual(['a: "lane" → write "Language lane (plural Language lanes)"'])
   })
 
+  // AQU-2575 (open question 70): one word for putting the film away, the
+  // panels' Hide film, so the recorder's Collapse film is retired too.
+  it("retires Collapse film and Collapse video for Hide film", () => {
+    expect(check({ a: "Collapse film" })).toEqual(['a: "Collapse film" → write "Hide film"'])
+    expect(check({ a: "Collapse video" })).toEqual(['a: "Collapse video" → write "Hide film"'])
+    expect(check({ a: "Hide film", b: "Show film" })).toEqual([])
+  })
+
   it("passes an allowlisted key", () => {
     expect(check({ "admin.legacyName": "Local models (old name)" }, { "admin.legacyName": "quotes the old name" })).toEqual([])
     expect(check({ "admin.legacyName": "Local models (old name)" })).toHaveLength(1)

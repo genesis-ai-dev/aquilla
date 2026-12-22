@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { BookOpen, Folder, FolderPlus, FolderSearch, Laptop, RefreshCw, ShieldCheck, X } from "lucide-react"
+import { BookOpen, ExternalLink, Folder, FolderPlus, FolderSearch, FolderSync, Laptop, RefreshCw, ShieldCheck, Unlink, X } from "lucide-react"
+import { deleteLocalFolderLink, listLocalFolderLinks, subscribeLocalFolderLinks } from "@/lib/local-folder-sync/store"
+import type { LocalFolderLink } from "@/lib/local-folder-sync/types"
 import { AppShell } from "@/components/AppShell"
 import { ParatextProjectRow, useLinkedProjects } from "@/components/paratext/ParatextProjectRow"
 import { ThisComputerSidebar } from "@/components/this-computer/ThisComputerSidebar"
@@ -17,6 +19,7 @@ import type { MessageKey } from "@/lib/i18n/messages/en"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { paratextTauri, pickFolder, type RootSource } from "@/lib/paratext-bridge/tauri"
 import { useParatextDiscovery, type BridgeProject } from "@/lib/paratext-bridge/use-paratext-discovery"
+import { groupCopies, otherCopies } from "@/lib/paratext-bridge/copies"
 import { setParatextScanReady, useParatextScanReady } from "@/lib/store/paratext-scan-pref"
 
 const PARATEXT_DOCS_URL =
@@ -37,6 +40,25 @@ function useLinkedFolders(supported: boolean) {
     return () => { cancelled = true }
   }, [supported, version])
   return { folders, reload }
+}
+
+function useSyncedProjectFolders() {
+  const [links, setLinks] = useState<LocalFolderLink[]>([])
+  useEffect(() => {
+    let cancelled = false
+    const reload = () => {
+      void listLocalFolderLinks()
+        .then((all) => { if (!cancelled) setLinks(all) })
+        .catch(() => { if (!cancelled) setLinks([]) })
+    }
+    reload()
+    const unsub = subscribeLocalFolderLinks(reload)
+    return () => {
+      cancelled = true
+      unsub()
+    }
+  }, [])
+  return links
 }
 
 interface FolderRow {
@@ -75,6 +97,7 @@ export function ThisComputerPage() {
   const scanReady = useParatextScanReady()
   const d = useParatextDiscovery({ autoStart: supported && scanReady })
   const linked = useLinkedFolders(supported)
+  const syncedFolders = useSyncedProjectFolders()
   const linkedProjects = useLinkedProjects(d.projects)
   const [picking, setPicking] = useState(false)
 
@@ -109,9 +132,17 @@ export function ThisComputerPage() {
     linked.reload()
   }
 
-  const projectRow = (p: BridgeProject) => (
-    <ParatextProjectRow key={p.path} project={p} linked={linkedProjects.has(p.stateId)} testId="paratext-found-project" />
-  )
+  // A project can sit in two folders (Paratext 9 and 10, say); each row names
+  // the other copies and says whether one of them is the copy Aquilla writes to.
+  const projectRow = (p: BridgeProject) => {
+    const others = otherCopies(p, d.projects)
+    return (
+      <ParatextProjectRow
+        key={p.path} project={p} linked={linkedProjects.has(p.stateId)} testId="paratext-found-project"
+        others={others} copyLinked={others.some((o) => linkedProjects.has(o.stateId))}
+      />
+    )
+  }
 
   return (
     <AppShell
@@ -173,7 +204,7 @@ export function ThisComputerPage() {
                 {d.error && d.discovery ? <p className="mb-2 text-sm text-destructive">{t("paratextBridge.thisComputer.scanFailed", { error: d.error })}</p> : null}
                 {d.discovery ? (
                   <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-muted-foreground" data-testid="paratext-scan-results">
-                    <span>{t("paratextBridge.thisComputer.found", { count: d.projects.length })}</span>
+                    <span>{t("paratextBridge.thisComputer.found", { count: groupCopies(d.projects).length })}</span>
                     <Badge variant={d.discovery.paratextRunning ? "default" : "outline"}>
                       {d.discovery.paratextRunning ? t("paratextBridge.paratextRunning") : t("paratextBridge.paratextNotRunning")}
                     </Badge>
@@ -226,6 +257,77 @@ export function ThisComputerPage() {
                   <BookOpen />{t("paratextBridge.thisComputer.openAll")}
                 </Button>
               ) : null}
+
+              <Section
+                title={t("importExport.localFolder.thisComputerTitle")}
+                description={t("importExport.localFolder.thisComputerDescription")}
+                data-testid="synced-project-folders"
+              >
+                {syncedFolders.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    {t("importExport.localFolder.thisComputerEmpty")}
+                  </p>
+                ) : (
+                  <ul className="divide-y rounded-md border">
+                    {syncedFolders.map((item) => {
+                      const fileCount = Object.keys(item.fileMappings).length
+                      return (
+                        <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5" data-testid="synced-project-folder-row">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2 text-sm">
+                              <FolderSync className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                              <span className="font-medium">{item.folderName}</span>
+                              <Badge variant={item.enabled ? "default" : "outline"}>
+                                {item.enabled
+                                  ? t("importExport.localFolder.statusWatching")
+                                  : t("importExport.localFolder.statusPaused")}
+                              </Badge>
+                              {item.writeBackEnabled && (
+                                <Badge variant="secondary" className="font-mono text-[11px]">
+                                  {item.outputTemplate}
+                                </Badge>
+                              )}
+                            </div>
+                            {item.folderPath && (
+                              <p className="truncate font-mono text-xs text-muted-foreground" title={item.folderPath}>
+                                {item.folderPath}
+                              </p>
+                            )}
+                            <p className="text-xs text-muted-foreground">
+                              {t("importExport.localFolder.thisComputerProject", {
+                                name: item.projectName || item.projectId,
+                              })}
+                              {" · "}
+                              {t("importExport.localFolder.filesTracked", { count: fileCount })}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              nativeButton={false}
+                              render={<Link to={`/projects/${encodeURIComponent(item.projectId)}`} />}
+                            >
+                              <ExternalLink className="size-3.5" />
+                              {t("importExport.localFolder.thisComputerOpenProject")}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={t("importExport.localFolder.thisComputerUnlinkAria", {
+                                folder: item.folderName,
+                              })}
+                              onClick={() => void deleteLocalFolderLink(item.id)}
+                            >
+                              <Unlink className="size-4" />
+                            </Button>
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </Section>
             </div>
           )}
         </Page>

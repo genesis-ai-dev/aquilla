@@ -62,6 +62,7 @@
 
 import type { AquillaDb, AquillaStatement } from '../../../db/shim/postgres'
 import {
+  buildBulkSourceCellMirrorStmts,
   buildEventProjectionStmts,
   contentHash,
   fileCountersRecomputeStmt,
@@ -92,7 +93,13 @@ import { repairMirroredCellEnvelopes } from './link-envelope'
 import type { StoredRevisionManifest } from './file-revision-apply'
 import { selectByCellKeys, type CellKey } from '../lib/cell-key-lookup'
 
-const BATCH_LIMIT = 100
+/** Cell events + projections committed together per atomic transaction.
+ *  Matches `EVENT_INSERT_BULK_ROWS` (1,000) so each chunk runs one bulk
+ *  `events` INSERT + two 500-row bulk `cells` INSERTs in one transaction.
+ *  Co-chunking ensures `events` rows never commit ahead of their `cells`
+ *  projections (preventing `cells-read` ETags from caching empty reads while
+ *  projections are still in flight). */
+const MIRROR_COMMIT_CHUNK_CELLS = 1000
 const MIRROR_AUTHOR = 'link-sync'
 const MIRROR_SCHEMA_VERSION = 1
 
@@ -1775,6 +1782,9 @@ export interface MirrorSyncResult {
   /** Cells given the upstream's import envelope by this run — copies mirrored
    *  before the link carried one (link-envelope.ts). Absent when none. */
   envelopesRepaired?: number
+  /** Downstream file ids created, renamed, or whose cells changed in this run.
+   *  Absent when nothing was mirrored. */
+  touchedFileIds?: string[]
 }
 
 const NOOP_RESULT: MirrorSyncResult = {
@@ -2033,12 +2043,17 @@ async function foldMirrorSync(
     windows: 0,
     more: false,
   }
+  const touchedFileIdSet = new Set<string>()
   const addWindow = (window: MirrorWindowResult): void => {
     total.ranSync = true
     total.cellsMirrored += window.cellsMirrored
     total.filesMirrored += window.filesMirrored
     total.skippedHashEqual += window.skippedHashEqual
     total.windows += 1
+    if (window.touchedFileIds) {
+      for (const id of window.touchedFileIds) touchedFileIdSet.add(id)
+    }
+    if (touchedFileIdSet.size > 0) total.touchedFileIds = [...touchedFileIdSet]
   }
 
   // AQU-1679: join the adopted files to their upstream files before any window
@@ -2052,6 +2067,7 @@ async function foldMirrorSync(
       expectedRaw: link.source_link_adopt!,
       head,
       mirrorEventId: (key) => deterministicMirrorEventId(downstreamProjectId, key),
+      copyFileIdOf: (upstreamFileId) => deterministicDownstreamFileId(downstreamProjectId, upstreamFileId),
       outOfBudget: () => now() >= deadline,
     })
     total.ranSync = true
@@ -2376,6 +2392,7 @@ interface MirrorWindowResult {
   cellsMirrored: number
   filesMirrored: number
   skippedHashEqual: number
+  touchedFileIds?: string[]
 }
 
 /**
@@ -2577,8 +2594,10 @@ async function mirrorWindow(db: AquillaDb, args: MirrorWindowArgs): Promise<Mirr
   )
 
   const now = Date.now()
-  const eventRows: SeqEventInsertRow[] = []
-  const persistedForProjection: PersistedEvent[] = []
+  const fileEventRows: SeqEventInsertRow[] = []
+  const filePersisted: PersistedEvent[] = []
+  const cellEventRows: SeqEventInsertRow[] = []
+  const cellPersisted: PersistedEvent[] = []
   let skippedHashEqual = 0
 
   // 1. file.mirror for new upstream files, and (AQU-1358) for already-mirrored
@@ -2649,7 +2668,7 @@ async function mirrorWindow(db: AquillaDb, args: MirrorWindowArgs): Promise<Mirr
         ...(isAdopted ? {} : { role: f.role, kind: f.kind, bookCode: f.book_code }),
         upstream: { projectId: upstreamProjectId, eventId: f.id, seq: untilSeq },
       }
-      eventRows.push({
+      fileEventRows.push({
         id: eventId,
         schemaVersion: MIRROR_SCHEMA_VERSION,
         projectId: downstreamProjectId,
@@ -2663,7 +2682,7 @@ async function mirrorWindow(db: AquillaDb, args: MirrorWindowArgs): Promise<Mirr
         serverTs: now,
         serverSeq: 0, // placeholder; replaced with allocated seq below
       })
-      persistedForProjection.push({
+      filePersisted.push({
         id: eventId,
         schemaVersion: MIRROR_SCHEMA_VERSION,
         projectId: downstreamProjectId,
@@ -2714,7 +2733,13 @@ async function mirrorWindow(db: AquillaDb, args: MirrorWindowArgs): Promise<Mirr
     // history; without this each joined line would be re-mirrored once per
     // window that touched it — events the projection's monotonic guard drops
     // anyway, but which would sit in the log and in "Upstream changes".
-    if (joinedCellId !== undefined && local?.upstreamSeq != null && cell.seq <= local.upstreamSeq) {
+    // AQU-2549: the same for a line the join wrote in as a new line, under the
+    // upstream's own id: it has no mapping, but its row in the joined file
+    // carries the join's stamp just the same.
+    if (
+      (joinedCellId !== undefined || adopted?.has(cell.fileId)) &&
+      local?.upstreamSeq != null && cell.seq <= local.upstreamSeq
+    ) {
       skippedHashEqual++
       continue
     }
@@ -2747,7 +2772,7 @@ async function mirrorWindow(db: AquillaDb, args: MirrorWindowArgs): Promise<Mirr
           contentHash: contentHash(''),
         },
       }
-      pushMirrorEvent(eventRows, persistedForProjection, {
+      pushMirrorEvent(cellEventRows, cellPersisted, {
         eventId, downstreamProjectId, fileId: downstreamFileId, cellId: downstreamCellId, payload, now,
       })
       cellsMirrored++
@@ -2823,7 +2848,7 @@ async function mirrorWindow(db: AquillaDb, args: MirrorWindowArgs): Promise<Mirr
         contentHash: newHash,
       },
     }
-    pushMirrorEvent(eventRows, persistedForProjection, {
+    pushMirrorEvent(cellEventRows, cellPersisted, {
       eventId, downstreamProjectId, fileId: downstreamFileId, cellId: downstreamCellId, payload, now,
     })
     cellsMirrored++
@@ -2849,28 +2874,36 @@ async function mirrorWindow(db: AquillaDb, args: MirrorWindowArgs): Promise<Mirr
     return { cellsMirrored: 0, filesMirrored: 0, skippedHashEqual }
   }
 
-  // Allocate real server_seqs for the mirror event batch and commit through
-  // the front door (canonical events INSERT + buildEventProjectionStmts —
-  // the same projection code the live HTTP path uses).
-  const baseSeq = await allocateSeqRange(db, downstreamProjectId, eventRows.length)
-  for (let i = 0; i < eventRows.length; i++) {
-    eventRows[i].serverSeq = baseSeq + i
-    persistedForProjection[i].serverSeq = baseSeq + i
+  // Allocate real server_seqs for the mirror event batch (`file.mirror` first,
+  // then `source.cell.mirror`, preserving log replay order).
+  const totalEventCount = fileEventRows.length + cellEventRows.length
+  const baseSeq = await allocateSeqRange(db, downstreamProjectId, totalEventCount)
+  for (let i = 0; i < fileEventRows.length; i++) {
+    fileEventRows[i].serverSeq = baseSeq + i
+    filePersisted[i].serverSeq = baseSeq + i
+  }
+  for (let i = 0; i < cellEventRows.length; i++) {
+    cellEventRows[i].serverSeq = baseSeq + fileEventRows.length + i
+    cellPersisted[i].serverSeq = baseSeq + fileEventRows.length + i
   }
 
-  // AQU-1543: one mirror event per file and cell in the window. A single
-  // INSERT for all of them is what failed every sync of an upstream past ~5,460
-  // cells (back when the first sync was one window holding the upstream's whole
-  // history), so the rows go out in bounded statements — same rows, same order,
-  // same `ON CONFLICT (id) DO NOTHING` replay safety. A window still holds more
-  // events than one statement carries.
-  const allStmts: AquillaStatement[] = buildBulkEventInsertStmts(db, eventRows)
-  for (const event of persistedForProjection) {
-    buildEventProjectionStmts(db, event, allStmts, { deferFileCounters: true })
+  // Commit cell mirror events and their `cells` projections together in
+  // atomic co-chunked transactions (multi-row bulk INSERTs). Doing this BEFORE
+  // `file.mirror` guarantees:
+  //   1. `events.server_seq` for a file never commits ahead of its `cells`
+  //      rows, so `cells-read` ETags / `chainCache` can never cache an empty
+  //      read for a file whose mirror events already landed.
+  //   2. A brand-new mirrored file does not appear in `files` until every cell
+  //      of this window is already materialized in `cells`.
+  for (let i = 0; i < cellEventRows.length; i += MIRROR_COMMIT_CHUNK_CELLS) {
+    const evChunk = cellEventRows.slice(i, i + MIRROR_COMMIT_CHUNK_CELLS)
+    const projChunk = cellPersisted.slice(i, i + MIRROR_COMMIT_CHUNK_CELLS)
+    const chunkStmts: AquillaStatement[] = [
+      ...buildBulkEventInsertStmts(db, evChunk),
+      ...buildBulkSourceCellMirrorStmts(db, projChunk),
+    ]
+    await runMirrorBatch(db, chunkStmts)
   }
-  // AQU-2345: after the projection — a type fill addresses a row this batch
-  // may be creating — and the pointer rows beside it.
-  allStmts.push(...provenance.stmts)
 
   // link.cursor.advance — audit record, no cells projection, emitted only
   // because the fold was non-empty. It also closes the batch "Upstream
@@ -2892,7 +2925,20 @@ async function mirrorWindow(db: AquillaDb, args: MirrorWindowArgs): Promise<Mirr
     cellCount: totalMirrors,
   }
   const cursorSeq = await allocateSeqRange(db, downstreamProjectId, 1)
-  allStmts.push(
+
+  // Final atomic transaction for the window: `file.mirror` events + `files`
+  // rows, provenance pointers, `link.cursor.advance`, and seq-range settle.
+  const finalStmts: AquillaStatement[] = []
+  if (fileEventRows.length > 0) {
+    finalStmts.push(...buildBulkEventInsertStmts(db, fileEventRows))
+    for (const event of filePersisted) {
+      buildEventProjectionStmts(db, event, finalStmts, { deferFileCounters: true })
+    }
+  }
+  // AQU-2345: after `file.mirror` projection — a type fill addresses a row
+  // this batch may be creating — and the pointer rows beside it.
+  finalStmts.push(...provenance.stmts)
+  finalStmts.push(
     buildBulkEventInsertStmt(db, [
       {
         id: cursorEventId,
@@ -2909,16 +2955,10 @@ async function mirrorWindow(db: AquillaDb, args: MirrorWindowArgs): Promise<Mirr
         serverSeq: cursorSeq,
       },
     ]),
-  )
-  allStmts.push(
     buildSettleSeqRangeStmt(db, downstreamProjectId, baseSeq),
     buildSettleSeqRangeStmt(db, downstreamProjectId, cursorSeq),
   )
-
-  // Batch in BATCH_LIMIT-sized chunks (same convention as route.ts/rebuild.ts).
-  for (let i = 0; i < allStmts.length; i += BATCH_LIMIT) {
-    await runMirrorBatch(db, allStmts.slice(i, i + BATCH_LIMIT))
-  }
+  await runMirrorBatch(db, finalStmts)
 
   // Recompute file counters for touched files, set-based (rebuild.ts style —
   // deferFileCounters above skipped the per-event recompute). Downstream
@@ -2948,7 +2988,12 @@ async function mirrorWindow(db: AquillaDb, args: MirrorWindowArgs): Promise<Mirr
   // AQU-1560: not for a backfill window, which is below the cursor.
   if (!backfill) await advanceCursor(db, downstreamProjectId, untilSeq)
 
-  return { cellsMirrored, filesMirrored, skippedHashEqual }
+  return {
+    cellsMirrored,
+    filesMirrored,
+    skippedHashEqual,
+    ...(touchedFiles.size > 0 ? { touchedFileIds: [...touchedFiles] } : {}),
+  }
 }
 
 /**

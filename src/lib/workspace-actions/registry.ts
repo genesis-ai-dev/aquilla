@@ -1,4 +1,4 @@
-import { Plus, Sparkles, Download, CheckSquare, Mic, Wand2, AudioLines, Quote } from "lucide-react"
+import { Plus, Sparkles, Download, CheckSquare, Mic, Wand2, AudioLines, Quote, EqualApproximately } from "lucide-react"
 import type {
   WorkspaceAction, WorkspaceActionContext,
 } from "./types"
@@ -28,6 +28,14 @@ export function completionBatchSizeFor(project: ProjectRecord): number {
   const raw = project.completionSettings?.completionBatchSize
   if (typeof raw === "number" && raw > 0) return Math.min(50, Math.floor(raw))
   return MAX_BATCH_COMPLETIONS
+}
+
+// AQU-1397: does the Draft window have anything to offer for the open file?
+// `draftable` is the same list the Draft window offers: its empty lines plus
+// its untouched AI drafts to refresh. Both draft entries open that window, so
+// they show only when it has something to do, and not before it is counted.
+function hasDraftable(c: WorkspaceActionContext): boolean {
+  return c.activeFileId != null && (c.draftable ?? 0) > 0
 }
 
 export function getVisibleActions(
@@ -69,12 +77,8 @@ export const workspaceActions: WorkspaceAction[] = [
   {
     id: "run-completions", labelKey: "nav.workspaceActions.runCompletions.label", icon: Sparkles, group: "primary",
     opensFileModal: "draft-next",
-    isAvailable: (c) => c.activeFileId != null && !c.audioOnlyLane && roleAllows(c, "target.cell.commit"),
-    isDefault: (c) => {
-      if (!c.activeFileId) return false
-      const p = c.fileProgress.get(c.activeFileId)
-      return !!p && p.total > 0 && p.translated < p.total
-    },
+    isAvailable: (c) => hasDraftable(c) && !c.audioOnlyLane && roleAllows(c, "target.cell.commit"),
+    isDefault: hasDraftable,
     requiresConfirmation: {
       titleKey: "nav.workspaceActions.runCompletions.title",
       description: (c, t) => {
@@ -97,12 +101,7 @@ export const workspaceActions: WorkspaceAction[] = [
   {
     id: "complete-all", labelKey: "nav.workspaceActions.completeAll.label", icon: Sparkles, group: "primary",
     opensFileModal: "draft-all",
-    isAvailable: (c) => {
-      if (!c.activeFileId || c.audioOnlyLane) return false
-      if (!roleAllows(c, "target.cell.commit")) return false
-      const p = c.fileProgress.get(c.activeFileId)
-      return !!p && p.total > 0 && p.translated < p.total
-    },
+    isAvailable: (c) => hasDraftable(c) && !c.audioOnlyLane && roleAllows(c, "target.cell.commit"),
     requiresConfirmation: {
       titleKey: "nav.workspaceActions.completeAll.title",
       description: (c, t) => {
@@ -182,16 +181,9 @@ export const workspaceActions: WorkspaceAction[] = [
       c.activeFileId != null
       && roleAllows(c, "cell.audio.validate")
       && (c.audioCounts?.validatableTakes ?? 0) > 0,
-    requiresConfirmation: {
-      titleKey: "nav.workspaceActions.batchValidateAudio.title",
-      description: (c, t) => {
-        if (!c.activeFileId) return ""
-        const takes = c.audioCounts?.validatableTakes ?? 0
-        return t("nav.workspaceActions.batchValidateAudio.description", { takes })
-      },
-      confirmLabelKey: "nav.workspaceActions.batchValidateAudio.label",
-    },
-    run: (_c, args) => args.runBatchValidateAudio(),
+    // No confirmation: it opens the audio dialog, which is where the chapter
+    // and the recordings are chosen and the counts shown.
+    run: (_c, args) => args.openBatchValidateAudio(),
   },
   {
     id: "export", labelKey: "nav.workspaceActions.export", icon: Download, group: "primary",
@@ -244,6 +236,14 @@ export const workspaceActions: WorkspaceAction[] = [
       confirmLabelKey: "nav.workspaceActions.changeVoiceAll.confirmLabel",
     },
     run: (_c, args) => args.runChangeVoiceAll(),
+  },
+  {
+    // AQU-2664 (board 71A): "Even out loudness…" with the other bulk audio
+    // runs, after Change voice. No confirmation: it opens the Even out window,
+    // which is where the scope is chosen and the count shown.
+    id: "even-out", labelKey: "editor.evenOut.menuItem", icon: EqualApproximately, group: "secondary",
+    isAvailable: (c) => c.activeFileId != null && roleAllows(c, "cell.audio.even") && (c.evenOutTakes?.() ?? 0) > 0,
+    run: (_c, args) => args.openEvenOut(),
   },
   {
     // AQU-1759: the row menu's "Split at quotes", for every line of the file

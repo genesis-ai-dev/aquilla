@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { OverflowMenu, type OverflowMenuItem } from "./OverflowMenu"
 import { toSections } from "./overflow-menu-sections"
@@ -146,6 +146,38 @@ describe("OverflowMenu item (i)", () => {
     expect(screen.getByRole("menuitem", { name: "Draft as you read" })).toHaveAccessibleDescription("Drafts each line as you reach it.")
   })
 
+  // A keyboard user Tabs to the (i); Enter and Space open and shut it there,
+  // and the menu stays open (the menu's own keys must not swallow them).
+  it("opens and shuts the (i) with Enter and Space, the menu staying open", async () => {
+    const onClick = vi.fn()
+    await openMenu([{ id: "captions", label: "Attach captions", disabled: true, disabledReason: "Track editing is off for this project.", onClick, testId: "captions" }])
+    const info = screen.getByRole("button", { name: "About Attach captions" })
+    const text = document.getElementById(info.getAttribute("aria-controls")!)!
+    info.focus()
+    await userEvent.keyboard("{Enter}")
+    expect(text).toHaveAttribute("data-open", "true")
+    await userEvent.keyboard(" ")
+    expect(text).toHaveAttribute("data-open", "false")
+    expect(screen.getByRole("menuitem", { name: "Attach captions" })).toBeInTheDocument()
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  // AQU-2585 (browser pass, Nov 27): on an iPad or iPhone a tap on a greyed
+  // item's (i) did nothing. The disabled item cancels every pointerdown inside
+  // it, and Safari then makes no click from the tap. The (i) keeps its
+  // pointerdown, so the tap's click comes and the reason opens.
+  it("keeps a tap's pointerdown on a greyed item's (i), so Safari still makes its click", async () => {
+    const onClick = vi.fn()
+    await openMenu([{ id: "captions", label: "Attach captions", disabled: true, disabledReason: "Track editing is off for this project.", onClick, testId: "captions" }])
+    const info = screen.getByRole("button", { name: "About Attach captions" })
+    const text = document.getElementById(info.getAttribute("aria-controls")!)!
+    expect(fireEvent.pointerDown(info, { pointerType: "touch", pointerId: 1, button: 0 }), "pointerdown cancelled").toBe(true)
+    fireEvent.pointerUp(info, { pointerType: "touch", pointerId: 1, button: 0 })
+    fireEvent.click(info)
+    expect(text).toHaveAttribute("data-open", "true")
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
   it("says why a greyed-out item is off behind its (i), not on hover", async () => {
     await openMenu([{ id: "captions", label: "Attach captions", disabled: true, disabledReason: "Track editing is off for this project.", testId: "captions" }])
     const item = screen.getByRole("menuitem", { name: "Attach captions" })
@@ -155,5 +187,30 @@ describe("OverflowMenu item (i)", () => {
     const info = screen.getByRole("button", { name: "About Attach captions" })
     await userEvent.click(info)
     expect(document.getElementById(info.getAttribute("aria-controls")!)).toHaveTextContent("Track editing is off for this project.")
+  })
+})
+
+// "Check file" opens its findings panel; a menu left open over that panel only
+// gets in the way. A plain toggle (Draft as you read) stays open as before.
+describe("OverflowMenu checkbox rows", () => {
+  const items = (onCheck: () => void): OverflowMenuItem[] => [
+    { id: "check-file", type: "checkbox", label: "Check file", checked: false, closeOnClick: true, onCheckedChange: onCheck },
+    { id: "toggle", type: "checkbox", label: "Draft as you read", checked: false, onCheckedChange: () => {} },
+  ]
+
+  it("closes the menu when the row asks to", async () => {
+    const onCheck = vi.fn()
+    render(<OverflowMenu ariaLabel="File options" items={items(onCheck)} />)
+    await userEvent.click(screen.getByRole("button", { name: "File options" }))
+    await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Check file" }))
+    expect(onCheck).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument())
+  })
+
+  it("stays open for an ordinary toggle", async () => {
+    render(<OverflowMenu ariaLabel="File options" items={items(() => {})} />)
+    await userEvent.click(screen.getByRole("button", { name: "File options" }))
+    await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Draft as you read" }))
+    expect(screen.getByRole("menu")).toBeInTheDocument()
   })
 })

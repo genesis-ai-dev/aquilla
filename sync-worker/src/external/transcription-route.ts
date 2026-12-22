@@ -6,7 +6,10 @@ import { fetchIdentity } from './identity-bridge'
 //       language?, exampleCellIds? }
 //     → { text, words: [{ text, start, end }], model, timingsApproximate, creditsCharged }
 //   POST /api/v1/external/projects/:projectId/transcriptions/status
-//     { model: "omni-zs" | "omni-ctc", warm? } → { state, estGpuSecPerAudioSec? }
+//     { model: "omni-zs" | "omni-ctc" | "omni-fast", warm? } → { state, estGpuSecPerAudioSec? }
+//
+// model "omni-fast" is the fast first pass: Omnilingual CTC 300M, CPU, no GPU
+// queue; less accurate than zero-shot. "auto" never picks it.
 //
 // Either transcribe a cell's selected recorded take (fileId + cellId + laneId)
 // or raw canonical WAV (16 kHz mono PCM16). The result is OUTPUT ONLY: nothing
@@ -40,6 +43,7 @@ import { canonicalWavSamples, toBase64, windowCanonicalWav, SAMPLE_RATE, type Wa
 import {
   ASR_MODEL_CHOICES, ASR_WINDOW_SECONDS, pickAsrModel, type AsrModel, type AsrModelChoice,
 } from '../../../db/shared/asr-models'
+import { readTextBodyWithLimit } from '../../../shared/http-body-limit'
 
 const ROUTE_RE = /^\/api\/v1\/external\/projects\/([^/]+)\/transcriptions(\/status)?$/
 
@@ -79,7 +83,7 @@ function upstreamError(status: number, error: string, retryAfter: string | null)
   }
   if (error === 'audio_format_unsupported_for_model') {
     return errorResponse('validation_failed',
-      'this take is webm, which Whisper/Qwen3-ASR cannot read; pass model "omni-ctc" or "omni-zs", or upload WAV as audio', { reason: error })
+      'this take is webm, which Whisper/Qwen3-ASR cannot read; pass model "omni-ctc", "omni-zs" or "omni-fast", or upload WAV as audio', { reason: error })
   }
   // 402 is the one allowance refusal since AQU-2062 (spec §5.3); the 429 codes
   // are the legacy caps and rate limiting.
@@ -118,9 +122,19 @@ async function callAuthWorker(env: ExternalEnv, path: string, body: unknown): Pr
   }
 }
 
+/**
+ * Largest JSON body accepted: a 10-minute raw WAV, base64-encoded (4/3), plus
+ * room for the other fields. Read through the streaming cap so an oversize or
+ * chunked body is refused before it is parsed and decoded (~3x its size in
+ * memory) inside the shared 128 MB isolate.
+ */
+const MAX_BODY_BYTES = Math.ceil(MAX_RAW_WAV_BYTES / 3) * 4 + 64 * 1024
+
 async function readBody(request: Request): Promise<Record<string, unknown> | null> {
   try {
-    const parsed: unknown = await request.json()
+    const read = await readTextBodyWithLimit(request.headers, request.body, MAX_BODY_BYTES)
+    if (!read.ok) return null
+    const parsed: unknown = JSON.parse(read.text)
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null
   } catch { return null }
 }
@@ -151,12 +165,12 @@ export async function handleExternalTranscriptionRequest(
   const db = env.AQUILLA_PG as AquillaDb
   const userId = authed.cred.userId
   const body = await readBody(request)
-  if (!body) return errorResponse('validation_failed', 'body must be a JSON object')
+  if (!body) return errorResponse('validation_failed', `body must be a JSON object of at most ${MAX_BODY_BYTES} bytes`)
 
   if (match[2]) {
     const model = body.model ?? 'omni-zs'
-    if (model !== 'omni-zs' && model !== 'omni-ctc') {
-      return errorResponse('validation_failed', 'model must be "omni-zs" or "omni-ctc" (Whisper and Qwen need no warm-up)')
+    if (model !== 'omni-zs' && model !== 'omni-ctc' && model !== 'omni-fast') {
+      return errorResponse('validation_failed', 'model must be "omni-zs", "omni-ctc" or "omni-fast" (Whisper and Qwen need no warm-up)')
     }
     const res = await callAuthWorker(env, '/api/v1/audio/internal/transcriptions/status', {
       projectId, userId, model, action: body.warm === true ? 'warm' : 'status',

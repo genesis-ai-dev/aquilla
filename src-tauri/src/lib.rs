@@ -6,18 +6,34 @@ mod fs_bridge;
 mod hot_bundle;
 mod keychain;
 mod llm_proxy;
+mod local_folder_sync;
 mod paratext;
 mod repo_root;
 mod shutdown_guard;
 mod titlebar;
+mod zoom;
 
 use llm_proxy::LlmConfig;
 use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::{Manager, WebviewWindowBuilder};
 
+/// Installs rustls's stock aws-lc-rs provider once, before any reqwest client is built.
+///
+/// reqwest 0.12 with `rustls-tls-webpki-roots-no-provider` reads
+/// `CryptoProvider::get_default()` and panics when it is unset. With
+/// `prefer-post-quantum` that provider offers X25519MLKEM768 first and still
+/// offers X25519, P-256, and P-384. This is not a custom group list.
+/// `install_default` leaves a provider that is already installed.
+pub(crate) fn install_default_tls_provider() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    install_default_tls_provider();
     let mut builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|_, _, _| {}))
+        .manage(auth::GoogleCallback::default())
         // Managed before `setup` so the `app://` handler can find it on the first request.
         .manage(hot_bundle::HotBundleState::default())
         .register_uri_scheme_protocol(hot_bundle::SCHEME, hot_bundle::serve_request)
@@ -45,7 +61,11 @@ pub fn run() {
 
     builder
         .menu(about::build_menu)
-        .on_menu_event(about::handle_menu_event)
+        .on_menu_event(|app, event| {
+            if !zoom::handle_menu_event(app, event.id().as_ref()) {
+                about::handle_menu_event(app, event);
+            }
+        })
         .on_window_event(shutdown_guard::handle_window_event)
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -74,7 +94,9 @@ pub fn run() {
                 // stop flushing until the user brings the window back. Throttle
                 // keeps it running at the hidden-page timer clamp. macOS 14+ only;
                 // ignored elsewhere.
-                .background_throttling(BackgroundThrottlingPolicy::Throttle);
+                .background_throttling(BackgroundThrottlingPolicy::Throttle)
+                // Cmd/Ctrl + "+" and the numpad keys; the View menu owns = - 0.
+                .initialization_script(zoom::KEY_FALLBACK_SCRIPT);
             // macOS: drop the native title strip and let the SPA's top row be the
             // title bar, traffic lights floating over it. y=28 centres them on
             // AppShell's 52px header band; the SPA keeps that corner clear and
@@ -96,6 +118,7 @@ pub fn run() {
                 main_window
             };
             main_window.build()?;
+            zoom::setup(app.handle());
             hot_bundle::start(app.handle());
 
             connectivity::start_connectivity_loop(app.handle().clone());
@@ -114,6 +137,7 @@ pub fn run() {
             app.manage(shutdown_guard::ShutdownGuardState::new());
             app.manage(app_update::AppUpdateState::default());
             app.manage(paratext::ParatextWatchers::default());
+            app.manage(local_folder_sync::LocalFolderWatchers::default());
 
             Ok(())
         })
@@ -133,8 +157,13 @@ pub fn run() {
                     keychain::set_token,
                     keychain::clear_token,
                     titlebar::titlebar_double_click,
+                    zoom::zoom_step,
                     keychain::get_refresh_token,
                     auth::open_auth_browser,
+                    auth::cancel_auth_browser,
+                    auth::take_google_callback,
+                    auth::google_login_supported,
+                    auth::google_private_session_supported,
                     auth::simulate_deep_link_callback,
                     connectivity::get_connectivity,
                     connectivity::set_connectivity_probe_url,
@@ -155,6 +184,11 @@ pub fn run() {
                     paratext::paratext_watch,
                     paratext::paratext_unwatch,
                     paratext::paratext_is_running,
+                    local_folder_sync::local_folder_list,
+                    local_folder_sync::local_folder_read,
+                    local_folder_sync::local_folder_write,
+                    local_folder_sync::local_folder_watch,
+                    local_folder_sync::local_folder_unwatch,
                     hot_bundle::check_bundle_update,
                     hot_bundle::bundle_booted,
                     hot_bundle::get_bundle_status,
@@ -175,8 +209,13 @@ pub fn run() {
                     keychain::set_token,
                     keychain::clear_token,
                     titlebar::titlebar_double_click,
+                    zoom::zoom_step,
                     keychain::get_refresh_token,
                     auth::open_auth_browser,
+                    auth::cancel_auth_browser,
+                    auth::take_google_callback,
+                    auth::google_login_supported,
+                    auth::google_private_session_supported,
                     connectivity::get_connectivity,
                     connectivity::set_connectivity_probe_url,
                     llm_proxy::set_llm_config,
@@ -196,6 +235,11 @@ pub fn run() {
                     paratext::paratext_watch,
                     paratext::paratext_unwatch,
                     paratext::paratext_is_running,
+                    local_folder_sync::local_folder_list,
+                    local_folder_sync::local_folder_read,
+                    local_folder_sync::local_folder_write,
+                    local_folder_sync::local_folder_watch,
+                    local_folder_sync::local_folder_unwatch,
                     hot_bundle::check_bundle_update,
                     hot_bundle::bundle_booted,
                     hot_bundle::get_bundle_status,
@@ -205,4 +249,27 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(shutdown_guard::handle_run_event);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::install_default_tls_provider;
+
+    #[test]
+    fn desktop_http_client_prefers_hybrid_and_keeps_classical_groups() {
+        install_default_tls_provider();
+        reqwest::Client::builder()
+            .build()
+            .expect("desktop reqwest client builds with the process TLS provider");
+        let provider = rustls::crypto::CryptoProvider::get_default().expect("tls provider installed");
+        let groups: Vec<_> = provider.kx_groups.iter().map(|group| group.name()).collect();
+        assert_eq!(groups.first().copied(), Some(rustls::NamedGroup::X25519MLKEM768));
+        for classical in [
+            rustls::NamedGroup::X25519,
+            rustls::NamedGroup::secp256r1,
+            rustls::NamedGroup::secp384r1,
+        ] {
+            assert!(groups.contains(&classical), "{classical:?} missing from {groups:?}");
+        }
+    }
 }

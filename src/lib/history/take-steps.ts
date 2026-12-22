@@ -9,9 +9,11 @@
  * testable without a component, and lets a step saved yesterday be undone
  * today by whatever workspace is open now.
  */
+import { sameLine, splitLineAt, type GainPoint } from "@/lib/audio/volume-line"
 import { completeStep, historyView, matchingSteps, recordStep, type StepHandler, type StepOutcome } from "./history"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import { clearTakeUndone, markTakeUndone } from "@/lib/audio/undone-takes"
+import { levelsAfterCut } from "@/lib/audio/cut-take"
 
 export type TakeWindow = { trimStartMs?: number; trimEndMs?: number }
 
@@ -60,8 +62,48 @@ export interface CutRecord {
 }
 
 export interface TakeWindowData { cellId: string; audioId: string; before: TakeWindow; after: TakeWindow }
-/** AQU-2327: a take's volume (dB) and fades (ms), as stored (null = none). */
-export interface TakeLevel { gainDb: number | null; fadeInMs: number | null; fadeOutMs: number | null }
+/** AQU-2327: a take's volume (dB) and fades (ms), as stored (null = none).
+ *  AQU-2668: and its volume line — null = none; ABSENT = the step doesn't
+ *  speak for it (a step saved before the line, or an edit of the fades or the
+ *  flat volume alone), so it is neither checked nor written. */
+export interface TakeLevel { gainDb: number | null; fadeInMs: number | null; fadeOutMs: number | null; gainPoints?: GainPoint[] | null }
+
+/** Does the take have this level (AQU-2668: its line only when the level names one)? */
+export function hasTakeLevel(att: { gainDb?: number | null; fadeInMs?: number | null; fadeOutMs?: number | null; gainPoints?: readonly GainPoint[] | null }, l: TakeLevel): boolean {
+  return (att.gainDb ?? null) === l.gainDb && (att.fadeInMs ?? null) === l.fadeInMs && (att.fadeOutMs ?? null) === l.fadeOutMs &&
+    (l.gainPoints === undefined || sameLine(att.gainPoints, l.gainPoints))
+}
+
+/**
+ * What a cut at `atMs` leaves each piece of a take with this level, as the
+ * server's cut stores it: AQU-2494's rule for the volume and fades
+ * (`levelsAfterCut`: the volume on both, the fade-in on the first piece, the
+ * fade-out on the new one); AQU-2668: each gets its half of the line
+ * (`splitLineAt`). A level with no line named names none here. `window` is
+ * the take's kept part before the cut (the fades are held to their piece).
+ */
+export function levelsCutAt(
+  level: TakeLevel,
+  atMs: number,
+  window: { trimStartMs?: number | null; trimEndMs?: number | null; durationMs?: number | null } = {},
+): { first: TakeLevel; second: TakeLevel } {
+  const cut = levelsAfterCut({ ...level, ...window }, atMs)
+  if (level.gainPoints === undefined) return cut
+  const { first, second } = splitLineAt(level.gainPoints, atMs)
+  return { first: { ...cut.first, gainPoints: first }, second: { ...cut.second, gainPoints: second } }
+}
+/** AQU-2664: evening a take out (or clearing it): the loudness it is evened
+ *  out to before and after, null = not evened out. Its own step, as it is its
+ *  own stage: it never carries or checks the take's volume and fades. */
+export interface TakeEvenData {
+  cellId: string
+  audioId: string
+  before: number | null
+  after: number | null
+  /** AQU-2664 (board 73C): part of a run of Even out over a file or tracks — ⌘Z's
+   *  to take back, never the Station's own Undo (a Clear there is). */
+  run?: true
+}
 /** A change to a take's volume or fades (the Station's volume line and corners). */
 export interface TakeGainData { cellId: string; audioId: string; before: TakeLevel; after: TakeLevel }
 /** AQU-2267: a take's place in each timing, as stored (null = not placed there). */
@@ -198,6 +240,9 @@ export interface TakeAddData {
    */
   replaces?: string
   stretches?: Record<string, PieceStretch>
+  /** AQU-2541: who had approved `replaces` when the Save removed it; those
+   *  come back with it on Undo and are not new. Absent on older steps. */
+  replacesApprovedBy?: string[]
   /** The window it was born with, when the action set one. */
   window?: TakeWindow
   /**
@@ -208,6 +253,13 @@ export interface TakeAddData {
    * them again. Absent: none.
    */
   heals?: TakePlaceData[]
+  /**
+   * AQU-2493 (review, Nov 9): the pieces that were in its take already when
+   * the action added it AS a piece (the Station saving one piece of a cut
+   * take: the piece it replaced, and the others). They are not a change made
+   * since, so undo accepts them; absent on any other add.
+   */
+  joined?: string[]
 }
 
 export interface TakeStepContext {
@@ -221,6 +273,8 @@ export interface TakeStepContext {
   applyTrim(cellId: string, audioId: string, w: TakeWindow): Promise<boolean | void>
   /** AQU-2327: a take's volume and fades, all three in one write. */
   applyGain?(cellId: string, audioId: string, level: TakeLevel): Promise<void>
+  /** AQU-2664: the loudness a take is evened out to (null clears), alone. */
+  applyEven?(cellId: string, audioId: string, targetLufs: number | null): Promise<void>
   /** AQU-2267: both places, in one write. */
   applyPlace(cellId: string, audioId: string, place: StoredTakePlace): Promise<void>
   /** Cut `c.audioId` at `c.atMs` into a piece `newAudioId` (AQU-2492: on a
@@ -269,8 +323,18 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
     const att = ctx.readTake(d.cellId, d.audioId)
     if (!att) return GONE
     if (!ctx.applyGain) return { kind: "skipped", reason: "unavailable" }
-    if ((att.gainDb ?? null) !== from.gainDb || (att.fadeInMs ?? null) !== from.fadeInMs || (att.fadeOutMs ?? null) !== from.fadeOutMs) return CHANGED
+    if (!hasTakeLevel(att, from)) return CHANGED
     await ctx.applyGain(d.cellId, d.audioId, to)
+    return DONE
+  }
+  // AQU-2664: the evened-out target alone; a target changed since is someone
+  // else's, and the step leaves it alone. The take's volume is never looked at.
+  const evenFlip = async (d: TakeEvenData, from: number | null, to: number | null): Promise<StepOutcome> => {
+    const att = ctx.readTake(d.cellId, d.audioId)
+    if (!att) return GONE
+    if (!ctx.applyEven) return { kind: "skipped", reason: "unavailable" }
+    if ((att.evenTargetLufs ?? null) !== from) return CHANGED
+    await ctx.applyEven(d.cellId, d.audioId, to)
     return DONE
   }
   // AQU-2267: both places together — checked together (a move since, in
@@ -329,15 +393,19 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
       levelsIntact(c, first, second)
     )
   }
-  // AQU-2492 (review, Nov 9), finding 7: …and each still has the volume and
-  // fades the cut left it — the first piece the take's, the second none (this
-  // server's cut gives it no level). A level changed on either since is work
-  // the join would throw away: the server gives the joined take the level it
-  // had before the cut.
-  const sameLevel = (att: CodexCellAttachment, l: TakeLevel) =>
-    (att.gainDb ?? null) === l.gainDb && (att.fadeInMs ?? null) === l.fadeInMs && (att.fadeOutMs ?? null) === l.fadeOutMs
+  // AQU-2494 (review, Nov 9): …and each still has the volume and fades the cut
+  // gave it. A level changed on either piece since is work the join would
+  // throw away (the new piece goes, and the first gets the old level back).
+  // AQU-2668: and its half of the line (`levelsCutAt`).
+  const sameLevel = (att: CodexCellAttachment, l: TakeLevel) => hasTakeLevel(att, l)
   const levelsIntact = (c: CutRecord, first: CodexCellAttachment, second: CodexCellAttachment | null): boolean => {
     if (!c.before.level) return true
+    const cut = levelsCutAt(c.before.level, c.atMs, { trimStartMs: first.trimStartMs, trimEndMs: c.before.trimEndMs, durationMs: first.durationMs })
+    if (sameLevel(first, cut.first) && (second == null || sameLevel(second, cut.second))) return true
+    // AQU-2494 (review, Nov 9), finding 5: or as a sync worker from before
+    // levels went with a cut stores it — the take's whole level left on the
+    // first piece, none on the new one — when the web app is deployed first.
+    // The join then needs no level of its own: the first piece already has it.
     return sameLevel(first, c.before.level) && (second == null || sameLevel(second, { gainDb: null, fadeInMs: null, fadeOutMs: null }))
   }
   const whole = (c: CutRecord): boolean | null => {
@@ -446,8 +514,10 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
         }
         // Cut, trimmed or partly removed since: someone has worked on it.
         if (live.length !== ids.length) return CHANGED
+        // AQU-2493 (review, Nov 9): a piece that joined a cut take counts
+        // only the pieces that came after it; the ones it joined were there.
         const group = ctx.liveGroup?.(d.cellId, d.audioId)
-        if (group && group.some((id) => !ids.includes(id))) return CHANGED
+        if (group && group.some((id) => !ids.includes(id) && !(d.joined ?? []).includes(id))) return CHANGED
         const first = ctx.readTake(d.cellId, d.audioId)
         if (d.window && first && !sameWindow(first, d.window)) return CHANGED
         const playingNow = ctx.selectedIn(d.cellId, d.slot)
@@ -472,6 +542,14 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
         const ids = [d.audioId, ...(d.pieces ?? [])]
         // Somebody brought it back already.
         if (ids.some((id) => ctx.readTake(d.cellId, id))) return CHANGED
+        // AQU-2541: the piece it replaced goes again in this same step only
+        // if that half is not skipped: someone else approved it after the
+        // Undo, and its Redo (take.remove's) leaves it. Bringing this one
+        // back too would leave two pieces playing the same audio.
+        if (d.replaces && d.replacesApprovedBy && ctx.readTake(d.cellId, d.replaces)) {
+          const by = ctx.approvedByOthers?.(d.cellId, d.replaces, d.replacesApprovedBy)
+          if (by) return { kind: "skipped", reason: "approved", by }
+        }
         // AQU-2492 (review, round 2): a piece the Station saved never comes
         // back over a stretch another piece of its take plays now; the piece
         // it replaced goes again in this same step.
@@ -494,6 +572,10 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
     "take.gain": {
       undo: (d: TakeGainData) => gainFlip(d, d.after, d.before),
       redo: (d: TakeGainData) => gainFlip(d, d.before, d.after),
+    } as StepHandler<never>,
+    "take.even": {
+      undo: (d: TakeEvenData) => evenFlip(d, d.after, d.before),
+      redo: (d: TakeEvenData) => evenFlip(d, d.before, d.after),
     } as StepHandler<never>,
     "take.place": {
       undo: (d: TakePlaceData) => placeFlip(d, placeAfter(d), placeBefore(d)),
@@ -573,6 +655,16 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
         // "not live". Somebody who brought it back already wins.
         const ids = [d.audioId, ...(d.pieces ?? [])]
         if (ids.some((id) => ctx.readTake(d.cellId, id))) return CHANGED
+        // AQU-2541: the take that replaced it in this step goes with this
+        // Undo only if that half is not skipped. Someone else approved it
+        // since, so its Undo (take.add's) leaves it; bringing this one back
+        // too would leave two pieces playing the same audio.
+        // Only for a piece: a whole take saved over comes back beside the new
+        // one, which keeps the slot (finding 4), and nothing plays twice.
+        if (d.replacedBy && d.stretches?.[d.audioId] && ctx.readTake(d.cellId, d.replacedBy)) {
+          const by = ctx.approvedByOthers?.(d.cellId, d.replacedBy)
+          if (by) return { kind: "skipped", reason: "approved", by }
+        }
         // AQU-2492 (review, Nov 12): a piece never comes back over a stretch
         // another piece of its take plays now (the take was joined since).
         // The take that replaced it in this same step goes with this Undo.

@@ -15,7 +15,9 @@ import { StatBar, StatTile } from "@/components/progress/StatTiles"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { useParatextDiscovery, type BridgeProject } from "@/lib/paratext-bridge/use-paratext-discovery"
 import { useParatextProgress, type BookProgress, type BookStatus } from "@/lib/paratext-bridge/use-paratext-progress"
-import { bridgeStore, type MirrorLink } from "@/lib/paratext-bridge/store"
+import { bridgeStore } from "@/lib/paratext-bridge/store"
+import { openTarget, useMirrorLink } from "@/lib/paratext-bridge/use-mirror-link"
+import { ParatextCopiesCard } from "@/components/paratext/ParatextCopiesCard"
 import type { UserAccess } from "@/lib/paratext-bridge/access"
 import { projectOverviewPath } from "@/lib/navigation/org-paths"
 import { getBookName } from "@/lib/file-labeling/bible-book-names"
@@ -24,15 +26,6 @@ const STATUSES: BookStatus[] = ["not-started", "in-progress", "complete"]
 
 function bookPath(project: BridgeProject, fileName: string): string {
   return `/paratext/book?${new URLSearchParams({ project: project.path, file: fileName }).toString()}`
-}
-
-/** Where "Open project" goes: a mirrored project's editor, else the import flow. */
-function openTarget(project: BridgeProject, link: MirrorLink | null): string {
-  if (link) {
-    const first = project.books.map((b) => link.books[b.code]?.fileId).find(Boolean)
-    return first ? `/project/${link.projectId}/editor/file/${first}` : `/project/${link.projectId}/editor`
-  }
-  return `/paratext/open?${new URLSearchParams({ project: project.path }).toString()}`
 }
 
 function Card({ title, hint, children, testId }: { title: string; hint?: string; children: React.ReactNode; testId?: string }) {
@@ -85,17 +78,10 @@ export function ParatextProjectPage() {
   const reading = progress
     ? t("paratextBridge.project.readingCount", { done: progress.books.length, total: progress.total })
     : t("paratextBridge.project.reading")
-  const [link, setLink] = useState<MirrorLink | null>(null)
+  const { link, otherLink, liveLink, others, onMoved } = useMirrorLink(project, d.projects)
   const stateId = project?.stateId ?? null
   const [held, setHeld] = useState(0)
   const heldBooks = link ? held : 0
-
-  useEffect(() => {
-    if (!stateId) return
-    let cancelled = false
-    void bridgeStore.link(stateId).then((l) => { if (!cancelled) setLink(l) }).catch(() => undefined)
-    return () => { cancelled = true }
-  }, [stateId])
 
   useEffect(() => {
     if (!stateId || !link) return
@@ -140,8 +126,8 @@ export function ParatextProjectPage() {
                 <h1 className="truncate text-xl font-semibold leading-tight">{title}</h1>
                 <Badge variant="outline">{project.settings.name}</Badge>
                 <Badge variant="secondary">{t("paratextBridge.project.onThisComputer")}</Badge>
-                <Badge variant={link ? "default" : "outline"} data-testid="paratext-link-badge">
-                  {link ? t("paratextBridge.project.inAquilla") : t("paratextBridge.project.notInAquilla")}
+                <Badge variant={link ? "default" : otherLink ? "secondary" : "outline"} data-testid="paratext-link-badge">
+                  {link ? t("paratextBridge.project.inAquilla") : otherLink ? t("paratextBridge.copies.otherCopy") : t("paratextBridge.project.notInAquilla")}
                 </Badge>
                 {d.discovery ? (
                   <Badge variant="outline">
@@ -162,7 +148,7 @@ export function ParatextProjectPage() {
               {!project.utf8 ? <p className="mt-2 text-sm text-destructive">{t("paratextBridge.notUtf8")}</p> : null}
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              <Button disabled={!canOpen} data-testid="paratext-open-in-aquilla" onClick={() => navigate(openTarget(project, link))}>
+              <Button disabled={!canOpen} data-testid="paratext-open-in-aquilla" onClick={() => navigate(openTarget(project, liveLink))}>
                 <ExternalLink />{t("paratextBridge.project.open")}
               </Button>
               <DropdownMenu>
@@ -245,6 +231,8 @@ export function ParatextProjectPage() {
             </div>
           </Card>
         ) : null}
+
+        {others.length > 0 ? <ParatextCopiesCard project={project} others={others} liveLink={liveLink} onMoved={onMoved} /> : null}
 
         <Card title={t("paratextBridge.project.team")} hint={t("paratextBridge.project.teamHint")} testId="paratext-team-card">
           {project.access && project.access.users.length > 0 ? (

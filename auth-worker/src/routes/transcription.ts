@@ -6,6 +6,7 @@ import type { Context } from "hono"
 import type { Env, Variables } from "../types"
 import { authMiddleware } from "../middleware/auth"
 import { resolveProjectRole } from "../services/project-permissions"
+import { resolveProjectWriteRole } from "../services/elevation-gate"
 import { resolveProjectRoleShared } from "../../../db/shared/project-roles"
 import { secureCompare } from "../utils/secure-compare"
 import { ASR_MODEL_CHOICES } from "../../../db/shared/asr-models"
@@ -14,7 +15,9 @@ import { admitPaidCall } from "../lib/billing/paid-call"
 import { releaseChatUsage } from "../lib/billing/chat-usage"
 import { settleWorkspaceUsage } from "../lib/billing/workspace-usage"
 import { COMPRESSED_AUDIO_FORMATS, transcribe, type TranscribeResult } from "../lib/transcribe-core"
-import { omniConfigured, omniFetch, omniStatusSchema, zeroShotEnabledForOrg } from "../lib/omni-asr"
+import {
+  omniConfigured, omniFetch, omniRefusesModel, omniStatusSchema, zeroShotEnabledForOrg,
+} from "../lib/omni-asr"
 
 const transcription = new Hono<{ Bindings: Env; Variables: Variables }>()
 
@@ -50,7 +53,11 @@ transcription.post("/transcriptions", authMiddleware,
   zValidator("json", requestSchema), async c => {
     const user = c.get("user")
     const request = c.req.valid("json")
-    const role = await resolveProjectRole(c.env, user, request.projectId)
+    // OPS-65: a transcription is a paid "gpu" call billed to the org read off
+    // the PROJECT, so platform power is stripped unless elevated. The refusal
+    // body stays this route's own `forbidden` — the internal twin below
+    // answers `permission_denied` and the two must not homogenise.
+    const role = await resolveProjectWriteRole(c, user, request.projectId)
     if (!role || role.level < TRANSCRIBE_MIN_ROLE) return c.json({ error: "forbidden" }, 403)
     return respond(c, await transcribe(c.env, {
       userId: user.id, projectId: request.projectId, audio: request.input_audio,
@@ -105,8 +112,9 @@ transcription.post("/internal/transcriptions",
 // a user can loop on.
 
 /** Accept our model ids and Modal's short names alike. */
-const omniModelParam = z.enum(["ctc", "zs", "omni-ctc", "omni-zs"])
-  .transform((m): OmniModel => (m === "omni-ctc" || m === "ctc" ? "ctc" : "zs"))
+const omniModelParam = z.enum(["ctc", "zs", "fast", "omni-ctc", "omni-zs", "omni-fast"])
+  .transform((m): OmniModel => (
+    m === "omni-ctc" || m === "ctc" ? "ctc" : m === "omni-fast" || m === "fast" ? "fast" : "zs"))
 
 async function omniGate(env: Env, projectId: string, model: OmniModel): Promise<{ error: string; status: 403 | 503 } | null> {
   if (!omniConfigured(env)) return { error: "Omnilingual transcription is not configured", status: 503 }
@@ -146,6 +154,9 @@ async function warm(c: AppContext, projectId: string, model: OmniModel, userId: 
       if (gate.usage && response.status >= 400 && response.status < 500 && response.status !== 408) {
         await releaseChatUsage(c.env, gate.usage)
       }
+      // A service older than `fast` has nothing to warm, and the run falls
+      // back to CTC (transcribe-core.ts): not an error the client should show.
+      if (model === "fast" && await omniRefusesModel(response)) return c.json({ ok: true }, 202)
       return c.json({ error: "Warm-up failed" }, 502)
     }
   } catch { return c.json({ error: "Warm-up unavailable" }, 502) }
@@ -162,6 +173,11 @@ async function status(c: AppContext, projectId: string, model: OmniModel) {
   if (!omniConfigured(c.env)) return c.json({ error: "Omnilingual transcription is not configured" }, 503)
   try {
     const { response } = await omniFetch(c.env, `/status?model=${model}`, { method: "GET", timeoutMs: 10000 })
+    // A service older than `fast` refuses the model. There is nothing to wait
+    // for: the run falls back to CTC (transcribe-core.ts), so say "ready".
+    if (model === "fast" && await omniRefusesModel(response)) {
+      return c.json({ state: "ready" as const }, 200, { "Cache-Control": "no-store" })
+    }
     if (!response.ok) return c.json({ error: "Status unavailable" }, 502)
     const parsed = omniStatusSchema.safeParse(await response.json().catch(() => null))
     if (!parsed.success) return c.json({ error: "Invalid status response" }, 502)
@@ -172,22 +188,33 @@ async function status(c: AppContext, projectId: string, model: OmniModel) {
 const warmSchema = z.object({ projectId: z.string().min(1).max(200), model: omniModelParam })
 const statusQuerySchema = z.object({ projectId: z.string().min(1).max(200), model: omniModelParam.default("zs") })
 
-async function memberMay(c: AppContext, projectId: string) {
-  const role = await resolveProjectRole(c.env, c.get("user"), projectId)
+/**
+ * OPS-65: this helper serves one write and one read, so the elevation
+ * decision cannot live inside it unconditionally. A warm-up starts a GPU
+ * container and passes the entitlement check on the paid `gpu` rail, so it
+ * resolves as a write — platform power stripped unless the session is
+ * elevated. `/status` is a read and keeps bare `resolveProjectRole`, as
+ * AQU-2003 priced un-elevated platform reads.
+ */
+async function memberMay(c: AppContext, projectId: string, opts: { write: boolean }) {
+  const user = c.get("user")
+  const role = opts.write
+    ? await resolveProjectWriteRole(c, user, projectId)
+    : await resolveProjectRole(c.env, user, projectId)
   return Boolean(role && role.level >= TRANSCRIBE_MIN_ROLE)
 }
 
 transcription.post("/transcriptions/warm", authMiddleware,
   zValidator("json", warmSchema), async c => {
     const { projectId, model } = c.req.valid("json")
-    if (!(await memberMay(c, projectId))) return c.json({ error: "forbidden" }, 403)
+    if (!(await memberMay(c, projectId, { write: true }))) return c.json({ error: "forbidden" }, 403)
     return warm(c, projectId, model, c.get("user").id)
   })
 
 transcription.get("/transcriptions/status", authMiddleware,
   zValidator("query", statusQuerySchema), async c => {
     const { projectId, model } = c.req.valid("query")
-    if (!(await memberMay(c, projectId))) return c.json({ error: "forbidden" }, 403)
+    if (!(await memberMay(c, projectId, { write: false }))) return c.json({ error: "forbidden" }, 403)
     return status(c, projectId, model)
   })
 

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render, screen, waitFor } from "@testing-library/react"
+import { Toaster } from "@/components/ui/toast"
+import { clearElevationRequired, getElevationWaitingOn } from "@/lib/errors/elevation-required-signal"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { OutboxProvider } from "./OutboxContext"
 import type { SyncTokenCallbacks } from "@/lib/sync/sync-token"
 import type { FrontierSession } from "@/lib/frontier/types"
@@ -8,6 +10,7 @@ import { clearSessionExpired, onSessionExpired } from "@/lib/errors/session-expi
 import type { OutboxFlushTarget, UseOutboxFlusherOptions } from "@/hooks/useOutboxFlusher"
 
 let currentSession: FrontierSession = { jwt: "jwt-active", username: "alice", createdAt: "x" }
+let verificationHold: { ownerKey: string; projectId: string } | undefined
 let callbacks: SyncTokenCallbacks | null = null
 let flusherOptions: UseOutboxFlusherOptions | null = null
 
@@ -44,12 +47,13 @@ vi.mock("@/hooks/useOutboxFlusher", () => ({
     }
   },
 }))
-vi.mock("@/hooks/usePendingOutboxRecords", () => ({
-  usePendingOutboxRecords: () => [],
+vi.mock("@/hooks/useOutboxSnapshot", () => ({
+  useOutboxSnapshot: () => ({ pendingCount: 0, failedCount: 0, records: [], inspectorRecords: [], verificationHold }),
 }))
 
 beforeEach(async () => {
   currentSession = { jwt: "jwt-active", username: "alice", createdAt: "x" }
+  verificationHold = undefined
   callbacks = null
   flusherOptions = null
   clearSessionExpired()
@@ -116,4 +120,21 @@ describe("OutboxProvider unauthorized session handling", () => {
       status: 200,
     })
   })
+})
+
+it("offers verification outside the editor only for the active account and waits for a click", async () => {
+  verificationHold = { ownerKey: "bob", projectId: "project" }
+  const dashboard = () => <><Toaster /><OutboxProvider><span>Dashboard</span></OutboxProvider></>
+  const view = render(dashboard())
+  expect(screen.queryByText("Verify to sync")).toBeNull()
+  verificationHold = { ownerKey: "alice", projectId: "project" }
+  view.rerender(dashboard())
+  const action = await screen.findByRole("button", { name: "Verify to sync" })
+  expect(getElevationWaitingOn()).toBeNull()
+  fireEvent.click(action)
+  expect(getElevationWaitingOn()).toBe("sync-token")
+  clearElevationRequired()
+  verificationHold = undefined
+  view.rerender(dashboard())
+  await waitFor(() => expect(screen.queryByText("Verify to sync")).toBeNull())
 })

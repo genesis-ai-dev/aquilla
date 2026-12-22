@@ -405,6 +405,29 @@ describe("external read surface", () => {
       expect(body.error.code).toBe("validation_failed")
     })
 
+    // Pen test, input validation (2026-12-02): the in-app route caps q at 500
+    // characters; this one took any length, once per project on the
+    // cross-project form.
+    it("a q past 500 characters is validation_failed on both forms", async () => {
+      const token = await seedCredential(testDb, { id: CRED_1, userId: 2, projectId: "proj-a" })
+      const long = "a".repeat(501)
+      for (const path of [
+        `/api/v1/external/projects/proj-a/search?q=${long}`,
+        `/api/v1/external/search?projectIds=proj-a&q=${long}`,
+      ]) {
+        const res = await handleExternalReadRequest(req(path, token), env(testDb))
+        const body = (await res!.json()) as { error: { code: string; message: string } }
+        expect(res!.status).toBe(400)
+        expect(body.error.code).toBe("validation_failed")
+        expect(body.error.message).toContain("500")
+      }
+      const ok = await handleExternalReadRequest(
+        req(`/api/v1/external/projects/proj-a/search?q=${"a".repeat(500)}`, token),
+        env(testDb),
+      )
+      expect(ok!.status).toBe(200)
+    })
+
     it("throttles a credential that floods /search", async () => {
       const token = await seedCredential(testDb, { id: CRED_1, userId: 2, projectId: "proj-a" })
       // AQU-1843: the budget belongs to the credential's OWNER now.
@@ -536,7 +559,8 @@ describe("external read surface", () => {
       await testDb.pg.query(
         `INSERT INTO events (id, schema_version, project_id, file_id, cell_id, kind, author, payload, client_ts, server_ts, parent_id, server_seq) VALUES
           ('evt-es', 1, 'proj-a', 'file-x', 'cell-1', 'target.cell.commit', 'alice', '{"value":"mio","laneId":"eslane01"}', 300, 300, NULL, 3),
-          ('evt-fr', 1, 'proj-a', 'file-x', 'cell-1', 'target.cell.commit', 'alice', '{"value":"secret","laneId":"frlane01"}', 400, 400, NULL, 4)`,
+          ('evt-fr', 1, 'proj-a', 'file-x', 'cell-1', 'target.cell.commit', 'alice', '{"value":"secret","laneId":"frlane01"}', 400, 400, NULL, 4),
+          ('evt-old', 1, 'proj-a', 'file-x', 'cell-1', 'target.cell.commit', 'alice', '{"value":"viejo","targetLang":"es"}', 500, 500, NULL, 5)`,
       )
       await testDb.pg.query(
         `INSERT INTO lanes (id, project_id, role, name, legacy_tag) VALUES
@@ -555,9 +579,11 @@ describe("external read surface", () => {
         )
         return ((await res!.json()) as { data: Array<{ id: string }> }).data.map((e) => e.id)
       }
-      // evt-2 predates lane ids and fails closed, as on the in-app route.
-      expect(await ids("1")).toEqual(["evt-es", "evt-1"])
-      expect(await ids(undefined)).toEqual(["evt-fr", "evt-es", "evt-2", "evt-1"])
+      // Both evt-old and evt-2 predate lane ids. evt-old names its lane by tag
+      // and is placed on it. evt-2 names none, and this project has no default
+      // lane, so it stays hidden, as on the in-app route.
+      expect(await ids("1")).toEqual(["evt-old", "evt-es", "evt-1"])
+      expect(await ids(undefined)).toEqual(["evt-old", "evt-fr", "evt-es", "evt-2", "evt-1"])
     })
   })
 

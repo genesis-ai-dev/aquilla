@@ -1,6 +1,8 @@
 // Mirrored from /Users/ryderwishart/frontierrnd/codex-editor/types/index.d.ts
 // Kept minimal to what Phase 1 parses.
 
+import type { GainPoint } from "@/lib/audio/volume-line";
+
 export type CodexCellKind = 1 | 2;
 
 export const CodexCellTypes = {
@@ -115,6 +117,22 @@ export interface CodexCellAttachment {
   gainDb?: number | null;
   fadeInMs?: number | null;
   fadeOutMs?: number | null;
+  /** AQU-2668: the clip's volume LINE (lib/audio/volume-line.ts), points on
+   *  its recording's clock; absent = flat at `gainDb`. With a line, `gainDb`
+   *  is its average, which only older copies and weak hardware play. */
+  gainPoints?: GainPoint[] | null;
+  /** AQU-2664: the recording's measured loudness (LUFS) and true peak (dBTP),
+   *  once (cell.audio.measure); absent = not measured yet. */
+  loudnessLufs?: number | null;
+  truePeakDb?: number | null;
+  /** AQU-2664: the window of the recording the reading measured, ms (to
+   *  absent = the end). A reading of another window than the take's kept
+   *  part is stale: it still plays, and the next Even out measures again. */
+  loudnessFromMs?: number | null;
+  loudnessToMs?: number | null;
+  /** AQU-2664: the loudness this take is evened out to (cell.audio.even);
+   *  absent = not evened out. lib/audio/take-gain.ts turns it into a gain. */
+  evenTargetLufs?: number | null;
   /** SUB-48: this clip's event is still queued locally (saved on this device,
    *  not yet at the server). Drives the "saving…" hint on chips/rows. */
   pendingSync?: true;
@@ -144,6 +162,9 @@ export interface CodexCellAttachment {
    * same reason the two above are; absent draws the name with no date line.
    */
   validatorDecidedTs?: Record<string, number>;
+  /** AQU-2733: which of `validators` is the recorder's automatic vote from
+   *  when the take was made (see AudioAttachmentOut). */
+  autoValidators?: string[];
   role?: "dub" | "source";
   recordedBy?: string | null;
   /** AQU-1767: the take this one was cut from (its piece group's root). */
@@ -151,25 +172,18 @@ export interface CodexCellAttachment {
   /** Two-step transcription (0186): what ASR heard, kept through corrections. */
   asrText?: string | null;
   asrModel?: string | null;
+  /** AQU-2698: the model that made this take's audio (an ElevenLabs model id). */
+  voiceModel?: string | null;
   /** Provenance of an AI cleanup while the transcript is still the AI's. */
   transcriptAi?: { model: string; at: number; changes: number } | null;
+  /** AQU-2733: whose words the transcript is: true when a person saved
+   *  them, false when a transcription or an AI cleanup wrote them, absent when
+   *  unknown (written before migration 0217). */
+  transcriptByPerson?: boolean;
   /** AQU-646 round 8: the take's permanent display name ("Take 3", or a
    *  rename). Carried so the Recording tab can head an added-track take with
    *  its own name rather than its track id. */
   label?: string | null;
-  /**
-   * AQU-965: this take was withdrawn from the export in flight, for want of
-   * validation. Set only on the COPIES an export's scoping step makes
-   * (`scopeAudioCellsForExport`) and never on a stored attachment or on
-   * anything a read path produces, so no surface outside an export in progress
-   * ever sees it.
-   *
-   * It marks rather than removes because what withdrawing means differs per
-   * deliverable — missing from the per-line zip, silence in place in a mixed
-   * or chapter track — and the url, `durationMs` and trim window have to
-   * survive for the chapter stitch to size the gap it writes.
-   */
-  silencedForExport?: true;
 }
 
 // Per-word timing for karaoke / forced-alignment / ASR output. Character

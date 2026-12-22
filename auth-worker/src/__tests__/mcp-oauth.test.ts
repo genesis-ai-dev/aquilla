@@ -10,7 +10,7 @@ import { env } from "cloudflare:test"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import app from "../index"
 import { seedUser, jwtFor, authHeader } from "./helpers/db"
-import { OAUTH_ORG_ALLOWLIST_FLOOR, validateApiCredential } from "../../../db/shared/api-credentials"
+import { OAUTH_ORG_ALLOWLIST_FLOOR, sha256Hex, validateApiCredential } from "../../../db/shared/api-credentials"
 import { ROLE } from "../types"
 
 import { listOrgsForCredential } from "../../../sync-worker/src/external/orgs-list"
@@ -81,6 +81,10 @@ async function seed() {
   await seedUser(1, "alice"); await seedUser(2, "bob")
   await env.AQUILLA_PG.prepare("INSERT INTO organizations (id, name, owner_user_id) VALUES (10, 'Alpha', 1)").run()
   await env.AQUILLA_PG.prepare("INSERT INTO projects (id, name, created_by, org_id) VALUES ('p', 'Project', 1, 10)").run()
+  // AQU-2357: creation writes this Owner row. created_by grants alice nothing.
+  await env.AQUILLA_PG.prepare(
+    "INSERT INTO project_members (project_id, user_id, role_level, granted_by) VALUES ('p', 1, 700, 1)",
+  ).run()
   return jwtFor("alice")
 }
 
@@ -155,11 +159,12 @@ describe("consent → token → Agent API credential", () => {
     expect(response.headers.get("cache-control")).toBe("no-store")
     const token = (await response.json()) as { access_token: string; token_type: string; scope: string; expires_in?: number }
     expect(token).toMatchObject({ token_type: "Bearer", scope: "act" })
-    expect(token.expires_in).toBeUndefined()
+    expect(token.expires_in).toBe(90 * 86400)
     expect(await validateApiCredential(env.AQUILLA_PG, token.access_token, undefined, RESOURCE))
       .toMatchObject({ userId: "1", mode: "act", projectId: null, orgId: null, orgIds: ["10"], oauthResource: RESOURCE })
-    const credential = await env.AQUILLA_PG.prepare("SELECT id, name, expires_at FROM api_credentials").first<{ id: string; name: string; expires_at: null }>()
-    expect(credential).toMatchObject({ name: "ChatGPT", expires_at: null })
+    const credential = await env.AQUILLA_PG.prepare("SELECT id, name, expires_at FROM api_credentials").first<{ id: string; name: string; expires_at: string }>()
+    expect(credential?.name).toBe("ChatGPT")
+    expect(Math.abs(new Date(credential!.expires_at).getTime() - Date.now() - 90 * 86400_000)).toBeLessThan(10_000)
 
     // Only hashes persist.
     const rows = JSON.stringify(await env.AQUILLA_PG.prepare("SELECT * FROM mcp_oauth_codes").all())
@@ -168,6 +173,20 @@ describe("consent → token → Agent API credential", () => {
     const revoked = await app.request(`/api/v2/credentials/${credential!.id}`, { method: "DELETE", headers: authHeader(jwt) }, oauthEnv)
     expect(revoked.status).toBe(200)
     expect(await validateApiCredential(env.AQUILLA_PG, token.access_token, undefined, RESOURCE)).toBeNull()
+  })
+
+  it("rejects an expired token and accepts a fresh connection", async () => {
+    const jwt = await seed()
+    async function connect() {
+      const { code } = await approveFor(jwt)
+      const response = await redeem(tokenFields(code))
+      expect(response.status).toBe(200)
+      return ((await response.json()) as { access_token: string }).access_token
+    }
+    const first = await connect()
+    await env.AQUILLA_PG.prepare("UPDATE api_credentials SET expires_at = now() - interval '1 second'").run()
+    expect(await validateApiCredential(env.AQUILLA_PG, first, undefined, RESOURCE)).toBeNull()
+    expect(await validateApiCredential(env.AQUILLA_PG, await connect(), undefined, RESOURCE)).not.toBeNull()
   })
 
   it("treats a replayed code as a leak: refuses it and revokes the first credential", async () => {
@@ -377,7 +396,7 @@ describe("OAuth organization grants across real consumers (AQU-1529)", () => {
     const cred = (await validateApiCredential(env.AQUILLA_PG, token, undefined, RESOURCE))!
     expect(cred.orgIds).toEqual(["10", "11"])
     expect((await listOrgsForCredential(env.AQUILLA_PG, cred)).map((org) => org.id)).toEqual(["10", "11"])
-    expect((await listProjectsForCredential(env.AQUILLA_PG, cred)).map((project) => project.id).sort()).toEqual(["beta", "p"])
+    expect((await listProjectsForCredential(env.AQUILLA_PG, cred)).projects.map((project) => project.id).sort()).toEqual(["beta", "p"])
     for (const project of ["p", "beta"]) {
       expect((await scopeCredentialToProject(env, cred, project)).ok).toBe(true)
       await expect(assertCredentialScope(env.AQUILLA_PG, cred, project)).resolves.toBeDefined()
@@ -405,7 +424,7 @@ describe("OAuth organization grants across real consumers (AQU-1529)", () => {
     expect(cred.orgIds).toEqual(["10"])
     expect((await scopeCredentialToProject(env, cred, "beta")).ok).toBe(false)
     await expect(assertCredentialScope(env.AQUILLA_PG, cred, "beta")).rejects.toMatchObject({ code: "scope_denied" })
-    expect((await listProjectsForCredential(env.AQUILLA_PG, cred)).map((project) => project.id)).toEqual(["p"])
+    expect((await listProjectsForCredential(env.AQUILLA_PG, cred)).projects.map((project) => project.id)).toEqual(["p"])
   })
 
   // [Pen test] Auth & session mgmt (2026-10-05, OPS-43). The test above covers
@@ -764,4 +783,55 @@ describe("AQU-2504 connector support access", () => {
     const withoutOrgs = await consent("decision", { ...(await authorizeParams()), approve: true }, jwt)
     expect(withoutOrgs.status).toBe(400)
   })
+})
+
+async function resetAlice() {
+  await env.AQUILLA_PG.prepare(
+    "INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES (1, ?, now() + interval '1 hour')",
+  ).bind(await sha256Hex("reset-link")).run()
+  const response = await app.request("/api/v2/auth/password-reset/reset", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "alice", token: "reset-link", new_password: "Replacement-password-123!" }),
+  }, env)
+  expect(response.status).toBe(200)
+}
+
+it("withdraws both an existing OAuth connection and an uncollected code during recovery", async () => {
+  const jwt = await seed()
+  const issued = await approveFor(jwt)
+  const token = await (await redeem(tokenFields(issued.code))).json() as { access_token: string }
+  const pending = await approveFor(jwt)
+  expect(await validateApiCredential(env.AQUILLA_PG, token.access_token, undefined, RESOURCE)).not.toBeNull()
+  await resetAlice()
+  expect(await validateApiCredential(env.AQUILLA_PG, token.access_token, undefined, RESOURCE)).toBeNull()
+  expect(await (await redeem(tokenFields(pending.code))).json()).toEqual({ error: "invalid_grant" })
+})
+
+it("cancels in-flight consent when account recovery invalidates its session", async () => {
+  const jwt = await seed()
+  // Complete the reset while the approval is waiting on client metadata.
+  fetchSpy.mockImplementationOnce(async () => {
+    await resetAlice()
+    return Response.json(clientDocument)
+  })
+  const response = await consent("decision", {
+    ...(await authorizeParams()), approve: true, org_ids: ["10"],
+  }, jwt)
+  expect(fetchSpy).toHaveBeenCalled()
+  expect(await env.AQUILLA_PG.prepare("SELECT status FROM mcp_oauth_codes WHERE user_id = '1'").first()).toBeNull()
+  expect(response.status).toBe(401)
+})
+
+it("still returns a redeemable grant if pruning unrelated old codes fails", async () => {
+  const jwt = await seed()
+  const db = env.AQUILLA_PG
+  const prepare = db.prepare.bind(db)
+  const spy = vi.spyOn(db, "prepare").mockImplementation(sql => {
+    if (sql.includes("DELETE FROM mcp_oauth_codes WHERE expires_at")) throw new Error("pruning unavailable")
+    return prepare(sql)
+  })
+  try {
+    const { code } = await approveFor(jwt)
+    expect((await redeem(tokenFields(code))).status).toBe(200)
+  } finally { spy.mockRestore() }
 })

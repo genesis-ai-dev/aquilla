@@ -34,6 +34,7 @@ function report(over: Partial<DevAudioCopyReport> = {}): DevAudioCopyReport {
     copied: 0,
     copiedBytes: 0,
     originals: { referenced: 0, alreadyInDev: 0, copied: 0, outsidePrefix: 0 },
+    revisions: { referenced: 0, alreadyInDev: 0, copied: 0, outsidePrefix: 0 },
     missingInProd: [],
     failed: [],
     skippedUnrecognized: 0,
@@ -85,6 +86,7 @@ describe("which projects the copy owes media to", () => {
     // what its export reads.
     expect(sql).toMatch(/FROM artifacts\s+WHERE r2_key IS NOT NULL/)
     expect(sql).toMatch(/FROM file_source_blobs\s+WHERE r2_key IS NOT NULL/)
+    expect(sql).toMatch(/FROM file_revisions\s+WHERE manifest_r2_key IS NOT NULL/)
     expect(sql).toMatch(/FROM diarization_jobs/)
     expect(sql).toMatch(/project_settings/)
     expect(sql).toMatch(/designPreviewAudioId/)
@@ -208,6 +210,7 @@ describe("running across every project", () => {
             copied: 3,
             copiedBytes: 300,
             originals: { referenced: 2, alreadyInDev: 1, copied: 1, outsidePrefix: 0 },
+            revisions: { referenced: 3, alreadyInDev: 1, copied: 2, outsidePrefix: 0 },
             missingInProd: ["gone"],
             failed: [{ key: "k", error: "boom" }],
           })
@@ -226,6 +229,9 @@ describe("running across every project", () => {
     expect(result.originalsReferenced).toBe(4)
     expect(result.originalsAlreadyInDev).toBe(2)
     expect(result.originalsCopied).toBe(2)
+    expect(result.revisionsReferenced).toBe(6)
+    expect(result.revisionsAlreadyInDev).toBe(2)
+    expect(result.revisionsCopied).toBe(4)
     expect(result.missingInProd).toBe(2)
     expect(result.failedObjects).toBe(2)
   })
@@ -321,6 +327,7 @@ describe("the run-page summary", () => {
             copied: 3,
             copiedBytes: 1_500_000,
             originals: { referenced: 2, alreadyInDev: 1, copied: 1, outsidePrefix: 0 },
+            revisions: { referenced: 3, alreadyInDev: 1, copied: 2, outsidePrefix: 0 },
             missingInProd: ["gone"],
           }),
         now: () => 0,
@@ -338,6 +345,9 @@ describe("the run-page summary", () => {
       "source originals referenced | 2",
       "source originals already in dev | 1",
       "source originals copied | 1",
+      "revision manifests referenced | 3",
+      "revision manifests already in dev | 1",
+      "revision manifests copied | 2",
       "missing in prod",
       "failed objects",
       "failed projects",
@@ -400,6 +410,9 @@ describe("the run-page summary", () => {
       originalsReferenced: 0,
       originalsAlreadyInDev: 0,
       originalsCopied: 0,
+      revisionsReferenced: 0,
+      revisionsAlreadyInDev: 0,
+      revisionsCopied: 0,
       missingInProd: 0,
       failedObjects: 0,
       durationMs: 125_000,

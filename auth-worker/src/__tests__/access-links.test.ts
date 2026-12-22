@@ -10,12 +10,27 @@ function jwtSub(token: string): string {
   return payload.sub as string
 }
 
-async function seedProjectWithCreator(projectId: string, creatorId: number, creator: string) {
+async function seedProjectWithCreator(
+  projectId: string,
+  creatorId: number,
+  creator: string,
+  options?: { grantOwner?: boolean },
+) {
   await seedUser(creatorId, creator)
   await env.AQUILLA_PG.prepare(
     "INSERT INTO projects (id, name, org_id, created_by) VALUES (?, ?, NULL, ?)",
   )
     .bind(projectId, "Test", creatorId)
+    .run()
+  // AQU-2357: creation writes this Owner row. created_by is history and
+  // grants nothing, so a fixture that stops at the project row has no access.
+  // The footprint test opts out: created_by still marks an account that has
+  // created a project, and that mark is not a role.
+  if (options?.grantOwner === false) return
+  await env.AQUILLA_PG.prepare(
+    "INSERT INTO project_members (project_id, user_id, role_level, granted_by) VALUES (?, ?, 700, ?)",
+  )
+    .bind(projectId, creatorId, creatorId)
     .run()
 }
 
@@ -64,7 +79,20 @@ describe("POST /api/v2/access-links (mint)", () => {
       .bind(body.token)
       .first<{ pin_hash: string }>()
     expect(row?.pin_hash.startsWith("scrypt:")).toBe(true)
-    expect(row?.pin_hash).not.toContain("4821")
+    // Asserted on the hash's own three sections, NOT with
+    // `expect(pin_hash).not.toContain("4821")`, which is what this line was
+    // until the OPSEC pass of 2026-12-07 caught it failing at random in a
+    // full `auth-worker` run. The digest is 128 random hex characters, so a
+    // four-digit PIN turns up somewhere inside it about once in 520 runs
+    // (~125 positions x 16^-4) — a real flake in a required shard, and the
+    // assertion proved nothing either way: a hash legitimately contains
+    // arbitrary digit runs, and one containing none would still be a hash.
+    // The property worth pinning is that nothing stored IS the PIN.
+    const [scheme, salt, digest] = (row?.pin_hash ?? "").split("$")
+    expect(scheme?.startsWith("scrypt:")).toBe(true)
+    expect(salt).toBeTruthy()
+    expect(digest).toMatch(/^[0-9a-f]{128}$/)
+    expect([row?.pin_hash, scheme, salt, digest]).not.toContain("4821")
 
     // Membership was ensured for the bound account so it can read on arrival.
     const member = await env.AQUILLA_PG.prepare(
@@ -151,7 +179,9 @@ describe("POST /api/v2/access-links (mint)", () => {
 
   it("rejects a target who owns another project through the creator fallback alone", async () => {
     await seedProjectWithCreator("proj-1", 1, "alice")
-    await seedProjectWithCreator("proj-theirs", 2, "bob") // no project_members row for bob
+    // No Owner row. created_by grants bob nothing, and it is still a
+    // footprint: this account created a project, so it is not a fresh translator.
+    await seedProjectWithCreator("proj-theirs", 2, "bob", { grantOwner: false })
 
     const res = await mintLink("proj-1", "alice", { projectId: "proj-1", userId: 2, pin: "4821" })
     expect(res.status).toBe(403)
@@ -271,24 +301,31 @@ describe("POST /api/v2/access-links/:token/redeem", () => {
     expect(row?.locked_until).not.toBeNull()
   })
 
-  it("counts every failed attempt exactly once under concurrent guesses (no lost updates)", async () => {
-    // [Pen test] Auth & session mgmt (2026-07-27): the old read-then-write
-    // (SELECT failed_attempts, then UPDATE with the value read earlier) let
-    // parallel guesses race the counter — several requests could read the
-    // same value before any of them wrote the increment back, undercounting
-    // failures. Firing N concurrent wrong-PIN redemptions must land exactly N
-    // increments.
+  it("compares at most five guesses when many are sent together", async () => {
+    // [Pen test] Auth & session (2026-12-07): the lock was judged from the row
+    // read before the slow hash and the failure counted after it, so guesses
+    // sent together were all compared — the counter reached N, which is what
+    // this test used to assert, and the five-guess lock stopped none of them.
+    // Each guess is now charged, and the lock re-read, before it is compared.
     const token = await setup("4821")
-    const N = 8
+    const N = 8 // the test pool allows eight statements in flight
     const results = await Promise.all(Array.from({ length: N }, () => redeem(token, "0000")))
     for (const r of results) expect(r.status).toBe(401)
 
     const row = await env.AQUILLA_PG.prepare(
-      "SELECT failed_attempts FROM project_access_links WHERE token = ?",
+      "SELECT failed_attempts, locked_until FROM project_access_links WHERE token = ?",
     )
       .bind(token)
-      .first<{ failed_attempts: number }>()
-    expect(row?.failed_attempts).toBe(N)
+      .first<{ failed_attempts: number; locked_until: string | null }>()
+    expect(row?.failed_attempts).toBe(5)
+    expect(row?.locked_until).not.toBeNull()
+  })
+
+  it("does not let the right PIN through alongside a burst of wrong ones once the lock trips", async () => {
+    const token = await setup("4821")
+    for (let i = 0; i < 5; i++) expect((await redeem(token, "0000")).status).toBe(401)
+    const results = await Promise.all(Array.from({ length: 6 }, () => redeem(token, "4821")))
+    for (const r of results) expect(r.status).toBe(401)
   })
 
   it("revokes the link once lifetime failures hit the cap, even after lockouts expire", async () => {

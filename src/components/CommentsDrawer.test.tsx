@@ -101,6 +101,14 @@ describe("CommentsDrawer — comment input gating (AQU-427)", () => {
     renderDrawer(makeProject(null))
     expect(screen.getByRole("textbox")).toBeInTheDocument()
   })
+
+  it("AQU-2675: a git-imported project says git, not a role it doesn't have", () => {
+    renderDrawer({
+      ...makeProject(null),
+      permissions: { source: "gitlab", canEditContent: false, canEditComments: false, canResolveComments: false, canPush: false },
+    })
+    expect(screen.getByTestId("comments-drawer-denial")).toHaveTextContent("Read-only (imported from Git)")
+  })
 })
 
 describe("CommentsDrawer — the new-thread field has a real accessible name", () => {
@@ -118,7 +126,7 @@ describe("CommentsDrawer — the new-thread field has a real accessible name", (
   it("keeps the placeholder as an additional hint", () => {
     renderDrawer(makeProject(ROLE.COMMENTER))
     expect(screen.getByRole("textbox", { name: "New thread" }))
-      .toHaveAttribute("placeholder", "Leave a comment...")
+      .toHaveAttribute("placeholder", "Leave a comment…")
     expect(screen.getByRole("button", { name: "Post" })).toHaveAttribute("data-variant", "outline")
   })
 })

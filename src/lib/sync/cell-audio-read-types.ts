@@ -2,6 +2,7 @@
 // response (sync-worker/src/events/cell-audio-read-route.ts).
 
 import { GENERATED_VOICE_SLOT, RECORDING_SLOT } from "@/lib/timeline/track-slots"
+import type { GainPoint } from "@/lib/audio/volume-line"
 
 export interface AudioAttachmentOut {
   audioId: string
@@ -42,6 +43,16 @@ export interface AudioAttachmentOut {
   gainDb?: number | null
   fadeInMs?: number | null
   fadeOutMs?: number | null
+  /** AQU-2668 (0233): the clip's volume line; absent = flat at `gainDb`. */
+  gainPoints?: GainPoint[] | null
+  /** AQU-2664 (0211): the recording's loudness (LUFS) and true peak (dBTP),
+   *  measured once; and the target it is evened out to. Absent = none. */
+  loudnessLufs?: number | null
+  truePeakDb?: number | null
+  /** The window of the recording the reading measured, ms. */
+  loudnessFromMs?: number | null
+  loudnessToMs?: number | null
+  evenTargetLufs?: number | null
   /** SUB-48: set by the optimistic overlay while this clip's event is still
    *  sitting in the outbox — i.e. saved on this device but not yet at the
    *  server. Never sent by the server; UI renders a "saving…" hint from it so
@@ -78,6 +89,12 @@ export interface AudioAttachmentOut {
    */
   validatorDecidedTs?: Record<string, number>
   /**
+   * AQU-2733: which of `validators` is the recorder's vote the app cast for
+   * them when the take was made — not a person's verdict, so the transcript
+   * check does not count it. Absent: none (or a worker that predates it).
+   */
+  autoValidators?: string[]
+  /**
    * 'dub' is somebody's translation of this line. 'source' is the shared
    * programme audio an import attached — it sits SELECTED in the recording
    * slot on every cell of a media file, so "selected" alone can never mean "a
@@ -101,8 +118,15 @@ export interface AudioAttachmentOut {
   /** 0186 (two-step transcription): what ASR heard, kept through corrections. */
   asrText?: string | null
   asrModel?: string | null
+  /** AQU-2698: the model that made this take's audio (an ElevenLabs model id).
+   *  Absent for a recording, another engine's take, or one made before 0227. */
+  voiceModel?: string | null
   /** Provenance of an AI cleanup while the transcript is still the AI's. */
   transcriptAi?: { model: string; at: number; changes: number } | null
+  /** AQU-2733: whose words the transcript is: true when a person saved
+   *  them, false when a transcription or an AI cleanup wrote them, absent when
+   *  unknown (written before migration 0217). */
+  transcriptByPerson?: boolean
 }
 
 /** AQU-1767: the piece group a take belongs to — its root's id. */

@@ -120,13 +120,55 @@ describe("cell-audio projection", () => {
     expect(a[13]).toBe(JSON.stringify([{ word: "hi", t0: 0, t1: 0.5, start: 0, end: 2 }]))
     // 0186: asr_text, asr_model, transcript_ai — unset on a plain attach.
     expect(a.slice(14, 17)).toEqual([null, null, null])
-    expect(a[17]).toBe("evt-audio-1") // event_id
-    expect(a[18]).toBe(100) // created_ts = serverTs
-    expect(a[19]).toBe("dub") // role — nothing said 'source'
+    // AQU-2733: transcript_by_person — words with no person's mark are the machine's.
+    expect(a[17]).toBe(false)
+    // AQU-2698: voice_model — unset when the attach names no model.
+    expect(a[18]).toBeNull()
+    expect(a[19]).toBe("evt-audio-1") // event_id
+    expect(a[20]).toBe(100) // created_ts = serverTs
+    expect(a[21]).toBe("dub") // role — nothing said 'source'
     // AQU-1591: lane_id's resolve subquery binds (project, role, role, tag).
-    expect(a.slice(21, 25)).toEqual(["p1", "dub", "dub", ""])
+    expect(a.slice(23, 27)).toEqual(["p1", "dub", "dub", ""])
     // AQU-1767: piece_of, last — null unless the attach is a piece being born.
-    expect(a.slice(25)).toEqual([null])
+    expect(a.slice(27)).toEqual([null])
+  })
+
+  // AQU-2698. WHY: a take was labelled with the model its voice uses today, so
+  // choosing another model relabelled takes already made. The take now keeps
+  // the model that made it. The transcription re-attaches every take ~800ms
+  // after it is saved and names no model: that must not erase it. A re-attach
+  // that swaps the audio is a different recording and takes what it states.
+  it("attach: keeps the model that made the take through re-attaches of the same audio", () => {
+    const { db, recorded } = makeRecordingDb()
+    buildEventProjectionStmts(
+      db,
+      makeEvent("cell.audio.attach", {
+        audioId: "audio-tts-1.mp3",
+        url: "frontier-audio://audio-tts-1.mp3",
+        slot: "generatedVoice",
+        voiceId: "mazen",
+        voiceModel: "eleven_v3",
+      }),
+      [],
+    )
+    const insert = recorded.find((s) => s.sql.includes("INSERT INTO cell_audio"))!
+    expect(insert.args[18]).toBe("eleven_v3")
+    expect(insert.sql).toContain(
+      "voice_model = CASE WHEN cell_audio.url IS DISTINCT FROM excluded.url THEN excluded.voice_model " +
+        "ELSE COALESCE(cell_audio.voice_model, excluded.voice_model) END",
+    )
+  })
+
+  it("attach: a model that is not a plain id is not stored", () => {
+    for (const voiceModel of ["", "x".repeat(65), "eleven v3; DROP", 3, { id: "eleven_v3" }]) {
+      const { db, recorded } = makeRecordingDb()
+      buildEventProjectionStmts(
+        db,
+        makeEvent("cell.audio.attach", { audioId: "a.mp3", url: "frontier-audio://a.mp3", slot: "generatedVoice", voiceModel }),
+        [],
+      )
+      expect(recorded.find((s) => s.sql.includes("INSERT INTO cell_audio"))!.args[18]).toBeNull()
+    }
   })
 
   it("attach: binds NULL for optional fields the payload omits", () => {
@@ -256,6 +298,10 @@ describe("cell-audio projection", () => {
     const clear = recorded.find((s) => s.sql.startsWith("UPDATE cell_audio SET transcript_ai = NULL"))
     expect(clear?.sql).toContain("role = 'source'")
     expect(clear?.args).toEqual(["p1", "f1", "c1"])
+    // AQU-2733 review (Nov 28): and the words are now a person's.
+    const mine = recorded.find((s) => s.sql.startsWith("UPDATE cell_audio SET transcript_by_person = true"))
+    expect(mine?.sql).toContain("role = 'source'")
+    expect(mine?.args).toEqual(["p1", "f1", "c1"])
   })
 
   // 2026-08-14: this test used to assert the OPPOSITE — that trims stayed a
@@ -459,6 +505,7 @@ interface AudioRow {
   timings_json: string | null
   selected: number
   created_ts: number
+  voice_model?: string | null
 }
 function makeReadDb(rows: AudioRow[]) {
   return {
@@ -508,6 +555,7 @@ describe("GET /api/v1/projects/:p/files/:f/audio-attachments", () => {
         cell_id: "c1", audio_id: "gen1.wav", slot: "generatedVoice", url: "frontier-audio://gen1.wav",
         mime_type: "audio/wav", voice_id: "v1", reference_audio_id: "ref1.webm", duration_ms: 2000,
         timings_json: JSON.stringify([{ word: "x", t0: 0, t1: 1, start: 0, end: 1 }]), selected: 1, created_ts: 2,
+        voice_model: "eleven_v3",
       },
       {
         cell_id: "c2", audio_id: "rec2.webm", slot: "recording", url: "frontier-audio://rec2.webm",
@@ -531,6 +579,9 @@ describe("GET /api/v1/projects/:p/files/:f/audio-attachments", () => {
     expect(body.cells.c1.selectedAudioId).toBe("rec1.webm")
     expect(body.cells.c1.selectedGeneratedVoiceAudioId).toBe("gen1.wav")
     expect(body.cells.c1.audioTimings["gen1.wav"]).toEqual([{ word: "x", t0: 0, t1: 1, start: 0, end: 1 }])
+    // AQU-2698: the model that made a take rides along; a take with none says nothing.
+    expect(body.cells.c1.attachments["gen1.wav"]).toMatchObject({ voiceModel: "eleven_v3" })
+    expect(body.cells.c1.attachments["rec1.webm"]).not.toHaveProperty("voiceModel")
     // c2's only clip is unselected → both selections null.
     expect(body.cells.c2.selectedAudioId).toBeNull()
     expect(body.cells.c2.selectedGeneratedVoiceAudioId).toBeNull()

@@ -24,7 +24,12 @@ describe("scrolling a book's table into another chapter (AQU-1758)", () => {
   it("the table's chapter report only names the chapter on screen", () => {
     const start = source.indexOf("const handleTableChapterChange = useCallback(")
     expect(start).toBeGreaterThan(-1)
-    const body = source.slice(start, source.indexOf("\n  }, [])", start))
+    // Stop at this callback. The next one, handleChapterPicked, is the pick
+    // that may end playback; a scroll must not.
+    const end = source.indexOf("\n  }, [", start)
+    expect(end).toBeGreaterThan(start)
+    const body = source.slice(start, end)
+    expect(body).toContain("viewChapterKeyRef.current = { fileId: activeFileId ?? null, key }")
     expect(body).toContain("setChosenScopeKey(key)")
     expect(body).not.toMatch(/stopQueue|startQueue|applyChapterPick/)
   })
@@ -36,12 +41,26 @@ describe("scrolling a book's table into another chapter (AQU-1758)", () => {
     expect(offenders.map((e) => e.deps)).toEqual([])
   })
 
-  it("lays every chapter on the timeline", () => {
-    const start = source.indexOf("const timelineCells = ")
+  it("lays every chapter on the timeline until split into milestones", () => {
+    const start = source.indexOf("const timelineCells = useMemo(")
     expect(start).toBeGreaterThan(-1)
-    const line = source.slice(start, source.indexOf("\n", start))
-    expect(line).toContain("timelineLines")
-    expect(line).not.toContain("scopeCells")
+    const body = source.slice(start, source.indexOf("\n  )", start))
+    expect(body).toContain("timelineCellsForMilestoneSplit(timelineLines")
+    expect(body).toContain("split: splitByMilestone")
+    expect(body).not.toContain("scopeCells")
+  })
+
+  // Sam, Dec 7: the play bar's "Play through" switch decides, split or not.
+  // Off, a chapter or milestone plays out and Play stops; on, Play turns the
+  // page and goes on.
+  it("Play through decides whether a chapter or milestone that plays out goes on", () => {
+    const start = source.indexOf("useEffect(() => onQueueRanOut(")
+    expect(start).toBeGreaterThan(-1)
+    const body = source.slice(start, source.indexOf("\n  }), [])", start))
+    // One switch, off by default (Sam, Dec 7); on, carryPlayAllOn turns the page.
+    expect(body).toContain("if (!getPlayThrough()) return")
+    expect(body).toContain("carryPlayAllOn(chapterRunRef.current")
+    expect(body).toContain("setChosenScopeKey(next.key)")
   })
 
   it("a chapter pick eases the open media timeline the way the text eases", () => {

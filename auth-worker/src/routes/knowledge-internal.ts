@@ -6,7 +6,8 @@
 //
 // Why the Agent API's knowledge routes land here rather than being reimplemented
 // in sync-worker: the knowledge base is auth-worker's end to end — the extension
-// allowlist and the docx/pdf text extraction (routes/parse-document.ts), the
+// allowlist and the docx text extraction (routes/parse-document.ts; PDFs are
+// read in the app's browser and refused here, AQU-2551), the
 // PageIndex indexing job that holds the OpenRouter key (lib/knowledge/
 // index-doc.ts), and the `kb/…` R2 layout. A second uploader in sync-worker
 // would fork extraction and leave every agent-uploaded doc at index_status
@@ -28,9 +29,11 @@ import { ROLE } from "../types"
 import { secureCompare } from "../utils/secure-compare"
 import { handleUpload } from "./knowledge"
 import { resolveProjectRoleShared } from "../../../db/shared/project-roles"
-import { listProjectDocsWithNodeCounts } from "../../../db/shared/knowledge"
+import { isKnowledgeDocType, listProjectDocsWithNodeCounts } from "../../../db/shared/knowledge"
 
 const knowledgeInternal = new Hono<AuthHonoEnv>()
+
+const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 type ErrorCode = "not_found" | "permission_denied" | "validation_failed" | "job_failed"
 
@@ -94,7 +97,20 @@ async function gate(
 knowledgeInternal.post("/projects/:projectId/knowledge", async (c) => {
   const gated = await gate(c, ROLE.PROJECT_LEAD)
   if (!gated.ok) return gated.res
-  return handleUpload(c, { projectId: gated.projectId }, gated.createdBy)
+  // AQU-2968: an approved AddKnowledgeDocument plan sends its document id and type.
+  const docId = c.req.header("x-doc-id")?.trim()
+  if (docId && !UUID_RE.test(docId)) {
+    return errorJson(c, "validation_failed", "x-doc-id must be a UUID", 400)
+  }
+  const docType = c.req.header("x-doc-type")?.trim()
+  if (docType && !isKnowledgeDocType(docType)) {
+    return errorJson(c, "validation_failed", "x-doc-type is not a known document type", 400)
+  }
+  // AQU-2551: "api" — no browser here to read a PDF first, so one is refused.
+  return handleUpload(c, { projectId: gated.projectId }, gated.createdBy, "api", {
+    ...(docId ? { docId } : {}),
+    ...(isKnowledgeDocType(docType) ? { docType } : {}),
+  })
 })
 
 knowledgeInternal.get("/projects/:projectId/knowledge", async (c) => {

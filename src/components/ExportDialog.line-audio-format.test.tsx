@@ -1,5 +1,5 @@
-// AQU-1575: Audio by line can write every take as 16-bit / 48 kHz / mono WAV.
-// LOTE's broadcast vendor needs exactly that file. This pins that the choice is
+// AQU-1575: Audio by line can write every take as 16-bit / 48 kHz / mono WAV,
+// the file format a broadcast studio asks for. This pins that the choice is
 // offered wherever Audio by line is, reaches the exporter with a decoder, and is
 // remembered per person and project like the dialog's other choices.
 
@@ -93,7 +93,7 @@ beforeEach(() => {
   } as unknown as ReturnType<typeof useProjectCells>)
   mockByLine.mockResolvedValue({
     blob: new Blob([new Uint8Array([1])], { type: "application/zip" }),
-    files: 2, clips: 2, skipped: 0, untimed: 0, untrimmed: 0,
+    files: 2, clips: 2, skipped: 0, skippedClips: [], untimed: 0, silenced: 0, peakPcmBytes: 0, clipFiles: [],
   })
 })
 

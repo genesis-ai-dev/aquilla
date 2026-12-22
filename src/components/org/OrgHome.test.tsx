@@ -493,8 +493,9 @@ describe("OrgOverview / OrgProjects", () => {
     expect(screen.getAllByText("Come and See").length).toBeGreaterThan(0)
     expect(screen.getByRole("link", { name: "Overview" })).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "Projects" })).toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "Teams" })).toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "Members" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "People & access" })).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Teams" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Members" })).not.toBeInTheDocument()
   })
 
   it("renders both project names from the portfolio", async () => {
@@ -557,10 +558,10 @@ describe("OrgOverview / OrgProjects", () => {
     // The loading template already shows the tile labels, so wait for the
     // template itself to leave rather than for a label to appear.
     await waitFor(() => expect(screen.queryByTestId("org-overview-loading-template")).not.toBeInTheDocument())
-    const projectsStat = projectsRollupStat()
-    expect(within(projectsStat).getByText("2")).toBeInTheDocument()
-    expect(projectsStat).toHaveClass("flex-row-reverse")
-    expect(projectsStat.parentElement).toHaveClass("grid-cols-1")
+    const strip = screen.getByTestId("org-overview-metrics")
+    expect(strip.querySelectorAll("dt")).toHaveLength(7)
+    expect(within(strip).getByText("Projects").nextElementSibling).toHaveTextContent("2")
+    expect(strip.querySelectorAll('[aria-hidden="true"]')).toHaveLength(3)
   })
 
   // AQU-1071: the enterprise billing band is how many active target lanes this
@@ -569,10 +570,10 @@ describe("OrgOverview / OrgProjects", () => {
     renderMemberOverview()
     await waitFor(() => expect(screen.queryByTestId("org-overview-loading-template")).not.toBeInTheDocument())
     const label = screen.getAllByText("Active language lanes").find((el) => !el.closest("nav"))!
-    const tile = label.parentElement?.parentElement
+    const tile = label.parentElement
     if (!tile) throw new Error("lanes tile root not found")
     expect(within(tile).getByText(String(ORG_ACTIVE_LANGUAGES))).toBeInTheDocument()
-    expect(within(tile).getByText("Language lanes")).toBeInTheDocument()
+    expect(within(tile).queryByText("Language lanes")).not.toBeInTheDocument()
   })
 
   it("shows the overdue rollup card and at-risk rows on overview", async () => {
@@ -648,9 +649,11 @@ describe("OrgOverview / OrgProjects", () => {
     renderMemberProjects()
     await waitFor(() => expect(screen.getByText("Legacy Translation")).toBeInTheDocument())
     // Projects page uses OrgProjectsDataTable sortable headers (not ProjectTable's icon headers).
-    for (const name of [/^Translated$/i, /^Validated$/i, /^Audio$/i]) {
+    for (const name of [/^Text$/i, /^Audio$/i]) {
       expect(screen.getByRole("button", { name })).toBeInTheDocument()
     }
+    const legacyRow = screen.getByText("Legacy Translation").closest("tr")!
+    expect(within(legacyRow).getByRole("button", { name: "10% translated, 10% validated" })).toBeInTheDocument()
   })
 
   it("renders the stalled project before the fresh project (attention rank order)", async () => {
@@ -1024,6 +1027,25 @@ describe("OrgHome — project-directory load failure (AQU-883)", () => {
     )
   }
 
+  it("keeps project rows usable while totals load, fail and retry", async () => {
+    const { getPortfolioAggregates, getPortfolio } = await import("@/lib/frontier/portfolio")
+    let rejectSummary!: (reason: Error) => void
+    vi.mocked(getPortfolioAggregates).mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectSummary = reject
+    }))
+    await renderAllOrgs([{ orgId: 1, projects: await getPortfolio("jwt", 1) }])
+    expect(await screen.findByText("Legacy Translation")).toBeVisible()
+    expect(screen.queryByTestId("organizations-panel")).toBeNull()
+
+    await act(async () => rejectSummary(new Error("Summary unavailable")))
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent("Summary unavailable")
+    expect(screen.getByText("Legacy Translation")).toBeVisible()
+    fireEvent.click(within(alert).getByRole("button", { name: /retry/i }))
+    expect(await screen.findByTestId("organizations-panel")).toBeVisible()
+    expect(screen.queryByText("Summary unavailable")).toBeNull()
+  })
+
   // AQU-1488. WHY: a member invited to one project but never to its org read
   // "Projects 0" in these totals beside a table listing that project: the totals
   // asked only for member orgs. The org they hold a project in is asked for too
@@ -1048,7 +1070,9 @@ describe("OrgHome — project-directory load failure (AQU-883)", () => {
     const errorCard = await screen.findByTestId("project-directory-error")
     expect(errorCard).toBeInTheDocument()
     // Member orgs loaded fine, so the org panel must NOT claim a failure...
-    expect(screen.getByText("Come and See")).toBeInTheDocument()
+    // Awaited: the org list and the project directory load apart, and the
+    // error card can land a render before the org rows do.
+    expect(await screen.findByText("Come and See")).toBeInTheDocument()
     // ...and the misleading "No projects yet." must not stand in for the error.
     expect(screen.queryByText("No projects yet.")).not.toBeInTheDocument()
     expect(within(errorCard).getByRole("button", { name: /retry/i })).toBeInTheDocument()

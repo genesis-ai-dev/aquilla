@@ -20,6 +20,7 @@ vi.mock("@/lib/store/transcript-corrections-store", () => ({
 }))
 
 import { clearTranscript, saveTranscript } from "./save"
+import { clearOptimisticShadows, getOptimisticShadows, subscribeAudioAttachments } from "@/lib/audio/audio-attachments-bus"
 
 const attachment = { url: "frontier-audio://a", type: "audio" } as unknown as CodexCellAttachment
 
@@ -114,5 +115,73 @@ describe("a transcript write chooses nothing (AQU-2491)", () => {
     const owner = ownTake()
     await clearTranscript({ projectId: "p1", owner, audioId: owner.selectedAudioId!, attachment, author: "u" })
     expect(attaches[0]).toMatchObject({ timings: [], wordsOnly: true })
+  })
+})
+
+// AQU-2654: a save used to be seen only after the outbox was flushed and the
+// whole file's audio read back. The write itself now tells the audio read what
+// changed on the one take, bound to the event that carries it.
+describe("a transcript write is shown from the write itself (AQU-2654)", () => {
+  const shadowsOf = () => getOptimisticShadows("f1").get("c1") ?? []
+
+  beforeEach(() => {
+    clearOptimisticShadows("f1")
+  })
+
+  it("hands the take's new words to the file's audio read, bound to the queued event", async () => {
+    const seen: string[] = []
+    const stop = subscribeAudioAttachments("f1", () => seen.push("re-read"))
+    const attach = await save(ownTake(), "the household")
+    stop()
+    expect(shadowsOf()).toMatchObject([{
+      kind: "words", audioId: "audio-c1-1700000000-abc", eventId: "evt-1", phase: "queued",
+      words: { timings: attach.timings, transcriptAi: { model: "m", at: 0, changes: 1 } },
+    }])
+    // Nothing asked for the file to be read again.
+    expect(seen).toEqual([])
+  })
+
+  it("a human correction takes the AI mark off, as the server does", async () => {
+    const owner = ownTake()
+    await saveTranscript({ projectId: "p1", owner, audioId: owner.selectedAudioId!, attachment, timings, text: "the house", author: "u" })
+    expect(shadowsOf()).toMatchObject([{ kind: "words", words: { transcriptAi: null } }])
+    expect(shadowsOf()[0]).not.toHaveProperty("words.asrText")
+  })
+
+  it("a clear empties what was heard and the transcript", async () => {
+    const owner = ownTake()
+    await clearTranscript({ projectId: "p1", owner, audioId: owner.selectedAudioId!, attachment, author: "u" })
+    expect(shadowsOf()).toMatchObject([{ kind: "words", eventId: "evt-1", words: { timings: [], asrText: "", transcriptAi: null } }])
+  })
+
+  it("shows nothing when there was nothing to save onto", async () => {
+    const owner = ownTake()
+    expect(await saveTranscript({ projectId: "p1", owner, audioId: owner.selectedAudioId!, attachment, timings: [], text: "x", author: "u" })).toBe(false)
+    expect(shadowsOf()).toEqual([])
+  })
+})
+
+// AQU-2733 review (Nov 27): a person's save says the words are theirs, on the
+// wire and on screen at once; an AI cleanup's never does.
+describe("whose words a save is", () => {
+  beforeEach(() => { attaches.length = 0; clearOptimisticShadows("f1") })
+
+  it("a person's save sends byPerson and shows it at once", async () => {
+    await saveTranscript({ projectId: "p1", owner: ownTake(), audioId: ownTake().selectedAudioId!, attachment, timings, text: "the house", author: "sam" })
+    expect(attaches[0]).toMatchObject({ byPerson: true })
+    const shadow = [...getOptimisticShadows("f1").values()].flat().find((x) => x.kind === "words")
+    expect(shadow && shadow.kind === "words" ? shadow.words.transcriptByPerson : undefined).toBe(true)
+  })
+
+  it("a Revert to what was heard (learn: false) does not", async () => {
+    await saveTranscript({ projectId: "p1", owner: ownTake(), audioId: ownTake().selectedAudioId!, attachment, timings, text: "teh house", author: "sam", learn: false })
+    expect(attaches[0]).not.toHaveProperty("byPerson")
+    const shadow = [...getOptimisticShadows("f1").values()].flat().find((x) => x.kind === "words")
+    expect(shadow && shadow.kind === "words" ? shadow.words.transcriptByPerson : undefined).toBe(false)
+  })
+
+  it("an AI cleanup's save does not", async () => {
+    await saveTranscript({ projectId: "p1", owner: ownTake(), audioId: ownTake().selectedAudioId!, attachment, timings, text: "the house", author: "sam", ai: { model: "m", at: 1, changes: 1 } })
+    expect(attaches[0]).not.toHaveProperty("byPerson")
   })
 })

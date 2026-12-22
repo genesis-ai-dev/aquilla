@@ -529,6 +529,86 @@ export function planUnitShowsWayToWork(
   return planUnitShortfall(u, hasAudio, hasText).worst > 0
 }
 
+/** What "Mark done" pauses to say. See `planDoneCheck`. */
+export interface PlanDoneCheck {
+  /** Work is left (or the unit is empty), so the button asks before it marks. */
+  short: boolean
+  /** The validated share of the medium holding the unit back, 0–100. */
+  validatedPct: number
+  /**
+   * The half the pause names: the medium with work left, or both. An empty
+   * unit names the medium it owes (text where it owes both). Null when the
+   * unit is not short.
+   */
+  shortOn: "text" | "audio" | "both" | null
+  /** Each medium's own validated share, 0–100; 0 for a medium not judged. */
+  textPct: number
+  audioPct: number
+  /** The halves judged: what the file owes, plus what the book holds. */
+  judgesText: boolean
+  judgesAudio: boolean
+}
+
+/**
+ * Should "Mark done" pause to say the unit is short, and by what figure?
+ *
+ * ONE JUDGE WITH THE REST OF THE PANEL: `planUnitShortfall`, asked with the
+ * same per-file `hasAudio` / `hasText` the row, the bars and "Nothing left"
+ * are. The pause used to read the TEXT counts on every unit, so an audio-only
+ * book recorded and validated to its last take was told "Validated is at 0%"
+ * directly under a line saying "Nothing left" (partner report, 2026-11-19):
+ * no text cell validated, in a language that delivers no text. An Audio
+ * language is judged on its recordings, a Text one on its text, and a Text
+ * and audio one on both.
+ *
+ * `validatedPct` is the WORSE medium's share, the same medium `worst` counts.
+ * A unit owing both, with its text finished and its takes at 40%, pauses on
+ * 40 and not on the 100 that is not the reason for the pause.
+ *
+ * On the COUNTS, never a rounded percentage (AQU-1493): 1,194 of 1,200 once
+ * rounded to 100 and went through without a word. An empty unit still pauses.
+ */
+export function planDoneCheck(u: PlanUnit, owesAudio: boolean, owesText = true): PlanDoneCheck {
+  // ONE RULE BOTH WAYS (Sam, Nov 27, Work Review q119): a half is judged when
+  // the file owes it OR the book already holds some of it. AQU-2674 judged a
+  // Text language's book on takes it holds; the mirror judges an Audio
+  // language's book on text it holds, though the board owes no text there.
+  // A book holding none of a half is never judged on it, so a finished
+  // audio-only book still goes straight through (the partner's Leviticus).
+  const hasText = owesText || u.filledCount > 0
+  const hasAudio = owesAudio || planUnitExpectsAudio(u)
+  const f = planUnitShortfall(u, hasAudio, hasText)
+  const textPct = hasText ? planPct(u.validatedCount, u.totalCount) : 0
+  // The count `planUnitShortfall` judges audio on, out of the cue sheet where
+  // there is one.
+  const audioDone = AUDIO_JUDGED_ON_RECORDED ? u.audioCount : u.audioValidatedCount
+  const audioPct = hasAudio ? planPct(audioDone, planAudioTotal(u)) : 0
+  const shares: number[] = []
+  if (hasText) shares.push(textPct)
+  if (hasAudio) shares.push(audioPct)
+  const short = u.totalCount === 0 || f.worst > 0
+  // The same terms the shortfall counts, split by medium, so the words name
+  // the half that is short and never a finished one.
+  const textShort = f.toTranslate + f.toValidate > 0
+  const audioShort = f.toRecord + f.toAudioValidate > 0
+  const shortOn = !short
+    ? null
+    : textShort && audioShort
+      ? "both"
+      : audioShort || (!textShort && hasAudio && !hasText)
+        ? "audio"
+        : "text"
+  return {
+    short,
+    validatedPct: shares.length > 0 ? Math.min(...shares) : 0,
+    shortOn,
+    textPct,
+    audioPct,
+    judgesText: hasText,
+    judgesAudio: hasAudio,
+  }
+}
+
 /**
  * Within a group the soonest deadline is the most urgent, so target date
  * ascending; undated units sort last (they carry no claim about when), then

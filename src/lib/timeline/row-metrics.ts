@@ -120,6 +120,10 @@ export const SLOT_BUTTON_MIN_PX = 16
  * chip beneath — and it is what this function's comment claimed all along
  * while the code did something else.
  *
+ * AQU-2663 (Sam, Nov 19) ends that overhang for an empty line on the Target
+ * audio track: `emptySlotFit` (empty-slot-fit.ts) keeps what the line offers
+ * inside it, shrinking one button to fit, down to SLOT_BUTTON_MIN_PX.
+ *
  * Nothing changes at the default row: 46px of chip gives back exactly the 28px
  * the button was hard-coded to before the vertical zoom existed.
  */
@@ -149,14 +153,6 @@ export function slotIconPx(buttonPx: number): number {
  *  bottom. The sub is the first thing to drop because it is the only decorative
  *  line in the row: it names what the track already says it is. */
 export const MIN_LABEL_SUB_H_PX = 40
-
-/** Below this the speaker button renders compact. At full size it is a 24px box
- *  (4px padding, a 14px glyph, 1px border each side), which in a 28px row
- *  leaves 2px of air and in a 24px row leaves none at all — that is the button
- *  straddling its neighbours in Sam's screenshot. It SHRINKS rather than
- *  disappearing: muting a track is the one thing you reach for while zoomed
- *  out to see many of them at once. */
-export const MIN_SPEAKER_FULL_H_PX = 34
 
 /**
  * AQU-646 stage 4b: a FOLDER row's height. Folders are not tracks (Sam,

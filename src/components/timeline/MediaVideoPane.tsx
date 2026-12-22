@@ -133,6 +133,10 @@ export interface MediaVideoPaneProps {
    *  nothing and mute nothing, silently, and the compiler catching a caller
    *  that forgot is cheaper than finding that out on screen. */
   fileId: string
+  /** The file the film is STORED under, when it is not `fileId`: a Dub plays
+   *  its Subtitles file's film (COMEANDSEE 77.5), and an uploaded film is
+   *  fetched from the file it was uploaded to. Defaults to `fileId`. */
+  filmFileId?: string
   cells: CellData[]
   /** Nonce-keyed seeks from the timeline. Applied unconditionally, because the
    *  queue drops seeks in several ordinary cases (no session, scrubbing into
@@ -228,6 +232,7 @@ export function MediaVideoPane({
   projectId,
   session,
   fileId,
+  filmFileId,
   cells,
   seek,
   togglePlay,
@@ -277,7 +282,7 @@ export function MediaVideoPane({
    *  is rebuilt against the same URL. */
   const [loadAttempt, setLoadAttempt] = useState(0)
   const src = useMediaPictureUrl({
-    src: storedSrc, projectId, fileId, session, retryKey: loadAttempt,
+    src: storedSrc, projectId, fileId: filmFileId ?? fileId, session, retryKey: loadAttempt,
   }) ?? ""
   /**
    * The player. These films are HLS playlists rather than files, which only

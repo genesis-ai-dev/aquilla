@@ -158,7 +158,12 @@ export function AdminConsole() {
   } else if (jwt) {
     body = (
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-h-0 flex-1">
-        <TabsList className="shrink-0 flex-wrap">
+        {/* The tabs wrap on a narrow screen. From `sm` up (tablets and desktops)
+            the pill grows with its rows instead of holding one row's height, so
+            a wrapped tab sits inside it rather than spilling under it (iPad mini
+            portrait wrapped "Invites & links" onto the page). One row is the same
+            32px as before. */}
+        <TabsList className="shrink-0 flex-wrap sm:min-h-8 sm:group-data-horizontal/tabs:h-auto">
           {TABS.map((t) => (
             <TabsTrigger
               key={t.key}

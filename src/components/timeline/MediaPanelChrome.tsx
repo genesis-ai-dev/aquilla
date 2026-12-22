@@ -10,7 +10,7 @@
 // Panels button above the view is the way back.
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react"
-import { AudioWaveform, Expand, FileText, Film, Minus, MoreHorizontal, Shrink } from "lucide-react"
+import { AudioWaveform, Expand, FileText, Film, Link2, Minus, MoreHorizontal, Shrink } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -42,10 +42,10 @@ export function dockKeys() {
   }
 }
 
-export const PANEL_ICON: Record<DockPanel, typeof Film> = { film: Film, text: FileText, station: AudioWaveform }
+export const PANEL_ICON: Record<DockPanel, typeof Film> = { film: Film, text: FileText, station: AudioWaveform, references: Link2 }
 
 /** ⌥n for each panel (⌥1 is the timeline). */
-export const PANEL_KEY: Record<DockPanel, number> = { film: 2, text: 3, station: 4 }
+export const PANEL_KEY: Record<DockPanel, number> = { film: 2, text: 3, station: 4, references: 5 }
 
 /**
  * A panel's own items for its area's ⋯ menu, under the heading and Move to
@@ -65,7 +65,9 @@ export function usePanelNames() {
           ? t("editor.dock.film")
           : p === "station"
             ? t("editor.station.title")
-            : t("editor.timeline.textPaneTitle"),
+            : p === "references"
+              ? t("editor.references.title")
+              : t("editor.timeline.textPaneTitle"),
     area: (a: DockArea) => (a === "ll" ? t("editor.dock.bottomLeft") : t("editor.dock.bottomRight")),
   }
 }
@@ -89,9 +91,23 @@ export function regionControls(dock: MediaDock, region: DockRegion): RegionLayou
   }
 }
 
-const ICON_BTN = "text-muted-foreground hover:text-foreground"
+/** q330 (Sam, Dec 20): 32 px squares on touch screens, drawn that size (an
+ *  area's header grows to hold them: `MediaAreaStrip`). */
+const ICON_BTN = "text-muted-foreground hover:text-foreground pointer-coarse:size-8"
+/**
+ * The timeline corner's squares. The corner shares the ruler's 28 px row, which
+ * is the coordinate frame every drop line and lift offset is measured in, so on
+ * touch screens these stay drawn at 24 px and take taps over a 32 px square
+ * around them instead (the hit-area pattern CellAudioPlayControl uses), with
+ * room between them so no two take the same tap. Narrow track names (`compact`)
+ * have room for only two: taps there grow 32 px tall, not sideways.
+ */
+const CORNER_TOUCH = "relative pointer-coarse:after:absolute pointer-coarse:after:-inset-1 pointer-coarse:after:content-['']"
+const CORNER_TOUCH_COMPACT = "relative pointer-coarse:after:absolute pointer-coarse:after:-inset-y-1 pointer-coarse:after:inset-x-0 pointer-coarse:after:content-['']"
 /** The corner squares' look, for the timeline corner's other buttons (its +). */
-export const CORNER_ICON_BTN = ICON_BTN
+export const CORNER_ICON_BTN = `text-muted-foreground hover:text-foreground ${CORNER_TOUCH}`
+const CORNER_ICON_BTN_COMPACT = `text-muted-foreground hover:text-foreground ${CORNER_TOUCH_COMPACT}`
+const cornerBtn = (compact: boolean) => (compact ? CORNER_ICON_BTN_COMPACT : CORNER_ICON_BTN)
 
 /**
  * Full screen (or Restore), Fold, and the ⋯ the caller builds — in that order,
@@ -105,6 +121,7 @@ export function PanelControlButtons({
   foldTip,
   compact = false,
   leading,
+  inCorner = false,
 }: {
   region: DockRegion
   controls: RegionLayoutControls
@@ -115,21 +132,27 @@ export function PanelControlButtons({
   compact?: boolean
   /** Before Full screen: the timeline corner's + (Add track, board 55). */
   leading?: ReactNode
+  /** In the timeline corner (the ruler's row): touch taps grow, the squares do not. */
+  inCorner?: boolean
 }) {
+  const btn = inCorner ? cornerBtn(compact) : ICON_BTN
   const t = useT()
   const keys = dockKeys()
   const fullTip = controls.isFull
     ? t("editor.dock.restoreTip", { keys: keys.restore })
     : t("editor.dock.fullScreenTip", { keys: keys.full })
   return (
-    <div className="ms-auto flex shrink-0 items-center gap-px" data-testid={`dock-controls-${region}`}>
+    <div
+      className={cn("ms-auto flex shrink-0 items-center gap-px", inCorner && !compact && "pointer-coarse:gap-2")}
+      data-testid={`dock-controls-${region}`}
+    >
       {leading}
       <AppTooltip content={fullTip}>
         <Button
           type="button"
           variant="ghost"
           size="icon-xs"
-          className={ICON_BTN}
+          className={btn}
           aria-label={fullTip}
           aria-pressed={controls.isFull}
           data-testid={`dock-full-${region}`}
@@ -144,7 +167,7 @@ export function PanelControlButtons({
             type="button"
             variant="ghost"
             size="icon-xs"
-            className={ICON_BTN}
+            className={btn}
             aria-label={foldTip}
             data-testid={`dock-fold-${region}`}
             onClick={controls.onFold}
@@ -159,7 +182,7 @@ export function PanelControlButtons({
 }
 
 /** The ⋯ trigger, the same 24 px square as its neighbours. */
-function MoreTrigger({ tip, testId }: { tip: string; testId: string }) {
+function MoreTrigger({ tip, testId, className = ICON_BTN }: { tip: string; testId: string; className?: string }) {
   return (
     <AppTooltip content={tip}>
       <DropdownMenuTrigger
@@ -168,7 +191,7 @@ function MoreTrigger({ tip, testId }: { tip: string; testId: string }) {
             type="button"
             variant="ghost"
             size="icon-xs"
-            className={ICON_BTN}
+            className={className}
             aria-label={tip}
             data-testid={testId}
           >
@@ -302,7 +325,7 @@ export function TimelineMenu({
   const keys = dockKeys()
   return (
     <DropdownMenu>
-      <MoreTrigger tip={t("editor.dock.timelineMoreTip")} testId="dock-more-tl" />
+      <MoreTrigger tip={t("editor.dock.timelineMoreTip")} testId="dock-more-tl" className={cornerBtn(compact)} />
       <DropdownMenuContent align="start" className="w-72">
         <DropdownMenuGroup>
           <DropdownMenuLabel className="text-[11px] uppercase tracking-wide">{t("editor.timeline.title")}</DropdownMenuLabel>
@@ -336,10 +359,11 @@ export function MediaAreaStrip({ dock, area }: { dock: MediaDock; area: DockArea
   return (
     <div
       data-testid={`dock-strip-${area}`}
-      className="flex h-6 shrink-0 items-center gap-1 border-b border-border bg-muted/30 ps-1.5 pe-1"
+      // q330: 32 px tall on touch screens, to hold the 32 px squares.
+      className="flex h-6 shrink-0 items-center gap-1 border-b border-border bg-muted/30 ps-1.5 pe-1 pointer-coarse:h-9"
     >
       <Tabs value={active} onValueChange={(v) => dock.activate(v as DockPanel)}>
-        <TabsList className="h-5 gap-0.5 bg-transparent p-0">
+        <TabsList className="h-5 gap-0.5 bg-transparent p-0 pointer-coarse:h-8">
           {tabs.map((panel) => {
             const Icon = PANEL_ICON[panel]
             const n = PANEL_KEY[panel]
@@ -354,7 +378,7 @@ export function MediaAreaStrip({ dock, area }: { dock: MediaDock; area: DockArea
                     e.dataTransfer.effectAllowed = "move"
                   }}
                   onDoubleClick={() => dock.toggleFull(area)}
-                  className="h-5 gap-1 rounded-[5px] px-1.5 py-0 text-[11.5px] font-semibold data-active:shadow-sm data-active:ring-1 data-active:ring-border [&_svg:not([class*='size-'])]:size-3.5"
+                  className="h-5 gap-1 rounded-[5px] px-1.5 py-0 pointer-coarse:h-8 text-[11.5px] font-semibold data-active:shadow-sm data-active:ring-1 data-active:ring-border [&_svg:not([class*='size-'])]:size-3.5"
                 >
                   <Icon />
                   {names.panel(panel)}
@@ -403,7 +427,7 @@ export function useAreaDrop(dock: MediaDock, area: DockArea) {
     const onDrop = (e: DragEvent) => {
       setOver(false)
       const panel = e.dataTransfer?.getData(DRAG_TYPE)
-      if (panel !== "film" && panel !== "text" && panel !== "station") return
+      if (panel !== "film" && panel !== "text" && panel !== "station" && panel !== "references") return
       e.preventDefault()
       move.current(panel, area)
     }

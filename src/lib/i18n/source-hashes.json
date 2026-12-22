@@ -202229,6 +202229,18 @@
     "org.files.noOtherFolders": "23a98cdc6caed990",
     "org.files.folderFailed": "a1bd1b2152fbee50",
     "org.files.uploadSuccess": "12296be9896db04c",
-    "org.files.uploadFailed": "e94cf82b4b072ae5"
+    "org.files.uploadFailed": "e94cf82b4b072ae5",
+    "org.files.provider.local_folder": "b53e4dccdfe92f2a",
+    "org.files.drag.dropOnFolder": "65e477b331235559",
+    "org.files.drag.alreadyHere": "9eee23785b966ce8",
+    "org.files.drag.moveTo": "260e5fbb3c964615",
+    "org.files.refuse.connectedChild": "9b1f55f2d05805ad",
+    "org.files.refuse.cycle": "9a88f2f0a07511b3",
+    "org.files.refuse.connectedTarget": "b317b7e57ca2691b",
+    "org.files.moved": "93665aaf4cd2c94c",
+    "org.files.movedNowUsed": "e16a56d2d143a4a8",
+    "org.files.movedNoLongerUsed": "96ef707cb94abfe6",
+    "org.files.movedBoth": "88152b06e8df6ba4",
+    "org.files.moveFailed": "bca00d5d4b4c07bc"
   }
 }

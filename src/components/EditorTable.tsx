@@ -3722,6 +3722,9 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     addConceptBlockedReason,
     canApproveConcept,
     revealRowForPlayback,
+    fastIsoSpansByCellId,
+    fastIsoIssuesByCellId,
+    fastIsoBreakdownByCellId,
   ])
   const listExtraData = useMemo(
     () => ({ cellStoreVersion, renderListItem }),
@@ -6608,11 +6611,9 @@ function EditorRow({
   } = useEditorActions()
   // AQU-2426: a line of source audio (never a take) can be split into lines,
   // and a whole recording over about a minute says it isn't split yet.
-  const sourceLine = useMemo(
-    () => (splitLines ? sourceRecordingLine(cell) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the line's clip and window
-    [splitLines, cell.medium, cell.selectedAudioId, cell.attachments, cell.startTime, cell.endTime, cell.fileId, cell.id],
-  )
+  // Not a hand-written memo: one narrower than `cell` needs a lint suppression,
+  // and a suppressed hooks rule stops the React Compiler compiling the whole row.
+  const sourceLine = splitLines ? sourceRecordingLine(cell) : null
   const showSplitNotice = needsSplitNotice(sourceLine)
   const splitIntoLines = splitLines?.canSplit && sourceLine?.readable
     ? () => splitLines.onSplitIntoLines(cell.id, "pauses", cell)
@@ -7666,7 +7667,7 @@ function EditorRow({
       })
       return false
     }
-  }, [editable, canValidate, project, cell.fileId, cell.id, cell.targetEventId, cell.translated, cell.translatedHtml, cell.originalHtml, cell.metadata, cell.sourceEventId, username, activeLane, onCellCommitted, getPendingTargetEventId, reservePendingTargetCommit, onOptimisticEdit, idmlConfiguration, t, settleOwedRepetitions, settleTextStep])
+  }, [editable, canValidate, project, cell.fileId, cell.id, cell.targetEventId, cell.translated, cell.translatedHtml, cell.originalHtml, cell.metadata, cell.sourceEventId, cell.sourceContentHash, username, activeLane, onCellCommitted, getPendingTargetEventId, reservePendingTargetCommit, onOptimisticEdit, idmlConfiguration, t, settleOwedRepetitions, settleTextStep])
 
   // The drag hook holds these two through refs; set them after each commit.
   useLayoutEffect(() => {
@@ -7858,7 +7859,7 @@ function EditorRow({
       return false
     })
     session.writes.push(write)
-  }, [canEditSourceForCell, project.id, project.syncRole?.level, cell, username, onCellCommitted, t])
+  }, [canEditSourceForCell, project, cell, username, onCellCommitted, t])
 
   // Decision 11: the session becomes ONE Undo step once the source editor
   // closes, after its saves are queued (so the step knows every head they made).
@@ -8436,11 +8437,16 @@ function EditorRow({
       : ""
   const { setTrim: setRailTrim } = audioController
   const railPlaying = audioController.isPlaying
-  useEffect(() => {
+  const applyRailWindow = useStableCallback(() => {
     if (railSectionWindow) setRailTrim(railSectionWindow.start, railSectionWindow.end)
     else if (takeWindow) setRailTrim(takeWindow.start, takeWindow.end, takeWindow.gaps)
     else setRailTrim(null, null)
-  }, [railWindowKey, setRailTrim]) // eslint-disable-line react-hooks/exhaustive-deps -- railWindowKey stands for both windows
+  })
+  // railWindowKey stands for both windows: the trim is set again when one of
+  // them moves, not when a render rebuilds an equal one.
+  useEffect(() => {
+    applyRailWindow()
+  }, [railWindowKey, setRailTrim, applyRailWindow])
   const cellForGeneratedVoice = useMemo(() => ({
     metadata: {
       attachments: cell.attachments,

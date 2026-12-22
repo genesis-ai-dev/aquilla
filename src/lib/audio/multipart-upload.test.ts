@@ -5,7 +5,8 @@
 // whole upload. Both are asserted here against an injected fetch.
 
 import { describe, it, expect, vi } from "vitest"
-import { uploadCellAudioMultipart } from "./multipart-upload"
+import { MAX_ONLINE_NETWORK_TRIES, QUICK_NETWORK_TRIES, uploadCellAudioMultipart } from "./multipart-upload"
+import { memoryUploadResumeStore, resumableRecord, uploadResumeKey } from "./upload-resume"
 import { uploadCellAudio, MAX_AUDIO_OBJECT_BYTES, MAX_AUDIO_UPLOAD_BYTES } from "./upload"
 
 const getSyncToken = async () => "tok"
@@ -300,5 +301,259 @@ describe("uploadCellAudio routing", () => {
     // The multipart server was never consulted.
     expect(calls).toHaveLength(0)
     expect(fetchFn).toBeTypeOf("function")
+  })
+})
+
+// AQU-2837: a big film on a slow hotspot.
+describe("uploadCellAudioMultipart on a weak connection (AQU-2837)", () => {
+  const tenFile = () => new File([new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])], "Episode 1.mp4", { lastModified: 1_700_000_000_000 })
+  const shaOf = async (bytes: Uint8Array) => Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as unknown as ArrayBuffer)),
+    (b) => b.toString(16).padStart(2, "0"),
+  ).join("")
+
+  it("pauses while the connection is gone, says so, and carries on without deleting anything", async () => {
+    const inner = makeServer()
+    let down = 5
+    const fetchFn = (async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input)
+      if (url.searchParams.get("multipart") === "part" && url.searchParams.get("partNumber") === "2" && down > 0) {
+        down -= 1
+        throw new TypeError("Failed to fetch")
+      }
+      return (inner.fetchFn as unknown as typeof fetch)(input, init)
+    }) as unknown as typeof fetch
+    const waits: number[] = []
+    const seen: Array<{ waiting: boolean; sent: number }> = []
+    const result = await uploadCellAudioMultipart({
+      ...baseArgs(tenBytes()),
+      fetchFn,
+      waitForConnection: async () => { waits.push(1) },
+      onProgress: (p) => seen.push({ waiting: p.waiting, sent: p.sentBytes }),
+    })
+    expect(result.sizeBytes).toBe(10)
+    // Five drops: more than the six tries a status gets, and none of them counted.
+    expect(waits.length).toBe(5 - (QUICK_NETWORK_TRIES - 1))
+    expect(seen.some((p) => p.waiting)).toBe(true)
+    expect(seen.at(-1)).toEqual({ waiting: false, sent: 10 })
+    expect(inner.calls.some((c) => c.phase === "abort")).toBe(false)
+    expect(inner.calls.filter((c) => c.phase === "complete")).toHaveLength(1)
+  })
+
+  it("Cancel while waiting stops it and deletes the parts", async () => {
+    const inner = makeServer()
+    const controller = new AbortController()
+    const fetchFn = (async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input)
+      if (url.searchParams.get("multipart") === "part") throw new TypeError("Failed to fetch")
+      return (inner.fetchFn as unknown as typeof fetch)(input, init)
+    }) as unknown as typeof fetch
+    await expect(uploadCellAudioMultipart({
+      ...baseArgs(tenBytes()),
+      fetchFn,
+      signal: controller.signal,
+      waitForConnection: async () => { controller.abort() },
+    })).rejects.toThrow(/cancelled/)
+    expect(inner.calls.at(-1)).toMatchObject({ phase: "abort", uploadId: "up-1" })
+  })
+
+  it("keeps what an upload stopped part way had sent, and the same file picked again sends only the rest", async () => {
+    const store = memoryUploadResumeStore()
+    // The first page goes away while part 2 is on its way: it never answers.
+    const first = makeServer()
+    const hang = (async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input)
+      if (url.searchParams.get("multipart") === "part" && url.searchParams.get("partNumber") === "2") return new Promise(() => {})
+      return (first.fetchFn as unknown as typeof fetch)(input, init)
+    }) as unknown as typeof fetch
+    void uploadCellAudioMultipart({ ...baseArgs(tenFile()), fetchFn: hang, resumeStore: store })
+    await vi.waitFor(() => expect([...store.records.values()][0]?.parts).toEqual([{ partNumber: 1, etag: "etag-1" }]))
+    const kept = [...store.records.values()][0]!
+    expect(kept).toMatchObject({ uploadId: "up-1", partSize: 4, audioId: "audio-c1-1-abc", name: "Episode 1.mp4", size: 10 })
+
+    // Picked again (a new name minted for it): the kept upload carries on.
+    const second = makeServer()
+    const bytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    const seen: number[] = []
+    const result = await uploadCellAudioMultipart({
+      ...baseArgs(tenFile()),
+      audioId: "audio-new-name",
+      artifactId: "0198abc1-2345-7def-89ab-0123456789ab",
+      fetchFn: second.fetchFn,
+      resumeStore: store,
+      onProgress: (p) => seen.push(p.resumedBytes),
+    })
+    expect(second.calls.some((c) => c.phase === "create")).toBe(false)
+    expect(second.calls.filter((c) => c.phase === "part").map((c) => [c.partNumber, c.uploadId])).toEqual([["2", "up-1"], ["3", "up-1"]])
+    const body = JSON.parse(second.calls.find((c) => c.phase === "complete")!.body as string)
+    expect(body.parts.map((p: { etag: string }) => p.etag)).toEqual(["etag-1", "etag-2", "etag-3"])
+    // The whole file's hash, the kept part hashed again on this device.
+    expect(body.sha256).toBe(await shaOf(bytes))
+    expect(result.audioId).toBe("audio-c1-1-abc")
+    expect(seen[0]).toBe(4)
+    // Done: nothing kept.
+    expect(store.records.size).toBe(0)
+  })
+
+  it("a kept upload the server no longer knows starts over", async () => {
+    const store = memoryUploadResumeStore()
+    const file = tenFile()
+    await store.put({
+      key: uploadResumeKey("p1", { name: file.name, size: file.size, lastModified: file.lastModified }),
+      projectId: "p1", fileId: "f1", audioId: "audio-old", ext: "mp4", uploadId: "gone", partSize: 4,
+      parts: [{ partNumber: 1, etag: "etag-old" }], name: file.name, size: 10, lastModified: file.lastModified, savedAt: Date.now(),
+    })
+    const inner = makeServer()
+    const fetchFn = (async (input: string, init: RequestInit = {}) => {
+      if (new URL(input).searchParams.get("uploadId") === "gone") return new Response("multipart upload not found", { status: 409 })
+      return (inner.fetchFn as unknown as typeof fetch)(input, init)
+    }) as unknown as typeof fetch
+    const result = await uploadCellAudioMultipart({ ...baseArgs(file), fetchFn, resumeStore: store })
+    expect(result.audioId).toBe("audio-c1-1-abc")
+    expect(inner.calls.filter((c) => c.phase === "create")).toHaveLength(1)
+    expect(inner.calls.filter((c) => c.phase === "part").map((c) => c.partNumber)).toEqual(["1", "2", "3"])
+    expect(store.records.size).toBe(0)
+  })
+
+  it("an old or different kept upload is not carried on", () => {
+    const rec = {
+      key: "k", projectId: "p1", fileId: "f1", audioId: "a", ext: "mp4", uploadId: "u", partSize: 4,
+      parts: [{ partNumber: 1, etag: "e1" }], name: "x", size: 10, lastModified: 1, savedAt: 0,
+    }
+    expect(resumableRecord(rec, 1000, 10, "mp4")).toBe(rec)
+    expect(resumableRecord(rec, 7 * 24 * 60 * 60 * 1000, 10, "mp4")).toBeNull()
+    expect(resumableRecord(rec, 1000, 11, "mp4")).toBeNull()
+    expect(resumableRecord({ ...rec, parts: [{ partNumber: 2, etag: "e2" }] }, 1000, 10, "mp4")).toBeNull()
+  })
+
+  it("carries on only into the project file the kept upload was going into, with the same tag", async () => {
+    const file = tenFile()
+    const kept = {
+      key: uploadResumeKey("p1", file),
+      projectId: "p1", fileId: "f-other", audioId: "audio-old", ext: "mp4", uploadId: "up-old", partSize: 4,
+      parts: [{ partNumber: 1, etag: "etag-old" }], name: file.name, size: 10, lastModified: file.lastModified, savedAt: Date.now(),
+      tag: "lines-a",
+    }
+    // Another project file: its parts are under that file, so not carried on.
+    const store = memoryUploadResumeStore()
+    await store.put(kept)
+    const a = makeServer()
+    await uploadCellAudioMultipart({ ...baseArgs(file), fetchFn: a.fetchFn, resumeStore: store, resumeTag: "lines-a" })
+    expect(a.calls.filter((c) => c.phase === "create")).toHaveLength(1)
+    // The same project file, other lines: not carried on.
+    await store.put({ ...kept, fileId: "f1" })
+    const b = makeServer()
+    await uploadCellAudioMultipart({ ...baseArgs(file), fetchFn: b.fetchFn, resumeStore: store, resumeTag: "lines-b" })
+    expect(b.calls.filter((c) => c.phase === "create")).toHaveLength(1)
+    // The same file and lines: carried on.
+    await store.put({ ...kept, fileId: "f1" })
+    const c = makeServer()
+    await uploadCellAudioMultipart({ ...baseArgs(file), fetchFn: c.fetchFn, resumeStore: store, resumeTag: "lines-a" })
+    expect(c.calls.filter((x) => x.phase === "create")).toHaveLength(0)
+    expect(c.calls.filter((x) => x.phase === "part").map((x) => x.partNumber)).toEqual(["2", "3"])
+  })
+
+  it("a kept upload is keyed on the project and the picked file, not the project file", () => {
+    const picked = { name: "Episode 1.mp4", size: 10, lastModified: 5 }
+    expect(uploadResumeKey("p1", picked)).toBe(uploadResumeKey("p1", { ...picked }))
+    expect(uploadResumeKey("p1", picked)).not.toBe(uploadResumeKey("p2", picked))
+    expect(uploadResumeKey("p1", picked)).not.toBe(uploadResumeKey("p1", { ...picked, lastModified: 6 }))
+  })
+})
+
+describe("uploadCellAudioMultipart: the end of a weak-network upload (review)", () => {
+  it("a complete whose answer was lost, asked again and told the file is already stored, has finished", async () => {
+    const inner = makeServer()
+    let completes = 0
+    const fetchFn = (async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input)
+      if (url.searchParams.get("multipart") === "complete") {
+        completes += 1
+        // The server joined the parts; the answer never came back.
+        if (completes === 1) throw new TypeError("Failed to fetch")
+        return new Response("audio already stored under this id", { status: 409 })
+      }
+      return (inner.fetchFn as unknown as typeof fetch)(input, init)
+    }) as unknown as typeof fetch
+    const result = await uploadCellAudioMultipart({ ...baseArgs(tenBytes()), fetchFn, waitForConnection: async () => {} })
+    expect(result.sizeBytes).toBe(10)
+    expect(completes).toBe(2)
+    expect(inner.calls.some((c) => c.phase === "abort")).toBe(false)
+  })
+
+  it("a first complete told the name is taken still fails", async () => {
+    const inner = makeServer()
+    const fetchFn = (async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input)
+      if (url.searchParams.get("multipart") === "complete") return new Response("audio already stored under this id", { status: 409 })
+      return (inner.fetchFn as unknown as typeof fetch)(input, init)
+    }) as unknown as typeof fetch
+    await expect(uploadCellAudioMultipart({ ...baseArgs(tenBytes()), fetchFn, resumeStore: null })).rejects.toThrow(/409/)
+  })
+
+  it("gives up after failing again and again while the browser says it is online", async () => {
+    const inner = makeServer()
+    let tries = 0
+    const fetchFn = (async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input)
+      // An error page without CORS headers fails like a dropped connection.
+      if (url.searchParams.get("multipart") === "part") {
+        tries += 1
+        throw new TypeError("Failed to fetch")
+      }
+      return (inner.fetchFn as unknown as typeof fetch)(input, init)
+    }) as unknown as typeof fetch
+    await expect(uploadCellAudioMultipart({ ...baseArgs(tenBytes()), fetchFn, waitForConnection: async () => {}, resumeStore: null })).rejects.toThrow(/Failed to fetch/)
+    expect(tries).toBe(MAX_ONLINE_NETWORK_TRIES)
+    expect(inner.calls.some((c) => c.phase === "abort")).toBe(true)
+  })
+
+  it("with the browser offline, it says it is waiting at once, waits, and sends the part again when back", async () => {
+    const inner = makeServer()
+    let online = true
+    vi.spyOn(globalThis.navigator, "onLine", "get").mockImplementation(() => online)
+    let part2 = 0
+    const fetchFn = (async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input)
+      if (url.searchParams.get("multipart") === "part" && url.searchParams.get("partNumber") === "2") {
+        part2 += 1
+        if (part2 === 1) {
+          online = false
+          throw new TypeError("Failed to fetch")
+        }
+      }
+      return (inner.fetchFn as unknown as typeof fetch)(input, init)
+    }) as unknown as typeof fetch
+    const seen: boolean[] = []
+    let waitedWhileShown = false
+    const result = await uploadCellAudioMultipart({
+      ...baseArgs(tenBytes()),
+      fetchFn,
+      resumeStore: null,
+      onProgress: (p) => seen.push(p.waiting),
+      waitForConnection: async () => { waitedWhileShown = seen.at(-1) === true; online = true },
+    })
+    expect(result.sizeBytes).toBe(10)
+    expect(waitedWhileShown).toBe(true)
+    expect(part2).toBe(2)
+    expect(seen.at(-1)).toBe(false)
+    vi.restoreAllMocks()
+  })
+
+  it("the amount sent never goes back when a part is sent again", async () => {
+    const inner = makeServer()
+    let dropped = false
+    const fetchFn = (async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input)
+      if (url.searchParams.get("multipart") === "part" && url.searchParams.get("partNumber") === "2" && !dropped) {
+        dropped = true
+        throw new TypeError("Failed to fetch")
+      }
+      return (inner.fetchFn as unknown as typeof fetch)(input, init)
+    }) as unknown as typeof fetch
+    const sent: number[] = []
+    await uploadCellAudioMultipart({ ...baseArgs(tenBytes()), fetchFn, waitForConnection: async () => {}, onProgress: (p) => sent.push(p.sentBytes) })
+    for (let i = 1; i < sent.length; i++) expect(sent[i]).toBeGreaterThanOrEqual(sent[i - 1]!)
+    expect(sent.at(-1)).toBe(10)
   })
 })

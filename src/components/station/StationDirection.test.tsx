@@ -13,7 +13,9 @@ import { StationOverview } from "./StationTransport"
 import type { StationHost, StationTake } from "./station-host"
 import type { StationEditor } from "./useStationEditor"
 
-vi.mock("@/lib/station/load", () => ({
+vi.mock("@/lib/station/load", async (orig) => ({
+  // Every export the real loader has (its limits too), with the loading replaced.
+  ...(await orig<typeof import("@/lib/station/load")>()),
   loadStationPcm: () => new Promise(() => {}),
   pcmKey: (u: string) => u,
 }))

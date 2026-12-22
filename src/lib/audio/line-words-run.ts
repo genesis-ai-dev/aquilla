@@ -114,6 +114,9 @@ export interface RunLineWordsArgs {
   identity?: LineWordsIdentity
   /** A run a reload stopped, already claimed by this page. */
   carryOn?: { stored: StoredTranscribeRun; handle: TranscribeRunHandle }
+  /** AQU-2837: reading the recording before the first window (a film's
+   *  download, then its decode), with Cancel through `signal`. */
+  onLoading?: (stage: "download" | "decode", received?: number, total?: number | null) => void
   /** Windows with words so far, of how many. Called once before the first
    *  request, then after each window. */
   onProgress?: (done: number, total: number) => void
@@ -179,7 +182,10 @@ export async function runLineWords(args: RunLineWordsArgs): Promise<LineWordsRun
   if (stored?.line) {
     line = { ...stored.line, words: { ...stored.line.words } }
   } else {
-    const pcm = await loadPcm(audio, args.session)
+    const pcm = await loadPcm(audio, args.session, {
+      ...(args.signal ? { signal: args.signal } : {}),
+      ...(args.onLoading ? { onStage: args.onLoading } : {}),
+    })
     line = {
       cellId: args.identity?.cellId ?? "",
       audioId: args.identity?.audioId ?? "",

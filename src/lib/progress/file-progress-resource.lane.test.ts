@@ -5,7 +5,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 // param, ETag, and IDB cache key so caches never cross lanes.
 
 vi.mock('@/lib/sync/sync-worker-url', () => ({ syncWorkerHttpOrigin: () => 'https://sync.test' }))
-vi.mock('@/lib/sync/fetch-timeout', () => ({ timeoutSignal: () => undefined }))
+vi.mock('@/lib/sync/fetch-timeout', async (orig) => ({
+  ...(await orig<typeof import('@/lib/sync/fetch-timeout')>()),
+  timeoutSignal: () => undefined,
+}))
 vi.mock('@/lib/sync/outbox', () => ({
   getOutboxRecords: async () => [],
   subscribeToOutbox: () => () => undefined,

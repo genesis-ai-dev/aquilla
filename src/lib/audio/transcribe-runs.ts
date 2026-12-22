@@ -31,6 +31,13 @@
 // Per browser profile, in localStorage, like the model consent it sits beside:
 // a run is one person's, on one device, and a page reload is all it has to
 // survive. Never shared through sync.
+//
+// AQU-2837: what is written, and how often, on a slow iPad. The list of runs
+// is small; a line run's kept words (a few hundred KB for a long recording)
+// sit under a key of their own per run, written only when a window's words
+// land. Before, every row and every heartbeat re-saved every run's words.
+// And the heartbeat runs only where Web Locks are missing: with them, the
+// lock alone says whether a run is still going.
 
 const STORAGE_KEY = "aquilla.transcribeRuns.v1"
 const LOCK_PREFIX = "aquilla-transcribe-run:"
@@ -150,23 +157,65 @@ export interface TranscribeRunHandle {
 
 // ─── storage ──────────────────────────────────────────────────────────────
 
+/** AQU-2837: a line run's kept words, under a key of their own per run. */
+const WORDS_PREFIX = `${STORAGE_KEY}.words.`
+type KeptWords = StoredLineWords["words"]
+/** Runs whose words this page knows are under their own key (read or written). */
+const wordsKept = new Set<string>()
+
+function readWords(id: string): KeptWords | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(WORDS_PREFIX + id)
+    if (!raw) return null
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== "object") return null
+    wordsKept.add(id)
+    return parsed as KeptWords
+  } catch {
+    return null
+  }
+}
+
 function readAll(): StoredTranscribeRun[] {
   try {
     const raw = globalThis.localStorage?.getItem(STORAGE_KEY)
     if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? (parsed.filter(isStoredRun) as StoredTranscribeRun[]) : []
+    if (!Array.isArray(parsed)) return []
+    return (parsed.filter(isStoredRun) as StoredTranscribeRun[]).map((run) => {
+      if (!run.line) return run
+      // A run kept before AQU-2837 has its words inline: kept as they are,
+      // and moved under their own key the next time the list is written.
+      const words = readWords(run.id)
+      return words ? { ...run, line: { ...run.line, words } } : run
+    })
   } catch {
     return []
   }
 }
 
-function writeAll(runs: StoredTranscribeRun[]): void {
+const hasWords = (run: StoredTranscribeRun) => Boolean(run.line && Object.keys(run.line.words).length > 0)
+
+/**
+ * Write the runs. `changedWords`: the runs whose kept words changed, written
+ * under their own keys; a run whose words this page never saw under their
+ * own key (kept before AQU-2837) is moved there too.
+ */
+function writeAll(runs: StoredTranscribeRun[], changedWords: ReadonlySet<string> = new Set()): void {
+  const ls = globalThis.localStorage
   let keep = runs
   for (;;) {
     try {
-      if (keep.length === 0) globalThis.localStorage?.removeItem(STORAGE_KEY)
-      else globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(keep))
+      for (const run of keep) {
+        if (!run.line || !hasWords(run)) continue
+        if (!changedWords.has(run.id) && wordsKept.has(run.id)) continue
+        ls?.setItem(WORDS_PREFIX + run.id, JSON.stringify(run.line.words))
+        wordsKept.add(run.id)
+      }
+      const slim = keep.map((run) => (run.line ? { ...run, line: { ...run.line, words: {} } } : run))
+      if (slim.length === 0) ls?.removeItem(STORAGE_KEY)
+      else ls?.setItem(STORAGE_KEY, JSON.stringify(slim))
+      dropOrphanWords(new Set(keep.map((r) => r.id)))
       return
     } catch {
       // AQU-2426 (review, Nov 9): a full quota. Parked words are the bulk of
@@ -179,8 +228,30 @@ function writeAll(runs: StoredTranscribeRun[]): void {
       // won't outlive the page — exactly as before this record existed.
       if (!oldest) return
       keep = keep.filter((r) => r !== oldest)
+      dropWords(oldest.id)
     }
   }
+}
+
+function dropWords(id: string): void {
+  wordsKept.delete(id)
+  try {
+    globalThis.localStorage?.removeItem(WORDS_PREFIX + id)
+  } catch {
+    /* nothing to free */
+  }
+}
+
+/** Words kept for runs no longer in the list. */
+function dropOrphanWords(ids: ReadonlySet<string>): void {
+  const ls = globalThis.localStorage
+  if (!ls) return
+  const orphans: string[] = []
+  for (let i = 0; i < ls.length; i++) {
+    const key = ls.key(i)
+    if (key?.startsWith(WORDS_PREFIX) && !ids.has(key.slice(WORDS_PREFIX.length))) orphans.push(key.slice(WORDS_PREFIX.length))
+  }
+  for (const id of orphans) dropWords(id)
 }
 
 function isStoredRun(v: unknown): boolean {
@@ -195,10 +266,12 @@ function update(id: string, fn: (run: StoredTranscribeRun) => StoredTranscribeRu
   const runs = readAll()
   const i = runs.findIndex((r) => r.id === id)
   if (i < 0) return
+  const before = runs[i]!.line?.words
   const next = fn(runs[i]!)
   if (next) runs[i] = next
   else runs.splice(i, 1)
-  writeAll(runs)
+  // A window's words replace the words object; anything else leaves it be.
+  writeAll(runs, next?.line && next.line.words !== before ? new Set([id]) : undefined)
 }
 
 /** Forget a run (it finished elsewhere, or nobody wants it carried on). */
@@ -306,9 +379,13 @@ function makeHandle(id: string, lock: { release: () => void }): TranscribeRunHan
       return { ...run, beatAt: now(), tab: tabId }
     })
   }
-  const beat = setInterval(() => {
-    if (!ended) update(id, (run) => ({ ...run, beatAt: now(), tab: tabId }))
-  }, HEARTBEAT_MS)
+  // AQU-2837: only where Web Locks are missing. With them, the lock this page
+  // holds is what says the run is still going (`interruptedTranscribeRuns`).
+  const beat = locks()
+    ? null
+    : setInterval(() => {
+        if (!ended) update(id, (run) => ({ ...run, beatAt: now(), tab: tabId }))
+      }, HEARTBEAT_MS)
   // AQU-2375 (review, Nov 9): the page is going, and with it the throttle's
   // timer. What landed in the last second is written now, or the run carried
   // on counts rows as never reached that were transcribed.
@@ -348,7 +425,7 @@ function makeHandle(id: string, lock: { release: () => void }): TranscribeRunHan
     end() {
       if (ended) return
       ended = true
-      clearInterval(beat)
+      if (beat !== null) clearInterval(beat)
       unhook()
       if (flushTimer !== null) clearTimeout(flushTimer)
       pending = []
@@ -358,7 +435,7 @@ function makeHandle(id: string, lock: { release: () => void }): TranscribeRunHan
     park() {
       if (ended) return
       ended = true
-      clearInterval(beat)
+      if (beat !== null) clearInterval(beat)
       unhook()
       if (flushTimer !== null) clearTimeout(flushTimer)
       // What landed is written now, not on the throttle: the page may go next.
@@ -389,7 +466,7 @@ export function startStoredTranscribeRun(
     beatAt: at,
     tab: tabId,
   }
-  writeAll([...readAll().filter((r) => r.id !== run.id), run])
+  writeAll([...readAll().filter((r) => r.id !== run.id), run], new Set([run.id]))
   return makeHandle(run.id, holdLock(run.id, false))
 }
 

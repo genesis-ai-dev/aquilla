@@ -135,6 +135,9 @@ importers:
       cmdk:
         specifier: ^1.1.1
         version: 1.1.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      comlink:
+        specifier: 4.4.2
+        version: 4.4.2
       date-fns:
         specifier: ^4.4.0
         version: 4.4.0
@@ -144,6 +147,9 @@ importers:
       dompurify:
         specifier: ^3.4.17
         version: 3.4.17
+      fast-backtranslation:
+        specifier: ^1.0.0
+        version: 1.0.0
       hls.js:
         specifier: ^1.7.4
         version: 1.7.4
@@ -3793,6 +3799,9 @@ packages:
   color-name@1.1.4:
     resolution: {integrity: sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA==}
 
+  comlink@4.4.2:
+    resolution: {integrity: sha512-OxGdvBmJuNKSCMO4NTl1L47VRp6xn2wG4F/2hYzB6tiCb709otOxtEYCSvK80PtjODfXXZu8ds+Nw5kVCjqd2g==}
+
   comma-separated-tokens@2.0.3:
     resolution: {integrity: sha512-Fu4hJdvzeylCfQPp9SGWidpzrMs7tTrlu6Vb8XGaRGck8QSNZJJp538Wrb60Lax4fPwR64ViY468OIUTbRlGZg==}
 
@@ -4290,6 +4299,9 @@ packages:
   fake-indexeddb@6.2.7:
     resolution: {integrity: sha512-g0ghQ+BmU3CSZaHup5FigEAAtCmtNyxkrmID7OAeK2qONHghw1aQ2l2T1RxmfhP1H1tEXVRWArUTGVCk5832ww==}
     engines: {node: '>=18'}
+
+  fast-backtranslation@1.0.0:
+    resolution: {integrity: sha512-Ka5cbAUh4ks4oyCqIjS2AfTE+8UCDXzPWkFwRcmx9x3sXXVxNYKbUROfwXFQp0pXE7NrgVuqwBRZEDMUqbO1NQ==}
 
   fast-check@3.23.2:
     resolution: {integrity: sha512-h5+1OzzfCC3Ef7VbtKdcv7zsstUQwUDlYpUTvjeUsJAssPgLn7QzbboPtL5ro04Mq0rPOsMzl7q5hIbRs2wD1A==}
@@ -10426,6 +10438,8 @@ snapshots:
 
   color-name@1.1.4: {}
 
+  comlink@4.4.2: {}
+
   comma-separated-tokens@2.0.3: {}
 
   commander@11.1.0: {}
@@ -11021,6 +11035,8 @@ snapshots:
   extend@3.0.2: {}
 
   fake-indexeddb@6.2.7: {}
+
+  fast-backtranslation@1.0.0: {}
 
   fast-check@3.23.2:
     dependencies:

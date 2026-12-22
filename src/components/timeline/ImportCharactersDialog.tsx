@@ -221,7 +221,7 @@ function ImportCharactersContent({
   const mismatched = active != null && active.unmatchedRows.length > 0
   // Named, not only counted: a blank row is usually screen text, but it can be
   // a spoken line somebody forgot, and only the words tell which.
-  const blankRows = useMemo(() => (rows ?? []).filter((r) => r.castName === ""), [rows])
+  const blankRows = useMemo(() => (rows ?? []).filter((r) => r.castName === "" && (r.text !== "" || r.startSec !== undefined || r.startTimecode)), [rows])
 
   const handleFile = async (file: File, kind: CharacterSheetKind, dropped = false) => {
     const generation = ++readGeneration.current

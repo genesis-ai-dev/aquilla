@@ -356,8 +356,9 @@ interface RateTrial {
  * tolerance within a minute: 24 against 23.976 drifts 0.1%, which is 60 ms a
  * minute and about 3.6 s an hour. So each common rate is tried, every row read
  * at it and keyed to the nearest free line within tolerance, and the rate that
- * lines up the most rows wins. A rate whose frame count a row exceeds (frame 24
- * at 24 fps) is out. The winner is used only when it lines up at least half the
+ * lines up the most rows wins. A row whose frame a rate never reaches (frame 24
+ * at 24 fps) counts against that rate as a row that found no line; it does not
+ * rule the rate out, or one odd row would. The winner is used only when it lines up at least half the
  * timecode rows; otherwise the times are not this file's clock at any rate (the
  * file may have been re-timed, or converted wrongly), and the rows are left for
  * the word pass to place, as before.
@@ -372,14 +373,12 @@ function settleTimecodeRate(
   const trials: RateTrial[] = []
   for (const rate of FRAME_RATES) {
     const secondsByRow = new Map<number, number>()
-    let possible = true
     for (const row of tcRows) {
       const sec = timecodeToSeconds(row.startTimecode!, rate)
-      if (sec === undefined) { possible = false; break }
-      secondsByRow.set(row.rowNumber, sec)
+      if (sec !== undefined) secondsByRow.set(row.rowNumber, sec)
     }
-    if (!possible) continue
-    const { matches, errorMs } = lineUp(tcRows, secondsByRow, starts, toleranceMs)
+    const readable = tcRows.filter((r) => secondsByRow.has(r.rowNumber))
+    const { matches, errorMs } = lineUp(readable, secondsByRow, starts, toleranceMs)
     trials.push({ label: rate.label, matches, errorMs, secondsByRow })
   }
   trials.sort((a, b) => b.matches - a.matches || a.errorMs - b.errorMs)
@@ -410,8 +409,13 @@ export function settleRowTimes(
 ): { rows: readonly CharacterRow[]; timecode?: { rows: number; frameRate: FrameRateLabel | null } } {
   const starts = [...lineStartsMs].sort((a, b) => a - b)
   const tc = settleTimecodeRate(given, starts, toleranceMs)
-  const rows = tc.rate
-    ? given.map((r) => (tc.seconds.has(r.rowNumber) ? { ...r, startSec: tc.seconds.get(r.rowNumber) } : r))
+  const tcRate = tc.rate ? frameRateFor(tc.rate) : null
+  // Rows with no character get their time too: it is what keeps them, and the
+  // rows beside them, on their own lines.
+  const rows = tcRate
+    ? given.map((r) => (r.startSec === undefined && r.startTimecode
+      ? { ...r, startSec: timecodeToSeconds(r.startTimecode, tcRate) }
+      : r))
     : given
   const timecode = tc.rows > 0 ? { timecode: { rows: tc.rows, frameRate: tc.rate } } : {}
 
@@ -426,14 +430,18 @@ export function settleRowTimes(
   )
   if (!asFrames.rate || asFrames.matches <= asWritten.matches) return { rows, ...timecode }
   const rate = frameRateFor(asFrames.rate)
+  const hasLine = (sec: number) => starts.some((s) => Math.abs(s - Math.round(sec * 1000)) <= toleranceMs)
   return {
     // By `given`: a row already settled from timecode is not one of these. A
     // row with no character is converted too, for the audio sheet's order.
     rows: rows.map((r, i) => {
       const t = given[i].startSec
-      return t !== undefined && couldBeFramesAsHundredths(t)
-        ? { ...r, startSec: timecodeToSeconds(framesAsHundredthsToTimecode(t), rate) ?? t }
-        : r
+      if (t === undefined || !couldBeFramesAsHundredths(t)) return r
+      const sec = timecodeToSeconds(framesAsHundredthsToTimecode(t), rate)
+      // A time someone already corrected by hand can end in .250 or .200 and
+      // look like the rest. It fits a line as written and not as a frame.
+      if (sec === undefined || (!hasLine(sec) && hasLine(t))) return r
+      return { ...r, startSec: sec }
     }),
     timecode: { rows: tc.rows + asFrames.rows, frameRate: asFrames.rate },
   }
@@ -471,32 +479,43 @@ export function planCharacterAssignments({
   let blankRows = 0
   let cameraDisagreements = 0
 
+  /** The free line this close to a row that is most likely the row's: one with
+   *  its own words first, then the nearest. */
+  const nearestFree = (startSec: number, text: string) => {
+    const wantMs = Math.round(startSec * 1000)
+    const words = normalizeCueText(text)
+    let best: { id: string; d: number; sameWords: boolean } | null = null
+    let choices = 0
+    for (const cell of timed) {
+      if (claimed.has(cell.id)) continue
+      const d = Math.abs(cell.startMs - wantMs)
+      if (d > toleranceMs) continue
+      choices++
+      const sameWords = words !== "" && normalizeCueText(cell.text) === words
+      if (!best || (sameWords === best.sameWords ? d < best.d : sameWords)) best = { id: cell.id, d, sameWords }
+    }
+    return best && { ...(best as { id: string; d: number; sameWords: boolean }), choices }
+  }
+
   for (const row of rows) {
     if (row.cameraDisagrees) cameraDisagreements++
-    // A row with no character is the screen text — nothing to assign, and not
-    // a failure. Counted so the report can say so.
+    // A row with no character has nothing to assign, and is not a failure.
+    // Counted so the report can say so. It still holds its own line, so the
+    // next row's character cannot land there: two people can start speaking at
+    // the same moment (The Chosen 606, 2026-12-22). Only a line it can prove
+    // is its own, by the words, or with no words in the sheet one it is not
+    // the only line for; screen text may have no line in the file at all.
     if (row.castName === "") {
       blankRows++
+      const own = row.startSec === undefined ? null : nearestFree(row.startSec, row.text)
+      if (own && (own.sameWords || (row.text === "" && own.choices > 1))) claimed.add(own.id)
       continue
     }
     if (row.startSec === undefined) {
       unmatchedRows.push(row.rowNumber)
       continue
     }
-    const wantMs = Math.round(row.startSec * 1000)
-    // Two people can start speaking at the same moment, so among the lines
-    // this close the one with the row's own words is the row's. Order alone
-    // is not enough: a row with no character takes no line, and the next row
-    // then took that line instead of its own (The Chosen 606, 2026-12-22).
-    const words = normalizeCueText(row.text)
-    let best: { id: string; d: number; sameWords: boolean } | null = null
-    for (const cell of timed) {
-      if (claimed.has(cell.id)) continue
-      const d = Math.abs(cell.startMs - wantMs)
-      if (d > toleranceMs) continue
-      const sameWords = words !== "" && normalizeCueText(cell.text) === words
-      if (!best || (sameWords === best.sameWords ? d < best.d : sameWords)) best = { id: cell.id, d, sameWords }
-    }
+    const best = nearestFree(row.startSec, row.text)
     if (!best) {
       unmatchedRows.push(row.rowNumber)
       continue

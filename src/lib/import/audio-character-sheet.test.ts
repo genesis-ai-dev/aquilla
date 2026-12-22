@@ -192,6 +192,21 @@ describe("matching the sheet's rows to the heard lines", () => {
   })
 })
 
+describe("a sheet written in timecode", () => {
+  it("gives a row with no character its time too, so the next row does not take its line", () => {
+    const p = planAudioCharacterAssignments({
+      rows: rows(
+        row("00:00:10:00", "PETER", "Come."),
+        row("00:01:00:00", "", "Yes."),
+        row("00:01:30:12", "MARY", "Yes."),
+        row("00:02:10:00", "PETER", "Go."),
+      ),
+      cues: [cue("come", 10, "Come."), cue("yes", 60, "Yes."), cue("go", 130, "Go.")],
+    })
+    expect(p.assignments.map((a) => [a.cellId, a.castName])).toEqual([["come", "PETER"], ["go", "PETER"]])
+  })
+})
+
 describe("a sheet whose times are frames written as hundredths", () => {
   it("breaks a tie between identical lines with the corrected time", () => {
     // 100.230 is frame 23: the line at 100.958, not the one at 100.0.

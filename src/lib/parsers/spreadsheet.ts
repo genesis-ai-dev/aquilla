@@ -89,11 +89,15 @@ function parseSheetXml(xml: string, sharedStrings: string[]): string[][] {
   while ((rowMatch = rowRegex.exec(xml)) !== null) {
     const rowXml = rowMatch[1]
     const cells: { col: number; value: string }[] = []
-    const cellRegex = /<c\s([^>]*)>([\s\S]*?)<\/c>/g
+    // A formatted cell with nothing in it is written `<c r="C2" s="3"/>`. Read
+    // as an opening tag it ran on to the next cell's end, so that cell's value
+    // landed in this column and its own column came back empty.
+    const cellRegex = /<c\s([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g
     let cellMatch: RegExpExecArray | null
     while ((cellMatch = cellRegex.exec(rowXml)) !== null) {
       const attrs = cellMatch[1]
       const inner = cellMatch[2]
+      if (inner === undefined) continue
 
       // Get cell ref (e.g. "A1", "B3") to determine column index
       const rMatch = /r="([A-Z]+)(\d+)"/.exec(attrs)

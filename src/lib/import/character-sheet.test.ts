@@ -505,10 +505,6 @@ describe("a sheet whose times are video timecode, read at its frame rate (AQU-21
   })
 })
 
-// ── A sheet whose clock times are frame numbers written as hundredths ─────
-// The Chosen 603-605 (2026-12-22): the subtitle file and its character sheet
-// carry the same mistake. The subtitle import corrects its half, and the sheet
-// must then still fit the corrected lines, by time and not only by words.
 describe("two lines that start at the same moment", () => {
   const both = [
     { id: "c1", startTime: 10, original: "We're back." },
@@ -526,6 +522,27 @@ describe("two lines that start at the same moment", () => {
     expect(p.blankRows).toBe(1)
   })
 
+  it("holds the first line for a row with no character when the next row's words were edited, or the sheet has none", () => {
+    for (const [first, second] of [["We're back.", "Breathe now."], ["", ""]]) {
+      const p = planCharacterAssignments({
+        rows: [at10({ text: first }), at10({ rowNumber: 3, castName: "NATHANAEL", text: second })],
+        cells: both,
+      })
+      expect(p.assignments.map((a) => a.cellId)).toEqual(["c2"])
+    }
+  })
+
+  it("never lets a row with no character take the only line another row fits", () => {
+    for (const text of ["SCREEN TEXT", ""]) {
+      const p = planCharacterAssignments({
+        rows: [at10({ text }), at10({ rowNumber: 3, castName: "NATHANAEL", text: text && "Breathe." })],
+        cells: [both[1]],
+      })
+      expect(p.assignments.map((a) => a.cellId)).toEqual(["c2"])
+      expect(p.unmatchedRows).toEqual([])
+    }
+  })
+
   it("still assigns by time when the sheet carries no words", () => {
     const p = planCharacterAssignments({
       rows: [at10({ castName: "ANNA" }), at10({ rowNumber: 3, castName: "NATHANAEL" })],
@@ -535,6 +552,10 @@ describe("two lines that start at the same moment", () => {
   })
 })
 
+// ── A sheet whose clock times are frame numbers written as hundredths ─────
+// The Chosen 603-605 (2026-12-22): the subtitle file and its character sheet
+// carry the same mistake. The subtitle import corrects its half, and the sheet
+// must then still fit the corrected lines, by time and not only by words.
 describe("a sheet whose times are frames written as hundredths", () => {
   const HEAD = ["ID", "startTime", "Character Label"]
   const cols = guessCharacterColumns(HEAD)!
@@ -571,6 +592,20 @@ describe("a sheet whose times are frames written as hundredths", () => {
     const p = planCharacterAssignments({ rows: mixed, cells: cells(at) })
     expect(p.unmatchedRows).toEqual([])
     expect(p.assignments.map((a) => a.cellId)).toEqual(inOrder)
+  })
+
+  it("keeps a corrected row whose true time looks like a frame number itself", () => {
+    // Frame 6 at 24 is really .250, which reads as a frame 25 that 24 never has.
+    const at = (t: { whole: number; frame: number }) => (t.whole * 24 + t.frame) / 24
+    const i = times.findIndex((t) => t.frame === 6)
+    expect(i).toBeGreaterThan(-1)
+    const p = planCharacterAssignments({
+      rows: sheet.map((row, j) => (j === i ? { ...row, startSec: at(times[i]) } : row)),
+      cells: cells(at),
+    })
+    expect(p.unmatchedRows).toEqual([])
+    expect(p.assignments.map((a) => a.cellId)).toEqual(inOrder)
+    expect(p.timecode?.frameRate).toBe("24")
   })
 
   it("fits a short file too", () => {

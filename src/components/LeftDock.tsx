@@ -245,9 +245,9 @@ export function LeftDock({
   const rememberedTab = restoreTab ?? lastOpenTab
   const tabToRestore = panels[rememberedTab] != null ? rememberedTab : visibleTabs[0]?.id
 
-  // ---- collapsed strip overlay (q262 / q284) --------------------------------
-  // On lg+ a collapsed dock is AppShell's Expand strip, and this dock is only
-  // seen in the overlay that slides out over the page, so it renders open
+  // ---- slid out while closed (q262 / q284) ----------------------------------
+  // A closed dock is only AppShell's button in the top bar, and this dock is
+  // only seen in the overlay that slides out over the page, so it renders open
   // there on the last-used tab. A tab picked in the overlay is shown without
   // pinning (for the rest of this collapse); Keep open pins the tab on show.
   // The panel stays mounted from the first slide-out until the dock is pinned.
@@ -261,7 +261,8 @@ export function LeftDock({
   const setStripPin = dockStrip?.setPin
   useLayoutEffect(() => {
     if (!setStripPin) return
-    setStripPin(() => { if (pinTab) setActiveTab(pinTab) })
+    // While the project loads there is no tab yet: AppShell opens the dock itself.
+    setStripPin(pinTab ? () => setActiveTab(pinTab) : null)
     return () => setStripPin(null)
   }, [setStripPin, pinTab, setActiveTab])
 
@@ -294,9 +295,8 @@ export function LeftDock({
     }
   }
 
-  // Collapse (when open) lives next to the logo at the top of the rail — see
-  // AppShell's logoAccessory slot. The dock only renders the EXPAND affordance
-  // on the collapsed 40px icon strip.
+  // AppShell renders the sidebar's own open/close button. This EXPAND
+  // affordance is only for a dock used without it, on its 40px icon rail.
   const expandButton = (
     <AppTooltip content={t("nav.dock.expandSidebar")} side="right">
       <Button

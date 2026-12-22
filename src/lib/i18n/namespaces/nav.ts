@@ -747,25 +747,24 @@ export const nav = defineNamespace({
       },
       "nav.dock.expandSidebar": {
         description:
-          "Tooltip and accessible name for the Expand button, the only button on the " +
-          "collapsed sidebar strip. Clicking it pins the sidebar open on the last panel " +
-          "used (or the first available one) and moves the page over.",
+          "Tooltip and accessible name for the button at the start of the top bar while the " +
+          "sidebar is closed. Clicking it opens the sidebar beside the page, which moves over.",
       },
       "nav.dock.hidePanel": {
         description:
-          "Tooltip and accessible name for the button at the top of the pinned-open " +
-          "sidebar that collapses it back to the narrow Expand strip.",
+          "Tooltip and accessible name for the button at the top of the open sidebar " +
+          "that closes it, giving the page the full width.",
       },
       "nav.dock.keepOpen": {
         description:
           "Tooltip and accessible name for the button at the top of the sidebar while it " +
-          "has slid out over the page because the pointer rests on the collapsed strip. " +
+          "has slid out over the page because the pointer rests on its button or the edge. " +
           "Clicking it keeps the sidebar open (pinned) and moves the page over.",
       },
       "nav.shell.openSidebar": {
         description:
           "Tooltip and accessible name for the PanelLeft control to the left of the " +
-          "header breadcrumbs. Below the lg breakpoint (1024px) it opens the org sidebar " +
+          "header breadcrumbs. In a narrow window (below 700px) it opens the org sidebar " +
           "or the editor dock in a left sheet.",
       },
       "nav.shell.navigation": {

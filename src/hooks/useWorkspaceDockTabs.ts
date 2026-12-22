@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, type SetStateAction } from "react"
 import { readLastDockTab, writeLastDockTab } from "@/lib/dock-tab"
-import { readSidebarOpen, writeSidebarOpen } from "@/lib/sidebar-open"
+import { isSidebarSheetWidth, readSidebarOpen, writeSidebarOpen } from "@/lib/sidebar-open"
 import { useDockTabs, type DockTab } from "./useDockTabs"
 
 /**
@@ -27,13 +27,27 @@ export function useWorkspaceDockTabs(inAgentView: boolean, projectId?: string) {
 
   const setActiveTab = useCallback((update: SetStateAction<DockTab | null>) => {
     switchedProgrammatically.current = false
+    // In a narrow window's sheet a tab is picked, not opened beside the page:
+    // widening the window must not find the sidebar opened by it.
+    if (isSidebarSheetWidth() && typeof update !== "function") {
+      if (update !== null) switchTo(update)
+      return
+    }
     setDockTab(update)
-  }, [setDockTab])
+  }, [setDockTab, switchTo])
+
+  /** A person's own open or close: remembered on the device. What the app does
+   *  for a while (the media timeline's Full screen) is not. */
+  const chooseTab = useCallback((tab: DockTab | null) => {
+    setActiveTab(tab)
+    writeSidebarOpen(tab !== null)
+  }, [setActiveTab])
 
   const showProgrammatically = useCallback((tab: DockTab) => {
     switchedProgrammatically.current = true
-    setDockTab(tab)
-  }, [setDockTab])
+    if (isSidebarSheetWidth()) switchTo(tab)
+    else setDockTab(tab)
+  }, [setDockTab, switchTo])
 
   useEffect(() => {
     if (previousProjectId.current === projectId) return
@@ -41,14 +55,6 @@ export function useWorkspaceDockTabs(inAgentView: boolean, projectId?: string) {
     switchedProgrammatically.current = false
     if (projectId) switchTo(readLastDockTab(projectId))
   }, [projectId, switchTo])
-
-  const isOpen = activeTab !== null
-  const wasOpen = useRef(isOpen)
-  useEffect(() => {
-    if (wasOpen.current === isOpen) return
-    wasOpen.current = isOpen
-    writeSidebarOpen(isOpen)
-  }, [isOpen])
 
   useEffect(() => {
     if (projectId) writeLastDockTab(projectId, lastOpenTab)
@@ -67,5 +73,5 @@ export function useWorkspaceDockTabs(inAgentView: boolean, projectId?: string) {
     }
   }, [inAgentView, activeTab, lastOpenTab, selectVisibleTab])
 
-  return { ...dock, setActiveTab, showProgrammatically }
+  return { ...dock, setActiveTab, chooseTab, showProgrammatically }
 }

@@ -6,10 +6,35 @@ describe("workspace dock navigation", () => {
   // Whether the sidebar is open is remembered on the device.
   beforeEach(() => localStorage.clear())
 
+  it("remembers only what a person chose, not what the app did for a while", () => {
+    const { result } = renderHook(() => useWorkspaceDockTabs(false, "p1"))
+    act(() => result.current.setActiveTab(null)) // the media timeline's Full screen
+    expect(localStorage.getItem("aquilla:sidebarOpen")).toBeNull()
+    act(() => result.current.chooseTab("files"))
+    expect(localStorage.getItem("aquilla:sidebarOpen")).toBe("1")
+    act(() => result.current.chooseTab(null))
+    expect(localStorage.getItem("aquilla:sidebarOpen")).toBe("0")
+  })
+
+  it("a tab picked in a narrow window's sheet does not open a closed sidebar", () => {
+    const wide = window.innerWidth
+    const { result } = renderHook(() => useWorkspaceDockTabs(false, "p1"))
+    act(() => result.current.chooseTab(null))
+    try {
+      window.innerWidth = 600
+      act(() => result.current.chooseTab("voices"))
+    } finally {
+      window.innerWidth = wide
+    }
+    expect(result.current.activeTab).toBeNull()
+    expect(result.current.lastOpenTab).toBe("voices")
+    expect(localStorage.getItem("aquilla:sidebarOpen")).toBe("0")
+  })
+
   it("stays closed in the next project, on that project's own tab", () => {
     localStorage.setItem("aquilla:dockTab:p2", "voices")
     const { result, rerender } = renderHook(({ id }) => useWorkspaceDockTabs(false, id), { initialProps: { id: "p1" } })
-    act(() => result.current.setActiveTab(null))
+    act(() => result.current.chooseTab(null))
     rerender({ id: "p2" })
     expect(result.current.activeTab).toBeNull()
     expect(result.current.lastOpenTab).toBe("voices")

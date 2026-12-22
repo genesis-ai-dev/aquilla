@@ -1946,6 +1946,7 @@ export function ProjectWorkspace() {
   const {
     activeTab: dockTab,
     setActiveTab: setDockTab,
+    chooseTab: chooseDockTab,
     lastOpenTab: lastDockTab,
     selectVisibleTab: selectDockTab,
     showProgrammatically: showDockTabProgrammatically,
@@ -1958,7 +1959,7 @@ export function ProjectWorkspace() {
     showDockTabProgrammatically("files")
     fileFilterFocus.request()
   }, [fileFilterFocus, showDockTabProgrammatically])
-  // q332: pinned from lg up, but a touch screen below 1280px gets the sheet.
+  // Beside the page, or (in a narrow window) a sheet over it.
   const dockPinned = useIsDockPinned()
   // The mobile sheet is an overlay, not a rail — it always shows a tab, never
   // a 40px icon strip. (The Agent tab is allowed on mobile: the team
@@ -2125,8 +2126,8 @@ export function ProjectWorkspace() {
   // AQU-1937: no extensions UI at all unless the project switched them on.
   const extensionsOn = toolsMountCtx?.extensionsEnabled === true
   // A pinned extension or palette entry asked for the side panel: show it.
-  // An explicit request: open the dock even when it is collapsed (and, below
-  // lg, open the dock's sheet — see AppShell dockOpenRequest).
+  // An explicit request: open the dock even when it is collapsed (and, in a
+  // narrow window, open the dock's sheet — see AppShell dockOpenRequest).
   useEffect(() => {
     if (extensionPanelRequestSeq > 0) showDockTabProgrammatically("tools")
   }, [extensionPanelRequestSeq, showDockTabProgrammatically])
@@ -22116,11 +22117,11 @@ export function ProjectWorkspace() {
     [agentTabOpen, projectId, t, centerSurface, openOverlay, closeAgentTab],
   )
   const handleDockSurfaceTabToggle = useStableCallback(() => closeAgentTab())
-  const handleDockActiveTabChange = useStableCallback((tab: Parameters<typeof setDockTab>[0]) => {
+  const handleDockActiveTabChange = useStableCallback((tab: Parameters<typeof chooseDockTab>[0]) => {
     // The Agent rail opens the conversations panel everywhere (v2.2):
     // beside the workbench it is the conversation list, so no
     // special case re-focuses the workbench instead.
-    setDockTab(tab)
+    chooseDockTab(tab)
     // Opening the Voices tab puts the editor into the Audio lens so
     // the per-line voice controls show alongside the panel.
     if (tab === "voices" && lens !== "audio") switchLens("audio")
@@ -22176,12 +22177,12 @@ export function ProjectWorkspace() {
       <AppShell
         dockOpenRequest={extensionPanelRequestSeq}
         railCollapsed={dockTab === null}
-        onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
+        onDockSnap={(closed) => chooseDockTab(closed ? null : lastDockTab ?? "files")}
         dockStorageKey={projectId}
         leftDock={
           <LeftDock
             activeTab={shownDockTab}
-            onActiveTabChange={setDockTab}
+            onActiveTabChange={chooseDockTab}
             filesPanel={null}
             agentPanel={null}
             searchPanel={null}
@@ -22730,7 +22731,7 @@ export function ProjectWorkspace() {
       <AppShell
         dockOpenRequest={extensionPanelRequestSeq}
         railCollapsed={dockTab === null}
-        onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
+        onDockSnap={(closed) => chooseDockTab(closed ? null : lastDockTab ?? "files")}
         dockStorageKey={projectId}
         leftDock={
           <LeftDock

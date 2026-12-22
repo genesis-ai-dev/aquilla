@@ -28,7 +28,7 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
 import { useIsDockPinned } from "@/hooks/useIsLgUp"
-import { readSidebarOpen, writeSidebarOpen } from "@/lib/sidebar-open"
+import { readSidebarOpen, useSidebarHeldOpen, writeSidebarOpen } from "@/lib/sidebar-open"
 import { useAppFrame } from "@/hooks/useAppFrame"
 import { usePhoneTyping } from "@/hooks/usePhoneTyping"
 import { useAppShellTitlebar } from "@/hooks/useAppShellTitlebar"
@@ -157,7 +157,7 @@ interface Props {
   railCollapsed?: boolean
   onDockSnap?: (collapsed: boolean) => void
   /** Bump to open the dock from code (e.g. "open this extension in the side
-   *  panel"): below lg the dock lives in a sheet, so a tab change alone shows
+   *  panel"): in a narrow window the dock lives in a sheet, so a tab change alone shows
    *  nothing. */
   dockOpenRequest?: number
 }
@@ -214,11 +214,12 @@ export function AppShell({
   const snappedState = useRef<boolean | null>(null)
   const dockSizeRef = useRef<number | null>(null)
   const [videoHeight] = useState(() => readStoredVideoHeight())
-  // Below lg (1024px), and on touch screens below 1280px (q332), the editor
-  // dock hides in-flow and opens from a PanelLeft control beside the breadcrumbs.
+  // Below 700px the sidebar leaves the page and opens as a sheet from a
+  // PanelLeft control beside the breadcrumbs.
   const dockPinned = useIsDockPinned()
   const mobileNav = Boolean(dockContent) && !dockPinned
   const [pageSidebarOpen, setPageSidebarOpen] = useState(readSidebarOpen)
+  const heldOpen = useSidebarHeldOpen()
   const setSidebarClosed = useCallback((closed: boolean) => {
     if (useDockResize) {
       onDockSnap?.(closed)
@@ -231,7 +232,7 @@ export function AppShell({
   // Closed, only that button is left, at the start of the top bar. With a
   // mouse, resting on it or on the far edge slides the sidebar out over the
   // page (q262 / q284).
-  const stripMode = Boolean(dockContent) && !mobileNav && (useDockResize ? Boolean(railCollapsed) : !pageSidebarOpen)
+  const stripMode = Boolean(dockContent) && !mobileNav && (useDockResize ? Boolean(railCollapsed) : !pageSidebarOpen && !heldOpen)
   // The sidebar beside the page (open or closed): the history cluster sits in
   // the top bar beside the breadcrumbs instead of the logo row.
   const dockChrome = Boolean(dockContent) && !mobileNav
@@ -249,9 +250,7 @@ export function AppShell({
     rtl,
     // Closed, the header starts at the window's edge and clears the traffic
     // lights; the sidebar's own row does when it slides out.
-    chromeCollapsed: false,
-    railIsNarrow: stripMode,
-    collapsedRailWidth: DOCK_COLLAPSED_WIDTH,
+    sidebarClosed: stripMode,
   })
   const titlebar = useMacTitlebarOverlay()
   const headerClearsLights = titlebar.inset && !rtl
@@ -359,7 +358,15 @@ export function AppShell({
     document.addEventListener("pointerdown", onDown, true)
     document.addEventListener("pointerup", onUp, true)
     document.addEventListener("dragend", onUp, true)
+    // Out of the window (past its edge, onto another screen) it rests on
+    // nothing, so coming back to the edge is a fresh hover.
+    const onLeave = () => {
+      pointerRef.current = null
+      heldBackRef.current = false
+    }
+    document.documentElement.addEventListener("pointerleave", onLeave)
     return () => {
+      document.documentElement.removeEventListener("pointerleave", onLeave)
       document.removeEventListener("pointermove", onMove, true)
       document.removeEventListener("pointerdown", onDown, true)
       document.removeEventListener("pointerup", onUp, true)

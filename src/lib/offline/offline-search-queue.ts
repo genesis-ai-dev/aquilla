@@ -5,17 +5,19 @@
 // target commit made while the store was booting, shut down or stalled.
 
 import type { Store } from "@livestore/livestore"
+import { dependencyIds, orderDependenciesFirst } from "@/lib/sync/dependency-order"
 import { tables, type schema } from "./schema"
 
 /** An event waiting to sync, from either queue. */
 export interface PendingEvent {
   id: string
+  parentId?: string | null
   fileId?: string | null
   cellId?: string | null
   kind: string
   payload: unknown
   status: string
-  /** Wallclock at emit (ms): the order the flushers send in. */
+  /** Wall clock at emit (ms), used to order unrelated events. */
   clientTs: number
 }
 
@@ -64,9 +66,9 @@ export interface Queued {
 }
 
 /**
- * Both queues' net effect, in the order the flushers send them (`clientTs`,
- * then id, as `byQueueOrder` in sync-adapter.ts) so the write that lands last
- * wins here too. An event in both (rescued from the store to the outbox) counts
+ * Lay parents down before their children, even across queues or a clock
+ * correction. Break ties for unrelated edits by client time, then id.
+ * An event in both (rescued from the store to the outbox) counts
  * once, as the outbox has it. Failed (refused) events are skipped, as the editor does.
  */
 export function queuedEdits(
@@ -80,7 +82,7 @@ export function queuedEdits(
   // Another account's unsent edits are not this account's text. (The
   // IndexedDB outbox is read for this account only.)
   const queued = store
-    .query(tables.eventQueue.select("id", "fileId", "cellId", "kind", "payload", "status", "clientTs", "author").where(where))
+    .query(tables.eventQueue.select("id", "parentId", "fileId", "cellId", "kind", "payload", "status", "clientTs", "author").where(where))
     .filter((e) => !isOwnAuthor || isOwnAuthor(e.author))
   // The outbox copy wins: a rescued event is flushed (and refused) from there.
   const byId = new Map<string, PendingEvent>()
@@ -91,14 +93,14 @@ export function queuedEdits(
   for (const e of queued) {
     if (byId.has(e.id)) continue
     const { id, fileId: f, cellId, kind, payload, status } = e
-    byId.set(id, { id, fileId: f, cellId, kind, payload, status, clientTs: e.clientTs.getTime() })
+    byId.set(id, { id, parentId: e.parentId, fileId: f, cellId, kind, payload, status, clientTs: e.clientTs.getTime() })
   }
   const ordered = [...byId.values()].sort(
     (a, b) => a.clientTs - b.clientTs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   )
   const edits = new Map<string, QueuedEdit>()
   const deletedFiles = new Set<string>()
-  for (const e of ordered) {
+  for (const e of orderDependenciesFirst(ordered, (event) => event.id, dependencyIds)) {
     if (e.status === "failed" || !e.fileId) continue
     // A file removed offline leaves search, as the server leaves out deleted files.
     if (e.kind === "file.delete") {

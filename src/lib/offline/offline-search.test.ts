@@ -325,6 +325,17 @@ describe("searchOfflineProject", () => {
         expect(searchOfflineProject(store, "p1", "from", { outbox }).results.map((r) => r.value)).toEqual(["from store"])
       })
 
+      it("shows the dependent edit across both queues after a clock reset", () => {
+        pair("c1", 0, "s", "start")
+        const parentId = queue("target.cell.commit", "c1", { value: "before reset" }, 1000)
+        const outbox = [{
+          ...pending("o2", "target.cell.commit", "c1", { value: "after reset" }, 1),
+          parentId,
+        }]
+        const page = searchOfflineProject(store, "p1", "reset", { outbox })
+        expect(page.results.map((r) => r.value)).toEqual(["after reset"])
+      })
+
       it("take the outbox copy of an event in both queues, refused or not", () => {
         pair("c1", 0, "s", "light")
         const id = queue("target.cell.commit", "c1", { value: "dark" }, 1)

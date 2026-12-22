@@ -207,7 +207,7 @@ export function useWorkspaceSearchController(
   useLayoutEffect(() => {
     generationRef.current += 1
     store.set({ ready: false, ...EMPTY })
-  }, [projectId, store])
+  }, [projectId, store, account?.ownerKey, account?.username, account?.localAuthor])
 
   const search = useCallback(async (query: string, opts: SearchOptionsApi = {}) => {
     const pid = projectRef.current

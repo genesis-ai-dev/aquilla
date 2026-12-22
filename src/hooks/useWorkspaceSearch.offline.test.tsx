@@ -11,6 +11,8 @@ import { createStorePromise, type Store } from "@livestore/livestore"
 import { useWorkspaceSearch } from "./useWorkspaceSearch"
 import { fetchParallelPassages, fetchProjectSearch } from "@/lib/sync/search-read"
 import { events, schema } from "@/lib/offline/schema"
+import { writeProjectSnapshot, writeProjectSettingsSnapshot } from "@/lib/offline/project-snapshot"
+import { markProjectAvailable, markProjectUnavailable } from "@/lib/offline/project-access"
 import type { SyncTokenMintResult } from "@/lib/sync/sync-token"
 import type { SearchAccount } from "@/lib/offline/search-fallback"
 
@@ -76,7 +78,13 @@ const serverPage = {
   totalIsLowerBound: false,
 }
 
+const project = {
+  id: "p1", name: "Genesis", gitlabProjectId: null,
+  role: { level: 300, name: "translator", source: "org" },
+}
+
 function renderSearch(opts: {
+  downloadOwner?: string
   withStore?: boolean
   getToken?: () => Promise<string | null>
   mintToken?: () => Promise<SyncTokenMintResult>
@@ -84,6 +92,11 @@ function renderSearch(opts: {
 } = {}) {
   offline.store = opts.withStore === false ? null : store
   const account = opts.account === null ? undefined : opts.account ?? { ownerKey: "me-key", username: "me" }
+  const owner = opts.downloadOwner ?? account?.username
+  if (owner) {
+    store.commit(events.projectSynced({ id: "p1", name: "Genesis", orgId: "1", settings: null, syncedAt: new Date() }))
+    writeProjectSnapshot(store, project, owner)
+  }
   return renderHook(({ projectId }) => useWorkspaceSearch({
     projectId,
     getToken: opts.getToken ?? (async () => "jwt"),
@@ -152,6 +165,36 @@ function outboxCommit(id: string, projectId: string, value: string, clientTs: nu
 }
 
 describe("useWorkspaceSearch offline fallback", () => {
+  it("does not search another account's or a refused project's downloaded cells", async () => {
+    online.value = false
+    const { result } = renderSearch({ downloadOwner: "other" })
+    const search = () => act(async () => { await result.current.search("licht") })
+    await search()
+    expect(result.current).toMatchObject({ results: [], ready: false })
+    writeProjectSnapshot(store, project, "me")
+    markProjectUnavailable("p1")
+    try {
+      await search()
+      expect(result.current).toMatchObject({ results: [], ready: false })
+    } finally {
+      markProjectAvailable("p1")
+    }
+    await search()
+    expect(result.current.results.map((r) => r.cellId)).toEqual(["c1"])
+    writeProjectSettingsSnapshot(store, "p1", {
+      version: 1, updatedBy: null, updatedAt: "2026-12-15", settings: {},
+      lanes: [{ id: "old", role: "target", name: null, langCode: null,
+        position: 0, legacyTag: "", archivedAt: "2026-12-15" }],
+    }, "me")
+    await search()
+    expect(result.current.results).toEqual([])
+    await act(async () => { await result.current.search("light", { side: "source" }) })
+    expect(result.current.results.map((row) => [row.cellId, row.paired])).toEqual([["c1", null]])
+    writeProjectSnapshot(store, { ...project, files: [] }, "me")
+    await act(async () => { await result.current.search("light", { side: "source" }) })
+    expect(result.current.results).toEqual([])
+  })
+
   it("searches the downloaded copy without asking the server when the app is offline", async () => {
     online.value = false
     const getToken = vi.fn(async () => "jwt")

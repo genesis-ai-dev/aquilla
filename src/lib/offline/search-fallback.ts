@@ -7,6 +7,9 @@ import type { SearchPage } from "@/lib/sync/search-read-types"
 import { getOutboxChangeVersion, readOutboxBatch, type OutboxRecord } from "@/lib/sync/outbox"
 import { listSessions } from "@/lib/frontier/session-store"
 import { resolveOfflineStore } from "./offline-reads"
+import { isProjectUnavailable } from "./project-access"
+import { readProjectSnapshot, readProjectSettingsSnapshot } from "./project-snapshot"
+import { tables } from "./schema"
 import { searchOfflineProject, type OfflineSearchOptions, type PendingEvent } from "./offline-search"
 
 /**
@@ -70,6 +73,7 @@ async function projectOutbox(projectId: string, ownerKey: string | null): Promis
     if (r.event.projectId !== projectId) continue
     out.push({
       id: r.event.id,
+      parentId: r.event.parentId,
       fileId: r.event.fileId,
       cellId: r.event.cellId,
       kind: r.event.kind,
@@ -128,8 +132,27 @@ export function offlineSearchRunner(
   const store = local
   return async (q, opts, stale) => {
     const [outbox, isOwnAuthor] = await Promise.all([projectOutbox(projectId, account.ownerKey), ownAuthorTest(account)])
-    if (stale?.()) return null
-    return searchOfflineProject(store, projectId, q, { ...opts, outbox, isOwnAuthor })
+    if (stale?.() || isProjectUnavailable(projectId)) return null
+    // The device-wide "ready" flag alone says nothing about who downloaded
+    // this text. Check the owner after the asynchronous reads, just before
+    // scanning. Local mode cannot borrow a signed-in user's download.
+    if (account.username === null) {
+      const project = store.query(tables.projects.select().where({ id: projectId }).first())
+      if (project?.snapshot || project?.settings) return null
+      return searchOfflineProject(store, projectId, q, { ...opts, outbox, isOwnAuthor })
+    }
+    const project = readProjectSnapshot(store, projectId, account.username)
+    if (!project || project.archivedAt || project.isActive === false) return null
+    const settings = readProjectSettingsSnapshot(store, projectId, account.username)
+    const files = project.files?.map((file) => file.id)
+    const tags = settings?.lanes
+      ?.filter((lane) => lane.role === "target" && !lane.archivedAt)
+      .map((lane) => lane.legacyTag ?? "")
+    return searchOfflineProject(store, projectId, q, {
+      ...opts, outbox, isOwnAuthor,
+      allowedFileIds: files && new Set(files),
+      allowedTargetTags: new Set(tags ?? [""]),
+    })
   }
 }
 

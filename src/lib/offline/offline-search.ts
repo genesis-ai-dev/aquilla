@@ -57,6 +57,9 @@ export interface OfflineSearchOptions {
   phrase?: boolean
   /** Files whose cells never count (hidden companion files). */
   excludeFileIds?: ReadonlySet<string>
+  /** Apply the account's cached visibility before matching or pairing. */
+  allowedFileIds?: ReadonlySet<string>
+  allowedTargetTags?: ReadonlySet<string>
   /** This project's events still in the IndexedDB outbox, any order. */
   outbox?: ReadonlyArray<PendingEvent>
   /**
@@ -194,7 +197,9 @@ export function searchOfflineProject(
   ) as ReadonlyArray<Row>
   const excluded = opts.excludeFileIds
   const rows = rowsWithQueue(stored, queuedEdits(store, projectId, opts.fileId, opts.outbox ?? [], opts.isOwnAuthor)).filter(
-    (row) => !excluded?.has(row.fileId),
+    (row) => !excluded?.has(row.fileId) &&
+      (!opts.allowedFileIds || opts.allowedFileIds.has(row.fileId)) &&
+      (row.side === "source" || !opts.allowedTargetTags || opts.allowedTargetTags.has(row.targetLang)),
   )
 
   // Source rows carry the parked flag, the verse address and the order.

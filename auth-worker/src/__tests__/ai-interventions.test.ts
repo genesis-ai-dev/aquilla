@@ -17,8 +17,10 @@ const OTHER = "other-project"
 
 class FakeBucket {
   store = new Map<string, string>()
-  async put(key: string, value: string): Promise<void> {
+  async put(key: string, value: string, options?: { onlyIf?: Headers }): Promise<{ key: string } | null> {
+    if (options?.onlyIf?.get("If-None-Match") === "*" && this.store.has(key)) return null
     this.store.set(key, value)
+    return { key }
   }
   async get(key: string): Promise<{ json: () => Promise<unknown> } | null> {
     const v = this.store.get(key)
@@ -59,11 +61,11 @@ const batchCall = {
   ],
 }
 
-async function req(path: string, jwt: string, bucket: FakeBucket, init: RequestInit = {}): Promise<Response> {
+async function req(path: string, jwt: string, bucket: FakeBucket, init: RequestInit = {}, extraEnv: Record<string, unknown> = {}): Promise<Response> {
   return await app.request(
     path,
     { ...init, headers: authHeader(jwt) },
-    { ...env, SNAPSHOTS: bucket },
+    { ...env, SNAPSHOTS: bucket, ...extraEnv },
   )
 }
 
@@ -180,5 +182,68 @@ describe("ai interventions", () => {
     )
     expect(trace.status).toBe(404)
     expect(await trace.json()).toMatchObject({ error: "trace_unavailable" })
+  })
+
+  it("never replaces a stored trace, whoever re-posts its callId", async () => {
+    await seedUser(1, "owner")
+    await seedUser(2, "contrib")
+    await seedProject(PROJECT, 1)
+    await grant(PROJECT, 2, ROLE.CONTRIBUTOR)
+    const bucket = new FakeBucket()
+    const owner = await jwtFor("owner")
+    expect((await record(PROJECT, owner, bucket)).status).toBe(200)
+
+    const forged = {
+      ...batchCall,
+      messages: [{ role: "user", content: "forged prompt" }],
+      rawOutput: "forged output",
+      cells: [{ ...batchCall.cells[0], interventionId: "iv-forged" }],
+    }
+    expect((await record(PROJECT, await jwtFor("contrib"), bucket, forged)).status).toBe(409)
+
+    const trace = await req(`/api/v2/projects/${PROJECT}/ai-interventions/iv-26/trace`, owner, bucket)
+    expect(await trace.json()).toEqual({ messages: batchCall.messages, output: batchCall.rawOutput })
+    // No row either: it would have led the forger to someone else's trace.
+    expect((await req(`/api/v2/projects/${PROJECT}/ai-interventions/iv-forged/trace`, owner, bucket)).status).toBe(404)
+  })
+
+  it("honours the lane read wall on the list, the trace and the record", async () => {
+    await seedUser(1, "owner")
+    await seedUser(2, "walled")
+    await seedProject(PROJECT, 1)
+    await grant(PROJECT, 2, ROLE.CONTRIBUTOR)
+    await env.AQUILLA_PG.prepare(
+      `INSERT INTO lanes (id, project_id, role, name, legacy_tag, position) VALUES
+         ('aaaa1111', ?, 'target', 'French', '', 0),
+         ('bbbb2222', ?, 'target', 'German', 'de', 1)`,
+    ).bind(PROJECT, PROJECT).run()
+    await env.AQUILLA_PG.prepare(
+      "INSERT INTO project_member_lane_roles (project_id, user_id, lane, role_level) VALUES (?, 2, 'aaaa1111', 400)",
+    ).bind(PROJECT).run()
+    const bucket = new FakeBucket()
+    const wall = { LANE_READ_WALL: "1" }
+    const owner = await jwtFor("owner")
+    const walled = await jwtFor("walled")
+    const base = `/api/v2/projects/${PROJECT}`
+    const cell = `${base}/cells/${encodeURIComponent("JHN 6:26")}/ai-interventions`
+    const post = (jwt: string, body: unknown) =>
+      req(`${base}/ai-interventions`, jwt, bucket, { method: "POST", body: JSON.stringify(body) }, wall)
+    const get = (jwt: string, path: string) => req(path, jwt, bucket, {}, wall)
+
+    expect((await post(owner, { ...batchCall, lane: "de" })).status).toBe(200)
+
+    // The hidden lane, by tag and by id.
+    expect((await get(walled, `${cell}?lane=de`)).status).toBe(403)
+    expect((await get(walled, `${cell}?lane=bbbb2222`)).status).toBe(403)
+    expect((await get(walled, `${base}/ai-interventions/iv-26/trace`)).status).toBe(403)
+    const hidden = { ...batchCall, callId: "call-h", lane: "de", cells: [{ ...batchCall.cells[0], interventionId: "iv-h" }] }
+    expect((await post(walled, hidden)).status).toBe(403)
+
+    // Their own lane, and a Maintainer-or-above reader, are unaffected.
+    const own = { ...batchCall, callId: "call-o", lane: "", cells: [{ ...batchCall.cells[0], interventionId: "iv-o" }] }
+    expect((await post(walled, own)).status).toBe(200)
+    expect((await get(walled, cell)).status).toBe(200)
+    expect((await get(walled, `${base}/ai-interventions/iv-o/trace`)).status).toBe(200)
+    expect((await get(owner, `${cell}?lane=de`)).status).toBe(200)
   })
 })

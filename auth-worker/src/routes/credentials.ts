@@ -343,9 +343,11 @@ credentials.post("/dismiss-notices", authMiddleware, zValidator("json", z.object
   const { ids, failureVersions, upcoming } = c.req.valid("json")
   const advances = upcoming ? [upcoming, ...(upcoming.others ?? [])] : []
   const milestones = Object.fromEntries(advances.map(item => [item.id, item.days]))
+  // postgres.js serializes parameters inferred as jsonb. Bind our already
+  // encoded maps as text so the driver cannot turn them into JSON strings.
   const seen = Object.fromEntries(ids.map(id => [id, failureVersions?.[id] ?? null]))
   await c.env.AQUILLA_PG.prepare(`
-    WITH notice AS (SELECT ?::bigint AS owner_id, ?::jsonb AS seen, ?::jsonb AS milestones),
+    WITH notice AS (SELECT ?::bigint AS owner_id, ?::text::jsonb AS seen, ?::text::jsonb AS milestones),
     advances AS (
       UPDATE api_credentials c SET advance_dismissed_days = (${advanceWindow})
       FROM notice n

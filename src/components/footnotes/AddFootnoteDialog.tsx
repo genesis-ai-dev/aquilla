@@ -14,8 +14,9 @@ import { FootnoteTextEditor } from "./FootnoteTextEditor"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
 import { RichMessage } from "@/lib/i18n/RichMessage"
+import type { FootnoteMarkerStyle } from "@/lib/footnotes/types"
 
-export type FootnoteMarkerStyle = "numbered" | "lettered"
+export type { FootnoteMarkerStyle }
 
 export interface AddFootnoteMarkerOption {
   label: string

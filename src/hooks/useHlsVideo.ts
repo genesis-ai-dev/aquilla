@@ -171,6 +171,10 @@ function useSavesData(): boolean {
   return saveData || hinted
 }
 
+/** AQU-2273: this much waiting since the last jump, in all, means the link does
+ *  not keep up. In all, because on a weak link each wait is often short. */
+const RAN_DRY_MS = 1000
+
 export interface UseHlsVideoOptions {
   /** The tallest rendition we are willing to decode. */
   maxHeight?: number
@@ -265,6 +269,8 @@ export function useHlsVideo(
    *  player's forward buffer to match. Null when there is no player, or the
    *  caller fixed the buffer itself (`bufferSec`). */
   const applyBufferRef = useRef<(() => void) | null>(null)
+  /** The film that has run dry while playing, kept over a rebuild of its player. */
+  const ranDryRef = useRef<string | null>(null)
   const saving = useSavesData()
   const savingRef = useRef(saving)
   /** What the film is dubbed into, as the driving player reports it. */
@@ -408,10 +414,19 @@ export function useHlsVideo(
         let narrowed = false
         /** The playlist's segment length, once a level has loaded. */
         let targetDuration: number | null = null
-        /** Has this film run dry while playing? Only a film that was really
-         *  moving counts: the wait after Play, or after a jump, is a start. */
-        let stalled = false
+        // Has this film run dry while playing? Counted in time spent waiting
+        // since the last jump, not by the event: a jump that lands near the end
+        // of a segment waits a few hundredths on a good link too. And only from
+        // a film that was moving: the wait after Play, or a jump, is a start.
         let moving = false
+        let waitedMs = 0
+        let waitingSince: number | null = null
+        const endWait = () => {
+          if (waitingSince === null) return
+          waitedMs += performance.now() - waitingSince
+          waitingSince = null
+          if (waitedMs >= RAN_DRY_MS) ranDryRef.current = src
+        }
         const apply = () => {
           if (!Number.isFinite(normal.maxBufferLength) || !Number.isFinite(normal.maxMaxBufferLength)) return
           // While not narrowed the config IS normal, including any cut the
@@ -421,7 +436,7 @@ export function useHlsVideo(
           // it again if the buffer fills again.
           if (!narrowed) normal = read()
           const next = forwardBuffer(
-            { paused: video.paused, saveData: savingRef.current, stalled, targetDuration },
+            { paused: video.paused, saveData: savingRef.current, stalled: ranDryRef.current === src, targetDuration },
             normal,
           )
           config.maxBufferLength = next.maxBufferLength
@@ -436,13 +451,22 @@ export function useHlsVideo(
             apply()
           }
         })
-        const onPlaying = () => { moving = true }
-        const onJump = () => { moving = false }
-        const onWaiting = () => {
-          if (moving && !video.seeking && !video.ended) stalled = true
+        const onPlaying = () => {
+          endWait()
+          moving = true
+        }
+        // Safari sends no `playing` after a jump inside what is loaded.
+        const onTime = () => { if (!video.seeking && !video.paused && waitingSince === null) moving = true }
+        const onJump = () => {
+          endWait()
           moving = false
+          waitedMs = 0
+        }
+        const onWaiting = () => {
+          if (moving && !video.seeking && !video.ended) waitingSince ??= performance.now()
         }
         const onStop = () => {
+          endWait()
           moving = false
           apply()
         }
@@ -450,7 +474,7 @@ export function useHlsVideo(
         // saying `pause`.
         const listeners: [string, () => void][] = [
           ["play", apply], ["pause", onStop], ["emptied", onStop],
-          ["playing", onPlaying], ["seeking", onJump], ["waiting", onWaiting],
+          ["playing", onPlaying], ["timeupdate", onTime], ["seeking", onJump], ["waiting", onWaiting],
         ]
         for (const [type, fn] of listeners) video.addEventListener(type, fn)
         applyBufferRef.current = () => {

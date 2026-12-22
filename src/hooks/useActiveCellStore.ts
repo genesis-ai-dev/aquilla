@@ -1107,6 +1107,13 @@ export class CellStore {
     return this.fileProgressSnapshot
   }
 
+  // A sibling tab can show an outbox edit before its server echo arrives.
+  // Keep the projected head separate so confirmation still requires that echo.
+  getPendingTargetEventId(cellId: string, lane: string): string | null {
+    const pending = this.pendingOverlay.get(cellId)
+    return pending?.targetLang === lane ? pending.eventId ?? null : null
+  }
+
   getPendingProgressEventIds(): readonly string[] {
     return this.pendingProgressEventIds
   }
@@ -1689,6 +1696,11 @@ export class CellStore {
    */
   wasRemoved(cellId: string): boolean {
     return this.removedCellIds.has(cellId)
+  }
+
+  /** AQU-2503: the cells `wasRemoved` answers for, as they are now. */
+  getRemovedCellIds(): readonly string[] {
+    return [...this.removedCellIds]
   }
 
   /**

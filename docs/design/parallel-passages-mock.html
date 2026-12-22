@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parallel passages mock</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root {
+  --background: oklch(0.985 0.002 264);
+  --foreground: oklch(0.27 0.008 264);
+  --sidebar: oklch(0.965 0.002 264);
+  --surface: oklch(1 0 0);
+  --muted: oklch(0.955 0.002 264);
+  --muted-foreground: oklch(0.48 0.008 264);
+  --accent: oklch(0.94 0.003 264);
+  --border: oklch(0.92 0.002 264);
+  --primary: oklch(0.78 0.07 245);
+  --primary-foreground: oklch(0.28 0.04 250);
+  --primary-wash: oklch(0.96 0.02 245);
+  --validated: oklch(0.62 0.15 252);
+  --green: oklch(0.72 0.17 150);
+  --green-ink: oklch(0.45 0.12 150);
+  --green-wash: oklch(0.96 0.04 150);
+  --amber-ink: oklch(0.5 0.12 70);
+  --amber-wash: oklch(0.96 0.05 85);
+  --amber-mark: oklch(0.9 0.1 90);
+  --radius: 0.375rem;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: #eceef1; color: var(--foreground); font: 400 14px/1.45 'Geist', -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+.page { max-width: 1340px; margin: 0 auto; padding: 40px 30px 80px; }
+.caption { font-size: 13px; color: #5b6472; margin: 0 0 12px; }
+.caption b { font-weight: 600; color: #1d2430; }
+.app { display: grid; grid-template-columns: 240px minmax(0, 1fr); background: var(--sidebar); border: 1px solid #d9dce1; border-radius: 12px; overflow: hidden; box-shadow: 0 18px 40px -18px rgb(40 50 70 / .25); margin-bottom: 56px; }
+svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.mono { font-family: 'Geist Mono', ui-monospace, monospace; }
+
+/* sidebar */
+.side { padding: 12px 8px; display: flex; flex-direction: column; gap: 10px; min-height: 720px; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 2px 6px 6px; }
+.logo { width: 24px; height: 24px; border-radius: 6px; border: 1.5px solid oklch(0.55 0.16 255); color: oklch(0.55 0.16 255); display: grid; place-items: center; font-size: 12px; font-weight: 600; background: #fff; }
+.beta { background: var(--primary); color: var(--primary-foreground); font-size: 12px; padding: 1px 7px; border-radius: 5px; margin-left: auto; }
+.seg { display: flex; gap: 2px; align-items: center; color: var(--muted-foreground); }
+.seg .on { background: var(--surface); color: var(--foreground); border-radius: var(--radius); padding: 5px 0; flex: 1; display: flex; justify-content: center; gap: 6px; align-items: center; font-size: 13px; box-shadow: 0 1px 2px rgb(0 0 0 / .05); }
+.seg span.ic { width: 30px; display: grid; place-items: center; }
+.filter { border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; color: var(--muted-foreground); display: flex; gap: 8px; align-items: center; font-size: 13.5px; }
+.tree { font-size: 13.5px; }
+.tree .grp { font-size: 11px; color: var(--muted-foreground); padding: 8px 10px 4px; }
+.tree .f { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 28px; border-radius: var(--radius); }
+.tree .f.on { background: var(--accent); }
+.bars { margin-left: auto; display: flex; gap: 4px; }
+.bars i { width: 20px; height: 6px; border-radius: 3px; background: var(--accent); display: block; }
+.bars i.a { background: oklch(0.78 0.16 70); } .bars i.g { background: var(--green); }
+.nav { margin-top: auto; font-size: 13.5px; color: oklch(0.4 0.008 264); }
+.nav div { display: flex; gap: 10px; align-items: center; padding: 7px 10px; }
+
+/* main */
+.main { padding: 10px 10px 10px 4px; min-width: 0; }
+.crumbs { display: flex; align-items: center; gap: 10px; padding: 4px 8px 10px; color: var(--muted-foreground); font-size: 14px; }
+.crumbs .here { color: var(--foreground); }
+.btn { display: inline-flex; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 5px 11px; font: inherit; font-size: 13.5px; color: var(--foreground); box-shadow: 0 1px 2px -1px rgb(0 0 0 / .08); white-space: nowrap; }
+.btn.primary { background: var(--primary); border-color: transparent; color: var(--primary-foreground); }
+.btn.ghost { background: transparent; border-color: transparent; box-shadow: none; }
+.btn.sm { padding: 3px 9px; font-size: 12.5px; }
+.tab { display: inline-flex; gap: 6px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-bottom: 0; border-radius: 6px 6px 0 0; padding: 5px 60px 5px 10px; font-size: 13px; margin-left: 2px; }
+.panel { background: var(--background); border: 1px solid var(--border); border-radius: 8px; display: grid; grid-template-columns: minmax(0, 1fr) 330px; overflow: hidden; }
+.panel.single { grid-template-columns: minmax(0, 1fr); }
+.toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.picker { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); margin: 0 auto 0 auto; }
+.picker > span { white-space: nowrap; padding: 5px 9px; display: flex; align-items: center; gap: 8px; }
+.picker > span + span { border-left: 1px solid var(--border); }
+.picker b { font-weight: 600; } .picker small { font-size: 12px; color: var(--muted-foreground); }
+.lens { display: inline-flex; background: var(--muted); border-radius: 8px; padding: 3px; gap: 2px; color: var(--muted-foreground); }
+.lens span { display: inline-flex; gap: 6px; align-items: center; padding: 3px 9px; border-radius: 6px; font-size: 13.5px; }
+.lens .on { background: var(--surface); color: var(--foreground); box-shadow: 0 1px 2px rgb(0 0 0 / .06); }
+.count { background: var(--amber-wash); color: var(--amber-ink); font-size: 11.5px; padding: 0 6px; border-radius: 999px; }
+.head { display: grid; grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr); padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 13px; color: oklch(0.38 0.008 264); }
+.head .lang { font-size: 11px; background: var(--muted); border-radius: 4px; padding: 1px 6px; margin-left: 8px; color: var(--muted-foreground); }
+.row { display: grid; grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr); padding: 18px 0 16px; }
+.row.active { background: var(--primary-wash); }
+.gut { display: flex; align-items: flex-start; gap: 0; padding-left: 10px; }
+.sel { width: 18px; height: 18px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); display: grid; place-items: center; }
+.sel::after { content: ""; width: 5px; height: 5px; border-radius: 50%; background: oklch(0.8 0.002 264); }
+.num { margin-left: auto; padding-right: 30px; font-size: 11px; color: var(--muted-foreground); padding-top: 3px; }
+.src { padding-right: 44px; font-size: 14.5px; line-height: 1.6; }
+.tgt { border-left: 2px solid transparent; padding: 0 28px 0 14px; display: grid; grid-template-columns: 26px minmax(0, 1fr); font-size: 14.5px; line-height: 1.6; }
+.tgt.val { border-left-color: var(--green); }
+.tick { color: var(--green); padding-top: 3px; }
+.tick.none { color: oklch(0.8 0.002 264); }
+.empty { background: var(--surface); border: 1px solid var(--primary); border-radius: 8px; min-height: 58px; padding: 9px 12px; color: var(--muted-foreground); box-shadow: 0 0 0 3px oklch(0.78 0.07 245 / .25); }
+.empty .ghost { color: oklch(0.62 0.006 264); }
+.hint { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12.5px; color: var(--muted-foreground); }
+kbd { font: 11px 'Geist Mono', monospace; border: 1px solid var(--border); background: var(--surface); border-radius: 4px; padding: 0 5px; }
+
+/* the new thing */
+.par { display: inline-flex; align-items: center; gap: 5px; margin-top: 7px; font-size: 12px; border-radius: 999px; padding: 1px 9px 1px 7px; border: 1px solid transparent; }
+.par svg { width: 12px; height: 12px; }
+.par.same { color: var(--green-ink); background: var(--green-wash); }
+.par.use { color: oklch(0.42 0.12 252); background: oklch(0.94 0.035 245); }
+.par.diff { color: var(--amber-ink); background: var(--amber-wash); }
+mark { background: var(--amber-mark); color: inherit; border-radius: 3px; padding: 0 2px; }
+
+.dock { border-left: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; }
+.dock-h { display: flex; align-items: center; gap: 8px; padding: 9px 10px 9px 12px; border-bottom: 1px solid var(--border); font-weight: 500; }
+.dock-h .ref { font-size: 11.5px; background: var(--muted); color: var(--muted-foreground); border-radius: 4px; padding: 1px 6px; font-weight: 400; }
+.dock-h .x { margin-left: auto; color: var(--muted-foreground); display: flex; }
+.card { padding: 14px 12px; border-bottom: 1px solid var(--border); }
+.card-h { display: flex; align-items: center; gap: 8px; }
+.card-h b { font-weight: 500; }
+.pct { margin-left: auto; font-size: 11.5px; border-radius: 4px; padding: 1px 6px; border: 1px solid oklch(0.72 0.17 150 / .6); color: var(--green-ink); }
+.pct.low { border-color: var(--border); color: var(--muted-foreground); }
+.lbl { font-size: 11px; color: var(--muted-foreground); margin: 10px 0 2px; }
+.card p { margin: 0; line-height: 1.55; }
+.card p.s { color: oklch(0.4 0.008 264); font-size: 13.5px; }
+.card p.t { font-size: 14px; }
+.meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted-foreground); margin: 8px 0 12px; }
+.meta svg { width: 13px; height: 13px; color: var(--green); }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.dock-f { margin-top: auto; padding: 10px 12px; font-size: 12px; color: var(--muted-foreground); border-top: 1px solid var(--border); }
+.status { display: flex; gap: 8px; align-items: center; padding: 10px; font-size: 12.5px; color: var(--muted-foreground); border-top: 1px solid var(--border); }
+.pill { border: 1px solid var(--border); background: var(--surface); border-radius: var(--radius); padding: 2px 9px; display: inline-flex; gap: 6px; align-items: center; }
+.pill i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+
+/* check view */
+.filters { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.chip { font-size: 12.5px; border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 2px 11px; color: var(--muted-foreground); }
+.chip.on { background: var(--amber-wash); border-color: transparent; color: var(--amber-ink); }
+.pair-h, .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 250px; }
+.pair-h { font-size: 13px; color: oklch(0.38 0.008 264); border-bottom: 1px solid var(--border); }
+.pair-h > div, .pair > div { padding: 10px 16px; }
+.pair { border-bottom: 1px solid var(--border); }
+.pair > div + div { border-left: 1px solid var(--border); }
+.pair .r { font-size: 11.5px; color: var(--muted-foreground); }
+.pair .s { color: oklch(0.45 0.008 264); font-size: 13.5px; margin: 2px 0 4px; }
+.pair .t { font-size: 14.5px; line-height: 1.55; }
+.pair .t.none { color: oklch(0.65 0.006 264); }
+.pair .do { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; background: oklch(0.975 0.002 264); }
+.state { font-size: 12px; display: inline-flex; gap: 5px; align-items: center; margin-bottom: 2px; }
+.state.diff { color: var(--amber-ink); } .state.same { color: var(--green-ink); } .state.todo { color: var(--muted-foreground); }
+.state svg { width: 13px; height: 13px; }
+</style>
+</head>
+<body>
+<svg style="display:none">
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v5h6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 4v4M9 14v2M15 14v2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-dcheck" viewBox="0 0 24 24"><path d="m2 12 5 5L18 6M13 17l1 1L23 8"/></symbol>
+  <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></symbol>
+  <symbol id="i-par" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20zM12 10v4M12 17h.01"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-msg" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2zM22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
+</svg>
+
+<div class="page">
+
+<p class="caption"><b>1 · Drafting.</b> A verse with a parallel says so under its source. The Parallels panel replaces the Bibles tab and offers the earlier translation.</p>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><span class="logo">A</span><span class="beta">Beta</span></div>
+    <div class="seg"><span class="on"><svg><use href="#i-file"/></svg>Files</span><span class="ic"><svg><use href="#i-mic"/></svg></span><span class="ic"><svg><use href="#i-bot"/></svg></span><span class="ic"><svg><use href="#i-search"/></svg></span></div>
+    <div class="filter"><svg><use href="#i-search"/></svg>Filter files...</div>
+    <div class="tree">
+      <div class="grp">OT</div>
+      <div class="f">2 Samuel<span class="bars"><i class="a"></i><i class="g"></i></span></div>
+      <div class="f on">Psalms<span class="bars"><i class="a"></i><i></i></span></div>
+      <div class="grp">NT</div>
+      <div class="f">Matthew<span class="bars"><i class="a"></i><i class="g"></i></span></div>
+      <div class="f">Mark<span class="bars"><i></i><i></i></span></div>
+    </div>
+    <div class="nav">
+      <div><svg><use href="#i-msg"/></svg>Comments</div>
+      <div><svg><use href="#i-book"/></svg>Terminology</div>
+      <div><svg><use href="#i-spark"/></svg>Living Memory</div>
+    </div>
+  </aside>
+  <div class="main">
+    <div class="crumbs">All organizations <svg><use href="#i-right"/></svg> Riverstone Bible Society <svg><use href="#i-right"/></svg> Old Testament draft <svg><use href="#i-right"/></svg> <span class="here">Editor</span><span style="margin-left:auto" class="btn"><svg><use href="#i-plus"/></svg>Import</span></div>
+    <span class="tab"><svg><use href="#i-file"/></svg>Psalms</span>
+    <div class="panel">
+      <div>
+        <div class="toolbar">
+          <span class="picker"><span><svg><use href="#i-left"/></svg></span><span><b>Psalms 18</b><small>Verses 1–50</small><svg><use href="#i-chev"/></svg></span><span><svg><use href="#i-right"/></svg></span></span>
+          <span class="btn"><svg><use href="#i-par"/></svg>Parallels<span class="count">4 differ</span></span>
+          <span class="lens"><span class="on"><svg><use href="#i-pen"/></svg>Text</span><span><svg><use href="#i-mic"/></svg>Audio</span><span><svg><use href="#i-bot"/></svg>Agent</span></span>
+          <span class="btn" style="padding:5px 7px"><svg><use href="#i-dots"/></svg></span>
+        </div>
+        <div class="head"><div></div><div>Source<span class="lang">English</span></div><div style="padding-left:42px">Target<span class="lang">es</span></div></div>
+
+        <div class="row">
+          <div class="gut"><span class="sel"></span><span class="num">2</span></div>
+          <div class="src">The LORD is my rock, my fortress, and my deliverer.<br><span class="par same"><svg><use href="#i-check"/></svg>2 Samuel 22:2 · same wording</span></div>
+          <div class="tgt val"><span class="tick"><svg><use href="#i-dcheck"/></svg></span><div>El SEÑOR es mi roca, mi fortaleza y mi libertador.</div></div>
+        </div>
+
+        <div class="row active">
+          <div class="gut"><span class="sel"></span><span class="num">6</span></div>
+          <div class="src">In my distress I called on the LORD; I cried to my God for help.<br><span class="par use"><svg><use href="#i-par"/></svg>2 Samuel 22:7 · 92% · translated</span></div>
+          <div class="tgt"><span class="tick none"><svg><use href="#i-circle"/></svg></span><div>
+            <div class="empty"><span class="ghost">En mi angustia invoqué al SEÑOR; clamé a mi Dios.</span></div>
+            <div class="hint"><kbd>Tab</kbd> Use the translation from 2 Samuel 22:7</div>
+          </div></div>
+        </div>
+
+        <div class="row">
+          <div class="gut"><span class="sel"></span><span class="num">7</span></div>
+          <div class="src">Then the earth shook and quaked.<br><span class="par diff"><svg><use href="#i-alert"/></svg>2 Samuel 22:8 · translated differently</span></div>
+          <div class="tgt"><span class="tick none"><svg><use href="#i-circle"/></svg></span><div>Entonces la tierra tembló y se sacudió.</div></div>
+        </div>
+
+        <div class="row">
+          <div class="gut"><span class="sel"></span><span class="num">8</span></div>
+          <div class="src">Smoke rose from his nostrils, and consuming fire came from his mouth.</div>
+          <div class="tgt val"><span class="tick"><svg><use href="#i-dcheck"/></svg></span><div>Humo subió de su nariz, y de su boca salió fuego consumidor.</div></div>
+        </div>
+
+        <div class="status"><span class="pill"><i></i>Live</span><span class="pill">Synced</span><span style="margin-left:8px">50 cells · 31 translated (62%)</span></div>
+      </div>
+
+      <div class="dock">
+        <div class="dock-h"><svg><use href="#i-par"/></svg>Parallels<span class="ref mono">PSA 18:6</span><span class="x"><svg><use href="#i-x"/></svg></span></div>
+        <div class="card">
+          <div class="card-h"><b>2 Samuel 22:7</b><span class="pct">92%</span></div>
+          <div class="lbl">Source</div>
+          <p class="s">In my distress I called on the LORD; I <mark>called</mark> to my God.</p>
+          <div class="lbl">Your translation</div>
+          <p class="t">En mi angustia invoqué al SEÑOR; clamé a mi Dios.</p>
+          <div class="meta"><svg><use href="#i-dcheck"/></svg>Validated by 2 reviewers</div>
+          <div class="actions"><span class="btn primary sm">Use this translation</span><span class="btn sm">Open verse</span></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><b>Psalms 120:1</b><span class="pct low">61% · similar</span></div>
+          <div class="lbl">Your translation</div>
+          <p class="t" style="color:oklch(0.4 0.008 264)">En mi angustia clamé al SEÑOR, y él me respondió.</p>
+        </div>
+        <div class="dock-f">Parallels are found by source similarity, 75% and above.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<p class="caption"><b>2 · Checking.</b> The Parallels button opens every pair in the book. It starts on the ones that disagree.</p>
+<div class="app" style="grid-template-columns:minmax(0,1fr)">
+  <div class="main" style="padding-left:10px">
+    <span class="tab"><svg><use href="#i-file"/></svg>Psalms</span>
+    <div class="panel single">
+      <div>
+        <div class="toolbar">
+          <span class="btn ghost" style="padding-left:4px"><svg><use href="#i-left"/></svg>Editor</span>
+          <span style="font-weight:500">Parallels in Psalms 18</span>
+          <span style="margin-left:auto" class="btn sm">Validate all consistent pairs</span>
+        </div>
+        <div class="filters">
+          <span class="chip on">Different 4</span><span class="chip">Not translated 12</span><span class="chip">Consistent 34</span><span class="chip">Kept on purpose 0</span>
+        </div>
+        <div class="pair-h"><div>Psalms 18</div><div>2 Samuel 22</div><div></div></div>
+
+        <div class="pair">
+          <div><span class="r mono">PSA 18:7</span><div class="s">Then the earth shook and quaked.</div><div class="t">Entonces la tierra <mark>tembló y se sacudió</mark>.</div></div>
+          <div><span class="r mono">2SA 22:8</span><div class="s">Then the earth shook and quaked.</div><div class="t">Entonces la tierra <mark>se estremeció y tembló</mark>.</div></div>
+          <div class="do"><span class="state diff"><svg><use href="#i-alert"/></svg>Same source, different translation</span><span class="btn sm">Use Psalms in both</span><span class="btn sm">Use 2 Samuel in both</span><span class="btn sm ghost">Keep both on purpose</span></div>
+        </div>
+
+        <div class="pair">
+          <div><span class="r mono">PSA 18:16</span><div class="s">He reached down from on high and took hold of me.</div><div class="t">Extendió su mano desde lo alto y <mark>me tomó</mark>.</div></div>
+          <div><span class="r mono">2SA 22:17</span><div class="s">He reached down from on high and took hold of me.</div><div class="t">Extendió su mano desde lo alto y <mark>me agarró</mark>.</div></div>
+          <div class="do"><span class="state diff"><svg><use href="#i-alert"/></svg>Same source, different translation</span><span class="btn sm">Use Psalms in both</span><span class="btn sm">Use 2 Samuel in both</span><span class="btn sm ghost">Keep both on purpose</span></div>
+        </div>
+
+        <div class="pair">
+          <div><span class="r mono">PSA 18:6</span><div class="s">In my distress I called on the LORD; I cried to my God for help.</div><div class="t none">Not translated yet</div></div>
+          <div><span class="r mono">2SA 22:7</span><div class="s">In my distress I called on the LORD; I <mark>called</mark> to my God.</div><div class="t">En mi angustia invoqué al SEÑOR; clamé a mi Dios.</div></div>
+          <div class="do"><span class="state todo"><svg><use href="#i-circle"/></svg>92% match · one side empty</span><span class="btn sm">Copy from 2 Samuel</span></div>
+        </div>
+
+        <div class="pair" style="border-bottom:0">
+          <div><span class="r mono">PSA 18:2</span><div class="s">The LORD is my rock, my fortress, and my deliverer.</div><div class="t">El SEÑOR es mi roca, mi fortaleza y mi libertador.</div></div>
+          <div><span class="r mono">2SA 22:2</span><div class="s">The LORD is my rock, my fortress, and my deliverer.</div><div class="t">El SEÑOR es mi roca, mi fortaleza y mi libertador.</div></div>
+          <div class="do"><span class="state same"><svg><use href="#i-check"/></svg>Consistent</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</div>
+</body>
+</html>

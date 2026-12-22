@@ -58,7 +58,7 @@ export function persistTakeTrim(input: PersistTakeTrimInput): Promise<string> {
     ...attachmentOutFrom(audioId, { type: "audio", ...att }, slot),
     trimStartMs,
     trimEndMs,
-  }, trimP)
+  }, trimP, ["trimStartMs", "trimEndMs"])
   notifyAudioAttachmentsChanged(fileId)
   return trimP
 }

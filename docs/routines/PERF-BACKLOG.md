@@ -70,7 +70,15 @@ Measured after the pass: one cell commit is 8 workspace renders (target 3); one 
    editor activates on `click` — and the chapter label does not change (traced 2026-11-20).
    Those three are separate browser events, so React cannot batch them; joining them means
    keeping the old cell active until the new one claims it, which changes what a mousedown
-   that never becomes a click leaves behind. The other five commits are not traced.
+   that never becomes a click leaves behind. *Traced 2026-12-16:* 8 → 6. Two commits came
+   from `TranslatedEditor`'s `setEditable` effect: TipTap emits an update by default, so
+   mounting the editor ran `onUpdate` with no edit and the row re-rendered (82 components)
+   150 ms later to receive its own text as `liveTargetText` (fixed: `setEditable(…, false)`).
+   *Left:* one workspace render of about 96 components on every activation —
+   `handleClaimCell` (`src/components/ProjectWorkspace.tsx`) sets `focusedCellId` and
+   `focusedCellCanonicalRef` when the editor focuses. Their readers are workspace-level hooks
+   (`useFocusLock`, `useFastIsoHealth`, the chat and agent context), so moving them into a
+   store read by selectors means moving those hooks too — design that with item 8.
 7. **The socket echo of the client's own `cell.audio.*` write asks for a whole-file audio read**
    (the own-echo branch in `src/components/ProjectWorkspace.tsx`): one `audio-attachments` GET
    per transcribe save. It is not a pure duplicate today: `saveTranscript`
@@ -95,6 +103,13 @@ render is about 98.
    that re-schedules itself, a `?.`/`??`/ternary inside `try` (see `attemptAsync`), and a
    `useCallback`/`useMemo` whose deps miss a value its body reads. Vitest runs with the
    compiler off; `E2E_REACT_COMPILER=1 pnpm vitest run …` runs it on.
+   *2026-12-22:* both had stopped compiling again: `EditorRow` in late November, for an
+   `eslint-disable` of `exhaustive-deps`, and `EditorTable` by 2026-12-07, for three props
+   missing from `renderListItem`'s deps. Fixed, and now guarded: the benchmark fails when its
+   build shows one of the three skipped (`scripts/perf/lib/compiled-components.ts`), and
+   `structure-ratchet.test.ts` rejects a suppressed hooks rule in these files. *Left:* the
+   compiler needs about a minute of CPU for `EditorTable.tsx` alone (one 4,000-line
+   `EditorRow`), which every build pays. Splitting `EditorRow` is what would shorten it.
 9. **`AppShell` re-renders with every workspace render**: all eight slot props (`logoAccessory`,
    `leftDock`, `header`, `aboveCard`, `beforeMain`, `main`, `asideEdge`, `statusBar`) are
    elements built in the workspace's render. *Traced 2026-11-20* (`surfaces-probe --why

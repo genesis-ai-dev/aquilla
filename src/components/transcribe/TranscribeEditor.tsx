@@ -31,6 +31,7 @@ import { AudioLines, Sparkles, Square, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import type { CellData } from "@/hooks/useCells"
+import { isVisibleCell } from "@/lib/cells/hidden"
 import { useT } from "@/lib/i18n/I18nProvider"
 import type { FrontierSession } from "@/lib/frontier/types"
 import type { ProjectRecord } from "@/lib/parsers/types"
@@ -131,6 +132,9 @@ interface Props {
    * offset, because a cleanup run filling in earlier rows grows them.
    */
   initialTopCellId?: string | null
+  /** AQU-2503: what the Text table numbers a line (its # column), so a row
+   *  here says the same; absent, its place in this list. */
+  lineNumberFor?: (cellId: string) => string | null
 }
 
 export interface TranscribeEditorHandle {
@@ -140,7 +144,7 @@ export interface TranscribeEditorHandle {
 }
 
 export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(function TranscribeEditor(
-  { project, cells, session, targetLang, concepts, editable, onCommitted, audioLoaded = true, initialTopCellId = null },
+  { project, cells, session, targetLang, concepts, editable, onCommitted, audioLoaded = true, initialTopCellId = null, lineNumberFor },
   ref,
 ) {
   const t = useT()
@@ -151,6 +155,10 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
   const list = listed.cells === cells ? listed.list : stableTranscriptRows(cells, listed.list)
   if (listed.cells !== cells) setListed({ cells, list })
   const rows = list.rows
+  // AQU-2503 (second review, finding 5): the rows the bulk actions work on —
+  // never a hidden one, which only a lead with "Show hidden cells" on sees
+  // here, as in the Text table, where a hidden row in a selection is left out.
+  const workRows = useMemo(() => rows.filter((r) => isVisibleCell(r.cell)), [rows])
   // What each row is doing, and the pass's progress: outside React state, so
   // a row's step renders that row alone.
   const [store] = useState(createRowLiveStore)
@@ -359,7 +367,7 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
   // ASR only, on rows with nothing transcribed yet.
   const runAll = useCallback(async () => {
     if (!session) return
-    const todo = rows.filter((r) => !r.validated && !r.heard && !r.transcript)
+    const todo = workRows.filter((r) => !r.validated && !r.heard && !r.transcript)
     await runBatch(todo, async (row) => {
       const since = monotonicPeek()
       setLive(row.cell.id, null)
@@ -371,7 +379,7 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
         ...(hosted ? { speech: choiceFor(row) } : {}),
       }), since)
     })
-  }, [session, rows, project, targetLang, hosted, choiceFor, runBatch, setLive, onProgress, finish, waitOutLimit])
+  }, [session, workRows, project, targetLang, hosted, choiceFor, runBatch, setLive, onProgress, finish, waitOutLimit])
 
   // Opening the view starts the first pass by itself (Ryder, 2026-11-18): the
   // fast model costs little and its text is only a draft, so there is no
@@ -390,7 +398,7 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
   const fileId = rows[0]?.cell.fileId ?? null
   const autoRun = editable && session !== null && hosted && speed === "fast" && audioLoaded
     && fileId !== null && !running
-    && rows.some((r) => !r.validated && !r.heard && !r.transcript)
+    && workRows.some((r) => !r.validated && !r.heard && !r.transcript)
   const runAllRef = useRef(runAll)
   useEffect(() => {
     runAllRef.current = runAll
@@ -404,14 +412,17 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
     })
   }, [autoRun, fileId])
 
+  // What "Clean up N lines" counts and what it runs: the ticked rows it can
+  // work on — not a hidden one (a Shift-click range can tick one), nor one
+  // already validated (third review, Nov 10, finding 9).
+  const cleanUpRows = useMemo(() => workRows.filter((r) => selected.has(r.cell.id) && !r.validated), [workRows, selected])
   const cleanUpSelected = useCallback(async () => {
     const learned = loadTranscriptCorrections(project.id)
-    const todo = rows.filter((r) => selected.has(r.cell.id) && !r.validated)
-    const corrected = todo.filter((r) => isHumanCorrected(r, learned)).length
+    const corrected = cleanUpRows.filter((r) => isHumanCorrected(r, learned)).length
     if (corrected > 0 && !window.confirm(t("transcribe.confirmReplaceSelected", { count: corrected }))) return
-    await runBatch(todo, (row) => cleanUp(row, false))
+    await runBatch(cleanUpRows, (row) => cleanUp(row, false))
     setSelected(new Set())
-  }, [project.id, rows, selected, runBatch, cleanUp, t])
+  }, [project.id, cleanUpRows, runBatch, cleanUp, t])
 
   const toggleSelect = useCallback((row: TranscriptRow, range: boolean) => {
     const anchor = range ? rows.findIndex((r) => r.cell.id === anchorRef.current) : -1
@@ -607,10 +618,12 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
               <X />
               {t("transcribe.selectNone")}
             </Button>
-            <Button type="button" variant="outline" size="sm" onClick={() => void cleanUpSelected()} data-testid="transcribe-clean-selected">
-              <Sparkles />
-              {t("transcribe.cleanSelected", { count: selected.size })}
-            </Button>
+            {cleanUpRows.length > 0 && (
+              <Button type="button" variant="outline" size="sm" onClick={() => void cleanUpSelected()} data-testid="transcribe-clean-selected">
+                <Sparkles />
+                {t("transcribe.cleanSelected", { count: cleanUpRows.length })}
+              </Button>
+            )}
           </>
         )}
         {canRun && !running && (
@@ -620,12 +633,13 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
           </Button>
         )}
       </div>
-      {rows.map((row, i) => (
+      {rows.map((row, i) => {
+        const item = (
         <TranscribeRow
           key={row.cell.id}
           project={project}
           row={row}
-          label={list.labels.get(row.cell.id) ?? String(i + 1)}
+          label={row.cell.cellLabel ?? lineNumberFor?.(row.cell.id) ?? list.labels.get(row.cell.id) ?? String(i + 1)}
           editable={editable}
           // During a transcription pass a row that already has its text can
           // still be cleaned up: the pass only touches rows with none.
@@ -639,7 +653,14 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
           onRevert={onRowRevert}
           onClear={onRowClear}
         />
-      ))}
+        )
+        // AQU-2503 (review, finding 3): only a lead with "Show hidden cells"
+        // on is handed a hidden line, and sees it dimmed, as the Text table
+        // shows a revealed one.
+        return row.cell.hidden
+          ? <div key={row.cell.id} data-hidden-row="" className="opacity-60">{item}</div>
+          : item
+      })}
     </div>
   )
 }))

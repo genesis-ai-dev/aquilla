@@ -8,6 +8,7 @@ import { render, fireEvent, cleanup, act } from "@testing-library/react"
 import {
   TranslatedEditor,
   COMMIT_IDLE_MS,
+  LIVE_CHECK_MS,
   isPresenceWordBoundary,
   presenceDraftIdleAction,
   shouldPublishPresenceDraft,
@@ -111,6 +112,31 @@ describe("TranslatedEditor — plain TipTap commit path", () => {
       vi.advanceTimersByTime(COMMIT_IDLE_MS + 100)
     })
     expect(commits).toHaveLength(0)
+    vi.useRealTimers()
+  })
+
+  // AQU-2655: TipTap's setEditable emits an update by default, so mounting the
+  // editor (and every lock flip) ran onUpdate with no edit, and the row
+  // re-rendered 150 ms after each activation to receive the text it already had.
+  it("sends no live-text snapshot when it mounts or its editability changes", async () => {
+    vi.useFakeTimers()
+    const live = vi.fn()
+    const { rerender } = render(
+      <TranslatedEditor cellId="cell-a" initialPlain="hi" onCommit={() => {}} onLiveTextChange={live} />,
+    )
+    await act(async () => {
+      await Promise.resolve()
+    })
+    rerender(
+      <TranslatedEditor cellId="cell-a" initialPlain="hi" heldByLabel="bob" onCommit={() => {}} onLiveTextChange={live} />,
+    )
+    rerender(
+      <TranslatedEditor cellId="cell-a" initialPlain="hi" onCommit={() => {}} onLiveTextChange={live} />,
+    )
+    await act(async () => {
+      vi.advanceTimersByTime(LIVE_CHECK_MS + 100)
+    })
+    expect(live).not.toHaveBeenCalled()
     vi.useRealTimers()
   })
 

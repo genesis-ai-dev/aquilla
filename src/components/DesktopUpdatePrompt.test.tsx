@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Toaster, toast } from "@/components/ui/toast"
 import type { BundleEventName, BundleEventPayloads, StagedBundle } from "@/lib/offline/bundle-update"
 import { events, schema } from "@/lib/offline/schema"
+import { PRESENCE_KEY } from "@/lib/offline/update-schedule"
 import { DesktopUpdatePrompt, type DesktopUpdateCommands } from "./DesktopUpdatePrompt"
 
 let store: Store<typeof schema> | null
@@ -122,6 +123,63 @@ function renderPrompt(commands: DesktopUpdateCommands, graceMs = 60_000, bundleR
 const settle = () => act(() => new Promise((r) => setTimeout(r, 30)))
 
 describe("DesktopUpdatePrompt", () => {
+  // AQU-2988: a machine left running overnight used to pull a complete archive for every
+  // hourly release. Neither channel starts anything once every window has been away past
+  // the 15-minute deadline, and coming back reconciles the newest release.
+  it("starts no update check once every window has been away, and checks again on return", async () => {
+    const hadFocus = document.hasFocus.bind(document)
+    let focused = false
+    document.hasFocus = () => focused
+    localStorage.setItem(PRESENCE_KEY, String(Date.now() - 20 * 60_000))
+    try {
+      const commands = fakeCommands("1.2.0", STAGED)
+      renderPrompt(commands)
+      await settle()
+      expect(commands.download).not.toHaveBeenCalled()
+      expect(commands.checkBundle).not.toHaveBeenCalled()
+      expect(screen.queryByText(/is ready/)).toBeNull()
+
+      focused = true
+      act(() => {
+        window.dispatchEvent(new Event("focus"))
+      })
+      await waitFor(() => expect(commands.checkBundle).toHaveBeenCalled())
+      expect(commands.download).toHaveBeenCalled()
+    } finally {
+      document.hasFocus = hadFocus
+      localStorage.removeItem(PRESENCE_KEY)
+    }
+  })
+
+  // AQU-2988: a flapping connection used to rebuild the coordinator on every edge, and
+  // each rebuild checked at once — so a reconnect storm pulled one archive per edge.
+  it("collapses a reconnect storm into the one check the cadence allows", async () => {
+    const commands = fakeCommands(null, STAGED)
+    const view = renderPrompt(commands)
+    await settle()
+    expect(commands.checkBundle).toHaveBeenCalledTimes(1)
+
+    const flip = (next: boolean) => {
+      online = next
+      act(() =>
+        view.rerender(
+          <>
+            <Toaster />
+            <DesktopUpdatePrompt commands={commands} graceMs={60_000} />
+          </>,
+        ),
+      )
+    }
+    for (let i = 0; i < 4; i += 1) {
+      flip(false)
+      flip(true)
+    }
+    await settle()
+
+    expect(commands.checkBundle).toHaveBeenCalledTimes(1)
+    expect(commands.download).toHaveBeenCalledTimes(1)
+  })
+
   it("does not check for updates while offline", async () => {
     online = false
     const commands = fakeCommands()

@@ -8,6 +8,9 @@
  * untouched Bible file reported all ~1,200 dialogue verses as wrong text.
  * Nothing below the full-volume level could see that, because nothing below it
  * ran the normalization and the comparison together.
+ *
+ * Russian runs the Bible-driven engine (`streamSwap/`): its JOB-SNG scored 98%
+ * for weeks because the splice engine looked the Synodal psalms up by number.
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -19,8 +22,6 @@ import {
     type VolumePair,
 } from "./bibleSwapValidation";
 
-const LANGUAGE = "portuguese";
-
 /**
  * Verses the swap is known to land imperfectly, verified byte-for-byte against
  * the codex engine — these are not an Aquilla regression. In both, a
@@ -29,30 +30,30 @@ const LANGUAGE = "portuguese";
  * deliberate divergence from codex, so it is pinned here rather than ignored:
  * any new mismatch fails, and so does fixing these without updating this list.
  */
-const KNOWN_MISMATCHES: Record<string, readonly string[]> = {
-    "ACT-REV": ["REV 6:10", "REV 9:14"],
+const KNOWN_MISMATCHES: Record<string, Record<string, readonly string[]>> = {
+    portuguese: { "ACT-REV": ["REV 6:10", "REV 9:14"] },
+    russian: {},
 };
 
-/** The volumes whose Bibles are present on this machine. */
-const volumes: VolumePair[] = languageFixture(LANGUAGE).volumes.filter((pair) =>
-    volumeFilesExist(pair, LANGUAGE)
-);
+for (const language of Object.keys(KNOWN_MISMATCHES)) {
+    /** The volumes whose Bibles are present on this machine. */
+    const volumes: VolumePair[] = languageFixture(language).volumes.filter((pair) =>
+        volumeFilesExist(pair, language)
+    );
 
-describe.skipIf(volumes.length === 0)(
-    `${LANGUAGE} volume export validation`,
-    () => {
+    describe.skipIf(volumes.length === 0)(`${language} volume export validation`, () => {
         it.each(volumes)(
             "$volume swaps every verse the validator can match",
             async (pair) => {
-                const { analysis } = await swapAndValidateVolume(pair, LANGUAGE);
+                const { analysis } = await swapAndValidateVolume(pair, language);
 
                 expect(analysis.verseCounts.export).toBeGreaterThan(0);
                 expect(
                     analysis.issues.map(issueKey).sort(),
                     `${pair.volume} issues:\n${summarizeIssues(analysis)}`
-                ).toEqual([...(KNOWN_MISMATCHES[pair.volume] ?? [])].sort());
+                ).toEqual([...(KNOWN_MISMATCHES[language][pair.volume] ?? [])].sort());
             },
             600000
         );
-    }
-);
+    });
+}

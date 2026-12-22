@@ -1988,7 +1988,10 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
-    editor.setEditable(!isReadOnly && !segmentEdgeMode)
+    // `false`: TipTap emits an update by default, and an editability flip is
+    // not an edit — onUpdate would re-send the unchanged text to the row
+    // (one more render of it per activation) and re-arm the commit timer.
+    editor.setEditable(!isReadOnly && !segmentEdgeMode, false)
   }, [editor, isReadOnly, segmentEdgeMode])
 
   const segmentEditorRef = useRef(editor)

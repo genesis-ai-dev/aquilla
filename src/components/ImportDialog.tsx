@@ -81,6 +81,9 @@ import type { MediaTextSource, MediaTextSourceOption } from "@/lib/import/media-
 import { SdbhPanel } from "@/components/import/SdbhPanel"
 import { assertSourceUploadByteLength } from "@/lib/sync/source-upload"
 import { PreviewPanel, type ImportUploadProgress, type PreviewConfirmOptions } from "@/components/import/PreviewPanel"
+import { MediaUploadProgress } from "@/components/import/MediaUploadProgress"
+import { fitsTranscribeOnImport } from "@/lib/audio/decode-budget"
+import type { MultipartUploadProgress } from "@/lib/audio/multipart-upload"
 import { UsfmStructureFindings } from "@/components/import/UsfmStructureFindings"
 import { formatBytesProgress } from "@/lib/format-bytes"
 import type { CellUnit, FileReference, ProjectTtsSettings } from "@/lib/parsers/types"
@@ -159,6 +162,8 @@ import { TranslationChooser, type TranslationOtherWay, type TranslationStartOpti
 import type { LaneComboboxOption } from "@/components/LaneCombobox"
 import type { FileTargetCellRef } from "@/lib/import-file-target"
 import type { StageTargetProposalsResult } from "@/lib/import-file-target-proposals"
+import { ValidateOnImportOption } from "@/components/import/ValidateOnImportOption"
+import { setValidateOnImport } from "@/lib/import/validate-on-import"
 import {
   CLOSED_IMPORT_FILE_GATE,
   nextImportFileGate,
@@ -212,6 +217,16 @@ type Screen = "landing" | "upload" | "preview" | "ebible" | "helloao" | "obs" | 
  * `extension` (a tool-supplied label, not a key), and `ebible`, which is the
  * fallback for anything missing.
  */
+/**
+ * AQU-2997: the screens an existing translation can be chosen or confirmed on,
+ * where "Mark imported translations as validated" is offered. Media, linking,
+ * progress and result screens bring in no translation to validate.
+ */
+const VALIDATE_ON_IMPORT_SCREENS: ReadonlySet<Screen> = new Set<Screen>([
+  "landing", "upload", "preview", "collision", "spreadsheet", "jsonKeys", "paired",
+  "translationReview", "translationEbible", "translationPaired", "translationCheck",
+])
+
 const SCREEN_TITLE_KEYS: Partial<Record<Screen, MessageKey>> = {
   upload: "importExport.landing.upload.title",
   youtube: "importExport.landing.youtube.title",
@@ -468,6 +483,12 @@ export interface ImportDialogProps {
   /** AQU-1365: the "A translation" path. Absent, the dialog offers source
    *  import only, as before. */
   translation?: TranslationImportHost
+  /**
+   * AQU-2997: why this person may not validate on the project (its minimum
+   * role or its named validators), or null. An import that brings in a
+   * translation validates it unless this says they cannot.
+   */
+  validateOnImportBlocked?: "role" | "allowlist" | null
   /** IDML re-import that keeps translations (update, or an updated copy)
    *  places them into the new style runs. Absent when AI completion is not
    *  configured; the re-import still updates the source and leaves every
@@ -503,6 +524,7 @@ export function ImportDialog({
   identityToken,
   getToken,
   onImported, onTargetBooksImported,
+  validateOnImportBlocked = null,
   ttsSettings,
   onCastUpdated,
   sourceCells,
@@ -569,6 +591,11 @@ export function ImportDialog({
   // destination. Adjusted while rendering (not in the reset effect below) because
   // it reads the host's props, and an effect keyed on them would re-run on every
   // file the dialog itself opens.
+  // AQU-2997: every opening starts with "validate what I import" on, and
+  // closing puts it back, so an opt-out lasts for one visit to this dialog.
+  useEffect(() => {
+    setValidateOnImport(true)
+  }, [open])
   const [initialisedForOpen, setInitialisedForOpen] = useState(false)
   if (open !== initialisedForOpen) {
     setInitialisedForOpen(open)
@@ -2077,6 +2104,9 @@ export function ImportDialog({
             />
           </div>
         )}
+        {VALIDATE_ON_IMPORT_SCREENS.has(screen) && (
+          <ValidateOnImportOption blocked={validateOnImportBlocked} />
+        )}
       </DialogContent>
     </Dialog>
   )
@@ -2608,6 +2638,10 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
   const [error, setError] = useState<string | null>(null)
   const [phase, setPhase] = useState<string>("")
   const [progress, setProgress] = useState<ImportUploadProgress | null>(null)
+  // AQU-2837: a big recording's or film's upload (bytes, speed, time left,
+  // waiting for the connection), and the Cancel that stops it.
+  const [mediaUpload, setMediaUpload] = useState<MultipartUploadProgress | null>(null)
+  const commitAbortRef = useRef<AbortController | null>(null)
   const parseAbortRef = useRef<AbortController | null>(null)
   const [mediaReview, setMediaReview] = useState<{
     id: string
@@ -2647,6 +2681,9 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
           durationMs: durations[i],
           isVideo: detectFileType(file.name) === "video",
           captionsNotRead: embeddedCaptionsUnread(file),
+          // AQU-2837: refused before a byte goes up or comes back down.
+          tooLongToTranscribe: detectFileType(file.name) === "video"
+            && !fitsTranscribeOnImport({ sizeBytes: file.size, durationMs: durations[i] }),
         })),
         info,
       })
@@ -2850,6 +2887,10 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
               onIdmlProgress: (progress) => {
                 setPhase(idmlParsePhase(file.name, progress))
               },
+              // AQU-2838: a long PDF on a slow device shows it is moving
+              onPdfProgress: (page, pages) => {
+                setPhase(t("importExport.upload.readingPdfPage", { fileName: file.name, page, pages }))
+              },
               excludeFrontMatter,
               cellUnit,
             })
@@ -3033,8 +3074,12 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
     ) => {
       setImporting(true)
       setProgress(null)
+      setMediaUpload(null)
       setPhase("")
       onCommitProgress?.(null)
+      commitAbortRef.current?.abort()
+      const commitAbort = new AbortController()
+      commitAbortRef.current = commitAbort
       onCommitError?.(null)
       const checkpoint = finalizationCheckpointRef.current
       if (checkpoint?.files === list) {
@@ -3109,6 +3154,8 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             } : {}),
             mediaTextSource: mediaSources?.get(file),
             ...(mediaModes?.get(file) ? { mediaMode: mediaModes.get(file) } : {}),
+            signal: commitAbort.signal,
+            onMediaUpload: (p) => setMediaUpload(p),
             origins: originsRef.current ?? undefined,
             getToken,
             alignReimportedIdml,
@@ -3139,6 +3186,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             },
           }, preparedByFile?.get(file))
           bytesBefore += file.size || 0
+          setMediaUpload(null)
           allRefs.push(...refs)
           allSpeakerPairs.push(...speakerPairs)
           if (skipped) allSkipped.push(...skipped)
@@ -3200,7 +3248,8 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             setError(handoffMessage)
             onCommitError?.(handoffMessage)
           }
-        } else {
+        } else if (!commitAbort.signal.aborted) {
+          // AQU-2837: Cancel (during a big upload) is not an error to show.
           setError(message)
           // AQU-430 (fix): also surface to the parent — during the preview screen
           // this UploadPanel is unmounted, so its local error would never show.
@@ -3212,6 +3261,8 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
         originsRef.current = null
         setImporting(false)
         setProgress(null)
+        setMediaUpload(null)
+        if (commitAbortRef.current === commitAbort) commitAbortRef.current = null
         onCommitProgress?.(null)
         setPhase("")
         onCommitPhase?.("")
@@ -3341,7 +3392,9 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
       {importing ? (
         <div className="w-full max-w-sm text-center">
           <p className="text-sm font-medium">{phase || t("importExport.action.importing")}</p>
-          {progress && progress.total > 0 ? (
+          {mediaUpload ? (
+            <MediaUploadProgress progress={mediaUpload} onCancel={() => commitAbortRef.current?.abort()} />
+          ) : progress && progress.total > 0 ? (
             <>
               <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-muted">
                 <div

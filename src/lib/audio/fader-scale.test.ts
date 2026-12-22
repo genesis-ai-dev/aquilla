@@ -53,6 +53,13 @@ describe("typing a value", () => {
     expect(parseDbValue("+∞")).toBe(6)
   })
 
+  it("holds at a line's own top when asked (+24 for the volume line)", () => {
+    expect(parseDbValue("+20", 24)).toBe(20)
+    expect(parseDbValue("30", 24)).toBe(24)
+    expect(parseDbValue("+inf", 24)).toBe(24)
+    expect(parseDbValue("-inf", 24)).toBe(-Infinity)
+  })
+
   it("rejects junk, and an infinity with no sign", () => {
     for (const t of ["", "  ", "abc", "3.5.2", "--3", "-", "inf", "∞", "3 4", "6dbx", "NaN"]) expect(parseDbValue(t)).toBeNull()
   })

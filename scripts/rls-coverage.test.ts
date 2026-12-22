@@ -129,6 +129,10 @@ const UNCOVERED: Record<string, string> = {
   // AQU-1249: anonymous guests redeem a link by its token with no user in
   // context, so 0034's per-user policy shape cannot apply (as mcp_oauth_codes).
   checking_links: "never granted to app_runtime — rows are credentials, redeemed by token with no user context (0162)",
+  published_bibles: "never granted to app_runtime — rows are credentials, read by token with no user context (0229)",
+  // Only the sync worker uses this cache after checking the publication token
+  // or publisher permissions. Anonymous chapter requests have no user context.
+  published_book_index: "never granted to app_runtime — publication metadata cache (0234)",
   project_brief_history: "never granted to app_runtime",
   project_brief_proposals: "never granted to app_runtime",
   project_briefs: "never granted to app_runtime",
@@ -174,6 +178,11 @@ const UNCOVERED: Record<string, string> = {
   project_tools: "never granted to app_runtime (tools prototype)",
   project_tool_versions: "never granted to app_runtime (tools prototype)",
   project_tool_grants: "never granted to app_runtime (tools prototype)",
+  // 0231 (org-level files): direct project assignments for org_file_nodes.
+  // Same blanket reason as other new tables: never granted to app_runtime, so
+  // a policy written `TO app_runtime` would be inert. Read and written only
+  // through auth-worker/src/routes/org-files.ts after org/project role checks.
+  org_file_project_uses: "never granted to app_runtime",
 }
 
 describe("RLS coverage over project-scoped tables", () => {

@@ -298,3 +298,14 @@ date	story	run	result	seconds	note
 2026-11-02T15:21:24Z	projects-create	1	PASS	103	PASS: row 'Journey create 101941' in Projects table; overview url http://127.0.0.1:5173/projects/aa35b15c-e287-4d53-9f7e-5f51b3fb6d8c
 2026-11-02T15:23:07Z	projects-create	2	PASS	103	PASS: row 'Journey create 102124' in Projects table; overview url http://127.0.0.1:5173/projects/b9d42717-1f61-49e9-b1f4-254caa4ed407
 2026-11-02T15:24:50Z	projects-create	3	PASS	103	PASS: row 'Journey create 102307' in Projects table; overview url http://127.0.0.1:5173/projects/91642b1c-70b1-4978-9e36-9d1582c76c0b
+2026-12-17T12:24:28Z	editor-comments-write-through	1	FAIL	81	FAIL: sidebar Comments count did not update
+2026-12-17T12:27:11Z	collab-cross-user-comment	1	PASS	163	PASS: bob's comments page shows 'cross-comment-1797510378' for project CrossComment 072428 (4c88c7b8-0a3c-4a3c-ace8-3f940a736ada) after 0 Refresh poll(s), reloa
+2026-12-17T12:29:54Z	collab-cross-user-comment	2	PASS	163	PASS: bob's comments page shows 'cross-comment-1797510542' for project CrossComment 072711 (35ae4774-68a7-4f1e-aaa4-c7821a3bcc21) after 0 Refresh poll(s), reloa
+2026-12-17T12:32:37Z	collab-cross-user-comment	3	PASS	163	PASS: bob's comments page shows 'cross-comment-1797510704' for project CrossComment 072954 (f48bc9da-a15c-4ec5-8b09-737470b0b6fd) after 0 Refresh poll(s), reloa
+2026-12-17T12:35:20Z	collab-cross-user-comment	4	PASS	163	PASS: bob's comments page shows 'cross-comment-1797510867' for project CrossComment 073237 (2a2d0705-8607-40a2-943a-f89a1ac4f49d) after 0 Refresh poll(s), reloa
+2026-12-17T12:38:02Z	collab-cross-user-comment	5	PASS	162	PASS: bob's comments page shows 'cross-comment-1797511030' for project CrossComment 073520 (d1e3cbe6-028f-4cc1-8975-f52adf8b3fe4) after 0 Refresh poll(s), reloa
+2026-12-17T12:40:19Z	editor-comments-write-through	1	PASS	81	PASS: comment 'e2e-agent-comment-074018' write-through: drawer, row badge, and sidebar count all updated
+2026-12-17T12:41:40Z	editor-comments-write-through	2	PASS	81	PASS: comment 'e2e-agent-comment-074139' write-through: drawer, row badge, and sidebar count all updated
+2026-12-17T12:43:01Z	editor-comments-write-through	3	PASS	81	PASS: comment 'e2e-agent-comment-074300' write-through: drawer, row badge, and sidebar count all updated
+2026-12-17T12:44:21Z	editor-comments-write-through	4	PASS	80	PASS: comment 'e2e-agent-comment-074421' write-through: drawer, row badge, and sidebar count all updated
+2026-12-17T12:45:42Z	editor-comments-write-through	5	PASS	81	PASS: comment 'e2e-agent-comment-074541' write-through: drawer, row badge, and sidebar count all updated

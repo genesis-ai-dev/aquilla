@@ -128,9 +128,9 @@ export async function handleCellAudioReadRequest(
     `SELECT a.cell_id, a.audio_id, a.slot, a.url, a.mime_type, a.voice_id,
             a.reference_audio_id, a.duration_ms, a.label, a.trim_start_ms,
             a.trim_end_ms, a.target_offset_ms, a.recordings_offset_ms, a.gain_db, a.fade_in_ms,
-            a.fade_out_ms, a.loudness_lufs, a.true_peak_db, a.loudness_from_ms, a.loudness_to_ms, a.even_target_lufs, a.timings_json, a.selected,
+            a.fade_out_ms, a.loudness_lufs, a.true_peak_db, a.loudness_from_ms, a.loudness_to_ms, a.even_target_lufs, a.gain_points_json, a.timings_json, a.selected,
             a.created_ts, a.validator_count, a.role, a.created_by, a.piece_of,
-            a.asr_text, a.asr_model, a.transcript_ai, a.transcript_by_person,
+            a.asr_text, a.asr_model, a.transcript_ai, a.transcript_by_person, a.voice_model,
             COALESCE(v.names, ARRAY[]::text[]) AS validators,
             v.decided_ts AS validator_decided_ts,
             COALESCE(v.auto_names, ARRAY[]::text[]) AS auto_validators

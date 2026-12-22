@@ -287,9 +287,11 @@ describe("buildProjectExport — source docs, audio, dedupe", () => {
         decodeAudio: async () => new Float32Array(48),
       }),
     )
-    // Untrimmed unique clip passes through as stored bytes under the cast
-    // voice's name (no settings → preset "Narrator").
-    expect(entries.map((e) => e.path)).toEqual(["audio/fr/GEN/000_c1_Narrator.wav"])
+    // Untrimmed unique clip passes through as stored bytes. AQU-2488: named
+    // by its line's own number, a line nobody cast is NO_CHARACTER (it used to
+    // take the default voice's name), and the list of what sits where is
+    // beside it.
+    expect(entries.map((e) => e.path)).toEqual(["audio/fr/GEN/L0001_NO_CHARACTER.wav", "audio/fr/GEN/manifest.csv"])
     expect(new Uint8Array(await (entries[0].data as Blob).arrayBuffer())).toEqual(
       new Uint8Array([1, 2, 3]),
     )
@@ -500,6 +502,20 @@ describe("buildProjectExport — source-doc honesty & slug safety", () => {
     expect(egressSlug("...", "project")).toBe("project")
     expect(egressSlug("v1..2 notes", "file")).toBe("v1..2-notes") // interior dots stay
   })
+
+  // AQU-2488 (review, Nov 9): folder names keep their script, by the same
+  // rule as every other export's names, and unpack on Windows and macOS.
+  it("egressSlug keeps a name in its own script, and makes it safe to unpack", () => {
+    expect(egressSlug("الرحلة", "file")).toBe("الرحلة")
+    expect(egressSlug("यीशु मसीह", "file")).toBe("यीशु-मसीह")
+    // Latin names as before.
+    expect(egressSlug("My Project (v2)", "project")).toBe("My-Project-v2")
+    expect(egressSlug("GEN_01.SFM", "file")).toBe("GEN_01.SFM")
+    // A Windows device name, a trailing dot, a name too long for a disk.
+    expect(egressSlug("Con", "project")).toBe("_Con")
+    expect(egressSlug("Notes.", "file")).toBe("Notes")
+    expect(new TextEncoder().encode(egressSlug("الرحلة ".repeat(40), "file")).byteLength).toBeLessThanOrEqual(120)
+  })
 })
 
 describe("buildProjectExport — file×lane fetch concurrency", () => {
@@ -619,6 +635,79 @@ describe("buildProjectExport — file×lane fetch concurrency", () => {
   })
 })
 
+// AQU-2488 (Sam, Nov 9): an export is what Play plays, so each file's audio is
+// assembled in the file's own Timing choice, with the file's own tracks.
+describe("buildProjectExport — the file's own Timing choice and tracks", () => {
+  const assembledWith = async (file: EgressFileRef, cells: CellData[]) => {
+    const assembleAudio = vi.fn<NonNullable<BuildProjectExportDeps["assembleAudio"]>>(async () => ({ entries: [], skipped: [], peakPcmBytes: 0 }))
+    await buildProjectExport(
+      sel([file]),
+      opts({ textMode: "none", audioMode: "file-clip" }),
+      makeDeps({ assembleAudio, loadCellFiles: async () => [{ fileId: file.id, fileName: file.name, cells }] }),
+    )
+    return assembleAudio.mock.calls[0][0]
+  }
+  const timed = (id: string) => ({ ...cell({ fileId: "f1" }), id, startTime: 1, endTime: 2 }) as CellData
+  const untimed = (id: string) => {
+    const { startTime: _s, endTime: _e, ...rest } = cell({ fileId: "f1" }) as CellData & { startTime?: number; endTime?: number }
+    return { ...rest, id } as CellData
+  }
+
+  it("a file with times that never chose follows its source", async () => {
+    const args = await assembledWith({ id: "f1", name: "ep1.vtt", type: "vtt" }, [timed("c1")])
+    expect(args.timing).toBe("source")
+  })
+
+  it("a file set to Follows recordings is assembled following its recordings", async () => {
+    const args = await assembledWith({ id: "f1", name: "sermon.vtt", type: "vtt", timingMode: "audioFirst" }, [timed("c1")])
+    expect(args.timing).toBe("recordings")
+  })
+
+  // AQU-2488 (review, Nov 9): a project that chose Free timing in Project
+  // Settings before files had their own choice (LOTE's sermons). The workspace
+  // plays such a file following its recordings; so must its export.
+  it("a file that never chose reads the project's old Free timing setting, as the workspace does", async () => {
+    const assembled = async (deps: Partial<BuildProjectExportDeps>, file: EgressFileRef = { id: "f1", name: "sermon.vtt", type: "vtt" }) => {
+      const assembleAudio = vi.fn<NonNullable<BuildProjectExportDeps["assembleAudio"]>>(async () => ({ entries: [], skipped: [], peakPcmBytes: 0 }))
+      await buildProjectExport(
+        sel([file]),
+        opts({ textMode: "none", audioMode: "file-clip" }),
+        makeDeps({ ...deps, assembleAudio, loadCellFiles: async () => [{ fileId: file.id, fileName: file.name, cells: [timed("c1")] }] }),
+      )
+      return assembleAudio.mock.calls[0][0].timing
+    }
+    expect(await assembled({ projectAudioTimingMode: "audioFirst" })).toBe("recordings")
+    // The file's own choice still wins over the project's.
+    expect(await assembled({ projectAudioTimingMode: "audioFirst" }, { id: "f1", name: "ep1.vtt", type: "vtt", timingMode: "dubbing" })).toBe("source")
+    // A file with an audio cue file is timed to the film, which outranks the
+    // project's old setting (the workspace's order). AQU-2488 (second review,
+    // Nov 9): the file says so itself, read off the projects list as the
+    // workspace reads it (second-review.test.ts runs it from what the server sends).
+    expect(await assembled({ projectAudioTimingMode: "audioFirst" }, { id: "f1", name: "sermon.vtt", type: "vtt", hasAudioCues: true })).toBe("source")
+  })
+
+  it("a book, with no times and no source recording, can only follow its recordings", async () => {
+    const args = await assembledWith({ id: "f1", name: "GEN.SFM", type: "usfm", timingMode: "dubbing" }, [untimed("c1")])
+    expect(args.timing).toBe("recordings")
+  })
+
+  it("hands over the file's added tracks, layers marked", async () => {
+    const args = await assembledWith(
+      {
+        id: "f1", name: "ep1.vtt", type: "vtt",
+        trackOverrides: {
+          "trk-music": { kind: "audio", name: "Music", setsLineLengths: false },
+          "trk-v2": { kind: "audio", name: "Voices 2" },
+        } as EgressFileRef["trackOverrides"],
+      },
+      [timed("c1")],
+    )
+    expect(args.tracks?.map((tr) => [tr.slot, tr.name, tr.layer])).toEqual([
+      ["recording", "Target audio", false], ["trk-music", "Music", true], ["trk-v2", "Voices 2", false],
+    ])
+  })
+})
+
 // AQU-2552 (review r6): the zip hands none of its exporters the hiding, so its
 // text files carry a hidden line like any other; the Word and PowerPoint files
 // in it do the same, rather than half honour it.
@@ -702,10 +791,16 @@ describe("buildProjectExport — track volume (AQU-2664)", () => {
     decodeAudio: async () => new Float32Array(480).fill(0.5),
     ...over,
   })
+  // The samples of the data chunk, wherever it sits: AQU-2488's writer puts
+  // its own chunks (the take's labels) before it, so it is not at byte 44.
   const samples = async (blob: Blob) => {
-    const v = new DataView(await blob.arrayBuffer())
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    const v = new DataView(bytes.buffer)
+    let o = 12
+    while (o + 8 <= bytes.length && String.fromCharCode(...bytes.subarray(o, o + 4)) !== "data") o += 8 + v.getUint32(o + 4, true)
+    const end = Math.min(bytes.length, o + 8 + v.getUint32(o + 4, true))
     const out: number[] = []
-    for (let o = 44; o + 1 < v.byteLength; o += 2) out.push(v.getInt16(o, true))
+    for (let i = o + 8; i + 1 < end; i += 2) out.push(v.getInt16(i, true))
     return out
   }
 

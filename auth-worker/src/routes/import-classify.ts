@@ -19,7 +19,7 @@ import { countWords } from "../lib/billing/plans"
 import { recordWords, wordCapBody, wordGuard } from "../lib/billing/words"
 import { getPlatformSettingsCached } from "../lib/platform-settings"
 import { openRouterExtras } from "../lib/llm-vendor"
-import { resolveProjectRole } from "../services/project-permissions"
+import { resolveProjectWriteRole } from "../services/elevation-gate"
 import { DEFAULT_LLM_MODEL_ID } from "../lib/model-defaults"
 import {
   logVendorTimeout,
@@ -127,7 +127,10 @@ imports.post(
   async (c) => {
     const input = c.req.valid("json")
     const user = c.get("user")
-    const role = await resolveProjectRole(c.env, user, input.projectId)
+    // OPS-65: the classifier is a paid "llm" call billed to the org read off
+    // the PROJECT (below), so platform-admin power is stripped from the floor
+    // unless this session is elevated. The refusal body is unchanged.
+    const role = await resolveProjectWriteRole(c, user, input.projectId)
     if (!role || role.level < MIN_IMPORT_ROLE) {
       return c.json({ error: "project_lead_required", message: "Project Lead access is required to import files." }, 403)
     }

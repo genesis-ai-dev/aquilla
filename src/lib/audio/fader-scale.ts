@@ -70,20 +70,21 @@ const TYPED = /^\s*([+\-−–]?)\s*(\d+(?:[.,]\d*)?|[.,]\d+|inf(?:inity)?|∞)\
 /**
  * A typed level, dB, or null for junk. Takes "−3.5", "-3.5", "+2", "-3,5 dB",
  * and silence as "-inf", "−∞" or "-infinity" (an infinity needs its sign:
- * bare "inf" is refused). Held at +6 at the top ("+inf" reads +6); silence
- * reads −Infinity, which a line stores as `db: null` (`storedPointDb`).
+ * bare "inf" is refused). Held at `maxDb` at the top (+6, the fader's; the
+ * volume line passes its +24), "+inf" reading `maxDb`; silence reads
+ * −Infinity, which a line stores as `db: null` (`storedPointDb`).
  */
-export function parseDbValue(text: string): number | null {
+export function parseDbValue(text: string, maxDb: number = FADER_MAX_DB): number | null {
   const m = TYPED.exec(text)
   if (!m) return null
   const [, sign, body] = m
   const negative = sign !== "" && sign !== "+"
   if (/^(inf|∞)/i.test(body)) {
     if (!sign) return null
-    return negative ? -Infinity : FADER_MAX_DB
+    return negative ? -Infinity : maxDb
   }
   const n = Number.parseFloat(body.replace(",", "."))
   if (!Number.isFinite(n)) return null
   const v = negative ? -n : n
-  return Object.is(v, -0) ? 0 : Math.min(FADER_MAX_DB, v)
+  return Object.is(v, -0) ? 0 : Math.min(maxDb, v)
 }

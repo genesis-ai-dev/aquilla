@@ -6,6 +6,7 @@ import { Hono, type Context } from "hono"
 import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import { authMiddleware, optionalCaller, type AuthHonoEnv } from "../middleware/auth"
+import { deleteOrgImageObject, orgImageUrl, orgImageUrls } from "./org-image"
 import { isPlatformAdminEmail, hasActiveElevation } from "../middleware/platform-admin"
 import { selfGrantDenial, type SelfGrantDenial } from "../services/elevation-gate"
 import { ROLE, type AuthUser, type Env } from "../types"
@@ -185,6 +186,8 @@ type OrgListItem = {
   viaPlatformAdmin?: boolean
   /** The caller's own personal workspace (findPersonalOrg). */
   personal?: boolean
+  /** The org's own image (q307), a path on this server; null = show initials. */
+  imageUrl?: string | null
 }
 
 function toMemberItem(
@@ -226,6 +229,7 @@ orgs.get("/", async (c) => {
     ? list.filter((o) => (o.name ?? "").toLowerCase().includes(q))
     : list
   const memberItems = memberships.map((o) => toMemberItem(o, personalId))
+  await withImageUrls(c.env, memberItems)
 
   if (!pickerMode || !(await isPlatformAdminEmail(c.env, user.email))) {
     return c.json({ orgs: memberItems, nextCursor: null })
@@ -248,11 +252,18 @@ orgs.get("/", async (c) => {
     role: { level: 700, name: "admin" },
     viaPlatformAdmin: true,
   }))
+  await withImageUrls(c.env, catalog)
 
   // Later pages are catalog-only — memberships already went out on page 1.
   const orgs = cursor ? catalog : [...memberItems, ...catalog]
   return c.json({ orgs, nextCursor: page.nextCursor })
 })
+
+/** Fills each item's imageUrl (null when the org has none), in one query. */
+async function withImageUrls(env: Env, items: OrgListItem[]): Promise<void> {
+  const urls = await orgImageUrls(env, items.map((o) => o.id))
+  for (const o of items) o.imageUrl = urls.get(Number(o.id)) ?? null
+}
 
 /** POST /api/v2/orgs — create a new named org; caller becomes owner. */
 const createOrgBody = z.object({ name: z.string().min(1).max(200) })
@@ -286,12 +297,13 @@ orgs.delete("/:orgId", async (c) => {
   const orgId = parseInt(c.req.param("orgId"), 10)
   if (!Number.isFinite(orgId)) return c.json({ error: "invalid orgId" }, 400)
   const row = await c.env.AQUILLA_PG.prepare(
-    "SELECT id FROM organizations WHERE id = ?",
-  ).bind(orgId).first<{ id: number }>()
+    "SELECT id, image_key FROM organizations WHERE id = ?",
+  ).bind(orgId).first<{ id: number; image_key: string | null }>()
   if (!row) return c.json({ error: "not found" }, 404)
   const role = await getOrgMemberRole(c.env, orgId, user.id)
   if (role == null || role < ROLE.OWNER) return c.json({ error: "org owner required" }, 403)
   const result = await deleteOrganization(c.env, orgId)
+  if (result.ok) await deleteOrgImageObject(c.env, orgId, row.image_key)
   if (!result.ok) {
     return c.json({
       error: "organization_has_projects",
@@ -318,10 +330,12 @@ orgs.get("/me", async (c) => {
   const org = await findPersonalOrg(c.env, user.id)
   if (!org) return c.json({ error: "no_organization" }, 404)
   await bumpOrgActivity(c.env, user.id, org.id)
+  const images = await orgImageUrls(c.env, [org.id])
   return c.json({
     id: org.id,
     name: org.name,
     role: { level: 700, name: ROLE_NAMES[700] ?? "owner" },
+    imageUrl: images.get(Number(org.id)) ?? null,
   })
 })
 
@@ -351,11 +365,12 @@ orgs.get("/:orgId", async (c) => {
   const orgId = parseInt(c.req.param("orgId"), 10)
   if (!Number.isFinite(orgId)) return c.json({ error: "invalid orgId" }, 400)
   const row = await c.env.AQUILLA_PG.prepare(
-    "SELECT id, name FROM organizations WHERE id = ?",
-  ).bind(orgId).first<{ id: number; name: string | null }>()
+    "SELECT id, name, image_key FROM organizations WHERE id = ?",
+  ).bind(orgId).first<{ id: number; name: string | null; image_key: string | null }>()
   if (!row) return c.json({ error: "not found" }, 404)
   const membership = await getOrgMemberRole(c.env, orgId, user.id)
   const platform = await isPlatformAdminEmail(c.env, user.email)
+  const imageUrl = orgImageUrl(row.id, row.image_key)
   if (membership == null) {
     if (!platform) return c.json({ error: "forbidden" }, 403)
     return c.json({
@@ -363,6 +378,7 @@ orgs.get("/:orgId", async (c) => {
       name: row.name,
       role: { level: 700, name: "admin" },
       viaPlatformAdmin: true,
+      imageUrl,
     })
   }
   const roleLevel = platform ? Math.max(membership, 700) : membership
@@ -370,6 +386,7 @@ orgs.get("/:orgId", async (c) => {
     id: row.id,
     name: row.name,
     role: { level: roleLevel, name: ROLE_NAMES[roleLevel] ?? "unknown" },
+    imageUrl,
   })
 })
 

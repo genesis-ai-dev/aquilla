@@ -8,7 +8,6 @@ import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { usePlatformAdmin } from "@/hooks/usePlatformAdmin"
 import { useOrgSwitcherCatalog } from "@/hooks/useOrgSwitcherCatalog"
 import { Spinner } from "@/components/ui/spinner"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { isOrgScopedRoute } from "./org-route-scope"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { THIS_COMPUTER_PATH, isThisComputerRoute } from "@/components/this-computer/routes"
@@ -18,6 +17,7 @@ import { RoleLabel } from "@/components/RoleLabel"
 import { Badge } from "@/components/ui/badge"
 import { isProjectNew, readProjectOpenedAt } from "@/lib/frontier/opened-shared-store"
 import type { OrgSummary } from "@/lib/frontier/orgs"
+import { orgImageSrc } from "@/lib/frontier/org-image-src"
 import {
   ALL_ORGS_PARAM,
   orgHomePath,
@@ -73,6 +73,8 @@ type OrgSwitcherItem =
       /** Cross-tenant visibility via ADMIN_EMAILS — not a ladder role. */
       viaPlatformAdmin?: boolean
       personal?: boolean
+      /** q307: the org's own image (OrgSummary.imageUrl). */
+      imageUrl?: string | null
     }
   | {
       kind: "guest"
@@ -148,6 +150,7 @@ function memberItem(org: OrgSummary, fallbackName: string): OrgSwitcherItem {
     roleName: org.role.name,
     viaPlatformAdmin: org.viaPlatformAdmin,
     personal: org.personal,
+    imageUrl: org.imageUrl ?? null,
   }
 }
 
@@ -167,13 +170,18 @@ function OrgMark({
   create = false,
   personal = false,
   local = false,
+  imageUrl,
 }: {
   name: string
   allOrgs?: boolean
   create?: boolean
   personal?: boolean
   local?: boolean
+  /** q307: an org's own image; it replaces the initials (or the personal
+   *  workspace's house) once it loads. */
+  imageUrl?: string | null
 }) {
+  const imageSrc = orgImageSrc(imageUrl)
   if (create) {
     return (
       <InitialsAvatar
@@ -213,6 +221,7 @@ function OrgMark({
         menuSafe
         menuSafeColor="var(--muted-foreground)"
         fallbackClassName="bg-muted"
+        imageSrc={imageSrc}
       >
         <Home className="size-3 text-muted-foreground!" aria-hidden />
       </InitialsAvatar>
@@ -233,7 +242,7 @@ function OrgMark({
     )
   }
   return (
-    <InitialsAvatar name={name} size="xs" shape="square" menuSafe />
+    <InitialsAvatar name={name} size="xs" shape="square" menuSafe imageSrc={imageSrc} />
   )
 }
 
@@ -537,6 +546,7 @@ function OrgSwitcherOption({
         allOrgs={item.kind === "all"}
         personal={item.kind === "member" && item.personal}
         local={item.kind === "local"}
+        imageUrl={item.kind === "member" ? item.imageUrl : null}
       />
       <span className="truncate">{item.label}</span>
       <span className="flex shrink-0 items-center gap-1.5">
@@ -899,11 +909,7 @@ export function OrgSwitcher() {
     // in. Until it answers there is still no org to show, but one is coming.
     const lookupPending = activeOrgId != null && lookedUpOrg(activeOrgId) === undefined
     if (orgsLoading || accessibleProjectsLoading || lookupPending) {
-      return (
-        <div className="flex h-8 items-center px-1.5" data-testid="org-switcher-pending" aria-hidden="true">
-          <LoadingCursor plain />
-        </div>
-      )
+      return <div className="h-8" data-testid="org-switcher-pending" aria-hidden="true" />
     }
     return null
   }
@@ -993,7 +999,12 @@ export function OrgSwitcher() {
             />
           }
         >
-          <OrgMark name={title} allOrgs={viewingAllOrgs} local={onLocalRoute} />
+          <OrgMark
+            name={title}
+            allOrgs={viewingAllOrgs}
+            local={onLocalRoute}
+            imageUrl={!guestSelected && !viewingAllOrgs && !onLocalRoute ? activeOrg?.imageUrl : null}
+          />
           <span className="truncate">{title}</span>
           {/* AQU-1489: the closed trigger carries the signal too — otherwise the
               badge inside the menu only reaches someone who already suspected

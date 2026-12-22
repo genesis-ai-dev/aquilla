@@ -333,14 +333,14 @@ describe("OrgHome loading template", () => {
         </OrgProvider>
       </MemoryRouter>,
     )
-    expect(screen.getByTestId("org-home-loading-template")).toBeInTheDocument()
+    expect(screen.getByTestId("org-home-loading")).toBeInTheDocument()
     const header = document.querySelector("[data-slot='app-shell-header']")
     expect(header).not.toBeNull()
     // The real breadcrumb, nothing else: no profile chip, no loading chrome.
     expect(header!.textContent).toContain("All organizations")
     expect(header!.querySelectorAll("nav")).toHaveLength(1)
     expect(header!.children).toHaveLength(1)
-    expect(document.querySelectorAll("[data-slot='loading-cursor']").length).toBeGreaterThan(0)
+    expect(document.querySelectorAll("[data-slot='loading-cursor']")).toHaveLength(1)
   })
 })
 
@@ -487,7 +487,7 @@ describe("OrgOverview / OrgProjects", () => {
     // The loading template shows the real breadcrumb (so the org name is
     // visible early): wait for the template itself to leave.
     await waitFor(() => {
-      expect(screen.queryByTestId("org-home-loading-template")).not.toBeInTheDocument()
+      expect(screen.queryByTestId("org-home-loading")).not.toBeInTheDocument()
       expect(screen.queryByTestId("org-overview-loading-template")).not.toBeInTheDocument()
     })
     expect(screen.getAllByText("Come and See").length).toBeGreaterThan(0)

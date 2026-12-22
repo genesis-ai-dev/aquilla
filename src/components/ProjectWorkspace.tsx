@@ -43,7 +43,6 @@ import {
 } from "@/lib/editor/milestone-jump-targets"
 import { CellAreaPlaceholder, CellRowsLoadStatus as CellRowsLoadStatusImpl } from "./CellAreaPlaceholder"
 import { WorkspaceMainSkeleton } from "./WorkspaceSkeleton"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { LoadingPanel } from "@/components/ui/loading-overlay"
 import { ProjectNoAccess } from "@/components/ProjectNoAccess"
 import { RecentlyDeletedRow } from "@/components/RecentlyDeletedRow"
@@ -284,7 +283,6 @@ import { ToolsDockPanel } from "./tools/ToolMounts"
 import { ExtensionEditorSurface, useExtensionEditorChoice } from "./tools/ExtensionEditor"
 import { extensionEditorReadOnlyBanner, extensionEditorWriteCaps } from "@/lib/tools/editor-write-caps"
 import { lockHoldersOnLane } from "@/lib/tools/editor-parity-rev5"
-import { Spinner } from "@/components/ui/spinner"
 import type { ToolHostServices } from "@/lib/tools/live-data"
 import type { ToolOrigin } from "../../shared/tools/manifest"
 import { useExtensionEditorServices } from "./tools/useExtensionEditorServices"
@@ -539,7 +537,7 @@ import { useComments } from "@/hooks/useComments"
 import { useFileAttachments } from "@/hooks/useFileAttachments"
 import { removeAttachmentFromCell } from "@/lib/attachments/attach-file"
 import type { CellAttachmentRecord } from "@/lib/sync/cell-attachments-read-types"
-import { Archive, CheckSquare, MessagesSquare, Settings as SettingsIcon, Lock, ClipboardList, Trash2, Undo2, Sparkles, BookOpen, Users, UserCheck, ArrowRight, PanelLeftClose, Mic, Plus, Pencil, FolderInput, Download, SplitSquareVertical, BarChart3, Blocks, Loader2, RefreshCw, Info, ArrowDownToLine, Link2, UserRound, ClipboardCheck, Captions } from "lucide-react"
+import { Archive, CheckSquare, MessagesSquare, Settings as SettingsIcon, Lock, ClipboardList, Trash2, Undo2, Sparkles, BookOpen, Users, UserCheck, ArrowRight, Mic, Plus, Pencil, FolderInput, Download, SplitSquareVertical, BarChart3, Blocks, Loader2, RefreshCw, Info, ArrowDownToLine, Link2, UserRound, ClipboardCheck, Captions } from "lucide-react"
 import { toast } from "@/components/ui/toast"
 import { SplitIntoLinesDialog, type SplitMode } from "@/components/timeline/SplitIntoLinesDialog"
 import { NotSplitNoticeClip } from "@/components/timeline/NotSplitNotice"
@@ -729,7 +727,7 @@ import { useSetupChecklist } from "@/hooks/useSetupChecklist"
 import { SystemPromptNudge as SystemPromptNudgeImpl } from "./onboarding/SystemPromptNudge"
 import { CompletionBulkProgressBanner } from "./CompletionBulkProgressBanner"
 import { RecordingsUploadBanner } from "./RecordingsUploadBanner"
-import { AppTooltip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useNextUnfinished } from "@/hooks/useNextUnfinished"
 import { AiSetupDialog as AiSetupDialogImpl } from "./AiSetupDialog"
 import {
@@ -859,11 +857,6 @@ import {
   useVisibleCellIds as useEditorViewportVisibleCellIds,
   useTrackedCellRef as useEditorViewportTrackedCellRef,
 } from "@/hooks/useEditorViewportStore"
-
-// The Voices panel holds the clip inspector and Make speech, which are cramped
-// at the width the file list wants. It opens wider and keeps its own remembered
-// width, so widening it leaves the other tabs alone (AQU-2577).
-const VOICES_DOCK_DEFAULT_WIDTH = 380
 
 // Import runs inline in the workspace (upload + eBible corpus tabs). An
 // earlier AD-11 plan carved import out into a standalone import Worker; that
@@ -1953,6 +1946,7 @@ export function ProjectWorkspace() {
   const {
     activeTab: dockTab,
     setActiveTab: setDockTab,
+    chooseTab: chooseDockTab,
     lastOpenTab: lastDockTab,
     selectVisibleTab: selectDockTab,
     showProgrammatically: showDockTabProgrammatically,
@@ -1965,14 +1959,15 @@ export function ProjectWorkspace() {
     showDockTabProgrammatically("files")
     fileFilterFocus.request()
   }, [fileFilterFocus, showDockTabProgrammatically])
-  // q332: pinned from lg up, but a touch screen below 1280px gets the sheet.
+  // Beside the page, or (in a narrow window) a sheet over it.
   const dockPinned = useIsDockPinned()
-  // The mobile sheet is an overlay, not a rail — keep a tab selected so the
-  // sheet opens onto the files list instead of a 40px icon strip. (The Agent
-  // tab is allowed on mobile: the team conversations list is single-column.)
-  useEffect(() => {
-    if (!dockPinned && dockTab === null) setDockTab("files")
-  }, [dockPinned, dockTab])
+  // The mobile sheet is an overlay, not a rail — it always shows a tab, never
+  // a 40px icon strip. (The Agent tab is allowed on mobile: the team
+  // conversations list is single-column.) Only shown, not selected, so a
+  // collapsed sidebar is still collapsed when the window is wide again.
+  const shownDockTab = dockTab ?? (dockPinned ? null : lastDockTab ?? "files")
+  /** The tab the collapsed sidebar shows while it is slid out over the page. */
+  const [peekedDockTab, setPeekedDockTab] = useState<typeof dockTab>(null)
   // Back to editor and file-tab navigation retain the Agent tab; only its × closes it.
   const [agentTabOpen, setAgentTabOpen] = useState(
     () => centerSurface === "agent" || readAgentTabOpen(projectId),
@@ -2131,8 +2126,8 @@ export function ProjectWorkspace() {
   // AQU-1937: no extensions UI at all unless the project switched them on.
   const extensionsOn = toolsMountCtx?.extensionsEnabled === true
   // A pinned extension or palette entry asked for the side panel: show it.
-  // An explicit request: open the dock even when it is collapsed (and, below
-  // lg, open the dock's sheet — see AppShell dockOpenRequest).
+  // An explicit request: open the dock even when it is collapsed (and, in a
+  // narrow window, open the dock's sheet — see AppShell dockOpenRequest).
   useEffect(() => {
     if (extensionPanelRequestSeq > 0) showDockTabProgrammatically("tools")
   }, [extensionPanelRequestSeq, showDockTabProgrammatically])
@@ -16844,7 +16839,8 @@ export function ProjectWorkspace() {
   }, [project?.id, activeFileId, timelineAudioByCellId, frontierSession, currentUsername])
 
   const legacyCellsNeeded =
-    dockTab === "voices" ||
+    shownDockTab === "voices" ||
+    peekedDockTab === "voices" ||
     timelineEditorVisible ||
     lens === "audio" ||
     makeCharacterOpen ||
@@ -22121,14 +22117,18 @@ export function ProjectWorkspace() {
     [agentTabOpen, projectId, t, centerSurface, openOverlay, closeAgentTab],
   )
   const handleDockSurfaceTabToggle = useStableCallback(() => closeAgentTab())
-  const handleDockActiveTabChange = useStableCallback((tab: Parameters<typeof setDockTab>[0]) => {
+  const handleDockActiveTabChange = useStableCallback((tab: Parameters<typeof chooseDockTab>[0]) => {
     // The Agent rail opens the conversations panel everywhere (v2.2):
     // beside the workbench it is the conversation list, so no
     // special case re-focuses the workbench instead.
-    setDockTab(tab)
+    chooseDockTab(tab)
     // Opening the Voices tab puts the editor into the Audio lens so
     // the per-line voice controls show alongside the panel.
     if (tab === "voices" && lens !== "audio") switchLens("audio")
+  })
+  const handlePeekDockTab = useStableCallback((tab: typeof dockTab, picked: boolean) => {
+    setPeekedDockTab(tab)
+    if (picked && tab === "voices" && lens !== "audio") switchLens("audio")
   })
   const notificationFiles = useMemo(
     () => (project?.files ?? []).map((file) => ({ id: file.id, name: file.name })),
@@ -22177,18 +22177,13 @@ export function ProjectWorkspace() {
       <AppShell
         dockOpenRequest={extensionPanelRequestSeq}
         railCollapsed={dockTab === null}
-        onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
-        dockStorageKey={dockTab === "voices" ? `${projectId}:voices` : projectId}
-        dockDefaultWidth={dockTab === "voices" ? VOICES_DOCK_DEFAULT_WIDTH : undefined}
+        onDockSnap={(closed) => chooseDockTab(closed ? null : lastDockTab ?? "files")}
+        dockStorageKey={projectId}
         leftDock={
           <LeftDock
-            activeTab={dockTab}
-            onActiveTabChange={setDockTab}
-            filesPanel={
-              <div className="flex flex-col gap-2 p-3" aria-hidden="true">
-                <div className="flex h-8 items-center px-2"><LoadingCursor /></div>
-              </div>
-            }
+            activeTab={shownDockTab}
+            onActiveTabChange={chooseDockTab}
+            filesPanel={null}
             agentPanel={null}
             searchPanel={null}
           />
@@ -22736,27 +22731,11 @@ export function ProjectWorkspace() {
       <AppShell
         dockOpenRequest={extensionPanelRequestSeq}
         railCollapsed={dockTab === null}
-        onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
-        dockStorageKey={dockTab === "voices" ? `${projectId}:voices` : projectId}
-        dockDefaultWidth={dockTab === "voices" ? VOICES_DOCK_DEFAULT_WIDTH : undefined}
-        logoAccessory={
-          dockTab !== null && dockPinned ? (
-            <AppTooltip content={t("nav.dock.hidePanel")} side="bottom">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("nav.dock.hidePanel")}
-                onClick={() => setDockTab(null)}
-              >
-                <PanelLeftClose className="h-3.5 w-3.5" />
-              </Button>
-            </AppTooltip>
-          ) : null
-        }
+        onDockSnap={(closed) => chooseDockTab(closed ? null : lastDockTab ?? "files")}
+        dockStorageKey={projectId}
         leftDock={
           <LeftDock
-            activeTab={dockTab}
+            activeTab={shownDockTab}
             restoreTab={lastDockTab}
             // AQU-1079: the Agent workbench lives in the center pane, so mark
             // its rail icon active while it is up; clicking it then (with the
@@ -22764,6 +22743,7 @@ export function ProjectWorkspace() {
             surfaceTab={centerSurface === "agent" ? "agent" : null}
             onSurfaceTabToggle={handleDockSurfaceTabToggle}
             onActiveTabChange={handleDockActiveTabChange}
+            onPeekTab={handlePeekDockTab}
             toolsPanel={extensionsOn ? <ToolsDockPanel file={activeFile ? { fileId: activeFile.id, name: fileDisplayName(activeFile) } : undefined} /> : undefined}
             voicesPanel={
               project ? (
@@ -23092,7 +23072,8 @@ export function ProjectWorkspace() {
                 {t("workspace.readOnlyGitBanner")}
               </div>
             )}
-            {!isReadOnly && lanesPending && (
+            {/* Not over the editor while its own loading line is there to say it. */}
+            {!isReadOnly && lanesPending && !(centerSurface === "editor" && (cellAreaState.kind === "lanes-loading" || extensionEditorChoice.pending)) && (
               <div
                 role="status"
                 aria-busy="true"
@@ -23425,9 +23406,7 @@ export function ProjectWorkspace() {
           // Smart Extensions: the default editor may be the first-party
           // extension — wait for the project's extensions rather than flash
           // the built-in editor first.
-          <div className="flex h-full w-full items-center justify-center" data-testid="editor-choice-pending">
-            <Spinner />
-          </div>
+          <LoadingPanel data-testid="editor-choice-pending" />
         ) : cellAreaState.kind === "ready" ? (
           // FRO-309: relative wrapper so the search-expanded overlay can cover the editor
           <div

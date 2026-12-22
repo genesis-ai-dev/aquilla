@@ -691,6 +691,21 @@ describe("how far ahead the Film panel loads", () => {
     expect(ahead(instances[0]!)).toEqual([8, 8])
   })
 
+  it("keeps counting a wait while the film is jumped forward to catch up with a recording", async () => {
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    const now = vi.spyOn(performance, "now").mockReturnValue(0)
+    act(() => void video.play())
+    fire(video, "playing", "waiting")
+    now.mockReturnValue(900)
+    fire(video, "seeking", "waiting")
+    now.mockReturnValue(3000)
+    act(() => video.pause())
+    expect(ahead(instances[0]!)).toEqual([30, 600])
+  })
+
   it("counts a wait after a jump Safari never says \"playing\" for, and keeps it over a rebuild", async () => {
     const { ref, video } = elementRef()
     const { loader, instances } = makeFakeHls()

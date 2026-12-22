@@ -458,9 +458,10 @@ export function useHlsVideo(
         // Safari sends no `playing` after a jump inside what is loaded.
         const onTime = () => { if (!video.seeking && !video.paused && waitingSince === null) moving = true }
         const onJump = () => {
-          endWait()
           moving = false
-          waitedMs = 0
+          // A film that follows a recording is jumped forward to catch up while
+          // it waits: the same wait, still running, not a new start.
+          if (waitingSince === null) waitedMs = 0
         }
         const onWaiting = () => {
           if (moving && !video.seeking && !video.ended) waitingSince ??= performance.now()

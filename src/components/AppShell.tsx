@@ -273,6 +273,10 @@ export function AppShell({
   /** Set by a press inside the strip or overlay (React tree, so portalled
    *  menus opened from the overlay count as inside); read by the document. */
   const pressInsideRef = useRef(false)
+  /** Escape was pressed with the pointer resting on the overlay. As it slides
+   *  away the strip lands under that still pointer, which counts as entering
+   *  it; ignore that until the pointer really moves. */
+  const escapedUnderPointerRef = useRef(false)
   const clearPeekTimer = useCallback(() => {
     if (peekTimer.current) clearTimeout(peekTimer.current)
     peekTimer.current = null
@@ -313,7 +317,12 @@ export function AppShell({
     // The tap that opened the overlay marked itself inside; start clean.
     pressInsideRef.current = false
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) schedulePeek(false, 0)
+      if (event.key !== "Escape" || event.defaultPrevented) return
+      if (overlayRef.current?.matches(":hover")) {
+        escapedUnderPointerRef.current = true
+        document.addEventListener("pointermove", () => { escapedUnderPointerRef.current = false }, { once: true, capture: true })
+      }
+      schedulePeek(false, 0)
     }
     // Listen in the capture phase, so a press the page stops from bubbling
     // (the editor does, under touch) still counts, and decide once the press
@@ -372,6 +381,13 @@ export function AppShell({
   // above the keyboard (see the hook). Back as soon as the box loses focus
   // or the keyboard closes.
   const frameRef = useRef<HTMLDivElement | null>(null)
+  // The overlay is fixed to the window, the shell is not: a notice above the
+  // shell pushes it down. Start the overlay where the shell starts, so it
+  // leaves the notice readable and its button stays on the Expand spot.
+  const [overlayTop, setOverlayTop] = useState(0)
+  useLayoutEffect(() => {
+    if (peeking) setOverlayTop(Math.max(0, Math.round(frameRef.current?.getBoundingClientRect().top ?? 0)))
+  }, [peeking])
   const phoneTyping = usePhoneTyping(frameRef)
 
   useEffect(() => {
@@ -473,7 +489,7 @@ export function AppShell({
       className="flex h-full w-full min-w-0 flex-col overflow-hidden"
       onPointerDownCapture={markPressInside}
       onPointerEnter={(event) => {
-        if (event.pointerType !== "touch") schedulePeek(true, PEEK_OPEN_DELAY_MS)
+        if (event.pointerType !== "touch" && !escapedUnderPointerRef.current) schedulePeek(true, PEEK_OPEN_DELAY_MS)
       }}
       onPointerLeave={(event) => {
         if (event.pointerType !== "touch") schedulePeek(false, PEEK_CLOSE_DELAY_MS)
@@ -778,7 +794,7 @@ export function AppShell({
                     )
                   : "h-full w-full",
               )}
-              style={stripMode ? { width: overlayWidth } : undefined}
+              style={stripMode ? { width: overlayWidth, top: overlayTop } : undefined}
             >
               {asideEl}
             </div>

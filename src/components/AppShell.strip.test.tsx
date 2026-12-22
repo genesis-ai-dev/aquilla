@@ -215,6 +215,23 @@ describe("AppShell collapsed strip overlay", () => {
     expect(peek()).toBe("open")
   })
 
+  it("stays back after Escape while the pointer rests where the strip lands", () => {
+    renderStrip()
+    enter(strip())
+    act(() => { vi.advanceTimersByTime(260) })
+    const matches = sidebar().matches.bind(sidebar())
+    vi.spyOn(sidebar(), "matches").mockImplementation((s) => s === ":hover" || matches(s))
+    fireEvent.keyDown(document.body, { key: "Escape" })
+    enter(strip())
+    act(() => { vi.advanceTimersByTime(600) })
+    expect(peek()).toBe("closed")
+    leave(strip())
+    fireEvent.pointerMove(screen.getByTestId("page"))
+    enter(strip())
+    act(() => { vi.advanceTimersByTime(260) })
+    expect(peek()).toBe("open")
+  })
+
   it("leaves an Escape someone else handled alone, and hands focus back to Expand", () => {
     renderStrip({ leftDock: <input aria-label="Filter files" /> })
     enter(strip())
@@ -272,6 +289,15 @@ describe("AppShell collapsed strip overlay", () => {
     } finally {
       localStorage.removeItem("left-dock-width:p1")
     }
+  })
+
+  it("starts below a notice that pushes the shell down", () => {
+    renderStrip()
+    const frame = sidebar().closest<HTMLElement>(".h-screen")!
+    vi.spyOn(frame, "getBoundingClientRect").mockReturnValue({ top: 33 } as DOMRect)
+    enter(strip())
+    act(() => { vi.advanceTimersByTime(260) })
+    expect(sidebar().style.top).toBe("33px")
   })
 
   it("drops the overlay's panel once it has slid back", () => {

@@ -81,6 +81,21 @@ describe("parseAudioVtt", () => {
 })
 
 describe("uploadAudioCueFile", () => {
+  it("takes the Dub's own name when the caller gives one (the dubbing-episode import, board 78)", async () => {
+    const { cues } = parseAudioVtt("WEBVTT\n\n00:00:37.417 --> 00:00:37.833\n<v SCRIBE ROMAN MAN>Yes?\n")
+    await uploadAudioCueFile({
+      projectId: "project-1",
+      anchorFileId: "subs-1",
+      anchorFileName: "207 · Subtitles",
+      name: "207 · Dub",
+      sourceFileName: "207_audio_timestamps.vtt",
+      cues,
+      getToken: async () => "token",
+    })
+    const args = vi.mocked(bulkUploadSource).mock.calls.at(-1)![0] as BulkUploadArgs
+    expect(args.file).toMatchObject({ name: "207 · Dub", anchorFileId: "subs-1", role: "audio-cues" })
+  })
+
   it("uploads chained, timed, mediumless cells as a hidden audio-cue sibling", async () => {
     const { cues } = parseAudioVtt(
       [
@@ -109,7 +124,7 @@ describe("uploadAudioCueFile", () => {
     const args = vi.mocked(bulkUploadSource).mock.calls[0][0] as BulkUploadArgs
     expect(args.fileId).toBe(result.fileId)
     expect(args.file).toMatchObject({
-      name: "TheChosen_101_en · audio cues",
+      name: "TheChosen_101_en · Dub",
       fileType: "vtt",
       role: "audio-cues",
       kind: "vtt",

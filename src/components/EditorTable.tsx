@@ -26,6 +26,8 @@ import {
   X,
   ArrowUp,
   ArrowDown,
+  ArrowDownToLine,
+  TriangleAlert,
   Clock,
   Copy,
   MoreHorizontal,
@@ -234,6 +236,7 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
 import { AppTooltip } from "@/components/ui/tooltip"
@@ -1280,6 +1283,9 @@ interface EditorTableProps {
   onFootnoteCreated?: () => void
   /** Optional controls on the right of the chapter navigation row. */
   chapterNavTrailing?: React.ReactNode
+  /** The row's left end: History, and References on a joined file
+   *  (question 279). Same context-outlet shape as `chapterNavTrailing`. */
+  chapterNavLeading?: React.ReactNode
   /**
    * AQU-2310: rename / edit range / remove a milestone from a navigator row,
    * and "New milestone…". Passed unconditionally, like `onSetMilestone`: the
@@ -1426,6 +1432,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   onVisibleFootnotesChange,
   onFootnoteCreated,
   chapterNavTrailing,
+  chapterNavLeading,
   milestoneEditing,
   onActiveChapterChange,
   onChapterPicked,
@@ -3753,7 +3760,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   const stripNavSlot = useUiSlot("strip-nav")
 
   const renderChapterNavigation = () => {
-    if (!showMilestoneNav && !chapterNavTrailing) return null
+    if (!showMilestoneNav && !chapterNavTrailing && !chapterNavLeading) return null
 
     return (
       <div
@@ -3764,7 +3771,11 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         // typed in on a phone (AppShell's data-phone-typing) it steps aside.
         className={cn(EDITOR_SURFACE_TOOLBAR_CLASS, "phone:flex-wrap in-data-phone-typing:hidden")}
       >
-        {showMilestoneNav ? (
+        {chapterNavLeading ? (
+          <div data-testid="editor-chapter-row-leading" className="flex shrink-0 items-center lg:min-w-0 lg:flex-1">
+            {chapterNavLeading}
+          </div>
+        ) : showMilestoneNav ? (
           <div className="hidden min-w-0 flex-1 lg:block" aria-hidden="true" />
         ) : null}
         {showMilestoneNav ? (
@@ -4499,6 +4510,10 @@ function CellSourceMenu({
    *  same reason: a contributor must not learn that naming a range is a thing
    *  this file does, and the answer never changes while they are in the file. */
   onSetMilestone,
+  /** COMEANDSEE slice 1 (board 80 B): fill this Dub line from its linked
+   *  subtitles. Absent ⇒ no entry (not a Dub line, nothing to pull, or no
+   *  permission to write here). */
+  onPullLinked,
   rowElement,
 }: {
   /** The source column. It becomes the menu's trigger. */
@@ -4531,6 +4546,7 @@ function CellSourceMenu({
   onToggleHidden?: () => void
   hiddenDisabledReason?: string | null
   onSetMilestone?: () => void
+  onPullLinked?: () => void
   /** AQU-2503: the row this menu is on — where a click on its line leaves
    *  focus, and where Space plays and pauses. */
   rowElement?: () => HTMLElement | null
@@ -4638,6 +4654,9 @@ function CellSourceMenu({
           // label on the left, so the right corner is the free one whichever
           // way the source text runs.
           "absolute right-1 top-1 flex size-5 shrink-0 items-center justify-center rounded-md",
+          // Touch screens: drawn the same, but taps land on a 32px square around it
+          // (the hit-area pattern CellAudioPlayControl uses).
+          "pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5 pointer-coarse:after:content-['']",
           // AQU-1134: the term action rail pops up over this corner and must
           // render in FRONT of it. Both layers are owned by
           // source-cell-layers.ts — don't hand-edit this one.
@@ -4706,6 +4725,18 @@ function CellSourceMenu({
             return row?.isConnected ? row : true
           }}
         >
+          {/* Board 80 B2: "Pull linked text" first, then the line's own actions. */}
+          {onPullLinked && (
+            <>
+              <RowInsertItem
+                testId="cell-menu-pull-linked"
+                icon={<ArrowDownToLine className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                label={t("editor.dub.pullLinked")}
+                onSelect={onPullLinked}
+              />
+              <ContextMenuSeparator />
+            </>
+          )}
           {copyText ? (
             <RowInsertItem
               testId="cell-menu-copy-source"
@@ -6637,7 +6668,19 @@ function EditorRow({
     cellStore: previewCellStore,
     onAddLineAt, onInsertCellBeside, onRemoveCell, onSetCellHidden, onSetMilestone, onRetimeCell, onSplitAtQuotes,
     timingLocked, canUnlockTiming, onOpenTimingSettings, followsRecordings, splitLines,
+    pullLinkedText,
   } = useEditorActions()
+  // COMEANDSEE slice 1 (board 80): on a Dub line, Pull linked text and the
+  // "pulled from <Subtitles>" mark. Both read the line's own current text.
+  const rowTargetText = cell.translated ?? ""
+  const onPullLinkedForCell = pullLinkedText && editable && pullLinkedText.offered(cell.id, rowTargetText)
+    ? () => pullLinkedText.pull(cell.id)
+    : undefined
+  // COMEANDSEE slice 2 (board 80 I): "subtitle changed · Pull again" takes the
+  // "pulled from" mark's place when the line's subtitle changed since its pull.
+  const subtitleChanged = pullLinkedText?.changedFor(cell.id, rowTargetText) ?? false
+  const pulledFromName = !subtitleChanged && pullLinkedText?.holdsLinked(cell.id, rowTargetText) ? pullLinkedText.subtitlesName : null
+  const onPullAgainForCell = subtitleChanged && pullLinkedText && editable ? () => pullLinkedText.pullAgain(cell.id) : undefined
   // AQU-2426: a line of source audio (never a take) can be split into lines,
   // and a whole recording over about a minute says it isn't split yet.
   // Not a hand-written memo: one narrower than `cell` needs a lint suppression,
@@ -9578,7 +9621,11 @@ function EditorRow({
               onPointerDown={onSelectionPointerDown}
               onClick={(e) => e.stopPropagation()}
               className={cn(
-                "grid h-5 w-5 place-items-center rounded-md border",
+                "relative grid h-5 w-5 place-items-center rounded-md border",
+                // Touch screens: drawn the same, taps land on a 32px square. Below `md`
+                // the gutter stacks the voice circle right above the dot, so there the
+                // area grows sideways only and never takes the circle's taps.
+                "pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1.5 pointer-coarse:after:inset-y-0 md:pointer-coarse:after:-inset-y-1.5 pointer-coarse:after:content-['']",
                 "touch-none cursor-ns-resize transition-[opacity,transform,color,background-color] duration-150 ease-out",
                 "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2",
                 isMultiSelected
@@ -9703,6 +9750,7 @@ function EditorRow({
           hiddenDisabledReason={mayParkCells && onSetCellHidden ? hiddenDisabledReason : null}
           // AQU-2308: absent ⇒ no entry, for the same reason park's is.
           onSetMilestone={onSetMilestoneForCell}
+          onPullLinked={onPullLinkedForCell}
           rowElement={() => rowRef.current}
         >
         <div
@@ -10095,6 +10143,37 @@ function EditorRow({
                   {labelText}
                 </span>
               </AppTooltip>
+            )}
+            {pulledFromName && (
+              <span
+                data-testid={`dub-pulled-mark-${cell.id}`}
+                className="inline-flex min-w-0 items-center gap-1 text-[11.5px] leading-none text-muted-foreground"
+              >
+                <ArrowDownToLine className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">{t("editor.dub.pulledMark", { name: pulledFromName })}</span>
+              </span>
+            )}
+            {subtitleChanged && (
+              <span
+                data-testid={`dub-changed-mark-${cell.id}`}
+                className="inline-flex min-w-0 items-center gap-1 text-[11.5px] leading-none text-amber-700 dark:text-amber-400"
+              >
+                <TriangleAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">{t("editor.dub.changedMark", { file: pullLinkedText?.subtitlesName ?? "" })}</span>
+                {onPullAgainForCell && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      data-testid={`dub-pull-again-${cell.id}`}
+                      onClick={(e) => { e.stopPropagation(); onPullAgainForCell() }}
+                      className="shrink-0 rounded-sm text-sky-700 underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-sky-300"
+                    >
+                      {t("editor.dub.pullAgain")}
+                    </button>
+                  </>
+                )}
+              </span>
             )}
             <CellPresenceBadges peers={remoteCellPresence} />
             {/* AQU-1191: low-memory mode drops the presence badges above, which

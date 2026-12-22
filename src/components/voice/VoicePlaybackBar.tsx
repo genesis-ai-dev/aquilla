@@ -651,6 +651,8 @@ function IconButton({
         type="button"
         size={small ? "icon-xs" : "icon-sm"}
         variant="ghost"
+        // q330: the media strip's 24 px buttons are 32 px on touch screens.
+        className={small ? "pointer-coarse:size-8" : undefined}
         aria-label={title}
         onClick={onClick}
         disabled={disabled}
@@ -842,6 +844,7 @@ function VolumeControl({
         type="button"
         size={compact ? "icon-xs" : "icon-sm"}
         variant="ghost"
+        className={compact ? "pointer-coarse:size-8" : undefined}
         aria-label={label}
         aria-pressed={muted}
         data-testid={compact ? "transport-volume" : undefined}

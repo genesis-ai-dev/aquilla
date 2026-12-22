@@ -49,7 +49,7 @@ import {
 } from "@/lib/offline/download"
 import { cacheProjectMediaOffline, type CacheProjectMediaResult } from "@/lib/offline/media-cache"
 import { readPortfolioRowSeed } from "@/lib/frontier/portfolio-seed"
-import { getPortfolio, translatedPct, aiDraftedPct, audioDenominator, audioPct, audioValidatedPct, audioValidatedOfRecordedPct, recordedMinutes, deadlineStatus, laneTranslatedPct, laneValidatedPct, portfolioShowsText, portfolioLaneMeasure, portfolioText, portfolioTextMeasure, textValidatedPct, type PortfolioProject, type PortfolioLane } from "@/lib/frontier/portfolio"
+import { getPortfolio, translatedPct, aiDraftedPct, audioDenominator, audioPct, audioValidatedPct, audioValidatedOfRecordedPct, recordedMinutes, deadlineStatus, laneFigures, laneTranslatedPct, laneValidatedPct, portfolioShowsText, portfolioLaneMeasure, portfolioText, portfolioTextMeasure, textValidatedPct, type PortfolioProject, type PortfolioLane } from "@/lib/frontier/portfolio"
 import { OverviewLaneTable } from "./OverviewLaneTable"
 import { extraRegistryLanes } from "@/lib/lanes/registry-lanes"
 import { isLaneArchived } from "@/components/project-lane-archive"
@@ -1608,7 +1608,7 @@ export function ProjectOverview() {
   const showText = hasText && audio != null && portfolioShowsText(audio, activeLane)
   const showAudio = hasAudio
   const viewText = activeLane
-    ? { filled: activeLane.filledCells, total: activeLane.totalCells }
+    ? laneFigures(activeLane).text
     : audio ? portfolioText(audio) : { filled: 0, total: 0 }
   const viewDone = activeLane
     ? portfolioLaneMeasure(activeLane)

@@ -484,12 +484,18 @@ export function planCharacterAssignments({
       continue
     }
     const wantMs = Math.round(row.startSec * 1000)
-    let best: { id: string; d: number } | null = null
+    // Two people can start speaking at the same moment, so among the lines
+    // this close the one with the row's own words is the row's. Order alone
+    // is not enough: a row with no character takes no line, and the next row
+    // then took that line instead of its own (The Chosen 606, 2026-12-22).
+    const words = normalizeCueText(row.text)
+    let best: { id: string; d: number; sameWords: boolean } | null = null
     for (const cell of timed) {
       if (claimed.has(cell.id)) continue
       const d = Math.abs(cell.startMs - wantMs)
       if (d > toleranceMs) continue
-      if (!best || d < best.d) best = { id: cell.id, d }
+      const sameWords = words !== "" && normalizeCueText(cell.text) === words
+      if (!best || (sameWords === best.sameWords ? d < best.d : sameWords)) best = { id: cell.id, d, sameWords }
     }
     if (!best) {
       unmatchedRows.push(row.rowNumber)

@@ -21,6 +21,7 @@ import {
   planCharacterAssignments,
   MATCH_TOLERANCE_MS,
   type CharacterSheetColumns,
+  type CharacterRow,
 } from "./character-sheet"
 import { parseXlsxToSheets } from "@/lib/parsers/spreadsheet"
 
@@ -508,6 +509,32 @@ describe("a sheet whose times are video timecode, read at its frame rate (AQU-21
 // The Chosen 603-605 (2026-12-22): the subtitle file and its character sheet
 // carry the same mistake. The subtitle import corrects its half, and the sheet
 // must then still fit the corrected lines, by time and not only by words.
+describe("two lines that start at the same moment", () => {
+  const both = [
+    { id: "c1", startTime: 10, original: "We're back." },
+    { id: "c2", startTime: 10, original: "Breathe." },
+  ]
+  const at10 = (over: Partial<CharacterRow>): CharacterRow =>
+    ({ rowNumber: 2, castName: "", startSec: 10, text: "", ...over }) as CharacterRow
+
+  it("gives the character to the line with the row's words when the other row has none", () => {
+    const p = planCharacterAssignments({
+      rows: [at10({ text: "We're back." }), at10({ rowNumber: 3, castName: "NATHANAEL", text: "Breathe." })],
+      cells: both,
+    })
+    expect(p.assignments.map((a) => [a.cellId, a.castName])).toEqual([["c2", "NATHANAEL"]])
+    expect(p.blankRows).toBe(1)
+  })
+
+  it("still assigns by time when the sheet carries no words", () => {
+    const p = planCharacterAssignments({
+      rows: [at10({ castName: "ANNA" }), at10({ rowNumber: 3, castName: "NATHANAEL" })],
+      cells: both,
+    })
+    expect(p.assignments.map((a) => a.cellId)).toEqual(["c1", "c2"])
+  })
+})
+
 describe("a sheet whose times are frames written as hundredths", () => {
   const HEAD = ["ID", "startTime", "Character Label"]
   const cols = guessCharacterColumns(HEAD)!

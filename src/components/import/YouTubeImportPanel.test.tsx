@@ -141,14 +141,14 @@ describe("YouTubeImportPanel", () => {
     })
     expect(await screen.findByTestId("frames-as-hundredths")).toHaveTextContent(/frame numbers written as hundredths/)
     // The preview table shows the converted time.
-    expect(screen.getByText(`${SAMPLE_CUE.startAt24.toFixed(3)}–${SAMPLE_CUE.endAt24.toFixed(3)}`)).toBeInTheDocument()
+    expect(screen.getByText(`${SAMPLE_CUE.startAt23976.toFixed(3)}–${SAMPLE_CUE.endAt23976.toFixed(3)}`)).toBeInTheDocument()
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /import captions/i }))
     })
     await waitFor(() => expect(onImported).toHaveBeenCalled())
     const prepared = vi.mocked(createYouTubeCaptionCommit).mock.calls.at(-1)![0]
     const cue = prepared.strings.find(c => c.original === SAMPLE_CUE.text)!
-    expect(cue.start).toBeCloseTo(SAMPLE_CUE.startAt24, 6)
+    expect(cue.start).toBeCloseTo(SAMPLE_CUE.startAt23976, 6)
   })
 
   it("keeps the preview when publication fails and retries its commit", async () => {

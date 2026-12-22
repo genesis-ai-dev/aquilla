@@ -16,6 +16,7 @@ export const SAMPLE_CUE = {
   startAt24: 66.625,
   endAt24: 67.75,
   startAt23976: ((66 * 24 + 15) * 1001) / 24000,
+  endAt23976: ((67 * 24 + 18) * 1001) / 24000,
   startAt25: 66.6,
 }
 

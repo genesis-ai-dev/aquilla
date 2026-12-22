@@ -99,7 +99,10 @@ export interface FramesAsHundredths {
   times: number
   /** The highest "frame" seen: the largest hundredths value, so 23 for `.230`. */
   maxFrame: number
-  /** The rate to offer first: the smallest whose frames reach `maxFrame`. */
+  /** The rate to offer first. The frame numbers give the count (24 or 30 to a
+   *  second) but not the speed, and film delivered for TV and streaming runs
+   *  0.1% slow: 23.976 and 29.97, not 24 and 30. Every episode of The Chosen
+   *  measured so far does. The linked film's own rate still comes first. */
   suggested: FrameRateLabel
   /** Rates a person may pick: those whose frame count is above `maxFrame`. */
   rates: FrameRateLabel[]
@@ -151,7 +154,7 @@ export function detectFramesAsHundredths(
   if (withFraction < Math.max(5, Math.ceil(times.length * 0.1))) return null
   const maxFrame = maxMs / 10
   const rates = FRAME_RATES.filter((r) => r.nominal > maxFrame).map((r) => r.label)
-  const suggested: FrameRateLabel = maxFrame <= 23 ? "24" : maxFrame <= 24 ? "25" : "30"
+  const suggested: FrameRateLabel = maxFrame <= 23 ? "23.976" : maxFrame <= 24 ? "25" : "29.97"
   return { times: times.length, maxFrame, suggested, rates }
 }
 

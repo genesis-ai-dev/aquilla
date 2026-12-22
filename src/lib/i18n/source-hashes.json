@@ -2809,7 +2809,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -7134,7 +7134,7 @@
     "importExport.notices.subtitleCuesUnreadable": "193bbbc56c5188dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -10357,7 +10357,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "my": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -13172,7 +13174,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -17471,7 +17473,7 @@
     "importExport.notices.subtitleCuesUnreadable": "193bbbc56c5188dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -20685,7 +20687,17 @@
     "fileDetails.deliversLanguageDefault": "97b0b344cd227305",
     "fileDetails.deliversSetForFile": "2508c866a200f0f7",
     "fileDetails.deliversLanguageNotSet": "aeb6a6eb2dfa500f",
-    "fileDetails.deliversSourceAria": "814c04a8284dcc3f"
+    "fileDetails.deliversSourceAria": "814c04a8284dcc3f",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784",
+    "importExport.captionReference.menu": "cede90745004fedd",
+    "importExport.captionReference.title": "ecb917957617a15c",
+    "importExport.captionReference.description": "fc5086c13890b415",
+    "importExport.captionReference.add": "b7bcc969f0b31b47",
+    "importExport.captionReference.failed": "b8a4aceef424fcac",
+    "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
+    "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
   },
   "ms": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -23487,7 +23499,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -27782,7 +27794,7 @@
     "importExport.notices.subtitleCuesUnreadable": "193bbbc56c5188dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -30998,7 +31010,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "ar": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -33813,7 +33827,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -38130,7 +38144,7 @@
     "importExport.notices.subtitleCuesUnreadable": "193bbbc56c5188dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -41367,7 +41381,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "zh-Hans": {
     "common.save": "1509f561f2416598",
@@ -42169,7 +42185,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -49778,7 +49794,7 @@
     "importExport.notices.subtitleCuesUnreadable": "193bbbc56c5188dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -53021,7 +53037,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "zh-Hant": {
     "common.save": "1509f561f2416598",
@@ -53823,7 +53841,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -61434,7 +61452,7 @@
     "importExport.notices.subtitleCuesUnreadable": "193bbbc56c5188dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -64674,7 +64692,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "id": {
     "common.save": "1509f561f2416598",
@@ -65562,7 +65582,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -73092,7 +73112,7 @@
     "importExport.notices.subtitleCuesUnreadable": "193bbbc56c5188dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -76219,7 +76239,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "ru": {
     "common.save": "1509f561f2416598",
@@ -77134,7 +77156,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -84699,7 +84721,7 @@
     "importExport.notices.subtitleCuesUnreadable": "193bbbc56c5188dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -87841,7 +87863,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "fr": {
     "common.save": "1509f561f2416598",
@@ -88737,7 +88761,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -96217,7 +96241,7 @@
     "importExport.notices.subtitleCuesUnreadable": "193bbbc56c5188dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -99332,7 +99356,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "es": {
     "common.save": "1509f561f2416598",
@@ -100561,7 +100587,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -109138,7 +109164,7 @@
     "importExport.notices.subtitleCuesUnreadable": "193bbbc56c5188dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -110876,7 +110902,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "pt": {
     "common.save": "1509f561f2416598",
@@ -112107,7 +112135,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -120683,7 +120711,7 @@
     "importExport.notices.subtitleCuesUnreadable": "193bbbc56c5188dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -122422,7 +122450,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "sw": {
     "common.save": "1509f561f2416598",
@@ -123703,7 +123733,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -132542,7 +132572,7 @@
     "importExport.errors.tnFileNameNoBook": "573d4f30ff3c99dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -134028,7 +134058,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "hi": {
     "common.save": "1509f561f2416598",
@@ -135276,7 +135308,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -143903,7 +143935,7 @@
     "importExport.notices.subtitleCuesUnreadable": "193bbbc56c5188dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -145650,7 +145682,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "ha": {
     "common.save": "1509f561f2416598",
@@ -146939,7 +146973,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -155782,7 +155816,7 @@
     "importExport.errors.tnFileNameNoBook": "573d4f30ff3c99dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -157278,7 +157312,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "ur": {
     "common.save": "1509f561f2416598",
@@ -158567,7 +158603,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -167419,7 +167455,7 @@
     "importExport.errors.tnFileNameNoBook": "573d4f30ff3c99dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -168917,7 +168953,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "bn": {
     "common.save": "1509f561f2416598",
@@ -170208,7 +170246,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -179083,7 +179121,7 @@
     "importExport.errors.tnFileNameNoBook": "573d4f30ff3c99dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -180567,7 +180605,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "am": {
     "common.save": "1509f561f2416598",
@@ -181856,7 +181896,7 @@
     "editor.timeline.charactersMismatch": "c9e7e2f37bcfc410",
     "editor.timeline.charactersAssignedLeadSubtitle": "de31ac3e59a79c68",
     "editor.timeline.charactersAssignedSummary": "8270d0b8e153c3c1",
-    "editor.timeline.charactersBlankRows": "614c1c7ecae14869",
+    "editor.timeline.charactersBlankRows": "b89ae183e296252f",
     "editor.timeline.charactersWithoutRowSubtitle": "19101db22417eb3e",
     "editor.timeline.charactersFilledByPosition": "b99ddeb01bbb0c34",
     "editor.timeline.charactersCameraDisagreements": "5cc6681cd2e4bd87",
@@ -190723,7 +190763,7 @@
     "importExport.errors.tnFileNameNoBook": "573d4f30ff3c99dc",
     "importExport.framesAsHundredths.warning": "c557dfb351f288af",
     "importExport.framesAsHundredths.infoLabel": "e7b9c3d1e173b635",
-    "importExport.framesAsHundredths.explain": "8821e50e7aed906d",
+    "importExport.framesAsHundredths.explain": "15199ded1b790c2e",
     "importExport.framesAsHundredths.fix": "5e3434e0ccab3deb",
     "importExport.framesAsHundredths.fixFilm": "2545fe00e06f3dc1",
     "importExport.framesAsHundredths.fixFrames": "5d5bba42646aaa9a",
@@ -192220,7 +192260,9 @@
     "importExport.captionReference.failed": "b8a4aceef424fcac",
     "workspace.chipStrip.heardRange": "8060aa31bf3e113a",
     "workspace.chipStrip.subtitleRange": "4e496e2644ac4d26",
-    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd"
+    "workspace.chipStrip.subtitlesRange": "66cc2048ed430ddd",
+    "editor.timeline.charactersBlankRow": "427be5a01932b1cd",
+    "editor.timeline.charactersBlankRowsMore": "1a2612705dd79784"
   },
   "pa": {
     "common.save": "1509f561f2416598",

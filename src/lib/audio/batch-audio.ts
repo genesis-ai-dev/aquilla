@@ -372,7 +372,13 @@ export async function runTranscribeAll(args: TranscribeAllArgs): Promise<Transcr
   })
 
   // AQU-2375: carrying a run on counts what landed before the reload.
-  const priorDone = carryOn ? carryOn.stored.doneIds.length : 0
+  // AQU-2523: and what was made but not yet noted as done when it reloaded:
+  // its transcript is on its way to the server, so it is not sent again.
+  const noted = new Set(carryOn ? [...carryOn.stored.doneIds, ...carryOn.stored.failed.map((f) => f.cellId)] : [])
+  const madeUnnoted = carryOn && queued
+    ? cells.filter((c) => !noted.has(c.id) && needsTranscription(c) && !needsTranscription(c, queued)).length
+    : 0
+  const priorDone = carryOn ? carryOn.stored.doneIds.length + madeUnnoted : 0
   const priorFailed: TranscribeRowFailure[] = carryOn
     ? carryOn.stored.failed
         .filter((f) => !targets.some((c) => c.id === f.cellId))

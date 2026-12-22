@@ -15,6 +15,10 @@ import {
   type QueuedTranscripts,
 } from "@/lib/audio/queued-transcripts"
 
+/** Changes closer together than this are read once: a run saves a row at a
+ *  time, and on a long queue each read walks all of it. */
+const SETTLE_MS = 400
+
 /** The shared read's size, as the cell store reads it. */
 const PEEK_LIMIT = 2000
 
@@ -60,14 +64,31 @@ export function useQueuedTranscripts(projectId: string | null | undefined, fileI
       // A delivered transcript stops counting on its own clock: read again then.
       if (expiryTimer !== null) clearTimeout(expiryTimer)
       const expiry = nextDeliveredExpiry()
-      expiryTimer = expiry === null ? null : setTimeout(() => { void refresh() }, Math.max(0, expiry - Date.now()) + 50)
+      expiryTimer = expiry === null ? null : setTimeout(schedule, Math.max(0, expiry - Date.now()) + 50)
     }
-    void refresh()
-    const unsubOutbox = subscribeToOutbox(() => { void refresh() })
-    const unsubDelivered = subscribeDeliveredTranscripts(() => { void refresh() })
+    // One read at a time; what changes meanwhile is read once more after it.
+    let reading = false
+    let again = false
+    let settleTimer: ReturnType<typeof setTimeout> | null = null
+    const run = async () => {
+      reading = true
+      again = false
+      await refresh().catch(() => {})
+      reading = false
+      if (again && !cancelled) schedule()
+    }
+    const schedule = () => {
+      if (reading) { again = true; return }
+      if (settleTimer !== null) return
+      settleTimer = setTimeout(() => { settleTimer = null; void run() }, SETTLE_MS)
+    }
+    void run()
+    const unsubOutbox = subscribeToOutbox(schedule)
+    const unsubDelivered = subscribeDeliveredTranscripts(schedule)
     return () => {
       cancelled = true
       if (expiryTimer !== null) clearTimeout(expiryTimer)
+      if (settleTimer !== null) clearTimeout(settleTimer)
       unsubOutbox()
       unsubDelivered()
     }

@@ -9,6 +9,7 @@ import "fake-indexeddb/auto"
 import {
   enqueueOutboxEvent,
   quarantineOutboxEvents,
+  readOutboxCounts,
   resetOutboxConnectionForTests,
 } from "@/lib/sync/outbox"
 import { CQRS_SCHEMA_VERSION, type CqrsRawEvent } from "@/lib/sync/outbox-types"
@@ -23,19 +24,8 @@ import {
   readQueuedTranscripts,
 } from "./queued-transcripts"
 import { transcribeCellOutcome } from "./transcribe"
-import type { OutboxRecord } from "@/lib/sync/outbox"
-
-// The flush's tab-wide "these were applied" announcement, captured so a test
-// can deliver a save the way a flush does: the listener hears it, then the
-// record leaves the outbox.
-type Applied = (frames: Array<{ id: string; kind: string; project: string; file?: string; cell?: string }>, sent: ReadonlyMap<string, OutboxRecord>) => void
-const appliedListeners = vi.hoisted(() => new Set<Applied>())
-vi.mock("@/lib/sync/outbox-flush", () => ({
-  subscribeAppliedEvents: (l: Applied) => {
-    appliedListeners.add(l)
-    return () => appliedListeners.delete(l)
-  },
-}))
+import { flushOutboxBatch } from "@/lib/sync/outbox-flush"
+import type { StoredTranscribeRun, TranscribeRunHandle } from "./transcribe-runs"
 
 vi.mock("./transcribe", () => ({
   transcribeCellOutcome: vi.fn(async () => ({ kind: "done" as const, words: 5 })),
@@ -65,6 +55,17 @@ function cell(id: string, audioId: string, over: Partial<CellData> = {}): CellDa
     attachments: { [audioId]: { url: `frontier-audio://${audioId}`, type: "audio" } as CodexCellAttachment },
     ...over,
   } as CellData
+}
+
+/** One real flush against a server that answers with `body`, or never answers. */
+async function flush(body: object | "lost") {
+  return flushOutboxBatch({
+    getTokenForFile: async () => ({ token: "tok", status: 200 }),
+    fetchImpl: (async () => {
+      if (body === "lost") throw new Error("request timed out")
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } })
+    }) as unknown as typeof fetch,
+  })
 }
 
 let seq = 0
@@ -169,14 +170,10 @@ describe("AQU-2523 — Transcribe all and this device's queued transcripts", () 
   })
 
   it("a delivered transcript keeps counting until the cells show it, then the cells decide again", async () => {
-    // Read once, so the delivered watch is on (the workspace's count does this
-    // the moment a file opens; a run does it when it starts).
-    await readQueuedTranscripts(PROJECT, [FILE])
     const event = wordsEvent("m1", "src-1", { timings: WORDS, transcription: "hola" })
-    const record = { id: event.id, enqueuedAt: 1, attempts: 1, lastAttemptAt: 1, lastError: null, status: "pending" as const, event }
-    // A flush delivers it: the applied frame (no rows for this kind), and the
-    // record is removed from the outbox (it was never enqueued here).
-    for (const l of appliedListeners) l([{ id: event.id, kind: "cell.audio.attach", project: PROJECT, file: FILE, cell: "m1" }], new Map([[event.id, record]]))
+    await enqueueOutboxEvent(event)
+    await flush({ accepted: [{ id: event.id }] })
+    expect((await readOutboxCounts()).count).toBe(0)
 
     // The re-read has not answered: the section still has no text on the read.
     expect(await sentCellIds([cell("m1", "src-1", { medium: "media" })])).toEqual([])
@@ -187,13 +184,68 @@ describe("AQU-2523 — Transcribe all and this device's queued transcripts", () 
   })
 
   it("a delivered transcript the cells never show stops counting after DELIVERED_HOLD_MS", async () => {
-    await readQueuedTranscripts(PROJECT, [FILE])
     const event = wordsEvent("c1", "take-c1", { timings: WORDS })
-    const record = { id: event.id, enqueuedAt: 1, attempts: 1, lastAttemptAt: 1, lastError: null, status: "pending" as const, event }
-    for (const l of appliedListeners) l([{ id: event.id, kind: "cell.audio.attach", project: PROJECT, file: FILE, cell: "c1" }], new Map([[event.id, record]]))
+    await enqueueOutboxEvent(event)
+    await flush({ accepted: [{ id: event.id }] })
     expect(await sentCellIds([cell("c1", "take-c1")])).toEqual([])
     const later = Date.now() + DELIVERED_HOLD_MS + 1
     vi.spyOn(Date, "now").mockReturnValue(later)
     expect(await sentCellIds([cell("c1", "take-c1")])).toEqual(["c1"])
+  })
+
+  it("remembers a save whose first answer was lost: the replay is accepted with no frame", async () => {
+    const event = wordsEvent("m1", "src-1", { timings: WORDS, transcription: "hola" })
+    await enqueueOutboxEvent(event)
+    await flush("lost")
+    expect(await sentCellIds([cell("m1", "src-1", { medium: "media" })])).toEqual([])
+    await flush({ accepted: [{ id: event.id }] })
+    expect((await readOutboxCounts()).count).toBe(0)
+    expect(await sentCellIds([cell("m1", "src-1", { medium: "media" })])).toEqual([])
+  })
+
+  it("remembers what ANOTHER tab delivered, since only one tab sends the shared queue", async () => {
+    await readQueuedTranscripts(PROJECT, [FILE])
+    const other = new BroadcastChannel("aquilla-delivered-transcripts")
+    other.postMessage([{ cellId: "m1", audioId: "src-1", fileId: FILE, projectId: PROJECT, text: true, timings: true }])
+    await vi.waitFor(async () => {
+      expect((await readQueuedTranscripts(PROJECT, [FILE])).text.has(queuedTranscriptKey("m1", "src-1"))).toBe(true)
+    })
+    other.close()
+  })
+
+  it("tells the other tabs what it delivered, without the words themselves", async () => {
+    const other = new BroadcastChannel("aquilla-delivered-transcripts")
+    const heard = new Promise<unknown>((resolve) => { other.onmessage = (e) => resolve(e.data) })
+    const event = wordsEvent("m1", "src-1", { timings: WORDS, transcription: "hola" })
+    await enqueueOutboxEvent(event)
+    await flush({ accepted: [{ id: event.id }] })
+    expect(await heard).toEqual([{ cellId: "m1", audioId: "src-1", fileId: FILE, projectId: PROJECT, text: true, timings: true }])
+    other.close()
+  })
+
+  it("does not remember a save the server did not accept", async () => {
+    const event = wordsEvent("c1", "take-c1", { timings: WORDS })
+    await enqueueOutboxEvent(event)
+    await flush({ accepted: [], rejected: [{ id: event.id, status: 422, reason: "bad shape" }] })
+    expect(await sentCellIds([cell("c1", "take-c1")])).toEqual(["c1"])
+  })
+
+  it("a section cleared in the source editor is left to do, queued or delivered", async () => {
+    const made = wordsEvent("m1", "src-1", { timings: WORDS, transcription: "hola" })
+    const cleared = { ...wordsEvent("m1", "src-1", {}), kind: "source.cell.commit", payload: { value: "clip.mp3", transcription: "" } } as unknown as CqrsRawEvent
+    await enqueueOutboxEvent(made)
+    await enqueueOutboxEvent(cleared)
+    expect(await sentCellIds([cell("m1", "src-1", { medium: "media" })])).toEqual(["m1"])
+    await flush({ accepted: [{ id: made.id }, { id: cleared.id }] })
+    expect((await readOutboxCounts()).count).toBe(0)
+    expect(await sentCellIds([cell("m1", "src-1", { medium: "media" })])).toEqual(["m1"])
+  })
+
+  it("a run carried on after a reload counts a transcript made but not yet noted as done", async () => {
+    await enqueueOutboxEvent(wordsEvent("c1", "take-c1", { timings: WORDS }))
+    const handle = { row: vi.fn(), end: vi.fn() } as unknown as TranscribeRunHandle
+    const stored = { id: "r", projectId: PROJECT, fileId: FILE, fileName: "f", kind: "takes", cellIds: ["c1", "c2"], doneIds: [], failed: [], force: false, startedAt: 0, beatAt: 0, tab: "t" } as unknown as StoredTranscribeRun
+    const report = await runTranscribeAll({ cells: [cell("c1", "take-c1"), cell("c2", "take-c2")], projectId: PROJECT, session, carryOn: { stored, handle } })
+    expect(report).toMatchObject({ total: 2, transcribed: 2, notRun: 0 })
   })
 })

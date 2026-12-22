@@ -22,6 +22,8 @@
 // - It counts as the normal check does (`needsTranscription`): a media
 //   section by its TEXT, a take by its word TIMINGS. Each is the newest queued
 //   write that states it, so the two rules cannot disagree.
+// - A media section's text can also be typed or cleared in the source editor;
+//   that newer edit decides over an older transcript.
 // - DELIVERED is not yet READ. A transcript save's `event.applied` frame
 //   carries no rows (`cell.audio.attach` is not a rows kind in the
 //   sync-worker's route.ts), so the flush removes the record while the cell
@@ -33,7 +35,6 @@
 //   passes, as a take's words overlay is kept through its grace window.
 
 import { getOutboxFileAudioRecords, type OutboxRecord } from "@/lib/sync/outbox"
-import { subscribeAppliedEvents } from "@/lib/sync/outbox-flush"
 import type { CellData } from "@/hooks/useCells"
 
 /**
@@ -46,7 +47,8 @@ import type { CellData } from "@/hooks/useCells"
 function refusedForGood(record: OutboxRecord): boolean {
   if ((record.status ?? "pending") !== "failed") return false
   const status = record.lastError?.status
-  return status !== undefined && status >= 400 && status < 500
+  // No error noted: the reconnect does not put it back in the queue either.
+  return status === undefined || (status >= 400 && status < 500)
 }
 
 /** The key for one recording on one line. */
@@ -77,6 +79,24 @@ function wordsStated(payload: unknown): WordsStated | null {
 }
 
 /**
+ * What one event says about a recording's words, or null. `audioId` is null
+ * for an edit of a media section's text in the source editor, which is a
+ * `source.cell.commit` and names no recording.
+ */
+function eventWords(event: OutboxRecord["event"]): (WordsStated & { cellId: string; audioId: string | null }) | null {
+  if (!event.cellId) return null
+  if (event.kind === "source.cell.commit") {
+    const transcription = (event.payload as { transcription?: unknown } | undefined)?.transcription
+    return typeof transcription === "string"
+      ? { cellId: event.cellId, audioId: null, text: transcription.trim() !== "" }
+      : null
+  }
+  if (event.kind !== "cell.audio.attach") return null
+  const stated = wordsStated(event.payload)
+  return stated && { ...stated, cellId: event.cellId, audioId: (event.payload as { audioId: string }).audioId }
+}
+
+/**
  * The safety bound on a delivered transcript waiting to be read: past it the
  * cells as read decide again, whatever they say. Long enough for a slow
  * connection's re-read; short enough that a transcript cleared on another
@@ -84,31 +104,82 @@ function wordsStated(payload: unknown): WordsStated | null {
  */
 export const DELIVERED_HOLD_MS = 60_000
 
-interface Delivered extends WordsStated { fileId: string; projectId: string; at: number }
+interface Delivered extends WordsStated { cellId: string; fileId: string; projectId: string; at: number }
 const delivered = new Map<string, Delivered>()
 const deliveredListeners = new Set<() => void>()
-let watching = false
 
-/** Start remembering delivered transcript saves (idempotent). */
-export function watchDeliveredTranscripts(): void {
-  if (watching) return
-  watching = true
-  subscribeAppliedEvents((frames, sent) => {
-    let changed = false
-    for (const frame of frames) {
-      if (frame.kind !== "cell.audio.attach") continue
-      const record = sent.get(frame.id)
-      const event = record?.event
-      if (!event || !event.cellId || !event.fileId) continue
-      const stated = wordsStated(event.payload)
-      if (!stated) continue
-      const key = queuedTranscriptKey(event.cellId, (event.payload as { audioId: string }).audioId)
-      const prior = delivered.get(key)
-      delivered.set(key, { ...(prior && prior.at > Date.now() - DELIVERED_HOLD_MS ? prior : {}), ...stated, fileId: event.fileId, projectId: event.projectId, at: Date.now() })
-      changed = true
+/** One accepted write, as the other tabs are told of it: no words, only what it says about them. */
+interface AcceptedWords extends WordsStated { cellId: string; audioId: string | null; fileId: string; projectId: string }
+
+function announce(): void {
+  for (const l of deliveredListeners) l()
+}
+
+function remember(accepted: readonly AcceptedWords[]): void {
+  const now = Date.now()
+  for (const [key, d] of delivered) if (now - d.at > DELIVERED_HOLD_MS) delivered.delete(key)
+  for (const { audioId, cellId, fileId, projectId, timings, text } of accepted) {
+    const stated: WordsStated = { ...(timings !== undefined ? { timings } : {}), ...(text !== undefined ? { text } : {}) }
+    if (audioId === null) {
+      // The section's text, typed or cleared in the source editor: it replaces
+      // what an earlier transcript of the same section said.
+      for (const [key, d] of delivered) if (d.cellId === cellId && d.text !== undefined) delivered.set(key, { ...d, ...stated })
+      continue
     }
-    if (changed) for (const l of deliveredListeners) l()
-  })
+    const key = queuedTranscriptKey(cellId, audioId)
+    delivered.set(key, { ...delivered.get(key), ...stated, cellId, fileId, projectId, at: now })
+  }
+  announce()
+}
+
+/**
+ * Every tab shares one outbox, and only the tab holding the flush lock sends
+ * it. The tab that made the transcripts would see its records go and never
+ * learn that they arrived, so the sending tab says so here. Without
+ * BroadcastChannel a tab still remembers what it sent itself.
+ */
+const CHANNEL = "aquilla-delivered-transcripts"
+let channel: BroadcastChannel | null | undefined
+function openChannel(): BroadcastChannel | null {
+  if (channel !== undefined) return channel
+  channel = null
+  if (typeof BroadcastChannel === "undefined") return null
+  try {
+    const c = new BroadcastChannel(CHANNEL)
+    c.addEventListener("message", (e: MessageEvent) => {
+      if (Array.isArray(e.data)) remember(e.data as AcceptedWords[])
+    })
+    channel = c
+  } catch {
+    // No channel in this profile.
+  }
+  return channel
+}
+
+/** Start hearing what the other tabs deliver (idempotent). */
+export function watchDeliveredTranscripts(): void {
+  openChannel()
+}
+
+/**
+ * The flush calls this with the events the server ACCEPTED, before it removes
+ * them from the outbox. Accepted, not `applied[]`: a save whose first answer
+ * was lost is sent again, and the server answers that replay with a bare
+ * acceptance and no frame.
+ */
+export function noteAcceptedTranscripts(events: Iterable<OutboxRecord["event"]>): void {
+  const accepted: AcceptedWords[] = []
+  for (const event of events) {
+    const stated = eventWords(event)
+    if (stated && event.fileId) accepted.push({ ...stated, fileId: event.fileId, projectId: event.projectId })
+  }
+  if (accepted.length === 0) return
+  remember(accepted)
+  try {
+    openChannel()?.postMessage(accepted)
+  } catch {
+    // A closed channel: this tab still knows.
+  }
 }
 
 /** Hear a delivered transcript being remembered (for the menu count). */
@@ -134,6 +205,7 @@ export function nextDeliveredExpiry(now = Date.now()): number | null {
 export function settleDeliveredTranscripts(cells: readonly CellData[], isSourceSegment: (c: CellData) => boolean, now = Date.now()): void {
   for (const [key, d] of delivered) if (now - d.at > DELIVERED_HOLD_MS) delivered.delete(key)
   if (delivered.size === 0) return
+  const before = delivered.size
   for (const c of cells) {
     if (!c.selectedAudioId) continue
     const key = queuedTranscriptKey(c.id, c.selectedAudioId)
@@ -144,6 +216,7 @@ export function settleDeliveredTranscripts(cells: readonly CellData[], isSourceS
       : d.timings === undefined || ((c.audioTimings?.[c.selectedAudioId]?.length ?? 0) > 0) === d.timings
     if (shown) delivered.delete(key)
   }
+  if (delivered.size !== before) announce()
 }
 
 /** @internal — tests. */
@@ -177,14 +250,18 @@ export function queuedTranscriptsFrom(
   for (const record of records) {
     if (refusedForGood(record)) continue
     const event = record.event
-    if (event.kind !== "cell.audio.attach" || !event.cellId) continue
     if (fileIds && (!event.fileId || !fileIds.has(event.fileId))) continue
     if (projectId !== undefined && event.projectId !== projectId) continue
-    const stated = wordsStated(event.payload)
-    if (!stated) continue
     // An attach that says nothing about words (a new take, a re-attach that
     // only moves it) leaves the answer where it was.
-    note(queuedTranscriptKey(event.cellId, (event.payload as { audioId: string }).audioId), stated)
+    const stated = eventWords(event)
+    if (!stated) continue
+    if (stated.audioId !== null) {
+      note(queuedTranscriptKey(stated.cellId, stated.audioId), stated)
+      continue
+    }
+    const line = queuedTranscriptKey(stated.cellId, "")
+    for (const key of text.keys()) if (key.startsWith(line)) text.set(key, stated.text === true)
   }
   const yes = (m: Map<string, boolean>) => new Set([...m].filter(([, v]) => v).map(([k]) => k))
   return { timings: yes(timings), text: yes(text) }
@@ -199,7 +276,7 @@ export async function readQueuedTranscripts(projectId: string, fileIds: Iterable
   const ids = new Set(fileIds)
   let records: OutboxRecord[] = []
   try {
-    records = (await Promise.all([...ids].map((fileId) => getOutboxFileAudioRecords(projectId, fileId)))).flat()
+    records = (await Promise.all([...ids].map((fileId) => getOutboxFileAudioRecords(projectId, fileId, "source.cell.commit")))).flat()
   } catch {
     records = []
   }

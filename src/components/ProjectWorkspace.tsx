@@ -315,7 +315,8 @@ import { eagerlyPrefetchPeaks } from "@/lib/audio/eager-peaks"
 import { sectionsToTranscribe } from "@/lib/transcript-cleanup/rows"
 import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { useQueuedTranscripts } from "@/hooks/useQueuedTranscripts"
-import { runTranscribeAll as runBatchTranscribeAll, runSynthAll as runBatchSynthAll, needsTranscription, takesNeedingMeasure, runMeasureAll, type SynthTarget, type TranscribeRunReport } from "@/lib/audio/batch-audio"
+import { settleDeliveredTranscripts } from "@/lib/audio/queued-transcripts"
+import { isSourceSegmentSelected, runTranscribeAll as runBatchTranscribeAll, runSynthAll as runBatchSynthAll, needsTranscription, takesNeedingMeasure, runMeasureAll, type SynthTarget, type TranscribeRunReport } from "@/lib/audio/batch-audio"
 import { endTranscribeRunToast, lineWordsToast } from "@/lib/audio/transcribe-report"
 import { runLineWords, wordsOf, type LineWordsIdentity } from "@/lib/audio/line-words-run"
 import type { StoredTranscribeRun, TranscribeRunHandle, TranscribeRunKind } from "@/lib/audio/transcribe-runs"
@@ -14140,6 +14141,11 @@ export function ProjectWorkspace() {
   // server count as made, as Transcribe all itself counts them. The file the
   // recordings are on: the audio-cue sibling's, when there is one.
   const queuedTranscripts = useQueuedTranscripts(project?.id, audioCueCells ? (audioCueSibling?.id ?? null) : activeFileId)
+  // Once the lines show a delivered transcript, they decide again (one cleared
+  // on another device is offered again at once).
+  useEffect(() => {
+    settleDeliveredTranscripts(audioCueCells ?? batchAudioCells, isSourceSegmentSelected)
+  }, [audioCueCells, batchAudioCells])
   // Its own memo: the queued set changes with every row a run saves, and the
   // voice plan below need not be redone for that.
   const untranscribedCount = useMemo(() => {

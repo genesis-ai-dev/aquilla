@@ -11,6 +11,7 @@
 //   GET /api/v1/external/projects/:projectId/files?limit=&cursor=
 //   GET /api/v1/external/projects/:projectId/files/:fileId/cells?since=&limit=&cursor=
 //   GET /api/v1/external/projects/:projectId/cells/:cellId/history?limit=&cursor=
+//   GET /api/v1/external/projects/:projectId/connector-history?limit=&cursor=
 //   GET /api/v1/external/projects/:projectId/settings          — settings + live version
 //   GET /api/v1/external/projects/:projectId/activity?kinds=&fileId=&limit=&cursor=  (activity-route.ts)
 //   GET /api/v1/external/projects/:projectId/changesets/pending  (pending-changesets-route.ts)
@@ -76,10 +77,11 @@ import { encodeCursor, paginate, parsePageParams } from "./pagination"
 import { recordAgentRead, resolveAuthorshipPolicy, scrubAuthorField } from "./pii"
 import { handleExternalSimilarRequest } from "./similar-route"
 import { handleExternalActivityRequest } from "./activity-route"
+import { handleExternalConnectorHistoryRequest } from "./connector-history-route"
 import { handleExternalPendingChangesetsRequest } from "./pending-changesets-route"
 import { handlePromptPreview } from "./prompt-preview"
 import { loadProjectDetail } from "./project-detail"
-import { listProjectMembers, MEMBERS_READ_FLOOR } from "./members-read"
+import { listPendingInvites, listProjectMembers, MEMBERS_READ_FLOOR } from "./members-read"
 import { loadEffectiveChecks } from "./effective-checks"
 import {
   authenticateAndScope,
@@ -132,6 +134,7 @@ async function handleExternalMe(request: Request, env: ExternalReadsEnv): Promis
     orgId: cred.orgId,
     ...(cred.orgIds !== undefined ? { orgIds: cred.orgIds } : {}),
     projectId: cred.projectId,
+    ...(cred.canCreateProjects === true ? { canCreateProjects: true } : {}),
     credentialId: cred.credentialId,
     hints: {
       access:
@@ -682,6 +685,7 @@ async function handleExternalProjectMembers(
     data: roster.members,
     total: roster.total,
     truncated: roster.truncated,
+    pendingInvites: await listPendingInvites(env.AQUILLA_PG as AquillaDb, projectId),
     nextCursor: null,
   })
 }
@@ -719,6 +723,8 @@ export async function handleExternalReadRequest(
   // in index.ts and would read "pending" as a changeset id.
   const activity = await handleExternalActivityRequest(request, env)
   if (activity) return activity
+  const connectorHistory = await handleExternalConnectorHistoryRequest(request, env)
+  if (connectorHistory) return connectorHistory
   const pending = await handleExternalPendingChangesetsRequest(request, env)
   if (pending) return pending
 

@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto"
+import { makePostgres } from "../../../db/shim/postgres"
+import { sendTokenExpiryReminders, type TokenExpiryReminderEnv } from "../../../auth-worker/src/lib/token-expiry-reminders"
 import { test, expect } from "../../helpers/multi-user"
 import { jwtFor, seedProjectWithFile } from "../../helpers/seed-project"
 import { AgentConnectionPage } from "../../helpers/page-objects/AgentConnectionPage"
@@ -99,7 +101,8 @@ test("OAuth browser consent grants Act to selected current organizations only (A
     }),
   })
   expect(tokenResponse.status).toBe(200)
-  const credential = await tokenResponse.json() as { access_token: string; scope: string }
+  const credential = await tokenResponse.json() as { access_token: string; scope: string; expires_in: number }
+  expect(credential.expires_in).toBe(90 * 86400)
   expect(credential.scope).toBe("act")
   const headers = { Authorization: `Bearer ${credential.access_token}` }
   const future = await createOrganization("OAuth future membership")
@@ -139,4 +142,98 @@ test("OAuth browser consent grants Act to selected current organizations only (A
   expect(JSON.stringify(content)).toContain("Original OAuth import text.")
   // OAuth resource scope is separate from the user's live permission ceiling.
   expect((await fetch(`${sync}/api/v1/external/me`, { headers })).status).toBe(401)
+})
+
+// Run through postgres.js, whose JSON parameter encoding differs from PGlite.
+function reminderDb() {
+  const url = new URL(process.env.E2E_DATABASE_URL ?? "")
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+      || !/^\/aquilla_e2e(?:_s\d+)?$/.test(url.pathname)) {
+    throw new Error("Reminder fixtures require a local E2E database")
+  }
+  return makePostgres(url.toString(), 1)
+}
+
+async function seedReminders(db: ReturnType<typeof reminderDb>, username: Parameters<typeof jwtFor>[0]) {
+  await db.prepare("UPDATE users SET email = 'alice+reminders@aquilla.app', email_verified_at = now() WHERE username = ?").bind(username).run()
+  const jwt = await jwtFor(username)
+  const headers = { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" }
+  const endpoint = `${auth}/api/v2/credentials`
+  async function issue(name: string, hours: number) {
+    const expiresAt = new Date(Date.now() + hours * 3600000).toISOString()
+    const response = await fetch(endpoint, {
+      method: "POST", headers, body: JSON.stringify({ name, mode: "ask", expiresAt }),
+    })
+    expect(response.status).toBe(201)
+    return (await response.json() as { credential: { id: string; tokenPrefix: string } }).credential
+  }
+  const later = await issue("outside window", 240)
+  const next = async () => {
+    const response = await fetch(`${endpoint}/next-expiry`, { headers })
+    expect(response.status).toBe(200)
+    return response.json()
+  }
+  expect(await next()).toEqual({ next: null })
+  const upcoming = await issue("advance", 156)
+  const expired = await issue("expired", 12)
+  await db.prepare("UPDATE api_credentials SET expires_at = now() - interval '1 hour' WHERE id = ?").bind(expired.id).run()
+  return { later, upcoming, expired, next }
+}
+
+test("token reminders stay dismissed after reload and return at the next milestone", async ({ alice }) => {
+  const db = reminderDb()
+  try {
+    const { upcoming, expired, next } = await seedReminders(db, alice.username)
+    expect(await next()).toMatchObject({ next: { id: upcoming.id, days: 7 }, expired: [{ id: expired.id }] })
+    await alice.goto("/")
+    const banner = alice.getByRole("status").filter({ hasText: upcoming.tokenPrefix })
+    await expect(banner).toContainText(expired.tokenPrefix)
+    await expect(banner.getByRole("link", { name: "Manage API tokens" })).toHaveAttribute("href", "/preferences/api-tokens")
+    const saved = alice.waitForResponse(r => r.url().endsWith("/credentials/dismiss-notices") && r.request().method() === "POST")
+    await banner.getByRole("button", { name: "Dismiss" }).click()
+    expect((await saved).status()).toBe(200)
+    expect(await next()).toEqual({ next: null })
+    await expect(banner).toHaveCount(0)
+    // Move past the owner-wide daily limit so it cannot mask missing per-token writes.
+    await db.prepare("UPDATE token_reminder_state SET dismissed_at = now() - interval '25 hours' WHERE user_id = (SELECT id FROM users WHERE username = 'alice')").run()
+    expect(await next()).toEqual({ next: null })
+    // Dismiss also fires a refresh. Listen only after the new document commits
+    // so that the outgoing page's response cannot satisfy this assertion.
+    await alice.reload({ waitUntil: "commit" })
+    const loaded = await alice.waitForResponse(r => r.url().endsWith("/credentials/next-expiry") && r.request().method() === "GET")
+    expect(await loaded.json()).toEqual({ next: null })
+    await expect(banner).toHaveCount(0)
+    await db.prepare("UPDATE api_credentials SET expires_at = now() + interval '12 hours' WHERE id = ?").bind(upcoming.id).run()
+    expect(await next()).toMatchObject({ next: { id: upcoming.id, days: 1 } })
+    await alice.reload()
+    await expect(banner).toBeVisible()
+    await expect(banner).not.toContainText(expired.tokenPrefix)
+  } finally { await db.close() }
+})
+
+test("token reminders record the whole digest and do not repeat across UTC days", async ({ alice }) => {
+  const db = reminderDb()
+  try {
+    const { later, upcoming, expired } = await seedReminders(db, alice.username)
+    const messages: string[] = []
+    const env: TokenExpiryReminderEnv = {
+      AQUILLA_PG: db, ENVIRONMENT: "production", WRANGLER_LOCAL: "0",
+      EMAIL: { send: async (mail) => {
+        messages.push(mail.text ?? "")
+        return { messageId: "local-fixture" }
+      } },
+    }
+    await sendTokenExpiryReminders(env)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toContain(upcoming.tokenPrefix)
+    expect(messages[0]).toContain(expired.tokenPrefix)
+    expect(messages[0]).not.toContain(later.tokenPrefix)
+    const recorded = await db.prepare(`SELECT c.reminder_days, s.sent_on IS NOT NULL AS sent, s.retry_at IS NULL AS released
+      FROM api_credentials c LEFT JOIN token_reminder_state s ON s.user_id::text = c.user_id
+      WHERE c.id IN (?, ?) ORDER BY c.expires_at`).bind(upcoming.id, expired.id).all()
+    expect(recorded.results).toEqual([0, 7].map(reminder_days => ({ reminder_days, sent: true, released: true })))
+    await db.prepare("UPDATE token_reminder_state SET sent_on = sent_on - 1 WHERE user_id = (SELECT id FROM users WHERE username = 'alice')").run()
+    await sendTokenExpiryReminders(env)
+    expect(messages).toHaveLength(1)
+  } finally { await db.close() }
 })

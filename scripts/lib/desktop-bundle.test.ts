@@ -23,6 +23,7 @@ import {
   wranglerPutArgs,
   type ManifestFields,
 } from "./desktop-bundle"
+import { DESKTOP_DIST_DIR } from "../desktop-dist-snapshot.mjs"
 
 const fields: ManifestFields = {
   schema: MANIFEST_SCHEMA,
@@ -151,9 +152,11 @@ describe("inputs from the release", () => {
     expect(() => readMinShellVersion("{}")).toThrow(/no string `version`/)
   })
 
-  it("parses the CLI", () => {
+  // AQU-2985: the default is the pre-retention snapshot, not the deployed dist/.
+  it("parses the CLI, defaulting to the snapshot the deploy takes before retention", () => {
     expect(parseDesktopBundleArgs(["production"]))
-      .toEqual({ env: "production", dryRun: false, dist: "dist", preflight: false })
+      .toEqual({ env: "production", dryRun: false, dist: DESKTOP_DIST_DIR, preflight: false })
+    expect(DESKTOP_DIST_DIR).toBe("dist-desktop")
     expect(parseDesktopBundleArgs(["production", "--preflight"]).preflight).toBe(true)
     expect(parseDesktopBundleArgs(["--dry-run", "development", "--dist", "/tmp/d"]))
       .toEqual({ env: "development", dryRun: true, dist: "/tmp/d", preflight: false })

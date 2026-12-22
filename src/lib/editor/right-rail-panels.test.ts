@@ -8,30 +8,30 @@ const BASE: RightRailInputs = {
   inScriptureEditor: true,
   verseResourcesAvailable: true,
   whosWhoAvailable: true,
-  parallelBiblesOpen: false,
   verseResourcesOpen: false,
   whosWhoOpen: false,
   documentPreviewAvailable: false,
   documentPreviewOpen: false,
+  parallelsAvailable: false,
+  parallelsOpen: false,
 }
 
-/** Every combination of the eight booleans the rail decides from. */
+/** Every combination of the seven booleans the rail decides from. */
 function allInputs(): RightRailInputs[] {
   const bools = [false, true]
   const out: RightRailInputs[] = []
   for (const inScriptureEditor of bools)
     for (const verseResourcesAvailable of bools)
       for (const whosWhoAvailable of bools)
-        for (const parallelBiblesOpen of bools)
           for (const verseResourcesOpen of bools)
             for (const whosWhoOpen of bools)
               for (const documentPreviewAvailable of bools)
                 for (const documentPreviewOpen of bools)
                   out.push({
+                    ...BASE,
                     inScriptureEditor,
                     verseResourcesAvailable,
                     whosWhoAvailable,
-                    parallelBiblesOpen,
                     verseResourcesOpen,
                     whosWhoOpen,
                     documentPreviewAvailable,
@@ -57,7 +57,6 @@ describe("computeRightRailSurfaces", () => {
   it("offers every available feature's button whatever is open", () => {
     for (const input of allInputs().filter((i) => i.inScriptureEditor)) {
       const expected = [
-        "bibles",
         ...(input.verseResourcesAvailable ? ["resources"] : []),
         ...(input.whosWhoAvailable ? ["people"] : []),
         ...(input.documentPreviewAvailable ? ["preview"] : []),
@@ -107,10 +106,32 @@ describe("computeRightRailSurfaces", () => {
     expect(
       computeRightRailSurfaces({
         ...BASE,
-        parallelBiblesOpen: true,
+        parallelsAvailable: true,
+        parallelsOpen: true,
         verseResourcesOpen: true,
         whosWhoOpen: true,
       }).openPanel,
-    ).toBe("bibles")
+    ).toBe("parallels")
+  })
+
+  // AQU-2995: Parallels compares source text, so it is offered on any file in
+  // the editor, scripture or not, and sits first in the rail.
+  it("offers Parallels first, on a file with no scripture structure too", () => {
+    const plain = { ...BASE, inScriptureEditor: false, parallelsAvailable: true }
+    expect(computeRightRailSurfaces(plain)).toEqual({ tabs: ["parallels"], openPanel: null })
+    expect(computeRightRailSurfaces({ ...plain, parallelsOpen: true }).openPanel).toBe("parallels")
+    expect(computeRightRailSurfaces({ ...BASE, parallelsAvailable: true }).tabs[0]).toBe("parallels")
+  })
+
+  // AQU-2996: the reference Bibles moved into the Parallels panel, so the rail
+  // has no button of their own for them.
+  it("has no separate Bibles button", () => {
+    for (const input of allInputs()) {
+      expect(computeRightRailSurfaces({ ...input, parallelsAvailable: true }).tabs).not.toContain("bibles")
+    }
+  })
+
+  it("never opens Parallels where it is not offered", () => {
+    expect(computeRightRailSurfaces({ ...BASE, parallelsOpen: true }).openPanel).toBeNull()
   })
 })

@@ -69,6 +69,8 @@ import { deepEqualJson } from './canonical'
 import { BRIEF_SETTINGS_KEY } from '../../../db/shared/brief'
 import { isMemoryCommand, prepareMemoryCommand } from './commands-memory'
 import { isStyleRuleCommand, prepareStyleRuleCommand } from './commands-style-rules'
+import { isKnowledgeDocCommand } from './commands-knowledge-doc'
+import { prepareKnowledgeDocCommand } from './knowledge-doc-engine'
 import { prepareEmitEvents } from './emit-events-engine'
 import { prepareCellFields } from './cell-fields-engine'
 import { isCellFieldCommand, CELL_FIELDS_MAX_COMMANDS, type CellFieldCommand } from './commands-cell-fields'
@@ -406,6 +408,15 @@ export async function prepareChangesetCore(
       return errorResponse('validation_failed', 'ReviewStyleRules must be the only command in a changeset')
     }
     return prepareStyleRuleCommand(db, cred, projectId, id, autonomyMode, styleRuleCommand, env)
+  }
+
+  // AQU-2968 AddKnowledgeDocument: sole command, receipt-only, own floor.
+  const knowledgeDocCommand = validated.commands.find(isKnowledgeDocCommand)
+  if (knowledgeDocCommand) {
+    if (validated.commands.length !== 1) {
+      return errorResponse('validation_failed', 'AddKnowledgeDocument must be the only command in a changeset')
+    }
+    return prepareKnowledgeDocCommand(db, cred, projectId, id, autonomyMode, knowledgeDocCommand, env)
   }
 
   // Live role/membership gate (§2 — resolve the caller's CURRENT role on every
@@ -1293,13 +1304,15 @@ async function prepareCreateProject(
     createProject: { projectId: definitiveProjectId, orgId },
   }
 
-  // CreateProject is human-approved by design (spec §2, §3 "ask-mode only, by
-  // construction"): FORCE the staged changeset to ask-mode regardless of the
-  // credential's or request's mode, so every agent-initiated project creation
-  // passes through /approve/:id. Org-scoped act tokens (which the mint endpoint
-  // still permits) keep act for their OTHER commands — only CreateProject is
-  // pinned to ask here. `autonomyMode` is intentionally ignored on this path.
-  void autonomyMode
+  // CreateProject is human-approved by default (spec §2, §3): force ask-mode
+  // unless an org OWNER explicitly granted `canCreateProjects` on this
+  // org-scoped act credential AND the new project targets that exact org.
+  const canAutoCreate =
+    autonomyMode === 'act' &&
+    cred.canCreateProjects === true &&
+    cred.orgId != null &&
+    targetOrgStr === cred.orgId
+  const effectiveMode: 'ask' | 'act' = canAutoCreate ? 'act' : 'ask'
 
   // Effect summary the /approve page renders (blind-approval fix): the command
   // kind plus the definitive facts a human needs to authorize a project create.
@@ -1319,7 +1332,7 @@ async function prepareCreateProject(
       : {}),
     warnings: [],
   }
-  return stageReceiptOnlyChangeset(db, cred, urlProjectId, id, 'ask', cmd, plannedIds, summary, env)
+  return stageReceiptOnlyChangeset(db, cred, urlProjectId, id, effectiveMode, cmd, plannedIds, summary, env)
 }
 
 /** An org's display name for an approval summary; a nameless org reads as

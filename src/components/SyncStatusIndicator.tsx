@@ -11,6 +11,7 @@ import type { ConnectionHistoryPoint } from "@/lib/sync/connection-activity"
 
 export type SyncStatus =
   | "live"
+  | "waitingForVerification"
   | "syncing"
   | "retrying"
   | "reconnecting"
@@ -53,7 +54,7 @@ export function SyncStatusIndicator({ status, className }: SyncStatusIndicatorPr
   const [detailsOpen, setDetailsOpen] = useState(false)
   const activity = useConnectionActivity(open || detailsOpen)
   const { formatRate, formatLatency } = useConnectionFormat()
-  const connected = status === "live" || status === "syncing" || status === "retrying"
+  const connected = status === "live" || status === "waitingForVerification" || status === "syncing" || status === "retrying"
   const quality = connected ? activity.quality : null
   const PingIcon = quality ? PING_ICON[quality] : Signal
   const { dot, labelKey, tooltipKey } = describeSyncStatus(status)
@@ -145,6 +146,8 @@ export function describeSyncStatus(status: SyncStatus): {
         labelKey: "editor.sync.live",
         tooltipKey: "editor.sync.liveTooltip",
       }
+    case "waitingForVerification":
+      return { dot: "bg-amber-500", labelKey: "nav.outbox.waiting", tooltipKey: "nav.outbox.waiting" }
     case "syncing":
       return {
         dot: "bg-amber-500",

@@ -86,7 +86,7 @@ describe("HistoryDrawer bumped (stale-branch) entry", () => {
     expect(bumpedItem).toHaveTextContent("stale branch")
     // The head is the current entry, and carries no promote affordance.
     const headItem = screen.getByText("A2").closest("li")!
-    expect(headItem).toHaveTextContent("· current")
+    expect(screen.getByText("Current").closest("li")).toBe(headItem)
     expect(headItem).not.toHaveTextContent("Promote to current")
 
     // Promote is a two-step confirm; it hands back the stale entry.
@@ -138,7 +138,7 @@ describe("HistoryDrawer older on-chain entry", () => {
     expect(olderItem).toHaveTextContent("Restore this version")
 
     const headItem = screen.getByText("A2").closest("li")!
-    expect(headItem).toHaveTextContent("· current")
+    expect(screen.getByText("Current").closest("li")).toBe(headItem)
     expect(headItem).not.toHaveTextContent("Restore this version")
     expect(headItem).not.toHaveTextContent("Promote to current")
 

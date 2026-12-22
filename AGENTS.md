@@ -40,7 +40,7 @@ green on the PR's head or a person adds `release:approved`.
 | `.github/workflows/ci.yml` | every pull request to `dev`, and `workflow_dispatch` | lint, `i18n:check`, the secret scan, unit tests, worker tests, and `pnpm neon:check`. Required on `dev` once a run there is green. Typecheck, the Vite build, Tauri, and the IDML browser suite stay on `workflow_dispatch`. |
 | Grok walk | comment on the PR, not a check | `PASS` at the head sha. `FLAKY` and `BLOCKED` are a checker bug; walk again. |
 | Smart Jev (`<!-- aquilla-smart-tests -->`) | one Hetzner run of the release branch's current HEAD, after any pile-on | advisory since 2026-11-27: the deploy neither waits for it nor holds on a `FAIL` (`docs/RELEASE-RISK-GATES.md` §7). It does not run on pull requests. |
-| Adversarial Jev | the 09:00 UTC nightly against deployed `dev`, and `workflow_dispatch`. No per-PR job since 2026-11-27 | the nightly files Linear tickets. It does not affect the cut or the deploy. |
+| Adversarial Jev | the 09:00 UTC nightly against deployed `dev`, and `workflow_dispatch`. No per-PR job since 2026-11-27 | the nightly files Leisure tickets. It does not affect the cut or the deploy. |
 | `.github/workflows/e2e-hetzner.yml` | **`workflow_dispatch` only** | smoke/smart e2e on the self-hosted box |
 
 **UI text is translated after the merge (AQU-2792).** A pull request adds the English
@@ -119,7 +119,10 @@ Smoke tests are production guardrails for the ~25 cross-layer journeys in `e2e/J
   `@wdio/tauri-service` embedded provider, not Playwright/tauri-driver — see
   `docs/superpowers/plans/2026-04-30-e2e-framework-and-smoke.md` "Plan 3" for why). Runs in
   `tauri-release.yml` (release gate) and `tauri-build.yml` (PRs touching `src-tauri/**`), not a
-  push gate.
+  push gate. A browser walk reaches the desktop-only screens through the emulated shell,
+  `e2e/desktop-shell/desktop-shell.js` (`e2e/journeys/PR-BOT.md`, "A desktop-only claim…"). A new
+  Tauri command must be listed there as answered or native-only, or
+  `src/lib/offline/desktop-shell.test.ts` fails.
 
 ## Project-level conventions
 
@@ -213,20 +216,34 @@ Slow requests already **route into PostHog** (OTLP log records, severity `warn`,
 carrying `http.path` / `http.status` / `http.duration_ms`), so alerting is a
 PostHog-side saved-query/alert on `slow:` records rather than more worker code.
 
-## Issue workflow (Linear — Aquilla team)
+## Issue workflow (Leisure — Aquilla team)
 
-Bugs and tasks live in Linear (team `Aquilla`, key `AQU`). Move issues through the
-status pipeline as work progresses — keep the board honest so anyone (human or agent)
-can see exactly where each issue stands.
+Bugs and tasks live in **Leisure** (key `AQU`, dashboard at `https://dash.aquilla.app`,
+API at `https://aquilla-leisure.blue-darkness-7674.workers.dev`). **Never create or update
+tickets in Linear — all tickets going forward live exclusively in Leisure.** Move issues
+through the status pipeline as work progresses — keep the board honest so anyone (human or
+agent) can see exactly where each issue stands.
+
+**How agents talk to Leisure:**
+- **Leisure MCP server** (configured in `.mcp.json` via `../leisure/leisure/mcp.mjs`):
+  exposes `get_issue`, `list_issues`, `save_issue`, `save_comment`, `list_comments`,
+  `get_next_issue`, `claim_issue`, `list_issue_statuses`, `list_issue_labels`, `list_projects`,
+  `list_cycles`, `save_cycle`, `list_folders`, `save_folder`.
+- **Leisure CLI** (`aq` or `node ../leisure/leisure/aq.mjs`): uses the shared Leisure API
+  whenever `LEISURE_TOKEN` or `~/.local/share/leisure-example/device.token` is configured
+  (`aq create`, `aq ticket update`, `aq ticket comment`, `aq brief`, `aq list`, `aq next`,
+  `aq claim`).
+- All tickets — both newly created Leisure tickets and historical `AQU-###` tickets — are
+  editable directly in Leisure.
 
 **Use the `/issue` slash command to drive this.** Whenever you're debugging, improving,
 validating, or QA-testing in this repo, run it instead of touching the board by hand —
 it resolves the issue's current status and does the next right transition:
 
-- `/issue next` — pick up the top `Todo` and start working it.
+- `/issue next` — claim the top `Todo` and start working it.
 - `/issue AQU-123` — act on a specific issue from wherever it currently sits.
-- `/issue debug "thing is broken"` — file a new bug, then start it.
-- `/issue improve "make X nicer"` — file a new improvement, then start it.
+- `/issue debug "thing is broken"` — file a new bug in Leisure, then start it.
+- `/issue improve "make X nicer"` — file a new improvement in Leisure, then start it.
 - add `--deploy` to open the PR to `dev` and drive it to `Ready for QA` → merge → `Awaiting Deployment` after the fix.
 
 The command (`.claude/commands/issue.md`) enforces the verification gate and the status
@@ -235,7 +252,7 @@ rules below.
 ### The spec is the source of truth
 
 The behavior spec lives in a sibling repo, **`~/frontierrnd/aquilla-specs`**, and is the
-source of truth. Linear only tracks the *fix*; the spec records what the system should do.
+source of truth. Leisure only tracks the *fix*; the spec records what the system should do.
 So every issue carries a spec question:
 
 - **Fix the code first, then reconcile the spec.** While fixing, your view of the correct
@@ -247,13 +264,13 @@ So every issue carries a spec question:
   demands; bump `last-updated` + add a `revisions:` entry citing the `AQU-###`.
 - If no spec change is needed, say so on the issue (cite the section you checked).
 - The spec is currently **behind** the prototype (Neon/Hyperdrive backend; timeline- vs
-  segment-ordered files). The Linear project *"Bring aquilla-specs into line with prototype
+  segment-ordered files). The Leisure project *"Bring aquilla-specs into line with prototype
   divergence"* tracks that catch-up — link it if your edit touches a diverged area.
 
 ### Agent-ready vs. human-in-the-loop (the pickup contract)
 
 Whether an agent may pick an issue up is read off the **status**, with one veto: the
-**`HITL` label**. There are no `ready-for-agent`/`ready-for-human` labels.
+**`HITL` label/tag**. There are no `ready-for-agent`/`ready-for-human` labels.
 
 - **`HITL` label = never agent work, whatever the status.** The label means a person owns the
   issue (production data, live partner projects, a security perimeter, a decision). Agents
@@ -262,13 +279,12 @@ Whether an agent may pick an issue up is read off the **status**, with one veto:
 
 - **`Triage` = the human queue, and the default birthplace of new issues.** Anything that
   needs a human *first* — an architectural or design decision, a review, external access, or
-  hands-on human implementation — plus any un-vetted incoming issue. Linear's Triage status
-  sits *outside* the Backlog→Todo→… flow (an issue in Triage has no normal workflow status —
-  that is the point). **Agents never pick up a Triage issue.** **Every newly created issue —
-  from `/issue debug|improve`, `/swarm` decomposition, scheduled routines, or any other
-  automation — is created in `Triage`, never in `Todo`.** The one exception is `to-issues`:
-  it classifies each slice itself, filing **HITL** slices in `Triage` and **AFK** slices
-  (acceptance criteria present, no human call outstanding) straight into `Todo`. `/triage`
+  hands-on human implementation — plus any un-vetted incoming issue. Leisure's `Triage` status
+  sits *outside* the Backlog→Todo→… flow. **Agents never pick up a Triage issue.** **Every newly
+  created issue — from `/issue debug|improve`, `/swarm` decomposition, scheduled routines, or
+  any other automation — is created in `Triage`, never in `Todo`.** The one exception is
+  `to-issues`: it classifies each slice itself, filing **HITL** slices in `Triage` and **AFK**
+  slices (acceptance criteria present, no human call outstanding) straight into `Todo`. `/triage`
   moves an issue out of `Triage` only once it is ready to pick up (→ `Todo`), keeping the
   `HITL` label if a human must do it.
 - **`Todo` = the pickup lane, for humans and agents alike.** Fully specified, acceptance
@@ -282,34 +298,31 @@ Whether an agent may pick an issue up is read off the **status**, with one veto:
 Category is orthogonal: tag every issue **`Bug`**, **`Feature`**, or **`Improvement`** (the
 `/triage` category role).
 
-Placement is orthogonal too. Every issue carries exactly one label from the team's **`Area`**
-label group (`Editor`, `Importing`, `Dashboard`, … — `list_issue_labels` for the live list)
+Placement is orthogonal too. Every issue carries exactly one **`Area`** tag (`Editor`,
+`Importing`, `Dashboard`, … — call `list_issue_labels` or `aq tags` for the live list)
 and lives in one of two kinds of project. Work that V1 ships *with* goes in that area's
-**`<Area> V1`** project (all under the **Road to V1** initiative); maintenance and general
-fixes that V1 ships *without* go in **`Prototype Debugging`**. Agents default new issues to
-`Prototype Debugging`; promoting one into a V1 project is a human call. The `Todo` queue is
-read team-wide, across both kinds of project.
+**`<Area> V1`** project; maintenance and general fixes that V1 ships *without* go in
+**`Prototype Debugging`**. Agents default new issues to `Prototype Debugging`; promoting
+one into a V1 project is a human call. The `Todo` queue is read across all projects.
 
-**Every new issue is created from one of the Aquilla team's issue templates** — pass
-`template` to `save_issue`: **`Bug Report`** for bugs, **`Feature Request`** for new
-user-facing capabilities, **`Task`** for everything else (chores, improvements, refactors,
-infra). The template applies the matching category label itself (`Task` carries
-`Improvement`), so don't re-pass it. Passing a `description` replaces the template's
-pre-filled body wholesale, so author the body using the template's exact section headings
-with real content — never leave placeholder text, and never invent your own top-level
-structure (extra sections go *after* the template's). ⚠️ All three templates embed status
-`Todo`: always pass `state` explicitly on create — `Triage`, or `Todo` only for a
-`to-issues` AFK slice (an explicit `state` overrides the template's — verified 2026-08-28)
-— and **check the create response shows the status you intended**; if an issue meant for
-`Triage` came back `Todo`, immediately re-save it. **Agent-created issues are also left
-unassigned** — never pass `assignee` *(exception: automated QA walk failure tickets created by
-`aquilla-bots` with the `[qa-walk-failure:pr-N]` marker and `HITL` label are assigned to the
-developer associated with the PR — the PR author, or the PR's Linear ticket assignee for
-automation-opened PRs, falling back to Matthew — per QA Walk Plan v4 Step 6)*. The team's Triage Responsibility is set to **No
-action** in Linear (since 2026-10-22), so nothing auto-assigns at create time and there is
-no rotation assignee to clear. If a create response does show an assignee, the Linear
-setting has drifted: re-save with `assignee: null` (the response omitting the assignee
-field confirms it's clear) and tell the user.
+**Every new Leisure issue follows one of the three standard structures** and passes the
+matching category label in `labels` (via `save_issue` or `aq create --tag ...`):
+- **Bug** (`Bug` label): `## Description`, `## Steps to Reproduce`, `## Expected Behavior`,
+  `## Actual Behavior`, `## Acceptance Criteria`, `## Test Checklist`.
+- **Feature** (`Feature` label): `## Summary`, `## Problem`, `## Acceptance Criteria`,
+  `## Test Checklist`.
+- **Task / Improvement** (`Improvement` label): `## Summary`, `## Context`,
+  `## Acceptance Criteria`, `## Test Checklist`.
+
+Always pass `status: "Triage"` (or `state: "Triage"`) explicitly on create — or `Todo` only
+for a `to-issues` AFK slice — and **confirm the create response shows the status you intended**
+(Leisure's default status is `Todo`, so omitting `status` would accidentally drop a ticket into
+the pickup lane). **Agent-created issues are also left unassigned** — never pass `assignee`
+*(exception: automated QA walk failure tickets created by `aquilla-bots` with the
+`[qa-walk-failure:pr-N]` marker and `HITL` label are assigned to the developer associated
+with the PR — the PR author, or the PR's ticket assignee for automation-opened PRs, falling
+back to Matthew — per QA Walk Plan v4 Step 6)*. Leisure does not auto-assign on create; if an
+assignee needs clearing, update with `assignee: null` (or `aq ticket update AQU-### --unassign`).
 
 Status pipeline:
 
@@ -318,19 +331,31 @@ Status pipeline:
 | **Triage** | Human queue — needs review/decision, or not yet vetted. **New issues are created here (except `to-issues` AFK slices); work awaiting a human decision lives here.** | agents NEVER pick up from here |
 | **Backlog** | Captured & agent-ready, but deferred | promote to `Todo` to release it |
 | **Todo** | Pickup lane for humans and agents — fully specified w/ acceptance criteria. `HITL`-labelled issues here wait for a human. Entered by human promotion, or at creation only as a `to-issues` AFK slice | the ONLY queue `/issue next` & `/swarm` pull from; agents skip `HITL` |
-| **Dispatched** | Dev/AI has **begun work** on the task | set when you pick the issue up |
+| **Dispatched** | Dev/AI has **begun work** on the task | set by the claim when you pick the issue up (rule 1), never by hand |
 | **Fixed** | Fix committed on the ticket branch and verified locally; **not on `dev` yet** | set the moment the fix is committed |
 | **Ready for QA** | PR open against **`dev`** with a bot walk **PASS** at its head sha | set when the walk passes |
 | **Awaiting Deployment** | PR **merged into `dev`**; rides the next `release/YYYY/MM/DD[-NN]` cut | set when you merge |
 | **Deployed** / **Done** | The commit is in a **production calver tag** (`YYYY.MM.DD.NN`) | set by whoever deploys the release, or after `/issue-audit` flags it |
 | **Canceled** / **Duplicate** | invalid / superseded | as needed |
 
+The lifecycle bot in `aquilla-bots` also moves a ticket as its pull request into `dev`
+progresses, matching the ticket by the `AQU-###` in the PR title or branch: PR open → `Fixed`,
+preview walk PASS → `Ready for QA`, merged and on `dev` → `Awaiting Deployment`, production
+release → `Deployed`. It only moves a ticket forward, so a status you already set under rules
+2 to 4 is left as it is. The statuses mean what the table says either way.
+
 Rules:
 
-1. **Pick up work from `Todo`** → set **`Dispatched`** (work begun). **Keep the existing
-   assignee** — whoever held the issue in `Todo` owns it through the whole lifecycle; never
-   reassign it to yourself/the runner. Only if it's unassigned, assign it to your name so
-   the claim is visible.
+1. **Pick up work from `Todo` by claiming it** — the `claim_issue` MCP tool or
+   `aq claim AQU-###` (no id = the head of the queue). The claim moves the issue to
+   **`Dispatched`** (work begun) in one guarded write; do not set that status yourself. It
+   succeeds only while the ticket is still `Todo`, is not `HITL` and is not blocked, so two
+   agents can never both take the same ticket. With an id, a lost claim fails with a conflict
+   that names the ticket's current status; without an id the result is
+   `{ claimed: false, reason }`. **On a lost claim, pick another ticket — never force the
+   status.** **Keep the existing assignee** — whoever held the issue in `Todo` owns it
+   through the whole lifecycle, and the claim keeps it; never reassign it to yourself/the
+   runner. Pass `assignee` (your name) only so an unassigned ticket shows who took it.
 2. When the fix is committed on the ticket branch → **`Fixed`**.
 3. Open the PR against **`dev`** (`main` is retired — never target it). When the PR bot walk
    is PASS at its head sha → **`Ready for QA`**.
@@ -339,7 +364,8 @@ Rules:
    person (Kieran or Matthew) deploys it, and `scripts/tag-release.sh` tags it. Don't set
    `Deployed`/`Done` until `git tag --contains <sha>` shows a calver tag. See
    `docs/DEPLOYMENT-ENVIRONMENTS.md` → "Cutting a release".
-5. **Every commit must carry its `AQU-###`.** Linear auto-suggests a branch name, and the
+5. **Every commit must carry its `AQU-###`.** Leisure returns a suggested `gitBranchName`
+   (`aqu-###-…`) on `get_issue` / `aq brief --json`, and the
    `prepare-commit-msg` hook auto-injects the ticket from a `…/aqu-###-…` branch (and warns
    when it can't derive one). The release plan and `/issue-audit` map the commits on a
    release branch back to tickets — a ticketless `fix`/`feat` commit is invisible to that process.
@@ -354,8 +380,8 @@ out, so a branch named for AQU-A ends up holding AQU-B commits **and** a junk dr
 uncommitted changes spanning five concerns. That destroys the QA PR→ticket mapping and
 makes the work impossible to review or revert cleanly.
 
-- **Each ticket gets its own git worktree off live `origin/dev`** (PRs target `dev`), on the Linear-suggested
-  branch (`ryder/aqu-###-…`). Never share the main checkout between tickets; it is
+- **Each ticket gets its own git worktree off live `origin/dev`** (PRs target `dev`), on the Leisure-suggested
+  branch (`aqu-###-…` or `<user>/aqu-###-…`). Never share the main checkout between tickets; it is
   frequently dirty. Create it with `pnpm worktree:new <branch> [dir]`
   (`--base <ref>` overrides the start point, for example `--base origin/release/YYYY/MM/DD-NN` for a hotfix).
   The default directory is a sibling named for the ticket (`../aquilla-aqu-1234`).
@@ -381,7 +407,7 @@ makes the work impossible to review or revert cleanly.
 - **Untangling after the fact is expensive and lossy** — prevention (isolation at pickup)
   is the whole game.
 - **PRs follow the repo template.** GitHub only auto-fills `.github/pull_request_template.md`
-  for PRs opened in its web UI — API-created PRs (agents, Linear coding sessions, `curl`) get
+  for PRs opened in its web UI — API-created PRs (agents, automated sessions, `curl`) get
   an empty body. When opening a PR, structure the title and body per that template and fill
   in every section, including the Test Checklist.
 

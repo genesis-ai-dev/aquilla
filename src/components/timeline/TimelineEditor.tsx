@@ -63,6 +63,7 @@ import { isTextEntryTarget } from "@/lib/history/arbiter"
 import { deriveLanes } from "@/lib/timeline/lanes"
 import { standInEstimator } from "@/lib/timeline/stand-in"
 import { layOutProgramme, playStartLineId, programmeLines, recordingsLines } from "@/lib/timeline/programme"
+import { hiddenLineMarkers, LINE_MARKER_TAB_PX, type EmptyLineMarkerSpec } from "@/lib/timeline/line-markers"
 import { hasTiming } from "@/lib/timeline/derive"
 import { deriveSourceRegions, EMPTY_SOURCE_REGIONS, type SourceRegionMap } from "@/lib/timeline/source-regions"
 import { isUserAddedLine } from "@/lib/timeline/user-lines"
@@ -113,6 +114,7 @@ import {
 } from "@/lib/timeline/tracks"
 import { computeFollowScroll } from "@/lib/timeline/follow"
 import { secToPx, pxToSec, clampScrollLeft, zoomCeiling, ZOOM_MIN, ZOOM_MAX, ZOOM_DEFAULT } from "@/lib/timeline/scale"
+import { glideZoom, wheelZoomSpeed, zoomFromWheel } from "@/lib/timeline/zoom-gesture"
 import { cellIdNearestStart, resumeScrollLeft } from "@/lib/timeline/resume-place"
 import { timeSlices } from "@/lib/timeline/horizontal-slices"
 import {
@@ -199,7 +201,8 @@ import { selectQueueStateForFile } from "@/lib/audio/queue-scope"
 import { seedAudibility, setDrawnRows, toggleAudibility, toggleSolo, trackAudible, trackHeard, trackSoloed, useQueueAudibility } from "@/lib/audio/audibility"
 import { setTrackGainDb } from "@/lib/audio/mixer"
 import { applyFilmSoundDb, FILM_SOUND_TRACK_ID } from "@/lib/audio/track-volume"
-import { EvenOutButton, MuteSoloPair, TrackFader, type EvenState } from "./TrackMixControls"
+import { EvenOutButton, FilmVolumeMuteOnlyNote, MuteSoloPair, TrackFader, type EvenState } from "./TrackMixControls"
+import { useFilmVolumeMuteOnly } from "@/lib/audio/film-volume"
 
 import { isInEditableContext, isTopAudioShortcutOwner, pushAudioShortcutOverride } from "@/lib/audio/audio-coordinator"
 import { spacebarShouldToggle } from "@/lib/audio/playback-keys"
@@ -390,6 +393,11 @@ export interface TimelineEditorProps {
    *  paused→resume, idle→start). The editor claims the app-wide audio
    *  shortcut while mounted so a last-played single cell can't steal Space. */
   onTogglePlay?(): void
+  /** AQU-2341 (review, Nov 9): the expanded search results are drawn over the
+   *  whole view. The timeline stays mounted underneath and hears its keys on
+   *  the window, so out of sight they stand down: Space and ⌘/Ctrl+Enter (the
+   *  transport), B and S (the blade and the split). */
+  covered?: boolean
   /** When provided, shows a "Link video" control that opens the workspace's
    *  link dialog. The dialog lives up there because the video pane offers the
    *  same action from its could-not-load state. */
@@ -694,6 +702,16 @@ export interface TimelineEditorProps {
   tracks?: TimelineTrack[]
   /** Independently imported text belongs to its referenced hidden cue file. */
   textTrackCells?: Readonly<Record<string, CellData[]>>
+  /**
+   * AQU-2503 (Sam, Nov 9; drawing 6): the file's hidden lines, handed in ONLY
+   * for a lead with "Show hidden cells" on — for everyone else it is absent,
+   * and nothing of a hidden line reaches the timeline. Each is drawn as a
+   * marker where it lives (lib/timeline/line-markers, `hiddenLineMarkers`):
+   * its tab in the Lines row, its dashed line through the takes rows.
+   */
+  hiddenLines?: readonly CellData[]
+  /** AQU-2503: "Show cell" from a hidden line's marker. */
+  onShowHiddenLine?(cellId: string): void
   /** Fired when this person hides or shows a track, so a hidden track's
    *  content file is not fetched. */
   onHiddenTracksChange?(ids: ReadonlySet<string>): void
@@ -841,6 +859,26 @@ const zoomKey = (fileId: string) => `aquilla:timelineZoom:${fileId}`
  * transport's (programmeLines). AQU-2267: a function, so the other timing's
  * layout (a move's second place) is built from the same lines.
  */
+/** AQU-2503: no hidden-line markers — the same array, so the lanes' memos hold. */
+const NO_HIDDEN_MARKERS: readonly EmptyLineMarkerSpec[] = []
+
+/** AQU-2503: the hidden-line markers a time column draws — any whose line or
+ *  tab reaches into the window. A marker is placed in canvas pixels; the
+ *  column's lane draws it less the column's origin (`useTimelineOriginPx`). */
+function hiddenMarkersInWindow(
+  markers: readonly EmptyLineMarkerSpec[],
+  startSec: number,
+  endSec: number,
+  pxPerSec: number,
+): readonly EmptyLineMarkerSpec[] {
+  if (markers.length === 0) return NO_HIDDEN_MARKERS
+  const fromPx = secToPx(startSec, pxPerSec)
+  const toPx = secToPx(endSec, pxPerSec)
+  const inWindow = markers.filter((m) =>
+    Math.max(m.atPx, m.tabLeftPx + LINE_MARKER_TAB_PX) >= fromPx && Math.min(m.atPx, m.tabLeftPx) <= toPx)
+  return inWindow.length > 0 ? inWindow : NO_HIDDEN_MARKERS
+}
+
 function timelineLanes(cells: readonly CellData[], mode: AudioTimingMode) {
   const lanes = deriveLanes(cells)
   if (mode === "audioFirst" && lanes.dialogue.length === 0 && lanes.subtitle.length === 0 && lanes.untimed.length > 0) {
@@ -1390,6 +1428,7 @@ export function TimelineEditor({
   takeMenuRefusals,
   onHistoryResult,
   onTogglePlay,
+  covered = false,
   onRequestLinkVideo,
   film,
   onAddLine,
@@ -1454,6 +1493,8 @@ export function TimelineEditor({
   legacyMeasure,
   tracks: tracksProp = DEFAULT_TRACKS,
   textTrackCells,
+  hiddenLines,
+  onShowHiddenLine,
   onHiddenTracksChange,
   textTrackErrors,
   onRetryTextTrack,
@@ -1597,6 +1638,8 @@ export function TimelineEditor({
     enabled: Boolean(coreMediaUrl),
   })
   const sharedFilmFrames = useSharedFilmFrames(filmFrames)
+  // AQU-2837: iPhone and iPad, where the film's volume can't be set: Mute alone.
+  const filmVolumeMuteOnly = useFilmVolumeMuteOnly()
   const filmFolder = filmFolderPlan({ filmKind, tracks, hasAudioCues: audioCues != null })
   const listedTracks = filmFolder ? filmFolder.rest : tracks
   const filmFolderOpen = filmFolder != null && !collapsedFolders.has(FILM_FOLDER_ID)
@@ -2201,6 +2244,12 @@ export function TimelineEditor({
     // re-engagement was not, which is why the track looked half-fixed.
     if (queueRunning || videoPlaying) setFollowReleased(false)
   }, [queueRunning, videoPlaying])
+  // AQU-2837: no film frames are fetched while anything plays; the Film panel
+  // and the takes have the connection to themselves.
+  const pauseFilmFrames = filmFrames.setPaused
+  useEffect(() => {
+    pauseFilmFrames(queueRunning || videoPlaying)
+  }, [pauseFilmFrames, queueRunning, videoPlaying])
 
   // Where the open milestone's stretch of film starts, in seconds and pixels.
   // Read by the scroll and wheel handlers, which close over older renders.
@@ -2272,9 +2321,15 @@ export function TimelineEditor({
   onTogglePlayRef.current = onTogglePlay
   const onSeekToTimeRef = useRef(onSeekToTime)
   onSeekToTimeRef.current = onSeekToTime
+  // AQU-2341 (review, Nov 9): covered by the search results, no key acts here.
+  // The claim on Space is kept, so the playback strip and the last-played
+  // clip stay stood down too: nothing plays out of sight.
+  const coveredRef = useRef(covered)
+  coveredRef.current = covered
   useEffect(() => {
     const releaseOverride = pushAudioShortcutOverride()
     const onKeyDown = (e: KeyboardEvent) => {
+      if (coveredRef.current) return
       if (isInEditableContext(e.target)) return
       // SUB-52: the timeline holds this claim for as long as it is mounted,
       // and the recording modal opens on top of it without unmounting it —
@@ -2891,6 +2946,17 @@ export function TimelineEditor({
     () => targetAudioHidden ? [] : targetSource.flatMap((c) => piecesAsItems(c, resolveTargetPieces(c))),
     [targetAudioHidden, targetSource],
   )
+  // Sam, Nov 30: following the source, where a take's sample zero sits on the
+  // timeline — the playhead's place for a Play selected run playing that take
+  // on its own clock (`TimelineTransportClock`).
+  const takeZeroSec = useCallback(
+    (cellId: string, audioId: string): number | null => {
+      const cell = targetSource.find((c) => c.id === cellId) ?? cells.find((c) => c.id === cellId)
+      if (!cell) return null
+      return layout.targetGeom(cell, cell.attachments?.[audioId], audioId)?.anchor ?? null
+    },
+    [targetSource, cells, layout],
+  )
   // SUB-51: the complement — sections still waiting for a dub. Their empty
   // space in the Target row offers a record button on hover.
   const emptyTargets = useMemo(
@@ -3032,6 +3098,8 @@ export function TimelineEditor({
   useEffect(() => {
     if (!cutOffered) return
     function onKeyDown(event: KeyboardEvent) {
+      // AQU-2341 (review, Nov 9): S cut the selected take under the search results.
+      if (coveredRef.current) return
       if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
       if (isTextEntryTarget(event.target)) return
       if (event.key === "b" || event.key === "B") {
@@ -3259,6 +3327,36 @@ export function TimelineEditor({
       : []),
     [viewportPx, canvasWidthPx, pxPerSec, clipStartSec],
   )
+  // AQU-2503 (drawing 6): where the hidden lines live, for a lead with "Show
+  // hidden cells" on; none for anyone else (`hiddenLines` is not handed in).
+  // Placed over the whole file, so a tab pushed aside by its neighbour sits in
+  // the same place in every column; each column, and the unmeasured fallback,
+  // takes the ones in its own window (`hiddenMarkersIn`).
+  const hiddenMarkers = useMemo(
+    () => (hiddenLines && hiddenLines.length > 0
+      ? hiddenLineMarkers({
+          hidden: hiddenLines,
+          lines: [...(dialogue.length > 0 ? dialogue : subtitle), ...hiddenLines],
+          layout,
+          pxPerSec,
+          viewStartSec: -Infinity,
+          viewEndSec: Infinity,
+        })
+      : NO_HIDDEN_MARKERS),
+    [hiddenLines, dialogue, subtitle, layout, pxPerSec],
+  )
+  // One array per window, made once per set of markers, so a column's lanes
+  // see the same array on every render that does not move a hidden line.
+  const hiddenMarkersByWindow = useMemo(() => {
+    const out = new Map<string, readonly EmptyLineMarkerSpec[]>()
+    if (hiddenMarkers.length === 0) return out
+    for (const w of [{ startSec: viewStartSec, endSec: viewEndSec }, ...horizontalSlices]) {
+      out.set(`${w.startSec}|${w.endSec}`, hiddenMarkersInWindow(hiddenMarkers, w.startSec, w.endSec, pxPerSec))
+    }
+    return out
+  }, [hiddenMarkers, horizontalSlices, viewStartSec, viewEndSec, pxPerSec])
+  const hiddenMarkersIn = (startSec: number, endSec: number): readonly EmptyLineMarkerSpec[] =>
+    hiddenMarkersByWindow.get(`${startSec}|${endSec}`) ?? hiddenMarkersInWindow(hiddenMarkers, startSec, endSec, pxPerSec)
   // Bumps on every render of this editor, and on none of the scroll ticks.
   // Mounted columns redraw when the lanes' data changes.
   const laneEpoch = useRef(0)
@@ -4154,10 +4252,7 @@ export function TimelineEditor({
       // current zoom, i.e. the gap never builds up) applies 1:1 with no glide —
       // easing there reads as rubber-band lag. Fast gestures/wheel notches open
       // a bigger gap and get the eased approach (and its decel tail on stop).
-      const next =
-        Math.abs(target - cur) <= Math.max(0.4, cur * 0.06)
-          ? target
-          : cur + (target - cur) * 0.35
+      const next = glideZoom(cur, target)
       const anchor = zoomGestureAnchorRef.current
       zoomAnchorRef.current = anchor
       setPxPerSec(next)
@@ -4198,7 +4293,7 @@ export function TimelineEditor({
         // 30, while a row spans 24→160, under 7. Sharing the exponent made the
         // rows arrive at their limit about four times sooner than the seconds
         // do, which reads as a control with two settings.
-        const rowSpeed = (rowMag >= 90 ? rowMag * 0.0022 : Math.min(rowMag * 0.019, 0.55)) * 0.5
+        const rowSpeed = wheelZoomSpeed(rowMag) * 0.5
         // FRACTIONAL, and from the accumulator rather than the rendered height.
         // Both halves matter. A row height is an integer — half pixels blur the
         // border under every lane — so a gentle tick's third-of-a-pixel step
@@ -4218,12 +4313,8 @@ export function TimelineEditor({
       // grows linearly with the tick and is CAPPED (not cliffed) so a hard
       // pinch is uniformly fast — the old <40 threshold dropped fast-pinch
       // ticks into the 8×-weaker wheel gain, deadening exactly the fast case.
-      const mag = Math.abs(e.deltaY)
-      const speed = mag >= 90 ? mag * 0.0022 : Math.min(mag * 0.019, 0.55)
-      const target = Math.max(
-        ZOOM_MIN,
-        Math.min(maxPxPerSecRef.current, zoomTargetRef.current * Math.exp(e.deltaY < 0 ? speed : -speed)),
-      )
+      // (lib/timeline/zoom-gesture.ts holds the curve; the Station shares it.)
+      const target = zoomFromWheel(zoomTargetRef.current, e.deltaY, ZOOM_MIN, maxPxPerSecRef.current)
       if (target === zoomTargetRef.current && target === pxPerSecRef.current) return
       zoomTargetRef.current = target
       const offsetX = e.clientX - el.getBoundingClientRect().left
@@ -4763,7 +4854,7 @@ export function TimelineEditor({
             sits (track-volume.ts): live on the mixer's source stage and the
             film's element while dragged, saved once on the Source audio
             row's id. Not in the collapsed strip, as no fader is. */}
-        {gutterCollapsed ? null : (
+        {gutterCollapsed ? null : filmVolumeMuteOnly ? <FilmVolumeMuteOnlyNote /> : (
           <TrackFader
             testKey="film"
             name={name}
@@ -5055,6 +5146,10 @@ export function TimelineEditor({
             key={track.id}
             cells={subtitle}
             variant="subtitle"
+            // AQU-2503 (drawing 6, DECISIONS 8b): a lead's hidden-line tabs, in
+            // the Lines row only.
+            hiddenMarkers={hiddenMarkersIn(rowProps.viewStartSec, rowProps.viewEndSec)}
+            onShowHidden={onShowHiddenLine}
             emptyPrompt={linkedVideoEmpty && linkedVideoEmpty.captionTrackCount === 0 ? (
               <LinkedVideoLanePrompt
                 onAttach={onRequestImportCaptions && canImportCaptions ? onRequestImportCaptions : undefined} />
@@ -5185,6 +5280,8 @@ export function TimelineEditor({
             pickedGhostIds={pickedGhostIds}
             makingSpeechCellIds={makingSpeechCellIds}
             emptyCells={emptyTargets}
+            // AQU-2503: a hidden line's dashed line, without its tab.
+            hiddenMarkers={hiddenMarkersIn(rowProps.viewStartSec, rowProps.viewEndSec)}
             // AQU-646: the mic over a stretch with no cell at all creates the
             // blank line first, then opens the recorder — same line the "T"
             // above would have made.
@@ -5266,6 +5363,7 @@ export function TimelineEditor({
             takeVoiceFor={takeVoiceFor}
             getPlayheadSec={getPlayheadSec}
             emptyCells={own.empty}
+            hiddenMarkers={hiddenMarkersIn(rowProps.viewStartSec, rowProps.viewEndSec)}
             // AQU-2432 (Sam, Nov 9): a line with no room is marked on every
             // track whose takes are laid end to end; a track made a layer
             // (music, effects) has no seam to mark.
@@ -6643,6 +6741,8 @@ export function TimelineEditor({
                 cellIds={cellIdSet}
                 cells={cells}
                 audioFirst={audioFirst}
+                programme={layout.programme}
+                takeZeroSec={takeZeroSec}
                 scrubbingRef={scrubbingRef}
                 pxPerSec={pxPerSec}
                 follow={follow}

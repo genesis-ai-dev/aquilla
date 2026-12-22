@@ -15,7 +15,14 @@
 //      draft and be reviewed as machine output.
 
 import { describe, it, expect } from 'vitest'
-import { validateCommands, parseImportOrigin, type SetTranslationCommand } from '../external/commands'
+import {
+  validateCommands,
+  parseImportOrigin,
+  parseExternalAiDraft,
+  EXTERNAL_AI_MODEL_MAX,
+  EXTERNAL_AI_PROVIDER_MAX,
+  type SetTranslationCommand,
+} from '../external/commands'
 import { IMPORTED_ORIGIN_FILENAME_MAX } from '../events/types'
 
 // AQU-1615: a target lane is addressed by lanes.id and is required; the
@@ -125,5 +132,46 @@ describe('validateCommands — SetTranslation.importOrigin (AQU-1673)', () => {
     })
     expect(cmd.laneId).toBe('es')
     expect(cmd.importOrigin?.fileName).toBe('a.csv')
+  })
+})
+
+describe('parseExternalAiDraft & validateCommands — SetTranslation.externalAiDraft', () => {
+  it('accepts valid externalAiDraft and trims model & optional provider', () => {
+    expect(parseExternalAiDraft({ model: '  Qwen3-4B  ', provider: '  project-rosetta  ' })).toEqual({
+      model: 'Qwen3-4B',
+      provider: 'project-rosetta',
+    })
+    expect(parseExternalAiDraft({ model: 'Qwen3-4B' })).toEqual({ model: 'Qwen3-4B' })
+  })
+
+  it.each([
+    ['null', null],
+    ['array', ['Qwen3-4B']],
+    ['missing model', { provider: 'rosetta' }],
+    ['blank model', { model: '   ' }],
+    ['non-string model', { model: 123 }],
+    ['overlong model', { model: 'm'.repeat(EXTERNAL_AI_MODEL_MAX + 1) }],
+    ['blank provider', { model: 'Qwen3-4B', provider: '  ' }],
+    ['non-string provider', { model: 'Qwen3-4B', provider: 42 }],
+    ['overlong provider', { model: 'Qwen3-4B', provider: 'p'.repeat(EXTERNAL_AI_PROVIDER_MAX + 1) }],
+  ])('rejects invalid externalAiDraft: %s', (_label, raw) => {
+    expect(parseExternalAiDraft(raw)).toBeNull()
+  })
+
+  it('keeps externalAiDraft on SetTranslation while still stripping forged raw aiDraft and extra keys', () => {
+    const cmd = setTranslation({
+      ...BASE,
+      aiDraft: { model: 'forged', provider: 'forged', promptVersion: '1', exampleIds: [], generatedAt: 0, mode: 'batch', projectState: {} },
+      externalAiDraft: { model: 'Qwen3-4B', provider: 'project-rosetta', extra: 'drop-me', mode: 'single' },
+    })
+    expect(cmd.aiDraft).toBeUndefined()
+    expect(cmd.externalAiDraft).toEqual({ model: 'Qwen3-4B', provider: 'project-rosetta' })
+  })
+
+  it('rejects malformed externalAiDraft with a named validation issue', () => {
+    const res = validateOne({ ...BASE, externalAiDraft: { model: '' } })
+    expect(res.ok).toBe(false)
+    if (res.ok) return
+    expect(res.issues[0].message).toContain('SetTranslation.externalAiDraft')
   })
 })

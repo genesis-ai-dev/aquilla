@@ -75,6 +75,8 @@ interface ParseRequestBody {
   autonomyMode?: string
   /** Lane id for translations the file already carries. */
   laneId?: string
+  /** AQU-2459 Phase B: stage a pure-virtual PlanImport (zero Postgres source cell rows). */
+  virtual?: boolean
 }
 
 /** Hand-validate the optional JSON body (no zod — matches commands.ts). */
@@ -85,7 +87,7 @@ function readBody(raw: unknown): { ok: true; body: ParseRequestBody } | { ok: fa
   for (const k of ['fileType', 'fileName', 'sourceLanguage', 'targetLanguage', 'changesetId', 'autonomyMode', 'laneId'] as const) {
     if (b[k] !== undefined && typeof b[k] !== 'string') return { ok: false, message: `${k} must be a string when present` }
   }
-  for (const k of ['stage', 'excludeFrontMatter'] as const) {
+  for (const k of ['stage', 'excludeFrontMatter', 'virtual'] as const) {
     if (b[k] !== undefined && typeof b[k] !== 'boolean') return { ok: false, message: `${k} must be a boolean when present` }
   }
   if (b.resultIndex !== undefined && (typeof b.resultIndex !== 'number' || !Number.isInteger(b.resultIndex) || b.resultIndex < 0)) {
@@ -167,6 +169,7 @@ export async function handleParseArtifact(
     ...(body.sourceTextDirection !== undefined ? { sourceTextDirection: body.sourceTextDirection } : {}),
     ...(body.targetTextDirection !== undefined ? { targetTextDirection: body.targetTextDirection } : {}),
     artifactId,
+    ...(body.virtual !== undefined ? { virtual: body.virtual } : {}),
     cells,
   }
   const prepareBody: Record<string, unknown> = { commands: [command] }

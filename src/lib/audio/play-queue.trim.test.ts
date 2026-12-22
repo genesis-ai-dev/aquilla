@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest"
 import { trimWindowForCell } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
 
+// (AQU-2501, stage 3: pure planners — nothing here plays, on a player or from memory.)
+
 const baseCell = (over: Partial<CellData>): CellData =>
   ({
     id: "c1", fileId: "f1", original: "", translated: "", context: "", group: "",

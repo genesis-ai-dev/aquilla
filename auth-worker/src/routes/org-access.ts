@@ -305,7 +305,9 @@ orgAccess.post("/:orgId/access/preview", authMiddleware, zValidator("json", prev
 const removalBody = z.object({
   person: z.union([
     z.object({ userId: z.string().regex(/^\d{1,18}$/) }),
-    // A pending invite, by its People-lens row id (invite:org:<token> / invite:project:<id>:<token>).
+    // A pending invite, by its People-lens row id: invite:org:<ref> /
+    // invite:project:<id>:<ref>, where <ref> is the invite ref, not the token
+    // (services/invite-ref.ts; AQU-2318 kept tokens out of the tree, AQU-2776).
     z.object({ inviteId: z.string().regex(/^invite:(org|project):/).max(600) }),
   ]),
   grants: z

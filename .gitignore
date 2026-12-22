@@ -10,6 +10,10 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+# AQU-2985: the pre-retention copy of the build the desktop hot bundle is
+# packaged from, and its file-list report (scripts/desktop-dist-snapshot.mjs).
+dist-desktop
+dist-desktop.report.json
 .env
 .env.signing
 .env.backup

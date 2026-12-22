@@ -1,0 +1,951 @@
+// The real servers: the identity worker (sign-in, organizations, projects, sync tokens) and the sync worker (files,
+// cells, comments, events). Same endpoints and rules as the website (src/lib/frontier, src/lib/sync,
+// src/lib/offline/download.ts):
+//   - The session JWT goes only to identity, as a Bearer header. Every sync call carries a 15-minute sync token
+//     minted for the project (reads: any file id; writes: the event's own file id).
+//   - Edits are events with client-made UUIDv7 ids, so a send retried after a dropped answer never applies twice.
+//   - A refusal (403) comes back inside a 200 answer, per event; it never holds the rest of the queue.
+//   - Others' changes come back through the cells delta (?since=<maxServerSeq>&epoch=), with resync when the
+//     server says so. No websocket yet: the phone asks when it syncs (on every change, and every 30 s while a
+//     project is open), which suits weak networks better than holding a socket open.
+
+import { commentFromRecord, commentSig, fromWireMentions, mentionsUser, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type FileMeta, type ServerCell } from './cells'
+import { checkConnection, hash53, jwtClaims, onReach, request, stableId, uuidv7, within } from './net'
+import { HttpAdmin } from './admin'
+import { HttpOrg } from './org'
+import { ServerAgent } from './agentApi'
+import {
+  ServerError,
+  roleFromWire,
+  type AppServer,
+  type Assignment,
+  type DownloadProgress,
+  type DownloadedProject,
+  type FileSummary,
+  type Invitation,
+  type NewSourceFile,
+  type Notice,
+  type OrgSummary,
+  type ProjectRules,
+  type ProjectSummary,
+  type Session,
+} from './server'
+import type { KeyValueStorage } from './storage'
+import type { AudioTransport, FileLines, PushResult, SyncTransport } from './transport'
+import { HttpAudioTransport } from './httpAudio'
+import type { FileInfo, Line, OutboxEntry, Person, ProjectData, ProjectPolicy } from './types'
+
+const SERVER_STATE_KEY = 'aquilla.serverstate.v1'
+/** Unfinished source imports, so a retry carries on into the same file (importSource). */
+const IMPORT_KEY = 'aquilla.import.v1'
+const CELL_PAGE = 2000
+
+type ServerState = {
+  cells: Record<string, ServerCell>
+  cursors: Record<string, { seq: number; epoch: string | number } | undefined>
+  files: string[]
+  /** Server comment ids this phone already has (others' new comments are the ones not in here). */
+  commentsSeen?: string[]
+}
+
+/** What one pull round read, applied to the server state only when the whole round succeeds. */
+type PullScratch = { cells: ServerState['cells']; cursors: ServerState['cursors']; commentsSeen: ServerState['commentsSeen']; commentsResync: boolean }
+
+type SyncTokenCache = Map<string, { token: string; until: number }>
+
+type WireProject = {
+  id: string
+  name: string
+  orgId: number | string | null
+  orgName?: string | null
+  archivedAt: string | null
+  isActive?: boolean
+  pm?: string | { username?: string } | null
+  deadline?: string | null
+  role: { level: number; name: string }
+  files?: { id: string; name: string; cellCount?: number; declaredSourceLanguage?: string | null; declaredTargetLanguage?: string | null }[]
+}
+
+type WireFile = {
+  fileId: string
+  name: string
+  fileType?: string
+  cellCount: number
+  approvedCount?: number
+  filledCount?: number
+  audioCount?: number
+  audioValidatedCount?: number
+  declaredSourceLanguage?: string | null
+  declaredTargetLanguage?: string | null
+  deletedAt?: number | null
+  lastEditAt?: number | null
+}
+
+export class HttpServer implements AppServer {
+  readonly kind = 'http' as const
+  private token = ''
+  private username = ''
+  /** People, links, settings and preferences (area 8). */
+  readonly admin: HttpAdmin
+  readonly org: HttpOrg
+  private readonly syncTokens: SyncTokenCache = new Map()
+
+  constructor(
+    readonly identityBase: string,
+    readonly syncBase: string,
+    readonly label: string,
+  ) {
+    this.admin = new HttpAdmin(identityBase, () => this.token, () => this.username)
+    this.org = new HttpOrg(identityBase, () => this.token, () => this.username)
+  }
+
+  // ---------------------------------------------------------------- session
+
+  private async finishSignIn(accessToken: string, onlyProjectId?: string): Promise<Session> {
+    this.token = accessToken
+    const me = await request<{ id: number | string; username: string; email: string; preferences?: { displayName?: string } }>(`${this.identityBase}/api/v2/auth/me`, { token: accessToken })
+    this.username = me.data.username
+    const name = me.data.preferences?.displayName || me.data.username
+    return {
+      account: { id: String(me.data.id), username: me.data.username, email: me.data.email ?? '', name: name.charAt(0).toUpperCase() + name.slice(1) },
+      token: accessToken,
+      server: this.identityBase,
+      syncBase: this.syncBase,
+      onlyProjectId,
+    }
+  }
+
+  async signIn(username: string, password: string): Promise<Session> {
+    const url = `${this.identityBase}/api/v2/auth/token`
+    let r = await request<{ access_token?: string; status?: string }>(url, { method: 'POST', body: { username, password, migration_handshake: true }, timeoutMs: 30_000 })
+    if (r.status === 202 || r.data?.status === 'migration_required') {
+      r = await request(url, { method: 'POST', body: { username, password, continue_migration: true }, timeoutMs: 60_000 })
+    }
+    if (!r.data?.access_token) throw new ServerError("That email and password didn't match.", 'refused', 401)
+    return this.finishSignIn(r.data.access_token)
+  }
+
+  async redeemPin(linkToken: string, pin: string): Promise<Session> {
+    try {
+      const r = await request<{ access_token: string; project_id: string }>(`${this.identityBase}/api/v2/access-links/${encodeURIComponent(linkToken)}/redeem`, {
+        method: 'POST',
+        body: { pin },
+      })
+      return await this.finishSignIn(r.data.access_token, r.data.project_id)
+    } catch (e) {
+      // One message for every refusal (q203): the server never says which half was wrong, neither does the phone
+      if (e instanceof ServerError && (e.kind === 'auth' || e.kind === 'refused')) {
+        throw new ServerError(e.status === 429 ? 'Too many tries. Wait a few minutes, then try again.' : "That PIN didn't open this link. Check it, or ask the person who sent it.", 'refused', e.status)
+      }
+      throw e
+    }
+  }
+
+  resume(session: Session) {
+    this.token = session.token
+    this.username = session.account.username
+  }
+
+  async refresh() {
+    const { iat, exp } = jwtClaims(this.token)
+    const now = Date.now() / 1000
+    if (!iat || !exp || now < iat + (exp - iat) / 2 || now >= exp) return
+    try {
+      const r = await request<{ access_token: string }>(`${this.identityBase}/api/v2/auth/refresh`, { method: 'POST', token: this.token })
+      if (r.data?.access_token) this.token = r.data.access_token
+    } catch {
+      // The old token stays good until it expires; try again next time
+    }
+  }
+
+  get currentToken() {
+    return this.token
+  }
+
+  async signOut() {
+    try {
+      await request(`${this.identityBase}/api/v2/auth/logout`, { method: 'POST', token: this.token, retries: 0, timeoutMs: 8000 })
+    } catch {
+      // Signing out on the phone never waits for the server
+    }
+    this.token = ''
+    this.syncTokens.clear()
+  }
+
+  // ---------------------------------------------------------------- lists
+
+  async listOrgs(): Promise<OrgSummary[]> {
+    const out: OrgSummary[] = []
+    let cursor: string | null | undefined
+    do {
+      const r = await request<{ orgs: { id: number | string; name: string; role: { level: number; name: string }; personal?: boolean }[]; nextCursor?: string | null }>(
+        `${this.identityBase}/api/v2/orgs?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+        { token: this.token },
+      )
+      for (const o of r.data.orgs) out.push({ id: String(o.id), name: o.name, role: roleFromWire(o.role?.name, o.role?.level), personal: o.personal })
+      cursor = r.data.nextCursor
+    } while (cursor)
+    return out
+  }
+
+  async listProjects(): Promise<ProjectSummary[]> {
+    const out: ProjectSummary[] = []
+    let cursor: string | null | undefined
+    for (const archived of [false, true]) {
+      cursor = undefined
+      do {
+        const r: { data: { projects: WireProject[]; nextCursor?: string | null } } = await request<{ projects: WireProject[]; nextCursor?: string | null }>(
+          `${this.identityBase}/api/v2/projects?limit=100${archived ? '&archived=true' : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+          { token: this.token },
+        )
+        for (const p of r.data.projects) {
+          if (out.some((x) => x.id === p.id)) continue
+          out.push(projectFromWire(p))
+        }
+        cursor = r.data.nextCursor
+      } while (cursor)
+    }
+    return out
+  }
+
+  /** Progress per file, from the sync worker (the identity list has only line counts). */
+  async projectFiles(projectId: string): Promise<FileSummary[]> {
+    const files = await this.listFiles(projectId)
+    return files.map(fileFromWire)
+  }
+
+  private async listFiles(projectId: string): Promise<WireFile[]> {
+    const token = await this.syncToken(projectId, '__offline_download__')
+    const out: WireFile[] = []
+    let cursor: string | null | undefined
+    do {
+      const r = await request<{ files: WireFile[]; nextCursor?: string | null }>(
+        `${this.syncBase}/api/v1/projects/${encodeURIComponent(projectId)}/files?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+        { token },
+      )
+      out.push(...r.data.files.filter((f) => !f.deletedAt))
+      cursor = r.data.nextCursor
+    } while (cursor)
+    return out
+  }
+
+  /**
+   * The Inbox, as the website builds it (src/lib/comments/mention-inbox.ts): there is no notification table; rows
+   * are the comments that mention me or reply to a thread I started, in the projects I can reach.
+   */
+  async notices(): Promise<Notice[]> {
+    const projects = (await this.listProjects()).filter((p) => !p.archived).slice(0, 12)
+    const out: Notice[] = []
+    const me = this.username.toLowerCase()
+    await Promise.all(
+      projects.map(async (p) => {
+        let comments: CommentRecord[] = []
+        try {
+          comments = await this.comments(p.id)
+        } catch {
+          return
+        }
+        const mine = new Set(comments.filter((c) => c.authorId === me || (c.authorLabel ?? '').toLowerCase() === me).map((c) => c.commentId))
+        for (const c of comments) {
+          if (c.deletedAt || (c.authorLabel ?? c.authorId).toLowerCase() === me) continue
+          const mentions = mentionsUser(c.body, me)
+          const reply = c.parentCommentId !== null && mine.has(c.parentCommentId)
+          if (!mentions && !reply) continue
+          const who = c.authorLabel ?? c.authorId
+          const where = c.cellId ? c.cellId : 'the project'
+          out.push({
+            id: c.commentId,
+            orgId: p.orgId,
+            at: c.createdAt,
+            kind: mentions ? 'mention' : 'reply',
+            text: mentions ? `${who} mentioned you on ${where}` : `${who} replied on ${where}`,
+            sub: `${p.name} · “${fromWireMentions(plain(c.body)).slice(0, 80)}”`,
+            read: false,
+            to: { projectId: p.id, fileId: c.fileId ?? undefined, lineId: c.fileId && c.cellId ? lineIdOf(c.fileId, c.cellId) : undefined },
+          })
+        }
+      }),
+    )
+    return out.sort((a, b) => b.at - a.at).slice(0, 200)
+  }
+
+  /** The work handed to me in every organization I'm in (the website's org-wide "Assigned to me"). */
+  async assignments(): Promise<Assignment[]> {
+    const orgs = await this.listOrgs()
+    const out: Assignment[] = []
+    await Promise.all(
+      orgs.map(async (o) => {
+        const mine = await this.org.mine(o.id).catch(() => [])
+        for (const a of mine) {
+          const left = a.total - a.done
+          out.push({
+            id: a.id,
+            orgId: o.id,
+            what: a.kind,
+            title: `${a.kind === 'validate' ? 'Validate' : a.kind === 'record' ? 'Record' : 'Translate'} ${a.label}`,
+            sub: `${a.projectName}${a.deadline ? ` · due ${new Date(a.deadline).toLocaleDateString('en', { month: 'short', day: 'numeric' })}` : ''} · ${a.done} of ${a.total}${left === 0 ? ' · done' : ''}`,
+            due: a.deadline ?? undefined,
+            to: { projectId: a.projectId, fileId: a.fileId ?? undefined },
+          })
+        }
+      }),
+    )
+    return out
+  }
+
+  async invitations(): Promise<Invitation[]> {
+    const r = await request<{ invites: { token: string; role: { level: number; name: string }; createdBy: string; createdAt: string; projects: { projectName: string }[] }[] }>(
+      `${this.identityBase}/api/v2/invites/mine`,
+      { token: this.token },
+    )
+    return r.data.invites.map((i) => ({
+      id: i.token,
+      orgName: '',
+      projectName: i.projects.map((p) => p.projectName).join(', '),
+      role: roleFromWire(i.role?.name, i.role?.level),
+      by: i.createdBy,
+      at: Date.parse(i.createdAt) || Date.now(),
+    }))
+  }
+
+  async acceptInvite(token: string): Promise<void> {
+    try {
+      await request(`${this.identityBase}/api/v2/invites/${encodeURIComponent(token)}/accept`, { method: 'POST', token: this.token, retries: 0 })
+    } catch (e) {
+      if (e instanceof ServerError && e.status === 404) throw new ServerError('That invitation link isn’t known on this server.', 'refused', 404)
+      if (e instanceof ServerError && e.status === 410) throw new ServerError(/used/i.test(e.message) ? 'That invitation was already used.' : /archived/i.test(e.message) ? 'That project has been archived.' : 'That invitation has ended. Ask for a new one.', 'refused', 410)
+      if (e instanceof ServerError && e.status === 403) throw new ServerError('That invitation is for another email address.', 'refused', 403)
+      throw e
+    }
+  }
+
+  async importSource(projectId: string, file: NewSourceFile, storage?: KeyValueStorage): Promise<{ fileId: string; count: number }> {
+    const me = this.username || 'unknown'
+    // One import attempt keeps its file id, cell ids and event ids until it has gone through: trying again after a
+    // dropped connection resends the same events (the server keeps each once) into the same file, never a second one
+    const key = `${IMPORT_KEY}:${projectId}:${hash53(`${me}|${file.name}|${file.bookCode}|${JSON.stringify(file.verses)}`, 3).toString(36)}`
+    let attempt: { fileId: string; at: number } | undefined
+    try {
+      attempt = JSON.parse(storage?.get(key) ?? 'null') ?? undefined
+    } catch {
+      attempt = undefined
+    }
+    if (!attempt) {
+      attempt = { fileId: uuidv7(), at: Date.now() }
+      storage?.set(key, JSON.stringify(attempt))
+    }
+    const { fileId, at: now } = attempt
+    let n = 0
+    const ev = (kind: string, cellId: string | null, payload: Record<string, unknown>) => ({ id: stableId(now, `${fileId}|event|${n++}`), schemaVersion: 1, kind, projectId, fileId, cellId, parentId: null, author: me, payload, clientTs: now })
+    const events: ReturnType<typeof ev>[] = [ev('file.create', null, { name: file.name, fileType: file.format === 'usfm' ? 'usfm' : 'txt' })]
+    let anchor: string | null = null
+    for (const [i, v] of file.verses.entries()) {
+      const cellId = stableId(now, `${fileId}|cell|${i}`)
+      events.push(ev('source.cell.create', cellId, { cellId, anchorCellId: anchor, value: v.text, type: 'verse', canonicalRef: `${file.bookCode} ${v.chapter}:${v.verse}` }))
+      anchor = cellId
+    }
+    const token = await this.syncToken(projectId, fileId)
+    // In parts, so a long book never makes one huge request on a weak connection; the file goes first
+    for (let i = 0; i < events.length; i += 400) {
+      const r = await request<{ rejected?: { id: string; reason?: string }[] }>(`${this.syncBase}/events`, { method: 'POST', token, body: { events: events.slice(i, i + 400) }, retries: 2 })
+      const bad = r.data.rejected?.[0]
+      if (bad) storage?.remove(key)
+      if (bad) throw new ServerError(i === 0 ? `The server didn’t take the new file (${bad.reason ?? 'refused'}).` : `Only part of the file came in (${bad.reason ?? 'refused'}). Delete it on a computer and try again.`, 'refused', 409)
+    }
+    storage?.remove(key)
+    return { fileId, count: file.verses.length }
+  }
+
+  // ---------------------------------------------------------------- sync tokens
+
+  async syncToken(projectId: string, fileId: string): Promise<string> {
+    const key = `${projectId}/${fileId}`
+    const cached = this.syncTokens.get(key)
+    if (cached && cached.until > Date.now()) return cached.token
+    let tries = 0
+    for (;;) {
+      try {
+        const r = await request<{ token: string; expiresIn: number }>(`${this.identityBase}/api/v2/sync-token`, { method: 'POST', token: this.token, body: { projectId, fileId }, retries: 1 })
+        // Renew a minute early so a slow request never carries an expired token
+        this.syncTokens.set(key, { token: r.data.token, until: Date.now() + (r.data.expiresIn - 60) * 1000 })
+        return r.data.token
+      } catch (e) {
+        // 503 = a role lookup hiccup: retry rather than treat it as a refusal
+        if (e instanceof ServerError && e.status === 503 && tries++ < 2) continue
+        throw e
+      }
+    }
+  }
+
+  forgetSyncToken(projectId: string, fileId: string) {
+    this.syncTokens.delete(`${projectId}/${fileId}`)
+  }
+
+  /** A sync token already in hand and still good (playing a take can't wait for a request). */
+  cachedSyncToken(projectId: string, fileId: string): string | undefined {
+    const cached = this.syncTokens.get(`${projectId}/${fileId}`)
+    return cached && cached.until > Date.now() ? cached.token : undefined
+  }
+
+  async comments(projectId: string, fileId?: string): Promise<CommentRecord[]> {
+    const token = await this.syncToken(projectId, '__offline_download__')
+    const out: CommentRecord[] = []
+    let cursor: string | null | undefined
+    do {
+      const r = await request<{ comments: CommentRecord[]; nextCursor?: string | null }>(
+        `${this.syncBase}/api/v1/projects/${encodeURIComponent(projectId)}/comments?limit=500${fileId ? `&fileId=${encodeURIComponent(fileId)}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+        { token },
+      )
+      out.push(...(r.data.comments ?? []))
+      cursor = r.data.nextCursor
+    } while (cursor && out.length < 5000)
+    return out
+  }
+
+  /** Every cell of a file (paired source and target rows), page by page. */
+  async fileCells(projectId: string, fileId: string): Promise<{ rows: CellRow[]; seq: number; epoch: string | number }> {
+    const token = await this.syncToken(projectId, '__offline_download__')
+    const rows: CellRow[] = []
+    let cursor: string | null | undefined
+    let first: { seq: number; epoch: string | number } | undefined
+    let pages = 0
+    do {
+      const r = await request<{ cells: CellRow[]; nextCursor?: string | null; maxServerSeq: number; projectEpoch: string | number }>(
+        `${this.syncBase}/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/cells?paired=1&limit=${CELL_PAGE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+        { token, timeoutMs: 45_000, retries: 3 },
+      )
+      if (!first) first = { seq: r.data.maxServerSeq, epoch: r.data.projectEpoch }
+      rows.push(...r.data.cells)
+      cursor = r.data.nextCursor
+      pages += 1
+    } while (cursor && pages < 200)
+    return { rows, seq: first?.seq ?? 0, epoch: first?.epoch ?? 0 }
+  }
+
+  // ---------------------------------------------------------------- download
+
+  /**
+   * Opens a project from the server: its record and its file list, nothing more. The files' lines come after, one
+   * file at a time (HttpSyncTransport.loadFile), so the list shows as soon as the server has said what is in the
+   * project and a tapped file opens without waiting for the rest. It used to read every line of every file before
+   * showing anything; on a big project or a slow server the screen sat on "Getting the file list" (Sam, Dec 14, on
+   * the dev server).
+   */
+  async downloadProject(projectId: string, onProgress?: (p: DownloadProgress) => void, storage?: KeyValueStorage): Promise<DownloadedProject> {
+    onProgress?.({ done: 0, total: 1, what: '' })
+    const [rec, files] = await Promise.all([
+      request<WireProject & { commentCreateMinRole?: number; commentResolveMinRole?: number }>(`${this.identityBase}/api/v2/projects/${encodeURIComponent(projectId)}`, { token: this.token }),
+      this.listFiles(projectId),
+    ])
+    const data: ProjectData = { id: projectId, name: rec.data.name, people: [], files: {}, chapters: {}, lines: {}, otherBibles: [] }
+    for (const f of files) data.files[f.fileId] = placeholderFile(f)
+    const people = new Map<string, Person>()
+    people.set(this.username, { id: this.username, name: this.username, role: roleFromWire(rec.data.role?.name, rec.data.role?.level) })
+    // Everyone in the project with their real roles (for @mentions and names), when this person may see the list;
+    // and the project's rules. Neither holds the list up for long: either can come in on the next sync.
+    const [members, settings] = await Promise.all([
+      within(this.admin.members(projectId), 15_000).catch(() => []),
+      within(this.admin.settings(projectId), 15_000).then((r) => r.settings).catch(() => undefined),
+    ])
+    for (const m of members) if (m.username !== this.username) people.set(m.username, { id: m.username, name: m.username, role: m.role })
+    data.people = [...people.values()]
+    data.policy = rulesFrom(rec.data, settings).policy
+    const state: ServerState = { cells: {}, cursors: {}, files: [], commentsSeen: [] }
+    storage?.set(SERVER_STATE_KEY, JSON.stringify(state))
+    onProgress?.({ done: 1, total: 1, what: '' })
+    return { data, meId: this.username }
+  }
+
+  /** One file's lines and their comments, read from the server (HttpSyncTransport.loadFile keeps them). */
+  async downloadFile(projectId: string, meta: FileMeta) {
+    const [cells, comments] = await Promise.all([
+      this.fileCells(projectId, meta.fileId),
+      // Comments come in on the next sync if they don't now; the text matters more
+      this.comments(projectId, meta.fileId).catch(() => [] as CommentRecord[]),
+    ])
+    return { ...fileFromRows(meta, cells.rows, comments), seq: cells.seq, epoch: cells.epoch, commentIds: comments.map((c) => c.commentId) }
+  }
+
+  async projectRules(projectId: string): Promise<ProjectRules> {
+    const [rec, settings] = await Promise.all([
+      request<WireProject & { commentCreateMinRole?: number; commentResolveMinRole?: number }>(`${this.identityBase}/api/v2/projects/${encodeURIComponent(projectId)}`, { token: this.token }),
+      this.admin.settings(projectId).then((r) => r.settings).catch(() => undefined),
+    ])
+    return rulesFrom(rec.data, settings)
+  }
+
+  /** The website's agent for one project, signed in as this person. */
+  agentFor(projectId: string, lane: () => string | undefined = () => undefined) {
+    return new ServerAgent(this.identityBase, () => this.token, projectId, lane)
+  }
+
+  transportFor(projectId: string, _data: ProjectData, storage: KeyValueStorage): SyncTransport {
+    return new HttpSyncTransport(this, projectId, storage)
+  }
+
+  /** The project's takes go over its text sync's connection and events route (httpAudio.ts). */
+  audioTransportFor(projectId: string, sync: SyncTransport, storage: KeyValueStorage): AudioTransport {
+    if (!(sync instanceof HttpSyncTransport)) throw new Error('A real project needs the real sync')
+    return new HttpAudioTransport(this, sync, projectId, storage)
+  }
+
+  get me() {
+    return this.username
+  }
+}
+
+/** The server's reason for refusing a validation, as the phone says it. */
+export function validationRefusal(reason: string | undefined): string {
+  if (/self-validation|before it is saved/i.test(reason ?? '')) return 'this project doesn’t let people validate their own text.'
+  if (/allowlist/i.test(reason ?? '')) return 'only the project’s named validators can validate here.'
+  const floor = /requires (\w+) or above/i.exec(reason ?? '')?.[1]
+  if (floor) return `this project needs ${floor.replace('_', ' ')}s or above to validate.`
+  return reason ? `${reason}.` : 'it could not be applied.'
+}
+
+/**
+ * The project's rules from its record (my role, the comment floors) and its settings (source text, milestone and
+ * label tiers; the text and audio validation gates, which the server checks per event). Absent = unrestricted, as
+ * the server reads them; the audio keys never fall back to the text ones.
+ */
+export function rulesFrom(rec: { role?: { level: number; name: string }; commentCreateMinRole?: number; commentResolveMinRole?: number }, settings: Record<string, unknown> | undefined): ProjectRules {
+  const s = settings ?? {}
+  const policy: ProjectPolicy = {}
+  if (typeof rec.commentCreateMinRole === 'number') policy.commentCreateMinRole = rec.commentCreateMinRole
+  if (typeof rec.commentResolveMinRole === 'number') policy.commentResolveMinRole = rec.commentResolveMinRole
+  const tier = <T extends string>(v: unknown, allowed: readonly T[]) => (typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : undefined)
+  const label = tier(s.cellLabelFloor, ['project_lead', 'maintainer'] as const)
+  const milestone = tier(s.milestoneFloor, ['project_lead', 'maintainer'] as const)
+  const source = tier(s.sourceTextFloor, ['contributor', 'project_lead', 'maintainer'] as const)
+  const vFloor = tier(s.validationRoleFloor, ['reviewer', 'project_lead', 'maintainer'] as const)
+  if (label) policy.cellLabelFloor = label
+  if (milestone) policy.milestoneFloor = milestone
+  if (source) policy.sourceTextFloor = source
+  if (vFloor) policy.validationRoleFloor = vFloor
+  if (Array.isArray(s.validationNamedUsers)) policy.validationNamedUsers = s.validationNamedUsers.filter((x): x is string => typeof x === 'string')
+  if (typeof s.allowSelfValidation === 'boolean') policy.allowSelfValidation = s.allowSelfValidation
+  const aFloor = tier(s.validationRoleFloorAudio, ['reviewer', 'project_lead', 'maintainer'] as const)
+  const audio: ProjectRules['audio'] = {
+    // Absent = allowed (the server's rule); auto-approving on keep only when the project says so outright
+    allowSelf: s.allowSelfValidationAudio !== false,
+    selfApprove: s.allowSelfValidationAudio === true,
+    roleFloor: aFloor,
+    namedApprovers: Array.isArray(s.validationNamedUsersAudio) ? s.validationNamedUsersAudio.filter((x): x is string => typeof x === 'string') : undefined,
+    ...(typeof s.validationCountAudio === 'number' && s.validationCountAudio > 0 ? { approvalsNeeded: s.validationCountAudio } : {}),
+  }
+  return { role: roleFromWire(rec.role?.name, rec.role?.level), policy, audio }
+}
+
+/** A file in the list before its lines are on the phone: its name and languages, no chapters yet. */
+export function placeholderFile(f: WireFile): FileInfo {
+  return {
+    id: f.fileId,
+    book: f.name.replace(/\.[a-z0-9]{1,5}$/i, ''),
+    targetBook: f.name.replace(/\.[a-z0-9]{1,5}$/i, ''),
+    sourceLanguage: f.declaredSourceLanguage || 'Source',
+    targetLanguage: f.declaredTargetLanguage || 'Translation',
+    chapterIds: [],
+    sizeBytes: 0,
+  }
+}
+
+function projectFromWire(p: WireProject): ProjectSummary {
+  const files = p.files ?? []
+  const lang = files.find((f) => f.declaredTargetLanguage)?.declaredTargetLanguage ?? ''
+  const src = files.find((f) => f.declaredSourceLanguage)?.declaredSourceLanguage ?? ''
+  return {
+    id: p.id,
+    orgId: p.orgId === null ? '' : String(p.orgId),
+    orgName: p.orgName ?? '',
+    name: p.name,
+    sourceLanguage: src,
+    targetLanguage: lang,
+    delivers: 'text',
+    role: roleFromWire(p.role?.name, p.role?.level),
+    archived: !!p.archivedAt,
+    paused: p.isActive === false,
+    managerName: typeof p.pm === 'string' ? p.pm : (p.pm?.username ?? undefined),
+    deadline: p.deadline ?? undefined,
+    files: files.map((f) => ({ id: f.id, name: f.name, lines: f.cellCount ?? 0, validated: 0, translated: 0, group: groupOf(f.name), kind: 'document' as const })),
+  }
+}
+
+export function fileFromWire(f: WireFile): FileSummary {
+  return {
+    id: f.fileId,
+    name: f.name.replace(/\.[a-z0-9]{1,5}$/i, ''),
+    lines: f.cellCount,
+    validated: f.approvedCount ?? 0,
+    translated: f.filledCount ?? 0,
+    recorded: f.audioCount ?? 0,
+    approved: f.audioValidatedCount ?? 0,
+    group: groupOf(f.name),
+    kind: /vtt|srt/i.test(f.fileType ?? '') ? 'timed' : /usfm|sfm|usx/i.test(f.fileType ?? '') ? 'scripture' : 'document',
+  }
+}
+
+const NT = /^(mat|mrk|mar|luk|jhn|joh|act|rom|1co|2co|gal|eph|php|phi|col|1th|2th|1ti|2ti|tit|phm|heb|jas|1pe|2pe|1jn|2jn|3jn|jud|rev)|matthew|mark|luke|john|acts|romans|corinthians|galatians|ephesians|philippians|colossians|thessalonians|timothy|titus|philemon|hebrews|james|peter|jude|revelation/i
+const OT = /^(gen|exo|lev|num|deu|jos|jdg|rut|1sa|2sa|1ki|2ki|1ch|2ch|ezr|neh|est|job|psa|pro|ecc|sng|isa|jer|lam|ezk|dan|hos|jol|amo|oba|jon|mic|nam|hab|zep|hag|zec|mal)|genesis|exodus|leviticus|numbers|deuteronomy|joshua|judges|ruth|samuel|kings|chronicles|ezra|nehemiah|esther|job|psalm|proverbs|ecclesiastes|song|isaiah|jeremiah|lamentations|ezekiel|daniel|hosea|joel|amos|obadiah|jonah|micah|nahum|habakkuk|zephaniah|haggai|zechariah|malachi/i
+function groupOf(name: string) {
+  if (OT.test(name)) return 'Old Testament'
+  if (NT.test(name)) return 'New Testament'
+  return 'Files'
+}
+
+/**
+ * One downloaded project's sync. It remembers what the server has for each line (the server state, kept on the
+ * phone with the project) and turns each waiting change into the events between that and the phone's copy.
+ */
+export class HttpSyncTransport implements SyncTransport {
+  private online = true
+  private forcedOffline = false
+  private readonly listeners = new Set<(isOnline: boolean) => void>()
+  private state: ServerState
+  private commentsResync = false
+
+  constructor(
+    private readonly server: HttpServer,
+    private readonly projectId: string,
+    private readonly storage: KeyValueStorage,
+  ) {
+    let parsed: ServerState | undefined
+    try {
+      const raw = storage.get(SERVER_STATE_KEY)
+      parsed = raw ? (JSON.parse(raw) as ServerState) : undefined
+    } catch {
+      parsed = undefined
+    }
+    this.state = parsed ?? { cells: {}, cursors: {}, files: [] }
+    this.unReach = onReach((ok) => this.setReachable(ok))
+  }
+
+  private unReach: (() => void) | undefined
+
+  /** The project was closed: it stops hearing the network and tells nobody anything again. */
+  dispose() {
+    this.unReach?.()
+    this.unReach = undefined
+    this.listeners.clear()
+  }
+
+  /** Retry while offline: asks the server now (never while pretending there is no signal). */
+  async recheck(): Promise<boolean> {
+    if (this.forcedOffline) return false
+    if (this.isOnline) return true
+    await checkConnection()
+    return this.isOnline
+  }
+
+  get isOnline() {
+    return this.online && !this.forcedOffline
+  }
+
+  private agentApi?: ServerAgent
+  get agent() {
+    this.agentApi ??= this.server.agentFor(this.projectId, () => {
+      // The lane the phone's lines are in: the row id when the server gave one, else the legacy language tag
+      for (const c of Object.values(this.state.cells)) if (c.laneId) return c.laneId
+      for (const c of Object.values(this.state.cells)) if (c.targetLang) return c.targetLang
+      return undefined
+    })
+    return this.agentApi
+  }
+
+  private setReachable(ok: boolean) {
+    if (this.online === ok) return
+    const was = this.isOnline
+    this.online = ok
+    if (was !== this.isOnline) for (const l of this.listeners) l(this.isOnline)
+  }
+
+  /** Connection and data → "Pretend there is no signal". */
+  setOnline(isOnline: boolean) {
+    const was = this.isOnline
+    this.forcedOffline = !isOnline
+    if (isOnline) this.online = true
+    if (was !== this.isOnline) for (const l of this.listeners) l(this.isOnline)
+  }
+
+  onConnectivityChange(listener: (isOnline: boolean) => void) {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private save() {
+    // A closed project's round still on the way writes nothing (a project opened since owns this storage now)
+    if (!this.unReach) return
+    this.storage.set(SERVER_STATE_KEY, JSON.stringify(this.state))
+  }
+
+  /** What the server has for a line (its lane, for audio events). */
+  cellOf(lineId: string): ServerCell | undefined {
+    return this.state.cells[lineId]
+  }
+
+  fileIds(): string[] {
+    return this.state.files
+  }
+
+  /** Files in the project's list whose lines aren't on this phone yet (they come in one at a time: loadFile). */
+  pendingFiles(data: ProjectData): string[] {
+    const have = new Set(this.state.files)
+    return Object.keys(data.files).filter((id) => !have.has(id))
+  }
+
+  /**
+   * Reads one file's lines (and their comments) from the server and keeps the server's copy of them, so its lines
+   * sync from now on. Resolves to the lines for the store (ProjectStore.addFileLines).
+   */
+  async loadFile(fileId: string, info: FileInfo): Promise<FileLines> {
+    const meta: FileMeta = { fileId, name: info.targetBook || info.book, sourceLanguage: info.sourceLanguage === 'Source' ? '' : info.sourceLanguage, targetLanguage: info.targetLanguage === 'Translation' ? '' : info.targetLanguage }
+    const part = await this.server.downloadFile(this.projectId, meta)
+    if (!this.unReach) throw new Error('The project was closed.')
+    Object.assign(this.state.cells, part.server)
+    this.state.cursors[fileId] = { seq: part.seq, epoch: part.epoch }
+    if (!this.state.files.includes(fileId)) this.state.files.push(fileId)
+    this.state.commentsSeen = [...new Set([...(this.state.commentsSeen ?? []), ...part.commentIds])]
+    this.save()
+    return { file: part.file, chapters: part.chapters, lines: part.lines }
+  }
+
+  lineIdsOf(fileId: string): string[] {
+    return Object.keys(this.state.cells).filter((id) => this.state.cells[id]!.fileId === fileId)
+  }
+
+  /** Sends events for one file (the audio half's too), with the same token renewal as text edits. */
+  sendEvents(fileId: string, events: Record<string, unknown>[]) {
+    return this.sendBatch(fileId, events)
+  }
+
+  /** Events this phone sent lately: their echo on the Live socket needs no pull (live.ts). */
+  private readonly sentIds = new Set<string>()
+
+  sentByMe(eventId: string): boolean {
+    return this.sentIds.has(eventId)
+  }
+
+  /** `onlyFiles`: read just these files' changes (Live said someone changed them); else every file. */
+  async push(entries: OutboxEntry[], onlyFiles?: string[]): Promise<PushResult> {
+    if (!this.isOnline) throw new Error('No connection')
+    const me = this.server.me
+    const accepted: Record<string, number> = {}
+    const refused: NonNullable<PushResult['refused']> = []
+    const remote: PushResult['remote'] = []
+    const now = Date.now()
+
+    // 1. Waiting changes, one batch per file (each file's events need a token for that file)
+    const byFile = new Map<string, { entry: OutboxEntry; events: Record<string, unknown>[] }[]>()
+    for (const entry of entries) {
+      const base = this.state.cells[entry.lineId]
+      if (!base) {
+        // A line the server doesn't have (added on the phone): adding lines is not sent from a phone yet
+        refused.push({ lineId: entry.lineId, reason: 'New lines are added from a computer for now.' })
+        continue
+      }
+      // Ids named by the waiting change (line, when it was queued, who) and the event: the same on every retry
+      const events = eventsFor(base, entry.line, me, this.projectId, (key) => stableId(entry.queuedAt, `${me}|${this.projectId}|${entry.lineId}|${entry.queuedAt}|${key}`), now)
+      if (events.length === 0) {
+        accepted[entry.lineId] = (entry.line?.rev ?? 0) + 1
+        continue
+      }
+      const list = byFile.get(base.fileId) ?? []
+      list.push({ entry, events })
+      byFile.set(base.fileId, list)
+    }
+    for (const [fileId, items] of byFile) {
+      const all = items.flatMap((i) => i.events)
+      for (let start = 0; start < all.length; start += 100) {
+        const batch = all.slice(start, start + 100)
+        const result = await this.sendBatch(fileId, batch)
+        const rejectedById = new Map(result.rejected.map((r) => [r.id, r]))
+        const staleIds = new Set(result.stale.map((s) => s.id))
+        for (const item of items) {
+          const ids = item.events.filter((e) => batch.includes(e)).map((e) => e.id as string)
+          if (ids.length === 0) continue
+          const lineId = item.entry.lineId
+          const bad = ids.map((id) => rejectedById.get(id)).find(Boolean)
+          const badEvents = item.events.filter((e) => rejectedById.has(e.id as string))
+          // Only the validation was refused (the project's validation rules): the text and comments were saved, so
+          // the line isn't refused, only my validation of it
+          const onlyVote = !!bad && badEvents.every((e) => e.kind === 'cell.validate' || e.kind === 'cell.unvalidate') && !ids.some((id) => staleIds.has(id))
+          if (bad && !onlyVote) {
+            refused.push({ lineId, reason: bad.status === 403 ? 'your role here does not allow it.' : bad.reason || 'it could not be applied.' })
+            continue
+          }
+          if (!bad && ids.some((id) => staleIds.has(id))) {
+            refused.push({ lineId, reason: 'someone else changed this line at the same moment, and theirs was kept.' })
+            continue
+          }
+          if (onlyVote) refused.push({ lineId, reason: validationRefusal(bad!.reason), textSaved: true })
+          // Accepted: the server's copy is now the phone's
+          const base = this.state.cells[lineId]!
+          const line = item.entry.line
+          if (line) {
+            const commit = item.events.find((e) => e.kind === 'target.cell.commit' || e.kind === 'target.cell.create')
+            const sentComments = item.events.filter((e) => e.kind === 'comment.create').map((e) => e.localCommentId as string)
+            const commentIds = [...new Set([...base.commentIds, ...sentComments])]
+            this.state.cells[lineId] = {
+              ...base,
+              target: line.target,
+              targetEventId: commit ? (commit.id as string) : base.targetEventId,
+              validated: onlyVote ? base.validated : line.validations.length > 0,
+              commentIds,
+              commentSigs: Object.fromEntries(line.comments.filter((c) => commentIds.includes(c.id)).map((c) => [c.id, commentSig(c)])),
+            }
+          }
+          accepted[lineId] = (item.entry.line?.rev ?? 0) + 1
+        }
+      }
+    }
+    this.save()
+
+    // 2. Others' changes since the last sync, file by file, then new comments (one call for the project; the cells
+    // feed doesn't carry them). Read into a scratch copy: the cursors move only together with handing back what was
+    // read, so a failure part way (a dropped connection) leaves the cursors where they were and the next round reads
+    // the same changes again instead of skipping them for good.
+    const next: PullScratch = { cells: { ...this.state.cells }, cursors: { ...this.state.cursors }, commentsSeen: this.state.commentsSeen, commentsResync: this.commentsResync }
+    for (const fileId of onlyFiles ? this.state.files.filter((f) => onlyFiles.includes(f)) : this.state.files) {
+      try {
+        remote.push(...(await this.pullFile(fileId, me, next)))
+      } catch (e) {
+        if (e instanceof ServerError && e.kind === 'offline') throw e
+      }
+    }
+    try {
+      remote.push(...(await this.pullComments(next)))
+    } catch (e) {
+      if (e instanceof ServerError && e.kind === 'offline') throw e
+    }
+    // Kept over what is here now: a file whose lines came in while this round ran (loadFile) stays
+    this.state.cells = { ...this.state.cells, ...next.cells }
+    this.state.cursors = { ...this.state.cursors, ...next.cursors }
+    this.state.commentsSeen = [...new Set([...(this.state.commentsSeen ?? []), ...(next.commentsSeen ?? [])])]
+    this.commentsResync = next.commentsResync
+    this.save()
+    return { accepted, remote, refused }
+  }
+
+  private async sendBatch(fileId: string, events: Record<string, unknown>[], retried = false): Promise<{ rejected: { id: string; status: number; reason: string }[]; stale: { id: string }[] }> {
+    const token = await this.server.syncToken(this.projectId, fileId)
+    const body = { events: events.map(({ localCommentId: _drop, ...e }) => e) }
+    for (const e of body.events) if (typeof e.id === 'string') this.sentIds.add(e.id)
+    // Kept small: only the last few thousand matter (an echo comes back within a second)
+    if (this.sentIds.size > 5000) for (const id of [...this.sentIds].slice(0, this.sentIds.size - 4000)) this.sentIds.delete(id)
+    try {
+      const r = await request<{ accepted?: { id: string }[]; rejected?: { id: string; status: number; reason: string }[]; stale?: { id: string }[] }>(`${this.server.syncBase}/events`, {
+        method: 'POST',
+        token,
+        body,
+        timeoutMs: 30_000,
+        // Event ids make a repeated send harmless, so a send with no answer is tried again
+        retries: 2,
+      })
+      const rejected = r.data.rejected ?? []
+      if (!retried && rejected.some((x) => x.status === 403 && /downgraded/i.test(x.reason))) {
+        this.server.forgetSyncToken(this.projectId, fileId)
+        return this.sendBatch(fileId, events.filter((e) => rejected.some((x) => x.id === e.id)), true)
+      }
+      return { rejected, stale: r.data.stale ?? [] }
+    } catch (e) {
+      if (e instanceof ServerError && e.kind === 'auth' && !retried) {
+        this.server.forgetSyncToken(this.projectId, fileId)
+        return this.sendBatch(fileId, events, true)
+      }
+      throw e
+    }
+  }
+
+  private async pullFile(fileId: string, me: string, next: PullScratch): Promise<PushResult['remote']> {
+    const cursor = next.cursors[fileId]
+    const token = await this.server.syncToken(this.projectId, '__offline_download__')
+    const base = `${this.server.syncBase}/api/v1/projects/${encodeURIComponent(this.projectId)}/files/${encodeURIComponent(fileId)}/cells?paired=1`
+    let rows: CellRow[]
+    let changed: string[] | undefined
+    if (cursor) {
+      const r = await request<{ delta?: boolean; resync?: boolean; changedCellIds?: string[]; cells?: CellRow[]; maxServerSeq: number; projectEpoch: string | number }>(
+        `${base}&since=${cursor.seq}&epoch=${encodeURIComponent(String(cursor.epoch))}`,
+        { token },
+      )
+      if (r.data.resync) {
+        // The server's history was rebuilt (a restore or reset): its comments are re-read in full too, and the store
+        // merges them by id, so nothing the phone missed stays missing.
+        next.commentsResync = true
+        const full = await this.server.fileCells(this.projectId, fileId)
+        rows = full.rows
+        next.cursors[fileId] = { seq: full.seq, epoch: full.epoch }
+      } else {
+        rows = r.data.cells ?? []
+        changed = r.data.changedCellIds ?? []
+        next.cursors[fileId] = { seq: r.data.maxServerSeq, epoch: r.data.projectEpoch }
+      }
+    } else {
+      const full = await this.server.fileCells(this.projectId, fileId)
+      rows = full.rows
+      next.cursors[fileId] = { seq: full.seq, epoch: full.epoch }
+    }
+    const out: PushResult['remote'] = []
+    const targets = new Map<string, CellRow>()
+    for (const r of rows) if (r.side === 'target') targets.set(r.cellId, r)
+    const ids = changed ?? [...targets.keys()]
+    for (const cellId of ids) {
+      const lineId = lineIdOf(fileId, cellId)
+      const known = next.cells[lineId]
+      const t = targets.get(cellId)
+      if (!known || !t) continue
+      const text = plain(t.value)
+      if (known.targetEventId === t.eventId && known.validated === t.validated) continue
+      next.cells[lineId] = { ...known, target: text, targetEventId: t.eventId, validated: t.validated, laneId: t.laneId ?? known.laneId }
+      const by = t.lastEditor ?? 'someone'
+      const line: Partial<Line> & { id: string } = {
+        id: lineId,
+        target: text,
+        isAiDraft: !!t.aiDrafted && !t.validated,
+        validations: t.validated ? [{ by, at: t.lastEditAt }] : [],
+      }
+      if (by === me) {
+        // My own change coming back: quietly keep the server's copy in step
+        out.push({ line: line as Line, by: '' })
+      } else out.push({ line: line as Line, by })
+    }
+    return out
+  }
+
+  /**
+   * Lines whose comments changed on the server since the last look (new messages, edits, resolves, deletes): the
+   * line's whole comment list, which the store merges by id.
+   */
+  private async pullComments(next: PullScratch): Promise<PushResult['remote']> {
+    const all = (await this.server.comments(this.projectId)).filter((c) => c.scopeKind === 'cell' && c.fileId && c.cellId)
+    const seen = new Set(next.commentsSeen ?? [])
+    const byLine = new Map<string, CommentRecord[]>()
+    for (const c of all) {
+      const id = lineIdOf(c.fileId!, c.cellId!)
+      byLine.set(id, [...(byLine.get(id) ?? []), c])
+    }
+    const out: PushResult['remote'] = []
+    for (const [lineId, list] of byLine) {
+      const cell = next.cells[lineId]
+      if (!cell) continue
+      const comments = [...list].sort((a, b) => a.createdAt - b.createdAt).map(commentFromRecord)
+      const sigs = Object.fromEntries(comments.map((c) => [c.id, commentSig(c)]))
+      const fresh = list.filter((c) => !seen.has(c.commentId) && !c.deletedAt)
+      const changed = next.commentsResync || !cell.commentSigs || comments.some((c) => cell.commentSigs?.[c.id] !== undefined && cell.commentSigs[c.id] !== sigs[c.id])
+      if (fresh.length === 0 && !changed) continue
+      next.cells[lineId] = { ...cell, commentIds: [...new Set([...cell.commentIds, ...comments.map((c) => c.id)])], commentSigs: { ...cell.commentSigs, ...sigs } }
+      const newest = fresh[fresh.length - 1] ?? list[list.length - 1]!
+      const by = newest.authorLabel ?? newest.authorId
+      out.push({ line: { id: lineId, comments } as unknown as Line, by: by === this.server.me ? '' : by })
+    }
+    next.commentsSeen = all.map((c) => c.commentId)
+    next.commentsResync = false
+    return out
+  }
+
+  async downloadBible(): Promise<Record<string, string>> {
+    throw new Error('Other Bibles come from a computer for now.')
+  }
+}
+
+export { splitLineId }

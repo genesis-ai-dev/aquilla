@@ -166,6 +166,7 @@ function parseVerseNum(verse: string): number {
 export function listPsalmChapterNumbersFromStory(storyXml: string): string[] {
     const chapters: string[] = [];
     let inPsa = false;
+    let currentChapter = "";
     let seen = new Set<string>();
 
     for (const para of getParagraphIndex(storyXml)) {
@@ -181,6 +182,7 @@ export function listPsalmChapterNumbersFromStory(storyXml: string): string[] {
             const code = extractBookCode(bookRaw);
             inPsa = code === PSA_BOOK_CODE;
             if (!inPsa) seen = new Set();
+            currentChapter = "";
             continue;
         }
         if (!inPsa) continue;
@@ -190,8 +192,10 @@ export function listPsalmChapterNumbersFromStory(storyXml: string): string[] {
             para.appliedParagraphStyle,
             para.bodyStart,
             para.bodyEnd,
-            PSA_BOOK_CODE
+            PSA_BOOK_CODE,
+            currentChapter
         );
+        if (chapterInPara) currentChapter = chapterInPara;
         if (chapterInPara && !seen.has(chapterInPara)) {
             seen.add(chapterInPara);
             chapters.push(chapterInPara);
@@ -865,6 +869,7 @@ export function findStudyChapterInsertPosition(
     chapter: string
 ): number {
     let inBook = false;
+    let currentChapter = "";
     let insertAfter = -1;
 
     for (const para of getParagraphIndex(storyXml)) {
@@ -878,6 +883,7 @@ export function findStudyChapterInsertPosition(
                 );
             }
             inBook = extractBookCode(bookRaw) === book;
+            currentChapter = "";
             continue;
         }
         if (!inBook) continue;
@@ -887,8 +893,10 @@ export function findStudyChapterInsertPosition(
             para.appliedParagraphStyle,
             para.bodyStart,
             para.bodyEnd,
-            book
+            book,
+            currentChapter
         );
+        if (chapterInPara) currentChapter = chapterInPara;
         if (chapterInPara === chapter) {
             insertAfter = para.fullEnd;
         }

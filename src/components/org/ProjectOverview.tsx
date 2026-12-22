@@ -2597,7 +2597,8 @@ export function ProjectOverview() {
                       this file", never "are we finishing on time". The plan groups
                       planning units by status, and the per-unit detail moved into
                       the inspector beside it. */}
-                  {planInspector && !planLgUp && (
+                  {/* Closed while the project opens: the loading card would cut through it. */}
+                  {planInspector && !planLgUp && !openPending && (
                     <Sheet open onOpenChange={(open) => { if (!open) setSelectedPlanUnitId(null) }}>
                       <SheetContent side="right" className="w-full p-0 sm:max-w-md!">
                         <SheetHeader className="sr-only">

@@ -121,7 +121,7 @@ function LoadError({
 /** AQU-1901: the rows may be here, but not which language's translations to
  *  pair them with. Showing them anyway paired them with the default lane,
  *  which a project with only tagged lanes does not have — every translated row
- *  read "empty". The banner above says the same thing; this replaces the rows. */
+ *  read "empty". This replaces the rows. */
 function LanesLoading() {
   const t = useT()
   return (

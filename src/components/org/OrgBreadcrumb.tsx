@@ -108,7 +108,7 @@ function CrumbSeparator() {
 function renderCrumbItem(crumb: Crumb, key: string) {
   return (
     <BreadcrumbItem key={key} className="shrink-0">
-      {crumb.pending ? <span data-testid="org-breadcrumb-pending" aria-hidden="true" /> : <CrumbLink crumb={crumb} />}
+      {crumb.pending ? <span data-testid="org-breadcrumb-pending" aria-hidden="true" className="inline-block w-20" /> : <CrumbLink crumb={crumb} />}
     </BreadcrumbItem>
   )
 }
@@ -184,7 +184,7 @@ export function OrgBreadcrumb({
     })
   } else if (resolvedOrgId != null && orgsLoading) {
     // The org is addressed but its record has not arrived: hold its place
-    // with a cursor rather than skipping the level or guessing a name.
+    // with a blank rather than skipping the level or guessing a name.
     crumbs.push({ label: "", pending: true })
   } else if (resolvedGuestOrg) {
     // AQU-790: link only (no setActiveOrg onClick) — the path drives the guest

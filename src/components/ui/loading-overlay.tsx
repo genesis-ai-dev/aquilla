@@ -12,7 +12,8 @@ const withoutDots = (label: string) => label.replace(/\s*(…|\.{3})\s*$/, "")
  * The loading line: "Loading project… ▌". Every loading state draws this one,
  * at one size, and a page draws it 24px in from the top-left of the main card.
  * Opening a project goes through several of them (the route's code, the
- * project, the file), and they read as one line whose words change.
+ * project, the file): same corner, same size, only the words change. The
+ * corner itself moves once, when the file's tabs and wider sidebar arrive.
  */
 function LoadingLine({ label, detail, className }: { label: string; detail?: ReactNode; className?: string }) {
   return (
@@ -90,9 +91,17 @@ function BlockingLoadingOverlay({
   const ref = useRef<HTMLDivElement>(null)
   const [card, setCard] = useState(mainCardRect)
   useEffect(() => {
+    // The card itself is watched too: a window resize that hides the sidebar
+    // reaches here before the shell has moved the card.
     const measure = () => setCard(mainCardRect())
     window.addEventListener("resize", measure)
-    return () => window.removeEventListener("resize", measure)
+    const main = document.querySelector("[data-slot='app-shell-main']")
+    const observer = main && typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null
+    if (main) observer?.observe(main)
+    return () => {
+      window.removeEventListener("resize", measure)
+      observer?.disconnect()
+    }
   }, [])
   // AQU-1332: pointer input is already swallowed by the scrim, but keyboard
   // focus, screen readers, and DOM-driven agents could still reach every
@@ -170,9 +179,7 @@ function LoadingPanel({
   label,
   className,
   ...props
-}: Omit<React.ComponentProps<"div">, "children"> & {
-  label?: string
-}) {
+}: LoadingTemplateProps) {
   const t = useT()
   return <LoadingTemplate label={label ?? t("common.loading")} className={cn("h-full min-h-64", className)} {...props} />
 }

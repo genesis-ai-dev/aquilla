@@ -760,8 +760,8 @@ export async function sendAccountLinkEmail(
   const replyTo = env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO
   const { subject, html, text } = buildAccountLinkEmail(kind, link, details)
   try {
-    await env.EMAIL.send({ from, replyTo, to: [toEmail], subject, html, text })
-    return true
+    const receipt = await env.EMAIL.send({ from, replyTo, to: [toEmail], subject, html, text })
+    return Boolean(receipt.messageId)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     console.warn("[org-accounts] account link email failed:", message)
@@ -812,7 +812,7 @@ export async function sendPasswordResetEmail(
   const html = buildPasswordResetHtml(resetUrl)
   const text = `Reset your password: ${resetUrl}`
   try {
-    await env.EMAIL.send({
+    const receipt = await env.EMAIL.send({
       from,
       replyTo,
       to: [toEmail],
@@ -820,6 +820,7 @@ export async function sendPasswordResetEmail(
       html,
       text,
     })
+    if (!receipt.messageId) throw new Error("Delivery unconfirmed")
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     throw new Error(`Failed to send email: ${message}`)

@@ -640,3 +640,41 @@ it.each(["address", "password method", "session version"])("discards queued reco
     spy.mockRestore()
   }
 })
+
+it("keeps a more recent recovery link when an older job runs late for the same mailbox", async () => {
+  const db = env.AQUILLA_PG
+  const email = "delayed@aquilla.app"
+  expect((await register("delayed", email, "old-password-1")).status).toBe(200)
+  const send = vi.fn(async () => ({ messageId: "mock" }))
+  const transaction = db.transaction!.bind(db)
+  const spy = vi.spyOn(db, "transaction").mockImplementationOnce(async work => {
+    await seedToken("delayed", "latest-link", soon())
+    return transaction(work)
+  })
+  try {
+    const response = await app.request("/api/v2/auth/password-reset/request", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }),
+    }, { ...env, EMAIL: { send } })
+    expect(response.status).toBe(200)
+    expect(spy).toHaveBeenCalled()
+    expect(await db.prepare("SELECT token_hash FROM password_reset_tokens").first())
+      .toEqual({ token_hash: await sha256Hex("latest-link") })
+    expect(send).not.toHaveBeenCalled()
+  } finally { spy.mockRestore() }
+})
+
+it.each(["suppression", "provider failure"])("does not record successful reset delivery after %s", async outcome => {
+  const email = "undelivered@aquilla.app"
+  expect((await register("undelivered", email, "old-password-1")).status).toBe(200)
+  const send = vi.fn(async () => {
+    if (outcome === "provider failure") throw new Error("unavailable")
+    return { messageId: "" }
+  })
+  const response = await app.request("/api/v2/auth/password-reset/request", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }),
+  }, { ...env, EMAIL: { send } })
+  expect(response.status).toBe(200)
+  expect(send).toHaveBeenCalledOnce()
+  expect(await env.AQUILLA_PG.prepare("SELECT description FROM activity_logs WHERE activity_type = 'password_reset_requested'").first())
+    .toEqual({ description: "Password reset email delivery unconfirmed" })
+})

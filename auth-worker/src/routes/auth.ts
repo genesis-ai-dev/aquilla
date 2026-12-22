@@ -1289,7 +1289,7 @@ async function deliverPasswordReset(c: Context<AuthHonoEnv>, email: string, retu
     // send failed must all be indistinguishable from here — see the
     // per-branch notes below.
     const genericResponse = { message: "Password reset link sent to your email" }
-    let user: { id: number; session_version: number; email: string }
+    let user: { id: number; session_version: number; email: string; requested_at: string }
     try {
       // [Pen test] Auth & session mgmt (2026-07-20): this endpoint had no
       // limit on how many reset emails could be triggered for one address —
@@ -1316,10 +1316,10 @@ async function deliverPasswordReset(c: Context<AuthHonoEnv>, email: string, retu
       // from the migration source), returning the generic 200 without ever
       // minting a token or sending the reset email.
       const found = await c.env.AQUILLA_PG.prepare(
-        "SELECT id, session_version, email FROM users WHERE LOWER(email) = LOWER(?) AND NOT password_login_disabled",
+        "SELECT id, session_version, email, statement_timestamp()::text AS requested_at FROM users WHERE LOWER(email) = LOWER(?) AND NOT password_login_disabled",
       )
         .bind(email)
-        .first<{ id: number; session_version: number; email: string }>()
+        .first<{ id: number; session_version: number; email: string; requested_at: string }>()
       if (!found || throttled) {
         // Don't disclose whether the email is registered, and don't disclose
         // that the request was throttled either — same message either way.
@@ -1385,14 +1385,16 @@ async function deliverPasswordReset(c: Context<AuthHonoEnv>, email: string, retu
             // This deferred request may predate a change of email or login
             // method. Leave any newer recovery link intact in that case.
             const current = await tx.prepare(
-              "SELECT username FROM users WHERE id = ? AND email = ? AND session_version = ? AND NOT password_login_disabled",
-            ).bind(user.id, user.email, user.session_version).first<{ username: string }>()
+              `SELECT username FROM users WHERE id = ? AND email = ? AND session_version = ? AND NOT password_login_disabled
+                 AND NOT EXISTS (SELECT 1 FROM password_reset_tokens
+                   WHERE user_id = users.id AND created_at >= ?::timestamptz)`,
+            ).bind(user.id, user.email, user.session_version, user.requested_at).first<{ username: string }>()
             if (!current) return null
             await tx.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(user.id).run()
             await tx.prepare(
-              `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, email_at_issue)
-               VALUES (?, ?, ?, ?)`,
-            ).bind(user.id, tokenHash, expiresAt.toISOString(), user.email).run()
+              `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, email_at_issue, created_at)
+               VALUES (?, ?, ?, ?, ?::timestamptz)`,
+            ).bind(user.id, tokenHash, expiresAt.toISOString(), user.email, user.requested_at).run()
             return current
           })
           if (!issued) return
@@ -1409,14 +1411,16 @@ async function deliverPasswordReset(c: Context<AuthHonoEnv>, email: string, retu
           // whenever the email provider hiccups). The token is already minted and
           // usable via the emailed link regardless of whether the SEND itself
           // succeeds, so a delivery failure shouldn't change the response.
+          let accepted = false
           try {
             // Send to the address of record (user.email), not the requester-typed
             // casing, so the mail always targets the account's canonical email.
             await sendPasswordResetEmail(c.env, user.email, resetUrl)
+            accepted = true
           } catch (err) {
             console.warn("[password-reset] email send failed (non-fatal):", err)
           }
-          await logActivity(db, user.id, "password_reset_requested", "Password reset email sent")
+          await logActivity(db, user.id, "password_reset_requested", accepted ? "Password reset email sent" : "Password reset email delivery unconfirmed")
         })
       } catch (error) {
         console.error("Password reset request error (post-lookup, response unchanged):", error)

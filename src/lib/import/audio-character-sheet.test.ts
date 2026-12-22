@@ -207,6 +207,30 @@ describe("a sheet written in timecode", () => {
   })
 })
 
+describe("one spare line between two matched ones", () => {
+  // The sheet's clock runs `late` seconds behind the file's.
+  const plan = (late: number, maryAt: number) =>
+    planAudioCharacterAssignments({
+      rows: rows(
+        row(`00:16:40.000`, "PETER", "Come."),
+        row(`00:16:45.000`, "", "Rain falls"),
+        row(`00:16:${maryAt}.000`, "MARY", "Yes, Lord."),
+        row(`00:17:00.000`, "PETER", "Go."),
+      ),
+      cues: [cue("come", 1000 - late, "Come."), cue("spare", 1005 - late, "Something else."), cue("go", 1020 - late, "Go.")],
+    })
+
+  it("belongs to the row with no character when that row stands closer, however far the clock is off", () => {
+    for (const late of [0, 1, 3]) expect(plan(late, 52).assignments.map((a) => a.castName)).toEqual(["PETER", "PETER"])
+  })
+
+  it("belongs to the named row when that one stands closer or level", () => {
+    for (const late of [0, 1, 3]) {
+      expect(plan(late, 45).assignments.map((a) => [a.cellId, a.castName])).toContainEqual(["spare", "MARY"])
+    }
+  })
+})
+
 describe("a sheet whose times are frames written as hundredths", () => {
   it("breaks a tie between identical lines with the corrected time", () => {
     // 100.230 is frame 23: the line at 100.958, not the one at 100.0.

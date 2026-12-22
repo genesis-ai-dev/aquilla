@@ -543,6 +543,18 @@ describe("two lines that start at the same moment", () => {
     }
   })
 
+  it("keeps its own line when a named row 84 ms later has a line of its own", () => {
+    const p = planCharacterAssignments({
+      rows: [
+        at10({}),
+        at10({ rowNumber: 3, castName: "ANNA" }),
+        at10({ rowNumber: 4, castName: "MARY", startSec: 10.084 }),
+      ],
+      cells: [...both, { id: "c3", startTime: 10.084 }],
+    })
+    expect(p.assignments.map((a) => [a.cellId, a.castName])).toEqual([["c2", "ANNA"], ["c3", "MARY"]])
+  })
+
   it("never takes a line a named row at that moment needs", () => {
     for (const words of [["Hello.", "We're back.", "Breathe."], ["", "We're back.", "Breathe."], ["", "", ""], ["We're back.", "We're back.", "Breathe."]]) {
       const p = planCharacterAssignments({

@@ -550,7 +550,9 @@ export function planCharacterAssignments({
       const lines = freeAt(row.startSec)
       return row.castName === "" ? lines.filter((c) => !linesWanted.has(wordsOf(c))) : lines
     },
-    (row, r) => near(row, r, DRIFT_MS),
+    // Lines 84 ms apart are ordinary, so a row that far off is waiting for a
+    // line here only when its own moment has none.
+    (row, r) => near(row, r, toleranceMs) || (near(row, r, DRIFT_MS) && freeAt(r.startSec!).length === 0),
   )
 
   const blankRows = rows.filter((r) => r.castName === "").length

@@ -134,7 +134,7 @@ import type { LinkedVideoEmptyState } from "@/lib/editor/linked-video-empty-stat
 import type { LinkedVideoSoundActions } from "@/lib/timeline/video-sound"
 import { CellTtsButton } from "./CellTtsButton"
 import { CellIssuesTab } from "./CellIssuesTab"
-import { BacktranslationPanel } from "./BacktranslationPanel"
+import { LiveBacktranslationPanel } from "./LiveBacktranslationPanel"
 import {
   BacktranslationColumnHeader as BacktranslationColumnHeaderImpl,
   BacktranslationColumnProvider,
@@ -151,7 +151,8 @@ import {
   type BacktranslationActionSource,
   type BacktranslationRecord,
 } from "@/lib/completion/bt-record"
-import { EMPTY_GLOSS_READING, type GlossReading } from "@/lib/completion/gloss-record"
+import { EMPTY_GLOSS_READING } from "@/lib/completion/gloss-record"
+import type { GlossQuery } from "@/lib/completion/fastbt"
 import { ContextualDraftCard } from "./contextual/ContextualDraftCard"
 import { CellActionRail, RailButton, isInteractiveTarget } from "./CellActionRail"
 import { CellFormattingMenu } from "./cell/CellFormattingMenu"
@@ -1143,7 +1144,7 @@ interface EditorTableProps {
   /** The statistical gloss to show for a cell: the contributor's saved
    *  correction when one still describes this text, else the corpus-derived
    *  gloss computed on demand (AQU-1408 §1). */
-  getStatisticalBt?: (translatedText: string, cellId: string) => GlossReading
+  getStatisticalBt?: (translatedText: string, cellId: string) => GlossQuery
   /** AQU-2655: bumps when the debounced corpus behind `getStatisticalBt` and
    *  `getAlignmentModel` changes. They read it at call time, so their identity
    *  no longer says so. */
@@ -3728,6 +3729,9 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     addConceptBlockedReason,
     canApproveConcept,
     revealRowForPlayback,
+    fastIsoSpansByCellId,
+    fastIsoIssuesByCellId,
+    fastIsoBreakdownByCellId,
   ])
   const listExtraData = useMemo(
     () => ({ cellStoreVersion, renderListItem }),
@@ -5086,7 +5090,7 @@ interface MemoizedRowProps {
   onSaveBacktranslation?: (cell: CellData, btText: string, polished: boolean) => void
   onSaveGloss?: (cell: CellData, glossText: string) => void
   onSaveCellLabel?: (cell: CellData, label: string | null) => void
-  getStatisticalBt?: (translatedText: string, cellId: string) => GlossReading
+  getStatisticalBt?: (translatedText: string, cellId: string) => GlossQuery
   /** AQU-2654: bumps when the workspace replaces `getStatisticalBt` or
    *  `getAlignmentModel` (both identity-stable here). */
   btGettersSignal?: ChangeSignal
@@ -5667,7 +5671,7 @@ interface EditorRowProps {
   onSaveBacktranslation?: (cell: CellData, btText: string, polished: boolean) => void
   onSaveGloss?: (cell: CellData, glossText: string) => void
   onSaveCellLabel?: (cell: CellData, label: string | null) => void
-  getStatisticalBt?: (translatedText: string, cellId: string) => GlossReading
+  getStatisticalBt?: (translatedText: string, cellId: string) => GlossQuery
   /** AQU-2654: see `MemoizedRowProps.btGettersSignal`. */
   btGettersSignal?: ChangeSignal
   getFootnoteDetails: (cellId: string) => CellFootnoteDetails
@@ -6647,11 +6651,9 @@ function EditorRow({
   const onPullAgainForCell = subtitleChanged && pullLinkedText && editable ? () => pullLinkedText.pullAgain(cell.id) : undefined
   // AQU-2426: a line of source audio (never a take) can be split into lines,
   // and a whole recording over about a minute says it isn't split yet.
-  const sourceLine = useMemo(
-    () => (splitLines ? sourceRecordingLine(cell) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the line's clip and window
-    [splitLines, cell.medium, cell.selectedAudioId, cell.attachments, cell.startTime, cell.endTime, cell.fileId, cell.id],
-  )
+  // Not a hand-written memo: one narrower than `cell` needs a lint suppression,
+  // and a suppressed hooks rule stops the React Compiler compiling the whole row.
+  const sourceLine = splitLines ? sourceRecordingLine(cell) : null
   const showSplitNotice = needsSplitNotice(sourceLine)
   const splitIntoLines = splitLines?.canSplit && sourceLine?.readable
     ? () => splitLines.onSplitIntoLines(cell.id, "pauses", cell)
@@ -7705,7 +7707,7 @@ function EditorRow({
       })
       return false
     }
-  }, [editable, canValidate, project, cell.fileId, cell.id, cell.targetEventId, cell.translated, cell.translatedHtml, cell.originalHtml, cell.metadata, cell.sourceEventId, username, activeLane, onCellCommitted, getPendingTargetEventId, reservePendingTargetCommit, onOptimisticEdit, idmlConfiguration, t, settleOwedRepetitions, settleTextStep])
+  }, [editable, canValidate, project, cell.fileId, cell.id, cell.targetEventId, cell.translated, cell.translatedHtml, cell.originalHtml, cell.metadata, cell.sourceEventId, cell.sourceContentHash, username, activeLane, onCellCommitted, getPendingTargetEventId, reservePendingTargetCommit, onOptimisticEdit, idmlConfiguration, t, settleOwedRepetitions, settleTextStep])
 
   // The drag hook holds these two through refs; set them after each commit.
   useLayoutEffect(() => {
@@ -7897,7 +7899,7 @@ function EditorRow({
       return false
     })
     session.writes.push(write)
-  }, [canEditSourceForCell, project.id, project.syncRole?.level, cell, username, onCellCommitted, t])
+  }, [canEditSourceForCell, project, cell, username, onCellCommitted, t])
 
   // Decision 11: the session becomes ONE Undo step once the source editor
   // closes, after its saves are queued (so the step knows every head they made).
@@ -8475,11 +8477,16 @@ function EditorRow({
       : ""
   const { setTrim: setRailTrim } = audioController
   const railPlaying = audioController.isPlaying
-  useEffect(() => {
+  const applyRailWindow = useStableCallback(() => {
     if (railSectionWindow) setRailTrim(railSectionWindow.start, railSectionWindow.end)
     else if (takeWindow) setRailTrim(takeWindow.start, takeWindow.end, takeWindow.gaps)
     else setRailTrim(null, null)
-  }, [railWindowKey, setRailTrim]) // eslint-disable-line react-hooks/exhaustive-deps -- railWindowKey stands for both windows
+  })
+  // railWindowKey stands for both windows: the trim is set again when one of
+  // them moves, not when a render rebuilds an equal one.
+  useEffect(() => {
+    applyRailWindow()
+  }, [railWindowKey, setRailTrim, applyRailWindow])
   const cellForGeneratedVoice = useMemo(() => ({
     metadata: {
       attachments: cell.attachments,
@@ -8929,7 +8936,7 @@ function EditorRow({
   // ── BT tab: statistical gloss is computed while the tab is open so the
   // live "as you translate" check and AI-vs-pairs disagreement can render
   // without waiting on a collapsed expander.
-  const glossReading = useMemo((): GlossReading => {
+  const glossReading = useMemo((): GlossQuery => {
     if (!detailPanelOpen || expansionTab !== "backtranslation" || !visibleTranslated.trim()) {
       return EMPTY_GLOSS_READING
     }
@@ -11016,16 +11023,14 @@ function EditorRow({
               label: t("editor.bt.label"),
               attentionDot: isBtStale ? "amber" : undefined,
               renderContent: () => (
-                <BacktranslationPanel
+                <LiveBacktranslationPanel
                   cell={cell}
                   visibleTranslated={visibleTranslated}
                   editable={editable}
                   isBacktranslationConfigured={isBacktranslationConfigured}
                   isBacktranslating={isBacktranslating}
                   backtranslationError={backtranslationError}
-                  statisticalGloss={glossReading.text}
-                  glossCorrected={glossReading.corrected}
-                  glossStale={glossReading.stale === true}
+                  query={glossReading}
                   alignmentOpen={btAlignmentOpen}
                   onAlignmentOpenChange={setBtAlignmentOpen}
                   alignmentModel={alignmentModelForExpansion}

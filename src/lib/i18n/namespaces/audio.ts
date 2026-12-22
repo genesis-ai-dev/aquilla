@@ -441,6 +441,8 @@ export const audio = defineNamespace({
     "audio.library.customEngineLabel": "Custom",
     "audio.library.trainingEngineLabel": "Training",
     "audio.library.trainingFailedLabel": "Training failed",
+    // AQU-3007: export a voice's settings to a .txt file.
+    "audio.library.exportSettings": "Export settings…",
 
     // A plain "Replace" button (GenerateOverwriteDialog, onboarding's saved
     // key, the Clone voice tab's clip).

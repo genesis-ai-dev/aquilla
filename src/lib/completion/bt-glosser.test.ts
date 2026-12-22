@@ -6,6 +6,7 @@ import {
   type BtSeed,
 } from "./bt-glosser"
 import type { AlignmentSeed } from "./interlinear"
+import { createFastBtModel } from "./fastbt-model"
 
 // ── Deterministic gloss on known pairs ───────────────────────────────────────
 
@@ -393,6 +394,19 @@ describe("buildGlosser — frequency normalization (AQU-203)", () => {
     },
   ]
 
+  it("keeps the AQU-203 content word ahead of function words in FastBT", async () => {
+    const model = createFastBtModel({ pairs: corpus, seeds: [] })
+    try {
+      expect((await model.predict("Dios", "new"))?.text).toBe("god")
+      const result = await model.predict(corpus[0].target, "new")
+      const words = result!.text.split(/\s+/)
+      expect(words).toContain("god")
+      expect(words.filter(w => w === "the").length).toBeLessThan(words.length / 3)
+    } finally {
+      model.dispose()
+    }
+  })
+
   it("glosses a content word to its aligned source, not to the most frequent function word", () => {
     const glosser = buildGlosser(corpus)
     // "dios" co-occurs with "god" in 5 pairs and with "the" in 4 — but "the"
@@ -613,12 +627,19 @@ describe("buildGlosser — pointed scripts tokenize at word level (AQU-1190)", (
   const HEBREW = "בְּרֵאשִׁית בָּרָא אֱלֹהִים"
   const [BERESHIT, BARA, ELOHIM] = HEBREW.split(" ")
 
-  it("glosses a pointed-Hebrew target one word per word, not one per consonant", () => {
-    const glosser = buildGlosser([
+  it("glosses a pointed-Hebrew target one word per word, not one per consonant", async () => {
+    const pairs = [
       { source: "in the beginning", target: BERESHIT },
       { source: "created", target: BARA },
       { source: "God", target: ELOHIM },
-    ])
+    ]
+    const glosser = buildGlosser(pairs)
+    const model = createFastBtModel({ pairs, seeds: [] })
+    try {
+      expect((await model.predict(`${BARA} ${ELOHIM}`, "new"))?.text).toBe("created god")
+    } finally {
+      model.dispose()
+    }
     // Shredding the target produced a gloss token per consonant — five for
     // these two words — so the assertion that matters is the exact string.
     expect(glosser.gloss(`${BARA} ${ELOHIM}`)).toBe("created god")

@@ -132,7 +132,7 @@ import type { LinkedVideoEmptyState } from "@/lib/editor/linked-video-empty-stat
 import type { LinkedVideoSoundActions } from "@/lib/timeline/video-sound"
 import { CellTtsButton } from "./CellTtsButton"
 import { CellIssuesTab } from "./CellIssuesTab"
-import { BacktranslationPanel } from "./BacktranslationPanel"
+import { LiveBacktranslationPanel } from "./LiveBacktranslationPanel"
 import {
   BacktranslationColumnHeader as BacktranslationColumnHeaderImpl,
   BacktranslationColumnProvider,
@@ -149,7 +149,8 @@ import {
   type BacktranslationActionSource,
   type BacktranslationRecord,
 } from "@/lib/completion/bt-record"
-import { EMPTY_GLOSS_READING, type GlossReading } from "@/lib/completion/gloss-record"
+import { EMPTY_GLOSS_READING } from "@/lib/completion/gloss-record"
+import type { GlossQuery } from "@/lib/completion/fastbt"
 import { ContextualDraftCard } from "./contextual/ContextualDraftCard"
 import { CellActionRail, RailButton, isInteractiveTarget } from "./CellActionRail"
 import { CellFormattingMenu } from "./cell/CellFormattingMenu"
@@ -1140,7 +1141,7 @@ interface EditorTableProps {
   /** The statistical gloss to show for a cell: the contributor's saved
    *  correction when one still describes this text, else the corpus-derived
    *  gloss computed on demand (AQU-1408 §1). */
-  getStatisticalBt?: (translatedText: string, cellId: string) => GlossReading
+  getStatisticalBt?: (translatedText: string, cellId: string) => GlossQuery
   /** AQU-2655: bumps when the debounced corpus behind `getStatisticalBt` and
    *  `getAlignmentModel` changes. They read it at call time, so their identity
    *  no longer says so. */
@@ -5058,7 +5059,7 @@ interface MemoizedRowProps {
   onSaveBacktranslation?: (cell: CellData, btText: string, polished: boolean) => void
   onSaveGloss?: (cell: CellData, glossText: string) => void
   onSaveCellLabel?: (cell: CellData, label: string | null) => void
-  getStatisticalBt?: (translatedText: string, cellId: string) => GlossReading
+  getStatisticalBt?: (translatedText: string, cellId: string) => GlossQuery
   /** AQU-2654: bumps when the workspace replaces `getStatisticalBt` or
    *  `getAlignmentModel` (both identity-stable here). */
   btGettersSignal?: ChangeSignal
@@ -5639,7 +5640,7 @@ interface EditorRowProps {
   onSaveBacktranslation?: (cell: CellData, btText: string, polished: boolean) => void
   onSaveGloss?: (cell: CellData, glossText: string) => void
   onSaveCellLabel?: (cell: CellData, label: string | null) => void
-  getStatisticalBt?: (translatedText: string, cellId: string) => GlossReading
+  getStatisticalBt?: (translatedText: string, cellId: string) => GlossQuery
   /** AQU-2654: see `MemoizedRowProps.btGettersSignal`. */
   btGettersSignal?: ChangeSignal
   getFootnoteDetails: (cellId: string) => CellFootnoteDetails
@@ -8889,7 +8890,7 @@ function EditorRow({
   // ── BT tab: statistical gloss is computed while the tab is open so the
   // live "as you translate" check and AI-vs-pairs disagreement can render
   // without waiting on a collapsed expander.
-  const glossReading = useMemo((): GlossReading => {
+  const glossReading = useMemo((): GlossQuery => {
     if (!detailPanelOpen || expansionTab !== "backtranslation" || !visibleTranslated.trim()) {
       return EMPTY_GLOSS_READING
     }
@@ -10944,16 +10945,14 @@ function EditorRow({
               label: t("editor.bt.label"),
               attentionDot: isBtStale ? "amber" : undefined,
               renderContent: () => (
-                <BacktranslationPanel
+                <LiveBacktranslationPanel
                   cell={cell}
                   visibleTranslated={visibleTranslated}
                   editable={editable}
                   isBacktranslationConfigured={isBacktranslationConfigured}
                   isBacktranslating={isBacktranslating}
                   backtranslationError={backtranslationError}
-                  statisticalGloss={glossReading.text}
-                  glossCorrected={glossReading.corrected}
-                  glossStale={glossReading.stale === true}
+                  query={glossReading}
                   alignmentOpen={btAlignmentOpen}
                   onAlignmentOpenChange={setBtAlignmentOpen}
                   alignmentModel={alignmentModelForExpansion}

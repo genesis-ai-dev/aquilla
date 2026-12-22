@@ -44,10 +44,22 @@ export interface SplitParallels {
   similar: ParallelMatch[]
 }
 
-export function splitParallels(matches: readonly ParallelMatch[]): SplitParallels {
+/** How many verses that are not near-copies the panel lists. The server sends
+ *  more than this when the closest ones have no translation, so that "only
+ *  translated" still has this many to show. */
+export const SIMILAR_SHOWN = 5
+
+export function splitParallels(
+  matches: readonly ParallelMatch[],
+  { translatedOnly = false }: { translatedOnly?: boolean } = {},
+): SplitParallels {
   const parallels: ParallelMatch[] = []
   const similar: ParallelMatch[] = []
-  for (const match of matches) (match.similarity >= PARALLEL_FLOOR ? parallels : similar).push(match)
+  for (const match of matches) {
+    if (translatedOnly && comparableTranslation(match.targetText) === "") continue
+    if (match.similarity >= PARALLEL_FLOOR) parallels.push(match)
+    else if (similar.length < SIMILAR_SHOWN) similar.push(match)
+  }
   return { parallels, similar }
 }
 

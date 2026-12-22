@@ -729,3 +729,28 @@ it.each(["expired", "revoked", "next milestone"])("ignores an outdated advance d
   expect(response.status).toBe(200)
   expect(await read()).toEqual(current)
 })
+
+it("keeps a missed seven-day banner available between milestones without adding email or repeating a dismissal", async () => {
+  await seedUser(1, "alice")
+  const headers = authHeader(await jwtFor("alice"))
+  const read = async () => (await app.request("/api/v2/credentials/next-expiry", { headers }, env)).json()
+  const db = env.AQUILLA_PG
+  const expiresAt = new Date(Date.now() + 4 * 86400_000).toISOString()
+  const { credential } = await (await mint("alice", { name: "integration", mode: "ask", expiresAt })).json() as CreateResponse
+  await db.prepare("UPDATE api_credentials SET created_at = now() - interval '86 days'").run()
+  await db.prepare("UPDATE users SET email_verified_at = NULL").run()
+  expect(await read()).toMatchObject({ next: { id: credential.id, days: 7, expiresAt } })
+  await db.prepare("UPDATE users SET email = 'owner@aquilla.app', email_verified_at = now()").run()
+  const send = vi.fn(async () => ({ messageId: "mock" }))
+  await sendTokenExpiryReminders({ ...env, ENVIRONMENT: "production", WRANGLER_LOCAL: "0", EMAIL: { send } })
+  expect(send).not.toHaveBeenCalled()
+  const response = await app.request("/api/v2/credentials/dismiss-notices", {
+    headers, method: "POST", body: JSON.stringify({ ids: [], upcoming: { id: credential.id, days: 7 } }),
+  }, env)
+  expect(response.status).toBe(200)
+  expect(await read()).toEqual({ next: null })
+  await db.prepare("UPDATE token_reminder_state SET dismissed_at = now() - interval '25 hours'").run()
+  expect(await read()).toEqual({ next: null })
+  await db.prepare("UPDATE api_credentials SET expires_at = now() + interval '12 hours'").run()
+  expect(await read()).toMatchObject({ next: { id: credential.id, days: 1 } })
+})

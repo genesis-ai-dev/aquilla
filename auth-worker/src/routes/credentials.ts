@@ -316,11 +316,14 @@ credentials.post("/:id/acknowledgement", authMiddleware, zValidator("json", z.ob
   return row ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404)
 })
 
-// Use the same 24-hour advance windows for reads and dismissals. An old
-// seven-day banner must never snooze a one-day or already-expired notice.
+// Keep an undismissed seven-day banner available until the one-day milestone,
+// including for owners who were away during the email window. A short-lived
+// token created after that window never had a seven-day reminder to retain.
+// Reads and dismissals must agree on which milestone is current.
 const advanceWindow = `CASE
   WHEN c.expires_at > now() AND c.expires_at <= now() + interval '24 hours' THEN 1
-  WHEN c.expires_at > now() + interval '144 hours' AND c.expires_at <= now() + interval '168 hours' THEN 7
+  WHEN c.expires_at > now() + interval '24 hours' AND c.expires_at <= now() + interval '168 hours'
+    AND c.created_at < c.expires_at - interval '144 hours' THEN 7
 END`
 
 // A dismissed expiry can reopen on failed use. Match the version the user

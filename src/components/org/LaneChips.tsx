@@ -26,6 +26,8 @@ export interface LaneChipsProps {
   defaultLaneLabel: string
   /** Max chips shown before collapsing into a "+N" overflow. */
   maxVisible?: number
+  /** No progress bar in the chip: name and percentage only (narrow tablets, q328). */
+  compact?: boolean
   /** When set, the "+N" overflow becomes a button that expands the row. */
   onOverflowClick?: () => void
   className?: string
@@ -35,10 +37,12 @@ function LaneChip({
   projectId,
   lane,
   defaultLaneLabel,
+  compact = false,
 }: {
   projectId: string
   lane: PortfolioLane
   defaultLaneLabel: string
+  compact?: boolean
 }) {
   const t = useT()
   const { count } = useFormat()
@@ -79,7 +83,7 @@ function LaneChip({
             total: 100,
           })}
           height={6}
-          className="w-8 shrink-0"
+          className={compact ? "hidden" : "w-8 shrink-0"}
         />
         <span className="shrink-0 tabular-nums text-muted-foreground">{pctDisplay}</span>
       </span>
@@ -92,6 +96,7 @@ export function LaneChips({
   lanes,
   defaultLaneLabel,
   maxVisible = 3,
+  compact = false,
   onOverflowClick,
   className,
 }: LaneChipsProps) {
@@ -107,6 +112,7 @@ export function LaneChips({
           projectId={projectId}
           lane={lane}
           defaultLaneLabel={defaultLaneLabel}
+          compact={compact}
         />
       ))}
       {overflow > 0 &&

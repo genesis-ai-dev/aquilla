@@ -12,7 +12,7 @@ import { exportConceptsCsv, importConceptsCsv } from "@/lib/terminology/csv"
 import { progressRowsToCsv } from "@/lib/progress/progress-csv"
 import { planRowsToCsv } from "@/lib/progress/plan-csv"
 import { commentThreadsToCsv } from "@/lib/comments/comments-csv"
-import { buildManifestCsv } from "@/lib/export/audio-per-line"
+import { manifestCsv, notExportedCsv, sharedLinesCsv } from "@/lib/export/as-heard/write"
 import { applyDeclarativeRecipe } from "@/lib/import/ai-recipe"
 import type { CellData } from "@/hooks/useCells"
 import { parseCsvBilingual, parseCsvRows } from "./csv-bilingual"
@@ -50,8 +50,12 @@ describe("q124: every CSV/TSV exporter's header row is recognised as ours", () =
       "progress CSV": progressRowsToCsv([]),
       "plan CSV": planRowsToCsv([], 0),
       "comments CSV": commentThreadsToCsv([]),
-      "per-line audio manifest": buildManifestCsv([], false),
-      "per-line audio manifest, with tracks": buildManifestCsv([], true),
+      "audio manifest": manifestCsv([], { trackColumn: false }),
+      "audio manifest, with tracks": manifestCsv([], { trackColumn: true }),
+      "audio manifest, Clips": manifestCsv([], { trackColumn: false, alsoLines: true }),
+      "audio manifest, Clips with tracks": manifestCsv([], { trackColumn: true, alsoLines: true }),
+      "audio shared lines": sharedLinesCsv([]),
+      "audio not exported": notExportedCsv([]),
     }
     for (const [name, text] of Object.entries(outputs)) {
       expect(isOurExportHeader(firstRow(text)), name).toBe(true)

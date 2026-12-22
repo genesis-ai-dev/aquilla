@@ -23,7 +23,7 @@ importers:
     dependencies:
       '@aiden0z/pptx-renderer':
         specifier: 1.4.0
-        version: 1.4.0
+        version: 1.4.0(pdfjs-dist@6.5.438)
       '@aquilla/idml-roundtrip':
         specifier: workspace:2.0.3
         version: link:packages/idml-roundtrip
@@ -42,6 +42,12 @@ importers:
       '@fontsource-variable/geist':
         specifier: ^5.3.0
         version: 5.3.0
+      '@frontierrnd/translation-consistency':
+        specifier: ^2.1.0
+        version: 2.1.0
+      '@frontierrnd/translation-naturalness':
+        specifier: ^1.0.1
+        version: 1.0.1
       '@huggingface/transformers':
         specifier: ^4.3.2
         version: 4.3.2(@types/node@26.6.6)
@@ -129,6 +135,9 @@ importers:
       cmdk:
         specifier: ^1.1.1
         version: 1.1.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      comlink:
+        specifier: 4.4.2
+        version: 4.4.2
       date-fns:
         specifier: ^4.4.0
         version: 4.4.0
@@ -138,6 +147,9 @@ importers:
       dompurify:
         specifier: ^3.4.17
         version: 3.4.17
+      fast-backtranslation:
+        specifier: ^1.0.0
+        version: 1.0.0
       hls.js:
         specifier: ^1.7.4
         version: 1.7.4
@@ -204,6 +216,9 @@ importers:
       uuid:
         specifier: ^14.0.3
         version: 14.0.3
+      wasm-media-encoders:
+        specifier: 0.7.0
+        version: 0.7.0
       webm-muxer:
         specifier: ^5.1.4
         version: 5.1.4
@@ -1023,6 +1038,12 @@ packages:
 
   '@fontsource-variable/geist@5.3.0':
     resolution: {integrity: sha512-j0m+vLQuG5XAYoHtGCVu0spvlGreR3EzpECUVzkFmI1mTVnAO38l/NEPDCFgZ177JxzYJCLSmTQibIiYPilGrA==}
+
+  '@frontierrnd/translation-consistency@2.1.0':
+    resolution: {integrity: sha512-4Tp7B1l2rAiL4hMMy+/3rNJ4A7Y9kU4pXbJ5aBLO29UTx8oC09f02LJqc+MxcGdknQdj9UhEe+/foJnhsr3hUg==}
+
+  '@frontierrnd/translation-naturalness@1.0.1':
+    resolution: {integrity: sha512-HgowK7U1zVpBewVpPmWmNtWHTOHdhBp6PTvs6NPoIVHJqbafcxC5HtZTo23fBMmoMrxhjh50Xq8KH9+YChzg/g==}
 
   '@huggingface/jinja@0.5.11':
     resolution: {integrity: sha512-YzEzwM5oQf4r0vs7ifWQ+yuVR1YkAHrjERQ+a8WRsStHHp4NRBg+NesjiFc+X2AFUpRvvrIeHDS1xFy9jY/IjQ==}
@@ -2413,6 +2434,9 @@ packages:
     peerDependencies:
       '@svta/cml-utils': 1.0.1
 
+  '@swc/helpers@0.5.24':
+    resolution: {integrity: sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg==}
+
   '@tailwindcss/node@4.3.5':
     resolution: {integrity: sha512-yT53FzV4ke0cr/BguDxhWMpm5MJu1O2muzk+tKw6lKHjODAsYArBbWwFbJiaksfzFv1tpkO9QHGzmfs1hJT66g==}
 
@@ -3769,6 +3793,9 @@ packages:
   color-name@1.1.4:
     resolution: {integrity: sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA==}
 
+  comlink@4.4.2:
+    resolution: {integrity: sha512-OxGdvBmJuNKSCMO4NTl1L47VRp6xn2wG4F/2hYzB6tiCb709otOxtEYCSvK80PtjODfXXZu8ds+Nw5kVCjqd2g==}
+
   comma-separated-tokens@2.0.3:
     resolution: {integrity: sha512-Fu4hJdvzeylCfQPp9SGWidpzrMs7tTrlu6Vb8XGaRGck8QSNZJJp538Wrb60Lax4fPwR64ViY468OIUTbRlGZg==}
 
@@ -4266,6 +4293,9 @@ packages:
   fake-indexeddb@6.2.7:
     resolution: {integrity: sha512-g0ghQ+BmU3CSZaHup5FigEAAtCmtNyxkrmID7OAeK2qONHghw1aQ2l2T1RxmfhP1H1tEXVRWArUTGVCk5832ww==}
     engines: {node: '>=18'}
+
+  fast-backtranslation@1.0.0:
+    resolution: {integrity: sha512-Ka5cbAUh4ks4oyCqIjS2AfTE+8UCDXzPWkFwRcmx9x3sXXVxNYKbUROfwXFQp0pXE7NrgVuqwBRZEDMUqbO1NQ==}
 
   fast-check@3.23.2:
     resolution: {integrity: sha512-h5+1OzzfCC3Ef7VbtKdcv7zsstUQwUDlYpUTvjeUsJAssPgLn7QzbboPtL5ro04Mq0rPOsMzl7q5hIbRs2wD1A==}
@@ -6735,6 +6765,10 @@ packages:
     engines: {node: '>=10'}
     hasBin: true
 
+  wasm-media-encoders@0.7.0:
+    resolution: {integrity: sha512-Sp4wUasgxOK/IFfNhpon6LQQgYGwtpxyV4isjGIe1rvhnJL3w2KYr4f+CdqDNtGPDcgCDRY+uBanVfSx6Si0WQ==}
+    engines: {node: '>= 10'}
+
   wcwidth@1.0.1:
     resolution: {integrity: sha512-XHPEwS0q6TaxcvG85+8EYkbiCux2XtWG2mkc47Ng2A77BQu9+DqIOJldST4HgPkuea7dvKSj5VgX3P1d4rW8Tg==}
 
@@ -6982,11 +7016,13 @@ snapshots:
 
   '@adobe/css-tools@4.5.0': {}
 
-  '@aiden0z/pptx-renderer@1.4.0':
+  '@aiden0z/pptx-renderer@1.4.0(pdfjs-dist@6.5.438)':
     dependencies:
       echarts: 6.1.0
       jszip: 3.10.2
       mtx-decompressor: 1.9.0
+    optionalDependencies:
+      pdfjs-dist: 6.5.438
 
   '@babel/code-frame@7.29.7':
     dependencies:
@@ -7605,6 +7641,10 @@ snapshots:
   '@floating-ui/utils@0.2.12': {}
 
   '@fontsource-variable/geist@5.3.0': {}
+
+  '@frontierrnd/translation-consistency@2.1.0': {}
+
+  '@frontierrnd/translation-naturalness@1.0.1': {}
 
   '@huggingface/jinja@0.5.11': {}
 
@@ -8901,6 +8941,8 @@ snapshots:
   '@svta/cml-xml@1.0.1(@svta/cml-utils@1.0.1)':
     dependencies:
       '@svta/cml-utils': 1.0.1
+
+  '@swc/helpers@0.5.24': {}
 
   '@tailwindcss/node@4.3.5':
     dependencies:
@@ -10388,6 +10430,8 @@ snapshots:
 
   color-name@1.1.4: {}
 
+  comlink@4.4.2: {}
+
   comma-separated-tokens@2.0.3: {}
 
   commander@11.1.0: {}
@@ -10983,6 +11027,8 @@ snapshots:
   extend@3.0.2: {}
 
   fake-indexeddb@6.2.7: {}
+
+  fast-backtranslation@1.0.0: {}
 
   fast-check@3.23.2:
     dependencies:
@@ -13849,6 +13895,10 @@ snapshots:
       debug: 4.4.3(supports-color@8.1.1)
     transitivePeerDependencies:
       - supports-color
+
+  wasm-media-encoders@0.7.0:
+    dependencies:
+      '@swc/helpers': 0.5.24
 
   wcwidth@1.0.1:
     dependencies:

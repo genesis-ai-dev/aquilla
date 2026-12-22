@@ -87,11 +87,19 @@ export class SyncClient {
   upsertProject(b: { projectId: string; name: string; orgId: number; ownerUserId: number; teamId: number | null }): Promise<void> {
     return this.json<unknown>("/migrate/project", { method: "POST", body: JSON.stringify(b) }).then(() => undefined)
   }
-  async ingest(projectId: string, events: IngestEvent[], eventsOnly = false): Promise<{ status: number; ms: number; accepted: number }> {
+  async ingest(
+    projectId: string,
+    events: IngestEvent[],
+    eventsOnly = false,
+    laneLanguages?: { source?: string; target?: string },
+  ): Promise<{ status: number; ms: number; accepted: number }> {
     const t0 = Date.now()
     const res = await retryingFetch(`${this.base}/migrate/ingest`, {
       method: "POST", headers: this.headers(),
-      body: JSON.stringify({ projectId, events, eventsOnly, deferFileCounters: true }),
+      body: JSON.stringify({
+        projectId, events, eventsOnly, deferFileCounters: true,
+        ...(laneLanguages ? { laneLanguages } : {}),
+      }),
     }, this.retry)
     const { accepted } = (await res.json()) as { accepted: number }
     return { status: res.status, ms: Date.now() - t0, accepted }

@@ -13,6 +13,33 @@ const cell = (o: Partial<CellData>): CellData =>
 // (2026-08-07): the pill row's copy and styling are the contract several
 // browser passes read — testids and wording must not drift.
 describe("TimelineTimingRow", () => {
+  // AQU-2498 (review, Nov 9): left out of the timeline's left-to-right pin
+  // (AQU-2340), the readout followed `<html dir="rtl">`, and after an Arabic
+  // label ("المصدر:") the browser reads the digits as Arabic numbers, so a
+  // range read end-first: 0:08.8–0:04.5. Each range is its own left-to-right
+  // run; the labels and the row keep the interface's direction.
+  it("in a right-to-left interface, keeps each time range left to right and its label outside it", () => {
+    document.documentElement.dir = "rtl"
+    try {
+      render(
+        <TimelineTimingRow
+          cell={cell({ original: "x", startTime: 4.5, endTime: 8.8 })}
+          chipStats={{
+            kind: "dubbing", startSec: 4.5, endSec: 8.5, durationSec: 4, pieces: 2,
+            startDiffSec: 0, endDiffSec: 0.6, durationDiffSec: 0.6,
+            headOverlapSec: null, tailOverlapSec: null,
+          }}
+        />,
+      )
+      const detail = screen.getByTestId("tl-detail")
+      expect(detail.closest("[dir]")?.getAttribute("dir")).toBe("rtl")
+      const ranges = Array.from(detail.querySelectorAll('[dir="ltr"]')).map((el) => el.textContent)
+      expect(ranges).toEqual(["0:04.5–0:08.8", "0:04.5–0:08.5"])
+    } finally {
+      document.documentElement.dir = ""
+    }
+  })
+
   it("labels the pills Source/Target/Diff and shows range + duration for both sides", () => {
     render(
       <TimelineTimingRow
@@ -24,7 +51,7 @@ describe("TimelineTimingRow", () => {
         }}
       />,
     )
-    expect(screen.getByText(/Source: 0:10\.0–0:15\.0 \| 5\.0s/)).toBeInTheDocument()
+    expect(screen.getByTestId("tl-detail-src-range")).toHaveTextContent(/^Source: 0:10\.0–0:15\.0 \| 5\.0s$/)
     expect(screen.getByTestId("tl-detail-dub-range")).toHaveTextContent("Target: 0:10.0–0:14.3")
     expect(screen.getByTestId("tl-detail-duration")).toHaveTextContent("4.3s")
     expect(screen.getByTestId("tl-detail-diff")).toHaveTextContent("Diff: +0.7s")

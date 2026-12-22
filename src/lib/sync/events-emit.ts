@@ -14,12 +14,15 @@
  * directly.
  */
 
+import type { GainPoint } from "@/lib/audio/volume-line"
 import { v7 as uuidv7 } from "uuid"
 import { enqueueOutboxEvent, enqueueOutboxEvents, type EnqueueBatchOptions } from "./outbox"
 import { getCqrsOutboxBridge } from "./cqrs-bridge"
+import { injectOptimisticAudioVote } from "@/lib/audio/audio-attachments-bus"
 import { noteLocalTakeChange } from "@/lib/audio/local-take-changes"
 import { canAttachSourceAudio, canImportSourceFiles, canPerform, floorKindFor, importDenialFloor, requiredRoleFor, ROLE, SOURCE_AUDIO_ATTACH_FLOOR } from "./role-policy"
-import type { ConceptExternalIds, TermRendering, TermMatchOptions } from "@/lib/terminology/types"
+import type { ConceptExternalIds, ConceptPronunciation, TermRendering, TermMatchOptions } from "@/lib/terminology/types"
+import { hasPronunciation } from "@/lib/terminology/pronunciation"
 import {
   OUTBOX_SCHEMA_VERSION,
   type OutboxEventKind,
@@ -361,6 +364,8 @@ export interface CellCommitInput {
   parentId: string | null
   /** AD-9 staleness pin: source row's `event_id`. Null for target-owned cells. */
   sourceEventId?: string | null
+  /** AQU-2459 Phase B: 122-bit source content hash observed at commit time. */
+  sourceContentHash?: string | null
   /**
    * AQU-538 / AQU-1902: the target lane this commit addresses — REQUIRED. `''`
    * names only a legacy project's default lane row (or a project with no target
@@ -438,6 +443,9 @@ function targetCellCommitEventInput(
       ...(input.valueHtml !== undefined ? { valueHtml: input.valueHtml } : {}),
       ...(input.sourceEventId !== undefined
         ? { sourceEventId: input.sourceEventId }
+        : {}),
+      ...(input.sourceContentHash !== undefined
+        ? { sourceContentHash: input.sourceContentHash }
         : {}),
       ...targetLaneFields(input),
       ...(input.aiSuggestion ? { ai_suggestion: true } : {}),
@@ -804,6 +812,9 @@ export interface CellAudioAttachInput {
   slot: string
   mimeType?: string
   voiceId?: string
+  /** AQU-2698: the model that made this take's audio (an ElevenLabs model id).
+   *  Sent when the take is made; a re-attach leaves it out and the stored one stays. */
+  voiceModel?: string
   referenceAudioId?: string
   durationMs?: number
   /** AQU-646 round 8: the take's PERMANENT display name ("Take 3"). Omitted
@@ -842,6 +853,8 @@ export interface CellAudioAttachInput {
    *  Only the transcription path sends it; the server keeps it through corrections. */
   asr?: { text: string; model: string }
   /** Provenance of an AI cleanup. New timings without it clear the server's mark. */
+  /** AQU-2733: these timings are a person's own words (a transcript save). */
+  byPerson?: boolean
   transcriptAi?: { model: string; at: number; changes: number }
   /** AQU-2327: a Station version's changes and lines, for its History row. */
   versionChanges?: VersionChanges
@@ -885,8 +898,13 @@ function playedDuration(input: CellAudioAttachInput): { durationMs?: number } {
   return { durationMs: end - start }
 }
 
-export async function emitCellAudioAttach(input: CellAudioAttachInput): Promise<string> {
-  const analytics = posthog.scope(undefined, input.author)
+/**
+ * AQU-2837: the event `emitCellAudioAttach` writes, for a caller that queues
+ * several in one batch (`enqueueEvents`, all or nothing). Refuses a source
+ * clip below Project Lead, as the emitter does. The caller then runs
+ * `afterCellAudioAttach` for each, once the batch is queued.
+ */
+export function cellAudioAttachEvent(input: CellAudioAttachInput): BuildEventInput<"cell.audio.attach"> {
   // AQU-1565 follow-up: the server refuses `role: "source"` below Project Lead
   // (authorize.ts). Refuse it here too, before the outbox, so a certain 403
   // never sits in the durable queue.
@@ -894,7 +912,7 @@ export async function emitCellAudioAttach(input: CellAudioAttachInput): Promise<
   if (input.role === "source" && !canAttachSourceAudio(roleLevel)) {
     throw new InsufficientRoleError("cell.audio.attach", roleLevel ?? 0, SOURCE_AUDIO_ATTACH_FLOOR)
   }
-  const { eventId } = await enqueueEvent({
+  return {
     kind: "cell.audio.attach",
     projectId: input.projectId,
     fileId: input.fileId,
@@ -907,6 +925,7 @@ export async function emitCellAudioAttach(input: CellAudioAttachInput): Promise<
       slot: input.slot,
       ...(input.mimeType !== undefined ? { mimeType: input.mimeType } : {}),
       ...(input.voiceId !== undefined ? { voiceId: input.voiceId } : {}),
+      ...(input.voiceModel ? { voiceModel: input.voiceModel } : {}),
       ...(input.referenceAudioId !== undefined ? { referenceAudioId: input.referenceAudioId } : {}),
       ...(input.durationMs !== undefined ? { durationMs: intMs(input.durationMs) } : {}),
       ...(input.label !== undefined ? { label: input.label } : {}),
@@ -919,11 +938,23 @@ export async function emitCellAudioAttach(input: CellAudioAttachInput): Promise<
       ...(input.pieceOf !== undefined ? { pieceOf: input.pieceOf } : {}),
       ...(input.asr !== undefined ? { asr: input.asr } : {}),
       ...(input.transcriptAi !== undefined ? { transcriptAi: input.transcriptAi } : {}),
+      ...(input.byPerson ? { byPerson: true } : {}),
       ...(input.versionChanges !== undefined ? { versionChanges: input.versionChanges } : {}),
       ...targetLaneFields(input),
     },
     clientTs: input.clientTs,
-  })
+  }
+}
+
+export async function emitCellAudioAttach(input: CellAudioAttachInput): Promise<string> {
+  const analytics = posthog.scope(undefined, input.author)
+  const { eventId } = await enqueueEvent(cellAudioAttachEvent(input))
+  afterCellAudioAttach(input, analytics)
+  return eventId
+}
+
+/** What an attach does once it is queued: its telemetry, and auto-even's note. */
+export function afterCellAudioAttach(input: CellAudioAttachInput, analytics = posthog.scope(undefined, input.author)): void {
   // AQU-1572: only the ORIGINATING gesture reports; a derived re-attach passes
   // no origin and so cannot double-count a clip. After the enqueue, because a
   // throw here aborts the attach (attach-file deletes the orphaned R2 object).
@@ -948,7 +979,6 @@ export async function emitCellAudioAttach(input: CellAudioAttachInput): Promise<
   // or clear), which changes no audio; nor an attach that asks to stay quiet
   // (bulk upload, whose finish says how to even the track instead).
   if (!input.wordsOnly && !input.skipAutoEven) noteLocalTakeChange([{ cellId: input.cellId, audioId: input.audioId }], "new")
-  return eventId
 }
 
 export interface CellAudioRenameInput {
@@ -1009,7 +1039,14 @@ export interface CellAudioTrimInput {
  * always, is what makes a clear expressible without making silence dangerous.
  */
 export async function emitCellAudioTrim(input: CellAudioTrimInput): Promise<string> {
-  const { eventId } = await enqueueEvent({
+  const { eventId } = await enqueueEvent(cellAudioTrimEvent(input))
+  afterCellAudioTrim(input)
+  return eventId
+}
+
+/** AQU-2837: the event `emitCellAudioTrim` writes, for a batch. */
+export function cellAudioTrimEvent(input: CellAudioTrimInput): BuildEventInput<"cell.audio.trim"> {
+  return {
     kind: "cell.audio.trim",
     projectId: input.projectId,
     fileId: input.fileId,
@@ -1023,10 +1060,12 @@ export async function emitCellAudioTrim(input: CellAudioTrimInput): Promise<stri
       ...targetLaneFields(input),
     },
     clientTs: input.clientTs,
-  })
-  // Review M1: this tab trimmed the take; auto-even may measure it again.
+  }
+}
+
+/** Once a trim is queued: auto-even may measure the take again (review M1). */
+export function afterCellAudioTrim(input: Pick<CellAudioTrimInput, "cellId" | "audioId">): void {
   noteLocalTakeChange([{ cellId: input.cellId, audioId: input.audioId }], "changed")
-  return eventId
 }
 
 export interface CellAudioGainInput {
@@ -1039,6 +1078,9 @@ export interface CellAudioGainInput {
   /** Fade lengths in ms; null = none. */
   fadeInMs: number | null
   fadeOutMs: number | null
+  /** AQU-2668: the volume line; null/[] clears it, undefined keeps it (sent
+   *  absent). With points, pass their average as `gainDb` (older copies). */
+  gainPoints?: GainPoint[] | null
   /** AQU-1462: lane the member was working in. */
   targetLang?: string
   /** AQU-1612: the lane row's id, when the caller has it. Must match `targetLang`. */
@@ -1064,6 +1106,7 @@ export async function emitCellAudioGain(input: CellAudioGainInput): Promise<stri
       gainDb: input.gainDb,
       fadeInMs: input.fadeInMs,
       fadeOutMs: input.fadeOutMs,
+      ...(input.gainPoints !== undefined ? { gainPoints: input.gainPoints && input.gainPoints.length > 0 ? input.gainPoints : null } : {}),
       ...targetLaneFields(input),
     },
     clientTs: input.clientTs,
@@ -1142,6 +1185,11 @@ export interface CellAudioCutInput {
   newAudioId: string
   newLabel?: string
   firstLabel?: string
+  /** AQU-2668: the piece's volume line split at the cut (`splitLineAt`). */
+  firstGainPoints?: GainPoint[] | null
+  secondGainPoints?: GainPoint[] | null
+  /** Review N2: the line the halves were split from (sent with them). */
+  splitFromGainPoints?: readonly GainPoint[] | null
   /** AQU-1462: lane the member is working in. Omitted for the default lane. */
   targetLang?: string
   /** AQU-1612: the lane row's id, when the caller has it. Must match `targetLang`. */
@@ -1173,6 +1221,9 @@ export async function emitCellAudioCut(input: CellAudioCutInput): Promise<string
       newAudioId: input.newAudioId,
       ...(input.newLabel ? { newLabel: input.newLabel } : {}),
       ...(input.firstLabel ? { firstLabel: input.firstLabel } : {}),
+      ...(input.firstGainPoints ? { firstGainPoints: input.firstGainPoints } : {}),
+      ...(input.secondGainPoints ? { secondGainPoints: input.secondGainPoints } : {}),
+      ...(input.splitFromGainPoints ? { splitFromGainPoints: input.splitFromGainPoints } : {}),
       ...targetLaneFields(input),
     },
     clientTs: input.clientTs,
@@ -1374,7 +1425,13 @@ export interface CellRetimeInput {
 /** Emit a `cell.retime` — move/stretch a timeline cell. Non-chain-mutating;
  *  the projection updates start_ms/end_ms on both the source and target rows. */
 export async function emitCellRetime(input: CellRetimeInput): Promise<string> {
-  const { eventId } = await enqueueEvent({
+  const { eventId } = await enqueueEvent(cellRetimeEvent(input))
+  return eventId
+}
+
+/** AQU-2837: the event `emitCellRetime` writes, for a batch. */
+export function cellRetimeEvent(input: CellRetimeInput): BuildEventInput<"cell.retime"> {
+  return {
     kind: "cell.retime",
     projectId: input.projectId,
     fileId: input.fileId,
@@ -1383,8 +1440,7 @@ export async function emitCellRetime(input: CellRetimeInput): Promise<string> {
     author: input.author,
     payload: { startMs: intMs(input.startMs), endMs: intMs(input.endMs) },
     clientTs: input.clientTs,
-  })
-  return eventId
+  }
 }
 
 export interface CellLaneRetimeInput {
@@ -1653,8 +1709,9 @@ export interface CellAudioValidateInput {
   source?: TelemetrySource
   /**
    * AQU-1572: the recorder's own vote for a fresh take
-   * (`shouldAutoValidateFreshRecording`), not a listener's review. Telemetry
-   * only, never on the wire; reported as `auto: true`.
+   * (`shouldAutoValidateFreshRecording`), not a listener's review. Reported
+   * as `auto: true` in telemetry, and (AQU-2733) sent on the vote itself so
+   * the transcript check does not count it as a person's approval.
    */
   auto?: boolean
   /** AQU-1572: where in the app it was done ("cell", "selection", "batch"…). Telemetry only, never on the wire. */
@@ -1666,16 +1723,19 @@ export interface CellAudioValidateInput {
 /** Emit a `cell.audio.validate` — one person's vote on one take. */
 export async function emitCellAudioValidate(input: CellAudioValidateInput): Promise<string> {
   const analytics = posthog.scope(undefined, input.author)
-  const { eventId } = await enqueueEvent({
+  const sent = enqueueEvent({
     kind: "cell.audio.validate",
     projectId: input.projectId,
     fileId: input.fileId,
     cellId: input.cellId,
     parentId: null,
     author: input.author,
-    payload: { audioId: input.audioId, ...targetLaneFields(input) },
+    payload: { audioId: input.audioId, ...targetLaneFields(input), ...(input.auto ? { auto: true } : {}) },
     clientTs: input.clientTs,
   })
+  // AQU-2733: on the take at once, offline too — "N words differ" reads it.
+  injectOptimisticAudioVote(input.fileId, input.cellId, input.audioId, input.author, input.auto ? "auto" : "mine", sent.then((r) => r.eventId))
+  const { eventId } = await sent
   captureCellValidation(true, { // AQU-1572
     medium: "audio",
     projectId: input.projectId,
@@ -1702,7 +1762,7 @@ export interface CellAudioUnvalidateInput extends CellAudioValidateInput {
 /** Mirror of `emitCellAudioValidate` for withdrawing a vote. */
 export async function emitCellAudioUnvalidate(input: CellAudioUnvalidateInput): Promise<string> {
   const analytics = posthog.scope(undefined, input.author)
-  const { eventId } = await enqueueEvent({
+  const sent = enqueueEvent({
     kind: "cell.audio.unvalidate",
     projectId: input.projectId,
     fileId: input.fileId,
@@ -1716,6 +1776,8 @@ export async function emitCellAudioUnvalidate(input: CellAudioUnvalidateInput): 
     },
     clientTs: input.clientTs,
   })
+  injectOptimisticAudioVote(input.fileId, input.cellId, input.audioId, input.targetUsername || input.author, "none", sent.then((r) => r.eventId))
+  const { eventId } = await sent
   captureCellValidation(false, { // AQU-1572
     medium: "audio",
     projectId: input.projectId,
@@ -1959,7 +2021,13 @@ export interface SourceCellCreateInput {
 export async function emitSourceCellCreate(
   input: SourceCellCreateInput,
 ): Promise<string> {
-  const { eventId } = await enqueueEvent({
+  const { eventId } = await enqueueEvent(sourceCellCreateEvent(input))
+  return eventId
+}
+
+/** AQU-2837: the event `emitSourceCellCreate` writes, for a batch. */
+export function sourceCellCreateEvent(input: SourceCellCreateInput): BuildEventInput<"source.cell.create"> {
+  return {
     kind: "source.cell.create",
     projectId: input.projectId,
     fileId: input.fileId,
@@ -1984,8 +2052,7 @@ export async function emitSourceCellCreate(
     },
     ...(input.id !== undefined ? { id: input.id } : {}),
     clientTs: input.clientTs,
-  })
-  return eventId
+  }
 }
 
 export interface SourceCellReorderInput {
@@ -2010,7 +2077,13 @@ export interface SourceCellReorderInput {
  * delete would silently reorder the document.
  */
 export async function emitSourceCellReorder(input: SourceCellReorderInput): Promise<string> {
-  const { eventId } = await enqueueEvent({
+  const { eventId } = await enqueueEvent(sourceCellReorderEvent(input))
+  return eventId
+}
+
+/** AQU-2837: the event `emitSourceCellReorder` writes, for a batch. */
+export function sourceCellReorderEvent(input: SourceCellReorderInput): BuildEventInput<"source.cell.reorder"> {
+  return {
     kind: "source.cell.reorder",
     projectId: input.projectId,
     fileId: input.fileId,
@@ -2019,8 +2092,7 @@ export async function emitSourceCellReorder(input: SourceCellReorderInput): Prom
     author: input.author,
     payload: { anchorCellId: input.anchorCellId },
     clientTs: input.clientTs,
-  })
-  return eventId
+  }
 }
 
 export interface SourceCellDeleteInput {
@@ -2587,6 +2659,8 @@ export interface TargetCellRepinInput {
   cellId: string
   /** The (now-current) source row's event_id to pin the target to. */
   sourceEventId: string
+  /** AQU-2459 Phase B: the (now-current) source unit's 122-bit content hash. */
+  sourceContentHash?: string | null
   /** The target row's event_id as observed when the reviewer opened the
    *  review panel. The server no-ops the update if the head has since
    *  moved (a translator re-committed) — the fresher pin wins. */
@@ -2622,6 +2696,7 @@ export async function emitTargetCellRepin(input: TargetCellRepinInput): Promise<
     author: input.author,
     payload: {
       sourceEventId: input.sourceEventId,
+      ...(input.sourceContentHash !== undefined ? { sourceContentHash: input.sourceContentHash } : {}),
       expectedTargetEventId: input.expectedTargetEventId,
       ...targetLaneFields(input),
     },
@@ -2664,6 +2739,8 @@ export interface TermCreateInput {
   match?: TermMatchOptions
   /** AQU-1693: the Bible entity the concept names. */
   externalIds?: ConceptExternalIds
+  /** How to say the source term. */
+  pronunciation?: ConceptPronunciation
   author: string
   clientTs?: number
 }
@@ -2684,6 +2761,7 @@ export async function emitTermCreate(input: TermCreateInput): Promise<string> {
       ...(input.caseSensitive ? { caseSensitive: true } : {}),
       ...(input.match ? { match: input.match } : {}),
       ...(input.externalIds?.acai ? { externalIds: input.externalIds } : {}),
+      ...(hasPronunciation(input.pronunciation) ? { pronunciation: input.pronunciation } : {}),
     },
     clientTs: input.clientTs,
   })
@@ -2701,6 +2779,8 @@ export interface TermUpdateInput {
   match?: TermMatchOptions
   /** AQU-1693: replaces the links; `{}` unlinks (an absent key leaves them alone). */
   externalIds?: ConceptExternalIds
+  /** Replaces the pronunciation; `{}` clears it (an absent key leaves it alone). */
+  pronunciation?: ConceptPronunciation
   author: string
   clientTs?: number
 }
@@ -2725,6 +2805,7 @@ export async function emitTermUpdate(input: TermUpdateInput): Promise<string> {
       ...(input.caseSensitive !== undefined ? { caseSensitive: input.caseSensitive } : {}),
       ...(input.match !== undefined ? { match: input.match } : {}),
       ...(input.externalIds !== undefined ? { externalIds: input.externalIds } : {}),
+      ...(input.pronunciation !== undefined ? { pronunciation: input.pronunciation } : {}),
     },
     clientTs: input.clientTs,
   })

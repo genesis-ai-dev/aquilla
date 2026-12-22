@@ -1,0 +1,148 @@
+{
+  "expo": {
+    "name": "Aquilla",
+    "slug": "aquilla",
+    "owner": "eten-genesis",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "aquilla-expo",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.frontierrnd.aquilla.expo",
+      "icon": "./assets/images/icon.png",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Aquilla records your voice when you record a line or a chapter.",
+        "UIBackgroundModes": ["audio"]
+      }
+    },
+    "android": {
+      "package": "com.frontierrnd.aquilla.expo",
+      "adaptiveIcon": {
+        "backgroundColor": "#2563EB",
+        "backgroundImage": "./assets/images/android-icon-background.png",
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "softwareKeyboardLayoutMode": "resize"
+    },
+    "web": {
+      "output": "single",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FAFAFC",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 96,
+          "dark": {
+            "backgroundColor": "#2B2F38",
+            "image": "./assets/images/splash-icon.png"
+          }
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-font",
+        {
+          "android": {
+            "fonts": [
+              {
+                "fontFamily": "Geist",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/geist/400Regular/Geist_400Regular.ttf",
+                    "weight": 400
+                  },
+                  {
+                    "path": "./node_modules/@expo-google-fonts/geist/500Medium/Geist_500Medium.ttf",
+                    "weight": 500
+                  },
+                  {
+                    "path": "./node_modules/@expo-google-fonts/geist/600SemiBold/Geist_600SemiBold.ttf",
+                    "weight": 600
+                  },
+                  {
+                    "path": "./node_modules/@expo-google-fonts/geist/700Bold/Geist_700Bold.ttf",
+                    "weight": 700
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Literata-Regular",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/Literata-Regular.ttf",
+                    "weight": 400
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Literata-Text",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/Literata-Text.ttf",
+                    "weight": 400
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Literata-Semibold",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/Literata-Semibold.ttf",
+                    "weight": 400
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Literata-Italic",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/Literata-Italic.ttf",
+                    "weight": 400
+                  }
+                ]
+              }
+            ]
+          },
+          "ios": {
+            "fonts": [
+              "./node_modules/@expo-google-fonts/geist/400Regular/Geist_400Regular.ttf",
+              "./node_modules/@expo-google-fonts/geist/500Medium/Geist_500Medium.ttf",
+              "./node_modules/@expo-google-fonts/geist/600SemiBold/Geist_600SemiBold.ttf",
+              "./node_modules/@expo-google-fonts/geist/700Bold/Geist_700Bold.ttf",
+              "./assets/fonts/Literata-Regular.ttf",
+              "./assets/fonts/Literata-Text.ttf",
+              "./assets/fonts/Literata-Semibold.ttf",
+              "./assets/fonts/Literata-Italic.ttf"
+            ]
+          }
+        }
+      ],
+      "expo-sqlite",
+      "expo-sharing"
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/070c6882-30c8-4205-be94-586a20cabe38",
+      "checkAutomatically": "ON_ERROR_RECOVERY"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "070c6882-30c8-4205-be94-586a20cabe38"
+      }
+    }
+  }
+}

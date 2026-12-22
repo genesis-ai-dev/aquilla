@@ -178,7 +178,7 @@ describe("RecordingTakes", () => {
     expect(screen.getByTestId("cell-linked-take")).toHaveTextContent("Heard line")
     // One warning, under the heard line's time (Sam, 2026-09-29).
     expect(screen.getByTestId("rec-tab-shared-note")).toHaveTextContent(
-      "Also performs 2 other subtitle lines — a new or different take changes those too.",
+      "Shared with 2 other subtitle lines — changing this recording updates those lines too.",
     )
     // The vote is on the heard line's PLAYING take; its list shows the other
     // take's validation read-only.
@@ -197,7 +197,7 @@ describe("RecordingTakes", () => {
     } as Partial<CellData> & { attachments: Record<string, unknown> })
     draw(cell({ attachments: {} }), [{ cell: cue, sharedWith: 2 }])
     expect(screen.getByTestId("rec-tab-shared-note")).toHaveTextContent(
-      "Also performs 1 other subtitle line — a new or different take changes it too.",
+      "Shared with 1 other subtitle line — changing this recording updates that line too.",
     )
   })
 

@@ -177,6 +177,20 @@ describe("TargetAudioLane — a take's right-click menu (AQU-1767)", () => {
     expect(screen.queryByTestId("tl-take-menu-vote")).toBeNull()
   })
 
+  // AQU-2733 review: your only vote is the automatic one from recording the
+  // take — the item approves it yourself, never withdraws it.
+  it("on a take carrying only your automatic vote, offers to approve it yourself", async () => {
+    const auto = menuActions({ voteState: vi.fn(() => ({ canVote: true, voted: false, auto: true })) })
+    render(
+      <TargetAudioLane {...base} items={[{ cell: oneTake(), kind: "take", audioId: TAKE }]} onCutTarget={vi.fn()} takeMenu={auto} />,
+    )
+    rightClick("tl-target-c1", 80)
+    const item = await screen.findByTestId("tl-take-menu-vote")
+    expect(item.textContent).toContain("Approved automatically — approve it yourself")
+    fireEvent.click(item)
+    expect(auto.vote).toHaveBeenCalledWith("c1", TAKE, true)
+  })
+
   it("names a cut take's part a piece", async () => {
     const c = cell({
       [TAKE]: { type: "audio", url: "frontier-audio://take", slot: "recording", durationMs: 4000, trimEndMs: 2000, label: "Take 1 · 1" },
@@ -375,9 +389,10 @@ describe("TargetAudioLane — Change voice on a recording several lines share", 
   })
 })
 
-// Sam's decision: a hidden line is not recorded onto from its take.
-describe("TargetAudioLane — a hidden line's take menu", () => {
-  it("offers no re-record", async () => {
+// AQU-2503 (Sam, Nov 9): a hidden line never reaches the timeline, so a take's
+// menu has no "hidden" case any more: it offers re-record as on any take.
+describe("TargetAudioLane — a take's menu has no hidden case (AQU-2503)", () => {
+  it("offers re-record whatever it is handed", async () => {
     render(
       <TargetAudioLane
         {...base}
@@ -387,7 +402,7 @@ describe("TargetAudioLane — a hidden line's take menu", () => {
     )
     rightClick("tl-target-c1", 80)
     expect(await screen.findByTestId("tl-take-menu-rename")).toBeInTheDocument()
-    expect(screen.queryByTestId("tl-take-menu-rerecord")).toBeNull()
+    expect(screen.getByTestId("tl-take-menu-rerecord")).toBeInTheDocument()
   })
 })
 

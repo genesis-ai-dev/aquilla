@@ -7,9 +7,10 @@ import { useToolsMount } from "@/components/tools/ToolsMountContext"
 import type { ToolImporter } from "../../shared/tools/manifest"
 import {
   Upload, Library, Globe, Table2, Languages, ArrowLeft, ArrowLeftRight, StickyNote, Database,
-  BookImage, BookA, Search, Cloud, CloudDownload, Video, Link2, Plus,
+  BookImage, BookA, Search, Cloud, CloudDownload, Video, Link2, Plus, FolderSync,
   type LucideIcon,
 } from "lucide-react"
+import { LocalFolderSyncCard } from "@/components/local-folder-sync/LocalFolderSyncCard"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -80,6 +81,9 @@ import type { MediaTextSource, MediaTextSourceOption } from "@/lib/import/media-
 import { SdbhPanel } from "@/components/import/SdbhPanel"
 import { assertSourceUploadByteLength } from "@/lib/sync/source-upload"
 import { PreviewPanel, type ImportUploadProgress, type PreviewConfirmOptions } from "@/components/import/PreviewPanel"
+import { MediaUploadProgress } from "@/components/import/MediaUploadProgress"
+import { fitsTranscribeOnImport } from "@/lib/audio/decode-budget"
+import type { MultipartUploadProgress } from "@/lib/audio/multipart-upload"
 import { UsfmStructureFindings } from "@/components/import/UsfmStructureFindings"
 import { formatBytesProgress } from "@/lib/format-bytes"
 import type { CellUnit, FileReference, ProjectTtsSettings } from "@/lib/parsers/types"
@@ -158,6 +162,8 @@ import { TranslationChooser, type TranslationOtherWay, type TranslationStartOpti
 import type { LaneComboboxOption } from "@/components/LaneCombobox"
 import type { FileTargetCellRef } from "@/lib/import-file-target"
 import type { StageTargetProposalsResult } from "@/lib/import-file-target-proposals"
+import { ValidateOnImportOption } from "@/components/import/ValidateOnImportOption"
+import { setValidateOnImport } from "@/lib/import/validate-on-import"
 import {
   CLOSED_IMPORT_FILE_GATE,
   nextImportFileGate,
@@ -181,7 +187,7 @@ import { LANGUAGES, type LanguageEntry } from "@/lib/languages/catalog"
 import { resolveImportDirection, type ImportDirectionLane } from "@/components/import/import-direction"
 import { loadFullLanguageCatalog, peekFullLanguageCatalog } from "@/lib/languages/full-catalog"
 
-type Screen = "landing" | "upload" | "preview" | "ebible" | "helloao" | "obs" | "macula" | "tn" | "partner" | "direction" | "result" | "collision" | "spreadsheet" | "jsonKeys" | "paired" | "sdbh" | "dcs" | "gdrive" | "youtube" | "linkProject"
+type Screen = "landing" | "upload" | "preview" | "ebible" | "helloao" | "obs" | "macula" | "tn" | "partner" | "direction" | "result" | "collision" | "spreadsheet" | "jsonKeys" | "paired" | "sdbh" | "dcs" | "gdrive" | "localFolder" | "youtube" | "linkProject"
   // AQU-1937: an extension's import contribution (Smart Extensions on).
   | "extension"
   // AQU-1365: a translation's destination file is opening in the editor, then
@@ -211,10 +217,21 @@ type Screen = "landing" | "upload" | "preview" | "ebible" | "helloao" | "obs" | 
  * `extension` (a tool-supplied label, not a key), and `ebible`, which is the
  * fallback for anything missing.
  */
+/**
+ * AQU-2997: the screens an existing translation can be chosen or confirmed on,
+ * where "Mark imported translations as validated" is offered. Media, linking,
+ * progress and result screens bring in no translation to validate.
+ */
+const VALIDATE_ON_IMPORT_SCREENS: ReadonlySet<Screen> = new Set<Screen>([
+  "landing", "upload", "preview", "collision", "spreadsheet", "jsonKeys", "paired",
+  "translationReview", "translationEbible", "translationPaired", "translationCheck",
+])
+
 const SCREEN_TITLE_KEYS: Partial<Record<Screen, MessageKey>> = {
   upload: "importExport.landing.upload.title",
   youtube: "importExport.landing.youtube.title",
   gdrive: "importExport.landing.gdrive.title",
+  localFolder: "importExport.landing.localFolder.title",
   helloao: "importExport.dialog.titleHelloao",
   obs: "importExport.landing.obs.title",
   dcs: "importExport.landing.dcs.title",
@@ -386,6 +403,7 @@ export interface ImportDialogProps {
   identityToken?: string
   /** Mints a sync-token scoped to (projectId, fileId) for the bulk upload. */
   getToken: (fileId: string) => Promise<string | null>
+  onTargetBooksImported?: (fileIds: string[]) => void
   onImported: (refs: FileReference[], inferredLanguages?: { sourceLanguage?: string; targetLanguage?: string; explicit?: boolean }) => void | Promise<void>
   /** Optional: current project TTS settings. When provided alongside
    *  `onCastUpdated`, VTT/SRT imports with `<v Name>` tags will create cast
@@ -465,6 +483,12 @@ export interface ImportDialogProps {
   /** AQU-1365: the "A translation" path. Absent, the dialog offers source
    *  import only, as before. */
   translation?: TranslationImportHost
+  /**
+   * AQU-2997: why this person may not validate on the project (its minimum
+   * role or its named validators), or null. An import that brings in a
+   * translation validates it unless this says they cannot.
+   */
+  validateOnImportBlocked?: "role" | "allowlist" | null
   /** IDML re-import that keeps translations (update, or an updated copy)
    *  places them into the new style runs. Absent when AI completion is not
    *  configured; the re-import still updates the source and leaves every
@@ -499,7 +523,8 @@ export function ImportDialog({
   targetLang,
   identityToken,
   getToken,
-  onImported,
+  onImported, onTargetBooksImported,
+  validateOnImportBlocked = null,
   ttsSettings,
   onCastUpdated,
   sourceCells,
@@ -566,6 +591,11 @@ export function ImportDialog({
   // destination. Adjusted while rendering (not in the reset effect below) because
   // it reads the host's props, and an effect keyed on them would re-run on every
   // file the dialog itself opens.
+  // AQU-2997: every opening starts with "validate what I import" on, and
+  // closing puts it back, so an opt-out lasts for one visit to this dialog.
+  useEffect(() => {
+    setValidateOnImport(true)
+  }, [open])
   const [initialisedForOpen, setInitialisedForOpen] = useState(false)
   if (open !== initialisedForOpen) {
     setInitialisedForOpen(open)
@@ -1596,6 +1626,23 @@ export function ImportDialog({
           </TranscribeChoiceContext.Provider>
         )}
 
+        {screen === "localFolder" && (
+          <div className="space-y-4 py-1">
+            <ImportDialogBackButton label={t("common.back")} onClick={() => setScreen("landing")} />
+            <LocalFolderSyncCard
+              projectId={projectId}
+              username={username}
+              sourceLanguage={sourceLanguage}
+              targetLanguage={targetLanguage}
+              existingFiles={(existingFiles ?? []).flatMap((f) => (f.id ? [{ id: f.id, name: f.name }] : []))}
+              getToken={getToken}
+              onSourcesSynced={() => {
+                onImported([])
+              }}
+            />
+          </div>
+        )}
+
         {screen === "ebible" && (
           <EBiblePanel
             // AQU-1365: with a translation path, New source text means source:
@@ -1611,7 +1658,8 @@ export function ImportDialog({
             onImported={async (refs, inferredLanguages) => {
               await handleChildImported(refs, inferredLanguages)
             }}
-            onTargetImported={() => {
+            onTargetImported={ids => {
+              onTargetBooksImported?.(ids)
               onOpenChange(false)
             }}
           />
@@ -1794,7 +1842,8 @@ export function ImportDialog({
             targetLang={targetLang}
             sourceCells={sourceCells}
             getToken={getToken}
-            onImported={(committedCount) => {
+            onImported={(committedCount, ids) => {
+              if (committedCount) onTargetBooksImported?.(ids)
               analytics.capture(IMPORT_SUCCEEDED, { file_count: committedCount, project_id: projectId })
               onOpenChange(false)
             }}
@@ -1834,7 +1883,8 @@ export function ImportDialog({
             getToken={getToken}
             sourceCells={translation.activeFileCells}
             onImported={handleChildImported}
-            onTargetImported={() => {
+            onTargetImported={ids => {
+              onTargetBooksImported?.(ids)
               analytics.capture(IMPORT_SUCCEEDED, {
                 import_type: TRANSLATION_IMPORT_TYPE.ebible,
                 entry: translationRun.entry,
@@ -1852,7 +1902,8 @@ export function ImportDialog({
             targetLang={targetLang}
             sourceCells={translation.activeFileCells}
             getToken={getToken}
-            onImported={(committedCount) => {
+            onImported={(committedCount, ids) => {
+              if (committedCount) onTargetBooksImported?.(ids)
               analytics.capture(IMPORT_SUCCEEDED, {
                 import_type: TRANSLATION_IMPORT_TYPE.paired,
                 entry: translationRun.entry,
@@ -2024,6 +2075,7 @@ export function ImportDialog({
                 onOpenChange(false)
               }}
               onImported={(committedCount) => {
+                if (committedCount && translation.activeFileCells[0]) onTargetBooksImported?.([translation.activeFileCells[0].fileId])
                 analytics.capture(IMPORT_SUCCEEDED, {
                   import_type: "file-target",
                   entry: translationRun.entry,
@@ -2051,6 +2103,9 @@ export function ImportDialog({
               onCancel={() => onOpenChange(false)}
             />
           </div>
+        )}
+        {VALIDATE_ON_IMPORT_SCREENS.has(screen) && (
+          <ValidateOnImportOption blocked={validateOnImportBlocked} />
         )}
       </DialogContent>
     </Dialog>
@@ -2100,6 +2155,8 @@ const POPULAR_OPTIONS: ImportOption[] = [
     descriptionKey: "importExport.landing.upload.description" },
   { id: "gdrive", titleKey: "importExport.landing.gdrive.title", hintKey: "importExport.landing.gdrive.hint", icon: CloudDownload, badge: "beta",
     descriptionKey: "importExport.googleDrive.description" },
+  { id: "localFolder", titleKey: "importExport.landing.localFolder.title", hintKey: "importExport.landing.localFolder.hint", icon: FolderSync, badge: "beta",
+    descriptionKey: "importExport.landing.localFolder.description" },
   { id: "ebible", titleKey: "importExport.landing.ebible.title", hintKey: "importExport.landing.ebible.hint", icon: Library,
     descriptionKey: "importExport.landing.ebible.description" },
   { id: "helloao", titleKey: "importExport.landing.helloao.title", hintKey: "importExport.landing.helloao.hint", icon: Globe,
@@ -2581,6 +2638,10 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
   const [error, setError] = useState<string | null>(null)
   const [phase, setPhase] = useState<string>("")
   const [progress, setProgress] = useState<ImportUploadProgress | null>(null)
+  // AQU-2837: a big recording's or film's upload (bytes, speed, time left,
+  // waiting for the connection), and the Cancel that stops it.
+  const [mediaUpload, setMediaUpload] = useState<MultipartUploadProgress | null>(null)
+  const commitAbortRef = useRef<AbortController | null>(null)
   const parseAbortRef = useRef<AbortController | null>(null)
   const [mediaReview, setMediaReview] = useState<{
     id: string
@@ -2620,6 +2681,9 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
           durationMs: durations[i],
           isVideo: detectFileType(file.name) === "video",
           captionsNotRead: embeddedCaptionsUnread(file),
+          // AQU-2837: refused before a byte goes up or comes back down.
+          tooLongToTranscribe: detectFileType(file.name) === "video"
+            && !fitsTranscribeOnImport({ sizeBytes: file.size, durationMs: durations[i] }),
         })),
         info,
       })
@@ -2823,6 +2887,10 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
               onIdmlProgress: (progress) => {
                 setPhase(idmlParsePhase(file.name, progress))
               },
+              // AQU-2838: a long PDF on a slow device shows it is moving
+              onPdfProgress: (page, pages) => {
+                setPhase(t("importExport.upload.readingPdfPage", { fileName: file.name, page, pages }))
+              },
               excludeFrontMatter,
               cellUnit,
             })
@@ -3006,8 +3074,12 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
     ) => {
       setImporting(true)
       setProgress(null)
+      setMediaUpload(null)
       setPhase("")
       onCommitProgress?.(null)
+      commitAbortRef.current?.abort()
+      const commitAbort = new AbortController()
+      commitAbortRef.current = commitAbort
       onCommitError?.(null)
       const checkpoint = finalizationCheckpointRef.current
       if (checkpoint?.files === list) {
@@ -3082,6 +3154,8 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             } : {}),
             mediaTextSource: mediaSources?.get(file),
             ...(mediaModes?.get(file) ? { mediaMode: mediaModes.get(file) } : {}),
+            signal: commitAbort.signal,
+            onMediaUpload: (p) => setMediaUpload(p),
             origins: originsRef.current ?? undefined,
             getToken,
             alignReimportedIdml,
@@ -3112,6 +3186,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             },
           }, preparedByFile?.get(file))
           bytesBefore += file.size || 0
+          setMediaUpload(null)
           allRefs.push(...refs)
           allSpeakerPairs.push(...speakerPairs)
           if (skipped) allSkipped.push(...skipped)
@@ -3173,7 +3248,8 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             setError(handoffMessage)
             onCommitError?.(handoffMessage)
           }
-        } else {
+        } else if (!commitAbort.signal.aborted) {
+          // AQU-2837: Cancel (during a big upload) is not an error to show.
           setError(message)
           // AQU-430 (fix): also surface to the parent — during the preview screen
           // this UploadPanel is unmounted, so its local error would never show.
@@ -3185,6 +3261,8 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
         originsRef.current = null
         setImporting(false)
         setProgress(null)
+        setMediaUpload(null)
+        if (commitAbortRef.current === commitAbort) commitAbortRef.current = null
         onCommitProgress?.(null)
         setPhase("")
         onCommitPhase?.("")
@@ -3314,7 +3392,9 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
       {importing ? (
         <div className="w-full max-w-sm text-center">
           <p className="text-sm font-medium">{phase || t("importExport.action.importing")}</p>
-          {progress && progress.total > 0 ? (
+          {mediaUpload ? (
+            <MediaUploadProgress progress={mediaUpload} onCancel={() => commitAbortRef.current?.abort()} />
+          ) : progress && progress.total > 0 ? (
             <>
               <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-muted">
                 <div
@@ -3805,7 +3885,7 @@ interface EBiblePanelProps {
   /** When provided, enables the "into target" mode toggle (AQU-191). */
   sourceCells?: SourceCellRef[]
   /** Called after a successful target-column import (no new FileReference). */
-  onTargetImported?: () => void
+  onTargetImported?: (fileIds: string[]) => void
   /**
    * AQU-1365: fixes the mode and hides the "New source file / Into target
    * column" tabs, because the Import dialog's "What are you importing?" has
@@ -3821,6 +3901,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
   const t = useT()
   const [chosenMode, setMode] = useState<EBiblePanelMode>("source")
   const mode = fixedMode ?? chosenMode
+  const [importedTargetIds, setImportedTargetIds] = useState<string[]>([])
   const [targetStep, setTargetStep] = useState<EBibleTargetStep>("pick")
   const [matchResult, setMatchResult] = useState<EBibleMatchResult | null>(null)
   const [targetProgress, setTargetProgress] = useState<EBibleTargetProgress | null>(null)
@@ -3939,6 +4020,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
         { projectId, author: username, getToken, targetLang },
         setTargetProgress,
       )
+      setImportedTargetIds([...new Set(matchResult.matched.filter(cell => selectedCellIds.has(cell.cellId)).map(cell => cell.fileId))])
       setTargetStep("done")
     } catch (err) {
       setTargetErr(err instanceof Error ? err.message : t("importExport.ebible.applyFailed"))
@@ -3980,7 +4062,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
         <p className="text-xs text-muted-foreground">
           {t("importExport.ebible.targetCommittedHint")}
         </p>
-        <Button onClick={() => onTargetImported?.()}>{t("common.close")}</Button>
+        <Button onClick={() => onTargetImported?.(importedTargetIds)}>{t("common.close")}</Button>
       </div>
     )
   }

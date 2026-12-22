@@ -41,6 +41,12 @@ export interface TermMatchOptionsPayload {
   excludedForms?: string[]
 }
 
+/** Mirrors `ConceptPronunciation` in src/lib/terminology/model.ts. */
+export interface ConceptPronunciationPayload {
+  phonetic?: string
+  audioId?: string
+}
+
 /** Mirrors `ConceptExternalIds` in src/lib/terminology/model.ts (AQU-1693). */
 export interface ConceptExternalIdsPayload {
   acai?: string
@@ -437,6 +443,19 @@ export interface EventPayloads {
      */
     sourceEventId?: string | null
     /**
+     * AQU-2459 Phase B: 122-bit content hash (`contentHashOf`) of the source
+     * unit observed at commit time. Stored on `cells.source_content_hash` so
+     * staleness works directly against virtual manifests (including revert-to-fresh).
+     */
+    sourceContentHash?: string | null
+    /**
+     * AQU-2997: set by an import of an existing translation. The projection
+     * records one validation by the importer on this commit, in the same
+     * transaction (events/import-validation.ts). The perimeter strips it when
+     * the importer may not validate on this project.
+     */
+    validatedOnImport?: true
+    /**
      * AQU-292 / AI provenance: when true, tags this commit as machine-drafted
      * (the `cell.commit.llm-accept` variant per AD-2). Set by the AI completion
      * path (useCompletion → commitCompletedCell). Human edits omit this field
@@ -671,6 +690,21 @@ export interface EventPayloads {
      */
     transcriptAi?: { model: string; at: number; changes: number }
     /**
+     * AQU-2733: these `timings` are a person's own words (a transcript they
+     * corrected and saved), not a transcription's. Kept in
+     * `cell_audio.transcript_by_person`; an attach with words and without it
+     * makes the transcript the machine's again.
+     */
+    byPerson?: boolean
+    /**
+     * AQU-2698: the model that made this take's audio (an ElevenLabs model
+     * id), sent by the client when the take is made. Kept in
+     * `cell_audio.voice_model`, fill-only: a re-attach never changes what made
+     * the audio, and one that swaps the audio (a new url) states its own or
+     * clears it.
+     */
+    voiceModel?: string
+    /**
      * AQU-2327: a version saved from the Station (or made by its Remove noise):
      * which kinds of change it holds, each once ('deleted', 'inserted',
      * 'noise'), and the cells it went on. Read back from the event log by the
@@ -761,6 +795,16 @@ export interface EventPayloads {
     gainDb: number | null
     fadeInMs: number | null
     fadeOutMs: number | null
+    /**
+     * AQU-2668 (Sam, Nov 19): the take's volume LINE — points `{ atMs, db }`
+     * on its recording's clock, straight in dB between them
+     * (events/volume-line.ts checks it). With points, they are the volume
+     * and `gainDb` is their average: what an older copy plays. null or []
+     * clears the line (flat at `gainDb`). ABSENT KEEPS IT: every client
+     * before AQU-2668 sends none, and its fade or volume edit must not wipe
+     * a line it cannot see.
+     */
+    gainPoints?: Array<{ atMs: number; db: number | null; curve?: number; shape?: "s" }> | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
@@ -839,6 +883,19 @@ export interface EventPayloads {
     newLabel?: string
     /** Optional rename of the first piece in the same step ("Take 3 · 1"). */
     firstLabel?: string
+    /**
+     * AQU-2668: the take's volume line split at the cut (the app's
+     * `splitLineAt`): each piece's half, with a point at the cut on both.
+     * Absent (an older client, or a take with no line): the first piece keeps
+     * its line and the new piece gets the same line, which plays the same,
+     * since the points are on the recording's clock.
+     */
+    firstGainPoints?: Array<{ atMs: number; db: number | null; curve?: number; shape?: "s" }> | null
+    secondGainPoints?: Array<{ atMs: number; db: number | null; curve?: number; shape?: "s" }> | null
+    /** Review N2: the line the halves were split from (required with them).
+     *  They land only while the take still has it, so a colleague's newer
+     *  line is never overwritten. */
+    splitFromGainPoints?: Array<{ atMs: number; db: number | null; curve?: number; shape?: "s" }> | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
@@ -945,6 +1002,9 @@ export interface EventPayloads {
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
     laneId?: string
+    /** AQU-2733: true when the recorder's app cast this vote for a fresh take
+     *  (AQU-490), not a person's verdict on the words. Absent = a person's. */
+    auto?: boolean
   }
   'cell.audio.unvalidate': {
     audioId: string
@@ -1069,6 +1129,8 @@ export interface EventPayloads {
     counts: { equal: number; changed: number; moved: number; inserted: number; deleted: number }
     /** import | reimport | adopt | drive | git | dcs | langquest */
     origin: string
+    /** AQU-2459 Phase B: true when source cells live solely in the R2 manifest (zero Postgres source rows). */
+    sourceVirtual?: boolean
   }
 
   // ── Comments (non-chain-mutating) ──────────────────────────────────────
@@ -1115,6 +1177,8 @@ export interface EventPayloads {
     match?: TermMatchOptionsPayload
     /** AQU-1693: the Bible entity the concept names. */
     externalIds?: ConceptExternalIdsPayload
+    /** How to say the source term. */
+    pronunciation?: ConceptPronunciationPayload
   }
   // Partial patch. Only the keys present are written — absent keys keep their
   // projected value, so two people editing DIFFERENT fields of the same
@@ -1129,6 +1193,8 @@ export interface EventPayloads {
     match?: TermMatchOptionsPayload
     /** AQU-1693: replaces the links wholesale when present; `{}` unlinks. */
     externalIds?: ConceptExternalIdsPayload
+    /** Replaces the pronunciation wholesale; `{}` clears it. */
+    pronunciation?: ConceptPronunciationPayload
   }
   'term.delete': {
     conceptId: string // soft-delete: stamps deleted_at
@@ -1500,6 +1566,8 @@ export interface EventPayloads {
   'target.cell.repin': {
     /** The (now-current) source row's event_id to pin the target to. */
     sourceEventId: string
+    /** AQU-2459 Phase B: the (now-current) source unit's 122-bit contentHash. */
+    sourceContentHash?: string | null
     /** The target row's event_id as observed by the reviewer when they
      *  opened the review panel. The UPDATE's WHERE clause requires
      *  cells.event_id to still equal this — if a translator re-committed

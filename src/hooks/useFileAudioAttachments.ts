@@ -13,12 +13,15 @@
 // projection/read lag; then server truth wins. Deletes get their own overlay
 // so a removed clip can neither resurrect nor be "undeletable".
 
+import { sameLine } from "@/lib/audio/volume-line"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { makeAudioSyncTokenFetcher } from "@/lib/audio/sync-token-fetcher"
 import {
   SETTLED_GRACE_MS,
   UNBOUND_TTL_MS,
+  audioVoteOf,
+  withAudioVote,
   fileHasLiveShadowEvents,
   getOptimisticShadows,
   learnShadowLanes,
@@ -27,6 +30,8 @@ import {
   shadowInLane,
   subscribeAudioAttachments,
   subscribeOptimisticAudioAttachment,
+  pickEditFields,
+  type AttachmentEditField,
   type OptimisticShadow,
 } from "@/lib/audio/audio-attachments-bus"
 import { getOutboxRecords, subscribeToOutbox } from "@/lib/sync/outbox"
@@ -111,7 +116,7 @@ function applyShadow(
     // meanwhile, or another lane's take) there is nothing to put words on.
     const att = base.attachments[shadow.audioId]
     if (!att) return base
-    const { timings, asrText, asrModel, transcriptAi } = shadow.words
+    const { timings, asrText, asrModel, transcriptAi, transcriptByPerson } = shadow.words
     return {
       ...base,
       attachments: {
@@ -121,9 +126,19 @@ function applyShadow(
           ...(asrText !== undefined ? { asrText } : {}),
           ...(asrModel !== undefined ? { asrModel } : {}),
           transcriptAi,
+          ...(transcriptByPerson !== undefined ? { transcriptByPerson } : {}),
         },
       },
       audioTimings: { ...(base.audioTimings as Record<string, unknown>), [shadow.audioId]: timings },
+    }
+  }
+  if (shadow.kind === "vote") {
+    // AQU-2733: a patch over a clip the read holds, like words.
+    const att = base.attachments[shadow.audioId]
+    if (!att) return base
+    return {
+      ...base,
+      attachments: { ...base.attachments, [shadow.audioId]: withAudioVote(att, shadow.username, shadow.vote) },
     }
   }
   if (shadow.kind === "remove") {
@@ -144,15 +159,49 @@ function applyShadow(
     // empties — nothing is auto-promoted in its place.
     return withProjections({ ...base, attachments, selectedBySlot })
   }
-  const att = shadow.att
+  // AQU-2540: an edit paints only what it changed, over the take as it reads
+  // now. With no such take on the read (another lane's, not read yet), the
+  // overlay's own copy is all there is.
+  const live = shadow.fields ? base.attachments[shadow.att.audioId] : undefined
+  const att = live && shadow.fields ? { ...live, ...pickEditFields(shadow.att, shadow.fields) } : shadow.att
+  // AQU-2733 review: what the transcription heard and the AI-cleanup mark are
+  // the server's (or a words overlay's) to say, never this copy's. A trim,
+  // move or cut copies the whole take as it was when the write left; if that
+  // write fails the copy stays, and its old AI mark would read a transcript a
+  // person has since corrected as AI-cleaned — so Transcribe again would
+  // replace it without asking. So they come from the row underneath whenever
+  // the read holds this take. A take the read does not hold yet (a cut's new
+  // piece) keeps the copy's, which is what the server copies onto it.
+  const under = base.attachments[att.audioId]
+  let merged: AudioAttachmentOut = att
+  if (under) {
+    merged = { ...att }
+    delete merged.asrText
+    delete merged.asrModel
+    delete merged.transcriptAi
+    delete merged.transcriptByPerson
+    if (under.asrText !== undefined) merged.asrText = under.asrText
+    if (under.asrModel !== undefined) merged.asrModel = under.asrModel
+    if (under.transcriptAi !== undefined) merged.transcriptAi = under.transcriptAi
+    if (under.transcriptByPerson !== undefined) merged.transcriptByPerson = under.transcriptByPerson
+    // AQU-2733 review (Nov 27): which vote is automatic is the server's to
+    // say too. While this copy and the row underneath list the same voters (a
+    // trim or a move, which change no vote), the row's mark wins, so a vote a
+    // person gave after this write left is not shown as the app's again. A
+    // cut changes the votes, so there the copy keeps its own.
+    if (sameVoters(att.validators, under.validators)) {
+      delete merged.autoValidators
+      if (under.autoValidators !== undefined) merged.autoValidators = under.autoValidators
+    }
+  }
   // The flag rides the APPLIED copy only — the stored overlay stays pristine so
   // confirmation comparisons never trip over it.
   const applied: AudioAttachmentOut =
     sync === "saving"
-      ? { ...att, pendingSync: true }
+      ? { ...merged, pendingSync: true }
       : sync === "failed"
-        ? { ...att, syncFailed: true }
-        : att
+        ? { ...merged, syncFailed: true }
+        : merged
   // AQU-924: a FAILED overlay keeps its attachment but surrenders its selection
   // claim. Those two halves of "this clip is here and it's the active one" fail
   // differently: the attachment is the only surviving record that the clip
@@ -180,6 +229,12 @@ function applyShadow(
   })
 }
 
+function sameVoters(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const x = [...(a ?? [])].sort()
+  const y = [...(b ?? [])].sort()
+  return x.length === y.length && x.every((name, i) => name === y[i])
+}
+
 /** Has the server read caught up with what this overlay was asserting? */
 function shadowConfirmed(entry: CellAudioEntry | undefined, shadow: OptimisticShadow): boolean {
   if (shadow.kind === "deselect") return !entry || !slotSelections(entry)[shadow.slot]
@@ -191,22 +246,30 @@ function shadowConfirmed(entry: CellAudioEntry | undefined, shadow: OptimisticSh
     const server = entry?.attachments[shadow.audioId]
     // No such clip on the read: nothing is being asserted any more.
     if (!entry || !server) return true
-    const { timings, asrText, transcriptAi } = shadow.words
+    const { timings, asrText, transcriptAi, transcriptByPerson } = shadow.words
     if (asrText !== undefined && (server.asrText ?? "") !== asrText) return false
+    if (transcriptByPerson !== undefined && server.transcriptByPerson !== transcriptByPerson) return false
     if ((server.transcriptAi?.at ?? null) !== (transcriptAi?.at ?? null)) return false
     const read = (entry.audioTimings as Record<string, unknown>)[shadow.audioId]
     const words = Array.isArray(read) ? (read as Array<{ word?: unknown }>) : []
     return words.length === timings.length && words.every((w, i) => w.word === timings[i].word)
   }
+  if (shadow.kind === "vote") {
+    const server = entry?.attachments[shadow.audioId]
+    if (!entry || !server) return true
+    return audioVoteOf(server, shadow.username) === shadow.vote
+  }
   if (!entry) return false
-  const att = shadow.att
-  const server = entry.attachments[att.audioId]
+  // AQU-2540: an edit is confirmed by the fields it changed, and only those.
+  const att = shadow.fields ? (pickEditFields(shadow.att, shadow.fields) as AudioAttachmentOut) : shadow.att
+  const server = entry.attachments[shadow.att.audioId]
   if (!server) return false
   if (shadow.claimsSelection) {
     if (slotSelections(entry)[att.slot] !== att.audioId) return false
   }
-  if ((server.trimStartMs ?? null) !== (att.trimStartMs ?? null)) return false
-  if ((server.trimEndMs ?? null) !== (att.trimEndMs ?? null)) return false
+  const edits = (f: AttachmentEditField) => !shadow.fields || shadow.fields.includes(f)
+  if (edits("trimStartMs") && (server.trimStartMs ?? null) !== (att.trimStartMs ?? null)) return false
+  if (edits("trimEndMs") && (server.trimEndMs ?? null) !== (att.trimEndMs ?? null)) return false
   // A duration-bearing overlay (a fresh take, or the heal re-attach) is NOT
   // confirmed by a server row that still lacks it — otherwise the chip snaps
   // back to fallback width the moment the read lands.
@@ -232,6 +295,8 @@ function shadowConfirmed(entry: CellAudioEntry | undefined, shadow: OptimisticSh
   if (att.gainDb !== undefined && (server.gainDb ?? null) !== att.gainDb) return false
   if (att.fadeInMs !== undefined && (server.fadeInMs ?? null) !== att.fadeInMs) return false
   if (att.fadeOutMs !== undefined && (server.fadeOutMs ?? null) !== att.fadeOutMs) return false
+  // AQU-2668: and a volume-line overlay.
+  if (att.gainPoints !== undefined && !sameLine(server.gainPoints, att.gainPoints)) return false
   // AQU-2664: an even-out (or clear) overlay, and a loudness reading, by the same rule.
   if (att.evenTargetLufs !== undefined && (server.evenTargetLufs ?? null) !== att.evenTargetLufs) return false
   if (att.loudnessLufs !== undefined && att.loudnessLufs !== null && server.loudnessLufs == null) return false
@@ -529,7 +594,7 @@ export function useFileAudioAttachments(
           if (!shadowInLane(s, lane)) continue
           // Words for a clip this read does not hold add nothing, not even an
           // empty entry for the cell.
-          if (s.kind === "words" && !entry?.attachments[s.audioId]) continue
+          if ((s.kind === "words" || s.kind === "vote") && !entry?.attachments[s.audioId]) continue
           entry = applyShadow(entry, s, syncViewFor(s, outboxStatus))
         }
         if (entry) map.set(cellId, entry)
@@ -657,12 +722,14 @@ export function useFileAudioAttachments(
       pending.timer = setTimeout(fire, Math.max(0, wait))
     }
 
-    /** Every overlay still in flight is words on a take (and there is one). */
+    /** Every overlay still in flight is words on a take (and there is one).
+     *  A vote may ride beside them (AQU-2733): its overlay holds the vote
+     *  until a read shows it, so a later read loses nothing. */
     const onlyWordsInFlight = (): boolean => {
       let any = false
       for (const list of getOptimisticShadows(fileId).values()) {
         for (const s of list) {
-          if (s.phase === "settled") continue
+          if (s.phase === "settled" || s.kind === "vote") continue
           if (s.kind !== "words") return false
           any = true
         }
@@ -698,7 +765,7 @@ export function useFileAudioAttachments(
       if (!shadowInLane(shadow, lane)) return
       setByCellId((prev) => {
         // Words for a clip this read does not hold: nothing to paint.
-        if (shadow.kind === "words" && !prev.get(cellId)?.attachments[shadow.audioId]) return prev
+        if ((shadow.kind === "words" || shadow.kind === "vote") && !prev.get(cellId)?.attachments[shadow.audioId]) return prev
         const next = new Map(prev)
         // A just-injected overlay is always in flight; the next fetch re-derives
         // its real state (including AQU-924's failed case) from the outbox.
@@ -748,6 +815,8 @@ export function mergeCellsWithAudio(
         ...(a.gainDb != null ? { gainDb: a.gainDb } : {}),
         ...(a.fadeInMs != null ? { fadeInMs: a.fadeInMs } : {}),
         ...(a.fadeOutMs != null ? { fadeOutMs: a.fadeOutMs } : {}),
+        // AQU-2668: its volume line.
+        ...(a.gainPoints?.length ? { gainPoints: a.gainPoints } : {}),
         // AQU-2664: its loudness reading and evened-out target.
         ...(a.loudnessLufs != null ? { loudnessLufs: a.loudnessLufs } : {}),
         ...(a.truePeakDb != null ? { truePeakDb: a.truePeakDb } : {}),
@@ -769,6 +838,8 @@ export function mergeCellsWithAudio(
         ...(a.validators ? { validators: a.validators } : {}),
         // AQU-2296: WHEN each of them voted, for the date under each name.
         ...(a.validatorDecidedTs ? { validatorDecidedTs: a.validatorDecidedTs } : {}),
+        // AQU-2733: which vote is the automatic one, for the transcript check.
+        ...(a.autoValidators ? { autoValidators: a.autoValidators } : {}),
         ...(a.role ? { role: a.role } : {}),
         ...(a.recordedBy != null ? { recordedBy: a.recordedBy } : {}),
         // AQU-1767: which take a piece was cut from — the chips, the playback
@@ -777,7 +848,11 @@ export function mergeCellsWithAudio(
         // Two-step transcription: what ASR heard, and the AI-cleanup mark.
         ...(a.asrText != null ? { asrText: a.asrText } : {}),
         ...(a.asrModel != null ? { asrModel: a.asrModel } : {}),
+        // AQU-2698: the model that made the take, for "How this was made".
+        ...(a.voiceModel ? { voiceModel: a.voiceModel } : {}),
         ...(a.transcriptAi ? { transcriptAi: a.transcriptAi } : {}),
+        // AQU-2733 review: whose words the transcript is.
+        ...(a.transcriptByPerson != null ? { transcriptByPerson: a.transcriptByPerson } : {}),
       }
     }
     return {

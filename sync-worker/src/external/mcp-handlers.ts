@@ -13,6 +13,7 @@
 import { credentialAllowsOrganization } from '../../../db/shared/api-credentials'
 import { ExternalError } from './errors'
 import { createUploadUrl, uploadArtifact } from './mcp-artifact-upload'
+import { planSetTerms, SET_TERMS_REQUIRED_ROLE } from './mcp-set-terms'
 import type { ExternalErrorCode } from './errors'
 import { REQUIRED_ROLE, ROLE } from '../events/role-policy'
 import { assertCredentialScope } from './token-bridge'
@@ -32,6 +33,7 @@ import { handleExternalQualityRequest } from './quality-routes'
 import { handleExternalChangesetsRequest } from './changesets-route'
 import { handleExternalTranscriptionRequest } from './transcription-route'
 import { listProjectsForCredential } from './projects-list'
+import { decodeCursor, encodeCursor } from './pagination'
 import { loadProjectDetail } from './project-detail'
 import { ORG_MEMBER_COMMAND_KINDS } from './commands-org-members'
 import { listOrgMembers, ORG_MEMBERS_READ_FLOOR, resolveOrgMemberLevel } from './org-members-read'
@@ -41,7 +43,7 @@ import { MAX_SEARCH_PROJECTS } from './search-reads'
 import { resolveProjectRoleShared } from '../../../db/shared/project-roles'
 import { COMMAND_CATALOG } from '../../../db/shared/command-catalog'
 import { AGENT_SKILLS, getSkill } from '../../../db/shared/agent-skills'
-import { helpIndex, helpPage } from './help-site'
+import { helpIndex, helpPage } from '../../../db/shared/help-site'
 import type { ApiCredentialContext } from '../../../db/shared/api-credentials'
 import type { ExternalEnv } from './types'
 
@@ -250,11 +252,16 @@ function getCapabilities(cred: ApiCredentialContext): McpToolResult {
     // matching is exact by default — the two things an agent got wrong.
     terminology: {
       readTool: 'list_terms',
+      // AQU-2968: a whole list in one call, with the matching done for you.
+      applyListTool: 'prepare_set_terms',
+      applyListMinRoleLevel: SET_TERMS_REQUIRED_ROLE,
       writeVia: 'EmitEvents',
       eventKinds: ['term.create', 'term.update', 'term.approve', 'term.reject', 'term.delete'],
       minRoleLevel: REQUIRED_ROLE['term.create'],
       note:
-        'List the termbase with list_terms, then write through an EmitEvents changeset (REST ' +
+        'To add or update many terms, or to apply a file, use prepare_set_terms: it matches ' +
+        'terms already in the glossary and never deletes. For anything it does not do, ' +
+        'list the termbase with list_terms, then write through an EmitEvents changeset (REST ' +
         'POST .../changesets) carrying term.* events — there is no bespoke term endpoint; the ' +
         'event log IS the term surface (AQU-1179). ALWAYS list before you write: a second ' +
         'term.create for a sourceTerm that already has a concept does not merge, it leaves the ' +
@@ -400,7 +407,10 @@ function getCapabilities(cred: ApiCredentialContext): McpToolResult {
         'Read the roster with list_members, then stage InviteMember / SetRole / RemoveMember ' +
         'via prepare_translations\'s `commands` argument and commit with confirm_changeset. ' +
         'Receipt-only (a plain project_members row write, not an event). People are named by ' +
-        'USERNAME, not email, exactly as list_members reports them. Every one of these ' +
+        'username or by email. InviteMember with an email that no verified account holds sends ' +
+        'an emailed invite at commit (role 400 at most); until the person joins they are in ' +
+        'list_members\'s `pendingInvites`, and inviting them again is refused with conflict ' +
+        '`already_invited`. An unknown username is not_found at prepare. Every one of these ' +
         'requires project role >= MAINTAINER (600) and prepare ALWAYS stages them in ' +
         'ask-mode regardless of the credential\'s mode — membership is governance, so each ' +
         'change passes a human at the approvalUrl before it can commit. Caps, all ' +
@@ -551,12 +561,19 @@ async function listProjects(
   }
   // Shared with REST GET /api/v1/external/projects (projects-list.ts) so the
   // two adapters can never drift.
-  const projects = await listProjectsForCredential(
+  const offset = decodeCursor(str(args, 'cursor'))
+  const { projects, total } = await listProjectsForCredential(
     env.AQUILLA_PG,
     cred,
-    { ...(orgId !== undefined ? { orgId } : {}), tool: 'list_projects' },
+    {
+      ...(orgId !== undefined ? { orgId } : {}),
+      ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+      offset,
+      tool: 'list_projects',
+    },
   )
-  return ok({ projects })
+  const seen = offset + projects.length
+  return ok({ projects, total, nextCursor: seen < total ? encodeCursor(seen) : null })
 }
 
 async function getProject(
@@ -665,7 +682,7 @@ function getSkillTool(args: Record<string, unknown>): McpToolResult {
 
 // ── get_help ─────────────────────────────────────────────────────────────────
 
-/** AQU-2581: app help from the public help site (help-site.ts). Like get_skill,
+/** AQU-2581: app help from the public help site (db/shared/help-site.ts). Like get_skill,
  *  no role gate and no projectId: the pages are public text. The helpers never
  *  throw, so an outage is a tool error and the other tools are unaffected. */
 async function getHelpTool(env: ExternalEnv, args: Record<string, unknown>): Promise<McpToolResult> {
@@ -884,8 +901,17 @@ async function readHistory(
   const projectId = str(args, 'projectId')
   const cellId = str(args, 'cellId')
   if (!projectId) return fail('validation_failed', 'projectId is required')
-  if (!cellId) return fail('validation_failed', 'cellId is required')
-  return runRead(env, token, `${encodeURIComponent(projectId)}/cells/${encodeURIComponent(cellId)}/history`)
+  if (cellId) {
+    return runRead(env, token, `${encodeURIComponent(projectId)}/cells/${encodeURIComponent(cellId)}/history`)
+  }
+  // AQU-2968: no cell asks for the project's connector writes, which is where
+  // glossary terms and knowledge documents show up.
+  const params = new URLSearchParams()
+  if (typeof args.limit === 'number') params.set('limit', String(args.limit))
+  const cursor = str(args, 'cursor')
+  if (cursor) params.set('cursor', cursor)
+  const query = params.toString()
+  return runRead(env, token, `${encodeURIComponent(projectId)}/connector-history${query ? `?${query}` : ''}`)
 }
 
 /** AQU-1233: comment reads live in their own route module (comments-route.ts),
@@ -1118,6 +1144,7 @@ async function prepareTranslations(
         value: t?.value,
         ...(t?.valueHtml !== undefined ? { valueHtml: t.valueHtml } : {}),
         ...(t?.laneId !== undefined ? { laneId: t.laneId } : {}),
+        ...(t?.externalAiDraft !== undefined ? { externalAiDraft: t.externalAiDraft } : {}),
       })),
     )
   }
@@ -1321,6 +1348,52 @@ async function prepareOrthographyExceptionsTool(
   return stageCommands(env, token, projectId, [command], str(args, 'changesetId'), ctx)
 }
 
+/** prepare_set_terms (AQU-2968): a term list, staged as one EmitEvents
+ *  changeset. mcp-set-terms.ts reads the list and works out the events. */
+async function prepareSetTermsTool(
+  env: ExternalEnv,
+  cred: ApiCredentialContext,
+  token: string,
+  args: Record<string, unknown>,
+  ctx?: Pick<ExecutionContext, 'waitUntil'>,
+): Promise<McpToolResult> {
+  const projectId = str(args, 'projectId')
+  if (!projectId) return fail('validation_failed', 'projectId is required')
+  let plan: Awaited<ReturnType<typeof planSetTerms>>
+  try {
+    plan = await planSetTerms(env, cred, projectId, args)
+  } catch (err) {
+    if (err instanceof ExternalError) return fail(err.code, err.message)
+    throw err
+  }
+  if (plan.events.length === 0) {
+    return ok({ changesetId: null, terms: plan.report, nextStep: 'nothing to apply: the glossary already says everything this list says.' })
+  }
+  const staged = await stageCommands(
+    env, token, projectId, [{ kind: 'EmitEvents', events: plan.events }], str(args, 'changesetId'), ctx,
+  )
+  if (staged.isError) return staged
+  return ok({ ...(JSON.parse(staged.content[0].text) as Record<string, unknown>), terms: plan.report })
+}
+
+/** prepare_add_knowledge_document (AQU-2968): the MCP door onto
+ *  AddKnowledgeDocument. The checks all live with the command. */
+async function prepareAddKnowledgeDocumentTool(
+  env: ExternalEnv,
+  token: string,
+  args: Record<string, unknown>,
+  ctx?: Pick<ExecutionContext, 'waitUntil'>,
+): Promise<McpToolResult> {
+  const projectId = str(args, 'projectId')
+  if (!projectId) return fail('validation_failed', 'projectId is required')
+  const { artifactId, title, documentType } = args
+  return stageCommands(
+    env, token, projectId,
+    [{ kind: 'AddKnowledgeDocument', projectId, artifactId, title, documentType }],
+    str(args, 'changesetId'), ctx,
+  )
+}
+
 /** regenerate_brief_summary (AQU-2407): the dedicated MCP door onto
  *  RegenerateBriefSummary — the agent's equivalent of the in-app "Regenerate
  *  summary" button. The render, its metering and the empty-brief refusal are
@@ -1366,6 +1439,7 @@ async function runParseArtifact(
   }
   if (typeof args.resultIndex === 'number') body.resultIndex = args.resultIndex
   if (typeof args.excludeFrontMatter === 'boolean') body.excludeFrontMatter = args.excludeFrontMatter
+  if (typeof args.virtual === 'boolean') body.virtual = args.virtual
 
   const req = (env.mcpRequest ?? makeRequest)(
     `${EXTERNAL_BASE}/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(artifactId)}/parse`,
@@ -1770,6 +1844,10 @@ export async function callTool(
       return prepareSetBriefTool(env, token, args, ctx)
     case 'prepare_orthography_exceptions':
       return prepareOrthographyExceptionsTool(env, token, args, ctx)
+    case 'prepare_set_terms':
+      return prepareSetTermsTool(env, cred, token, args, ctx)
+    case 'prepare_add_knowledge_document':
+      return prepareAddKnowledgeDocumentTool(env, token, args, ctx)
     case 'regenerate_brief_summary':
       return regenerateBriefSummaryTool(env, token, args, ctx)
     case 'upload_artifact':

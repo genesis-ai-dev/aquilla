@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { CellData } from "./useCells"
 import { buildCellData, PAINT_COALESCE_MS } from "./useCells"
 import type { CellAuditStats } from "./useCellsAuditStats"
@@ -477,8 +477,9 @@ export class CellStore {
     userMilestones: EMPTY_USER_MILESTONES,
   }
 
-  /** The language the rows are sorted for now. It follows the hook's `lane`
-   *  one effect pass later (decision 11: an undo waits for it). */
+  /** The language the rows are sorted for now. Updated before paint in
+   *  `useActiveCellStore`'s layout effect (AQU-2889; decision 11: an undo waits
+   *  for it). */
   get viewLane(): string {
     return this.ctx.lane ?? ""
   }
@@ -552,6 +553,7 @@ export class CellStore {
   private cellListeners = new Map<string, Set<() => void>>()
   private listListeners = new Set<() => void>()
   private allListeners = new Set<() => void>()
+  private laneListeners = new Set<() => void>()
   private listVersion = 0
   private fileVersion = 0
   private derivedVersion = 0
@@ -773,6 +775,9 @@ export class CellStore {
       // the view (and per-lane progress) instantly, with no refetch. N=1 never
       // reaches here — the hook always passes `''`.
       this.replaceRows(this.toRows(), { full: true, maxServerSeq: this.maxServerSeq })
+      // AQU-2889: wake lane-sync subscribers synchronously so the workspace can
+      // hold `lanes-loading` until the store has re-partitioned for the open lane.
+      for (const listener of this.laneListeners) listener()
       return
     }
     if (statsChanged || userChanged || completeChanged) {
@@ -911,6 +916,13 @@ export class CellStore {
     this.allListeners.add(listener)
     return () => this.allListeners.delete(listener)
   }
+
+  subscribeViewLane = (listener: () => void): (() => void) => {
+    this.laneListeners.add(listener)
+    return () => this.laneListeners.delete(listener)
+  }
+
+  getViewLane = (): string => this.ctx.lane ?? ""
 
   subscribeCell = (cellId: string, listener: () => void): (() => void) => {
     let set = this.cellListeners.get(cellId)
@@ -1092,6 +1104,13 @@ export class CellStore {
   getFileProgressSnapshot(): FileProgressResponse | null {
     this.ensureDerivedIndexes()
     return this.fileProgressSnapshot
+  }
+
+  // A sibling tab can show an outbox edit before its server echo arrives.
+  // Keep the projected head separate so confirmation still requires that echo.
+  getPendingTargetEventId(cellId: string, lane: string): string | null {
+    const pending = this.pendingOverlay.get(cellId)
+    return pending?.targetLang === lane ? pending.eventId ?? null : null
   }
 
   getPendingProgressEventIds(): readonly string[] {
@@ -1547,6 +1566,36 @@ export class CellStore {
       return ++comparisons <= 64 && sameJsonData(before, after)
     }
 
+    // A delta names every cell an event touched since the watermark, so after
+    // a tab return it re-delivers the cells this tab already committed and
+    // installed from their acknowledgements, as new objects with the same
+    // data. Keep the objects the store holds, so the identity test below sees
+    // no change, and do not bump or emit those cells: re-rendering their rows
+    // would draw the same thing again. A cell stays changed when it came or
+    // went, or when one of its rows in another lane is new.
+    if (!opts.full && changedIds.size > 0) {
+      const heldOtherLane = new Set(this.otherLaneTargetRows)
+      const otherLaneMoved = new Set<string>()
+      for (const row of otherLaneTargetRows) {
+        if (changedIds.has(row.cellId) && !heldOtherLane.has(row)) otherLaneMoved.add(row.cellId)
+      }
+      const keepHeld = (held: Map<string, CellRow>, next: Map<string, CellRow>, id: string): boolean => {
+        const before = held.get(id)
+        const after = next.get(id)
+        if (before === after) return true
+        if (!before || !after || !sameRow(before, after)) return false
+        next.set(id, before)
+        return true
+      }
+      for (const id of changedIds) {
+        if (otherLaneMoved.has(id)) continue
+        if (!this.sourceById.has(id) && !this.targetById.has(id)) continue
+        const sourceHeld = keepHeld(this.sourceById, sourceById, id)
+        const targetHeld = keepHeld(this.targetById, targetById, id)
+        if (sourceHeld && targetHeld) changedIds.delete(id)
+      }
+    }
+
     // AQU-1104: bump only the cells whose rows changed. This used to mark
     // every row as changed, so a delta refresh after each commit bumped all
     // 30k cells of a whole-Bible file, re-rendered every subscribed row, and
@@ -1646,6 +1695,11 @@ export class CellStore {
    */
   wasRemoved(cellId: string): boolean {
     return this.removedCellIds.has(cellId)
+  }
+
+  /** AQU-2503: the cells `wasRemoved` answers for, as they are now. */
+  getRemovedCellIds(): readonly string[] {
+    return [...this.removedCellIds]
   }
 
   /**
@@ -3232,6 +3286,9 @@ export interface UseActiveCellStoreOptions {
 
 export interface UseActiveCellStoreResult {
   store: CellStore
+  /** AQU-2889: the lane `store` is currently partitioned for, updated
+   *  synchronously in the layout effect when `lane` changes. */
+  viewLane: string
   revalidate: () => void
   /** Explicit recovery after a failed hard load. Unlike a soft revalidate,
    * this restores the loading state while no authoritative rows are present. */
@@ -3281,6 +3338,7 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
     userMilestones = EMPTY_USER_MILESTONES,
   } = opts
   const store = useMemo(() => new CellStore(), [])
+  const viewLane = useSyncExternalStore(store.subscribeViewLane, store.getViewLane, () => "")
   // Debug handle for the console and e2e probes. Published from an effect
   // rather than during render — render must stay free of external writes
   // (react-hooks/immutability). `store` is stable for the hook's lifetime, so
@@ -3331,11 +3389,11 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
   tokenFetcherRef.current = getToken
   offlineStoreRef.current = offlineStore
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     // AQU-538: `lane` flows through here; setRuntime re-partitions the loaded
-    // rows against it on change (instant lane switch, no refetch). This effect
-    // is defined before the (projectId, fileId, enabled) reload effect, so on a
-    // lane change the store's active lane is updated before any fetch runs.
+    // rows against it on change (instant lane switch, no refetch). Running in
+    // useLayoutEffect guarantees re-partitioning finishes before paint (AQU-2889)
+    // and still runs before the (projectId, fileId, enabled) reload effect.
     store.setRuntime({ projectId, fileId, username, requiredValidations, auditStats, auditStatsComplete, lane, countStructural, showHidden, userMilestones })
   }, [auditStats, auditStatsComplete, countStructural, fileId, lane, projectId, requiredValidations, showHidden, userMilestones, store, username])
 
@@ -3945,7 +4003,7 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
     }
   }, [store])
 
-  return { store, revalidate, retry, revalidateCell, applyOptimisticTargetEdit, applyOptimisticTargetEdits, applyOptimisticCellTiming, loadProgress, isLoading, isRefreshing, isError }
+  return { store, viewLane, revalidate, retry, revalidateCell, applyOptimisticTargetEdit, applyOptimisticTargetEdits, applyOptimisticCellTiming, loadProgress, isLoading, isRefreshing, isError }
 }
 
 /**

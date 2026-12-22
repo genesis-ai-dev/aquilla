@@ -35,6 +35,14 @@ import type { CqrsRawEvent } from "./outbox-types"
 import type { OutboxRecord } from "./outbox"
 import { CQRS_SCHEMA_VERSION } from "./outbox-types"
 import { flushOutboxBatch } from "./outbox-flush"
+import { forgetStallRescueForTests } from "./offline-stall-rescue"
+import { STALL_WATCHDOG_MS } from "@/test-utils/timeouts"
+
+// A commit routed to the offline queue keeps waiting on its store's leader
+// (a 100 ms poll); stop every wait so none lands in the next test's outbox.
+afterEach(() => {
+  forgetStallRescueForTests()
+})
 import { journalBatch, journalTargetCommit, readJournal, clearJournal, forgetInFlightJournalForTests } from "./outbox-recovery"
 
 // ── Tauri offline routing (Phase 4) test harness ───────────────────────────
@@ -811,7 +819,7 @@ describe("Tauri offline routing", () => {
     }
   })
 
-  it("journals a target commit before waiting on the offline store, and clears it once routed", async () => {
+  it("journals a target commit before waiting on the offline store, and clears it once persisted", async () => {
     setActiveOutboxOwner("alice")
     setTauriRuntime(true)
     markProjectOfflineReady("proj1")
@@ -821,7 +829,8 @@ describe("Tauri offline routing", () => {
     expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ ownerKey: "alice", event: { id: "tc1" } })
     await pending
 
-    expect(localStorage.getItem(key)).toBeNull()
+    // Kept until the leader has written the commit to disk, then cleared.
+    await vi.waitFor(() => expect(localStorage.getItem(key)).toBeNull())
     expect(currentOfflineStore!.query(offlineTables.eventQueue.select()).map((r) => r.id)).toEqual(["tc1"])
     expect(await outboxPendingCount()).toBe(0)
   })
@@ -1362,6 +1371,59 @@ describe("cqrs outbox — notification hold (AQU-2654)", () => {
     } finally {
       vi.useRealTimers()
       unsubscribe()
+    }
+  })
+})
+
+// AQU-2932. WHY: every tab of a browser shares this outbox, and only the tab
+// holding the flush lock sends it. A tab that queued three edits went on
+// showing "Queued 3" after the other tab had sent them, and the lock holder
+// did not hear that the edits had arrived.
+describe("cqrs outbox — changes made in another tab (AQU-2932)", () => {
+  const sample: CqrsRawEvent<"target.cell.commit"> = {
+    id: "e1",
+    schemaVersion: CQRS_SCHEMA_VERSION,
+    kind: "target.cell.commit",
+    projectId: "p",
+    fileId: "f",
+    cellId: "c",
+    author: "a",
+    payload: { value: "x", valueHtml: "<p>x</p>" },
+    clientTs: 1,
+  }
+
+  beforeEach(async () => {
+    localStorage.clear()
+    await resetOutboxConnectionForTests()
+    await new Promise<void>((resolve, reject) => {
+      const d = indexedDB.deleteDatabase("aquilla-cqrs-outbox")
+      d.onblocked = () => resolve()
+      d.onsuccess = () => resolve()
+      d.onerror = () => reject(d.error)
+    })
+  })
+
+  it("tells this tab's subscribers when another tab queues a record, and when it sends one", async () => {
+    // A second copy of the module on the same IndexedDB: what another tab is.
+    vi.resetModules()
+    const otherTab = await import("./outbox")
+    // Both tabs are signed in as the same person.
+    setActiveOutboxOwner("translator")
+    otherTab.setActiveOutboxOwner("translator")
+    const heard = vi.fn()
+    const unsubscribe = subscribeToOutbox(heard)
+    try {
+      await otherTab.enqueueOutboxEvent(sample)
+      await vi.waitFor(() => expect(heard).toHaveBeenCalled(), { timeout: STALL_WATCHDOG_MS })
+      expect(await readOutboxCounts()).toEqual({ count: 1, failed: 0 })
+
+      heard.mockClear()
+      await otherTab.removeOutboxEvents([sample.id])
+      await vi.waitFor(() => expect(heard).toHaveBeenCalled(), { timeout: STALL_WATCHDOG_MS })
+      expect(await readOutboxCounts()).toEqual({ count: 0, failed: 0 })
+    } finally {
+      unsubscribe()
+      await otherTab.resetOutboxConnectionForTests()
     }
   })
 })

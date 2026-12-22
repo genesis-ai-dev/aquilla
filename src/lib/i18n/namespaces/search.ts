@@ -95,6 +95,16 @@ export const search = defineNamespace({
       one: "{count} match skipped — crosses formatting tags.",
       other: "{count} matches skipped — cross formatting tags.",
     }),
+    // AQU-2923 — an InDesign cell whose stored layout no longer matches its
+    // own source cannot take a replacement. Before, the first such cell
+    // aborted the whole batch behind a browser alert() quoting an internal
+    // cell path; now the rest are replaced and these are named by row.
+    "search.replace.blockedNotice": plural({
+      one: "{count} cell could not be replaced: its InDesign layout no longer matches its text. Open it and retranslate it, then try again.",
+      other: "{count} cells could not be replaced: their InDesign layout no longer matches their text. Open them and retranslate them, then try again.",
+    }),
+    "search.replace.blockedRow": "Row {number}",
+    "search.replace.blockedRowAria": "Go to row {number}, which could not be replaced",
     "search.replace.appliedResult": plural({
       one: "Replaced {count} cell.",
       other: "Replaced {count} cells.",
@@ -168,6 +178,7 @@ export const search = defineNamespace({
     "search.expanded.close": "Close search results",
 
     // Translation-memory examples popover
+    "search.examples.usedForDraft": plural({ one: "{count} example used for this draft", other: "{count} examples used for this draft" }),
     "search.examples.count": plural({
       one: "{count} example",
       other: "{count} examples",
@@ -504,6 +515,36 @@ export const search = defineNamespace({
             "The number the sentence counts; it also selects which plural form is used.",
         },
       },
+      "search.replace.blockedNotice": {
+        description:
+          "Warning inside the Find & replace dialog, after replacing, when " +
+          "some cells could not be changed because their stored InDesign " +
+          "(IDML) layout no longer matches their own source paragraph, so a " +
+          "replacement would break the layout. The other cells were replaced. " +
+          "The rows are listed under this sentence. 'InDesign' is Adobe's " +
+          "product name: keep it as is.",
+        placeholders: {
+          count:
+            "How many cells could not be replaced; it also selects which plural form is used.",
+        },
+      },
+      "search.replace.blockedRow": {
+        description:
+          "Label of one listed row that could not be replaced, as a button " +
+          "that takes the reviewer to it. The number is the row's position in " +
+          "its file, as the editor's left gutter numbers it. Keep it very short.",
+        placeholders: {
+          number: "The row's number in the file, already formatted. Never empty.",
+        },
+      },
+      "search.replace.blockedRowAria": {
+        description:
+          "Accessible name of that same button, read by a screen reader " +
+          "instead of the short visible label.",
+        placeholders: {
+          number: "The row's number in the file, already formatted. Never empty.",
+        },
+      },
       "search.replace.appliedResult": {
         description: "Success message after applying a replace that skipped nothing.",
         placeholders: {
@@ -797,6 +838,10 @@ export const search = defineNamespace({
         description:
           "Accessible name (aria-label) of the close (X) button on the expanded results " +
           "view.",
+      },
+      "search.examples.usedForDraft": {
+        description: "Button opening the source and translation examples sent to the model for this draft.",
+        placeholders: { count: "Number of saved example pairs." },
       },
       "search.examples.count": {
         description:

@@ -1,22 +1,46 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const calls: Array<{ kind: string; input: Record<string, unknown> }> = []
+/** AQU-2837: each `enqueueEvents` call, as the kinds it queued together. */
+const batches: string[][] = []
+const enqueueFail = { next: false }
 vi.mock("@/lib/sync/events-emit", () => {
   const record = (kind: string) => async (input: Record<string, unknown>) => {
     calls.push({ kind, input })
     return `ev-${calls.length}`
   }
+  // The builders hand back what the batch records; nothing lands until
+  // `enqueueEvents`, which lands all of them or (when it throws) none.
+  const build = (kind: string) => (input: Record<string, unknown>) => ({ kind, input })
   return {
     emitCellRetime: record("retime"),
     emitCellAudioTrim: record("trim"),
     emitCellAudioAttach: record("attach"),
     emitSourceCellCreate: record("create"),
     emitSourceCellReorder: record("reorder"),
+    cellRetimeEvent: build("retime"),
+    cellAudioTrimEvent: build("trim"),
+    cellAudioAttachEvent: build("attach"),
+    sourceCellCreateEvent: build("create"),
+    sourceCellReorderEvent: build("reorder"),
+    afterCellAudioAttach: () => {},
+    afterCellAudioTrim: () => {},
+    enqueueEvents: async (events: Array<{ kind: string; input: Record<string, unknown> }>) => {
+      if (enqueueFail.next) {
+        enqueueFail.next = false
+        throw new Error("outbox refused the batch")
+      }
+      batches.push(events.map((e) => e.kind))
+      return events.map((e) => {
+        calls.push(e)
+        return { event: e, eventId: `ev-${calls.length}` }
+      })
+    },
   }
 })
 
 import {
-  piecesFromCuts, shareTextByWordTimes, splitRecordingLine, textsForPieces, textsForSplit, writeLineWords, type RecordingLine,
+  piecesFromCuts, planLineSplit, shareTextByWordTimes, splitRecordingLine, textsForPieces, textsForSplit, writeLineWords, type RecordingLine,
 } from "./split-recording-line"
 
 const whole: RecordingLine = {
@@ -25,7 +49,11 @@ const whole: RecordingLine = {
   durationMs: 40_000, sequenceIndex: 0,
 }
 
-beforeEach(() => { calls.length = 0 })
+beforeEach(() => {
+  calls.length = 0
+  batches.length = 0
+  enqueueFail.next = false
+})
 
 describe("piecesFromCuts (AQU-2426)", () => {
   it("tiles a whole recording at its cuts", () => {
@@ -80,6 +108,29 @@ describe("splitRecordingLine", () => {
     // Sequence indexes fall between the line and the one after it.
     expect(calls[3].input.sequenceIndex).toBeCloseTo(1 / 3)
     expect(calls[5].input.sequenceIndex).toBeCloseTo(2 / 3)
+  })
+
+  it("AQU-2837: queues the whole split as one batch, with each new line's create event", async () => {
+    let n = 0
+    const result = await splitRecordingLine({
+      line: { ...whole, successor: { cellId: "c2", eventId: "e2", sequenceIndex: 1 } },
+      pieces: piecesFromCuts(whole, [10_000, 25_000], ["A.", "B.", "C."]),
+      author: "lee",
+      mintId: () => `new${++n}`,
+    })
+    expect(batches).toEqual([["retime", "trim", "attach", "create", "attach", "create", "attach", "reorder"]])
+    // Each new line names the event that created it (for Undo).
+    expect(result?.created).toEqual([{ cellId: "new1", eventId: "ev-4" }, { cellId: "new2", eventId: "ev-6" }])
+  })
+
+  it("AQU-2837: a refused batch writes nothing at all (no half-split file)", async () => {
+    enqueueFail.next = true
+    await expect(splitRecordingLine({
+      line: whole,
+      pieces: piecesFromCuts(whole, [10_000, 25_000], ["A.", "B.", "C."]),
+      author: "lee",
+    })).rejects.toThrow("outbox refused the batch")
+    expect(calls).toEqual([])
   })
 
   it("writes nothing for a single piece", async () => {
@@ -275,5 +326,45 @@ describe("lines split by their words keep the words' times and what was heard", 
     await writeLineWords({ line: whole, text: "In the beginning. Ruth went.", author: "lee", heard })
     expect((calls[0].input.timings as unknown[]).length).toBe(5)
     expect(calls[0].input.asr).toEqual({ text: "In the beginning. Root went.", model: "whisper-large-v3" })
+  })
+})
+
+// AQU-2733 review (Nov 28): whose words a line's transcript is goes with its
+// words through a split and its Undo/Redo. A line a person corrected stays
+// theirs; one the transcription wrote stays the machine's.
+describe("a person's transcript through a split (AQU-2733)", () => {
+  it("Undo and Redo write the words back as a person's when they were", async () => {
+    await writeLineWords({ line: whole, text: "Namo Elimelech.", author: "lee", words: { timings: [], byPerson: true } })
+    expect(calls[0].input).toMatchObject({ byPerson: true })
+    calls.length = 0
+    await writeLineWords({ line: whole, text: "namo elimelek", author: "lee", words: { timings: [] } })
+    expect(calls[0].input).not.toHaveProperty("byPerson")
+  })
+
+  it("a split shares a person's text out as theirs, on the first line and every new one", async () => {
+    const pieces = piecesFromCuts(whole, [20_000]).map((p, i) => ({ ...p, text: ["Namo", "Elimelech."][i] }))
+    await splitRecordingLine({ line: whole, pieces, author: "lee", mintId: () => "n1", byPerson: true })
+    const attaches = calls.filter((c) => c.kind === "attach")
+    expect(attaches).toHaveLength(2)
+    for (const a of attaches) expect(a.input).toMatchObject({ byPerson: true })
+  })
+
+  it("the plan says so when the line's own text, a person's, is shared out", () => {
+    const words = [{ word: "Namo", t0: 1, t1: 2, start: 0, end: 4 }, { word: "Elimelech.", t0: 25, t1: 26, start: 5, end: 15 }]
+    const cell = (byPerson: boolean | undefined) => ({
+      transcription: "Namo Elimelech.",
+      audioTimings: { [whole.audioId]: words },
+      attachments: { [whole.audioId]: { url: whole.url, ...(byPerson === undefined ? {} : { transcriptByPerson: byPerson }) } },
+    }) as never
+    const plan = planLineSplit({ line: whole, pieces: piecesFromCuts(whole, [20_000]), cell: cell(true), kept: null })
+    expect(plan.byPerson).toBe(true)
+    expect(plan.before.byPerson).toBe(true)
+    expect(planLineSplit({ line: whole, pieces: piecesFromCuts(whole, [20_000]), cell: cell(false), kept: null }).byPerson).toBeUndefined()
+  })
+
+  it("and a split of the machine's words marks none", async () => {
+    const pieces = piecesFromCuts(whole, [20_000]).map((p, i) => ({ ...p, text: ["namo", "elimelek"][i] }))
+    await splitRecordingLine({ line: whole, pieces, author: "lee", mintId: () => "n1" })
+    for (const a of calls.filter((c) => c.kind === "attach")) expect(a.input).not.toHaveProperty("byPerson")
   })
 })

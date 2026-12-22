@@ -16,6 +16,13 @@ export interface StationTake {
   fileId: string
   cell: CellData
   att: CodexCellAttachment
+  /**
+   * AQU-2503 (Sam's call, review Nov 10, finding 11): a hidden line that plays
+   * the same recording. It follows a save that reaches every line the person
+   * can see — so, shown again, it never plays an old version — and is never
+   * listed or counted to them (`stationSaveReach`).
+   */
+  hidden?: boolean
 }
 
 export interface StationHost {
@@ -31,7 +38,7 @@ export interface StationHost {
   /** The take's track colours (take-colors.ts). */
   trackVars(fileId: string, slot: string | undefined): Record<string, string>
   /** Whether you may approve this take, and whether you have. */
-  voteState(cellId: string, audioId: string): { canVote: boolean; voted: boolean }
+  voteState(cellId: string, audioId: string): { canVote: boolean; voted: boolean; auto?: boolean }
   vote(cellId: string, audioId: string, validated: boolean): Promise<void>
   /** Trim, recorded as one Undo step (the timeline's own edge-drag path). */
   trim(cellId: string, audioId: string, trims: { trimStartMs?: number; trimEndMs?: number }): Promise<void>

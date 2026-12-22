@@ -108,9 +108,13 @@ const TOOL_SPECS: McpToolSpec[] = [
   {
     name: 'list_projects',
     description:
-      'List up to 100 projects the credential owner can access (via project membership, ' +
+      'List the projects the credential owner can access (via project membership, ' +
       'project creation, or org membership), further narrowed to the credential org/project ' +
-      'scope. Archived projects are excluded. Each item has { id, name, org_id, role_source } ' +
+      'scope. Archived projects are excluded. Returns { projects, total, nextCursor }: total ' +
+      'is how many projects the owner can see in all, not just this page; a non-null ' +
+      'nextCursor means there are more — pass it back as cursor (limit default 100, max 500). ' +
+      'Always report total when telling the user how many projects they have. ' +
+      'Each item has { id, name, org_id, role_source } ' +
       'where role_source hints how access is granted (creator|member|org). Use before ' +
       'get_project / search_project to find a project id. Optional orgId restricts the list ' +
       'to one org (get ids from list_orgs) — naming an org outside the credential\'s scope ' +
@@ -122,6 +126,8 @@ const TOOL_SPECS: McpToolSpec[] = [
           type: 'string',
           description: 'Restrict to one org (from list_orgs). Omit for every accessible project.',
         },
+        limit: { type: 'number', description: 'Page size, 1–500 (default 100).' },
+        cursor: { type: 'string', description: 'Opaque nextCursor from the previous page.' },
       },
       additionalProperties: false,
     },
@@ -308,6 +314,87 @@ const TOOL_SPECS: McpToolSpec[] = [
         changesetId: { type: 'string', description: 'Optional client-supplied UUIDv7 for idempotency.' },
       },
       required: ['projectId', 'ops'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'prepare_set_terms',
+    description:
+      'Stage a whole term list as glossary changes in one changeset (AQU-2968). Use this, not ' +
+      'one term at a time, when the user has a list of terms or asks to apply a term list. Give ' +
+      'either artifactId (a file from upload_artifact or create_upload_url: .csv, .tsv or .txt ' +
+      'with source, target and note columns, or a .md or .docx holding a table or a list of ' +
+      '"source - target" lines) or terms (an inline array). Nothing is ever deleted: a term ' +
+      'already in the glossary is matched by its source text and gains the listed rendering and ' +
+      'note beside what it has, a new one is added, and one that already says the same is left ' +
+      'out. status sets new terms only: "active" is enforced for every translator at once, ' +
+      '"draft" waits for review; ask the user which when they have not said. laneId names the ' +
+      'target language the renderings are in and is required when the project has more than one. ' +
+      'Needs the Project Lead role or higher (more when the org has raised its glossary floor). ' +
+      'Returns { changesetId, summary, digest, mode, approvalUrl?, terms } where terms holds ' +
+      'added / updated / unchanged counts and a sample of the first rows AS READ: check the ' +
+      'sample against the file before confirming. One changeset holds 200 terms; when ' +
+      'terms.remaining is present, confirm this one and call again with the same list. A null ' +
+      'changesetId means there was nothing to change. Applies on confirm_changeset.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...projectIdProp,
+        artifactId: { type: 'string', description: 'An uploaded term list. Give this or terms.' },
+        terms: {
+          type: 'array',
+          minItems: 1,
+          description: 'An inline term list. Give this or artifactId.',
+          items: {
+            type: 'object',
+            properties: {
+              source: { type: 'string', description: 'The source term.' },
+              target: { type: 'string', description: 'One rendering. Repeat the source in another item for a second.' },
+              note: { type: 'string', description: 'Definition or guidance for translators.' },
+              targetStatus: {
+                type: 'string',
+                enum: ['preferred', 'admitted', 'forbidden'],
+                description: 'How the rendering may be used. Default preferred.',
+              },
+            },
+            required: ['source'],
+            additionalProperties: false,
+          },
+        },
+        status: { type: 'string', enum: ['draft', 'active'], description: 'Status for terms that are new.' },
+        laneId: { type: 'string', description: 'Target lane id (get_project lists them). Optional with one target language.' },
+        changesetId: { type: 'string', description: 'Optional client-supplied UUIDv7 for idempotency.' },
+      },
+      required: ['projectId', 'status'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'prepare_add_knowledge_document',
+    description:
+      'Stage an uploaded file as a knowledge-base document (AQU-2968): a style guide, a ' +
+      'reference translation, a glossary to read from, or other background the copilot should ' +
+      'be able to look up. Upload the file first with upload_artifact or create_upload_url and ' +
+      'pass its artifactId. Reads .md, .txt and .docx (Word files up to 2 MB); a PDF is refused, ' +
+      'so send its text as .txt or .md. To enforce terms, use prepare_set_terms instead: a ' +
+      'glossary stored here is reference text and checks nothing. Needs the Maintainer role or ' +
+      'higher. Returns { changesetId, summary, digest, mode, approvalUrl? } like ' +
+      'prepare_translations; the document is added on confirm_changeset, and indexing then runs ' +
+      'for a short while before it can be searched.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...projectIdProp,
+        artifactId: { type: 'string', description: 'The uploaded file.' },
+        title: { type: 'string', description: 'Name shown in the knowledge base, up to 200 characters. The file extension is added.' },
+        documentType: {
+          type: 'string',
+          enum: ['style_guide', 'reference_translation', 'glossary', 'other'],
+          description: 'What the document is.',
+        },
+        changesetId: { type: 'string', description: 'Optional client-supplied UUIDv7 for idempotency.' },
+      },
+      required: ['projectId', 'artifactId', 'title', 'documentType'],
       additionalProperties: false,
     },
   },
@@ -652,18 +739,23 @@ const TOOL_SPECS: McpToolSpec[] = [
   {
     name: 'read_history',
     description:
-      'Read the append-only event history for one cell (the git-log/blame primitive): every ' +
+      'Read history. With cellId: the append-only event history for one cell (the git-log/blame primitive): every ' +
       'source and target event on that cell, newest first, with author, timestamps, kind, ' +
-      'and payload. Args: projectId, cellId. Use to understand how a translation reached its ' +
+      'and payload. Without cellId: what connectors and API tokens have written to the project, ' +
+      'newest first, one entry per committed changeset with its command kinds, counts, author ' +
+      'and time. Glossary terms and knowledge documents show there, since they belong to no ' +
+      'cell. Args: projectId; cellId; and, without cellId, limit (default 25, max 100) and cursor. Use to understand how a translation reached its ' +
       'current state before overwriting it. `author` is a pseudonymous per-project id, not a ' +
       'name, and is absent entirely on projects that set agentAuthorship: none.',
     inputSchema: {
       type: 'object',
       properties: {
         ...projectIdProp,
-        cellId: { type: 'string', description: 'Cell id whose history to read.' },
+        cellId: { type: 'string', description: 'Cell id whose history to read. Omit for the project’s connector writes.' },
+        limit: { type: 'number', description: 'Page size for connector writes (default 25, max 100).' },
+        cursor: { type: 'string', description: 'nextCursor from the previous page of connector writes.' },
       },
-      required: ['projectId', 'cellId'],
+      required: ['projectId'],
       additionalProperties: false,
     },
   },
@@ -909,7 +1001,8 @@ const TOOL_SPECS: McpToolSpec[] = [
       'entry reporting `matchOptions: {}` is configured for exactly one surface form — if ' +
       'read_term_consistency shows drift on it, missing `forms` is the first thing to check, ' +
       'and the fix is a term.update carrying match.forms, not a new concept.\n\n' +
-      'Write terms with an EmitEvents changeset (REST POST .../projects/:projectId/changesets) ' +
+      'To add or update terms, use prepare_set_terms: it does that matching for you and takes ' +
+      'a whole list. For the rest, write an EmitEvents changeset (REST POST .../projects/:projectId/changesets) ' +
       'carrying term.create / term.update / term.approve / term.reject / term.delete — ' +
       'describe_command({ kind: "EmitEvents" }) has the payloads. Every write goes through ' +
       'the normal approval gate. Errors: scope_denied (403), not_found (404), ' +
@@ -959,7 +1052,11 @@ const TOOL_SPECS: McpToolSpec[] = [
       'the direct row only — org / team / creator paths are additive (AD-12) and still confer ' +
       'access afterwards, so a removal can legitimately leave the person on this list at a ' +
       'lower role.\n\n' +
-      'The response is { data, total, truncated, nextCursor: null }. This read does not page: ' +
+      'People who were emailed an invite and have not joined yet are in `pendingInvites`: ' +
+      '[{ email, role, roleName, invitedAt, expiresAt }]. They are not members, so SetRole ' +
+      'and RemoveMember do not apply to them. Check it before inviting, so nobody is ' +
+      'invited twice.\n\n' +
+      'The response is { data, total, truncated, pendingInvites, nextCursor: null }. This read does not page: ' +
       'at most 500 rows come back, highest role first, and `truncated: true` with a larger ' +
       '`total` means the project is reached by more people than that (an org whose every ' +
       'member holds its projects through the org path) — the rows you get are the top of the ' +
@@ -1125,8 +1222,10 @@ const TOOL_SPECS: McpToolSpec[] = [
       'list_members first: its `direct` field picks InviteMember (no row yet) over SetRole ' +
       '(row exists), and its `role` is the effective level the caps are judged against. ' +
       'AQU-2576: `username` may be an email address, and `email` is an accepted alias for ' +
-      'it — the target resolves by username first, then by account email. Do not guess a ' +
-      'handle you were not given. ' +
+      'it — the target resolves by username first, then by verified account email. Do not guess a ' +
+      'handle you were not given. An InviteMember email with no verified account is sent an ' +
+      'emailed invite at commit (role 400 at most) and shows in list_members `pendingInvites`. ' +
+      'An unknown username is refused with not_found here, before any approval. ' +
       'Requires project MAINTAINER (600), and prepare ALWAYS stages these ask-mode whatever ' +
       'the credential\'s mode — membership is governance, so every change passes a human at ' +
       'the approvalUrl. You cannot grant a role above your own (permission_denied ' +
@@ -1157,6 +1256,18 @@ const TOOL_SPECS: McpToolSpec[] = [
                 type: 'string',
                 description:
                   'Required lane id (lanes.id from get_project). A language tag is not accepted.',
+              },
+              externalAiDraft: {
+                type: 'object',
+                description:
+                  'Optional external AI-draft attribution so AI-generated translations land ' +
+                  'with aiDrafted = true for human review (server builds canonical mode = "agent" provenance).',
+                properties: {
+                  model: { type: 'string', description: 'Model identifier (1-120 chars).' },
+                  provider: { type: 'string', description: 'Optional provider/pipeline name (1-80 chars).' },
+                },
+                required: ['model'],
+                additionalProperties: false,
               },
             },
             required: ['cellId', 'fileId', 'value', 'laneId'],
@@ -1390,16 +1501,59 @@ const TOOL_SPECS: McpToolSpec[] = [
                 properties: {
                   kind: {
                     type: 'string',
-                    enum: ['InviteMember', 'SetRole'],
+                    enum: ['InviteMember'],
                     description:
-                      'InviteMember grants a person a NEW direct project_members row at ' +
-                      '`role`; SetRole changes the role on a row they already hold. They are ' +
-                      'not interchangeable: InviteMember on an existing direct member is ' +
-                      'rejected (conflict `already_member`) so an invite can never silently ' +
-                      'demote, and SetRole on somebody with no direct row is rejected ' +
-                      '(conflict `not_a_direct_member`) so a re-role can never silently grant ' +
-                      'new access. Call list_members first — its `direct` field is what picks ' +
-                      'between them.',
+                      'Gives a person access to the project at `role`. Name them by ' +
+                      '`email` or `username`. An existing direct member is rejected ' +
+                      '(conflict `already_member`) so an invite can never silently demote; ' +
+                      'change their role with SetRole. Call list_members first.',
+                  },
+                  projectId: {
+                    type: 'string',
+                    description:
+                      'Must equal this tool call\'s projectId — the changeset\'s own project. ' +
+                      'Membership commands name their project explicitly so a batch cannot ' +
+                      'straddle two.',
+                  },
+                  email: {
+                    type: 'string',
+                    description:
+                      'The person\'s email address. Ask for this rather than a username. With ' +
+                      'a verified Aquilla account they are added directly. Otherwise they are ' +
+                      'emailed an invite once the change is approved and confirmed, at role ' +
+                      '400 (contributor) at most, for every language in the project. Someone ' +
+                      'already invited is refused (conflict `already_invited`).',
+                  },
+                  username: {
+                    type: 'string',
+                    description:
+                      'The person\'s Aquilla username, when you have it instead of an email ' +
+                      '(case-insensitive). Give one of email or username. An unknown username ' +
+                      'is refused with not_found when you stage the change.',
+                  },
+                  role: {
+                    type: 'number',
+                    enum: [100, 200, 300, 400, 500, 600, 700],
+                    description:
+                      'Canonical level: 100 viewer, 200 commenter, 300 reviewer, 400 ' +
+                      'contributor, 500 project_lead, 600 maintainer, 700 owner.',
+                  },
+                },
+                required: ['kind', 'projectId', 'role'],
+                additionalProperties: false,
+              },
+              {
+                type: 'object',
+                properties: {
+                  kind: {
+                    type: 'string',
+                    enum: ['SetRole'],
+                    description:
+                      'Changes the role on a direct project_members row the person already ' +
+                      'holds. Somebody with no direct row is rejected (conflict ' +
+                      '`not_a_direct_member`) so a re-role can never silently grant new ' +
+                      'access; add them with InviteMember. Call list_members first: its ' +
+                      '`direct` field is what picks between them.',
                   },
                   projectId: {
                     type: 'string',
@@ -1412,8 +1566,8 @@ const TOOL_SPECS: McpToolSpec[] = [
                     type: 'string',
                     description:
                       'The person\'s Aquilla username, as list_members reports it ' +
-                      '(case-insensitive). People are named by username on this API, not by ' +
-                      'email. An unknown name is not_found, never a silently created account.',
+                      '(case-insensitive), or the verified email of their account. An ' +
+                      'unknown name is not_found.',
                   },
                   role: {
                     type: 'number',
@@ -1615,6 +1769,12 @@ const TOOL_SPECS: McpToolSpec[] = [
             'USFM only: drop book-name/title/TOC/introduction front matter cells. Defaults to the ' +
             "project's importExcludeFrontMatter setting (the response echoes the effective value).",
         },
+        virtual: {
+          type: 'boolean',
+          description:
+            'When true, store source cells solely in the R2 virtual revision manifest ' +
+            '(zero Postgres source cell rows written; single file.revision event). Recommended for bulk imports.',
+        },
         changesetId: { type: 'string', description: 'Optional client-supplied UUIDv7 for idempotency.' },
       },
       required: ['projectId', 'artifactId'],
@@ -1802,6 +1962,8 @@ export const TOOL_KINDS: Record<string, ToolKind> = {
   // AQU-2407: both stage a changeset only; the brief write (and the L1
   // render it pays for) happens at confirm_changeset.
   prepare_set_brief: 'stage',
+  prepare_set_terms: 'stage',
+  prepare_add_knowledge_document: 'stage',
   // AQU-2642: stages the exception merge only; the list is recomputed and
   // written at confirm_changeset.
   prepare_orthography_exceptions: 'stage',

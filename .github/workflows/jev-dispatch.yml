@@ -1,0 +1,104 @@
+name: Dispatch Jev smart testing
+
+# Thin dispatch bridge from public `aquilla` to private `aquilla-bots`
+# (QA Walk Plan v4, Step 7 Phase A.2).
+#
+# Fires `release_pushed` whenever a release branch (`release/YYYY/MM/DD-NN`)
+# is pushed so `aquilla-bots/.github/workflows/jev-journeys.yml` runs Jev on
+# our org Hetzner runner (shadow mode by default until `JEV_PUBLISH_COMMENTS`
+# is enabled in `aquilla-bots`).
+#
+# Uses the dedicated `aquilla-dispatch` GitHub App (installed ONLY on private
+# `aquilla-bots` with `Contents: Read and write` for `repository_dispatch`).
+# Never checks out or executes repository code.
+
+on:
+  push:
+    branches: ['release/**']
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Release branch name (e.g. release/2026/12/07-03)'
+        required: true
+        type: string
+      sha:
+        description: 'Optional 40-char commit SHA (blank = live branch HEAD)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jev-dispatch-${{ inputs.ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  dispatch_release_pushed:
+    name: Dispatch release_pushed to aquilla-bots
+    if: vars.AQUILLA_DISPATCH_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate release branch ref and SHA
+        id: validate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_SHA: ${{ inputs.sha }}
+          PUSH_REF: ${{ github.ref_name }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            ref="${INPUT_REF#refs/heads/}"
+            sha="$INPUT_SHA"
+          else
+            ref="$PUSH_REF"
+            sha="$PUSH_SHA"
+          fi
+
+          if ! [[ "$ref" =~ ^release/[0-9]{4}/[0-9]{2}/[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "Ref '${ref}' does not match release/YYYY/MM/DD-NN; skipping Jev dispatch."
+            exit 0
+          fi
+          if [ -n "$sha" ] && ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid SHA '${sha}'"
+            exit 1
+          fi
+
+          {
+            echo "ref=${ref}"
+            echo "sha=${sha}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Mint aquilla-dispatch token
+        id: app
+        if: steps.validate.outputs.ref != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AQUILLA_DISPATCH_CLIENT_ID }}
+          private-key: ${{ secrets.AQUILLA_DISPATCH_PRIVATE_KEY }}
+          owner: genesis-ai-dev
+          repositories: aquilla-bots
+          permission-contents: write
+
+      - name: Dispatch release_pushed to aquilla-bots
+        if: steps.validate.outputs.ref != '' && steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          RELEASE_REF: ${{ steps.validate.outputs.ref }}
+          RELEASE_SHA: ${{ steps.validate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          args=(
+            repos/genesis-ai-dev/aquilla-bots/dispatches
+            -f event_type=release_pushed
+            -f "client_payload[ref]=${RELEASE_REF}"
+          )
+          if [ -n "$RELEASE_SHA" ]; then
+            args+=(-f "client_payload[sha]=${RELEASE_SHA}")
+          fi
+          gh api "${args[@]}"
+          echo "Dispatched release_pushed for ${RELEASE_REF} (${RELEASE_SHA:-HEAD})"

@@ -13,8 +13,25 @@
 // casts tens of voices, not thousands — so it refuses runaway machine writes
 // without ever being a limit a producer can reach by hand.
 //
+// AQU-2940 moved the voices and the per-line maps into rows
+// (./tts-settings-rows.ts). Three things follow for the ceiling:
+//
+// - The byte limit no longer counts the per-line entries that are rows. A
+//   cast grows with the number of lines, and a project with 31,000 cast lines
+//   was over 1 MB on its cast alone, which refused every voice save it made.
+//   Those entries are bounded by their COUNT now, and each by its own size
+//   (`MAX_TTS_ENTRY_VALUE_BYTES` in ./tts-ops.ts). The voices still count
+//   toward the bytes: the library is a small, hand-made list.
+// - The line-delivery and character-resolution maps get a count limit of
+//   their own. Before, only the byte limit bounded them.
+// - A per-item edit is judged by `ttsSettingsGrowthProblem`: it is refused
+//   only when it makes a part that is already over its limit larger. A rename
+//   or a delete on an over-limit project goes through.
+//
 // PURE + dependency-free, like its neighbours in this folder, so both workers
 // and the SPA can import it.
+
+import { TTS_ENTRY_MAPS, TTS_LANE_ENTRY_MAP, carriableEntry, carriableLaneTag, type TtsEntryMap } from './tts-ops'
 
 /** Most voices a project's library may hold. */
 export const MAX_TTS_VOICES = 2_000
@@ -27,12 +44,25 @@ export const MAX_TTS_VOICES = 2_000
  */
 export const MAX_TTS_CAST_ASSIGNMENTS = 100_000
 
-/** Largest serialized `ttsSettings` value, in bytes. */
+/**
+ * Most entries the two other per-line maps may hold together: `lineDelivery`
+ * (one per line with its own delivery) and `characterResolutions` (one per
+ * settled disagreement between two sheets).
+ */
+export const MAX_TTS_LINE_ENTRIES = 100_000
+
+/**
+ * Largest serialized `ttsSettings` value, in bytes, NOT counting the per-line
+ * entries that are stored as rows (see the header).
+ */
 export const MAX_TTS_SETTINGS_BYTES = 1_048_576
 
 export interface TtsSettingsSize {
   voices: number
   assignments: number
+  /** Entries of `lineDelivery` and `characterResolutions` together. */
+  lineEntries: number
+  /** Serialized size without the per-line entries that are rows. */
   bytes: number
 }
 
@@ -62,18 +92,53 @@ function countEntries(value: unknown): number {
   return Object.keys(value as Record<string, unknown>).length
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** The entries of one map that are NOT rows: they stay in the document. */
+function documentEntries(map: TtsEntryMap, entries: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(entries).filter(([key, value]) => !carriableEntry(map, key, value)))
+}
+
+/**
+ * The value without the per-line entries that are stored as rows: what the
+ * byte limit measures. An entry that cannot be a row (a malformed value, an
+ * over-long key) stays in, so the byte limit still bounds it.
+ */
+function withoutRowEntries(value: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...value }
+  for (const map of TTS_ENTRY_MAPS) {
+    const entries = value[map]
+    if (!isRecord(entries)) continue
+    if (map !== TTS_LANE_ENTRY_MAP) {
+      out[map] = documentEntries(map, entries)
+      continue
+    }
+    out[map] = Object.fromEntries(
+      Object.entries(entries).map(([tag, cast]) => [
+        tag,
+        carriableLaneTag(tag) && isRecord(cast) ? documentEntries(map, cast) : cast,
+      ]),
+    )
+  }
+  return out
+}
+
 /**
  * Count what the cap is about. A non-object (or absent) value measures as
  * empty: it carries no library, and its shape is somebody else's refusal.
  */
 export function measureTtsSettings(value: unknown): TtsSettingsSize {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return { voices: 0, assignments: 0, bytes: 0 }
+  if (!isRecord(value)) {
+    return { voices: 0, assignments: 0, lineEntries: 0, bytes: 0 }
   }
   const settings = value as {
     voices?: unknown
     castAssignments?: unknown
     laneCastAssignments?: unknown
+    lineDelivery?: unknown
+    characterResolutions?: unknown
   }
   const voices = Array.isArray(settings.voices) ? settings.voices.length : 0
   // AQU-2038: the per-lane casts count too. A lane map that went uncounted
@@ -86,7 +151,8 @@ export function measureTtsSettings(value: unknown): TtsSettingsSize {
       assignments += countEntries(cast)
     }
   }
-  return { voices, assignments, bytes: serializedBytes(value) }
+  const lineEntries = countEntries(settings.lineDelivery) + countEntries(settings.characterResolutions)
+  return { voices, assignments, lineEntries, bytes: serializedBytes(withoutRowEntries(value)) }
 }
 
 /**
@@ -103,9 +169,13 @@ export function ttsSettingsCapMessage(size: TtsSettingsSize): string | null {
     return `ttsSettings.castAssignments holds ${size.assignments} entries, over the limit of `
       + `${MAX_TTS_CAST_ASSIGNMENTS}. Remove cast assignments and save again.`
   }
+  if (size.lineEntries > MAX_TTS_LINE_ENTRIES) {
+    return `ttsSettings.lineDelivery and characterResolutions hold ${size.lineEntries} entries, over the limit of `
+      + `${MAX_TTS_LINE_ENTRIES}. Remove per-line delivery settings and save again.`
+  }
   if (size.bytes > MAX_TTS_SETTINGS_BYTES) {
-    return `ttsSettings is ${size.bytes} bytes, over the limit of ${MAX_TTS_SETTINGS_BYTES}. `
-      + 'Remove voices or cast assignments and save again.'
+    return `ttsSettings is ${size.bytes} bytes without its per-line entries, over the limit of `
+      + `${MAX_TTS_SETTINGS_BYTES}. Remove voices and save again.`
   }
   return null
 }
@@ -116,5 +186,30 @@ export function ttsSettingsCapProblem(
 ): { message: string; size: TtsSettingsSize } | null {
   const size = measureTtsSettings(value)
   const message = ttsSettingsCapMessage(size)
+  return message ? { message, size } : null
+}
+
+/**
+ * The cap for a per-item edit (AQU-2940): refuse only an edit that makes a
+ * part that is over its limit LARGER. `before` is the value the edit was
+ * applied to and `after` the result.
+ *
+ * A whole-document save is refused when the value is over a limit and
+ * changed at all, because it re-sends everything. A per-item edit names what
+ * it changes, so it can be judged on that: a project that is already over a
+ * limit must be able to rename a voice, and to delete its way back under.
+ */
+export function ttsSettingsGrowthProblem(
+  before: unknown,
+  after: unknown,
+): { message: string; size: TtsSettingsSize } | null {
+  const was = measureTtsSettings(before)
+  const size = measureTtsSettings(after)
+  const message = ttsSettingsCapMessage({
+    voices: size.voices > was.voices ? size.voices : 0,
+    assignments: size.assignments > was.assignments ? size.assignments : 0,
+    lineEntries: size.lineEntries > was.lineEntries ? size.lineEntries : 0,
+    bytes: size.bytes > was.bytes ? size.bytes : 0,
+  })
   return message ? { message, size } : null
 }

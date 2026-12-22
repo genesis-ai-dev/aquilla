@@ -25,10 +25,11 @@
 // distinguishable from real credential UUIDs — for provenance.
 
 import { Hono } from "hono"
+import { bodyLimit } from "hono/body-limit"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { ROLE } from "../types"
-import { resolveProjectRole } from "../services/project-permissions"
+import { resolveProjectWriteRole } from "../services/elevation-gate"
 
 const agentArtifacts = new Hono<AuthHonoEnv>()
 
@@ -69,7 +70,24 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("")
 }
 
-agentArtifacts.post("/:projectId/agent-artifacts", authMiddleware, async (c) => {
+// [Pen test] API security 2026-12-17: cap the body while it streams. Before this
+// the handler awaited `arrayBuffer()` and only then compared against
+// MAX_AGENT_ARTIFACT_BYTES, so any contributor could make the Worker buffer an
+// arbitrarily large (or chunked, no Content-Length) body first. Placed after
+// authMiddleware so anonymous callers are still turned away by 401.
+const artifactBodyLimit = bodyLimit({
+  maxSize: MAX_AGENT_ARTIFACT_BYTES,
+  onError: (c) => {
+    const { body, status } = errorJson(
+      "validation_failed",
+      `attached file exceeds the ${MAX_AGENT_ARTIFACT_BYTES}-byte limit`,
+      413,
+    )
+    return c.json(body, status)
+  },
+})
+
+agentArtifacts.post("/:projectId/agent-artifacts", authMiddleware, artifactBodyLimit, async (c) => {
   const projectId = c.req.param("projectId") ?? ""
 
   const bucket = c.env.SNAPSHOTS
@@ -83,7 +101,7 @@ agentArtifacts.post("/:projectId/agent-artifacts", authMiddleware, async (c) => 
   }
 
   const user = c.get("user")
-  const role = await resolveProjectRole(c.env, user, projectId)
+  const role = await resolveProjectWriteRole(c, user, projectId)
   if (!role || role.level < ROLE.CONTRIBUTOR) {
     const { body, status } = errorJson(
       "permission_denied",

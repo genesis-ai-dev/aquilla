@@ -138,7 +138,9 @@ export function humanizeSummaryKey(key: string): string {
 export function summaryFactEntries(
   summary: ChangesetApprovalSummary,
 ): [string, string | number][] {
-  const { warnings: _w, settingsChanges: _s, events: _e, ...facts } = summary
+  // targetOrgId is for telling same-named orgs apart on closer inspection,
+  // never a fact line: approvers read the org's name (targetOrg).
+  const { warnings: _w, settingsChanges: _s, events: _e, targetOrgId: _o, ...facts } = summary
   return Object.entries(facts).filter(
     (entry): entry is [string, string | number] =>
       typeof entry[1] === "number" || typeof entry[1] === "string",

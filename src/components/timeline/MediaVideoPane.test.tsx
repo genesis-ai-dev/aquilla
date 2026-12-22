@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
+import { HOLD_PATIENCE_MS } from "@/lib/audio/hold-rules"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { FrontierSession } from "@/lib/frontier/types"
 
@@ -243,6 +244,50 @@ describe("MediaVideoPane", () => {
         rerender(<MediaVideoPane src="https://cdn/episode.webm" fileId="f1" cells={subs} togglePlay={{ nonce: 2 }} />)
         expect(pause).toHaveBeenCalled()
       } finally {
+        play.mockRestore()
+        pause.mockRestore()
+      }
+    })
+
+    // AQU-2501 (stage 2 review, finding 6): held for the play queue (a take due
+    // over the film not ready), the film is stopped with the person's intent
+    // kept. Space and the bar's Pause then only tell the queue — Space used to
+    // start the film — and a Play is the queue's to decide; the hold's end plays it.
+    it("held for the play queue, Space and Pause only tell the queue, Play is the queue's to decide, and the hold's end plays the film", async () => {
+      const vc = (await import("@/lib/timeline/video-controller")) as unknown as {
+        getVideoController: () => import("@/lib/timeline/video-controller").VideoController | null
+        setHeldIntentListener?: (f: ((play: boolean) => void) | null) => void
+      }
+      const play = vi.spyOn(window.HTMLMediaElement.prototype, "play").mockResolvedValue(undefined)
+      const pause = vi.spyOn(window.HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
+      const told: boolean[] = []
+      vc.setHeldIntentListener?.((p) => told.push(p))
+      try {
+        const { rerender } = renderStandalone({ togglePlay: { nonce: 0 } })
+        const video = screen.getByTestId("video-pane-media") as HTMLVideoElement
+        Object.defineProperty(video, "paused", { value: true, configurable: true })
+        Object.defineProperty(video, "readyState", { value: 4, configurable: true })
+        const c = vc.getVideoController()!
+        c.play()
+        expect(play).toHaveBeenCalledTimes(1)
+        c.hold!(true)
+        expect(pause).toHaveBeenCalled()
+        expect(c.isPaused()).toBe(false) // what the person means: it plays
+        play.mockClear()
+        // Space while held is the bar's button, which shows Pause.
+        rerender(<MediaVideoPane src="https://cdn/episode.webm" fileId="f1" cells={subs} togglePlay={{ nonce: 1 }} />)
+        expect(play).not.toHaveBeenCalled()
+        expect(told).toEqual([false])
+        expect(c.isPaused()).toBe(true)
+        // Play while held: the queue is told, the film is not started.
+        c.play()
+        expect(told).toEqual([false, true])
+        expect(play).not.toHaveBeenCalled()
+        // The hold is over: it plays.
+        c.hold!(false, true)
+        expect(play).toHaveBeenCalledTimes(1)
+      } finally {
+        vc.setHeldIntentListener?.(null)
         play.mockRestore()
         pause.mockRestore()
       }
@@ -1225,12 +1270,20 @@ describe("MediaVideoPane", () => {
   // Import map D#14: the card printed the address the film was fetched from,
   // signed token and all. An imported film's card gives a reason, never it.
   it("never shows an imported film's signed address when it will not load", async () => {
-    render(<MediaVideoPane
-      src="frontier-audio://imported.mp4"
-      projectId="p1" fileId="f1" cells={[]}
-      session={{ username: "dev", jwt: "identity" } as FrontierSession}
-    />)
+    const pane = (
+      <MediaVideoPane
+        src="frontier-audio://imported.mp4"
+        projectId="p1" fileId="f1" cells={[]}
+        session={{ username: "dev", jwt: "identity" } as FrontierSession}
+      />
+    )
+    const view = render(pane)
     await waitFor(() => expect(screen.getByTestId("video-pane-media").getAttribute("src")).toContain("picture-token"))
+    // waitFor can see the signed address before the pane's new-film reset
+    // (which clears `failed`) has run. An error fired then is wiped when that
+    // reset lands, and the card never shows: a CI-only flake. A render runs
+    // the pending reset first, so the error below is the last word.
+    view.rerender(pane)
     fireEvent.error(screen.getByTestId("video-pane-media"))
     expect(screen.getByTestId("video-pane-error-reason")).toBeInTheDocument()
     expect(screen.getByTestId("tl-video-pane").textContent).not.toMatch(/picture-token|frontier-audio|\/audio\//)
@@ -1360,7 +1413,7 @@ describe("MediaVideoPane", () => {
       try {
         const { play } = pressPlay({ readyState: 0 })
         expect(play).not.toHaveBeenCalled()
-        vi.advanceTimersByTime(4000)
+        vi.advanceTimersByTime(HOLD_PATIENCE_MS) // AQU-2501 (stage 2): the hold's one patience
         expect(play).toHaveBeenCalledTimes(1)
         expect(getVideoBuffering()).toBe(false)
       } finally {
@@ -2150,5 +2203,55 @@ describe("a YouTube link over an uploaded recording", () => {
     renderPane({ src: "https://cdn/episode.webm" })
     expect(screen.getByTestId("tl-video-pane")).toHaveAttribute("data-video-state", "slaved")
     expect(screen.queryByTestId("video-sound-source-picker")).toBeNull()
+  })
+})
+
+// Dev-port review, round 2 (Nov 14): following the source, a hold pauses the
+// recording the picture follows, and the queue says "playing" for the hold's
+// first 250 ms before "loading". The picture followed `playing`, so it ran on
+// past the held sound. A held queue is a paused one to the picture: its
+// progress says `held` (play-queue `QueueProgress.held`).
+describe("a slaved picture while the queue it follows is held", () => {
+  beforeEach(() => {
+    mockQueue = {
+      active: false, playing: false, running: false, cellId: null, kind: "idle", errorMessage: null,
+      progress: { currentTime: 0, duration: 0, rate: 1, volume: 1, programmeClock: false },
+    }
+    mockAudibility = { source: true, target: true }
+  })
+
+  const mount = () => {
+    const view = renderPane()
+    expect(screen.getByTestId("tl-video-pane")).toHaveAttribute("data-video-state", "slaved")
+    const video = screen.getByTestId("video-pane-media") as HTMLVideoElement
+    Object.defineProperty(video, "readyState", { value: 4, configurable: true })
+    Object.defineProperty(video, "seeking", { value: false, configurable: true })
+    Object.defineProperty(video, "paused", { value: true, configurable: true })
+    Object.defineProperty(video, "duration", { value: 60, configurable: true })
+    const play = vi.fn(() => Promise.resolve())
+    const pause = vi.fn()
+    video.play = play as unknown as HTMLVideoElement["play"]
+    video.pause = pause as unknown as HTMLVideoElement["pause"]
+    return { view, play, pause }
+  }
+  const at = (sec: number, held: boolean) =>
+    ({ currentTime: sec, duration: 0, rate: 1, volume: 1, programmeClock: false, held })
+
+  it("plays with the queue, and stands still from the hold's first moment, though the queue still says playing", () => {
+    const { view, play, pause } = mount()
+    sounding("c1", { progress: at(2, false) })
+    view.rerender(<MediaVideoPane src="https://cdn/episode.webm" fileId="f1" cells={CELLS} />)
+    expect(play).toHaveBeenCalled()
+    play.mockClear()
+    pause.mockClear()
+    // The hold: the recording paused at 2.5 s, the queue still "playing".
+    sounding("c1", { progress: at(2.5, true) })
+    view.rerender(<MediaVideoPane src="https://cdn/episode.webm" fileId="f1" cells={CELLS} />)
+    expect(play).not.toHaveBeenCalled()
+    expect(pause).toHaveBeenCalled()
+    // It plays on with the recording when the hold ends.
+    sounding("c1", { progress: at(2.5, false) })
+    view.rerender(<MediaVideoPane src="https://cdn/episode.webm" fileId="f1" cells={CELLS} />)
+    expect(play).toHaveBeenCalled()
   })
 })

@@ -168,7 +168,8 @@ vi.mock("@/lib/sync/cloud-projects", async (importOriginal) => {
 
 vi.mock("@/lib/store/project-index", () => projectIndex)
 
-vi.mock("@/lib/progress/read-validation-count", () => ({
+vi.mock("@/lib/progress/read-validation-count", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/progress/read-validation-count")>()),
   readValidationCount: vi.fn(() => 1),
   readValidationCountAudio: vi.fn(() => 1),
 }))
@@ -697,4 +698,16 @@ vi.mock("./ProjectSettings/AirtableIntegrationSection", () => ({
 it("AQU-804: Integrations shows Airtable beside Monday, with the project's organization", () => {
   renderAt(`/project/${PROJECT_ID}/settings/integrations`)
   expect(screen.getByTestId("airtable-project-org")).toHaveTextContent("7")
+})
+
+vi.mock("@/components/voice/elevenlabs/ElevenLabsConnectCard", () => ({
+  ElevenLabsConnectCard: ({ projectId }: { projectId?: string }) => (
+    <div data-testid="elevenlabs-connect-card">{projectId}</div>
+  ),
+}))
+it("AQU-2811: Integrations offers the ElevenLabs key connect card", () => {
+  renderAt(`/project/${PROJECT_ID}/settings/integrations`)
+  const card = screen.getByTestId("elevenlabs-connect-card")
+  expect(card).toHaveTextContent(PROJECT_ID)
+  expect(card.closest("#section-elevenlabs")).not.toBeNull()
 })

@@ -1,3 +1,5 @@
+import { showCellExamplesPref } from "@/lib/prefs/person-pref-list"
+import { usePersonPref } from "@/lib/prefs/person-prefs"
 import React, { useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState, forwardRef, useImperativeHandle } from "react"
 import { useStableCallback, useChangeSignal, useChangeSignalVersion, type ChangeSignal } from "@/hooks/useStableCallback"
 import { memoizedRowPropsEqual } from "@/components/editor-row-memo"
@@ -81,10 +83,11 @@ import {
   audioColumnFor, fileHasAudio, fileLastSeenWithAudio, rememberFileAudio, type AudioColumn,
 } from "@/lib/audio/file-has-audio"
 import type { CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
+import { applyRowOverlays } from "./editor-row-overlays"
 import type { ScoredPair } from "@/lib/search/dual-index"
 import { infractionSeverity, type TranslationRule, type RuleInfraction, type ProjectRecord, type ProjectTtsSettings, type OrderedBy, type FileType } from "@/lib/parsers/types"
 import { translateRuleName } from "@/lib/lqa/builtin-resolver"
-import { formatCellIssueLine, summarizeCellIssues } from "@/lib/rules/cell-issue-summary"
+import { formatCellIssueLine, summarizeCellIssues, type CellIssueLine } from "@/lib/rules/cell-issue-summary"
 import { formatInfractionReason } from "@/lib/rules/format-infraction"
 import { CellIssueLines } from "@/components/cell/CellIssueLines"
 import { isPartnerScriptureCell } from "@/lib/partners/registry"
@@ -102,11 +105,13 @@ import { v7 as uuidv7 } from "uuid"
 import { firstEventId, resolveTargetCommitParent } from "@/lib/sync/target-commit-parent"
 import { emitTargetCellCommit, emitTargetCellCommitAndValidate, emitSourceCellCommit, emitCellValidate, emitCellUnvalidate, emitCellWaive, emitCellUnwaive, emitCellAudioValidate, emitCellAudioUnvalidate } from "@/lib/sync/events-emit"
 import { resolveSourceCommitParent, reconcilePendingSourceCommit } from "@/lib/sync/source-commit-chain"
-import { ExamplePanel, type ExampleOrigin } from "./ExamplePanel"
+import { ExamplePanel, SavedDraftExamples, type ExampleOrigin } from "./ExamplePanel"
+import { ParallelRowChip } from "./parallels/ParallelRowChip"
 import { HighlightedText, buildHighlightsFromExamples, type HealthDisplaySpan } from "./HighlightedText"
 import { highlightedSlice } from "./highlighted-slice"
 import {
   buildDraftHealthSpans,
+  isUnvalidatedAiDraft,
   clipDraftHealthExcerpt,
   resolveDraftHealthExamples,
 } from "@/lib/completion/draft-health-spans"
@@ -115,6 +120,8 @@ import { needsAttentionFromConfidence, resolveDecayConfig } from "@/lib/health/d
 import { readValidationCount, readValidationCountAudio } from "@/lib/progress/read-validation-count"
 import { StaleSourceIndicator } from "./StaleSourceIndicator"
 import { HealthRibbon } from "./HealthRibbon"
+import { CellHealthTab } from "@/components/cell/CellHealthTab"
+import type { CellHealthBreakdown } from "@/lib/health/fastiso-mapping"
 import { type HealthRibbonPoint } from "@/lib/health/health-ribbon"
 import { createScopedRibbonCache } from "@/lib/health/scoped-ribbon"
 import { useHealthCalculationsEnabled } from "@/lib/health/kill-switch"
@@ -125,7 +132,7 @@ import type { LinkedVideoEmptyState } from "@/lib/editor/linked-video-empty-stat
 import type { LinkedVideoSoundActions } from "@/lib/timeline/video-sound"
 import { CellTtsButton } from "./CellTtsButton"
 import { CellIssuesTab } from "./CellIssuesTab"
-import { BacktranslationPanel } from "./BacktranslationPanel"
+import { LiveBacktranslationPanel } from "./LiveBacktranslationPanel"
 import {
   BacktranslationColumnHeader as BacktranslationColumnHeaderImpl,
   BacktranslationColumnProvider,
@@ -138,13 +145,15 @@ import {
 import { needsLiveBacktranslation } from "@/lib/completion/live-bt"
 import { useCellMorph } from "@/hooks/useCellMorph"
 import {
-  overlayBacktranslation,
+  sameTargetText,
   type BacktranslationActionSource,
   type BacktranslationRecord,
 } from "@/lib/completion/bt-record"
-import { EMPTY_GLOSS_READING, type GlossReading } from "@/lib/completion/gloss-record"
+import { EMPTY_GLOSS_READING } from "@/lib/completion/gloss-record"
+import type { GlossQuery } from "@/lib/completion/fastbt"
 import { ContextualDraftCard } from "./contextual/ContextualDraftCard"
 import { CellActionRail, RailButton, isInteractiveTarget } from "./CellActionRail"
+import { CellFormattingMenu } from "./cell/CellFormattingMenu"
 import { AlignStylesButton } from "./cell/AlignStylesButton"
 import { PassToStyleSegmentsButton } from "./cell/PassToStyleSegmentsButton"
 import { useStyleSegmentEdgeDrag } from "./cell/useStyleSegmentEdgeDrag"
@@ -191,6 +200,9 @@ import { CellDetailDialog } from "./CellDetailDialog"
 import { CellMetadataTab, hasCellMetadata } from "./CellMetadataTab"
 import { displayFieldLabel, displayFieldValue, useCellDisplayFields } from "@/lib/store/cell-display-fields"
 import { activeWordRange, findActiveTimingIndex } from "@/lib/audio/timings"
+import { selectedTakeCheck, transcriptVerdict, verdictNeedsAttention } from "@/lib/audio/transcript-verdict"
+import { mayRetranscribeTake } from "@/lib/transcript-cleanup/rows"
+import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { isWordSeekClick, timingFromClick } from "@/lib/audio/seek-word-click"
 import { KaraokeReadText } from "./KaraokeReadText"
 import { resolveCurrentCellIndex } from "@/lib/editor/current-index"
@@ -251,7 +263,7 @@ import { TargetDraftActions, TargetReferenceActions } from "./cell/TargetCellAct
 import { TargetValidationControl } from "./cell/TargetValidationControl"
 import { AudioValidationControl } from "./cell/AudioValidationControl"
 import { CellAudioPlayControl } from "./cell/CellAudioPlayControl"
-import { audioBlockedReason, lineValidationTakes } from "@/lib/audio/audio-validation-permissions"
+import { audioBlockedReason, lineValidationTakes, myTakeVote } from "@/lib/audio/audio-validation-permissions"
 import { slotSelections } from "@/lib/sync/cell-audio-read-types"
 import { takePlayWindow } from "@/lib/audio/kept-window"
 import {
@@ -538,91 +550,9 @@ function clampIndex(index: number, length: number): number {
   return Math.max(0, Math.min(length - 1, index))
 }
 
-export function applyRowOverlays(
-  cell: CellData,
-  options: {
-    audioEntry?: CellAudioEntry
-    backtranslation?: BacktranslationRecord
-    projectId?: string | null
-    /** Legacy tag of the lane on screen. '' is the default lane. */
-    lane?: string
-  },
-): CellData {
-  let next = cell
-
-  if (options.audioEntry) {
-    const attachments: NonNullable<CellData["attachments"]> = {}
-    for (const [audioId, attachment] of Object.entries(options.audioEntry.attachments)) {
-      attachments[audioId] = {
-        url: attachment.url,
-        type: "audio",
-        ...(attachment.voiceId ? { voiceId: attachment.voiceId } : {}),
-        ...(attachment.referenceAudioId ? { referenceAudioId: attachment.referenceAudioId } : {}),
-        ...(attachment.durationMs != null ? { durationMs: attachment.durationMs } : {}),
-        // AQU-782: forward the trim window so the text-section Transcribe
-        // control windows an imported clip to just this section (mirrors
-        // mergeCellsWithAudio). Without it, transcribeCell saw no trim and
-        // fell through to whole-clip transcription for every section.
-        ...(attachment.trimStartMs != null ? { trimStartMs: attachment.trimStartMs } : {}),
-        ...(attachment.trimEndMs != null ? { trimEndMs: attachment.trimEndMs } : {}),
-        // The take's own place in each timing (`!= null`: a place of 0 is
-        // real), as mergeCellsWithAudio carries it. Missing here, the
-        // Recording tab read every take as sitting on its line's start: its
-        // Join put the joined take there (AQU-2491) and its trim's floor let
-        // a clip's sound start before 0:00 (AQU-2495). Browser pass, Nov 11.
-        ...(attachment.targetOffsetMs != null ? { targetOffsetMs: attachment.targetOffsetMs } : {}),
-        ...(attachment.recordingsOffsetMs != null ? { recordingsOffsetMs: attachment.recordingsOffsetMs } : {}),
-        // AQU-646/AQU-490: THE SECOND COPY OF THIS LIST.
-        //
-        // `mergeCellsWithAudio` rebuilds attachments field by field and so
-        // does this, and the editor's rows go through THIS one. Both are
-        // all-optional on both sides, so a field added to one and not the
-        // other is dropped silently with no type error — which is exactly
-        // what happened: the audio validation control drew an empty gutter on
-        // every line of a fully recorded file, because `role` never arrived
-        // and every take read as a source clip.
-        //
-        // `slot` and `selectedBySlot` were missing here for the same reason,
-        // which left an added-track take unreachable from the text view even
-        // after the rest of that blind spot was fixed.
-        ...(attachment.slot ? { slot: attachment.slot } : {}),
-        ...(attachment.label != null ? { label: attachment.label } : {}),
-        ...(attachment.validatorCount != null ? { validatorCount: attachment.validatorCount } : {}),
-        ...(attachment.validators ? { validators: attachment.validators } : {}),
-        // AQU-2296: WHEN each of them voted — the date under each name in
-        // "Audio validated by". Left off this list, the names arrived and the
-        // dates did not: the silent drop described above, one more time.
-        ...(attachment.validatorDecidedTs ? { validatorDecidedTs: attachment.validatorDecidedTs } : {}),
-        ...(attachment.role ? { role: attachment.role } : {}),
-        ...(attachment.recordedBy != null ? { recordedBy: attachment.recordedBy } : {}),
-        // AQU-1767: see mergeCellsWithAudio — the same list, the same rule.
-        ...(attachment.pieceOf ? { pieceOf: attachment.pieceOf } : {}),
-        // AQU-2495 (browser pass, Nov 11): and its volume and fades, so a
-        // write made from this copy (a Recording-tab trim's overlay) keeps
-        // the whole take.
-        ...(attachment.gainDb != null ? { gainDb: attachment.gainDb } : {}),
-        ...(attachment.fadeInMs != null ? { fadeInMs: attachment.fadeInMs } : {}),
-        ...(attachment.fadeOutMs != null ? { fadeOutMs: attachment.fadeOutMs } : {}),
-        // AQU-2664: the reading and the evened-out target, for the same reason.
-        ...(attachment.loudnessLufs != null ? { loudnessLufs: attachment.loudnessLufs } : {}),
-        ...(attachment.truePeakDb != null ? { truePeakDb: attachment.truePeakDb } : {}),
-        ...(attachment.loudnessFromMs != null ? { loudnessFromMs: attachment.loudnessFromMs } : {}),
-        ...(attachment.loudnessToMs != null ? { loudnessToMs: attachment.loudnessToMs } : {}),
-        ...(attachment.evenTargetLufs != null ? { evenTargetLufs: attachment.evenTargetLufs } : {}),
-      }
-    }
-    next = {
-      ...next,
-      attachments,
-      selectedBySlot: options.audioEntry.selectedBySlot,
-      selectedAudioId: options.audioEntry.selectedAudioId ?? undefined,
-      selectedGeneratedVoiceAudioId: options.audioEntry.selectedGeneratedVoiceAudioId ?? undefined,
-      audioTimings: options.audioEntry.audioTimings as NonNullable<CellData["audioTimings"]>,
-    }
-  }
-
-  return overlayBacktranslation(next, options.backtranslation, options.projectId, options.lane ?? "")
-}
+// The row overlay lives in its own module (editor-row-overlays.ts) so it can be
+// tested without loading this file; re-exported for its existing importers.
+export { applyRowOverlays }
 
 function areNumberArraysEqual(a: number[], b: number[]): boolean {
   if (a.length !== b.length) return false
@@ -926,7 +856,7 @@ export interface EditorTableHandle {
    *  flashing it. Returns false when the id is not currently displayable. */
   scrollToCellId: (
     cellId: string,
-    opts?: { flash?: boolean; follow?: "engage" | "release"; align?: "center" | "top" },
+    opts?: { flash?: boolean | "target"; follow?: "engage" | "release"; align?: "center" | "top" },
   ) => boolean
   /** AQU-2153: the cell of the row at the top of the viewport — what a lens
    *  switch remembers so the view can resume there. Null when the list has
@@ -1169,6 +1099,12 @@ interface EditorTableProps {
    *  Omit to hide the overflow action (callers that are not the editor). */
   onAlignStyles?: (cell: CellData) => void | Promise<boolean>
   healthMap: Map<string, number>
+  /** FastIso client-side sub-span anomaly overlays (per cell). Optional. */
+  fastIsoSpansByCellId?: ReadonlyMap<string, HealthDisplaySpan[]>
+  /** FastIso diagnostic lines appended to the HealthRibbon popover (per cell). Optional. */
+  fastIsoIssuesByCellId?: ReadonlyMap<string, CellIssueLine[]>
+  /** Project-based Consistency + Naturalness breakdown shown in Cell Details -> Health. Optional. */
+  fastIsoBreakdownByCellId?: ReadonlyMap<string, CellHealthBreakdown>
   infractions?: Map<string, RuleInfraction[]>
   rules?: TranslationRule[]
   // onInfractionClick moved to EditorActionsContext (FRO perf cleanup) — pure
@@ -1205,7 +1141,7 @@ interface EditorTableProps {
   /** The statistical gloss to show for a cell: the contributor's saved
    *  correction when one still describes this text, else the corpus-derived
    *  gloss computed on demand (AQU-1408 §1). */
-  getStatisticalBt?: (translatedText: string, cellId: string) => GlossReading
+  getStatisticalBt?: (translatedText: string, cellId: string) => GlossQuery
   /** AQU-2655: bumps when the debounced corpus behind `getStatisticalBt` and
    *  `getAlignmentModel` changes. They read it at call time, so their identity
    *  no longer says so. */
@@ -1438,6 +1374,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   isCompletionConfigured, isCompletionAvailable,
   completing, examples, errors, previews, exampleOriginFor, onClearCellErrors,
   onCompleteSingle, onPrefetchCompletion, onCompleteBatch, onCompleteParagraph, onAlignStyles, healthMap,
+  fastIsoSpansByCellId, fastIsoIssuesByCellId, fastIsoBreakdownByCellId,
   infractions = EMPTY_INFRACTION_MAP, rules = [],
   isBacktranslationConfigured, onBacktranslate, backtranslating, backtranslationErrors,
   backtranslationByCellId,
@@ -2275,9 +2212,9 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   // deep-link effect has asked for the pulse, so every link that opened the
   // editor lost its pulse in dev.
   const rowFlashCancelRef = useRef<(() => void) | null>(null)
-  const flashCellDom = useCallback((cellId: string) => {
+  const flashCellDom = useCallback((cellId: string, targetOnly = false) => {
     rowFlashCancelRef.current?.()
-    rowFlashCancelRef.current = startRowFlash(getListQueryRoot, cellId)
+    rowFlashCancelRef.current = startRowFlash(getListQueryRoot, cellId, undefined, targetOnly)
   }, [getListQueryRoot])
 
   // AQU-646 round 8: two short beats on a set of rows, with NO selection — the
@@ -2311,14 +2248,18 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   // reintroducing the bug.
   const scrollToDisplayCell = useCallback((
     cellId: string,
-    opts?: { flash?: boolean; follow?: "engage" | "release"; align?: "center" | "top" },
+    opts?: { flash?: boolean | "target"; follow?: "engage" | "release"; align?: "center" | "top" },
   ): boolean => {
     // AQU-646 round 3: id-based scroll in DISPLAY space. The older
     // index-based path resolved indexes via cellStore.findIndexByCellId —
     // STORE order — but the list renders displayCellIds, which time-ordered
     // files re-sort by timing, so those jumps could land on the wrong row.
     const index = displayCellIdsRef.current.indexOf(cellId)
-    if (index < 0) return revealCellPage(cellId)
+    if (index < 0) {
+      const revealing = revealCellPage(cellId)
+      if (revealing && opts?.flash) flashCellDom(cellId, opts.flash === "target")
+      return revealing
+    }
     clearChapterNavigationSelection()
     // Default "release": a jump the user is INSPECTING (search, presence,
     // findings) must not have playback yank the table back a beat later.
@@ -2331,7 +2272,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
       animated: false,
       follow: opts?.follow ?? "release",
     })
-    if (opts?.flash) flashCellDom(cellId)
+    if (opts?.flash) flashCellDom(cellId, opts.flash === "target")
     return true
   }, [clearChapterNavigationSelection, flashCellDom, programmaticListScroll, revealCellPage])
 
@@ -3552,6 +3493,9 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           cellError={errors.get(cell.id)}
           previewText={markedPreviewText(cell, previews.get(cell.id))}
           healthRibbonPoint={healthRibbonByCellId.get(cell.id) ?? HEALTH_DISABLED_POINT}
+          fastIsoSpans={fastIsoSpansByCellId?.get(cell.id)}
+          fastIsoIssues={fastIsoIssuesByCellId?.get(cell.id)}
+          fastIsoBreakdown={fastIsoBreakdownByCellId?.get(cell.id)}
           cellInfractions={infractions.get(cell.id) ?? EMPTY_INFRACTIONS}
           ruleMap={ruleMap}
           onCompleteSingle={onCompleteSingle}
@@ -3778,6 +3722,9 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     addConceptBlockedReason,
     canApproveConcept,
     revealRowForPlayback,
+    fastIsoSpansByCellId,
+    fastIsoIssuesByCellId,
+    fastIsoBreakdownByCellId,
   ])
   const listExtraData = useMemo(
     () => ({ cellStoreVersion, renderListItem }),
@@ -3800,7 +3747,11 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     return (
       <div
         data-testid="editor-chapter-row"
-        className={EDITOR_SURFACE_TOOLBAR_CLASS}
+        // Phones: the chapter picker takes the first line and the view
+        // controls wrap under it, instead of running off the right edge and
+        // squeezing the picker down to a bare chevron. While a box is being
+        // typed in on a phone (AppShell's data-phone-typing) it steps aside.
+        className={cn(EDITOR_SURFACE_TOOLBAR_CLASS, "phone:flex-wrap in-data-phone-typing:hidden")}
       >
         {showMilestoneNav ? (
           <div className="hidden min-w-0 flex-1 lg:block" aria-hidden="true" />
@@ -3808,7 +3759,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         {showMilestoneNav ? (
           <div
             data-chapter-nav-slot=""
-            className="me-auto flex min-w-24 max-w-full flex-1 items-center lg:me-0 lg:flex-none lg:shrink"
+            className="me-auto flex min-w-24 max-w-full flex-1 items-center phone:basis-full lg:me-0 lg:flex-none lg:shrink"
           >
             <div className="min-w-0 max-w-full flex-1 lg:flex-none">
               <MilestoneNavigator
@@ -3948,6 +3899,8 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         <div ref={columnHeadersRef} data-testid="table-column-headers" className={cn(
             // relative: the AQU-2678 header grip is positioned on the Target track.
             "relative grid grid-cols-2 gap-2 overflow-hidden border-b border-border ps-2.5 pe-4 py-2 text-xs font-medium text-muted-foreground [scrollbar-gutter:stable]",
+            // Phones, while a box is being typed in (AppShell): out of the way.
+            "in-data-phone-typing:hidden",
             castGutter
               ? editorHeaderGridCols(true, extraTrackCount)
               : editorHeaderGridCols(false, extraTrackCount),
@@ -4486,8 +4439,8 @@ function CellMenuAnchorSlot() {
  * an ordinary text file simply has no timings, and a permanently dead entry on
  * every text project is furniture rather than an explanation.
  *
- * Copy source text is always there. Someone who can change nothing else
- * still gets that one entry, because the cell text itself cannot be highlighted.
+ * Copy source text is always there, so someone who can change nothing else
+ * still gets that one entry.
  */
 function CellSourceMenu({
   children,
@@ -4535,6 +4488,7 @@ function CellSourceMenu({
    *  same reason: a contributor must not learn that naming a range is a thing
    *  this file does, and the answer never changes while they are in the file. */
   onSetMilestone,
+  rowElement,
 }: {
   /** The source column. It becomes the menu's trigger. */
   children: React.ReactElement
@@ -4566,9 +4520,19 @@ function CellSourceMenu({
   onToggleHidden?: () => void
   hiddenDisabledReason?: string | null
   onSetMilestone?: () => void
+  /** AQU-2503: the row this menu is on — where a click on its line leaves
+   *  focus, and where Space plays and pauses. */
+  rowElement?: () => HTMLElement | null
 }) {
   const t = useT()
   const [timesOpen, setTimesOpen] = useState(false)
+  // AQU-2503 (browser pass, Nov 10, 8a): after Hide cell or Show cell, focus
+  // goes back to the row, where Space plays and pauses, not to where the menu
+  // was opened from. (On the old menu button, the next Space reopened the menu
+  // and a second one picked "Edit source text": during Play, a person pressing
+  // Space to pause edited a line instead.) Nov 19: the same for every entry,
+  // so the three-dot button never gets focus back (see `finalFocus`).
+  const toggleHidden = onToggleHidden
   // `anchored` rides with `open` so the button anchor does not add a state
   // call. The editor table is at its state ceiling.
   const [menu, setMenu] = useState({ open: false, anchored: false })
@@ -4704,6 +4668,12 @@ function CellSourceMenu({
           data-testid={`cell-menu-${cellId}`}
           render={children}
         />
+        {/* AQU-2503 (browser pass, Nov 10, 8b and 8c): the menu is drawn in a
+            portal, so a click on an entry still bubbles to the row it was
+            opened from, and a click on the row selects its line and cues the
+            playhead there. "Show cell" brought its line back selected, and
+            during Play sent Play back to it. An entry is not a click on the
+            row. */}
         <ContextMenuContent
           className="min-w-[13rem]"
           // The button hangs the list off its own right edge, opening downward.
@@ -4711,6 +4681,19 @@ function CellSourceMenu({
           anchor={anchoredToButton ? buttonRef : undefined}
           align={anchoredToButton ? "end" : "start"}
           side="bottom"
+          onClick={(e) => e.stopPropagation()}
+          finalFocus={() => {
+            // One rule for every entry: focus goes to the row, where Space
+            // plays and pauses, never back to the menu's button (where the
+            // next Space would reopen the menu). Not out of a window an entry
+            // opened or a field it started editing, and not onto a row that
+            // has left the table (a line hidden with "Show hidden cells" off).
+            const active = document.activeElement as HTMLElement | null
+            if (active?.closest("[role='dialog'], [role='alertdialog']")) return false
+            if (active && (active.isContentEditable || active.matches("input, textarea, select"))) return false
+            const row = rowElement?.()
+            return row?.isConnected ? row : true
+          }}
         >
           {copyText ? (
             <RowInsertItem
@@ -4776,7 +4759,7 @@ function CellSourceMenu({
                 : <EyeOff className="mr-2 h-3.5 w-3.5 shrink-0" />}
               label={hidden ? t("editor.row.showCell") : t("editor.row.hideCell")}
               reason={hiddenDisabledReason}
-              onSelect={onToggleHidden}
+              onSelect={toggleHidden}
             />
           )}
           {!structural && (onSplitIntoLines || splitIntoLinesDisabledReason) && (
@@ -5018,6 +5001,9 @@ interface MemoizedRowProps {
   cellError?: string
   previewText?: string
   healthRibbonPoint: HealthRibbonPoint
+  fastIsoSpans?: readonly HealthDisplaySpan[]
+  fastIsoIssues?: readonly CellIssueLine[]
+  fastIsoBreakdown?: CellHealthBreakdown
   /** AQU-2654: this cell's slice of the table's `infractions` map. */
   cellInfractions: RuleInfraction[]
   ruleMap: Map<string, TranslationRule>
@@ -5076,7 +5062,7 @@ interface MemoizedRowProps {
   onSaveBacktranslation?: (cell: CellData, btText: string, polished: boolean) => void
   onSaveGloss?: (cell: CellData, glossText: string) => void
   onSaveCellLabel?: (cell: CellData, label: string | null) => void
-  getStatisticalBt?: (translatedText: string, cellId: string) => GlossReading
+  getStatisticalBt?: (translatedText: string, cellId: string) => GlossQuery
   /** AQU-2654: bumps when the workspace replaces `getStatisticalBt` or
    *  `getAlignmentModel` (both identity-stable here). */
   btGettersSignal?: ChangeSignal
@@ -5261,7 +5247,7 @@ function RowWithUiState(props: Omit<MemoizedRowProps, "isEditorActive" | "isRowF
 
 const MemoizedRow = React.memo(function MemoizedRow(props: MemoizedRowProps) {
   const {
-    cell, linkedTakes, audioColumn, audioOnlyLane, cellExamples, exampleOriginFor, completingState, cellError, previewText, healthRibbonPoint, cellInfractions,
+    cell, linkedTakes, audioColumn, audioOnlyLane, cellExamples, exampleOriginFor, completingState, cellError, previewText, healthRibbonPoint, fastIsoSpans, fastIsoIssues, fastIsoBreakdown, cellInfractions,
     isBacktranslating, backtranslationError, openCommentCount,
     rowIndex, contentNumber, versePart, gridCols, castGutter, ttsSettings,
     onDragStart: onDragStartParent, onDragEnter: onDragEnterParent,
@@ -5416,6 +5402,9 @@ const MemoizedRow = React.memo(function MemoizedRow(props: MemoizedRowProps) {
         highlights={highlights}
         error={error}
         healthRibbonPoint={healthRibbonPoint}
+        fastIsoSpans={fastIsoSpans}
+        fastIsoIssues={fastIsoIssues}
+        fastIsoBreakdown={fastIsoBreakdown}
         cellInfractions={activeInfractions}
         waivedInfractions={waivedInfractions}
         ruleMap={ruleMap}
@@ -5611,6 +5600,9 @@ interface EditorRowProps {
   highlights: ReturnType<typeof buildHighlightsFromExamples>
   error?: string
   healthRibbonPoint: HealthRibbonPoint
+  fastIsoSpans?: readonly HealthDisplaySpan[]
+  fastIsoIssues?: readonly CellIssueLine[]
+  fastIsoBreakdown?: CellHealthBreakdown
   cellInfractions: RuleInfraction[]
   waivedInfractions: RuleInfraction[]
   ruleMap: Map<string, TranslationRule>
@@ -5651,7 +5643,7 @@ interface EditorRowProps {
   onSaveBacktranslation?: (cell: CellData, btText: string, polished: boolean) => void
   onSaveGloss?: (cell: CellData, glossText: string) => void
   onSaveCellLabel?: (cell: CellData, label: string | null) => void
-  getStatisticalBt?: (translatedText: string, cellId: string) => GlossReading
+  getStatisticalBt?: (translatedText: string, cellId: string) => GlossQuery
   /** AQU-2654: see `MemoizedRowProps.btGettersSignal`. */
   btGettersSignal?: ChangeSignal
   getFootnoteDetails: (cellId: string) => CellFootnoteDetails
@@ -5829,7 +5821,9 @@ export function SourceWithTermLookup({
         onViewConcept={onViewConcept}
       >
         <span className="terminology-highlight">
-          {highlightedSlice("term", matchedText, clipRangesToTextSlice(ranges, start, end), undefined, onRangeClick)}
+          {/* AQU-2659: a finding on this term takes the click for its rule
+              card and then lets it reach the trigger, so the lookup opens too. */}
+          {highlightedSlice("term", matchedText, clipRangesToTextSlice(ranges, start, end), undefined, onRangeClick, true)}
         </span>
       </TermLookupPopover>,
     )
@@ -6546,7 +6540,7 @@ function EditorRow({
   onRowFocusPin, onRowFocusRelease, onClearCellErrors, onActivateEditor, getEditorActivationVersion, onDeactivateEditor,
   username, activeLane = "", editable, canValidate, canEditSource, sourceReadOnlyReason, readOnlyReason, isCompletionConfigured, isCompletionAvailable, isLoading,
   completionPreview, loadingPhase,
-  cellExamples, exampleOriginFor, highlights, error, healthRibbonPoint,
+  cellExamples, exampleOriginFor, highlights, error, healthRibbonPoint, fastIsoSpans, fastIsoIssues, fastIsoBreakdown,
   cellInfractions, waivedInfractions, ruleMap,
   onCompleteSingle,
   onCompleteParagraph, onAlignStyles, paragraphGroupSize, paragraphDraftableCount, paragraphGroupInFlight,
@@ -6600,6 +6594,7 @@ function EditorRow({
   // preference is on, the same rows also carry a solid leading-edge accent.
   // Per-row subscription, like the media-cursor and presence hooks above it.
   const highlightUnresolvedComments = useUnresolvedCommentHighlight()
+  const showCellExamples = usePersonPref(showCellExamplesPref)
   const healthScoreColorCoding = useHealthScoreColorCoding()
   // FRO perf cleanup: pure pass-through openers (never consumed by
   // EditorTable/MemoizedRow) come from context instead of the prop chain —
@@ -6616,11 +6611,9 @@ function EditorRow({
   } = useEditorActions()
   // AQU-2426: a line of source audio (never a take) can be split into lines,
   // and a whole recording over about a minute says it isn't split yet.
-  const sourceLine = useMemo(
-    () => (splitLines ? sourceRecordingLine(cell) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the line's clip and window
-    [splitLines, cell.medium, cell.selectedAudioId, cell.attachments, cell.startTime, cell.endTime, cell.fileId, cell.id],
-  )
+  // Not a hand-written memo: one narrower than `cell` needs a lint suppression,
+  // and a suppressed hooks rule stops the React Compiler compiling the whole row.
+  const sourceLine = splitLines ? sourceRecordingLine(cell) : null
   const showSplitNotice = needsSplitNotice(sourceLine)
   const splitIntoLines = splitLines?.canSplit && sourceLine?.readable
     ? () => splitLines.onSplitIntoLines(cell.id, "pauses", cell)
@@ -6636,10 +6629,11 @@ function EditorRow({
   // cell greys the toggle instead of offering a guaranteed-403 validate. Unscoped
   // members (empty scopes) → always in scope, so this is a no-op for them.
   // AQU-1571: and the project's own text rules, which the server enforces on
-  // every vote — its minimum role and named-validator list ("policy"), and
-  // "Allow self-validation" off on a line whose latest change in this lane is
-  // the viewer's ("self"). Mirrored here so the check is greyed with the
-  // reason instead of sending a vote that comes back as a red "1 failed".
+  // every vote — its minimum role ("role"), its named-validator list
+  // ("allowlist"), and "Allow self-validation" off on a line whose latest
+  // change in this lane is the viewer's ("self"). Mirrored here so the check
+  // is greyed with the reason instead of sending a vote that comes back as a
+  // red "1 failed".
   const textBlock = textValidationBlock(cell, project, { roleLevel: project.syncRole?.level ?? null, username })
   const canValidateThisCell = canValidate && isInMemberScope(myScopes, cell.fileId, activeLane) && textBlock === null
   // AQU-777: this cell's own attachments, read out of the file-wide map the
@@ -6666,7 +6660,11 @@ function EditorRow({
   // and AQU-1154 already took presence out of the write path, so nothing about
   // who may commit changes with the mode.
   const lowMemoryActive = useLowMemoryActive()
-  const remoteCellPresence = useCellPresence(lowMemoryActive ? null : presenceStore, cell.id)
+  const cellPeers = useCellPresence(lowMemoryActive ? null : presenceStore, cell.id)
+  const remoteCellPresence = useMemo(
+    () => cellPeers.filter((peer) => peer.currentLane === undefined || peer.currentLane === activeLane),
+    [cellPeers, activeLane],
+  )
   // A focus lock admits one active writer. Prefer its newest ephemeral draft
   // so the read surface and remote caret advance together between commits.
   const remoteDraftText = useMemo(() => {
@@ -6687,6 +6685,7 @@ function EditorRow({
   const liveRemoteDraft = remoteDraftText || undefined
   const [heldRemoteDraft, setHeldRemoteDraft] = useState<{
     text: string
+    lane: string
     targetEventIdAtStart: string | null
     translatedAtStart: string | null
   } | null>(null)
@@ -6695,24 +6694,25 @@ function EditorRow({
     const translated = cell.translated ?? null
     setHeldRemoteDraft((cur) => {
       const rowChanged = cur !== null
-        && (cur.targetEventIdAtStart !== targetEventId || cur.translatedAtStart !== translated)
+        && (cur.lane !== activeLane || cur.targetEventIdAtStart !== targetEventId || cur.translatedAtStart !== translated)
       const base = rowChanged ? null : cur
       if (liveRemoteDraft === undefined) return base
       if (base && base.text === liveRemoteDraft) return base
       return {
         text: liveRemoteDraft,
+        lane: activeLane,
         targetEventIdAtStart: base?.targetEventIdAtStart ?? targetEventId,
         translatedAtStart: base?.translatedAtStart ?? translated,
       }
     })
-  }, [liveRemoteDraft, cell.targetEventId, cell.translated])
+  }, [activeLane, liveRemoteDraft, cell.targetEventId, cell.translated])
   const holdingRemoteDraft = liveRemoteDraft === undefined && heldRemoteDraft !== null
   useEffect(() => {
     if (!holdingRemoteDraft) return
     const timer = setTimeout(() => setHeldRemoteDraft(null), REMOTE_DRAFT_HOLD_MS)
     return () => clearTimeout(timer)
   }, [holdingRemoteDraft])
-  const overlayDraftText = liveRemoteDraft ?? heldRemoteDraft?.text
+  const overlayDraftText = liveRemoteDraft ?? (heldRemoteDraft?.lane === activeLane ? heldRemoteDraft.text : undefined)
   // AQU-1634: the rule card is one app-wide surface, so its open state lives in
   // a shared store rather than per-row state — opening another row's underline
   // replaces the open card instead of stacking a second one.
@@ -7384,8 +7384,17 @@ function EditorRow({
     }
     return out
   }, [cellInfractions, waivedInfractions, waivedKeys, ruleSeverity])
+  const showsHealthSpans = isUnvalidatedAiDraft(cell)
   const healthDisplaySpans = useMemo<HealthDisplaySpan[]>(() => {
-    if (!healthScoreColorCoding || !cell.aiDrafted) return []
+    if (!showsHealthSpans) return []
+    if (
+      fastIsoSpans
+      && fastIsoSpans.length > 0
+      && (liveTargetText == null || liveTargetText === visibleTranslated)
+    ) {
+      return [...fastIsoSpans]
+    }
+    if (!healthScoreColorCoding) return []
     const draftText = liveTargetText ?? visibleTranslated
     if (!draftText?.trim()) return []
     const examples = resolveDraftHealthExamples({
@@ -7408,8 +7417,9 @@ function EditorRow({
         : undefined,
     }))
   }, [
+    showsHealthSpans,
+    fastIsoSpans,
     healthScoreColorCoding,
-    cell.aiDrafted,
     cell.aiDraft?.exampleIds,
     cell.aiDraft?.exampleTexts,
     cellExamples,
@@ -7561,6 +7571,7 @@ function EditorRow({
         cellId: cell.id,
         parentId,
         sourceEventId: cell.sourceEventId ?? null,
+        ...(cell.sourceContentHash ? { sourceContentHash: cell.sourceContentHash } : {}),
         value,
         valueHtml,
         author: username,
@@ -7656,7 +7667,7 @@ function EditorRow({
       })
       return false
     }
-  }, [editable, canValidate, project, cell.fileId, cell.id, cell.targetEventId, cell.translated, cell.translatedHtml, cell.originalHtml, cell.metadata, cell.sourceEventId, username, activeLane, onCellCommitted, getPendingTargetEventId, reservePendingTargetCommit, onOptimisticEdit, idmlConfiguration, t, settleOwedRepetitions, settleTextStep])
+  }, [editable, canValidate, project, cell.fileId, cell.id, cell.targetEventId, cell.translated, cell.translatedHtml, cell.originalHtml, cell.metadata, cell.sourceEventId, cell.sourceContentHash, username, activeLane, onCellCommitted, getPendingTargetEventId, reservePendingTargetCommit, onOptimisticEdit, idmlConfiguration, t, settleOwedRepetitions, settleTextStep])
 
   // The drag hook holds these two through refs; set them after each commit.
   useLayoutEffect(() => {
@@ -7848,7 +7859,7 @@ function EditorRow({
       return false
     })
     session.writes.push(write)
-  }, [canEditSourceForCell, project.id, project.syncRole?.level, cell, username, onCellCommitted, t])
+  }, [canEditSourceForCell, project, cell, username, onCellCommitted, t])
 
   // Decision 11: the session becomes ONE Undo step once the source editor
   // closes, after its saves are queued (so the step knows every head they made).
@@ -8321,9 +8332,9 @@ function EditorRow({
   }, [cell.id, onAckRemoteChange, onCellCommitted])
 
   // Detect formatting loss: source has inline style marks that the target doesn't.
-  const sourceHasFormatting = Boolean(cell.originalHtml && /<(b|strong|i|em|u|s|strike|del|code)\b/i.test(cell.originalHtml))
+  const sourceHasFormatting = hasMeaningfulRichText(cell.originalHtml)
   const targetHtml = visibleTranslatedHtml ?? ""
-  const targetHasFormatting = /<(b|strong|i|em|u|s|strike|del|code)\b/i.test(targetHtml)
+  const targetHasFormatting = hasMeaningfulRichText(targetHtml)
   const showFormattingLossWarning =
     sourceHasFormatting && !targetHasFormatting && visibleTranslated.trim().length > 0
 
@@ -8426,11 +8437,16 @@ function EditorRow({
       : ""
   const { setTrim: setRailTrim } = audioController
   const railPlaying = audioController.isPlaying
-  useEffect(() => {
+  const applyRailWindow = useStableCallback(() => {
     if (railSectionWindow) setRailTrim(railSectionWindow.start, railSectionWindow.end)
     else if (takeWindow) setRailTrim(takeWindow.start, takeWindow.end, takeWindow.gaps)
     else setRailTrim(null, null)
-  }, [railWindowKey, setRailTrim]) // eslint-disable-line react-hooks/exhaustive-deps -- railWindowKey stands for both windows
+  })
+  // railWindowKey stands for both windows: the trim is set again when one of
+  // them moves, not when a render rebuilds an equal one.
+  useEffect(() => {
+    applyRailWindow()
+  }, [railWindowKey, setRailTrim, applyRailWindow])
   const cellForGeneratedVoice = useMemo(() => ({
     metadata: {
       attachments: cell.attachments,
@@ -8620,6 +8636,10 @@ function EditorRow({
     () => summarizeCellIssues(cellInfractions, ruleMap, t),
     [cellInfractions, ruleMap, t],
   )
+  const ribbonIssueLines = useMemo(
+    () => (fastIsoIssues && fastIsoIssues.length > 0 ? [...issueLines, ...fastIsoIssues] : issueLines),
+    [issueLines, fastIsoIssues],
+  )
   const issueHint = issueLines.length === 0 && cellNeedsAttention
     ? t("editor.issues.notYetValidated")
     : undefined
@@ -8727,10 +8747,18 @@ function EditorRow({
   // AQU-354: does a rail control specifically hold focus? Used to pin the rail
   // open (an in-progress interaction must never be idle-collapsed).
   const [railHasFocus, setRailHasFocus] = useState(false)
-  // AQU-200: the rail's `⋯` overflow. Lifted here (rather than owned by
-  // CellActionRail) because the rail's pin has to know about it — the popup
-  // portals out of the rail, so onFocusCapture can't.
-  const [railOverflowOpen, setRailOverflowOpen] = useState(false)
+  // AQU-200 / AQU-2874: which of the rail's popups is open — its `⋯` overflow
+  // or its formatting menu. Lifted here (rather than owned by CellActionRail)
+  // because the rail's pin has to know: both popups portal OUT of the rail, so
+  // onFocusCapture never sees the focus that moved into them. ONE piece of
+  // state for both, because at most one can be open (the row re-renders on
+  // every change here — decision 0013 — and opening one popup with another
+  // already open closes it, which is what a user expects anyway).
+  const [railPopup, setRailPopup] = useState<"overflow" | "formatting" | null>(null)
+  const railOverflowOpen = railPopup === "overflow"
+  const railFormattingOpen = railPopup === "formatting"
+  const setRailOverflowOpen = (open: boolean) => setRailPopup(open ? "overflow" : null)
+  const setRailFormattingOpen = (open: boolean) => setRailPopup(open ? "formatting" : null)
 
   // ── Expansion state ───────────────────────────────────────────────────────
   // AQU-2654: `getAlignmentModel` and `getStatisticalBt` are identity-stable
@@ -8768,26 +8796,24 @@ function EditorRow({
 
   // ── Compute attention signals for chevron + tab dots ──────────────────────
   const isBtStale = Boolean(
-    cell.backtranslation && cell.backtranslationForText !== visibleTranslated,
+    // Whitespace aside (AQU-2736), the same rule as the tab's own note.
+    cell.backtranslation && !sameTargetText(cell.backtranslationForText ?? "", visibleTranslated),
   )
   const openBacktranslationDetails = useCallback(() => {
     setExpansionTab("backtranslation")
     setExpanded(true)
   }, [])
-  const transcriptText = useMemo(() => {
-    if (!cellAudioTimings || cellAudioTimings.length === 0) return ""
-    return cellAudioTimings.map((t) => t.word).join(" ")
-  }, [cellAudioTimings])
-  const transcriptMatchesCellText = useMemo(() => {
-    if (!hasAudio || !transcriptText) return true
-    const norm = (s: string) =>
-      s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").trim().replace(/\s+/g, " ")
-    return norm(transcriptText) === norm(visibleTranslated)
-  }, [hasAudio, transcriptText, visibleTranslated])
-  const transcriptNeedsAttention =
-    hasAudio &&
-    Boolean(cellAudioTimings && cellAudioTimings.length > 0) &&
-    !transcriptMatchesCellText
+  // AQU-2733: the same verdict the take's own label reads (accents and
+  // apostrophes aside, and silent once a person approved the take), so the
+  // row's dot, the tab's dot and the label can never disagree. A split take
+  // is checked whole, every piece, as its label checks it.
+  const transcriptNeedsAttention = useMemo(() => {
+    if (!hasAudio) return false
+    const take = selectedTakeCheck(cell)
+    return verdictNeedsAttention(
+      transcriptVerdict({ timings: take.timings, cellText: visibleTranslated ?? "", approved: take.approved }),
+    )
+  }, [hasAudio, cell, visibleTranslated])
   const chevronAttentionDot: "red" | "amber" | "emerald" | "primary" | null =
     cellInfractions.length > 0
       ? hasMajorInfraction
@@ -8858,6 +8884,7 @@ function EditorRow({
     showMicDeniedHelp,
     showGenerateConfirm,
     overflowOpen: railOverflowOpen,
+    formattingOpen: railFormattingOpen,
     hasFocusWithin,
     remoteChangedWhileFocused,
   })
@@ -8869,7 +8896,7 @@ function EditorRow({
   // ── BT tab: statistical gloss is computed while the tab is open so the
   // live "as you translate" check and AI-vs-pairs disagreement can render
   // without waiting on a collapsed expander.
-  const glossReading = useMemo((): GlossReading => {
+  const glossReading = useMemo((): GlossQuery => {
     if (!detailPanelOpen || expansionTab !== "backtranslation" || !visibleTranslated.trim()) {
       return EMPTY_GLOSS_READING
     }
@@ -9059,6 +9086,16 @@ function EditorRow({
   // lands the timings. Without a clip there is nothing to re-run.
   const handleRetryTranscribe = useCallback(() => {
     if (!rowAudioId) return
+    // AQU-2733: as Transcribe again does — a transcript a person corrected by
+    // hand is theirs, so replacing it asks first.
+    if (
+      !mayRetranscribeTake(
+        cell.attachments?.[rowAudioId],
+        cell.audioTimings?.[rowAudioId],
+        loadTranscriptCorrections(project.id),
+        () => window.confirm(t("workspace.transcriptPreview.confirmReplaceEdited")),
+      )
+    ) return
     void transcribeTake({
       project,
       owner: cell,
@@ -9068,10 +9105,14 @@ function EditorRow({
       ...(activeLane ? { targetLang: activeLane } : {}),
       ...(onCellCommitted ? { onCommitted: onCellCommitted } : {}),
     })
-  }, [rowAudioId, project, cell, rowSession, activeLane, onCellCommitted])
+  }, [rowAudioId, project, cell, rowSession, activeLane, onCellCommitted, t])
 
   // Human references help people and DOM agents identify a cell.
   const namedRef = namedCellRef(cell)
+  const parallelFileNameFor = useCallback(
+    (fileId: string) => exampleOriginFor?.(fileId)?.fileName,
+    [exampleOriginFor],
+  )
   const cellRef = namedRef || t("editor.row.rowFallbackRef", { index: rowIndex + 1 })
   // The verses this row stands for, for the Bible columns (none on headings).
   const bibleRow: RowScripture | null = rowScripture(cell, versePart)
@@ -9089,6 +9130,7 @@ function EditorRow({
       canValidate={canValidate}
       canValidateThisCell={canValidateThisCell}
       blockedReason={textBlock}
+      validationRoleFloor={project.validationRoleFloor}
       onValidationChange={emitValidationChange}
     />
   )
@@ -9133,10 +9175,12 @@ function EditorRow({
     // pressed while it saves undoes this vote, not the step before it. The
     // step waits for the vote to land, and is dropped if it fails.
     let settle: (ok: boolean) => void = () => {}
+    // AQU-2733: Undo puts your automatic vote back as it was, automatic.
+    const wasAuto = myTakeVote(audioValidationLine.takes.find((take) => take.audioId === audioId), username) === "auto"
     recordStep(
       {
         kind: "vote.audio",
-        data: { cellId: owner.cellId, audioId, voted: validated },
+        data: { cellId: owner.cellId, audioId, voted: validated, ...(wasAuto ? { before: "auto" as const } : {}) },
         labelKey: validated ? "editor.history.stepValidateAudio" : "editor.history.stepUnvalidateAudio",
         fileId: cell.fileId,
       },
@@ -9392,10 +9436,13 @@ function EditorRow({
         // inside its own popup, which portals out of this row — that Escape
         // never reaches here and base-ui dismisses it as before.
         onKeyDownCapture={(event) => {
-          if (event.key !== "Escape" || !railOverflowOpen) return
+          if (event.key !== "Escape") return
+          // AQU-2874: the formatting menu opens the same way (caret kept in
+          // the editor), so its Escape needs the same shield.
+          if (railPopup === null) return
           event.preventDefault()
           event.stopPropagation()
-          setRailOverflowOpen(false)
+          setRailPopup(null)
         }}
       >
         {/* AQU-1333: caret park for the activation window. Inert and invisible
@@ -9417,7 +9464,7 @@ function EditorRow({
             point={healthRibbonPoint}
             hasMajorIssue={hasMajorInfraction}
             hasIssue={hasAnyIssue}
-            issues={issueLines}
+            issues={ribbonIssueLines}
             issueHint={issueHint}
             className="top-0 bottom-0 md:hidden"
             testId="health-ribbon-mobile"
@@ -9613,20 +9660,23 @@ function EditorRow({
           hiddenDisabledReason={mayParkCells && onSetCellHidden ? hiddenDisabledReason : null}
           // AQU-2308: absent ⇒ no entry, for the same reason park's is.
           onSetMilestone={onSetMilestoneForCell}
+          rowElement={() => rowRef.current}
         >
         <div
           data-showcase="editor.source"
           ref={sourceColRef}
           className={cn(
             // The showcase node IS the text surface so it fills the whole
-            // source column. Text is not highlighted here; Copy source text
-            // in the right-click menu is how that text leaves the cell.
+            // source column. select-text: the app chrome turns text selection
+            // off everywhere (index.css), and highlighting source words is how
+            // a translator adds a term or asks AI about them. Without it the
+            // selection toolbar can never open.
             // AQU-1101: min-w-0 + break-words. `minmax(0,1fr)` floors the
             // TRACK, but a grid item keeps `min-width: auto` and would still
             // overflow its area on an unbreakable token; min-w-0 lets it
             // shrink and break-words (inherited by the text below) breaks the
             // token instead of blowing the column out.
-            "relative col-start-2 flex h-full min-h-[40px] min-w-0 flex-col break-words rounded-lg px-2 py-1.5 transition-[colors,opacity] md:col-auto",
+            "relative col-start-2 flex h-full min-h-[40px] min-w-0 flex-col break-words rounded-lg px-2 py-1.5 select-text transition-[colors,opacity] md:col-auto",
             // Match the target well — same muted fill + ring (not a darker
             // primary-tinted edit chrome).
             "focus-within:bg-muted focus-within:ring-1 focus-within:ring-ring/40 focus-within:ring-inset",
@@ -9895,7 +9945,24 @@ function EditorRow({
           )}
           {/* Bible verses under the source when the columns don't fit (and on phones). */}
           <BibleRowStack row={bibleRow} />
-          {cellExamples.length > 0 && (
+          {/* AQU-2995: names this verse's parallel passage, if it has one.
+              Rows ask only while the workspace has the store pointed at a
+              file (the editor's text view), so this is inert elsewhere. */}
+          <ParallelRowChip
+            cellId={cell.id}
+            label={namedRef ?? null}
+            source={shownSourceText}
+            target={visibleTranslated ?? ""}
+            enabled
+            active={isEditorActive}
+            fileNameFor={parallelFileNameFor}
+            onInsert={
+              editable && !idmlConfiguration && !lockHolderLabel
+                ? handleInsertExampleTarget
+                : undefined
+            }
+          />
+          {showCellExamples && cellExamples.length > 0 && (
             <ExamplePanel
               examples={cellExamples}
               // AQU-1393: the source the examples were retrieved FOR — what the
@@ -9911,6 +9978,9 @@ function EditorRow({
                   : undefined
               }
             />
+          )}
+          {showCellExamples && !localTargetDraft && cell.aiDrafted && !!cell.aiDraft?.exampleTexts?.length && (
+            <SavedDraftExamples examples={cell.aiDraft.exampleTexts} />
           )}
           {/* THE TIMING, AT THE FOOT OF THE CELL. Rendered ONLY for a
               timecode, and that asymmetry with the lane above is deliberate:
@@ -9969,7 +10039,7 @@ function EditorRow({
               point={healthRibbonPoint}
               hasMajorIssue={hasMajorInfraction}
               hasIssue={hasAnyIssue}
-              issues={issueLines}
+              issues={ribbonIssueLines}
               issueHint={issueHint}
               className="hidden md:block"
             />
@@ -10534,6 +10604,21 @@ function EditorRow({
               // so it costs at most one extra button on a minority of rows.
               primary={
                 <>
+                  {/* AQU-2874: the visible way into Bold/Italic. Only while
+                      this row's cell IS the open editor — formatting needs a
+                      caret to act on, and the read surface has none. An IDML
+                      cell keeps the button and explains where that file's
+                      formatting lives instead (the selection bubble is not
+                      mounted there at all), so formatting is never silently
+                      missing. */}
+                  {isEditorActive && editable && !isLoading && !lockHolderLabel && (
+                    <CellFormattingMenu
+                      getEditor={() => translatedEditorRef.current?.getEditor() ?? null}
+                      styleSegmentsOnly={Boolean(idmlConfiguration) && !idmlPreview}
+                      open={railFormattingOpen}
+                      onOpenChange={setRailFormattingOpen}
+                    />
+                  )}
                   {/* Media redesign slice 2 (P2.3): no AI drafting in a
                       language that delivers Audio and no text. */}
                   {!audioOnlyLane && (
@@ -10850,48 +10935,14 @@ function EditorRow({
               icon: <Activity className="h-3 w-3" />,
               label: t("editor.expansion.retrievalSupport"),
               renderContent: () => (
-                <div className="space-y-1.5 py-3 text-xs text-muted-foreground">
-                  {healthRibbonPoint.stage === "validated" ? (
-                    <>
-                      <p className="font-medium text-foreground">{t("agentWorkspace.assuranceValidated")}</p>
-                      <p>
-                        {cellInfractions.length > 0
-                          ? t("editor.assurance.validatedWithInfractions")
-                          : t("editor.assurance.validatedClean")}
-                      </p>
-                    </>
-                  ) : healthRibbonPoint.stage === "automatic" ? (
-                    healthValue === undefined ? (
-                      <p>{t("agentWorkspace.healthAwaiting")}</p>
-                    ) : (
-                      <>
-                        <p>
-                          {t("agentWorkspace.cellEstimate")} <span className="font-medium text-foreground">{Math.round(healthValue)}%</span>
-                          {smoothedHealthValue !== undefined && (
-                            <> {t("agentWorkspace.localTrend")} <span className="font-medium text-foreground">{Math.round(smoothedHealthValue)}%</span></>
-                          )}
-                        </p>
-                        <p>
-                          {cellNeedsAttention
-                            ? t("editor.assurance.lowerSupport")
-                            : t("editor.assurance.betterSupport")}
-                        </p>
-                      </>
-                    )
-                  ) : healthValue === undefined ? (
-                    <p>{t("agentWorkspace.sourceEvidenceUnavailable")}</p>
-                  ) : (
-                    <>
-                      <p>
-                        {t("agentWorkspace.sourceEvidence")} <span className="font-medium text-foreground">{Math.round(healthValue)}%</span>
-                        {smoothedHealthValue !== undefined && (
-                          <> {t("agentWorkspace.localTrend")} <span className="font-medium text-foreground">{Math.round(smoothedHealthValue)}%</span></>
-                        )}
-                      </p>
-                      <p>{t("agentWorkspace.sourceEvidenceHelp")}</p>
-                    </>
-                  )}
-                </div>
+                <CellHealthTab
+                  point={healthRibbonPoint}
+                  healthValue={healthValue}
+                  smoothedHealthValue={smoothedHealthValue}
+                  cellNeedsAttention={cellNeedsAttention}
+                  infractionCount={cellInfractions.length}
+                  breakdown={fastIsoBreakdown}
+                />
               ),
             },
             {
@@ -10900,15 +10951,14 @@ function EditorRow({
               label: t("editor.bt.label"),
               attentionDot: isBtStale ? "amber" : undefined,
               renderContent: () => (
-                <BacktranslationPanel
+                <LiveBacktranslationPanel
                   cell={cell}
                   visibleTranslated={visibleTranslated}
                   editable={editable}
                   isBacktranslationConfigured={isBacktranslationConfigured}
                   isBacktranslating={isBacktranslating}
                   backtranslationError={backtranslationError}
-                  statisticalGloss={glossReading.text}
-                  glossCorrected={glossReading.corrected}
+                  query={glossReading}
                   alignmentOpen={btAlignmentOpen}
                   onAlignmentOpenChange={setBtAlignmentOpen}
                   alignmentModel={alignmentModelForExpansion}
@@ -10978,6 +11028,7 @@ function EditorRow({
                     <RecordingTakes
                       project={project}
                       cell={cell}
+                      cellRef={cellRef}
                       linkedTakes={linkedTakes}
                       ttsSettings={ttsSettings}
                       voiceFromText={!audioOnlyLane}

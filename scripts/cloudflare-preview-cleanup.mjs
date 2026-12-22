@@ -26,12 +26,17 @@ export const ACCOUNT_ID = "6a80496d1e59948a9cbaa3c643ba81d7"
 // Sync first: that is the Worker whose Previews own Durable Object namespaces.
 export const PREVIEW_WORKER_NAMES = ["aquilla-sync-preview", "aquilla-auth-preview", "aquilla-web-preview"]
 export const DEFAULT_IDLE_DAYS = 14
+// Release branches stay on origin permanently for release tooling; expire
+// their previews after 7 days so historical cuts cannot exhaust the
+// 500-namespace Durable Object cap.
+export const RELEASE_IDLE_DAYS = 7
 export const MAX_DELETIONS_PER_WORKER = 300
 const REPO = "genesis-ai-dev/aquilla"
 const GITHUB_API_VERSION = "2026-03-10"
 // Only names this repo's deploy script produces (workersBuildPreviewAlias):
 // anything else was created by a person and is not ours to remove.
 const CI_ALIAS = /^ci-[a-z0-9-]*-[a-f0-9]{8}$/
+const RELEASE_BRANCH = /^release\//
 const DAY = 86_400_000
 const execFileAsync = promisify(execFile)
 const timeoutSignal = (ms) => (typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(ms) : undefined)
@@ -41,13 +46,15 @@ export function previewLastActivity(preview) {
   return value ? Date.parse(value) : NaN
 }
 
-// Pure policy. With a live-branch set, a ci-* preview is stale exactly when its
-// branch is gone; age never removes a live branch's preview. Without one, only
-// the idle rule applies, because sweeping a live branch's preview by mistake
-// costs a reviewer their QA link. Oldest first, capped per run.
+// Pure policy. With a live-branch set, a ci-* preview is stale as soon as its
+// branch is gone, OR once it has been idle past the age ceiling (7d for
+// permanent release/* branches, 14d for other branches) so abandoned branches
+// and historical release cuts cannot exhaust the account's 500 DO namespaces.
+// Without a live-branch set, only the idle rule applies. Oldest first, capped
+// per run.
 export function selectStalePreviews({
-  previews, currentAlias = null, liveAliases = null, now = Date.now(),
-  idleDays = DEFAULT_IDLE_DAYS, limit = MAX_DELETIONS_PER_WORKER,
+  previews, currentAlias = null, liveAliases = null, releaseAliases = null, now = Date.now(),
+  idleDays = DEFAULT_IDLE_DAYS, releaseIdleDays = RELEASE_IDLE_DAYS, limit = MAX_DELETIONS_PER_WORKER,
 }) {
   const stale = []
   const kept = { current: 0, foreign: 0, live: 0, fresh: 0 }
@@ -56,18 +63,42 @@ export function selectStalePreviews({
     if (currentAlias && name === currentAlias) { kept.current += 1; continue }
     if (!CI_ALIAS.test(name)) { kept.foreign += 1; continue }
     const lastActivity = previewLastActivity(preview)
+    const idle = now - lastActivity
     if (liveAliases) {
-      if (liveAliases.has(name)) { kept.live += 1; continue }
-      stale.push({ name, reason: "branch deleted", lastActivity })
+      if (!liveAliases.has(name)) {
+        stale.push({ name, reason: "branch deleted", lastActivity })
+        continue
+      }
+      const isRelease = releaseAliases?.has(name) ?? false
+      const maxIdleDays = isRelease ? releaseIdleDays : idleDays
+      if (idle > maxIdleDays * DAY) {
+        stale.push({
+          name,
+          reason: isRelease ? `release idle ${Math.floor(idle / DAY)}d` : `idle ${Math.floor(idle / DAY)}d`,
+          lastActivity,
+        })
+        continue
+      }
+      kept.live += 1
       continue
     }
-    const idle = now - lastActivity
     if (!(idle > idleDays * DAY)) { kept.fresh += 1; continue } // NaN keeps
     stale.push({ name, reason: `idle ${Math.floor(idle / DAY)}d`, lastActivity })
   }
   const order = (value) => (Number.isNaN(value) ? Infinity : value)
   stale.sort((a, b) => order(a.lastActivity) - order(b.lastActivity))
   return { stale: stale.slice(0, limit), deferred: Math.max(0, stale.length - limit), kept }
+}
+
+function partitionBranchAliases(branches) {
+  const aliases = new Set()
+  const releaseAliases = new Set()
+  for (const branch of branches) {
+    const alias = workersBuildPreviewAlias(branch)
+    aliases.add(alias)
+    if (RELEASE_BRANCH.test(branch)) releaseAliases.add(alias)
+  }
+  return { aliases, releaseAliases }
 }
 
 // Branch liveness: the build's own clone first, then the QA GitHub App that
@@ -82,7 +113,7 @@ export async function liveBranchAliases({ cwd = process.cwd(), env = process.env
       .map((line) => line.trim().split(/\s+/)[1])
       .filter((ref) => ref?.startsWith("refs/heads/"))
       .map((ref) => ref.slice("refs/heads/".length))
-    if (branches.length) return { source: "git", aliases: new Set(branches.map(workersBuildPreviewAlias)) }
+    if (branches.length) return { source: "git", ...partitionBranchAliases(branches) }
   } catch { /* the clone may have no usable remote; try GitHub */ }
   const credentials = appCredentials(env)
   if (!credentials.problems) {
@@ -113,10 +144,10 @@ export async function liveBranchAliases({ cwd = process.cwd(), env = process.env
         branches.push(...rows.map((row) => row?.name).filter((name) => typeof name === "string" && name))
         if (rows.length < 100) break
       }
-      if (branches.length) return { source: "github", aliases: new Set(branches.map(workersBuildPreviewAlias)) }
+      if (branches.length) return { source: "github", ...partitionBranchAliases(branches) }
     } catch { /* fall back to the idle rule */ }
   }
-  return { source: null, aliases: null }
+  return { source: null, aliases: null, releaseAliases: null }
 }
 
 async function mapLimit(items, limit, task) {
@@ -170,7 +201,13 @@ export async function cleanupStalePreviews({
   const results = []
   for (const worker of workers) {
     const previews = await listPreviews(worker)
-    const { stale, deferred, kept } = selectStalePreviews({ previews, currentAlias, liveAliases: live.aliases, now })
+    const { stale, deferred, kept } = selectStalePreviews({
+      previews,
+      currentAlias,
+      liveAliases: live.aliases,
+      releaseAliases: live.releaseAliases,
+      now,
+    })
     let deleted = 0
     let failed = 0
     await mapLimit(stale, concurrency, async (preview) => {
@@ -188,7 +225,9 @@ export async function cleanupStalePreviews({
         warn(`[preview-cleanup] ${worker}/${preview.name}: delete failed (${error instanceof Error ? error.message : String(error)})`)
       }
     })
-    const basis = live.source ? `branch gone per ${live.source}` : `idle ${DEFAULT_IDLE_DAYS}d+ fallback`
+    const basis = live.source
+      ? `branch gone per ${live.source} or idle >${DEFAULT_IDLE_DAYS}d (release >${RELEASE_IDLE_DAYS}d)`
+      : `idle ${DEFAULT_IDLE_DAYS}d+ fallback`
     const verb = dryRun ? `would delete ${stale.length}` : `deleted ${deleted}, failed ${failed}`
     log(`[preview-cleanup] ${worker}: ${previews.length} previews, ${stale.length} stale (${basis}); ${verb}; kept ${kept.live} live, ${kept.current} current, ${kept.foreign} foreign, ${kept.fresh} fresh${deferred ? `; ${deferred} deferred to the next build` : ""}`)
     results.push({ worker, total: previews.length, stale: stale.length, deleted, failed, deferred, kept })

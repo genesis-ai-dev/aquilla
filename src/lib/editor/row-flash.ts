@@ -74,6 +74,7 @@ export function startRowFlash(
   getList: () => HTMLElement | null,
   cellId: string,
   clock: RowFlashClock = browserClock(),
+  targetOnly = false,
 ): () => void {
   const startedAt = clock.now()
   let frame: number | null = null
@@ -87,7 +88,10 @@ export function startRowFlash(
     return { row, list }
   }
 
-  const pulse = (row: HTMLElement) => {
+  const pulse = (container: HTMLElement) => {
+    const row = targetOnly
+      ? container.querySelector<HTMLElement>('[data-showcase="editor.target"]') ?? container
+      : container
     // Off, a reflow, then on: re-pulsing a row that is still pulsing restarts
     // the animation instead of silently doing nothing.
     row.removeAttribute(ROW_FLASH_ATTR)

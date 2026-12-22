@@ -69,7 +69,9 @@ vi.mock("@/lib/audio/upload", async (importOriginal) => ({
   uploadCellAudio: (...args: unknown[]) => uploadSpy(...(args as [])),
   deleteCellAudio: vi.fn(async () => {}),
 }))
-vi.mock("@/lib/audio/bytes-cache", () => ({ audioCacheGet: vi.fn(async () => null), audioCachePutBlob: vi.fn(async () => {}) }))
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCacheGet: vi.fn(async () => null), audioCachePutBlob: vi.fn(async () => {}) }))
 vi.mock("@/lib/audio/project-audio-state", () => ({ markProjectHasAudioDataSoon: vi.fn() }))
 vi.mock("@/lib/audio/transcribe-status", () => ({ setTranscribeStatus: vi.fn(), waitAtTranscribeLimit: () => async () => {} }))
 vi.mock("@/lib/audio/transcribe", () => ({ transcribeCell: vi.fn(async () => {}) }))
@@ -562,5 +564,31 @@ describe("AudioRecordingModal — hidden lines", () => {
         onActiveCellChange={() => {}} onTakeSaved={() => {}} onClose={() => {}} />,
     )
     expect(screen.getByTestId("rec-prev")).not.toBeDisabled()
+  })
+})
+
+// On dev the approve check's label in the recorder named the line by its
+// internal id, which is what a screen reader read out. It names the line as
+// the recorder does ("GEN 1:4", else "Cell N").
+describe("the approve check's label in the takes", () => {
+  const takes = () => entry({
+    selectedAudioId: "audio-c1-3.wav",
+    attachments: { "audio-c1-3.wav": take("audio-c1-3.wav", { label: "Take 3" }) },
+  })
+  const labels = () => screen.getAllByTestId("audio-validation-button").map((b) => b.getAttribute("aria-label") ?? "")
+
+  it("names the line by its label, never its id", () => {
+    attachmentsState.byCellId = takes()
+    render(
+      <AudioRecordingModal
+        open project={project} cells={[{ ...cell, cellLabel: "GEN 1:4" } as CellData]} activeCellId="c1" username="sam"
+        onActiveCellChange={() => {}} onTakeSaved={() => {}} onClose={() => {}}
+      />,
+    )
+    expect(labels().length).toBeGreaterThan(0)
+    for (const label of labels()) {
+      expect(label).toContain("GEN 1:4")
+      expect(label).not.toMatch(/\bc1\b/)
+    }
   })
 })

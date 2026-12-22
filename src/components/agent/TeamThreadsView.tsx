@@ -86,6 +86,9 @@ export interface TeamThreadsViewProps {
   author?: string
   /** Project role level — gates re-opening finished runs by messaging. */
   roleLevel?: number | null
+  /** AQU-2865: the active target lane, sent as run context so the drafts a
+   *  run stages name the lane they belong to. */
+  lane?: string
   renderChannel?: (props: TeamChannelProps) => ReactNode
   review?: boolean
   /** The run's Checks tab (PR threads): findings on its pending drafts. */
@@ -130,6 +133,7 @@ export function TeamThreadsView({
   jwt,
   author,
   roleLevel,
+  lane,
   renderChannel,
   review = false,
   checks = false,
@@ -305,11 +309,18 @@ export function TeamThreadsView({
 
   const sendToChannel = useCallback(
     (text: string, chips: ContextChip[]) => {
-      const options = composeAgentSend({ text, chips, jwt: sessionJwt, projectId })
+      const options = composeAgentSend({
+        text,
+        chips,
+        jwt: sessionJwt,
+        projectId,
+        // AQU-2865: without the lane the run stages lane-less drafts.
+        ...(lane !== undefined ? { context: { lane } } : {}),
+      })
       if (!options) return
       send(options)
     },
-    [sessionJwt, projectId, send],
+    [sessionJwt, projectId, lane, send],
   )
 
   const canStartRuns = (roleLevel ?? 0) >= ROLE.CONTRIBUTOR

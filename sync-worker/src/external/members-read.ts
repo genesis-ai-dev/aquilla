@@ -32,6 +32,7 @@
 // it. The floor, not scrubbing, is the control here.
 
 import { loadProjectGrantsForAllUsers, resolveFromGrants } from '../../../db/shared/access-grants'
+import { listPendingProjectInvites, type PendingProjectInvite } from '../../../db/shared/pending-invites'
 import { ROLE, roleLabel } from '../events/role-policy'
 import type { ResolvedSource } from '../../../db/shared/access-grants'
 
@@ -47,6 +48,21 @@ export const MEMBERS_READ_FLOOR = ROLE.MAINTAINER
  *  path, so without a cap one project read would serialize the whole workspace
  *  into an MCP text payload. */
 export const MEMBERS_MAX_ROWS = 500
+
+/** An emailed invite nobody has accepted yet (AQU-2966). Not a member: kept
+ *  apart from the roster so no one aims SetRole at it. Listed so an assistant
+ *  running the same setup twice does not invite the same people again. */
+export interface PendingInviteRow extends PendingProjectInvite {
+  roleName: string
+}
+
+export async function listPendingInvites(
+  db: AquillaDb,
+  projectId: string,
+): Promise<PendingInviteRow[]> {
+  const invites = await listPendingProjectInvites(db, projectId, MEMBERS_MAX_ROWS)
+  return invites.map((invite) => ({ ...invite, roleName: roleLabel(invite.role) }))
+}
 
 export interface ProjectMemberRow {
   userId: string

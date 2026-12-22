@@ -26,13 +26,16 @@ export const NEON_TARGET_COMMANDS = [
   "backfill-activity",
   "backfill-book-codes",
   "backfill-file-kinds",
+  "repair-codex-migration",
   "backfill-lanes",
   "backfill-lane-batch",
   "repair-lane-grants",
+  "explicit-lane-grants",
   "repair-creator-owner-grants",
   "repair-cell-metadata",
   "prune-phantom-voices",
   "fold-cast-by-character",
+  "move-tts-to-rows",
   "verify-lanes",
   "seed-extract",
   "scrub-integrations",
@@ -53,9 +56,14 @@ export function scriptFor(command: NeonTargetCommand): string {
   if (command === "backfill-book-codes") return "scripts/neon-backfill-book-codes.ts"
   // AQU-2211: give files the Codex migrator stamped `codex` the type they had in Codex.
   if (command === "backfill-file-kinds") return "scripts/neon-backfill-file-kinds.ts"
+  // Name, film and lane languages for Codex projects migrated before the migration set them.
+  if (command === "repair-codex-migration") return "scripts/neon-repair-codex-migration.ts"
   if (command === "backfill-lanes") return "scripts/neon-backfill-lanes.ts"
   if (command === "backfill-lane-batch") return "scripts/neon-backfill-lane-batch.ts"
   if (command === "repair-lane-grants") return "scripts/neon-repair-lane-grants.ts"
+  // AQU-2355: the per-org dry run for "a lane grant lists its lanes" (and, with
+  // --apply, migration 0214 on its own).
+  if (command === "explicit-lane-grants") return "scripts/neon-explicit-lane-grants.ts"
   // AQU-2357: Owner rows for projects created between the migration and the deploy.
   if (command === "repair-creator-owner-grants") return "scripts/neon-repair-creator-owner-grants.ts"
   // AQU-2658: put back the source cells a metadata merge turned into arrays.
@@ -63,6 +71,8 @@ export function scriptFor(command: NeonTargetCommand): string {
   if (command === "prune-phantom-voices") return "scripts/neon-prune-phantom-voices.ts"
   // AQU-2125: fold line-by-line voice casting into one entry per character.
   if (command === "fold-cast-by-character") return "scripts/neon-fold-cast-by-character.ts"
+  // AQU-2940: move voices and cast out of the settings document into rows.
+  if (command === "move-tts-to-rows") return "scripts/neon-move-tts-to-rows.ts"
   if (command === "verify-lanes") return "scripts/neon-verify-lanes.ts"
   // AQU-1953: the dev-DB seed extract runs under neon-target so the source
   // branch is explicit and recorded (AQUILLA_NEON_TARGET) in seed.meta.json.
@@ -90,10 +100,13 @@ export function childArgs(command: NeonTargetCommand, passthrough: readonly stri
     command.startsWith("backfill-") ||
     command === "verify-lanes" ||
     command === "repair-lane-grants" ||
+    command === "explicit-lane-grants" ||
     command === "repair-creator-owner-grants" ||
     command === "repair-cell-metadata" ||
+    command === "repair-codex-migration" ||
     command === "prune-phantom-voices" ||
     command === "fold-cast-by-character" ||
+    command === "move-tts-to-rows" ||
     command === "seed-extract" ||
     command === "scrub-integrations" ||
     command === "copy-dev-audio" ||

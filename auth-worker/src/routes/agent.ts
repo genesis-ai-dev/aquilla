@@ -22,10 +22,12 @@ import { recordWords, wordCapBody, wordGuard } from "../lib/billing/words"
 import { makeCostMeter } from "../lib/cost-meter"
 import { makeAgentTelemetry } from "../lib/agent/telemetry"
 import { resolveProjectRole } from "../services/project-permissions"
+import { resolveProjectWriteRole } from "../services/elevation-gate"
 import { AliasMap, compressRows } from "../lib/agent/compress"
 import { runGuardedSql, type SqlVarContext } from "../lib/agent/sql-guard"
 import { stageEvents, type AgentProposal, type EmitStageContext } from "../lib/agent/emit-stage"
 import { getCookbook } from "../lib/agent/docs"
+import { getHelpDocs, isHelpTopic } from "../lib/agent/help-docs"
 import { readModelTurn, type ToolCall, type UpstreamMessage } from "../lib/agent/upstream"
 import { compactConvo, loadSession, saveSession, type StoredMessage } from "../lib/agent/sessions"
 import { executeRead, type ReadArgs } from "../lib/agent/tools/read"
@@ -58,6 +60,7 @@ import { buildAugmentSystemPrompt } from "../lib/agent/prompt-augment"
 import { sandboxDestroy } from "../lib/agent/sandbox-client"
 import { openRouterExtras, streamUsageOptions } from "../lib/llm-vendor"
 import { DEFAULT_LLM_MODEL_ID } from "../lib/model-defaults"
+import { projectAgentModel } from "../lib/project-models"
 import { AgentUsageMeter } from "../lib/billing/agent-usage"
 import { admitPaidCall, paidCallMeterMode } from "../lib/billing/paid-call"
 import {
@@ -121,12 +124,26 @@ function resolveOpenRouterUrl(env: Env): string {
     ? `${env.OPENROUTER_BASE_URL.replace(/\/$/, "")}/chat/completions`
     : OPENROUTER_URL
 }
-/** Resolve the agent model: admin-set store wins, then env, then the default. */
-function resolveAgentModel(env: Env, settings: PlatformSettings): string {
-  return settings.agentModel || env.AGENT_MODEL_DEFAULT || DEFAULT_LLM_MODEL_ID
+/** Resolve the agent model: the project's pin wins, then the admin-set store,
+ *  then env, then the default. */
+function resolveAgentModel(env: Env, settings: PlatformSettings, projectId: string): string {
+  return (
+    projectAgentModel(settings, projectId) ||
+    settings.agentModel ||
+    env.AGENT_MODEL_DEFAULT ||
+    DEFAULT_LLM_MODEL_ID
+  )
 }
-/** The draft tool's translation model — may be stronger than the orchestrator. */
-function resolveDraftModel(env: Env, settings: PlatformSettings, agentModel: string): string {
+/** The draft tool's translation model — may be stronger than the orchestrator.
+ *  A pinned project drafts on its pin: the pin exists to choose what
+ *  translates this project, so the platform draft model must not outrank it. */
+function resolveDraftModel(
+  env: Env,
+  settings: PlatformSettings,
+  agentModel: string,
+  projectId: string,
+): string {
+  if (projectAgentModel(settings, projectId)) return agentModel
   return settings.agentDraftModel || env.AGENT_DRAFT_MODEL_DEFAULT || agentModel
 }
 // Iteration budget counts model rounds that WRITE or run raw SQL (draft /
@@ -304,7 +321,7 @@ function buildTools(bibleResourcesEnabled: boolean) {
       function: {
         name: "docs",
         description:
-          "Fetch a cookbook: checking | terminology | validation | history | assignments | files-and-refs | brief.",
+          "Fetch a cookbook: checking | terminology | validation | history | assignments | files-and-refs | brief. Questions about using the Aquilla app: docs({topic:\"help\"}) lists the help pages, docs({topic:\"help/<path>\"}) reads one; answer from it and link it.",
         parameters: {
           type: "object",
           properties: { topic: { type: "string" } },
@@ -539,7 +556,15 @@ agent.post("/run", authMiddleware, zValidator("json", runRequestSchema), async (
   const user = c.get("user")
 
   // Project role — the agent acts strictly as this user, at this level.
-  const role = await resolveProjectRole(c.env, user, body.projectId)
+  //
+  // OPS-65: resolved as a WRITE. An agent run stages changesets, spends the
+  // org read off the PROJECT on the "agent" rail, and this `role.level` is
+  // carried into the loop as `stageCtx.roleLevel`, where it is what
+  // AGENT_REQUIRED_ROLE_COMMIT is compared against — so an un-elevated
+  // operator's platform 700 cleared both the door and the agent's own commit
+  // floor inside the run. Stripped unless the session is elevated; the
+  // refusal body is unchanged.
+  const role = await resolveProjectWriteRole(c, user, body.projectId)
   if (!role) {
     return c.json({ error: "forbidden", message: "No access to this project" }, 403)
   }
@@ -590,7 +615,7 @@ agent.post("/run", authMiddleware, zValidator("json", runRequestSchema), async (
 
   // Resolve the agent model from the global store (env/default fallback).
   const platformSettings = await getPlatformSettingsCached(c.env)
-  const agentModel = resolveAgentModel(c.env, platformSettings)
+  const agentModel = resolveAgentModel(c.env, platformSettings, body.projectId)
 
   // AI guard: model allowlist + per-user/global daily budget (AQU-265).
   const guard = await runAiGuard(agentModel, user.id, c.env.AQUILLA_PG, c.env)
@@ -690,7 +715,7 @@ agent.post("/run", authMiddleware, zValidator("json", runRequestSchema), async (
       const send = (frame: AgentFrame) => {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`))
       }
-      runAgentLoop({ env, body, storedConvo, storedUntrusted, user, roleLevel: role.level, runId, orgId, apiKey: preflight.apiKey, model: agentModel, draftModel: resolveDraftModel(c.env, platformSettings, agentModel), signal, send, usage, waitUntil, resolvedLaneId })
+      runAgentLoop({ env, body, storedConvo, storedUntrusted, user, roleLevel: role.level, runId, orgId, apiKey: preflight.apiKey, model: agentModel, draftModel: resolveDraftModel(c.env, platformSettings, agentModel, body.projectId), signal, send, usage, waitUntil, resolvedLaneId })
         .catch((err) => {
           // Last-resort: surface, then settle the ledger as error.
           try {
@@ -810,6 +835,7 @@ async function runAgentLoop({ env, body, storedConvo, storedUntrusted, user, rol
     cellId: body.context?.cellId,
     lane: resolvedLaneId,
     aliases,
+    r2: env.SNAPSHOTS,
   }
 
   // Situational grounding: resolve the focused file's name/kind and the
@@ -1486,14 +1512,15 @@ async function runEmitTool(events: unknown[], t: ToolCallEnv): Promise<string> {
   return modelVerdictBlock
 }
 
-function runDocsTool(topic: string, t: ToolCallEnv): string {
+async function runDocsTool(topic: string, t: ToolCallEnv): Promise<string> {
   t.send({ type: "code_start", step: t.step, kind: "docs", summary: topic })
-  const book = getCookbook(topic)
+  const help = isHelpTopic(topic)
+  const book = help ? await getHelpDocs(t.env, topic) : getCookbook(topic)
   t.send({
     type: "code_result",
     step: t.step,
     ok: book.ok,
-    summary: book.ok ? `cookbook: ${topic} (${book.text.length} chars)` : book.text,
+    summary: book.ok ? `${help ? "help" : "cookbook"}: ${topic} (${book.text.length} chars)` : book.text,
   })
   return book.text
 }
@@ -1512,6 +1539,7 @@ async function runReadTool(args: ReadArgs, t: ToolCallEnv): Promise<string> {
     focusedFileId: t.stageCtx.fileId,
     lane: t.stageCtx.lane,
     aliases: t.aliases,
+    r2: t.env.SNAPSHOTS,
   })
   t.send({
     type: "code_result",
@@ -1530,6 +1558,7 @@ async function runExamplesTool(args: ExamplesArgs, t: ToolCallEnv): Promise<stri
     projectId: t.stageCtx.projectId,
     lane: t.stageCtx.lane,
     aliases: t.aliases,
+    r2: t.env.SNAPSHOTS,
   })
   t.send({
     type: "code_result",
@@ -1549,6 +1578,7 @@ async function runSearchTool(args: SearchArgs, t: ToolCallEnv): Promise<string> 
     focusedFileId: t.stageCtx.fileId,
     lane: t.stageCtx.lane,
     aliases: t.aliases,
+    r2: t.env.SNAPSHOTS,
   })
   t.send({
     type: "code_result",
@@ -1581,6 +1611,7 @@ async function runDraftTool(args: DraftArgs, t: ToolCallEnv): Promise<string> {
       lane: t.stageCtx.lane,
       aliases: t.aliases,
       stageCtx: t.stageCtx,
+      r2: t.env.SNAPSHOTS,
       sourceLanguage: t.draft.sourceLanguage,
       targetLanguage: t.draft.targetLanguage,
       translationInstructions: t.draft.translationInstructions,
@@ -1674,7 +1705,7 @@ async function executeToolCall(call: ToolCall, t: ToolCallEnv): Promise<string> 
         t.send({ type: "code_result", step: t.step, ok: false, summary: msg })
         return msg
       }
-      return runDocsTool(args.topic, t)
+      return await runDocsTool(args.topic, t)
     }
     case "aquifer":
       return runAquiferCall(args, t)
@@ -1710,7 +1741,7 @@ async function executeLegacyCall(
   }
   if (fields[0] === "sql" && typeof args.sql === "string") return runSqlTool(args.sql, t)
   if (fields[0] === "emit" && Array.isArray(args.emit)) return runEmitTool(args.emit, t)
-  if (fields[0] === "docs" && typeof args.docs === "string") return runDocsTool(args.docs, t)
+  if (fields[0] === "docs" && typeof args.docs === "string") return await runDocsTool(args.docs, t)
   if (fields[0] === "aquifer") return runAquiferCall(args.aquifer, t)
 
   const kind = fields[0] as "sql" | "emit" | "docs"

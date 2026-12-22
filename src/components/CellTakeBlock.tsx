@@ -31,11 +31,13 @@ import { Button } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { NoteOnClick } from "@/components/ui/info-note"
 import { TakeTextVerdict } from "./audio/TakeTextVerdict"
-import { transcriptVerdict } from "@/lib/audio/transcript-verdict"
+import { takeApproved, transcriptVerdict } from "@/lib/audio/transcript-verdict"
 import type { RecordingTextDrift } from "@/lib/audio/text-drift"
 import { TakeWaveform } from "./audio/TakeWaveform"
 import { TakeTimeReadout } from "./audio/TakeTimeReadout"
 import { CellTranscriptPreview } from "./CellTranscriptPreview"
+import { mayRetranscribeTake, takeTranscriptHumanCorrected } from "@/lib/transcript-cleanup/rows"
+import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { CellTranscribeBadge } from "./CellTranscribeBadge"
 import { DenoiseButton } from "./audio/DenoiseButton"
 import { useCellAudio, type UseCellAudioResult } from "@/hooks/useCellAudio"
@@ -58,6 +60,7 @@ import type { ProjectRecord } from "@/lib/parsers/types"
 import type { CodexCell, WordTiming } from "@/lib/codex-editor/types"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { AudioValidationControl } from "./cell/AudioValidationControl"
+import { namedCellRef } from "@/lib/cell-named-ref"
 import { PiecesApproved } from "./audio/PiecesApproved"
 import { useAudioValidation } from "@/hooks/useAudioValidation"
 import { hasOwnRecordingLeft, removeTake, removeWholeTake, renameTake, renameWholeTake } from "@/lib/audio/take-actions"
@@ -155,6 +158,10 @@ export interface CellTakeBlockProps {
    * Offered on a person's take only. Absent hides it.
    */
   onTrainFromTake?: () => void
+  /** The line's name as its row reads it ("GEN 1:1", "row 4"): what a
+   *  screen reader hears on the approve check, for a holder with no name of
+   *  its own. */
+  cellRef?: string
 }
 
 type BadgeProps = React.ComponentProps<typeof CellTranscribeBadge>
@@ -219,6 +226,7 @@ function CellTakeBlockView({
   pieces,
   takesHistory,
   onTrainFromTake,
+  cellRef,
 }: CellTakeBlockProps & { controller: UseCellAudioResult }) {
   const { t, locale } = useI18n()
   const transcriptPreviewRef = useRef<HTMLDivElement | null>(null)
@@ -227,6 +235,7 @@ function CellTakeBlockView({
 
   const selectedAudioId = audioId ?? owner.selectedAudioId ?? undefined
   const attachment = selectedAudioId ? owner.attachments?.[selectedAudioId] : undefined
+  const lineRefFor = namedCellRef(owner) ?? cellRef ?? owner.id
   // AQU-490. This block shows ONE take, so the control gets one — but built
   // through the same adapter the gutter uses, so the project's role floor,
   // allowlist and self-validation rule all apply identically here.
@@ -307,6 +316,12 @@ function CellTakeBlockView({
 
   const handleTranscribe = useCallback(async () => {
     if (!selectedAudioId) return
+    // AQU-2733: a person's edit wins — replacing a transcript someone
+    // corrected by hand asks first; an untouched one re-runs straight away.
+    if (
+      !mayRetranscribeTake(attachment, timings as never, loadTranscriptCorrections(project.id), () =>
+        window.confirm(t("workspace.transcriptPreview.confirmReplaceEdited")))
+    ) return
     // AQU-1619: the sequence (language by provenance, run, flush, poke the
     // owner's attachment read) lives in `transcribe-take.ts`, because the
     // source/target row's Retry runs exactly the same one. THIS take, on its
@@ -325,7 +340,7 @@ function CellTakeBlockView({
       ...(split ? { pieces: split } : {}),
       ...(onCommitted ? { onCommitted } : {}),
     })
-  }, [owner, selectedAudioId, attachment?.slot, session, project, targetLang, onCommitted, split])
+  }, [owner, selectedAudioId, attachment, timings, session, project, targetLang, onCommitted, split, t])
 
   // AQU-981: "Join into one recording" — a split take (cut, or uploaded in
   // parts) becomes one new take of its pieces, in order; the pieces stay.
@@ -484,7 +499,11 @@ function CellTakeBlockView({
   // The words heard against the words written. A source section speaks the
   // SOURCE language, so comparing it with the target text says nothing; its
   // transcript card shows as it always has.
-  const verdict = transcriptVerdict({ timings: timings as never, cellText })
+  const verdict = transcriptVerdict({
+    timings: timings as never,
+    cellText,
+    approved: takeApproved(split ?? [attachment]),
+  })
   const showVerdict = !isSection && !readOnlyTranscript
   const showTranscript = Boolean(timings && timings.length > 0) && (isSection || verdict.kind !== "match")
   const label = isSection
@@ -633,7 +652,9 @@ function CellTakeBlockView({
         {validationTakes.length > 0 && (
           <span data-testid="cell-take-validation" className="flex items-center">
             <AudioValidationControl
-              cellRef={owner.context?.trim() || owner.id}
+              // The line's name, never its internal id (what a screen
+              // reader hears): the holder's own reference, else the row's.
+              cellRef={lineRefFor}
               takes={validationTakes}
               currentUsername={username}
               validationRequirement={audioValidation.validationRequirement}
@@ -802,6 +823,7 @@ function CellTakeBlockView({
         // choosing stays with the whole take.
         <TakesStrip
           variant="pieces"
+          cellRef={lineRefFor}
           projectId={project.id}
           project={project}
           fileId={owner.fileId}
@@ -825,6 +847,9 @@ function CellTakeBlockView({
           cellId={owner.id}
           alignedToCellText={cellText != null && tokenizeWords(cellText).length === timings.length}
           editable={editable}
+          approved={verdict.kind === "approved"}
+          // AQU-2733 (Sam, Nov 27): the same test Transcribe again asks by.
+          corrected={takeTranscriptHumanCorrected(attachment, timings as never, loadTranscriptCorrections(project.id))}
           {...(readOnlyTranscript
             ? {}
             : { onRetranscribe: handleTranscribe, onCorrectTranscript: handleCorrectTranscript })}

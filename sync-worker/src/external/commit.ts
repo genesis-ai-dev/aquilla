@@ -47,6 +47,8 @@ import { isOrgMemberCommand, type OrgMemberCommand } from './commands-org-member
 import { commitOrgMember } from './org-members-engine'
 import { commitMemoryCommand, isMemoryCommand } from './commands-memory'
 import { commitStyleRuleCommand, isStyleRuleCommand } from './commands-style-rules'
+import { isKnowledgeDocCommand } from './commands-knowledge-doc'
+import { commitKnowledgeDocCommand } from './knowledge-doc-engine'
 import { commitEmitEvents } from './emit-events-engine'
 import { commitCellFields } from './cell-fields-engine'
 import { isCellFieldCommand, type CellFieldCommand } from './commands-cell-fields'
@@ -59,7 +61,7 @@ import {
   type EventsWriteResponse,
 } from './commit-gates'
 import { changesetAuthorityDenied } from './authority'
-import { resolveCellStates } from './preconditions'
+import { resolveCellStates, type CellState } from './preconditions'
 import { isPlanSatisfied } from './supersede'
 import { resolveSupersedeState } from './supersede-state'
 import { compilePlanImport } from './import-manifest'
@@ -70,7 +72,13 @@ import { SOURCE_ARTIFACT_FORMATS } from '../../../shared/import-contract'
 import { assertCredentialMayWrite, assertCredentialScope, mintInternalSyncToken } from './token-bridge'
 import { uuidv7 } from './uuid'
 import { audioObjectKey } from '../audio'
-import { handleEventsWriteRequest } from '../events/route'
+import { handleEventsWriteRequest, recomputeFileCountersAfterPartialCommit } from '../events/route'
+import { handleRevisionsRequest, type RevisionsRouteEnv } from '../events/revisions-route'
+import {
+  contentHashOf,
+  optionsHash as revisionOptionsHash,
+  type RevisionUnitInput,
+} from '../../../db/shared/file-revision'
 import { artifactBindingConflictColumn, laneIdResolveSql } from '../events/lane-id-sql'
 import { ROLE } from '../events/role-policy'
 import { resolveAssignmentAuthority } from '../events/assignment-authority'
@@ -358,6 +366,12 @@ export async function commitChangesetCore(
     return commitStyleRuleCommand(db, cred, cs, styleRuleCmd, channel)
   }
 
+  // AQU-2968 AddKnowledgeDocument: receipt-only; re-checks its MAINTAINER floor.
+  const knowledgeDocCmd = cs.commands.find(isKnowledgeDocCommand)
+  if (knowledgeDocCmd) {
+    return commitKnowledgeDocCommand(db, env, cred, cs, knowledgeDocCmd, channel)
+  }
+
   // ── Live role/membership precheck (§2) ────────────────────────────────────
   // Resolve the caller's CURRENT role and require the floor of the command kinds
   // being committed. The /events perimeter re-checks per-event roles as the
@@ -396,6 +410,7 @@ export async function commitChangesetCore(
   //     would false-positive; the stored ids + /events idempotency make the
   //     re-apply safe regardless.
   let confirmationId: string | null = cs.confirmationId ?? null
+  let liveStates: Map<string, CellState> | null = null
   if (cs.status === 'staged') {
     // Expiry.
     if (new Date(cs.expiresAt).getTime() < Date.now()) {
@@ -409,7 +424,7 @@ export async function commitChangesetCore(
     // Re-check preconditions against the live projection BEFORE we take the
     // commit or touch the confirmation — a drifted plan must be rejected without
     // burning the approval.
-    const liveStates = await resolveCellStates(db, projectId, cs.preconditions)
+    liveStates = await resolveCellStates(db, projectId, cs.preconditions, env.SNAPSHOTS)
     const drift: { fileId: string; cellId: string }[] = []
     for (const pre of cs.preconditions) {
       const s = liveStates.get(laneCellKey(pre.fileId, pre.cellId, pre.laneId))
@@ -585,16 +600,41 @@ export async function commitChangesetCore(
   )
   // A current plan stores lanes.id. An older staged plan may still store a
   // tag; stampStoredLaneId writes that tag as targetLang and does not alias it.
+  // AQU-2459 Phase B: on a crash-retry (status='committing'), the staged drift
+  // gate above was skipped; hydrate virtual source content hashes if needed so
+  // re-posted target.cell.commit events still pin sourceContentHash.
+  if (liveStates === null && env.SNAPSHOTS && cs.preconditions.length > 0) {
+    liveStates = await resolveCellStates(db, projectId, cs.preconditions, env.SNAPSHOTS)
+  }
   const laneRows = (await loadProjectSettings(db, projectId)).lanes ?? []
   const eventsByFile = new Map<string, RawEvent<'target.cell.commit'>[]>()
   const allEventIds: string[] = []
   const clientTs = Date.now()
   for (const pre of cs.preconditions) {
-    const cmd = commandByCell.get(laneCellKey(pre.fileId, pre.cellId, pre.laneId))
+    const preKey = laneCellKey(pre.fileId, pre.cellId, pre.laneId)
+    const cmd = commandByCell.get(preKey)
     if (!cmd) continue
     const laneStamp = stampStoredLaneId(cmd.laneId, laneRows)
+    const sourceContentHash = liveStates?.get(preKey)?.sourceContentHash ?? null
+    const effectiveAiDraft =
+      cmd.aiDraft ??
+      (cmd.externalAiDraft
+        ? {
+            model: cmd.externalAiDraft.model,
+            provider: cmd.externalAiDraft.provider ?? 'external-agent',
+            promptVersion: 'external-agent-v1',
+            exampleIds: [] as string[],
+            generatedAt: clientTs,
+            mode: 'agent' as const,
+            projectState: {
+              sourceLanguage: '',
+              targetLanguage: '',
+              approvedExampleCount: 0,
+            },
+          }
+        : undefined)
     const ev: RawEvent<'target.cell.commit'> = {
-      id: plannedSet.get(laneCellKey(pre.fileId, pre.cellId, pre.laneId)) ?? uuidv7(),
+      id: plannedSet.get(preKey) ?? uuidv7(),
       schemaVersion: 1,
       kind: 'target.cell.commit',
       projectId,
@@ -608,11 +648,10 @@ export async function commitChangesetCore(
         // targetLang is the frozen event key (the lane's legacy_tag). laneId
         // is lanes.id so resolveEventLane agrees.
         ...laneStamp,
-        // AQU-1186: a DraftCells expansion carries the copilot's provenance,
-        // so the projection sets ai_drafted = 1 and the cell reads back as a
-        // pending AI draft — identical to an in-app draft. Only the server
-        // sets this (validateCommands drops a caller-supplied aiDraft).
-        ...(cmd.aiDraft ? { ai_suggestion: true as const, ai_draft: cmd.aiDraft } : {}),
+        // AQU-1186: DraftCells or strictly validated externalAiDraft stamps
+        // `ai_suggestion` + `ai_draft` so the cell lands as `ai_drafted` awaiting
+        // human review. Only the server sets `ai_suggestion` / `ai_draft`.
+        ...(effectiveAiDraft ? { ai_suggestion: true as const, ai_draft: effectiveAiDraft } : {}),
         // AQU-1673: an "import as proposals" staging carries the uploaded
         // file's name, so the approved commit records that this text was
         // imported rather than typed or AI-drafted. Note it does NOT set
@@ -620,6 +659,7 @@ export async function commitChangesetCore(
         // elsewhere, so the cell must not land as a pending AI draft.
         ...(cmd.importOrigin ? { imported_origin: cmd.importOrigin } : {}),
         sourceEventId: pre.sourceEventId,
+        ...(sourceContentHash ? { sourceContentHash } : {}),
       },
       clientTs,
     }
@@ -643,7 +683,7 @@ export async function commitChangesetCore(
 
   for (const [fileId, events] of eventsByFile) {
     // AQU-1852: RE-MINT as the apply runs. The internal sync token lives 300s,
-    // and a whole-book apply posts tens of chunks — so one token minted up
+    // and a whole-book apply posts multiple chunks — so one token minted up
     // front expires mid-apply, the perimeter rejects every remaining event with
     // "token expired", and the changeset still closed as `committed` carrying
     // only the events that beat the clock. Silent tail loss on the largest
@@ -652,7 +692,9 @@ export async function commitChangesetCore(
     // refreshing tightens the gate rather than bypassing it.
     let token = ''
     let tokenMintedAt = 0
-    for (let i = 0; i < events.length; i += EVENTS_POST_CHUNK) {
+    let fileAcceptedCount = 0
+    for (let i = 0; i < events.length; i += SET_TRANSLATION_EVENTS_CHUNK) {
+      const isLastChunk = i + SET_TRANSLATION_EVENTS_CHUNK >= events.length
       if (Date.now() - tokenMintedAt >= INTERNAL_TOKEN_REFRESH_MS) {
         try {
           token = await mintInternalSyncToken(env, db, cred, projectId, fileId)
@@ -660,20 +702,33 @@ export async function commitChangesetCore(
         } catch (err) {
           // A mint that fails partway (membership revoked mid-apply) must not
           // strand the changeset either — record what landed, then surface it.
+          if (fileAcceptedCount > 0) {
+            await recomputeFileCountersAfterPartialCommit(env, projectId, fileId, ctx)
+          }
           const applied = allEventIds.filter((eid) => acceptedIds.has(eid))
           await stampProvenance(db, buildProvenance(request, cs, confirmationId, channel, viaSupportAccess), applied)
           await recordPartialApply(db, id, applied, cs.summary.warnings, 'could not refresh the internal write token')
           return toErrorResponse(err)
         }
       }
-      const chunk = events.slice(i, i + EVENTS_POST_CHUNK)
+      const chunk = events.slice(i, i + SET_TRANSLATION_EVENTS_CHUNK)
       const req = new Request('https://internal/events', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ events: chunk }),
       })
-      const res = await handleEventsWriteRequest(req, env, ctx)
-      if (!res) return errorResponse('job_failed', 'events perimeter did not respond')
+      const res = await handleEventsWriteRequest(req, env, ctx, {
+        deferFileRecompute: !isLastChunk,
+        ...(isLastChunk && fileAcceptedCount > 0
+          ? { extraRecomputeFiles: [{ projectId, fileId }] }
+          : {}),
+      })
+      if (!res) {
+        if (fileAcceptedCount > 0) {
+          await recomputeFileCountersAfterPartialCommit(env, projectId, fileId, ctx)
+        }
+        return errorResponse('job_failed', 'events perimeter did not respond')
+      }
       const out = (await res.json()) as EventsWriteResponse | { error?: unknown }
       // AQU-1852: a refusal of the WHOLE post (413, 400, …) carries no
       // `accepted` key. Never read it as a write response — record what did
@@ -681,6 +736,9 @@ export async function commitChangesetCore(
       // retry resumes from it (the stored planned ids keep the re-post
       // idempotent) instead of the apply throwing with nothing written down.
       if (!Array.isArray((out as EventsWriteResponse).accepted)) {
+        if (fileAcceptedCount > 0) {
+          await recomputeFileCountersAfterPartialCommit(env, projectId, fileId, ctx)
+        }
         const reason =
           typeof (out as { error?: unknown }).error === 'string'
             ? (out as { error: string }).error
@@ -695,6 +753,7 @@ export async function commitChangesetCore(
         })
       }
       const write = out as EventsWriteResponse
+      fileAcceptedCount += write.accepted.length
       for (const a of write.accepted) acceptedIds.add(a.id)
       for (const r of write.rejected) rejected.push(r)
       for (const s of write.stale ?? []) staleFromPerimeter.push(s.id)
@@ -748,14 +807,15 @@ export async function commitChangesetCore(
   return Response.json({ receipt })
 }
 
+/** Events per POST to the /events perimeter for `SetTranslation` commits —
+ *  matches `MAX_EVENTS_PER_REQUEST` (500) so bulk target-cell commits send
+ *  5× fewer internal requests and coalesce into single multi-row SQL chunks. */
+const SET_TRANSLATION_EVENTS_CHUNK = 500
+
 /** Statements per POST to the /events perimeter — mirrors the perimeter's own
  *  BATCH_LIMIT (100), and so is provably under its MAX_EVENTS_PER_REQUEST (500)
- *  refusal. EVERY apply path that can compile more than a handful of events
- *  chunks by this: a PlanImport can seed thousands of source cells, and
- *  AQU-1852 a SetTranslation changeset can carry thousands of target commits.
- *  The new file remains soft-hidden until every chunk and artifact binding
- *  succeeds; an interrupted apply is retryable and never exposes a silently
- *  truncated file. */
+ *  refusal. PlanImport can seed thousands of source cells; the new file remains
+ *  soft-hidden until every chunk and artifact binding succeeds. */
 const EVENTS_POST_CHUNK = 100
 
 /** Re-mint the internal sync token once it is this old (AQU-1852). The token
@@ -815,6 +875,15 @@ function sourceBlobFormat(fileType: string): string {
   const normalized = fileType.trim().toLowerCase().replace(/^\./, '')
   return normalized in SOURCE_ARTIFACT_FORMATS ? normalized : 'custom-original'
 }
+
+async function sha256HexUtf8(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/
 
 /** Outcome of one PlanImport apply (AQU-1294). `error` short-circuits before
  *  anything could be applied (no receipt yet); otherwise `receipt` is always
@@ -927,73 +996,97 @@ export async function applyPlanImport(
     clientTs,
   }
 
-  // Genesis source cells, chained via anchorCellId (null for the first cell).
-  const cellEvents: RawEvent<'source.cell.create'>[] = []
-  let prevCellId: string | null = null
-  compiled.units.forEach((unit, i) => {
-    const cell = unit.cell
-    const planned = plannedImport?.cells[i]
-    const cellId = planned?.cellId ?? cell.id ?? uuidv7()
-    cellEvents.push({
-      id: planned?.eventId ?? uuidv7(),
-      schemaVersion: 1,
-      kind: 'source.cell.create',
-      projectId,
+  const useVirtual = cmd.virtual === true
+  if (useVirtual && !env.SNAPSHOTS) {
+    return {
+      ok: false,
       fileId,
-      cellId,
-      parentId: null,
-      author: cred.username,
-      payload: {
-        cellId,
-        anchorCellId: prevCellId,
-        value: cell.content,
-        ...(cell.contentHtml !== undefined ? { valueHtml: cell.contentHtml } : {}),
-        ...(unit.canonicalRef !== undefined ? { canonicalRef: unit.canonicalRef } : {}),
-        type: unit.type,
-        sequenceIndex: unit.sequenceIndex,
-        ...(unit.startMs !== undefined ? { startMs: unit.startMs } : {}),
-        ...(unit.endMs !== undefined ? { endMs: unit.endMs } : {}),
-        metadata: unit.metadata,
-      },
-      clientTs,
-    })
-    prevCellId = cellId
-  })
+      receipt: null,
+      rejected: [],
+      error: errorResponse('job_failed', 'SNAPSHOTS binding not configured for virtual PlanImport'),
+    }
+  }
 
-  // Explicit target variants reuse the same source unit and name their lane.
-  // The source event id is both the first target-chain parent and the staleness
-  // pin, matching browser bilingual imports. laneId on a current plan is
-  // lanes.id; an older staged tag is stamped as targetLang only.
-  const laneRows = (await loadProjectSettings(db, projectId)).lanes ?? []
-  const targetEvents: RawEvent<'target.cell.commit'>[] = []
-  compiled.units.forEach((unit, cellIndex) => {
-    const sourceEvent = cellEvents[cellIndex]
-    const planned = plannedImport?.cells[cellIndex]
-    for (const [variantIndex, stored] of (unit.cell.variants ?? []).entries()) {
-      const laneStamp = stampStoredLaneId(stored.laneId, laneRows)
-      targetEvents.push({
-        id: planned?.variantEventIds?.[variantIndex] ?? uuidv7(),
+  // Genesis source cells, chained via anchorCellId (null for the first cell).
+  // In virtual mode, no source.cell.create events are emitted; source units are
+  // written once to an R2 revision manifest via handleRevisionsRequest.
+  const cellIds: string[] = compiled.units.map((unit, i) => plannedImport?.cells[i]?.cellId ?? unit.cell.id ?? uuidv7())
+  const cellEvents: RawEvent<'source.cell.create'>[] = []
+  if (!useVirtual) {
+    let prevCellId: string | null = null
+    compiled.units.forEach((unit, i) => {
+      const cell = unit.cell
+      const planned = plannedImport?.cells[i]
+      const cellId = cellIds[i]
+      cellEvents.push({
+        id: planned?.eventId ?? uuidv7(),
         schemaVersion: 1,
-        kind: 'target.cell.commit',
+        kind: 'source.cell.create',
         projectId,
         fileId,
-        cellId: sourceEvent.cellId,
-        parentId: sourceEvent.id,
+        cellId,
+        parentId: null,
         author: cred.username,
         payload: {
-          value: stored.content,
-          ...(stored.contentHtml !== undefined ? { valueHtml: stored.contentHtml } : {}),
-          sourceEventId: sourceEvent.id,
-          ...laneStamp,
+          cellId,
+          anchorCellId: prevCellId,
+          value: cell.content,
+          ...(cell.contentHtml !== undefined ? { valueHtml: cell.contentHtml } : {}),
+          ...(unit.canonicalRef !== undefined ? { canonicalRef: unit.canonicalRef } : {}),
+          type: unit.type,
+          sequenceIndex: unit.sequenceIndex,
+          ...(unit.startMs !== undefined ? { startMs: unit.startMs } : {}),
+          ...(unit.endMs !== undefined ? { endMs: unit.endMs } : {}),
+          metadata: unit.metadata,
         },
         clientTs,
       })
-    }
-  })
+      prevCellId = cellId
+    })
+  }
+
+  // Explicit target variants reuse the same source unit and name their lane.
+  // The source event id is both the first target-chain parent (materialized) and
+  // the staleness pin, matching browser bilingual imports. laneId on a current
+  // plan is lanes.id; an older staged tag is stamped as targetLang only.
+  const laneRows = (await loadProjectSettings(db, projectId)).lanes ?? []
+  const buildTargetEvents = (virtualRevEventId?: string): RawEvent<'target.cell.commit'>[] => {
+    const out: RawEvent<'target.cell.commit'>[] = []
+    compiled.units.forEach((unit, cellIndex) => {
+      const cellId = cellIds[cellIndex]
+      const sourceEventId = virtualRevEventId ?? cellEvents[cellIndex].id
+      const planned = plannedImport?.cells[cellIndex]
+      for (const [variantIndex, stored] of (unit.cell.variants ?? []).entries()) {
+        const laneStamp = stampStoredLaneId(stored.laneId, laneRows)
+        out.push({
+          id: planned?.variantEventIds?.[variantIndex] ?? uuidv7(),
+          schemaVersion: 1,
+          kind: 'target.cell.commit',
+          projectId,
+          fileId,
+          cellId,
+          parentId: virtualRevEventId ? null : sourceEventId,
+          author: cred.username,
+          payload: {
+            value: stored.content,
+            ...(stored.contentHtml !== undefined ? { valueHtml: stored.contentHtml } : {}),
+            sourceEventId,
+            ...(virtualRevEventId ? { sourceContentHash: contentHashOf(unit.cell.content) } : {}),
+            ...laneStamp,
+          },
+          clientTs,
+        })
+      }
+    })
+    return out
+  }
+  let targetEvents: RawEvent<'target.cell.commit'>[] = useVirtual ? [] : buildTargetEvents()
 
   // file.create + file.delete land in the first chunk. file.restore is sent
   // separately only after all content and provenance bindings succeed.
-  const stagedEvents: RawEvent[] = [fileEvent, hideEvent, ...cellEvents, ...targetEvents]
+  const stagedEvents: RawEvent[] = useVirtual
+    ? [fileEvent, hideEvent]
+    : [fileEvent, hideEvent, ...cellEvents, ...targetEvents]
   const allEvents: RawEvent[] = [...stagedEvents, revealEvent]
   const allEventIds = allEvents.map((e) => e.id)
 
@@ -1044,6 +1137,112 @@ export async function applyPlanImport(
         .prepare(`UPDATE files SET deleted_at = COALESCE(deleted_at, -1) WHERE id = ? AND project_id = ?`)
         .bind(fileId, projectId)
         .run()
+    }
+  }
+
+  // AQU-2459 Phase B: write source units as a single pure-virtual R2 revision
+  // manifest (zero Postgres `cells` source rows), then emit any bilingual target
+  // variants pinned to that revision's event id and source content hashes.
+  if (useVirtual && rejected.length === 0 && acceptedIds.has(fileEvent.id)) {
+    const mintError = await mintIfStale()
+    if (mintError) return { ok: false, fileId, receipt: null, rejected, error: mintError }
+
+    const seenKeys = new Map<string, number>()
+    const units: RevisionUnitInput[] = compiled.units.map((unit, i) => {
+      const cell = unit.cell
+      const cellId = cellIds[i]
+      const baseKey = cell.unitKey ?? unit.canonicalRef ?? `cell:${cellId}`
+      const n = (seenKeys.get(baseKey) ?? 0) + 1
+      seenKeys.set(baseKey, n)
+      const unitKey = n === 1 ? baseKey : `${baseKey}#${n}`
+      return {
+        unitKey,
+        positional: !unit.canonicalRef && !cell.unitKey,
+        text: cell.content,
+        ...(cell.contentHtml !== undefined ? { html: cell.contentHtml } : {}),
+        type: unit.type,
+        ...(unit.canonicalRef !== undefined ? { canonicalRef: unit.canonicalRef } : {}),
+        sequenceIndex: unit.sequenceIndex,
+        ...(unit.startMs !== undefined ? { startMs: unit.startMs } : {}),
+        ...(unit.endMs !== undefined ? { endMs: unit.endMs } : {}),
+        ...(cell.paragraphStart !== undefined ? { paragraphStart: cell.paragraphStart } : {}),
+        metadata: unit.metadata,
+        cellId,
+      }
+    })
+
+    let artifactSha256: string | null = null
+    if (cmd.artifactId) {
+      const artRow = await db
+        .prepare(`SELECT sha256 FROM artifacts WHERE id::text = ? AND project_id = ?`)
+        .bind(cmd.artifactId, projectId)
+        .first<{ sha256: string | null }>()
+      if (artRow?.sha256 && SHA256_HEX_RE.test(artRow.sha256)) {
+        artifactSha256 = artRow.sha256
+      }
+    }
+    if (!artifactSha256) {
+      artifactSha256 = await sha256HexUtf8(JSON.stringify(units))
+    }
+
+    const sanitizedType = cmd.fileType.toLowerCase().replace(/[^a-z0-9._-]/g, '_') || 'import'
+    const revReq = new Request(
+      `https://internal/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/revisions`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          artifactSha256,
+          stamp: `agent:${sanitizedType}@1`,
+          optionsHash: revisionOptionsHash({ fileType: cmd.fileType, fileName: cmd.fileName }),
+          origin: 'import',
+          virtual: true,
+          units,
+        }),
+      },
+    )
+    const revRes = await handleRevisionsRequest(revReq, env as RevisionsRouteEnv, ctx)
+    if (!revRes || !revRes.ok) {
+      const detail = revRes ? await revRes.text().catch(() => '') : 'revisions route did not match'
+      return {
+        ok: false,
+        fileId,
+        receipt: null,
+        rejected,
+        error: errorResponse('job_failed', `virtual source revision failed: ${detail || revRes?.status}`),
+      }
+    }
+    const revBody = (await revRes.json()) as { eventId?: string }
+    const revEventId = revBody.eventId ?? ''
+    if (revEventId) {
+      acceptedIds.add(revEventId)
+      allEventIds.push(revEventId)
+    }
+
+    targetEvents = buildTargetEvents(revEventId || undefined)
+    for (const te of targetEvents) {
+      allEvents.push(te)
+      allEventIds.push(te.id)
+    }
+    for (let i = 0; i < targetEvents.length; i += PLAN_IMPORT_CHUNK) {
+      const teMintError = await mintIfStale()
+      if (teMintError) return { ok: false, fileId, receipt: null, rejected, error: teMintError }
+      const chunk = targetEvents.slice(i, i + PLAN_IMPORT_CHUNK)
+      const teReq = new Request('https://internal/events', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ events: chunk }),
+      })
+      const teRes = await handleEventsWriteRequest(teReq, env, ctx)
+      if (!teRes) {
+        return {
+          ok: false, fileId, receipt: null, rejected,
+          error: errorResponse('job_failed', 'events perimeter did not respond'),
+        }
+      }
+      const out = (await teRes.json()) as EventsWriteResponse
+      for (const a of out.accepted) acceptedIds.add(a.id)
+      for (const r of out.rejected) rejected.push(r)
     }
   }
 
@@ -1521,7 +1720,12 @@ async function commitLinkMedia(
     // Re-check the target cell still exists (lane-independent — the
     // default-lane entry reports source/any-lane-target existence, so the
     // command's own laneId is deliberately left out of the lookup).
-    const cellStates = await resolveCellStates(db, projectId, [{ fileId: cmd.fileId, cellId: cmd.cellId }])
+    const cellStates = await resolveCellStates(
+      db,
+      projectId,
+      [{ fileId: cmd.fileId, cellId: cmd.cellId }],
+      env.SNAPSHOTS,
+    )
     const s = cellStates.get(laneCellKey(cmd.fileId, cmd.cellId))
     if (!s || (!s.sourceExists && !s.targetExists)) {
       await db

@@ -1,55 +1,20 @@
 import { FRONTIER_BASE } from "./auth";
+import { fetchWithTimeout } from "@/lib/sync/fetch-timeout";
 import { UserError } from "@/lib/errors/user-error";
 import { throwIfElevationRequired } from "./elevation";
 import type { MemberGrantResult } from "./members";
 
 /**
- * Default timeout for org/members fetches. Errors out as
- * "request timed out after Ns" instead of leaving the UI hung on a
- * "Loading…" spinner indefinitely. Long enough to tolerate a CF Worker
- * cold start (typically <1s but occasionally several seconds), short
- * enough that a true network/worker failure surfaces quickly.
+ * Default timeout for org/members fetches: 15 s. Errors out as "request timed
+ * out after Ns" instead of leaving the UI hung on a "Loading…" spinner
+ * indefinitely. Long enough to tolerate a CF Worker cold start, short enough
+ * that a true network/worker failure surfaces quickly.
+ *
+ * AQU-2836: the helper now lives in src/lib/sync/fetch-timeout.ts, with a stall
+ * timeout, a total cap and retries for requests that need them (uploads, long
+ * reads); every existing import keeps working through this re-export.
  */
-const DEFAULT_TIMEOUT_MS = 15_000;
-
-function withTimeout(ms: number = DEFAULT_TIMEOUT_MS): { signal: AbortSignal; cancel: () => void } {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
-  return {
-    signal: controller.signal,
-    cancel: () => clearTimeout(timer),
-  };
-}
-
-/**
- * fetch wrapper that aborts after `ms` and converts the AbortError into a
- * clear "request timed out" error. The plain DOMException("AbortError")
- * is unhelpful in catch blocks; this maps it to something the UI can
- * surface verbatim.
- */
-export async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-  ms: number = DEFAULT_TIMEOUT_MS
-): Promise<Response> {
-  const { signal: timeoutSignal, cancel } = withTimeout(ms);
-  const callerSignal = init.signal;
-  const signal =
-    callerSignal && typeof AbortSignal.any === "function"
-      ? AbortSignal.any([callerSignal, timeoutSignal])
-      : timeoutSignal;
-  try {
-    return await fetch(url, { ...init, signal });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      if (callerSignal?.aborted) throw err;
-      throw new Error(`Request timed out after ${ms / 1000}s — server may be unreachable`);
-    }
-    throw err;
-  } finally {
-    cancel();
-  }
-}
+export { fetchWithTimeout }
 
 export interface OrgRole {
   level: number;
@@ -242,8 +207,26 @@ export async function acceptOrgInvite(jwt: string, token: string): Promise<Accep
     headers: authHeaders(jwt),
     body: JSON.stringify({ token }),
   });
-  if (!res.ok) throw new UserError(res.status, "", "org");
+  // The body is kept on the error: two unrelated refusals share 403 and only
+  // its `code` tells them apart (see orgInviteRefusalCode).
+  if (!res.ok) throw new UserError(res.status, await res.text().catch(() => ""), "org");
   return (await res.json()) as AcceptOrgInviteResult;
+}
+
+/**
+ * The server's `code` on a refused org-invite accept, or null when it sent none.
+ * `email_unverified` (AQU-1579) is the one that matters: the signed-in account
+ * IS the invited address but has never confirmed it, so the way out is to
+ * verify — not to sign in as someone else, which is what a bare 403 means.
+ */
+export function orgInviteRefusalCode(err: unknown): string | null {
+  if (!(err instanceof UserError) || !err.raw) return null
+  try {
+    const code = (JSON.parse(err.raw) as { code?: unknown }).code
+    return typeof code === "string" ? code : null
+  } catch {
+    return null
+  }
 }
 
 export interface ProjectAccessBreakdown {

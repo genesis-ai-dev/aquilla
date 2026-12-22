@@ -18,7 +18,27 @@ import { finalizeSession } from "@/lib/frontier/auth"
 import { clearSignupAnalyticsChoice, readSignupAnalyticsChoice } from "@/lib/signup-analytics-choice"
 import { confirmNewAccountAnalytics } from "@/lib/analytics-account"
 import { toast } from "@/components/ui/toast"
-import { loginPath } from "@/lib/navigation/login-path"
+import { loginPath, navigateAfterAuth } from "@/lib/navigation/login-path"
+import type { MessageKey } from "@/lib/i18n/messages/en"
+
+/**
+ * What to tell the person, by the code the return leg failed with. `error`
+ * also carries raw `Error.message` text from the exchange call, so anything
+ * not named here falls back to the generic sentence.
+ */
+const RETURN_ERROR_KEY: Readonly<Record<string, MessageKey>> = {
+  dev_access_restricted: "auth.login.devAccessRestricted",
+  cancelled: "auth.google.cancelled",
+  invalid_password: "auth.google.invalidPassword",
+  identity_taken: "auth.google.identityTaken",
+  rate_limited: "auth.google.rateLimited",
+  session_failed: "auth.google.sessionFailed",
+  // Both mean the one-time handoff is no longer usable: start again.
+  expired_request: "auth.google.expired",
+  restart: "auth.google.expired",
+  settings_verification_required: "auth.security.linkFromSettings",
+  unavailable: "auth.google.unavailableRestart",
+}
 
 function GoogleSignInReturn() {
   const t = useT(), navigate = useNavigate(), { adopt } = useAccounts()
@@ -31,16 +51,7 @@ function GoogleSignInReturn() {
   const [username, setUsername] = useState(""), [password, setPassword] = useState("")
   const started = useRef(false)
   const terminal = !!error && !["invalid_password", "identity_taken", "rate_limited", "signup_failed", "username_required", "dev_access_restricted"].includes(error)
-  const errorKey = error === "dev_access_restricted" ? "auth.login.devAccessRestricted"
-    : error === "cancelled" ? "auth.google.cancelled"
-    : error === "invalid_password" ? "auth.google.invalidPassword"
-    : error === "identity_taken" ? "auth.google.identityTaken"
-    : error === "rate_limited" ? "auth.google.rateLimited"
-    : error === "session_failed" ? "auth.google.sessionFailed"
-    : error === "expired_request" || error === "restart" ? "auth.google.expired"
-    : error === "settings_verification_required" ? "auth.security.linkFromSettings"
-    : error === "unavailable" ? "auth.google.unavailableRestart"
-    : "auth.google.failed"
+  const errorKey = Object.hasOwn(RETURN_ERROR_KEY, error) ? RETURN_ERROR_KEY[error] : "auth.google.failed"
   const finish = async (result: GoogleSession) => {
     const session = await finalizeSession(result.username, result)
     await adopt(session)
@@ -51,7 +62,10 @@ function GoogleSignInReturn() {
       catch { toast.add({ type: "error", title: t("onboarding.privacy.saveFailed") }) }
     }
     clearSignupAnalyticsChoice(); clearGoogleAttempt()
-    navigate(result.created ? "/preferences/login-methods?backup=1" : attempt?.next ?? "/app", { replace: true })
+    navigateAfterAuth(
+      navigate,
+      result.created ? "/preferences/login-methods?backup=1" : attempt?.next ?? "/app",
+    )
   }
   useEffect(() => {
     if (started.current) return

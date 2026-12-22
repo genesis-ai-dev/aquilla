@@ -38,6 +38,8 @@ import {
 import type { EventKind } from './types'
 import { isAuthorizedAdminBearer } from '../lib/admin-auth'
 import { dataTargetTagsFromEvents, ensureProjectLanes } from '../../../db/shared/lanes'
+import { linkTeamsToLaneStmts } from '../../../db/shared/lane-grants'
+import { decideLaneRepair, type LaneRow } from '../../../src/lib/migrate/lane-fill'
 
 // Keep each ingest transaction short so it commits and releases its locks
 // quickly — large batches hold a write transaction open longer and serialise
@@ -83,6 +85,21 @@ interface MigrateIngestBody {
    *  migration query time. The CLI calls POST /migrate/finalize once per project
    *  afterward to recompute every file's counters set-based (O(total cells)). */
   deferFileCounters?: boolean
+  /** The languages the Codex project records, as lane languages ("English",
+   *  "French"). They fill the source lane and the default target lane (the
+   *  `''` lane every migrated translation lands on) while those are still
+   *  blank — a language someone has since typed is never replaced. */
+  laneLanguages?: { source?: string; target?: string }
+}
+
+/** The body's `laneLanguages`, trimmed; undefined when it names none. */
+function laneLanguagesOf(body: MigrateIngestBody): { source?: string; target?: string } | undefined {
+  const raw = body.laneLanguages
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const source = typeof raw.source === 'string' ? raw.source.trim() : ''
+  const target = typeof raw.target === 'string' ? raw.target.trim() : ''
+  if (!source && !target) return undefined
+  return { ...(source ? { source } : {}), ...(target ? { target } : {}) }
 }
 
 function isMigrateIngestBody(x: unknown): x is MigrateIngestBody {
@@ -301,9 +318,47 @@ export async function handleMigrateIngestRequest(
   // this call is still required so extra targetLang tags in the chunk get
   // rows, and so already-migrated re-runs stay idempotent.
   try {
-    await ensureProjectLanes(db, body.projectId, {
-      dataTargetTags: dataTargetTagsFromEvents(body.events),
-    })
+    const targetLaneIds = async () =>
+      new Set(
+        ((
+          await db
+            .prepare(`SELECT id FROM lanes WHERE project_id = ? AND role = 'target'`)
+            .bind(body.projectId)
+            .all<{ id: string }>()
+        ).results ?? []).map((row) => row.id),
+      )
+    const before = await targetLaneIds()
+    // Migrated translations name no lane, so they land on the `''` lane; the
+    // Codex target language belongs to that lane, and asking for it here keeps
+    // `lanesAskedFromLanguages` from making a second lane tagged with the
+    // language beside it (a chunk can carry a file.create and no translation).
+    const laneLanguages = laneLanguagesOf(body)
+    const dataTargetTags = dataTargetTagsFromEvents(body.events)
+    if (laneLanguages?.target && !dataTargetTags.includes('')) dataTargetTags.push('')
+    await ensureProjectLanes(db, body.projectId, { dataTargetTags })
+    // Then the languages, by the one-time repair's rules (src/lib/migrate/lane-fill):
+    // only a blank lane is filled, and never with a name another lane already
+    // has — a lane a person named or gave a language keeps it.
+    if (laneLanguages) {
+      const lanes = (
+        await db
+          .prepare(`SELECT id, role, language, name, legacy_tag FROM lanes WHERE project_id = ?`)
+          .bind(body.projectId)
+          .all<LaneRow>()
+      ).results ?? []
+      const { asks } = decideLaneRepair(lanes, laneLanguages)
+      if (asks.length > 0) await ensureProjectLanes(db, body.projectId, { lanes: asks })
+    }
+    // AQU-2355: a lane created later reaches nobody below Maintainer, and a
+    // team attachment lists its lanes. Codex attaches each project to its
+    // GitLab team before the sweep creates the lanes, so the import names that
+    // team for every lane it creates here — the first lane is linked by
+    // `ensureProjectLanes` itself. Only lanes new in this call, so a re-run
+    // never re-adds a lane someone has since unticked for the team.
+    const created = [...(await targetLaneIds())].filter((id) => !before.has(id))
+    for (const laneId of created) {
+      await db.batch(linkTeamsToLaneStmts(db, body.projectId, laneId, { codex: true }, null))
+    }
   } catch (err) {
     endPhase('lanes')
     emitDiagnostics('ensure-lanes-failed', errSummary(err))

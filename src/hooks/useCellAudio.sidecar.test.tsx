@@ -36,7 +36,8 @@ vi.mock("@/lib/audio/peaks", async (importOriginal) => ({
   decodePeaks: (...a: unknown[]) => decodePeaks(...a),
 }))
 const audioCacheGet = vi.fn()
-vi.mock("@/lib/audio/bytes-cache", () => ({
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: (...a: unknown[]) => audioCacheGet(...a),
   audioCachePut: vi.fn(async () => {}),
   audioCacheEvict: vi.fn(async () => {}),

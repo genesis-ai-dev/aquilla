@@ -23,6 +23,7 @@
 // project-membership check (identity mints tokens only for members).
 
 import { readFileExtension, type FileExtensionMeta } from '../../../shared/tools/file-extension'
+import { parseOrgFileLink, type OrgFileLinkMeta } from '../../../shared/org-files'
 import { verifyTokenForProject, type SyncTokenClaims } from "../auth"
 import { resolveCorpusMarker } from "./corpus-marker"
 import { usableSortIndex } from "./sort-index"
@@ -68,6 +69,7 @@ interface FileRowRaw {
   /** AQU-656: true when file_source_blobs has a row (pointer or legacy inline). */
   has_original_source: boolean | number | null
   head_revision_n?: number | null
+  source_virtual?: boolean | null
 }
 
 interface FileSummary {
@@ -159,12 +161,15 @@ interface FileSummary {
    *  A provider that refreshes the file must post a revision, because cells a
    *  revision inserted do not carry the provider's own deterministic ids. */
   revisioned: boolean
+  /** AQU-2459 Phase B: true when source cells live solely in the R2 manifest. */
+  sourceVirtual: boolean
   /** Smart Extensions apiRev 7: files.meta.extension (kind, tags, group,
    *  owner, meta). Null on ordinary files. */
   extension: FileExtensionMeta | null
   /** AQU-2549: in the Recently deleted list only — the project's own file this
    *  copy was joined into. Such a copy cannot be restored (joined-copies.ts). */
   joinedInto?: JoinedInto
+  orgFileLink?: OrgFileLinkMeta | null
 }
 
 /** Shape-check the recorded correction. `scale` is the only field that must be
@@ -192,7 +197,7 @@ function mapRow(row: FileRowRaw): FileSummary {
     coreMediaUrl?: string
     timingMode?: string
     trackOverrides?: unknown
-    aquillaImport?: { audioVtt?: { timebase?: unknown } }
+    aquillaImport?: { audioVtt?: { timebase?: unknown }; origin?: unknown }
     corpusMarker?: unknown
     parserVersion?: unknown
     sortIndex?: unknown
@@ -232,7 +237,9 @@ function mapRow(row: FileRowRaw): FileSummary {
     deletedAt: row.deleted_at ?? null,
     hasOriginalSource: Boolean(row.has_original_source),
     revisioned: row.head_revision_n != null,
+    sourceVirtual: Boolean(row.source_virtual),
     extension: readFileExtension(meta),
+    orgFileLink: parseOrgFileLink(meta.aquillaImport?.origin) ?? null,
   }
 }
 
@@ -374,7 +381,7 @@ export async function handleFilesReadRequest(
             ELSE 0
           END AS audio_validated_count, ` +
     "f.word_count, f.last_edit_at, f.deleted_at, " +
-    "(b.file_id IS NOT NULL) AS has_original_source, f.head_revision_n"
+    "(b.file_id IS NOT NULL) AS has_original_source, f.head_revision_n, f.source_virtual"
   // Anchored on the bound project id rather than on either table, so the CTE
   // always yields exactly one row: a project that has never had a settings row
   // still gets its org's default, and the threshold still resolves from the

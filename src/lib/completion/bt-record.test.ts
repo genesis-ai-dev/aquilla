@@ -3,6 +3,8 @@ import {
   backtranslationsReadQuery,
   isBacktranslationStale,
   overlayBacktranslation,
+  replacesHandCorrectedReading,
+  toolBacktranslationRun,
   readingsDisagree,
   sameTargetText,
   selectBtFewShotExamples,
@@ -243,5 +245,43 @@ describe("localStorage round-trip", () => {
 
     setClientLocalStorageOwner("alice")
     expect(readLocalBacktranslation("p", "c1")?.btText).toBe("alice reading")
+  })
+})
+
+// AQU-2736: Refresh and Regenerate ask before replacing a person's reading.
+describe("replacesHandCorrectedReading", () => {
+  const hand = { backtranslation: "house of him", backtranslationPolished: false }
+  it("is true only for Refresh or Regenerate over a hand-corrected reading", () => {
+    expect(replacesHandCorrectedReading(hand, "refresh")).toBe(true)
+    expect(replacesHandCorrectedReading(hand, "regenerate")).toBe(true)
+    expect(replacesHandCorrectedReading(hand, "read-back")).toBe(false)
+    expect(replacesHandCorrectedReading(hand, "live")).toBe(false)
+    expect(replacesHandCorrectedReading({ ...hand, backtranslationPolished: true }, "refresh")).toBe(false)
+    expect(replacesHandCorrectedReading({ backtranslation: " ", backtranslationPolished: false }, "refresh")).toBe(false)
+  })
+})
+
+// AQU-2736: a tool (the extension bridge's backtranslation.run) never replaces
+// a back-translation a translator wrote or corrected by hand. There is no one
+// to ask, so it skips.
+describe("toolBacktranslationRun", () => {
+  it("reads back a line with no reading yet", () => {
+    expect(toolBacktranslationRun({ cell: {}, record: undefined })).toBe("read-back")
+    expect(toolBacktranslationRun({ cell: { backtranslation: "  ", backtranslationPolished: false }, record: undefined })).toBe("read-back")
+  })
+
+  it("regenerates an AI reading it holds, and reads back otherwise, as before", () => {
+    expect(toolBacktranslationRun({ cell: {}, record: record({ polished: true }) })).toBe("regenerate")
+    expect(toolBacktranslationRun({ cell: { backtranslation: "x", backtranslationPolished: true }, record: undefined })).toBe("read-back")
+  })
+
+  it("skips a hand-corrected reading, from the cache or from the cell", () => {
+    expect(toolBacktranslationRun({ cell: {}, record: record({ btText: "house of him", polished: false }) })).toBe("skip")
+    expect(toolBacktranslationRun({ cell: { backtranslation: "house of him", backtranslationPolished: false }, record: undefined })).toBe("skip")
+  })
+
+  it("believes the cache over an older cell view", () => {
+    const cell = { backtranslation: "old AI", backtranslationPolished: true }
+    expect(toolBacktranslationRun({ cell, record: record({ btText: "fixed", polished: false }) })).toBe("skip")
   })
 })

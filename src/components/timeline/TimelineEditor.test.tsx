@@ -490,6 +490,28 @@ describe("TimelineEditor", () => {
     expect(screen.getByRole("menuitem", { name: /Characters/ })).not.toHaveAttribute("data-disabled")
   })
 
+  // 2026-12-03: people could not find the Film row behind the icon-only
+  // Sources button, so a file with no film says "Link film" in the bar.
+  it("shows a labelled Link film button only while the file has no film and the user may link one", () => {
+    const onRequestLinkVideo = vi.fn()
+    const props = { fileId: "f2", editable: true, cells: [], onRetimeSubtitle: () => {}, onRequestLinkVideo }
+    const { rerender } = render(<TimelineEditor {...props} coreMediaUrl={null} />)
+    const button = screen.getByTestId("tl-link-film")
+    expect(button).toHaveTextContent("Link film")
+    fireEvent.click(button)
+    expect(onRequestLinkVideo).toHaveBeenCalledTimes(1)
+
+    // Already linked: Change lives in Sources, the bar stays lean.
+    rerender(<TimelineEditor {...props} coreMediaUrl="https://cdn/v.mp4" />)
+    expect(screen.queryByTestId("tl-link-film")).toBeNull()
+    // Not theirs to link: no button that cannot do anything.
+    rerender(<TimelineEditor {...props} coreMediaUrl={null} canLinkVideo={false} />)
+    expect(screen.queryByTestId("tl-link-film")).toBeNull()
+    // The project hides film and sources (a book project): neither shows.
+    rerender(<TimelineEditor {...props} coreMediaUrl={null} showSources={false} />)
+    expect(screen.queryByTestId("tl-link-film")).toBeNull()
+  })
+
   // ── AQU-646: playhead follows the audio queue; clicks navigate playback ──
 
   // The shared imported clip, seeded with the FILE id — that seeding is what
@@ -1350,11 +1372,11 @@ describe("TimelineEditor", () => {
       render(
         <TimelineEditor
           fileId="hdr" coreMediaUrl={null} editable cells={withTake()} onRetimeSubtitle={() => {}}
-          evenOut={{ states: new Map([["target-audio", "part" as const]]), open }}
+          evenOut={{ states: new Map([["target-audio", "full" as const]]), open }}
         />,
       )
       const ev = screen.getByTestId("tl-even-target-audio")
-      expect(ev).toHaveAttribute("data-even", "part")
+      expect(ev).toHaveAttribute("data-even", "full")
       fireEvent.click(ev)
       expect(open).toHaveBeenCalledExactlyOnceWith(["target-audio"], "target-audio")
     })
@@ -8079,6 +8101,61 @@ describe("TimelineEditor — splitting refused below Contributor (AQU-2585)", ()
     fireEvent.keyDown(window, { key: "b" })
     expect(blade).toHaveAttribute("aria-pressed", "true")
     expect(added).not.toHaveBeenCalled()
+  })
+})
+
+// AQU-2341 (review, Nov 9): the expanded search results are drawn over the
+// whole media view, and the timeline stays mounted underneath. Its keys are
+// heard on the window, so they kept working out of sight: Space on a blank
+// spot in the results started playback, and S cut the selected take unseen.
+describe("TimelineEditor — under the expanded search results (AQU-2341)", () => {
+  beforeEach(() => { topOwner.value = 1 })
+  const TAKE_ID = "audio-m2-1700000000-take.wav"
+  const takeCell = () =>
+    cell({
+      id: "m2", original: "Two", medium: "media", startTime: 10, endTime: 20,
+      selectedAudioId: TAKE_ID,
+      attachments: { [TAKE_ID]: { type: "audio", url: "frontier-audio://take", slot: "recording", durationMs: 4000 } },
+    })
+  const view = (covered: boolean, on: { onTogglePlay: () => void; onSeekToTime: () => void; onCutTargets: () => void }) => (
+    <TimelineEditor
+      fileId="f1" coreMediaUrl={null} editable cells={[takeCell()]} covered={covered}
+      onRetimeSubtitle={() => {}} {...on}
+    />
+  )
+  /** The playhead 2 s into the take, and the take selected: S would cut it. */
+  const readyToCut = () => {
+    fireEvent.click(screen.getByTestId("tl-ruler"), { clientX: 12 * 38 })
+    fireEvent.click(screen.getByTestId("tl-target-m2"))
+  }
+
+  it("Space and ⌘Enter do not reach the covered timeline, and do again once it is back in view", () => {
+    const on = { onTogglePlay: vi.fn(), onSeekToTime: vi.fn(), onCutTargets: vi.fn() }
+    const { rerender } = render(view(true, on))
+    fireEvent.keyDown(document.body, { key: " " })
+    expect(on.onTogglePlay).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body, { key: "Enter", metaKey: true })
+    expect(on.onSeekToTime).not.toHaveBeenCalled()
+
+    rerender(view(false, on))
+    fireEvent.keyDown(document.body, { key: " " })
+    expect(on.onTogglePlay).toHaveBeenCalledTimes(1)
+  })
+
+  it("S does not cut the selected take, and B does not arm the blade, while covered", () => {
+    const on = { onTogglePlay: vi.fn(), onSeekToTime: vi.fn(), onCutTargets: vi.fn() }
+    const { rerender } = render(view(false, on))
+    readyToCut()
+
+    rerender(view(true, on))
+    fireEvent.keyDown(window, { key: "s" })
+    expect(on.onCutTargets).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: "b" })
+    expect(screen.getByTestId("tl-blade-toggle")).toHaveAttribute("aria-pressed", "false")
+
+    rerender(view(false, on))
+    fireEvent.keyDown(window, { key: "s" })
+    expect(on.onCutTargets).toHaveBeenCalledTimes(1)
   })
 })
 

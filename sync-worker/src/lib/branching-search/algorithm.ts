@@ -38,6 +38,10 @@ export interface CorpusCell {
    *  Populated by `loadCorpus`; used by the passages route to walk the
    *  chain. Ranking algorithm ignores it. */
   anchorCellId?: string | null
+  /** The source row's verse address (`GEN 1:1`), when it has one. Populated by
+   *  `loadCorpus`; read by the parallel-passages route (AQU-2995). Ranking
+   *  ignores it. */
+  canonicalRef?: string | null
 }
 
 export interface BranchingSearchResult {

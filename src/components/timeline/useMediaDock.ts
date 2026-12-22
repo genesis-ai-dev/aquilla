@@ -43,8 +43,10 @@ import {
   enterFullScreen,
   foldRegion,
   fullScreenRegion,
+  leftPanelOpened,
   movePanel,
   readStoredDock,
+  reopenWhenBlank,
   restoreFromFullScreen,
   showPanel,
   startDockLayout,
@@ -109,6 +111,10 @@ export interface UseMediaDockInput {
   left: DockLeftPanel
   /** Blur whatever is being edited before the text goes out of sight. */
   onBeforeHideText?: () => void
+  /** AQU-2341 (review, Nov 9): the expanded search results are drawn over the
+   *  whole view, so its keys stand down: they rearranged a view nobody could
+   *  see, and ⌘⇧F went to full screen here instead of to the search. */
+  covered?: boolean
 }
 
 /** Which region a DOM node belongs to, from the `data-media-region` on each. */
@@ -185,7 +191,7 @@ function moveKeepingScroll(root: HTMLElement, into: HTMLElement): void {
 }
 
 export function useMediaDock(input: UseMediaDockInput) {
-  const { fileId, timelineStacked, filmPresent, start, left, onBeforeHideText } = input
+  const { fileId, timelineStacked, filmPresent, start, left, onBeforeHideText, covered = false } = input
   const presence = useMemo(() => ({ film: filmPresent }), [filmPresent])
 
   const [layout, setLayout] = useState<DockLayout>(() => readStoredDock(fileId) ?? startDockLayout())
@@ -210,15 +216,31 @@ export function useMediaDock(input: UseMediaDockInput) {
   const view: DockView = useMemo(() => dockView(layout, presence), [layout, presence])
   const leftFolded = !left.isRail || left.tab === null
   const fullRegion = timelineStacked ? fullScreenRegion(view, leftFolded) : null
-  const canRestore = timelineStacked && canRestoreFrom(view, leftFolded)
+  const canRestore = timelineStacked && canRestoreFrom(view, left.isRail && left.tab === null)
 
-  // Opening the left panel by hand ends full screen: the note goes, and every
-  // control reads Full screen again.
+  // Opening the left panel by hand ends full screen, and every control reads
+  // Full screen again. AQU-2497 (review, Nov 9): it takes only the left panel
+  // off the note. The left panel opens on every load, and this dropped the
+  // whole note, so a reload lost the way back to the film and the text.
+  // (enterFull folds the left panel in the same commit as it writes the note,
+  // or this would take the left panel off a note just written.)
+  const leftOnNote = layout.fullUndo.some((u) => u.startsWith("left:"))
   useEffect(() => {
-    if (left.isRail && left.tab !== null && layout.fullUndo.length > 0) {
-      setLayout((l) => (l.fullUndo.length ? { ...l, fullUndo: [] } : l))
-    }
-  }, [left.isRail, left.tab, layout.fullUndo.length])
+    if (left.isRail && left.tab !== null && leftOnNote) setLayout(leftPanelOpened)
+  }, [left.isRail, left.tab, leftOnNote])
+
+  // AQU-2497 (review, Nov 9): never blank. The film removed while it had the
+  // whole view (cleared, its link undone, a teammate clearing it) left no
+  // region open; what full screen folded comes back, the left panel with it.
+  // Also mends a file that was saved blank. The sizes follow on the next
+  // frame, from the effect that sizes an open region left at zero.
+  useEffect(() => {
+    if (!timelineStacked || view.openRegions.length > 0) return
+    const mended = reopenWhenBlank(layout, presence)
+    if (mended.layout === layout) return
+    setLayout(mended.layout)
+    if (mended.leftTab && left.isRail && left.tab === null) left.setTab(mended.leftTab)
+  }, [layout, left, presence, timelineStacked, view])
 
   const tlRef = usePanelRef()
   const bodyRef = usePanelRef()
@@ -708,7 +730,8 @@ export function useMediaDock(input: UseMediaDockInput) {
   const keys = useRef({ toggleFull, fold, restore, show, canRestore, fullRegion })
   keys.current = { toggleFull, fold, restore, show, canRestore, fullRegion }
   useEffect(() => {
-    if (!timelineStacked) return
+    // AQU-2341 (review, Nov 9): no keys while the search results cover the view.
+    if (!timelineStacked || covered) return
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       const mod = e.metaKey || e.ctrlKey
@@ -727,7 +750,12 @@ export function useMediaDock(input: UseMediaDockInput) {
         else k.fold(region)
         return
       }
-      if (e.key === "Escape" && !mod && !e.altKey && k.canRestore && !isTyping(e.target) && !somethingModalOpen() && !panelOwnsEscape(e.target)) {
+      // AQU-2497 (review, Nov 9): Esc restores only while one region has the
+      // whole view. The note outlives full screen (the Panels menu's Restore
+      // is the way back after it), and an Esc taken on it at any other time
+      // also unfolded panels when it was meant for blade mode, a selection, a
+      // toast or Record now, which stand down on a key already taken.
+      if (e.key === "Escape" && !mod && !e.altKey && k.fullRegion !== null && k.canRestore && !isTyping(e.target) && !somethingModalOpen() && !panelOwnsEscape(e.target)) {
         e.preventDefault()
         k.restore()
         return
@@ -744,7 +772,7 @@ export function useMediaDock(input: UseMediaDockInput) {
     // also fire in the media view, where ⌘⇧F is full screen.
     window.addEventListener("keydown", onKey, true)
     return () => window.removeEventListener("keydown", onKey, true)
-  }, [timelineStacked])
+  }, [timelineStacked, covered])
 
   // ——— The console seam, in the shape of __aqQueueState: what the browser
   // pass reads, and how the next Safari-only bug gets diagnosed.

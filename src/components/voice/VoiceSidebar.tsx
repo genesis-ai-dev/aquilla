@@ -10,6 +10,9 @@
 // speech clip is selected on the timeline it shows the clip inspector in the
 // roster's place; "New voice" opens the Add a voice panel; and Make speech is
 // one button above the roster. Each has a back arrow to the roster.
+//
+// AQU-2811: clicking off the clip on the timeline closes the inspector and
+// lands on Make speech (rail-view.ts), not a stale inspector.
 
 import { useMemo, useState } from "react"
 import { AudioLines } from "lucide-react"
@@ -18,8 +21,12 @@ import { Button } from "@/components/ui/button"
 import { AddVoicePanel, type MakeVoiceMode } from "./inspector/AddVoicePanel"
 import { ClipInspector } from "./inspector/ClipInspector"
 import { MakeSpeechPanel, type MakeSpeechLine, type MakeSpeechTextActions } from "./inspector/MakeSpeechPanel"
+import { viewAfterClipLeaves, type RailView } from "./rail-view"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { useElevenLabsKey } from "@/lib/audio/elevenlabs/key"
+import { isElevenLabsVoice, projectElevenLabsModel } from "@/lib/audio/elevenlabs/settings"
+import { ROLE } from "@/lib/frontier/roles"
+import { ElevenLabsProjectModel } from "./elevenlabs/ElevenLabsProjectModel"
 import { voiceBlocker, voiceUsableContext } from "@/lib/audio/voice-usable"
 import { useCustomVoiceStates } from "@/hooks/useCustomVoiceStatus"
 import { useTimelineSelection } from "@/lib/audio/timeline-selection"
@@ -92,10 +99,29 @@ export function VoiceSidebar({
       return targetLanguage
     }
   }, [targetLanguage, locale])
-  const [view, setView] = useState<"cast" | "add" | "speech">("cast")
+  const [view, setView] = useState<RailView>("cast")
+  // AQU-2811: when the inspected clip goes away, pick the view it leaves for.
+  // The back arrow names the clip it closed; any other exit is a click-off.
+  const clipKey = clip ? `${clip.cell.id}:${clip.audioId}` : null
+  const [shownClipKey, setShownClipKey] = useState(clipKey)
+  const [closedByBack, setClosedByBack] = useState<string | null>(null)
+  if (clipKey !== shownClipKey) {
+    setShownClipKey(clipKey)
+    if (clipKey === null && shownClipKey !== null) {
+      setView((cur) => viewAfterClipLeaves(cur, {
+        byBackArrow: closedByBack === shownClipKey,
+        makeSpeechOffered: Boolean(makeSpeech),
+      }))
+      setClosedByBack(null)
+    }
+  }
   const [createRequest, setCreateRequest] = useState<{ mode: MakeVoiceMode; seq: number } | null>(null)
   const canEdit = canManageVoices(project.syncRole?.level ?? null, leadsManageVoices ?? project.projectLeadsManageVoices === true)
   const laneVoices = tts.voices
+  // AQU-2698: the project's ElevenLabs model, for whoever may change a
+  // project-wide voice setting, once the project has an ElevenLabs voice.
+  const showProjectModel = (project.syncRole?.level == null || project.syncRole.level >= ROLE.MAINTAINER)
+    && tts.allVoices.some(isElevenLabsVoice)
   // Every line selected on the timeline; the workspace only knows the primary one.
   const timelineSelection = useTimelineSelection()
   // Which voices can speak this lane's lines now; Make speech won't offer the rest.
@@ -179,6 +205,7 @@ export function VoiceSidebar({
         onSaveDelivery={saveDelivery}
         onLineState={makeSpeech.onLineState}
         blockerOf={blockerOf}
+        projectModelId={projectElevenLabsModel(tts.settings)}
         onBack={() => { makeSpeech.onClearPicked(); setView("cast") }}
       />,
     )
@@ -198,7 +225,7 @@ export function VoiceSidebar({
         language={targetLanguage}
         canEdit={canEdit}
         busy={clip.busy}
-        onBack={clip.onClose}
+        onBack={() => { setClosedByBack(clipKey); clip.onClose() }}
         onSaveSettings={tts.saveTts}
         loadTake={clip.loadTake}
         onRegenerate={clip.onRegenerate}
@@ -220,6 +247,7 @@ export function VoiceSidebar({
         onSaveDelivery={saveDelivery}
         onLineState={makeSpeech.onLineState}
         blockerOf={blockerOf}
+        projectModelId={projectElevenLabsModel(tts.settings)}
         onBack={() => setView("cast")}
       />,
     )
@@ -232,6 +260,9 @@ export function VoiceSidebar({
           <AudioLines data-icon="inline-start" />
           {t("audio.makeSpeech.title")}
         </Button>
+      )}
+      {showProjectModel && (
+        <ElevenLabsProjectModel settings={tts.settings} allVoices={tts.allVoices} onSaveSettings={tts.saveTts} />
       )}
       <div className="min-h-0 flex-1 overflow-hidden rounded-xl border bg-background">
         <div className="h-full w-full overflow-x-hidden">

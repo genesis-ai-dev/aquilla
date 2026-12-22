@@ -194,7 +194,11 @@ const EVENT_COLS = 12
  *  byte-identical to buildEventInsertStmt's; ON CONFLICT (id) DO NOTHING keeps
  *  the same qualified idempotency (duplicate ids within one statement are
  *  silently dropped, matching sequential replay semantics). */
-export function buildBulkEventInsertStmt(db: AquillaDb, rows: SeqEventInsertRow[]): AquillaStatement {
+export function buildBulkEventInsertStmt(
+  db: AquillaDb,
+  rows: SeqEventInsertRow[],
+  opts?: { returningId?: boolean },
+): AquillaStatement {
   if (rows.length === 0) throw new Error('buildBulkEventInsertStmt: empty rows')
   const placeholders = Array(rows.length)
     .fill(`(${Array(EVENT_COLS).fill('?').join(', ')})`)
@@ -216,13 +220,14 @@ export function buildBulkEventInsertStmt(db: AquillaDb, rows: SeqEventInsertRow[
       e.serverSeq,
     )
   }
+  const returningClause = opts?.returningId ? '\nRETURNING id' : ''
   return db
     .prepare(
       `INSERT INTO events (
   id, schema_version, project_id, file_id, cell_id, parent_id, kind,
   author, payload, client_ts, server_ts, server_seq
 ) VALUES ${placeholders}
-ON CONFLICT (id) DO NOTHING`,
+ON CONFLICT (id) DO NOTHING${returningClause}`,
     )
     .bind(...binds)
 }

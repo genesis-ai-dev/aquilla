@@ -29,6 +29,26 @@ export type DraftingProvider = 'frontier' | 'custom'
 export type DraftingContextSize = 'small' | 'medium' | 'large'
 export type DraftingExampleFormat = 'source-and-target' | 'target-only'
 
+/**
+ * Which translated cells drafting may retrieve as examples.
+ *   all              any cell with a translation, reviewed or not
+ *   validated        cells with at least one validation of their current text
+ *   fully-validated  cells that met the project's validation count
+ *                    (`cells.validated = 1`), the default
+ * The last two differ only in a project that requires more than one
+ * validation per cell.
+ */
+export const DRAFTING_EXAMPLE_VALIDATION_LEVELS = ['all', 'validated', 'fully-validated'] as const
+export type DraftingExampleValidation = (typeof DRAFTING_EXAMPLE_VALIDATION_LEVELS)[number]
+export const DEFAULT_EXAMPLE_VALIDATION: DraftingExampleValidation = 'fully-validated'
+
+/** A stored or requested level, or null when `raw` is not one. */
+export function exampleValidationLevel(raw: unknown): DraftingExampleValidation | null {
+  return (DRAFTING_EXAMPLE_VALIDATION_LEVELS as readonly unknown[]).includes(raw)
+    ? (raw as DraftingExampleValidation)
+    : null
+}
+
 /** The stored shape. Every field optional: an absent one is its default. */
 export interface DraftingSettings {
   provider?: DraftingProvider
@@ -38,7 +58,9 @@ export interface DraftingSettings {
   temperature?: number
   top_k?: number
   contextSize?: DraftingContextSize
+  /** Legacy: nothing reads it. `exampleValidation` is the setting. */
   useOnlyValidatedExamples?: boolean
+  exampleValidation?: DraftingExampleValidation
   main_chat_language?: string
   fewShotExampleFormat?: DraftingExampleFormat
   completionBatchSize?: number
@@ -70,6 +92,7 @@ const FIELD_SPECS: Readonly<Record<keyof DraftingSettings, FieldSpec>> = {
   top_k: { kind: 'number', min: 1, max: 50, integer: true },
   contextSize: { kind: 'enum', values: ['small', 'medium', 'large'] },
   useOnlyValidatedExamples: { kind: 'boolean' },
+  exampleValidation: { kind: 'enum', values: DRAFTING_EXAMPLE_VALIDATION_LEVELS },
   main_chat_language: { kind: 'string', maxLength: 100 },
   fewShotExampleFormat: { kind: 'enum', values: ['source-and-target', 'target-only'] },
   completionBatchSize: { kind: 'number', min: 1, max: 50, integer: true },
@@ -97,7 +120,8 @@ const KEY_FIELDS = new Set(['apiKey', 'geminiApiKey', 'key', 'token'])
 export const DRAFTING_SETTINGS_TYPE_NAME =
   '{ provider?: "frontier" | "custom", endpoint?: string, model?: string, maxTokens?: integer, ' +
   'temperature?: 0–2, top_k?: 1–50, contextSize?: "small" | "medium" | "large", ' +
-  'useOnlyValidatedExamples?: boolean, main_chat_language?: string, ' +
+  'useOnlyValidatedExamples?: boolean, exampleValidation?: "all" | "validated" | "fully-validated", ' +
+  'main_chat_language?: string, ' +
   'fewShotExampleFormat?: "source-and-target" | "target-only", completionBatchSize?: 1–50, ' +
   'validationBatchSize?: 0–500, liveBacktranslation?: boolean, backtranslationModel?: string } (no API keys)'
 

@@ -1,4 +1,4 @@
-import { notifyElevationRequired, type ElevationReason } from "@/lib/errors/elevation-required-signal"
+import { notifyElevationRequired, rememberProjectAwaitingElevation } from "@/lib/errors/elevation-required-signal"
 import { isElevationRequiredBody, UserError, type ErrorContext } from "@/lib/errors/user-error"
 import { loadActiveSession } from "./session-store"
 import type { FrontierSession } from "./types"
@@ -30,25 +30,13 @@ export function isElevationRequiredError(err: unknown): err is UserError {
   return err instanceof UserError && err.status === 403 && isElevationRequiredBody(err.raw)
 }
 
-/**
- * OPS-44: raise the step-up prompt for a request made with `jwt`, but only
- * while that JWT is the active session's. Elevation is bound to the session
- * token and the prompt verifies the ACTIVE one, so a 403 from the outbox's
- * background drain of another stored account must not open it: verifying
- * would elevate the wrong session. That account's work is retried when the
- * user switches to it. An unreadable session store raises the prompt anyway;
- * a redundant dialog is cheaper than a silent stall.
- */
-export async function notifyElevationRequiredIfCurrent(
+/** Remember a refused read so verifying later reloads the project. A background
+ * sync request must never interrupt the current user or affect another session. */
+export async function rememberProjectIfSessionCurrent(
   jwt: string,
-  reason: ElevationReason,
+  projectId: string,
   readActive: () => Promise<FrontierSession | null> = loadActiveSession,
 ): Promise<void> {
-  try {
-    const active = await readActive()
-    if (active?.jwt !== jwt) return
-  } catch {
-    // Fall through: staleness can't be proven.
-  }
-  notifyElevationRequired(reason)
+  const active = await readActive().catch(() => null)
+  if (active?.jwt === jwt) rememberProjectAwaitingElevation(projectId)
 }

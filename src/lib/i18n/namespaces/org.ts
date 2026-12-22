@@ -69,6 +69,43 @@ export const org = defineNamespace({
     // -- AQU-1352 §3.7 roster wiring (ProjectMembersPage) --
     // -- AQU-1352 §3.6 People & access page (AQU-1072) --
     "org.access.page.title": "People & access",
+    // -- Accounts the organization creates for its people, and their rescue --
+    "org.accounts.create.open": "Create account",
+    "org.accounts.create.title": "Create an account for a team member",
+    "org.accounts.create.description":
+      "They join {org} right away and get an email with a link to choose their own password. You never see or set a password.",
+    "org.accounts.create.usernameHint": "They sign in with this. It can't be changed later.",
+    "org.accounts.create.emailHint": "The link to choose a password goes here.",
+    "org.accounts.create.submit": "Create account",
+    "org.accounts.create.submitting": "Creating…",
+    "org.accounts.create.errorUsername": "Usernames are 3 to 50 characters.",
+    "org.accounts.create.errorExists":
+      "That username or email already has an account. If it's theirs, invite them by email instead.",
+    "org.accounts.create.errorDevAccess": "That email isn't on the access list for this environment.",
+    "org.accounts.create.errorGeneric": "Couldn't create the account. Nothing was created; try again.",
+    "org.accounts.create.doneTitle": "Account {username} created",
+    "org.accounts.create.doneSent":
+      "They're a member of {org} now. We emailed {email} a link to choose a password. It works once and expires in 7 days.",
+    "org.accounts.create.doneNotSent":
+      "The account exists, but the email to {email} could not be sent. Get a link to give them yourself.",
+    "org.accounts.create.getLink": "Get a link",
+    "org.accounts.errorRateLimited": "Too many requests. Try again in an hour.",
+    "org.accounts.rescue.open": "Reset password",
+    "org.accounts.rescue.openAriaLabel": "Reset password for {name}",
+    "org.accounts.rescue.title": "Reset the password for {username}?",
+    "org.accounts.rescue.description":
+      "This creates a link to choose a new password. We email it to them, and you can copy it to give them yourself. Their current password keeps working until the link is used. They'll see in their activity log that you did this.",
+    "org.accounts.rescue.submit": "Create link",
+    "org.accounts.rescue.submitting": "Creating…",
+    "org.accounts.rescue.errorGeneric": "Couldn't create a link for this account.",
+    "org.accounts.rescue.doneTitle": "Link created",
+    "org.accounts.rescue.doneSent": "We emailed the link to {email}. It works once and expires in 24 hours.",
+    "org.accounts.rescue.doneNotSent": "The email to {email} could not be sent. The link works once and expires in 24 hours.",
+    "org.accounts.rescue.theirAddress": "their address",
+    "org.accounts.rescue.linkHint": "If {username} can't get to that mailbox, give them this link yourself. Anyone who has it can set the password.",
+    "org.accounts.rescue.linkWithheld":
+      "This account now also has access outside this organization, so the link is only sent by email and can't be copied here.",
+    "org.accounts.passwordNotSet": "Password not set",
     "org.access.manage": "Manage access",
     "org.access.page.treeView": "By scope",
     "org.access.page.noDirect": "No direct grants",
@@ -151,6 +188,8 @@ export const org = defineNamespace({
     "org.access.tree.roleBlurb.200": "Read and comment",
     "org.access.tree.roleBlurb.100": "Read only",
     "org.access.tree.addAs": "Add as {role}",
+    // AQU-2880: the confirm button with no role chosen — reachable whenever an invite clears the picked one.
+    "org.access.tree.addPickRole": "Pick a role",
     "org.access.tree.addFailed": "Couldn't add them. Nothing was changed.",
     "org.access.tree.newProject": "New project",
     "org.access.tree.newLanguage": "Add a language to {name}",
@@ -169,9 +208,11 @@ export const org = defineNamespace({
     "org.access.give.personLabel": "Person",
     "org.access.give.roleLabel": "Role",
     "org.access.give.placeLabel": "Place",
-    "org.access.give.personSearch": "Search people or type an email",
+    "org.access.give.personSearch": "Type a name, username or email",
     "org.access.give.placeSearch": "Search places",
-    "org.access.give.noPeople": "No one matches. Type a full email address to invite them.",
+    "org.access.give.noPeople": "No one matches. Type their exact username, or an email address to invite them.",
+    "org.access.give.outsidePeople": "Other people on Aquilla",
+    "org.access.give.outsideError": "Couldn't look up that username. Try again in a moment.",
     "org.access.give.noPlaces": "No places match",
     "org.access.give.noRoles": "No role you can give fits this place",
     "org.access.give.inviteEmail": "Invite {email}",
@@ -185,6 +226,11 @@ export const org = defineNamespace({
     "org.access.give.reset.not_offered": "{role} isn't a role on a {place}, so the role was cleared.",
     "org.access.give.reset.above_cap": "{role} is above your own role there ({cap}), so the role was cleared.",
     "org.access.give.reset.above_invite_cap": "An invitation carries at most {cap}, so the role was cleared.",
+    // -- AQU-2880: the invitation cap, said out loud instead of silently lowering the picked role --
+    "org.access.give.inviteCap": "An invitation carries at most {cap}.",
+    "org.access.give.inviteCapAfterAccept": "To give {role}, change their role once they've accepted.",
+    "org.access.give.roleNeedsAccount": "An invitation can't carry this role",
+    "org.access.give.maintainerElsewhere": "Maintainer is given on the organization or a team, not here.",
     "org.access.give.whatChanges": "What changes",
     "org.access.give.previewIdle": "Choose a person, a role and a place to see what changes.",
     "org.access.give.previewLoading": "Checking what changes…",
@@ -368,17 +414,20 @@ export const org = defineNamespace({
     "org.egress.options.audioMode": "Audio export mode",
     "org.egress.options.audio.none.description": "No audio in the export.",
     "org.egress.options.audio.separate.label": "Every clip separately",
-    "org.egress.options.audio.separate.description": "One audio file per cell recording.",
+    // AQU-2488 (review, Nov 9): true again now that every export is what
+    // Play plays.
+    "org.egress.options.audio.separate.description":
+      "One audio file per recording, with a list of where each sits. Lines voiced together share their recording’s file.",
     "org.egress.options.audio.file.label": "One clip per file",
-    "org.egress.options.audio.file.description": "All of a file’s recordings joined in document order.",
+    "org.egress.options.audio.file.description": "Each file as it plays: every track, on the file’s own timing.",
     "org.egress.options.audio.voice.label": "One clip per voice",
     "org.egress.options.audio.voice.description": "Each voice’s recordings joined together, no gaps.",
     "org.egress.options.audio.timeline.label": "Voice timeline stems (silence while others speak)",
     "org.egress.options.audio.timeline.description": "One aligned track per voice; all tracks share the file’s timeline.",
-    // AQU-1575: the broadcast deliverable LOTE's vendor asked for, by name.
+    // AQU-1575: the file format a broadcast studio asks for, by name.
     "org.egress.options.audioWav": "Convert every clip to WAV (16-bit, 48 kHz, mono)",
     "org.egress.options.audioWavDescription":
-      "For broadcast delivery. Off copies each clip as it was saved, which may be compressed or at a lower sample rate.",
+      "For broadcast delivery. Off, a clip that plays whole at its recorded level is copied as it was saved, which may be compressed or at a lower sample rate; one that is trimmed, cut, has its own volume or fades, would pass full volume, or has damaged samples is written as WAV either way.",
     "org.egress.options.useCache": "Reuse cached exports for unchanged projects",
     "org.egress.options.empty":
       "These options would export nothing — pick a language lane, an audio mode, or source documents.",
@@ -778,7 +827,6 @@ export const org = defineNamespace({
     "org.projectOverview.inactiveBadge": "Inactive",
     // "Restore" → common.restore (identical text)
     "org.projectOverview.moreActionsAria": "More actions",
-    "org.projectOverview.downloadDeliverable": "Download deliverable",
     "org.projectOverview.markAsActive": "Mark as active",
     "org.projectOverview.markAsInactive": "Mark as inactive",
     "org.projectOverview.archive": "Archive",
@@ -906,6 +954,8 @@ export const org = defineNamespace({
     // that read like the project's roster, while the card only ever lists
     // open assignments. The roster is the Members card below it.
     "org.projectOverview.teamAssignmentsTitle": "Team assignments",
+    // A failed read must not look like an empty list. Paired with common.retry.
+    "org.projectOverview.teamAssignmentsLoadError": "Couldn't load team assignments.",
     "org.projectOverview.noOpenAssignments": "No open assignments in this project yet.",
     // AQU-2479: under that empty state, so "no assignments" is never read as
     // "no team". Opens the Members card, which is the actual roster.
@@ -913,7 +963,6 @@ export const org = defineNamespace({
     "org.projectOverview.openAssignmentsStat": "{count} open · {percent}",
     "org.projectOverview.viewActivityAria": "View activity for {username}",
     "org.projectOverview.hide": "Hide",
-    "org.projectOverview.noFilesToExport": "This project has no files to export yet.",
     "org.projectOverview.archiveForbidden": "Only owners can archive a project.",
     "org.projectOverview.restoreForbidden": "Only owners can restore a project.",
     "org.projectOverview.loadingVerses": "Loading verses…",
@@ -1158,6 +1207,7 @@ export const org = defineNamespace({
     "org.overviewLaneTable.openAction": "Open",
     "org.overviewLaneTable.staffAction": "Staff…",
     "org.overviewLaneTable.addLanguageAction": "Add language lane",
+    "org.overviewLaneTable.manageLanguagesAction": "Manage language lanes",
     "org.overviewLaneTable.archivedGroup": "Archived ({count})",
     "org.overviewLaneTable.archivedBadge": "Archived",
 
@@ -1328,7 +1378,6 @@ export const org = defineNamespace({
     "org.memberLaneScopeEditor.editScopesAriaLabel":
       "Edit {username}'s language lane scopes on this project",
     "org.memberLaneScopeEditor.scopesHeading": "{username}'s scopes",
-    "org.memberLaneScopeEditor.unscopedFullAccess": "Unscoped — full access",
     "org.memberLaneScopeEditor.languagesLegend": "Language lanes they can work in",
     "org.memberLaneScopeEditor.mainLanguageFallback": "Main language",
     "org.memberLaneScopeEditor.unknownLane": "{lane} (not a language lane in this project)",
@@ -1340,8 +1389,10 @@ export const org = defineNamespace({
     // so the inspector reports the grants rather than claiming "full access".
     "org.memberLaneScopeEditor.grantsLegend": "Language lanes they can read",
     "org.memberLaneScopeEditor.laneNoAccess": "no access",
-    "org.memberLaneScopeEditor.grantGapWarning":
-      "This member is unscoped, but doesn't have a grant for every language lane. The language lanes marked “no access” read as empty for them.",
+    // AQU-2355: "unscoped" described the retired "every lane, forever" meaning.
+    "org.memberLaneScopeEditor.laneGapWarning":
+      "This member has no grant on some language lanes. The language lanes marked " +
+      "“no access” read as empty for them.",
     "org.memberLaneScopeEditor.grantAllButton": "Grant all current language lanes",
     "org.memberLaneScopeEditor.grantAllHint": "Takes effect for them within 15 minutes, or on their next sign-in.",
     "org.memberLaneScopeEditor.visibleByRole":
@@ -1685,6 +1736,14 @@ export const org = defineNamespace({
     "org.switcher.guestRole": "Guest",
     // Tag on the caller's own personal workspace row (pinned first; replaces the Owner role).
     "org.switcher.personalWorkspace": "Personal",
+    // AQU-2886: pinning an organization to the top of the switcher. The two
+    // commands are a right-click menu item and the accessible name of the pin
+    // control on the row; the group label heads the pinned section.
+    "org.switcher.pinToTop": "Pin to top",
+    "org.switcher.unpin": "Unpin",
+    "org.switcher.pinnedGroupLabel": "Pinned",
+    "org.switcher.pinAriaLabel": "Pin {org} to the top",
+    "org.switcher.unpinAriaLabel": "Unpin {org}",
     // Platform-admin chip on viaPlatformAdmin rows → org.orgSidebar.admin (identical text)
     // "All projects" → org.switcher.allProjects (identical text)
     // "Retry loading organizations" aria-label → org.switcher.retryOrganizationsAriaLabel (identical text)
@@ -1716,6 +1775,7 @@ export const org = defineNamespace({
     "org.restoreProject.dialogTitle": "Restore project",
     "org.restoreProject.dialogBody":
       "Everyone who had access to this project before will have access again.",
+    "org.projectOverview.translationProgress": "Translation progress by language",
     "org.projectOverview.filterProgressByLanguageAriaLabel": "Filter progress by language lane",
     // ── AQU-1092…1098: the plan board ──────────────────────────────────
     // Copy is deliberately unit-agnostic. A planning unit is a Bible book in
@@ -1795,8 +1855,13 @@ export const org = defineNamespace({
     // setting that counts more cells, a line added, an edit that un-validated
     // one. It stays done (that is a person's call); this says what came back.
     "org.projectOverview.plan.markedDoneWithWork": "Marked done \u00b7 {work}",
-    "org.projectOverview.plan.doneBelowFullNudge":
-      "Validated is at {validated}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
+    // AQU-2498 (review, Nov 9): the same pause, naming the half that is short.
+    "org.projectOverview.plan.doneShortText":
+      "Text validated is at {validated}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
+    "org.projectOverview.plan.doneShortAudio":
+      "Audio validated is at {validated}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
+    "org.projectOverview.plan.doneShortBoth":
+      "Text validated is at {text}%, audio at {audio}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
     "org.projectOverview.plan.progress": "Progress",
     "org.projectOverview.plan.lastActivity": "Last activity {when}.",
     "org.projectOverview.plan.noActivity": "No activity yet.",
@@ -2095,6 +2160,112 @@ export const org = defineNamespace({
     "org.access.person.history.removed": "{by} removed {role} at {path}",
     "org.access.person.history.removedNoActor": "{role} at {path} was removed",
 
+    // -- Organization-level Files ("One tree"): folders, files, project chips --
+    // Note: "Files" → nav.dock.filesTab, "Add" → common.add, "Done" → common.done,
+    // "Cancel" → common.cancel, "Show {count} more" → common.listShowMore,
+    // "Upload files" → importExport.landing.upload.title,
+    // "New folder" / "Folder name" / "Create folder" / "from {name}" → org.access.tree.*,
+    // "Undo" → editor.history.undoThis, "Google Drive" → importExport.landing.gdrive.title,
+    // "Reconnect" → langquest.wizard.reconnect, "Try again" → auth.join.tryAgain.
+    "org.files.connectFolder": "Connect a folder",
+    "org.files.searchPlaceholder": "Search files",
+    "org.files.noMatches": "No files match your search.",
+    "org.files.loadError": "Couldn't load organization files.",
+    "org.files.forbidden": "You don't have access to organization files.",
+    "org.files.emptyTitle": "No files yet",
+    "org.files.emptyBody": "Upload files, or connect a folder from Google Drive, Dropbox or your computer. Then choose which projects use them.",
+    "org.files.adminsOnly": "Admins only",
+    "org.files.folderSettings": "Folder settings",
+    "org.files.lostConnection": "Lost connection",
+    "org.files.reconnected": "Reconnected {name}",
+    "org.files.moveLabel": "Move {name}",
+    "org.files.moveTo": "Move to",
+    "org.files.noOtherFolders": "No other folders",
+    "org.files.folderFailed": "Couldn't create folder.",
+    "org.files.uploadSuccess": "Uploaded {name}",
+    "org.files.uploadFailed": "Couldn't upload {name}.",
+    "org.files.provider.dropbox": "Dropbox",
+    "org.files.provider.box": "Box",
+    "org.files.provider.local_folder": "Local folder",
+    "org.files.drag.dropOnFolder": "Drop on a folder",
+    "org.files.drag.alreadyHere": "Already here",
+    "org.files.drag.moveTo": "Move to {name}",
+    "org.files.refuse.connectedChild": "Organized in {source}. Move it there.",
+    "org.files.refuse.cycle": "Can't go inside itself.",
+    "org.files.refuse.connectedTarget": "Add files to this folder in {source}.",
+    "org.files.moved": "Moved to {place}.",
+    "org.files.movedNowUsed": "Moved to {place}. Now used in {projects}.",
+    "org.files.movedNoLongerUsed": "Moved to {place}. No longer used in {projects}.",
+    "org.files.movedBoth": "Moved to {place}. Now used in {added}. No longer used in {lost}.",
+    "org.files.moveFailed": "Couldn't move {name}.",
+    "org.files.useInProjects": "Use in projects",
+    "org.files.projectsUsing": "Projects using {name}: {projects}",
+    "org.files.noneAddedHere": "none added here",
+    "org.files.folderIncludesFuture": "Includes files added to this folder later.",
+    "org.files.noProjects": "No projects in this organization yet.",
+    "org.files.projectToggleFailed": "Couldn't update project assignment.",
+    "org.files.settings.connectedTo": "Connected to",
+    "org.files.settings.sourceAquilla": "Aquilla",
+    "org.files.settings.saveBack": "Save translations back to this folder",
+    "org.files.settings.pathPreview": "translations / {language} / {file}",
+    "org.files.settings.languageExample": "French",
+    "org.files.settings.fileNameFallback": "file name",
+    "org.files.settings.adminsOnly": "Only admins can see this folder",
+    "org.files.settings.saveFailed": "Couldn't save folder settings.",
+    "org.files.connectDialog.body": "Live folder connections for Google Drive, Dropbox and local folders are coming next. For now, upload files or organize them into folders here and choose which projects use them.",
+    "org.files.showArchived": "Show archived ({count})",
+    "org.files.archivedBadge": "Archived",
+    "org.files.archivedToast": "Archived {name}.",
+    "org.files.restoredToast": "Restored {name}.",
+    "org.files.archiveFailed": "Couldn't update archive status for {name}.",
+    "org.files.replaceSuccess": "Uploaded version {version} of {name}.",
+    "org.files.replaceSuccessSummary": "Uploaded version {version} of {name} (+{added} added, ~{updated} changed, -{removed} removed).",
+    "org.files.replaceFailed": "Couldn't upload new version for {name}.",
+    "org.files.versionOption": "v{version} · {user} · {when}",
+    "org.files.download": "Download",
+    "org.files.details.uploadedByWhen": "Uploaded by {user} · {when}",
+    "org.files.details.previewSource": "Preview source",
+    "org.files.details.replaceFile": "Replace file",
+    "org.files.details.archive": "Archive",
+    "org.files.details.projectExportsHeading": "Project exports",
+    "org.files.details.noProjectExports": "Assign this file to a project to preview its translations.",
+    "org.files.details.previewExport": "Preview export",
+    "org.files.details.versionHistoryHeading": "Version history",
+    "org.files.details.versionsError": "Couldn't load version history.",
+    "org.files.details.noVersions": "No versions recorded yet.",
+    "org.files.details.currentVersion": "Current",
+    "org.files.details.initialVersion": "Initial version",
+    "org.files.details.viewDiff": "View diff",
+    "org.files.diff.title": "Changes in {name}",
+    "org.files.diff.fromVersion": "Compare from version",
+    "org.files.diff.toVersion": "Compare to version",
+    "org.files.diff.loading": "Comparing versions…",
+    "org.files.diff.error": "Couldn't compare these versions.",
+    "org.files.diff.changedCount": "{count} changed",
+    "org.files.diff.addedCount": "{count} added",
+    "org.files.diff.removedCount": "{count} removed",
+    "org.files.diff.sizeDelta": "{delta} size",
+    // "All" filter tab → org.orgHome.statusFilter.all (same resting filter value)
+    "org.files.diff.binaryUnavailable": "Text diff isn't available for this file type.",
+    "org.files.diff.noChanges": "Both versions are identical.",
+    "org.files.diff.noTextChanges": "File bytes changed, with no extractable text differences.",
+    "org.files.diff.unchangedShort": "Identical",
+    "org.files.diff.noTextChangesShort": "No text changes",
+    "org.files.preview.targetLabel": "Preview source or project export",
+    "org.files.preview.sourceVersion": "Source (v{version})",
+    "org.files.preview.projectExport": "{project}",
+    "org.files.preview.modeLabel": "Preview mode",
+    "org.files.preview.roundTrip": "Round-trip preview",
+    "org.files.preview.plain": "Plain preview",
+    "org.files.preview.translatedProgress": "{translated} / {total} translated",
+    "org.files.preview.notLinkedYet": "Not translated in {project} yet — showing source",
+    "org.files.preview.error": "Couldn't load preview.",
+    "org.files.preview.unsupported": "Preview isn't available for this file type. Use Download to inspect it.",
+    "org.files.searchProjects": "Filter projects…",
+    "org.files.linkedToProject": "Added {file} to {project}.",
+    "org.files.linkedManyToProject": "Added {count} files to {project}.",
+    "org.files.linkToProjectFailed": "Added to project list, but couldn't import: {files}.",
+
   },
   context: {
     _context: {
@@ -2102,6 +2273,57 @@ export const org = defineNamespace({
         "Organizations, teams, members and invitations — the permanent chrome above a project: the org switcher, breadcrumb trail, member and team management, invite flows and permission surfaces. Most of these strings sit in a narrow header or sidebar that is on screen on every route, so they compete for horizontal space with the project's own content.",
     },
     keys: {
+      "org.accounts.create.open": {
+        description: "Button in the header of the People & access page, for organization Maintainers and Owners. Opens a dialog that creates a new user account for a team member (username, email, role). Different from inviting: the person does not sign up themselves.",
+      },
+      "org.accounts.create.description": {
+        description: "Explains what creating an account does, under the dialog title.",
+        placeholders: { org: "The organization's name; not translated." },
+      },
+      "org.accounts.create.doneTitle": {
+        description: "Dialog title after the account was created.",
+        placeholders: { username: "The new account's username; not translated." },
+      },
+      "org.accounts.create.doneSent": {
+        description: "Confirmation after the account was created and the email with the set-password link was sent.",
+        placeholders: { org: "The organization's name; not translated.", email: "The new member's email address." },
+      },
+      "org.accounts.create.doneNotSent": {
+        description: "Shown instead of the confirmation when the account was created but the email could not be sent. A 'Get a link' button follows.",
+        placeholders: { email: "The new member's email address." },
+      },
+      "org.accounts.create.getLink": {
+        description: "Button that opens the reset-password dialog for the account just created, so the creator can copy a set-password link.",
+      },
+      "org.accounts.rescue.open": {
+        description: "Small button on a person's row in the People roster, shown only for accounts this organization created. Opens a dialog that creates a link for choosing a new password. Keep it short.",
+      },
+      "org.accounts.rescue.openAriaLabel": {
+        description: "Accessible name of that button.",
+        placeholders: { name: "The person's name; not translated." },
+      },
+      "org.accounts.rescue.title": {
+        description: "Title of the dialog that confirms creating a set-password link for someone else's account.",
+        placeholders: { username: "The account's username; not translated." },
+      },
+      "org.accounts.rescue.doneSent": {
+        description: "After the link was created and emailed to the account's holder.",
+        placeholders: { email: "The account holder's email address, or the phrase from org.accounts.rescue.theirAddress when it is not shown." },
+      },
+      "org.accounts.rescue.doneNotSent": {
+        description: "After the link was created but the email could not be sent.",
+        placeholders: { email: "The account holder's email address, or the phrase from org.accounts.rescue.theirAddress." },
+      },
+      "org.accounts.rescue.theirAddress": {
+        description: "Stands in for an email address inside org.accounts.rescue.doneSent / doneNotSent when the address is not shown to this viewer. Lower case, mid-sentence.",
+      },
+      "org.accounts.rescue.linkHint": {
+        description: "Above the copyable set-password link.",
+        placeholders: { username: "The account's username; not translated." },
+      },
+      "org.accounts.passwordNotSet": {
+        description: "Small badge on a person's row in the People roster: the organization created this account and the person has not chosen a password yet, so they have never signed in.",
+      },
       "org.access.tree.kindFolder": {
         description: "Small grey label after a folder's name in the People & access tree. A folder groups projects inside an organization (stored as a team). Lower case, one word if possible.",
       },
@@ -2188,6 +2410,9 @@ export const org = defineNamespace({
       "org.access.tree.addAs": {
         description: "The add-person popover's confirm button. {role} is the localized role name picked above it, e.g. \"Add as Contributor\".",
         placeholders: { role: "Localized role name, e.g. Contributor." },
+      },
+      "org.access.tree.addPickRole": {
+        description: "AQU-2880: the add-person popover's confirm button while no role is chosen, so it reads as an instruction rather than a bare noun. The button is disabled in this state. Short.",
       },
       "org.access.tree.addFailed": {
         description: "Error under the add-person popover when the grant could not be saved.",
@@ -2494,6 +2719,12 @@ export const org = defineNamespace({
         description: "AQU-2321: a removal of several grants stopped partway; removals are separate requests and are not undone.",
         placeholders: { done: "How many grants were removed.", total: "How many the dialog tried to remove." },
       },
+      "org.access.give.outsidePeople": {
+        description: "Give access person list: heading of the last group, accounts matching the typed username that are not on this organization's list of people.",
+      },
+      "org.access.give.outsideError": {
+        description: "Give access person list: the search for accounts outside the organization failed, so no claim is made that nobody matches.",
+      },
       "org.access.give.inviteEmail": {
         description: "AQU-2320: Give access person list item that turns a typed email address into an invitation.",
         placeholders: { email: "The typed email address; never translated." },
@@ -2519,6 +2750,20 @@ export const org = defineNamespace({
       "org.access.give.reset.above_invite_cap": {
         description: "AQU-2320: notice when an invitation clears a role above what an invitation may carry.",
         placeholders: { cap: "Localized label of the highest role an invitation carries there." },
+      },
+      "org.access.give.inviteCap": {
+        description: "AQU-2880: first sentence of the line under the role list of the add-person popover and the Give access dialog when the chosen person is an email invitation. States the highest role an invitation carries at this kind of place. Followed in the same paragraph by org.access.give.inviteCapAfterAccept.",
+        placeholders: { cap: "Localized label of the highest role an invitation carries there, e.g. \"Contributor\"." },
+      },
+      "org.access.give.inviteCapAfterAccept": {
+        description: "AQU-2880: second sentence of that line — the way to give a role an invitation cannot carry, namely changing the person's role once they have accepted the invitation. Follows either org.access.give.inviteCap or org.access.give.reset.above_invite_cap in the same paragraph.",
+        placeholders: { role: "Localized label(s) of the role(s) an invitation cannot carry there, comma-separated, e.g. \"Project Lead\"." },
+      },
+      "org.access.give.roleNeedsAccount": {
+        description: "AQU-2880: reason shown in place of the one-line summary under a role in the add-person popover's role list when that role is disabled because the chosen person is an email invitation rather than an existing account. Short.",
+      },
+      "org.access.give.maintainerElsewhere": {
+        description: "AQU-2880: hint under the role list of the add-person popover on a project or a language, telling the user that the Maintainer role is granted on the organization row or a team row, since people look for it here and a project does not offer it.",
       },
       "org.access.give.redundant": {
         description: "AQU-2320: What changes line when the person already holds this role or more at the place.",
@@ -2716,7 +2961,9 @@ export const org = defineNamespace({
         description:
           "Help text under the convert-to-WAV checkbox in Data egress: the WAV files are for broadcast " +
           "delivery, and leaving the box unchecked keeps each clip as it was saved, which can mean a " +
-          "compressed file or a lower sample rate.",
+          "compressed file or a lower sample rate, unless the clip is changed in the export anyway " +
+          "(trimmed, cut, its own volume or fades, turned down so it does not pass full volume, or " +
+          "damaged samples silenced).",
       },
       "org.egress.results.projectStatus": {
         description: "Live export progress line for one project in a multi-project organization export.",
@@ -2778,6 +3025,16 @@ export const org = defineNamespace({
       "org.switcher.searchFailed": {
         description:
           "Empty-state copy in the org switcher when a server-side organization search failed. Distinct from the member-list load failure, which replaces the whole switcher with a retry affordance.",
+      },
+      "org.switcher.pinAriaLabel": {
+        description:
+          "AQU-2886: accessible name for the pin control on an org-switcher row, which lifts that organization into the pinned section at the top of the list. {org} is the organization's own name — never translated. The visible right-click menu item for the same action is org.switcher.pinToTop.",
+        placeholders: { org: "The organization's name, as it is shown on the row." },
+      },
+      "org.switcher.unpinAriaLabel": {
+        description:
+          "AQU-2886: accessible name for the same control on a row that is already pinned; pressing it returns the organization to its alphabetical place. {org} is the organization's own name — never translated.",
+        placeholders: { org: "The organization's name, as it is shown on the row." },
       },
       "org.laneChips.tooltip": {
         description:
@@ -4131,6 +4388,9 @@ export const org = defineNamespace({
         placeholders: { chapter: "The chapter's reference label, e.g. '3' — not translated." },
         maxLength: 10,
       },
+      "org.projectOverview.translationProgress": {
+        description: "Heading for the project overview card showing translation and validation progress by target language.",
+      },
       "org.projectOverview.filterProgressByLanguageAriaLabel": {
         description:
           "Accessible name for the segmented All/per-lane tabs that filter the Progress card's stats by target language, shown only when the project has more than one lane.",
@@ -4335,9 +4595,23 @@ export const org = defineNamespace({
           work: "What is left, already translated: one or two shortfall terms, e.g. '6 cells to translate' or '2 to translate \u00b7 3 to validate'.",
         },
       },
-      "org.projectOverview.plan.doneBelowFullNudge": {
-        description: "Shown when marking a unit done whose validated share is under 100%. Informative, not blocking — the mark is a judgment the numbers cannot make.",
-        placeholders: { validated: "Percent validated — a number." },
+      "org.projectOverview.plan.doneShortText": {
+        description:
+          "Shown on the plan's details panel when someone presses Mark done on a unit whose TEXT is not all validated, in a language where text counts toward done. Informative, not blocking — the mark is a judgment the numbers cannot make. 'The bars' are the TXT and AUD progress bars above it.",
+        placeholders: { validated: "Percent of the unit's lines whose text is validated — a number." },
+      },
+      "org.projectOverview.plan.doneShortAudio": {
+        description:
+          "The same note as doneShortText, for a unit whose RECORDINGS are not all validated (approved), in a language where audio counts toward done.",
+        placeholders: { validated: "Percent of the unit's lines whose recording is validated — a number." },
+      },
+      "org.projectOverview.plan.doneShortBoth": {
+        description:
+          "The same note as doneShortText, for a unit in a Text and audio language where both its text and its recordings are short.",
+        placeholders: {
+          text: "Percent of the unit's lines whose text is validated — a number.",
+          audio: "Percent of the unit's lines whose recording is validated — a number.",
+        },
       },
       "org.projectOverview.plan.progress": {
         description: "Section label above the four progress bars.",
@@ -5018,6 +5292,212 @@ export const org = defineNamespace({
       "org.access.person.history.removedNoActor": {
         description: "AQU-2323: history entry for a removed grant when who removed it is not recorded.",
         placeholders: { role: "Localized role label.", path: "Scope breadcrumb; never translated." },
+      },
+      "org.files.connectFolder": { description: "Add-menu item and empty-state button on the organization Files page to connect an external folder." },
+      "org.files.searchPlaceholder": { description: "Search input placeholder and aria-label on the organization Files tree." },
+      "org.files.noMatches": { description: "Shown inside the organization Files tree when search matches nothing." },
+      "org.files.loadError": { description: "Error heading shown when organization files fail to load." },
+      "org.files.forbidden": { description: "Permission-denied message shown when the viewer cannot access organization files." },
+      "org.files.emptyTitle": { description: "Empty-state card heading on the organization Files page." },
+      "org.files.emptyBody": { description: "Empty-state explanation under No files yet on the organization Files page." },
+      "org.files.adminsOnly": { description: "Tooltip and aria-label on the padlock icon beside an admins-only organization folder." },
+      "org.files.folderSettings": { description: "Accessible label on the settings button next to a connected organization folder." },
+      "org.files.lostConnection": { description: "Inline status label beside a connected folder that lost access." },
+      "org.files.reconnected": {
+        description: "Toast shown after reconnecting a connected folder.",
+        placeholders: { name: "Folder name." },
+      },
+      "org.files.moveLabel": {
+        description: "Accessible label on the drag grip and Move menu trigger of a file or folder row.",
+        placeholders: { name: "File or folder name." },
+      },
+      "org.files.moveTo": { description: "Heading inside the keyboard/click Move-to menu on an organization file or folder." },
+      "org.files.noOtherFolders": { description: "Disabled menu item shown when no other folder destinations exist for moving an item." },
+      "org.files.folderFailed": { description: "Error message shown when creating a new folder in organization Files fails." },
+      "org.files.uploadSuccess": {
+        description: "Toast shown after uploading a file to organization Files.",
+        placeholders: { name: "Uploaded file name." },
+      },
+      "org.files.uploadFailed": {
+        description: "Error toast shown when uploading a file to organization Files fails.",
+        placeholders: { name: "Uploaded file name." },
+      },
+      "org.files.provider.dropbox": { description: "Provider name shown beside a connected Dropbox folder." },
+      "org.files.provider.box": { description: "Provider name shown beside a connected Box folder." },
+      "org.files.provider.local_folder": { description: "Provider label shown beside a connected local folder on this computer." },
+      "org.files.drag.dropOnFolder": { description: "Drag ghost hint while dragging outside a valid drop target." },
+      "org.files.drag.alreadyHere": { description: "Drag ghost hint when hovering the item's current parent folder." },
+      "org.files.drag.moveTo": {
+        description: "Drag ghost hint while hovering a valid destination folder.",
+        placeholders: { name: "Destination folder name or Files." },
+      },
+      "org.files.refuse.connectedChild": {
+        description: "Refusal hint/toast when trying to move an item organized inside a connected source folder.",
+        placeholders: { source: "Connected source name (e.g. Google Drive)." },
+      },
+      "org.files.refuse.cycle": { description: "Refusal hint when trying to drop a folder into itself or a subfolder." },
+      "org.files.refuse.connectedTarget": {
+        description: "Refusal hint/toast when trying to drop an item into a connected external folder.",
+        placeholders: { source: "Connected source name (e.g. Google Drive)." },
+      },
+      "org.files.moved": {
+        description: "Toast shown after moving an item when no project assignments changed.",
+        placeholders: { place: "Destination folder name or Files." },
+      },
+      "org.files.movedNowUsed": {
+        description: "Toast shown after moving an item into a folder that gives new project assignments.",
+        placeholders: { place: "Destination folder name or Files.", projects: "Comma-separated project names." },
+      },
+      "org.files.movedNoLongerUsed": {
+        description: "Toast shown after moving an item out of a folder that removes project assignments.",
+        placeholders: { place: "Destination folder name or Files.", projects: "Comma-separated project names." },
+      },
+      "org.files.movedBoth": {
+        description: "Toast shown after moving an item between folders when some projects are gained and others are lost.",
+        placeholders: {
+          place: "Destination folder name or Files.",
+          added: "Comma-separated gained project names.",
+          lost: "Comma-separated lost project names.",
+        },
+      },
+      "org.files.moveFailed": {
+        description: "Error toast shown when moving an organization file or folder fails.",
+        placeholders: { name: "File or folder name." },
+      },
+      "org.files.useInProjects": { description: "Heading of the popover where a file or folder is attached to projects." },
+      "org.files.projectsUsing": {
+        description: "Accessible label on the row button that opens project assignments.",
+        placeholders: { name: "File or folder name.", projects: "Project names or none-added message." },
+      },
+      "org.files.noneAddedHere": { description: "Accessible fallback snippet when no projects are attached directly at this row." },
+      "org.files.folderIncludesFuture": { description: "Helper note under the project checklist when editing a folder." },
+      "org.files.noProjects": { description: "Shown inside the Use-in-projects popover when the organization has no active projects." },
+      "org.files.projectToggleFailed": { description: "Error toast shown when attaching or detaching a project fails." },
+      "org.files.settings.connectedTo": { description: "Field label above the connected provider name in Folder settings." },
+      "org.files.settings.sourceAquilla": { description: "Provider fallback label when a folder lives directly in Aquilla." },
+      "org.files.settings.saveBack": { description: "Checkbox label in Folder settings to export translations back into the connected folder." },
+      "org.files.settings.pathPreview": {
+        description: "Example output path shown below the save-back checkbox in Folder settings.",
+        placeholders: { language: "Example language/project name.", file: "Example file name inside the folder." },
+      },
+      "org.files.settings.languageExample": { description: "Example language name used in the Folder settings output path preview." },
+      "org.files.settings.fileNameFallback": { description: "Fallback placeholder filename shown when the folder has no files yet." },
+      "org.files.settings.adminsOnly": { description: "Checkbox label in Folder settings restricting folder visibility to org admins." },
+      "org.files.settings.saveFailed": { description: "Error toast shown when saving folder settings fails." },
+      "org.files.connectDialog.body": { description: "Body text in the Connect-a-folder dialog explaining live folder support and current options." },
+      "org.files.showArchived": {
+        description: "Toolbar toggle button showing how many archived files can be revealed.",
+        placeholders: { count: "Number of archived files." },
+      },
+      "org.files.archivedBadge": { description: "Badge shown on archived file rows when Show archived is active." },
+      "org.files.archivedToast": {
+        description: "Toast confirmation after archiving a file.",
+        placeholders: { name: "The file name." },
+      },
+      "org.files.restoredToast": {
+        description: "Toast confirmation after restoring an archived file.",
+        placeholders: { name: "The file name." },
+      },
+      "org.files.archiveFailed": {
+        description: "Error toast when archiving or restoring a file fails.",
+        placeholders: { name: "The file name." },
+      },
+      "org.files.replaceSuccess": {
+        description: "Toast confirmation after uploading a replacement version of a file.",
+        placeholders: { version: "Version number.", name: "File name." },
+      },
+      "org.files.replaceSuccessSummary": {
+        description: "Toast confirmation after uploading a replacement version, including diff summary counts.",
+        placeholders: { version: "Version number.", name: "File name.", added: "Added units.", updated: "Changed units.", removed: "Removed units." },
+      },
+      "org.files.replaceFailed": {
+        description: "Error toast when uploading a replacement version fails.",
+        placeholders: { name: "File name." },
+      },
+      "org.files.versionOption": {
+        description: "Select option formatting for a historical file version.",
+        placeholders: { version: "Version number.", user: "Uploader name.", when: "Relative upload time." },
+      },
+      "org.files.download": { description: "Button to download the previewed file or exported document." },
+      "org.files.details.uploadedByWhen": {
+        description: "Metadata line inside an expanded file row showing who uploaded the latest version and when.",
+        placeholders: { user: "Uploader name.", when: "Relative upload time." },
+      },
+      "org.files.details.previewSource": { description: "Button inside an expanded file row to preview the source file." },
+      "org.files.details.replaceFile": { description: "Button inside an expanded file row to upload a new version replacing the file." },
+      "org.files.details.archive": { description: "Button inside an expanded file row to archive the file." },
+      "org.files.details.projectExportsHeading": { description: "Section heading inside an expanded file row listing per-project primary export previews." },
+      "org.files.details.noProjectExports": { description: "Empty state text when no projects currently use this file." },
+      "org.files.details.previewExport": { description: "Action button beside a project chip to preview its Lane 0 export." },
+      "org.files.details.versionHistoryHeading": { description: "Section heading inside an expanded file row above the version history list." },
+      "org.files.details.versionsError": { description: "Error text when loading version history fails." },
+      "org.files.details.noVersions": { description: "Empty state text when a file has no version history entries yet." },
+      "org.files.details.currentVersion": { description: "Label marking the active head version in the version history list." },
+      "org.files.details.initialVersion": { description: "Label shown beside v1 in the version history list." },
+      "org.files.details.viewDiff": { description: "Button on a version history row to open the diff dialog for that version." },
+      "org.files.diff.title": {
+        description: "Dialog title when inspecting differences between versions of a file.",
+        placeholders: { name: "File name." },
+      },
+      "org.files.diff.fromVersion": { description: "Accessible label for the base version selector in the diff dialog." },
+      "org.files.diff.toVersion": { description: "Accessible label for the target version selector in the diff dialog." },
+      "org.files.diff.loading": { description: "Loading state message while computing a version diff." },
+      "org.files.diff.error": { description: "Error state message when version diff loading or parsing fails." },
+      "org.files.diff.changedCount": {
+        description: "Badge and filter tab showing how many units were changed.",
+        placeholders: { count: "Count of changed units." },
+      },
+      "org.files.diff.addedCount": {
+        description: "Badge and filter tab showing how many units were added.",
+        placeholders: { count: "Count of added units." },
+      },
+      "org.files.diff.removedCount": {
+        description: "Badge and filter tab showing how many units were removed.",
+        placeholders: { count: "Count of removed units." },
+      },
+      "org.files.diff.sizeDelta": {
+        description: "Badge showing the byte size difference between two file versions.",
+        placeholders: { delta: "Formatted byte delta such as +4.0 KB." },
+      },
+      "org.files.diff.binaryUnavailable": { description: "Notice shown in the diff dialog for binary formats that do not support unit-level text diffs." },
+      "org.files.diff.noChanges": { description: "Message when two versions are byte-for-byte identical." },
+      "org.files.diff.noTextChanges": { description: "Message when file bytes changed without changing extracted text units." },
+      "org.files.diff.unchangedShort": { description: "Short badge label in version history when two versions are identical." },
+      "org.files.diff.noTextChangesShort": { description: "Short badge label in version history when extracted text did not change." },
+      "org.files.preview.targetLabel": { description: "Accessible label for the source/project switcher in the preview dialog." },
+      "org.files.preview.sourceVersion": {
+        description: "Option label in the preview switcher representing the source upload at a specific version.",
+        placeholders: { version: "Version number." },
+      },
+      "org.files.preview.projectExport": {
+        description: "Option label in the preview switcher representing a project's primary target export.",
+        placeholders: { project: "Project name." },
+      },
+      "org.files.preview.modeLabel": { description: "Accessible label for toggling between Round-trip preview and Plain preview." },
+      "org.files.preview.roundTrip": { description: "Tab label for round-trip layout/format preview." },
+      "org.files.preview.plain": { description: "Tab label for plain HTML reading preview." },
+      "org.files.preview.translatedProgress": {
+        description: "Progress badge showing translated cell count in the primary target language for a project export preview.",
+        placeholders: { translated: "Number of translated cells.", total: "Total active cells." },
+      },
+      "org.files.preview.notLinkedYet": {
+        description: "Badge shown when a file is assigned to a project in org files but has not yet been imported/translated in that project.",
+        placeholders: { project: "Project name." },
+      },
+      "org.files.preview.error": { description: "Error text when loading the file preview fails." },
+      "org.files.preview.unsupported": { description: "Message shown when a file type has no inline preview." },
+      "org.files.searchProjects": { description: "Placeholder inside the searchable Use in projects combobox." },
+      "org.files.linkedToProject": {
+        description: "Toast confirmation after adding and importing one org file into a project.",
+        placeholders: { file: "The file name.", project: "The project name." },
+      },
+      "org.files.linkedManyToProject": {
+        description: "Toast confirmation after adding and importing multiple org files from a folder into a project.",
+        placeholders: { count: "Number of imported files.", project: "The project name." },
+      },
+      "org.files.linkToProjectFailed": {
+        description: "Error toast when linking succeeded in settings but importing one or more org files into the project failed.",
+        placeholders: { files: "Comma-separated list of file names that failed to import." },
       },
     },
   },

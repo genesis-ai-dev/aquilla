@@ -1,86 +1,35 @@
 // Client-side export: one track per character, every take sitting at its own
 // place on the timeline, zipped.
 //
-// WHAT THIS USED TO BE, and why it changed (Sam, 2026-08-18: "what it is right
-// now is definitely not sufficient for what it's supposed to be"). It used to
-// CONCATENATE each character's takes — forty minutes of Nicodemus glued end to
-// end, with no way to tell which line is which or where any of it belongs.
-// That is not a dubbing deliverable; it is an audio scrapbook.
+// Sam, 2026-08-18: one track per character on silence, starting at 0:00, to
+// drop into a DAW in line with the film.
 //
-// The shape it should have had already existed in codex-editor
-// (`src/exportHandler/characterAudioExporter.ts`), which builds each character
-// on a bed of silence with every clip delayed to its cell's start time, starts
-// every file at 0:00 so they drop into a DAW already aligned, and trims to that
-// character's last spoken line. This is that, minus ffmpeg: we have no binary
-// in a browser, so the placement happens in PCM — which costs nothing, because
-// every clip is already decoded to mono at the same 48 kHz codex renders at.
+// AQU-2488 (Sam, Nov 9): BY CHARACTER IS STEMS, PER CHARACTER. An export is
+// what Play plays, so the stems are written from the list of what plays when
+// (lib/export/as-heard), in the file's own Timing choice. They all start at
+// 0:00 and are all the same length. Every track that holds sound is in them:
+// a second voice (a take on an added voice track) is a stem of its own,
+// "<character> (<track>)", so nothing is mixed that a studio could not
+// separate again (AQU-2488, review, Nov 9); a layer (music, effects) is a stem
+// of its own too. Every piece of a cut take is there. A Bible book,
+// which has no times, gets stems too: it follows its recordings.
 //
-// Memory is the one real constraint ffmpeg saved them from. A character who
-// speaks once at minute forty still implies a forty-minute track, so characters
-// are rendered ONE AT A TIME, straight into 16-bit, and handed to the zip as a
-// Blob before the next begins.
-//
-// Pure functions (grouping, preview, placement) are unit-testable in happy-dom.
-// The orchestrator takes an injected decode/fetch so tests can supply fakes;
-// production wires real Web Audio + sync-worker fetch.
+// This module says who a line belongs to, previews who is recorded, and names
+// the files. It places nothing.
 
-import { applyClipLevelPcm, exportGainDb, guardPeak, levelFields } from "@/lib/export/clip-level"
-import JSZip from "jszip"
-import { resolvePcmWindow } from "@/lib/audio/pcm-window"
+import type { EpisodeLayout } from "@/lib/export/episode-overrun"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 import { assignedCastVoiceId, resolveCastVoice } from "@/lib/audio/voices"
-import { targetChipGeom } from "@/lib/timeline/lane-timing"
-import { encodeWavPcm16Chunks, quantisePcm16, type Pcm16Chunk } from "@/lib/audio/wav-encode"
-import { parseFrontierAudioUrl } from "@/lib/audio/upload"
-import { TARGET_RATE } from "@/lib/audio/decode-mono"
 import { isInternalIdName, stripInternalIds } from "./internal-id-names"
-import { defaultTrackTakeId, isSilencedForExport } from "./audio-validation-scope"
-
-export interface CharacterClip {
-  cellId: string
-  audioId: string
-  /** frontier-audio:// URL on the chosen attachment. */
-  url: string
-  /**
-   * Where this take belongs on the episode's timeline, in seconds.
-   *
-   * null means the cell has no start time — an untimed line, which CANNOT be
-   * placed. It is counted and reported rather than dropped in silence or, as
-   * the old concatenating export did, glued on somewhere it does not belong.
-   */
-  startSec: number | null
-  /** The cue's own end, when it has one. Used only to decide where a
-   *  character's track stops. */
-  endSec: number | null
-  /**
-   * This cell's window into the clip, in ms (2026-08-27).
-   *
-   * Carried because the mix must contain what the timeline PLAYS: `startSec`
-   * is the audible start, so laying the whole recording there put every take
-   * late by its head trim — and `take-margins.ts` gives essentially every
-   * recorded take one at birth. It is also what distinguishes two cells that
-   * share one imported clip: same `audioId`, different slice.
-   */
-  trimStartMs?: number | null
-  trimEndMs?: number | null
-  /** AQU-2327: the take's volume and fades, applied as the timeline plays them. */
-  gainDb?: number | null
-  /** AQU-2664 (review M3): its track's volume, apart from the take's (−∞ = silence). */
-  trackGainDb?: number | null
-  fadeInMs?: number | null
-  fadeOutMs?: number | null
-}
-
-export interface CharacterGroup {
-  /** Stable identity for the group — the resolved character name when there is
-   *  one, else the voice id. */
-  key: string
-  /** What the character is CALLED. This is what names the file in the zip. */
-  name: string
-  color?: string
-  clips: CharacterClip[]
-}
+import { defaultTrackTakeId } from "./audio-validation-scope"
+import { NO_CHARACTER, asHeardTracksFromCells, buildAsHeardList, type AsHeardArgs, type AsHeardCharacter, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
+import type { SkippedClip } from "./as-heard/render"
+import { bundleAsHeard, exportAsHeard, reportOf, type AsHeardReport } from "./as-heard/run"
+import { fileTitlePart, withoutPathParts } from "./as-heard/write"
+import { exportFormatOf, type ExportFormat } from "./as-heard/encode"
+import type { AudioFileFormat } from "@/lib/export/audio-format/formats"
+import { effectiveAttachmentDurationMs } from "@/lib/timeline/lane-timing"
 
 export interface CharacterPreview {
   key: string
@@ -110,6 +59,18 @@ function bestAudioId(cell: CellData): string | null {
   return defaultTrackTakeId(cell)
 }
 
+/** AQU-2488: the line's take on the first added voice track that holds one
+ *  (a layer — music, effects — is nobody's line). */
+function addedTrackTakeId(cell: CellData, tracks: readonly AsHeardTrack[] | undefined): string | null {
+  for (const track of tracks ?? []) {
+    if (track.layer) continue
+    const audioId = cell.selectedBySlot?.[track.slot]
+    const att = audioId ? cell.attachments?.[audioId] : undefined
+    if (audioId && att?.url && att.isDeleted !== true) return audioId
+  }
+  return null
+}
+
 /**
  * What to call a line that nobody has cast. (AQU-646, 2026-08-20)
  *
@@ -121,10 +82,12 @@ function bestAudioId(cell: CellData): string | null {
  * and Sam flagged it on the first real report: there is no Narrator in this
  * episode.
  *
- * The label and the file-name key are separate on purpose. `characterKey()`
- * would turn the display label into `no_character_assigned`, which is a
- * mouthful in a folder of forty tracks; `NO_CHARACTER` sorts and reads better
- * beside `JESUS` and `NICODEMUS`.
+ * The label and the file-name key are separate on purpose. Made into a file
+ * name (`fileNamePart`, lib/export/as-heard/write) the display label would
+ * become `no_character_assigned`, which is a mouthful in a folder of forty
+ * tracks; `NO_CHARACTER` sorts and reads better beside `JESUS` and
+ * `NICODEMUS`. (AQU-2488, second review, Nov 9: this used to name
+ * `characterKey`, which is gone.)
  */
 export const UNNAMED_CHARACTER_LABEL = "(no character assigned)"
 export const UNNAMED_CHARACTER_KEY = "NO_CHARACTER"
@@ -179,101 +142,6 @@ export function characterIdentity(
  */
 export type ResolveCharacterName = (cell: CellData) => string | null
 
-export function groupAudioByCharacter(
-  cells: CellData[],
-  settings: ProjectTtsSettings | undefined,
-  resolveName?: ResolveCharacterName,
-): CharacterGroup[] {
-  const order: string[] = []
-  const byKey = new Map<string, CharacterGroup>()
-
-  for (const cell of cells) {
-    const audioId = bestAudioId(cell)
-    if (!audioId) continue
-    const attachment = cell.attachments?.[audioId]
-    if (!attachment?.url) continue
-    // AQU-965: validated-only withdrew this take. Leaving it out IS silence in
-    // place here — every clip is laid on a silent track at its own timeline
-    // second (`placeClips`), so the line falls quiet and every other take in
-    // the character's track keeps the position it had — which is what makes
-    // the stems drop into a DAW still aligned. A withdrawn take at the very
-    // END of a character's part shortens the trailing silence (its cue window
-    // leaves `trackDurationSec` with it); every stem still starts at 0:00, so
-    // nothing earlier moves.
-    if (isSilencedForExport(attachment)) continue
-    // The NAME is the identity when we have one: two cells sharing a character
-    // belong together even if they resolved to different voices. A line nobody
-    // cast is its own group — see `characterIdentity`.
-    const identity = characterIdentity(cell, settings, resolveName)
-    const key = identity.key
-    let group = byKey.get(key)
-    if (!group) {
-      group = { key, name: identity.name, ...(identity.color ? { color: identity.color } : {}), clips: [] }
-      byKey.set(key, group)
-      order.push(key)
-    }
-    // ONE CLIP, ONE PLACE. A combined "voice together" generation is attached
-    // to every cell it covers under the same id, and the old export pushed it
-    // once per cell — so a line recorded together with three others was
-    // concatenated three times. Placed on a timeline that would be three copies
-    // stacked on themselves. The earliest covering cue is where it starts.
-    // …but a shared clip is only ONE place when the cells play the SAME slice
-    // of it. An imported media file is attached to many cues under one id with
-    // a different trim window each (`attach-media.ts`), and those are
-    // genuinely different audio — collapsing them exported one cue's slice for
-    // all of them (2026-08-27).
-    const trimStartMs = attachment.trimStartMs ?? null
-    const trimEndMs = attachment.trimEndMs ?? null
-    // AQU-981: a range uploaded as one file gives each line it covers a take
-    // of its own over the SAME url, so the clip is known by the bytes it plays
-    // as well as by its id.
-    const existing = group.clips.find(
-      (c) =>
-        (c.audioId === audioId || c.url === attachment.url) &&
-        (c.trimStartMs ?? null) === trimStartMs &&
-        (c.trimEndMs ?? null) === trimEndMs,
-    )
-    // WHERE THE TAKE SITS, NOT WHERE ITS LINE STARTS. (AQU-646 stage 4)
-    //
-    // This is the MIX deliverable — every clip laid on silence at its timeline
-    // second — so reading the cell's start meant a chip somebody dragged came
-    // out of the zip at the position it used to have, and the mix disagreed
-    // with the timeline on screen. `targetChipGeom` is the resolver the lane
-    // itself draws with (the take's own `targetOffsetMs`, falling back to the
-    // cell's for takes made before there was anywhere else to put one), so the
-    // two now agree by construction.
-    //
-    // Falls back to the cell when geometry cannot be resolved — an untimed
-    // line has no section to place against, and that case is already handled
-    // downstream by counting it as unplaceable.
-    const geom = targetChipGeom(cell, attachment)
-    const startSec = geom?.start ?? cell.startTime ?? null
-    // THE CUE'S WINDOW, NOT THE TAKE'S OWN END (Sam, 2026-08-27).
-    //
-    // `trackDurationSec` runs a character's track to whichever is later: where
-    // the audio stops, or where the last line it speaks was supposed to end.
-    // The first half it computes itself from the placed audio, so this field is
-    // only ever the second half — which is what the doc on `endSec` has always
-    // said and what the code stopped supplying when it began reading
-    // `geom.end`, the take's own audible end. Handing the take's end to both
-    // halves made the comparison meaningless, and on a clip shared by several
-    // cues (whose trim window can be minutes into a long import) it ran the
-    // track minutes past the episode in silence.
-    const endSec = cell.endTime ?? null
-    if (existing) {
-      if (startSec != null && (existing.startSec == null || startSec < existing.startSec)) {
-        existing.startSec = startSec
-      }
-      if (endSec != null && (existing.endSec == null || endSec > existing.endSec)) {
-        existing.endSec = endSec
-      }
-      continue
-    }
-    group.clips.push({ cellId: cell.id, audioId, url: attachment.url, startSec, endSec, trimStartMs, trimEndMs, ...levelFields(attachment) })
-  }
-  return order.map((k) => byKey.get(k)!)
-}
-
 /**
  * Who is in this export, and — the part that matters — who ISN'T.
  *
@@ -302,6 +170,13 @@ export function previewAudioByCharacter(
   cells: CellData[],
   settings: ProjectTtsSettings | undefined,
   resolveName?: ResolveCharacterName,
+  /** AQU-2488: only a file that follows its source needs a line to have a
+   *  time to place its take; following the recordings every take has a place. */
+  timing: ExportTiming = "source",
+  /** AQU-2488: the file's audio tracks. A line recorded only on an added
+   *  track is recorded: the stems carry every track. Absent: the main track. */
+  tracks?: readonly AsHeardTrack[],
+  /** AQU-2578: what the preview is for (By line counts a take with no time). */
   options: PreviewAudioOptions = {},
 ): CharacterPreview[] {
   const needsTiming = options.needsTiming ?? true
@@ -335,6 +210,10 @@ export function previewAudioByCharacter(
     const audioId = bestAudioId(cell)
     const attachment = audioId ? cell.attachments?.[audioId] : undefined
     if (!audioId || !attachment?.url) {
+      // AQU-2488 (second review, Nov 9): recorded only on an added voice
+      // track. Not missing, and not in this character's file: its file is
+      // that track's stem ("<character> (<track>)", `previewExtraStems`).
+      if (addedTrackTakeId(cell, tracks)) continue
       row.missingCount += 1
       continue
     }
@@ -344,7 +223,7 @@ export function previewAudioByCharacter(
     seen.add(audioId)
     seen.add(attachment.url)
 
-    if (cell.startTime == null) {
+    if (timing === "source" && cell.startTime == null) {
       row.untimedCount += 1
       if (needsTiming) continue
     }
@@ -367,109 +246,65 @@ export function previewAudioByCharacter(
   })
 }
 
-/** A decoded take and the second it belongs at. */
-export interface PlacedClip {
-  pcm: Float32Array
-  startSec: number
-  /** AQU-2327: the take was raised above its recorded level, so its own
-   *  peaks go through the peak guard even where nothing overlaps it. */
-  raised?: boolean
-}
-
-/** Silence after the last take, so a lossy encoder or a player's fade cannot
- *  clip the final syllable. codex-editor pads by the same 250ms. */
-export const TRACK_TAIL_PAD_SEC = 0.25
-
 /**
- * Where a character's track has to end.
- *
- * The later of what was RECORDED and what the cue WINDOW asked for, plus the
- * pad. codex-editor clamps to the cue window instead (ffmpeg's
- * `amix duration=first`), which silently truncates a take that overran its
- * line — and losing recorded audio to save a second of silence is the wrong
- * trade in a deliverable someone is going to mix.
+ * AQU-2488 (second review, Nov 9): THE OTHER FILES BY CHARACTER WRITES, beside
+ * one per character: a second voice's own stem ("NARRATOR (Voices 2)", a take
+ * on an added voice track) and each music or effects track's stem ("Music"),
+ * named as the zip names them (lib/export/as-heard/write, `stemsOf`), each
+ * with how many recordings it holds. Only those with something recorded.
  */
-export function trackDurationSec(
-  clips: readonly { startSec: number; lengthSec: number; endSec?: number | null }[],
-): number {
-  let end = 0
-  for (const c of clips) {
-    const recorded = c.startSec + c.lengthSec
-    const window = c.endSec != null && c.endSec > c.startSec ? c.endSec : 0
-    end = Math.max(end, recorded, window)
-  }
-  return end > 0 ? end + TRACK_TAIL_PAD_SEC : 0
-}
-
-/**
- * Lay takes onto one silent track at their own timeline positions.
- *
- * THE HEART OF THE EXPORT. Every file starts at 0:00 — not at the character's
- * first line — because that is what makes the tracks drop into a DAW already
- * aligned with each other and with the film. The silence between lines is the
- * point, not waste.
- *
- * 16-bit out rather than float: it halves the peak allocation on a track that
- * can run to a hundred million samples, and the export encodes to 16-bit
- * anyway. Quantised through `quantisePcm16` so an exported take and a live one
- * of the same audio land on identical samples.
- *
- * Overlaps SUM and saturate, which is what a mixer does and what ffmpeg's
- * `amix … normalize=0` does. Two characters talking over each other is real in
- * this material; the alternative — last writer wins — would delete one of them.
- */
-export function placeClips(
-  clips: readonly PlacedClip[],
-  durationSec: number,
-  rate: number,
-): Pcm16Chunk {
-  const total = Math.max(0, Math.round(durationSec * rate))
-  const track = new Int16Array(total)
-  if (total === 0) return track
-  for (const clip of clips) {
-    const offset = Math.round(Math.max(0, clip.startSec) * rate)
-    if (offset >= total) continue
-    const n = Math.min(clip.pcm.length, total - offset)
-    for (let i = 0; i < n; i += 1) {
-      const at = offset + i
-      // AQU-2327: where takes SUM, or a take was raised, the peak guard
-      // (as the playback mixer has) rather than a hard clip. A take on its
-      // own at its recorded level lands on exactly the samples a live take
-      // does — the guard never touches it. (Two loud takes must still never
-      // wrap round to the opposite sign.)
-      const under = track[at]
-      const sample =
-        under === 0 && !clip.raised
-          ? quantisePcm16(clip.pcm[i])
-          : quantisePcm16(guardPeak(under / 32768 + clip.pcm[i]))
-      track[at] = sample > 32767 ? 32767 : sample < -32768 ? -32768 : sample
+export function previewExtraStems(
+  cells: CellData[],
+  settings: ProjectTtsSettings | undefined,
+  resolveName: ResolveCharacterName | undefined,
+  timing: ExportTiming,
+  tracks: readonly AsHeardTrack[] | undefined,
+): CharacterPreview[] {
+  const rows = new Map<string, CharacterPreview & { seen: Set<string>; known: boolean }>()
+  for (const track of tracks ?? []) {
+    if (track.slot === "recording") continue
+    for (const cell of cells) {
+      const audioId = cell.selectedBySlot?.[track.slot]
+      const att = audioId ? cell.attachments?.[audioId] : undefined
+      if (!audioId || !att?.url || att.isDeleted === true) continue
+      const identity = track.layer ? null : characterIdentity(cell, settings, resolveName)
+      const key = identity ? `character\u0000${identity.key}\u0000track\u0000${track.id}` : `track\u0000${track.id}`
+      let row = rows.get(key)
+      if (!row) {
+        row = {
+          key, name: identity ? `${identity.name} (${track.name})` : track.name,
+          ...(identity?.color ? { color: identity.color } : {}),
+          clipCount: 0, missingCount: 0, untimedCount: 0, totalDurationMs: 0, seen: new Set(), known: true,
+        }
+        rows.set(key, row)
+      }
+      if (row.seen.has(att.url)) continue
+      row.seen.add(att.url)
+      if (timing === "source" && cell.startTime == null) {
+        row.untimedCount += 1
+        continue
+      }
+      row.clipCount += 1
+      if (att.durationMs == null) row.known = false
+      else row.totalDurationMs = (row.totalDurationMs ?? 0) + att.durationMs
     }
   }
-  return track
-}
-
-// ─── Orchestrator ────────────────────────────────────────────────────────────
-
-/** Filesystem-safe character key (mirrors codex-editor's sanitization). */
-export function characterKey(name: string): string {
-  return name.replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "") || "unnamed"
+  return [...rows.values()].map(({ seen: _seen, known, ...row }) => ({ ...row, totalDurationMs: known ? row.totalDurationMs : null }))
 }
 
 /**
- * The file-name segment for a character, given the name shown on screen.
- *
- * Only differs from `characterKey` for the uncast lines, whose display label
- * would otherwise sanitise into `_no_character_assigned_` → a long, ugly
- * mouthful in a folder of forty tracks. `NO_CHARACTER` reads beside `JESUS`.
+ * AQU-2488: a line's character as the list of what plays when carries it. A
+ * line nobody cast is ONE word everywhere — in every file name and in every
+ * list (`NO_CHARACTER`).
  */
-export function characterFileKey(name: string): string {
-  if (name === UNNAMED_CHARACTER_LABEL) return UNNAMED_CHARACTER_KEY
-  // AQU-1461: an id that rode in on part of a name loses the id and keeps the
-  // rest; a name that is nothing BUT an id has no readable part, so it lands on
-  // the same key as an uncast line rather than on `characterKey`'s "unnamed",
-  // which would read as a deliberate cast member called "unnamed".
-  const readable = stripInternalIds(name)
-  return readable.trim() === "" ? UNNAMED_CHARACTER_KEY : characterKey(readable)
+export function asHeardCharacterOf(
+  settings: ProjectTtsSettings | undefined,
+  resolveName?: ResolveCharacterName,
+): (cell: CellData) => AsHeardCharacter {
+  return (cell) => {
+    const identity = characterIdentity(cell, settings, resolveName)
+    return identity.name === UNNAMED_CHARACTER_LABEL ? { key: identity.key, name: NO_CHARACTER.name } : { key: identity.key, name: identity.name }
+  }
 }
 
 export interface ExportAudioArgs {
@@ -484,27 +319,64 @@ export interface ExportAudioArgs {
   /** Fetch raw bytes for one clip. Production passes a closure over
    *  fetchCellAudio + the file's sync token. */
   fetchBytes: (args: { projectId: string; fileId: string; audioId: string; ext: string }) => Promise<Uint8Array>
-  /** Decode bytes → mono PCM at TARGET_RATE. Production passes decodeToMono48k;
+  /** Decode bytes → mono PCM at 48 kHz. Production passes decodeToMono48k;
    *  tests pass a fake. */
   decode: (bytes: Uint8Array) => Promise<Float32Array>
   onProgress?: (done: number, total: number) => void
   resolveName?: ResolveCharacterName
+  /** AQU-2488 (E2): the file's Timing choice, or the other one for this export. */
+  timing: ExportTiming
+  /** The file's audio tracks; absent, read off the lines' own takes. */
+  tracks?: readonly AsHeardTrack[]
+  /** E4: the tracks to export; absent, every one. */
+  exportSlots?: ReadonlySet<string>
+  /** E5: the original, on the lines nobody recorded, as a stem of its own. */
+  includeOriginal?: boolean
+  /** E6: keep lines with nothing to play as silence (following the recordings). */
+  keepSilentLines?: boolean
+  /** Only approved recordings: the others are silence in place. */
+  onlyApproved?: boolean
+  approvalsNeeded?: number
+  /** Following the source: how long the file's clock runs (a film's length). */
+  clockLengthSec?: number | null
+  /** AQU-2488 / AQU-2489: the file format (a format module id or the format); WAV, 16-bit, 48 kHz, mono unless given. */
+  format?: ExportFormat
   /**
-   * The whole episode as ONE mono WAV instead of a track per character
+   * AQU-2650: the whole episode as ONE file instead of a stem per character
    * (Wendi, 2026-11-17: one file, the length of the episode, every line in
-   * its place). Same placement, same takes — every character's clips simply
-   * land on one track, and the blob that comes back is that WAV, not a zip.
+   * its place). The blob that comes back is that file, not a zip.
    */
   singleTrack?: boolean
+  /** AQU-2811, single track only: "no-overlap" moves a line later when the
+   *  take before it is still speaking (episode-overrun.ts) instead of summing
+   *  the two. Absent or "timed": every line at its own time. */
+  episodeLayout?: EpisodeLayout
   /** Stops the export between takes. The promise rejects with the signal's
    *  AbortError, and nothing is downloaded. */
   signal?: AbortSignal
 }
 
+export interface ExportAudioResult extends AsHeardReport {
+  blob: Blob
+  /** AQU-2650: Full episode's one file, as the format names it
+   *  (`<file>_<lang>_full-episode.wav`, `.mp3`). */
+  fileName?: string
+  /** Stems written. */
+  characters: number
+  /** Recordings the export held, written or not. */
+  clips: number
+  /** Recordings that could not be read. */
+  skipped: number
+  skippedClips: SkippedClip[]
+  /** Takes withheld for want of approval, left silent in place. */
+  silenced: number
+  peakPcmBytes: number
+}
+
 /**
- * How long each take costs to fetch and decode, in seconds. Measured on two
- * real episodes (545 and 963 takes, 265 s and 481 s, 2026-11-17). An estimate
- * for a person deciding whether to wait, nothing more.
+ * AQU-2650: how long each take costs to fetch and decode, in seconds. Measured
+ * on two real episodes (545 and 963 takes, 265 s and 481 s, 2026-11-17). An
+ * estimate for a person deciding whether to wait, nothing more.
  */
 export const EXPORT_SECONDS_PER_TAKE = 0.5
 
@@ -513,176 +385,137 @@ export interface EpisodeExportEstimate {
   clips: number
   /** How long the file will run. */
   durationSec: number
-  /** Size of the WAV: 16-bit mono at TARGET_RATE, uncompressed. */
+  /** Size of the file. */
   bytes: number
   /** Roughly how long the export takes. */
   exportSec: number
 }
 
+/** AQU-2650: what the estimate is read from: the export's own arguments. */
+export type EpisodeEstimateArgs = Pick<
+  ExportAudioArgs,
+  "cells" | "settings" | "resolveName" | "timing" | "tracks" | "exportSlots" | "keepSilentLines" | "onlyApproved" | "approvalsNeeded" | "clockLengthSec" | "format"
+>
+
 /**
- * What the full-episode export will write, before it is run: the file is as
- * long as the last recorded line's cue, so its size is known up front.
+ * AQU-2650 (Wendi, 2026-11-17): WHAT FULL EPISODE EXPORTS, the plan both the
+ * export and its estimate read. The voices only, as it was built for its
+ * partner: the main track and every added voice track, never a music or
+ * effects track (a layer). The as-heard Mix with those is By chapter's and
+ * Data egress's; the stems carry the layers too.
  */
-export function estimateEpisodeExport(
-  cells: CellData[],
-  settings: ProjectTtsSettings | undefined,
-  resolveName?: ResolveCharacterName,
-): EpisodeExportEstimate {
-  const clips = groupAudioByCharacter(cells, settings, resolveName)
-    .flatMap((g) => g.clips)
-    .filter((c) => c.startSec != null)
-  const durationSec = trackDurationSec(
-    clips.map((c) => ({ startSec: c.startSec!, lengthSec: 0, endSec: c.endSec })),
-  )
+function episodePlan(args: EpisodeEstimateArgs): AsHeardArgs {
+  const tracks = args.tracks ?? asHeardTracksFromCells(args.cells)
+  const voices = tracks.filter((tr) => !tr.layer && (!args.exportSlots || args.exportSlots.has(tr.slot))).map((tr) => tr.slot)
   return {
-    clips: clips.length,
-    durationSec,
-    bytes: clips.length === 0 ? 0 : 44 + Math.round(durationSec * TARGET_RATE) * 2,
-    exportSec: clips.length * EXPORT_SECONDS_PER_TAKE,
+    cells: args.cells, timing: args.timing, tracks, exportSlots: new Set(voices), keepSilentLines: args.keepSilentLines,
+    characterOf: asHeardCharacterOf(args.settings, args.resolveName),
+    onlyApproved: args.onlyApproved, approvalsNeeded: args.approvalsNeeded, clockLengthSec: args.clockLengthSec,
   }
 }
 
-export async function exportAudioByCharacter(
-  args: ExportAudioArgs,
-): Promise<{ blob: Blob; skipped: number; clips: number; characters: number; untimed: number }> {
-  const byCharacter = groupAudioByCharacter(args.cells, args.settings, args.resolveName)
-  const groups: CharacterGroup[] = args.singleTrack
-    ? [{ key: "episode", name: "episode", clips: byCharacter.flatMap((g) => g.clips) }]
-    : byCharacter
-  let episode: Blob | null = null
-  const zip = new JSZip()
-  const usedNames = new Map<string, number>()
-  const totalClips = groups.reduce((n, g) => n + g.clips.length, 0)
-  let done = 0
-  let skipped = 0
-  let untimed = 0
-
-  // A COMBINED generation is attached to every cell it covers under the same
-  // base id — fetch and decode each unique clip ONCE, not once per cell (with
-  // the WAV preference below that difference is a dozen multi-minute
-  // downloads). A failure stays cached too, so retries per cell don't hammer.
-  const pcmByClip = new Map<string, Promise<Float32Array | null>>()
-
-  for (const group of groups) {
-    const placed: { pcm: Float32Array; startSec: number; endSec: number | null; raised?: boolean }[] = []
-    for (const clip of group.clips) {
-      args.signal?.throwIfAborted()
-      // An untimed line cannot be placed, so it is counted and reported — the
-      // old export glued it on the end, which put words somewhere they were
-      // never spoken. Decided BEFORE the fetch: a Bible book is a thousand
-      // takes with no start time between them, and downloading and decoding
-      // every one only to leave it out was minutes of work for a refusal.
-      if (clip.startSec == null) {
-        untimed++
-        done++
-        args.onProgress?.(done, totalClips)
-        continue
-      }
-      const cell = args.cells.find((c) => c.id === clip.cellId)!
-      const parsed = parseFrontierAudioUrl(clip.url)
-      if (!parsed) { done++; args.onProgress?.(done, totalClips); continue }
-      const clipKey = `${parsed.audioId}.${parsed.ext}`
-      let pcmPromise = pcmByClip.get(clipKey)
-      if (!pcmPromise) {
-        pcmPromise = (async () => {
-          // Lossless preference (meeting 2026-08-05): client-synth generated
-          // voices keep the original WAV as an unattached sibling (same base
-          // id, ext "wav") — exports ALWAYS prefer it, regardless of the
-          // device playback pref, so the zip isn't a lossy transcode. Any
-          // failure falls back to the attached bytes.
-          const generated = clip.audioId === cell.selectedGeneratedVoiceAudioId
-          let bytes: Uint8Array | null = null
-          if (generated && parsed.ext === "webm") {
-            bytes = await args
-              .fetchBytes({ projectId: args.projectId, fileId: cell.fileId, audioId: parsed.audioId, ext: "wav" })
-              .catch(() => null)
-          }
-          if (bytes == null || bytes.length === 0) {
-            bytes = await args.fetchBytes({
-              projectId: args.projectId, fileId: cell.fileId, audioId: parsed.audioId, ext: parsed.ext,
-            })
-          }
-          return bytes.length > 0 ? await args.decode(bytes) : null
-        })()
-        pcmByClip.set(clipKey, pcmPromise)
-      }
-      try {
-        const pcm = await pcmPromise
-        if (pcm) {
-          // WHAT THE TIMELINE PLAYS, not everything that was recorded. The
-          // decode cache is keyed on the audio id, so one decode serves every
-          // cell sharing the clip and each takes its own window out of it —
-          // which is also why the slice happens HERE rather than in the cache.
-          //
-          // `resolvePcmWindow` is the same arithmetic the transcribe path and
-          // the preview engine use, including its rule that an inverted or
-          // empty window falls back to the whole clip rather than to silence.
-          const win = resolvePcmWindow(pcm.length, TARGET_RATE, {
-            trimStartMs: clip.trimStartMs,
-            trimEndMs: clip.trimEndMs,
-          })
-          const kept = win.isFull ? pcm : pcm.subarray(win.start, win.end)
-          // AQU-2327: its volume and fades, as the timeline plays them.
-          const audible = applyClipLevelPcm(kept, TARGET_RATE, clip)
-          placed.push({ pcm: audible, startSec: clip.startSec, endSec: clip.endSec, ...(exportGainDb(clip) > 0 ? { raised: true } : {}) })
-        }
-      } catch (err) {
-        console.warn(`[audio-by-character] skipping clip ${clip.audioId} (${clip.cellId}):`, err)
-        skipped++
-      }
-      done++
-      args.onProgress?.(done, totalClips)
+/** A take nobody has measured, given its line's length for the estimate
+ *  (the export decodes it to learn the real one). */
+export function withStandInLengths(cells: readonly CellData[]): CellData[] {
+  return cells.map((cell) => {
+    const lineMs = cell.startTime != null && cell.endTime != null ? Math.round((cell.endTime - cell.startTime) * 1000) : 0
+    if (lineMs <= 0 || !cell.attachments) return cell
+    let attachments: CellData["attachments"] | null = null
+    for (const [id, att] of Object.entries(cell.attachments)) {
+      if (att?.type?.startsWith("audio") !== true || effectiveAttachmentDurationMs(att) != null) continue
+      attachments ??= { ...cell.attachments }
+      attachments[id] = { ...att, durationMs: (att.trimStartMs ?? 0) + lineMs }
     }
-    if (placed.length === 0) continue // no placeable, decodable audio
-    // ONE CHARACTER AT A TIME, and released before the next. A forty-minute
-    // track is ~115M samples; holding every character's at once is how this
-    // falls over on a real episode. The Blob may be backed by disk, the
-    // Int16Array cannot be.
-    const durationSec = trackDurationSec(
-      placed.map((c) => ({ startSec: c.startSec, lengthSec: c.pcm.length / TARGET_RATE, endSec: c.endSec })),
-    )
-    const track = placeClips(placed, durationSec, TARGET_RATE)
-    if (track.length === 0) continue
-    const wav = encodeWavPcm16Chunks([track], TARGET_RATE)
-    if (args.singleTrack) {
-      episode = wav
-      continue
-    }
-    // codex-editor's naming, plus its disambiguator for same-named cast.
-    // AQU-1461: the stem is the FILE's display name, so an id in it ships in
-    // every entry of the zip. Dropped rather than replaced when that is all it
-    // was: the per-character name is still unambiguous without it, and the zip's
-    // own name is separately editable in the dialog.
-    const fileStem = args.fileBase ? stripInternalIds(args.fileBase) : ""
-    const stem = fileStem.trim() ? `${characterKey(fileStem)}_` : ""
-    const base = `${stem}${args.langCode}_${characterFileKey(group.name)}`
-    // Keyed case-blind (2026-08-27): "JESUS" and "Jesus" are two characters to
-    // this sanitiser and one filename to macOS and Windows, so without the fold
-    // the second silently replaced the first on extraction. The NAME keeps its
-    // case — only the uniqueness check ignores it.
-    const key = base.toLowerCase()
-    const seen = usedNames.get(key) ?? 0
-    usedNames.set(key, seen + 1)
-    const name = seen === 0 ? `${base}.wav` : `${base}_${seen + 1}.wav`
-    zip.file(name, wav)
+    return attachments ? { ...cell, attachments } : cell
+  })
+}
+
+/** How big a file of this length is, in the format asked for. */
+function fileBytes(format: AudioFileFormat, durationSec: number): number {
+  if (format.container === "wav") {
+    return 44 + Math.round(durationSec * format.sampleRate) * format.channels * (format.bitDepth / 8)
   }
+  return Math.round((durationSec * format.bitrate) / 8)
+}
 
-  // COUNTS OUT, so the caller can tell "nothing to export" from "everything
-  // failed to decode". An empty JSZip still generates a perfectly valid 22-byte
-  // archive, and handing that to someone as a download is the bug this whole
-  // round started from — episode 302's export looked like it worked.
+/**
+ * AQU-2650: what the full-episode export will write, before it is run, read
+ * off the same plan the export is written from: its takes, how long it runs
+ * (to the film's end when the file follows its source and the film's length
+ * is known), and its size in the format asked for.
+ */
+export function estimateEpisodeExport(args: EpisodeEstimateArgs): EpisodeExportEstimate {
+  const list = buildAsHeardList(episodePlan({ ...args, cells: withStandInLengths(args.cells) }))
+  const clips = list.clips.length
+  const durationSec = clips === 0 ? 0 : list.totalSec
+  return {
+    clips,
+    durationSec,
+    bytes: clips === 0 ? 0 : fileBytes(exportFormatOf(args.format), durationSec),
+    exportSec: clips * EXPORT_SECONDS_PER_TAKE,
+  }
+}
+
+export async function exportAudioByCharacter(args: ExportAudioArgs): Promise<ExportAudioResult> {
+  const tracks = args.tracks ?? asHeardTracksFromCells(args.cells)
+  // AQU-1461: an id in the file's name rides into every entry of the zip.
+  const fileStem = args.fileBase ? stripInternalIds(args.fileBase).trim() : ""
+  // AQU-2488 (third review, Nov 10): the file's own name whole, so two
+  // episodes of a series are never given the same names; AQU-2488 (fifth
+  // review, Nov 10) a long one cut by its own length alone, so an export made
+  // again names its files as before (`fileTitlePart`).
+  const title = fileStem ? fileTitlePart(fileStem) : ""
+  // AQU-2595 (review, Nov 19): the language, typed by a person, never makes a
+  // folder or a step up in any name built on this prefix.
+  const prefix = `${title ? `${title}_` : ""}${withoutPathParts(args.langCode)}_`
   if (args.singleTrack) {
+    // AQU-2650: the whole episode as one file, the voices only.
+    const mixed = await exportAsHeard(
+      {
+        ...episodePlan({ ...args, tracks }),
+        io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
+        format: args.format, onProgress: args.onProgress,
+      },
+      // AQU-2811: "no-overlap" moves a line later while the take before it
+      // is still speaking; "timed" (the default) keeps every line at its time.
+      { shape: "mix", name: `${prefix}full-episode`, noOverlap: args.episodeLayout === "no-overlap" },
+    )
+    const report = reportOf(mixed)
+    const entry = mixed.entries[0]
     return {
-      blob: episode ?? new Blob([]),
-      skipped,
-      clips: totalClips,
-      characters: episode ? 1 : 0,
-      untimed,
+      blob: entry?.data ?? new Blob([]),
+      ...(entry ? { fileName: entry.name } : {}),
+      characters: entry ? 1 : 0,
+      clips: mixed.clips + report.untimed + report.notASection,
+      skipped: mixed.skipped.length,
+      skippedClips: mixed.skipped,
+      silenced: mixed.withheld,
+      peakPcmBytes: mixed.peakPcmBytes,
+      ...report,
     }
   }
-  const characters = Object.keys(zip.files).length
-  // DEFLATE on PCM that is mostly silence is worth the seconds it costs: a
-  // character with three lines in an hour compresses to almost nothing.
-  const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE" })
-  return { blob, skipped, clips: totalClips, characters, untimed }
+  const exported = await exportAsHeard(
+    {
+      cells: args.cells, timing: args.timing, tracks,
+      exportSlots: args.exportSlots, includeOriginal: args.includeOriginal, keepSilentLines: args.keepSilentLines,
+      characterOf: asHeardCharacterOf(args.settings, args.resolveName),
+      onlyApproved: args.onlyApproved, approvalsNeeded: args.approvalsNeeded, clockLengthSec: args.clockLengthSec,
+      io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
+      format: args.format, onProgress: args.onProgress,
+    },
+    { shape: "stems", by: "character", prefix },
+  )
+  // A line with no place on the clock that holds a take: said, not swallowed
+  // (on every exported track: AQU-2488, review, Nov 9).
+  const report = reportOf(exported)
+  return {
+    blob: await bundleAsHeard(exported, { signal: args.signal }),
+    characters: exported.entries.length,
+    clips: exported.clips + report.untimed + report.notASection,
+    skipped: exported.skipped.length,
+    skippedClips: exported.skipped,
+    silenced: exported.withheld,
+    peakPcmBytes: exported.peakPcmBytes,
+    ...report,
+  }
 }

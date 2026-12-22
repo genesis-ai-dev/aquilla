@@ -651,3 +651,76 @@ describe("TranscribeEditor", () => {
     })
   })
 })
+
+// Review (Nov 10), finding 3: hidden lines are not work. The workspace hands
+// this view no hidden line, except to a lead with "Show hidden cells" on, who
+// sees it as the Text table shows it: dimmed. Its rows are numbered as the
+// Text table numbers them.
+describe("TranscribeEditor — hidden lines (AQU-2503)", () => {
+  it("numbers a row as the Text table does, not by its place in this list", () => {
+    const unlabeled = (id: string) => ({ ...take(id), cellLabel: undefined }) as unknown as CellData
+    render(<TranscribeEditor project={project} cells={[unlabeled("a"), unlabeled("c")]} session={session} concepts={[]} editable lineNumberFor={(id) => (id === "c" ? "3" : "1")} />)
+    const rows = screen.getAllByTestId("transcribe-row")
+    expect(rows[1]).toHaveTextContent("3")
+  })
+
+  it("dims a hidden row, the way the Text table dims a revealed one", () => {
+    render(<TranscribeEditor project={project} cells={[take("a"), { ...take("b"), hidden: true } as CellData]} session={session} concepts={[]} editable />)
+    const rows = screen.getAllByTestId("transcribe-row")
+    expect(rows[0].closest("[data-hidden-row]")).toBeNull()
+    expect(rows[1].closest("[data-hidden-row]")?.className).toContain("opacity-60")
+  })
+
+  // Second review (Nov 10), finding 5: a bulk action never touches a hidden
+  // line, whoever runs it and wherever it is run from — as in the Text table,
+  // where a hidden row in a selection is left out of the bulk run.
+  it("Transcribe all leaves a hidden row out", async () => {
+    // The pass that starts as the view opens (Fast)…
+    const fast = render(<TranscribeEditor project={project} cells={[take("a"), { ...take("b"), hidden: true } as CellData]} session={session} concepts={[]} editable />)
+    await waitFor(() => expect(asrCalls).toEqual(["a"]))
+    await screen.findByTestId("transcribe-run-all")
+    expect(asrCalls).toEqual(["a"])
+    fast.unmount()
+    // …and the button (Smart, which waits for it).
+    act(() => setTranscribeSpeed("u", "smart"))
+    asrCalls.length = 0
+    render(<TranscribeEditor project={project} cells={[take("a"), { ...take("b"), hidden: true } as CellData]} session={session} concepts={[]} editable />)
+    fireEvent.click(await screen.findByTestId("transcribe-run-all"))
+    await waitFor(() => expect(screen.queryByTestId("transcribe-progress")).toBeNull())
+    expect(asrCalls).toEqual(["a"])
+  })
+
+  it("Clean up selected leaves a hidden row out, ticked by a Shift-click range or on its own", async () => {
+    const cells = [
+      take("a", { heard: "x", transcript: "x" }),
+      { ...take("b", { heard: "x", transcript: "x" }), hidden: true } as CellData,
+      take("c", { heard: "x", transcript: "x" }),
+    ]
+    render(<TranscribeEditor project={project} cells={cells} session={session} concepts={[]} editable />)
+    const boxes = screen.getAllByTestId("transcribe-select")
+    fireEvent.click(boxes[0])
+    fireEvent.click(boxes[2], { shiftKey: true })
+    // Third review (Nov 10), finding 9: it counts what it runs.
+    expect(screen.getByTestId("transcribe-clean-selected")).toHaveTextContent("2")
+    fireEvent.click(screen.getByTestId("transcribe-clean-selected"))
+    await waitFor(() => expect(screen.queryByTestId("transcribe-progress")).toBeNull())
+    expect(runCalls.sort()).toEqual(["a", "c"])
+    runCalls.length = 0
+    // With only the hidden row ticked there is nothing to clean up, and it is not offered.
+    fireEvent.click(screen.getAllByTestId("transcribe-select")[1])
+    expect(screen.queryByTestId("transcribe-clean-selected")).toBeNull()
+    expect(runCalls).toEqual([])
+  })
+
+  it("Clean up counts only the ticked rows it will run: not one already validated", () => {
+    const cells = [
+      take("a", { heard: "x", transcript: "x" }),
+      take("b", { heard: "x", transcript: "x", validated: true }),
+    ]
+    render(<TranscribeEditor project={project} cells={cells} session={session} concepts={[]} editable />)
+    const boxes = screen.getAllByTestId("transcribe-select")
+    fireEvent.click(boxes[0])
+    fireEvent.click(boxes[1])
+    expect(screen.getByTestId("transcribe-clean-selected")).toHaveTextContent("1")
+  })
+})

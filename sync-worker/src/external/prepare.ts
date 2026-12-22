@@ -69,6 +69,8 @@ import { deepEqualJson } from './canonical'
 import { BRIEF_SETTINGS_KEY } from '../../../db/shared/brief'
 import { isMemoryCommand, prepareMemoryCommand } from './commands-memory'
 import { isStyleRuleCommand, prepareStyleRuleCommand } from './commands-style-rules'
+import { isKnowledgeDocCommand } from './commands-knowledge-doc'
+import { prepareKnowledgeDocCommand } from './knowledge-doc-engine'
 import { prepareEmitEvents } from './emit-events-engine'
 import { prepareCellFields } from './cell-fields-engine'
 import { isCellFieldCommand, CELL_FIELDS_MAX_COMMANDS, type CellFieldCommand } from './commands-cell-fields'
@@ -408,6 +410,15 @@ export async function prepareChangesetCore(
     return prepareStyleRuleCommand(db, cred, projectId, id, autonomyMode, styleRuleCommand, env)
   }
 
+  // AQU-2968 AddKnowledgeDocument: sole command, receipt-only, own floor.
+  const knowledgeDocCommand = validated.commands.find(isKnowledgeDocCommand)
+  if (knowledgeDocCommand) {
+    if (validated.commands.length !== 1) {
+      return errorResponse('validation_failed', 'AddKnowledgeDocument must be the only command in a changeset')
+    }
+    return prepareKnowledgeDocCommand(db, cred, projectId, id, autonomyMode, knowledgeDocCommand, env)
+  }
+
   // Live role/membership gate (§2 — resolve the caller's CURRENT role on every
   // call, never a role baked into the credential). Scope alone (checked above)
   // does not imply membership: a non-member with a project-scoped credential
@@ -574,6 +585,7 @@ export async function prepareChangesetCore(
       db,
       projectId,
       visibility.map((c) => ({ fileId: c.fileId, cellId: c.cellId })),
+      env.SNAPSHOTS,
     )
     for (const c of visibility) {
       const state = visibilityStates.get(laneCellKey(c.fileId, c.cellId))
@@ -741,7 +753,7 @@ export async function prepareChangesetCore(
 
   // Resolve live per-(cell, lane) state and build committable preconditions +
   // summary.
-  const states = await resolveCellStates(db, projectId, commands)
+  const states = await resolveCellStates(db, projectId, commands, env.SNAPSHOTS)
   const preconditions: CellPrecondition[] = []
   let translationsAdded = 0
   let translationsModified = 0
@@ -1163,6 +1175,7 @@ async function prepareLinkMedia(
     db,
     projectId,
     cmds.map(({ fileId, cellId }) => ({ fileId, cellId })),
+    env.SNAPSHOTS,
   )
   const plannedLinkMedia: NonNullable<PlannedEventIds['linkMedia']> = []
 
@@ -1291,13 +1304,15 @@ async function prepareCreateProject(
     createProject: { projectId: definitiveProjectId, orgId },
   }
 
-  // CreateProject is human-approved by design (spec §2, §3 "ask-mode only, by
-  // construction"): FORCE the staged changeset to ask-mode regardless of the
-  // credential's or request's mode, so every agent-initiated project creation
-  // passes through /approve/:id. Org-scoped act tokens (which the mint endpoint
-  // still permits) keep act for their OTHER commands — only CreateProject is
-  // pinned to ask here. `autonomyMode` is intentionally ignored on this path.
-  void autonomyMode
+  // CreateProject is human-approved by default (spec §2, §3): force ask-mode
+  // unless an org OWNER explicitly granted `canCreateProjects` on this
+  // org-scoped act credential AND the new project targets that exact org.
+  const canAutoCreate =
+    autonomyMode === 'act' &&
+    cred.canCreateProjects === true &&
+    cred.orgId != null &&
+    targetOrgStr === cred.orgId
+  const effectiveMode: 'ask' | 'act' = canAutoCreate ? 'act' : 'ask'
 
   // Effect summary the /approve page renders (blind-approval fix): the command
   // kind plus the definitive facts a human needs to authorize a project create.
@@ -1305,7 +1320,11 @@ async function prepareCreateProject(
     command: 'CreateProject',
     projectName: cmd.name,
     newProjectId: definitiveProjectId,
-    targetOrg: orgId == null ? 'personal' : String(orgId),
+    // The org's NAME, never its id: the id means nothing to the person
+    // approving. It rides separately in targetOrgId for telling apart two
+    // orgs with the same name.
+    targetOrg: orgId == null ? 'personal' : await resolveOrgLabel(db, orgId),
+    ...(orgId == null ? {} : { targetOrgId: String(orgId) }),
     ...(cmd.lanes !== undefined && cmd.lanes.length > 0
       ? {
           newProjectLanguages: cmd.lanes.map((lane) => `${lane.role}:${lane.language}`).join(', '),
@@ -1313,7 +1332,17 @@ async function prepareCreateProject(
       : {}),
     warnings: [],
   }
-  return stageReceiptOnlyChangeset(db, cred, urlProjectId, id, 'ask', cmd, plannedIds, summary, env)
+  return stageReceiptOnlyChangeset(db, cred, urlProjectId, id, effectiveMode, cmd, plannedIds, summary, env)
+}
+
+/** An org's display name for an approval summary; a nameless org reads as
+ *  'an unnamed organization' rather than falling back to its id. */
+async function resolveOrgLabel(db: AquillaDb, orgId: number): Promise<string> {
+  const row = await db
+    .prepare(`SELECT name FROM organizations WHERE id = ?`)
+    .bind(orgId)
+    .first<{ name: string | null }>()
+  return row?.name?.trim() || 'an unnamed organization'
 }
 
 /** The credential's minting user, in plain language, for the approval summary.

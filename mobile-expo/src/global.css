@@ -1,0 +1,226 @@
+@import 'tailwindcss';
+@import 'uniwind';
+@import 'heroui-native/styles';
+
+/*
+ * Aquilla's brand on HeroUI Native's colour roles, in the NitroUI phone design's palette (mobile/src/design/colors.ts,
+ * Sam Dec 15: "make it look like the previous nitro build"): a cool blue-grey page with white cards (dark: near-black
+ * navy with lighter navy cards), Aquilla blue #0E6EAC / #92BDE2, validated green, plum for audio, violet for AI.
+ * Bottom sheets (overlay) are tinted so their white groups stand out. Role names are HeroUI's; the Aquilla-only ones
+ * (audio, ai, slate, the line states, the progress palette) are declared below and used as Tailwind colours.
+ * Fonts (q325, Sam Dec 18, the Claude app's split): Literata (bundled, assets/fonts) for the Bible text and for two
+ * display titles, Home's greeting and the big chapter title (font-display); Geist (the website's) for everything else,
+ * headers, sheet titles and big numbers included. Preferences → Match interface sets the Bible text in Geist too
+ * (components/bibleFont.ts). Both are linked natively by the expo-font plugin (app.json).
+ */
+
+@theme {
+  /* Rounder than the website: the phone's cards are 24 pt (radius-3xl), sheet groups 20, buttons 18 */
+  --radius: 0.5rem;
+  --field-radius: 1rem;
+  /* Fields and radio circles get a visible edge: on white cards an unchosen radio was invisible */
+  --field-border-width: 1.5px;
+  --font-sans: 'Geist';
+  /* Literata: every piece of Bible text (components/bibleFont.ts lays Geist over it with Match interface on) */
+  --font-serif: 'Literata-Regular';
+  --font-serif-text: 'Literata-Text';
+  --font-serif-strong: 'Literata-Semibold';
+  --font-serif-italic: 'Literata-Italic';
+  /* Literata always: Home's greeting and the big chapter title, the only serif titles (q325) */
+  --font-display: 'Literata-Semibold';
+}
+
+@layer theme {
+  :root {
+    @variant light {
+      /* the NitroUI phone palette (mobile/src/design/colors.ts): a cool blue-grey page ("mist") with white cards */
+      --background: #EBEFF6;
+      --foreground: #16203A;
+
+      --surface: #FFFFFF;
+      --surface-foreground: var(--foreground);
+      --surface-secondary: #F1F5FC;
+      --surface-secondary-foreground: var(--foreground);
+      --surface-tertiary: #DFE5EF;
+      --surface-tertiary-foreground: var(--foreground);
+
+      /* bottom sheets: a tinted sheet, so its white groups stand out */
+      --overlay: #F2F5FA;
+      --overlay-foreground: var(--foreground);
+      --backdrop: rgba(12, 17, 24, 0.34);
+
+      --muted: #647089;
+      --slate: #46536C;
+
+      --default: #DFE5EF;
+      --default-foreground: #16203A;
+
+      --accent: #0E6EAC;
+      --accent-foreground: #FFFFFF;
+      --accent-soft: #E1F1FF;
+
+      --field-background: #FFFFFF;
+      --field-foreground: #16203A;
+      --field-placeholder: #647089;
+      --field-border: #B9C3D3;
+
+      --success: #11804A;
+      --success-foreground: #FFFFFF;
+      --success-soft: #DDF2E6;
+      --warning: #A15F00;
+      --warning-foreground: #FFFFFF;
+      --danger: #C4312F;
+      --danger-foreground: #FFFFFF;
+      --danger-soft: rgba(196, 49, 47, 0.13);
+
+      --ai: #6A44CF;
+      --ai-soft: #ECE6FC;
+      /* The selection bar: a solid dark bar in both modes (it takes over from the dock while lines are ticked) */
+      --bar: #16203A;
+      --bar-foreground: #FFFFFF;
+      --bar-ai: #CBBCF5;
+      --bar-button: rgba(255, 255, 255, 0.14);
+      --audio: #984780;
+      --audio-foreground: #FFFFFF;
+      --audio-soft: #F4E7EF;
+
+      --segment: #FFFFFF;
+      --segment-foreground: #16203A;
+
+      --border: #DCE3EE;
+      --separator: #E3E8F0;
+      --focus: #0E6EAC;
+      --link: #0E6EAC;
+
+      --surface-shadow: 0 1px 2px 0 rgba(22, 32, 58, 0.05), 0 8px 22px -14px rgba(22, 32, 58, 0.22);
+      --field-shadow: 0 1px 2px 0 rgba(22, 32, 58, 0.06);
+
+      /* Aquilla-only: the progress palette (AQU-1764) and the line states (validated green, to check pale green, AI violet) */
+      --progress-text-validated: #3689DD;
+      --progress-text-translated: #9BC6EC;
+      --progress-audio-validated: #984780;
+      --progress-audio-recorded: #DBB8CE;
+      --state-validated: #11804A;
+      --state-check: #9FD9B8;
+      --state-ai: #CBBCF5;
+      /* a line card's source half: a clear wash under the source text */
+      --line-source: #F1F5FC;
+    }
+
+    @variant dark {
+      --background: #0C1118;
+      --foreground: #E8EDF5;
+
+      --surface: #161D28;
+      --surface-foreground: var(--foreground);
+      --surface-secondary: #1B2432;
+      --surface-secondary-foreground: var(--foreground);
+      --surface-tertiary: #222C3B;
+      --surface-tertiary-foreground: var(--foreground);
+
+      --overlay: #121924;
+      --overlay-foreground: var(--foreground);
+      --backdrop: rgba(0, 0, 0, 0.5);
+
+      --muted: #8C98AE;
+      --slate: #B3BED0;
+
+      --default: #222C3B;
+      --default-foreground: #E8EDF5;
+
+      --accent: #92BDE2;
+      --accent-foreground: #0C1118;
+      --accent-soft: #1B354B;
+
+      --field-background: #161D28;
+      --field-foreground: #E8EDF5;
+      --field-placeholder: #8C98AE;
+      --field-border: #3A4558;
+
+      --success: #4FC78A;
+      --success-foreground: #0C1118;
+      --success-soft: #173826;
+      --warning: #E7AA45;
+      --warning-foreground: #0C1118;
+      --danger: #F27A74;
+      --danger-foreground: #0C1118;
+      --danger-soft: rgba(242, 122, 116, 0.14);
+
+      --ai: #AE97FF;
+      --ai-soft: #2A2450;
+      --bar: #2A3446;
+      --bar-foreground: #FFFFFF;
+      --bar-ai: #CBBCF5;
+      --bar-button: rgba(255, 255, 255, 0.12);
+      --audio: #D389BA;
+      --audio-foreground: #0C1118;
+      --audio-soft: #3A2734;
+
+      --segment: #2A3446;
+      --segment-foreground: #E8EDF5;
+
+      --border: #283245;
+      --separator: #232C3B;
+      --focus: #92BDE2;
+      --link: #92BDE2;
+
+      --surface-shadow: 0 10px 28px -14px rgba(0, 0, 0, 0.7);
+      --field-shadow: 0 0 0 0 rgba(0, 0, 0, 0);
+
+      --progress-text-validated: #78C6FF;
+      --progress-text-translated: #346D9F;
+      --progress-audio-validated: #D389BA;
+      --progress-audio-recorded: #634057;
+      --state-validated: #4FC78A;
+      --state-check: #2C6A49;
+      --state-ai: #4A3C80;
+      /* dark: recessed below the card, so the source half reads as its own band */
+      --line-source: #1B2432;
+    }
+  }
+}
+
+@theme inline static {
+  --color-progress-text-validated: var(--progress-text-validated);
+  --color-progress-text-translated: var(--progress-text-translated);
+  --color-progress-audio-validated: var(--progress-audio-validated);
+  --color-progress-audio-recorded: var(--progress-audio-recorded);
+  --color-line-source: var(--line-source);
+  --color-slate: var(--slate);
+  --color-accent-soft: var(--accent-soft);
+  --color-success-soft: var(--success-soft);
+  --color-danger-soft: var(--danger-soft);
+  --color-ai: var(--ai);
+  --color-ai-soft: var(--ai-soft);
+  --color-bar: var(--bar);
+  --color-bar-foreground: var(--bar-foreground);
+  --color-bar-ai: var(--bar-ai);
+  --color-bar-button: var(--bar-button);
+  --color-audio: var(--audio);
+  --color-audio-foreground: var(--audio-foreground);
+  --color-audio-soft: var(--audio-soft);
+  --color-state-validated: var(--state-validated);
+  --color-state-check: var(--state-check);
+  --color-state-ai: var(--state-ai);
+}
+
+@layer base {
+  .hero-text {
+    @apply font-sans;
+  }
+}
+
+/* Text buttons (HeroUI's ghost variant) read as links in Aquilla blue, like Done and Select (review, Dec 15);
+   a grey label next to a blue one looked like two different kinds of button. */
+@layer components {
+  .button__label--variant-ghost {
+    color: var(--color-accent);
+    font-weight: 600;
+  }
+  /* Small buttons (Agent's Read them / Discard / Apply, the editor's bar) are rounded rectangles, not pills
+     (Sam: avoid pills as a default) */
+  .button__root--size-sm,
+  .button__background--size-sm {
+    border-radius: var(--radius-xl);
+  }
+}

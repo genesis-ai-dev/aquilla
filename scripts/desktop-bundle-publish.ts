@@ -1,6 +1,13 @@
-// Publishes the built SPA (dist/) as a signed desktop hot bundle to R2.
+// Publishes the built SPA as a signed desktop hot bundle to R2.
 // Runs at the end of `deploy:aquilla`, after tag-release.sh, so the calver tag
 // on HEAD is the bundle version. Spec: docs/superpowers/specs/2026-11-05-desktop-hot-bundle.md.
+//
+// AQU-2985: it packages `dist-desktop/`, the copy `desktop-dist-snapshot.mjs`
+// takes of the build inside `deploy:aquilla:spa` *before* browser retention
+// restores superseded chunks into `dist/` (AQU-1405). Tarring the deployed
+// `dist/` shipped those historical chunks to every desktop shell — about 52 MB
+// where the build is about 23 MB — and no shell can ever load one. Pass
+// `--dist dist` only to archive a local build that retention never touched.
 //
 //   tsx scripts/desktop-bundle-publish.ts production --preflight
 //   tsx scripts/desktop-bundle-publish.ts production
@@ -20,6 +27,13 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import {
+  compareTreeToArchive,
+  parseTarMembers,
+  reportPathFor,
+  treeSummary,
+  type DesktopDistReport,
+} from "./desktop-dist-snapshot.mjs"
+import {
   bundleObjectKey,
   bundleUrl,
   manifestObjectKey,
@@ -32,6 +46,7 @@ import {
   signManifest,
   SIGNING_KEY_ENV,
   tarArgs,
+  tarListArgs,
   wranglerPutArgs,
   type ManifestFields,
 } from "./lib/desktop-bundle"
@@ -54,6 +69,64 @@ function run(command: string, args: string[], cwd: string): void {
   const result = spawnSync(command, args, { cwd, stdio: "inherit", env: process.env })
   if (result.error) fail(`failed to start ${command}: ${result.error.message}`)
   if ((result.status ?? 1) !== 0) fail(`${command} ${args.join(" ")} exited ${result.status}`)
+}
+
+function capture(command: string, args: string[], cwd: string): string {
+  const result = spawnSync(command, args, { cwd, encoding: "utf8", env: process.env })
+  if (result.error) fail(`failed to start ${command}: ${result.error.message}`)
+  if ((result.status ?? 1) !== 0) fail(`${command} ${args.join(" ")} exited ${result.status}: ${result.stderr}`)
+  return result.stdout
+}
+
+/**
+ * AQU-2985: the archive must hold the build's tree and nothing else.
+ *
+ * `missing` means a file the tree has never reached the archive — the failure a
+ * browser check cannot see, because the SPA fallback answers a missing lazy
+ * chunk's URL with index.html and status 200. `extra` means the archive picked
+ * up files the build did not produce, which is what happened while the bundle
+ * was tarred from the deployed `dist/` after browser retention had restored a
+ * day of superseded chunks into it. Comparing member lists catches both.
+ *
+ * When the snapshot's report is present its file list is checked too, so a tree
+ * mutated between the snapshot and the publish fails here rather than shipping.
+ */
+function verifyArchiveMatchesTree(tarball: string, dist: string, repoRootDir: string): void {
+  const members = parseTarMembers(capture("tar", tarListArgs(tarball), repoRootDir))
+  const { fileCount, bytes, files } = treeSummary(dist)
+
+  const againstTree = compareTreeToArchive({ files, members })
+  if (!againstTree.ok) {
+    fail(
+      `the archive does not match ${dist}: `
+        + `${againstTree.missing.length} missing (${againstTree.missing.slice(0, 5).join(", ") || "none"}), `
+        + `${againstTree.extra.length} unexpected (${againstTree.extra.slice(0, 5).join(", ") || "none"})`,
+    )
+  }
+
+  const reportPath = reportPathFor(dist)
+  if (existsSync(reportPath)) {
+    let report: DesktopDistReport
+    try {
+      report = JSON.parse(readFileSync(reportPath, "utf8")) as DesktopDistReport
+    } catch (error) {
+      fail(`${reportPath} is not readable JSON: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    const againstReport = compareTreeToArchive({ files: report.files ?? [], members })
+    if (!againstReport.ok) {
+      fail(
+        `the archive does not match the pre-retention snapshot recorded in ${reportPath}: `
+          + `${againstReport.missing.length} missing (${againstReport.missing.slice(0, 5).join(", ") || "none"}), `
+          + `${againstReport.extra.length} unexpected (${againstReport.extra.slice(0, 5).join(", ") || "none"}). `
+          + "Something wrote to the snapshot after it was taken.",
+      )
+    }
+    log(`snapshot ${report.snapshot} taken at ${report.generatedAt} from ${report.source}`)
+  } else {
+    log(`no snapshot report beside ${dist}; checked the archive against the tree on disk only`)
+  }
+
+  log(`archive holds ${members.length} files; tree holds ${fileCount} files, ${bytes} uncompressed bytes`)
 }
 
 async function main(): Promise<void> {
@@ -89,7 +162,12 @@ async function main(): Promise<void> {
 
   const dist = path.resolve(repoRoot, args.dist)
   if (!existsSync(path.join(dist, "index.html"))) {
-    fail(`${dist}/index.html does not exist; build the SPA first`)
+    fail(
+      `${dist}/index.html does not exist. `
+        + "`deploy:aquilla:spa` writes this snapshot with `node scripts/desktop-dist-snapshot.mjs dist dist-desktop` "
+        + "before browser retention; run the SPA build and that snapshot first, or pass `--dist dist` to archive a "
+        + "local build retention never touched.",
+    )
   }
 
   const sha = git(["rev-parse", "HEAD"]).trim()
@@ -105,7 +183,9 @@ async function main(): Promise<void> {
     const tarball = path.join(work, "bundle.tar.gz")
     log(`archiving ${dist} → ${tarball}`)
     run("tar", tarArgs(tarball), dist)
+    verifyArchiveMatchesTree(tarball, dist, repoRoot)
     const { sha256, size } = await sha256File(tarball)
+    log(`archive is ${size} compressed bytes (sha256 ${sha256})`)
 
     const fields: ManifestFields = {
       schema: MANIFEST_SCHEMA,

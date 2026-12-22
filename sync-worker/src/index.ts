@@ -1,5 +1,6 @@
 import { handleMigratePersonalProjectRequest } from "./events/migrate-personal-project-route"
 import { handleCheckingRequest } from "./checking/route"
+import { handlePublishedRequest } from "./published/route"
 // Aquilla sync worker.
 //
 // AD-1 keeps realtime state transient and project-scoped: ProjectSync owns
@@ -75,7 +76,6 @@ import { handleMigrateWebhookRequest } from "./events/migrate-webhook-route"
 import { handleSourceUploadRequest } from "./events/source-upload-route"
 import { handleRevisionsRequest } from "./events/revisions-route"
 import { handleExportSourceRequest } from "./events/export-route"
-import { handleExportBundleRequest } from "./events/export-bundle-route"
 import { handleOriginalDownloadRequest } from "./events/original-download-route"
 import { handleOriginalsBundleRequest } from "./events/originals-bundle-route"
 import { handleRebuildProjectionRequest } from "./events/rebuild"
@@ -96,9 +96,11 @@ import { handleLinkCursorBatchesRequest } from "./events/link-cursor-batches-rou
 import { handleValidatorsReadRequest } from "./events/validators-read-route"
 import { handleBranchingSearchRequest } from "./events/branching-search-route"
 import { handleBranchingSearchPassagesRequest } from "./events/branching-search-passages-route"
+import { handleParallelsRequest } from "./events/parallels-route"
 import { handleCommentsReadRequest } from "./events/comments-read-route"
 import { handleCellAttachmentsReadRequest } from "./events/cell-attachments-read-route"
 import { handleConceptsReadRequest } from "./events/concepts-read-route"
+import { handleTermPronunciationRequest } from "./term-pronunciation"
 import { handleConceptOccurrencesRequest } from "./events/concept-occurrences-route"
 import { handleTerminologyScanRequest } from "./events/terminology-scan-route"
 import { handleCellBacktranslationsReadRequest } from "./events/cell-backtranslations-read-route"
@@ -122,6 +124,7 @@ export { ProjectSync } from "./project-do"
 // "script does not export class 'FileSync'" guard. See file-sync-legacy.ts.
 export { FileSync } from "./file-sync-legacy"
 import { makePostgres } from "../../db/shim/postgres"
+import { withEmailSuppressions } from "../../db/shared/email-suppressions"
 import { setAccessGrantsMode } from "../../db/shared/project-roles"
 import { trackBackgroundWork } from "./lib/background-work"
 import { migrateFenceResponse } from "./lib/migrate-fence"
@@ -183,6 +186,8 @@ declare global {
       ENVIRONMENT?: string
       /** AQU-730. Unset locally and in e2e; dev and prod set it in wrangler. */
       LANE_READ_WALL?: string
+      /** "true" turns on public Bible links (src/published/route.ts). Local only for now. */
+      PUBLISHED_BIBLES_ENABLED?: string
       /** Base URL of the identity worker in the same deployment environment. */
       AUTH_WORKER_URL?: string
       /** Exact Worker namespace selected by the deployment profile. */
@@ -406,6 +411,8 @@ const worker = {
       ...env,
       AQUILLA_PG: pgShim as unknown as AquillaDb,
       LFS_SRC: rawLfsSrc ? asReadonlyR2(rawLfsSrc) : undefined,
+      // Drop recipients that bounced for good (db/shared/email-suppressions.ts).
+      EMAIL: withEmailSuppressions(env.EMAIL, pgShim as unknown as AquillaDb),
     }
     // AQU-1835: routes hand post-response work to ctx.waitUntil (comment
     // notification emails, linked-project notify, import notifies) and keep
@@ -465,6 +472,12 @@ const worker = {
     if (checkingResponse) {
       checkingResponse.headers.set("Cache-Control", "no-store")
       return withCors(checkingResponse, request)
+    }
+    const publishedResponse = await handlePublishedRequest(request, env, mountPrefix)
+    if (publishedResponse) {
+      // Revoking has to take effect on the next read.
+      publishedResponse.headers.set("Cache-Control", "no-store")
+      return withCors(publishedResponse, request)
     }
     const audioResponse = await handleAudioRequest(request, env)
     if (audioResponse) return audioResponse
@@ -534,7 +547,7 @@ const worker = {
     if (memberActivityResponse) return withCors(memberActivityResponse, request)
     const staleSourceResponse = await handleStaleSourceRequest(request, env)
     if (staleSourceResponse) return withCors(staleSourceResponse, request)
-    const linkSyncResponse = await handleLinkSyncRequest(request, env)
+    const linkSyncResponse = await handleLinkSyncRequest(request, env, routeCtx)
     if (linkSyncResponse) return withCors(linkSyncResponse, request)
     const mergeSiblingResponse = await handleMergeSiblingRequest(request, env)
     if (mergeSiblingResponse) return withCors(mergeSiblingResponse, request)
@@ -552,6 +565,8 @@ const worker = {
     if (terminologyScanResponse) return withCors(terminologyScanResponse, request)
     const conceptsReadResponse = await handleConceptsReadRequest(request, env)
     if (conceptsReadResponse) return withCors(conceptsReadResponse, request)
+    const termPronunciationResponse = await handleTermPronunciationRequest(request, env)
+    if (termPronunciationResponse) return withCors(termPronunciationResponse, request)
     const btReadResponse = await handleCellBacktranslationsReadRequest(request, env)
     if (btReadResponse) return withCors(btReadResponse, request)
     const glossReadResponse = await handleCellGlossesReadRequest(request, env)
@@ -597,6 +612,8 @@ const worker = {
     if (branchingPassagesResponse) return withCors(branchingPassagesResponse, request)
     const branchingSearchResponse = await handleBranchingSearchRequest(request, env)
     if (branchingSearchResponse) return withCors(branchingSearchResponse, request)
+    const parallelsResponse = await handleParallelsRequest(request, env)
+    if (parallelsResponse) return withCors(parallelsResponse, request)
     const bulkImportResponse = await handleBulkImportRequest(request, env, routeCtx)
     if (bulkImportResponse) return bulkImportResponse
     const importReconcileResponse = await handleImportReconcileRequest(request, env, routeCtx)
@@ -649,8 +666,6 @@ const worker = {
     if (revisionsResponse) return revisionsResponse
     const exportSourceResponse = await handleExportSourceRequest(request, env)
     if (exportSourceResponse) return exportSourceResponse
-    const exportBundleResponse = await handleExportBundleRequest(request, env)
-    if (exportBundleResponse) return exportBundleResponse
     const originalDownloadResponse = await handleOriginalDownloadRequest(request, env)
     if (originalDownloadResponse) return originalDownloadResponse
     const originalsBundleResponse = await handleOriginalsBundleRequest(request, env)
@@ -849,6 +864,7 @@ export default {
       await handleSideEffectBatch(batch, {
         ...env,
         AQUILLA_PG: pgShim as unknown as AquillaDb,
+        EMAIL: withEmailSuppressions(env.EMAIL, pgShim as unknown as AquillaDb),
       })
     } finally {
       ctx.waitUntil(pgShim.close())

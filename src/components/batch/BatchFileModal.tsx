@@ -8,17 +8,15 @@
  * AQU-2507: cells with an open check flag get the same treatment — counted,
  * named, left out by default, and taken only when the reader ticks the box.
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from "@/components/ui/dialog"
-import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
+import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { SearchSelect } from "@/components/ui/search-select"
 import { useT } from "@/lib/i18n/I18nProvider"
 import {
   classifyBatchDraft,
@@ -42,6 +40,7 @@ import {
 } from "@/lib/review/batch-validate-summary"
 import { WHOLE_BOOK, applyChapterScope } from "@/lib/review/batch-scope"
 import { cn } from "@/lib/utils"
+import { ChapterScopeField, EmptyValidateStatus, OptionRow } from "./batch-dialog-parts"
 
 export type BatchFileModalRequest =
   | { kind: "validate" }
@@ -232,15 +231,6 @@ export function BatchFileModal({
 
   const signatureCopy = signatureCheckboxCopy(validateOptions.validationCount ?? 1)
   const showDraftScope = request.kind === "draft" && draftIncludedCount > batchSize
-  // A whole Bible is a thousand chapters. SearchSelect mounts only the rows
-  // in view; a plain Select mounted every one and the menu stalled on open.
-  const chapterOptions = useMemo(
-    () => [
-      ...chapters.map((label) => ({ value: label, label })),
-      { value: WHOLE_BOOK, label: t("editor.batchFile.wholeBook") },
-    ],
-    [chapters, t],
-  )
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -253,21 +243,12 @@ export function BatchFileModal({
             </DialogDescription>
           )}
         </DialogHeader>
-        {(bookName || chapters.length > 0) && (
-          <div className="flex flex-col gap-2">
-            {bookName && (
-              <p className="text-sm font-medium text-foreground">{bookName}</p>
-            )}
-            {chapters.length > 0 && (
-              <SearchSelect
-                aria-label={t("editor.batchFile.chapterLabel")}
-                options={chapterOptions}
-                value={chapter}
-                onValueChange={setChapter}
-              />
-            )}
-          </div>
-        )}
+        <ChapterScopeField
+          bookName={bookName}
+          chapters={chapters}
+          chapter={chapter}
+          onChapterChange={setChapter}
+        />
         {emptyValidate && <EmptyValidateStatus copy={emptyValidate} />}
         {request.kind === "validate" && !validateGroups.blocked && (
           <FieldSet>
@@ -452,51 +433,4 @@ function emptyValidateCopy(
     : batchValidateSkipClauses(summary, t, BATCH_VALIDATE_SKIP_REASONS, false)
   const shown = lines.length > 0 ? lines : [t("editor.batchValidate.nothingEligibleNoReason")]
   return { headline, lines: shown, announcement: [headline, ...shown].join(". ") }
-}
-
-function EmptyValidateStatus({
-  copy,
-}: {
-  copy: { headline: string; lines: string[] }
-}) {
-  return (
-    <div role="status" className="text-sm font-medium text-foreground">
-      <p>{copy.headline}</p>
-      {copy.lines.length === 1 ? (
-        <p className="mt-1">{copy.lines[0]}</p>
-      ) : (
-        <ul className="mt-1.5 list-disc space-y-0.5 ps-4">
-          {copy.lines.map((line) => <li key={line}>{line}</li>)}
-        </ul>
-      )}
-    </div>
-  )
-}
-
-function OptionRow({
-  id, checked, disabled, onCheckedChange, label, help, children,
-}: {
-  id: string
-  checked: boolean
-  disabled?: boolean
-  onCheckedChange: (checked: boolean) => void
-  label: string
-  help: string
-  children?: ReactNode
-}) {
-  return (
-    <Field orientation="horizontal" data-disabled={disabled ? true : undefined}>
-      <Checkbox
-        id={id}
-        checked={checked}
-        disabled={disabled}
-        onCheckedChange={(value) => onCheckedChange(value === true)}
-      />
-      <FieldContent>
-        <FieldLabel htmlFor={id}>{label}</FieldLabel>
-        <FieldDescription>{help}</FieldDescription>
-        {children}
-      </FieldContent>
-    </Field>
-  )
 }

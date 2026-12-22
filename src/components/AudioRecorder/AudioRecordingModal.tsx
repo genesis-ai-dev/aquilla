@@ -132,7 +132,7 @@ interface Props {
    *  text-less line a target row, so a recording counts as translated work —
    *  see `ensureTargetRowForTake`. Fired after the attach event is safely
    *  emitted, so a failed upload never claims work that does not exist. */
-  onTakeSaved?: (cellId: string) => void
+  onTakeSaved?: (cellId: string, audioId?: string) => void
   /**
    * AQU-646 stage 4: what to put in front of the performer for this cell.
    *
@@ -354,10 +354,13 @@ function GroupedTakes({
   onLastTakeRemoved,
   laneTag,
   trackFileId,
+  cellRef,
 }: {
   groups: Array<{ trackId: string; name: string; takes: AudioAttachmentOut[] }>
   project: ProjectRecord
   cell: CellData
+  /** The line's name as the recorder reads it, for the approve check's label. */
+  cellRef: string
   entry: CellAudioEntry | undefined
   sourceClip: AudioAttachmentOut | null
   username: string
@@ -382,7 +385,7 @@ function GroupedTakes({
             {showHeadings && (
               <div
                 data-testid={`rec-takes-group-${group.trackId}`}
-                className="sticky top-0 z-10 bg-muted/60 px-4 py-1 text-[11px] font-semibold text-muted-foreground"
+                className="sticky top-0 z-10 bg-muted px-4 py-1 text-[11px] font-semibold text-muted-foreground"
               >
                 {group.name}
               </div>
@@ -394,6 +397,7 @@ function GroupedTakes({
               fileId={cell.fileId}
               trackFileId={trackFileId}
               cellId={cell.id}
+              cellRef={cellRef}
               takes={group.takes}
               onLastTakeRemoved={onLastTakeRemoved}
               selectedAudioId={selected}
@@ -1376,6 +1380,8 @@ export function AudioRecordingModal({
         recordedBy: username,
         validators: autoValidate ? [username] : [],
         validatorCount: autoValidate ? 1 : 0,
+        // AQU-2733: and that vote is the app's, not a verdict on the words.
+        ...(autoValidate ? { autoValidators: [username] } : {}),
       }, attachEventId)
       notifyAudioAttachmentsChanged(activeCell.fileId)
       // Decision 11: recording a take is one Undo step. Undo takes the take
@@ -1452,7 +1458,7 @@ export function AudioRecordingModal({
       }
       // The take is real now. Tell the workspace, so a line that has only ever
       // held audio gets the target row that makes it countable and validatable.
-      onTakeSaved?.(activeCell.id)
+      onTakeSaved?.(activeCell.id, savedTakeId)
       returnToReady(`${takeLabel} saved`)
       // Fire Whisper transcription in the background — user gets karaoke as
       // soon as the model is ready; doesn't block the auto-advance.
@@ -1557,7 +1563,7 @@ export function AudioRecordingModal({
     // is not this line; see attach-file.ts.)
     const label = nextTakeLabel(recordingTakes)
     try {
-      await attachAudioFileToCell({
+      const attached = await attachAudioFileToCell({
         session: session ?? null,
         projectId: project.id,
         fileId: activeCell.fileId,
@@ -1576,7 +1582,7 @@ export function AudioRecordingModal({
         // recorded take with no pre-roll has.
         place: bornTakePlace(activeCell),
       })
-      onTakeSaved?.(activeCell.id)
+      onTakeSaved?.(activeCell.id, attached.audioId)
       returnToReady(`${label} added`)
       // AQU-1216: the upload path STOPS here — it does not inherit the recorded
       // take's auto-advance. A performance ends when you save it, so moving on
@@ -1941,7 +1947,7 @@ export function AudioRecordingModal({
                   size="icon-sm"
                   onClick={requestClose}
                   aria-label={t("common.close")}
-                  className="shrink-0 text-muted-foreground/60"
+                  className="shrink-0 text-muted-foreground/60 phone:size-8"
                 >
                   <X />
                 </Button>
@@ -1960,7 +1966,7 @@ export function AudioRecordingModal({
                   disabled={!canNav || activeIndex <= 0}
                   onClick={() => gotoIndex(activeIndex - 1)}
                   aria-label={t("audio.playbackBar.previousLine")}
-                  className="h-6 w-6 shrink-0 text-muted-foreground/70"
+                  className="h-6 w-6 shrink-0 text-muted-foreground/70 phone:size-8"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
                 </Button>
@@ -2013,7 +2019,7 @@ export function AudioRecordingModal({
                   disabled={!canNav || activeIndex >= cells.length - 1}
                   onClick={() => gotoIndex(activeIndex + 1)}
                   aria-label={t("audio.playbackBar.nextLine")}
-                  className="h-6 w-6 shrink-0 text-muted-foreground/70"
+                  className="h-6 w-6 shrink-0 text-muted-foreground/70 phone:size-8"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
                 </Button>
@@ -2318,7 +2324,13 @@ export function AudioRecordingModal({
                     testId="rec-preview-waveform"
                   />
                   <div className="flex items-center gap-2 text-[10px] tabular-nums text-muted-foreground">
-                    <span data-testid="rec-trim-readout">
+                    {/* `dir="ltr"` (AQU-2498, review, Nov 9): start, end and
+                        length read left to right in every language, as the
+                        Station's and the timeline's readouts do (AQU-2340). In
+                        the dialog's right-to-left paragraph the numbers and
+                        dashes were laid out end first. Only the readout is
+                        pinned; the reset button beside it is not. */}
+                    <span data-testid="rec-trim-readout" dir="ltr">
                       {t("audio.recordingModal.trimReadout", {
                         start: formatClock((previewKept.start ?? 0) * 1000),
                         end: formatClock((previewKept.end ?? preview.duration) * 1000),
@@ -2728,6 +2740,7 @@ export function AudioRecordingModal({
                   groups={takeGroups}
                   project={project}
                   cell={activeCell}
+                  cellRef={activeCell.cellLabel ?? t("audio.recordingModal.cellFallback", { index: activeIndex + 1 })}
                   entry={audioEntry}
                   sourceClip={sourceClip}
                   username={username}

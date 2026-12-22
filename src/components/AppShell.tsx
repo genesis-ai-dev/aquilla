@@ -59,11 +59,6 @@ const DOCK_COLLAPSED_WIDTH = 48
  *  overlay slides out, and how long after leaving it before it goes back. */
 const PEEK_OPEN_DELAY_MS = 250
 const PEEK_CLOSE_DELAY_MS = 250
-/** The overlay's slide (duration-150) plus a frame: its panel content stays
- *  mounted this long after it goes back, so it does not empty mid-slide.
- *  (Its tooltips need no wait: the app-wide tooltip delay, 600 ms, already
- *  outlasts the slide.) */
-const PEEK_UNMOUNT_MS = 200
 
 const VIDEO_STORAGE_KEY = "aquilla:video-height"
 const VIDEO_DEFAULT_HEIGHT = 320
@@ -256,16 +251,12 @@ export function AppShell({
   const [peekWanted, setPeekWanted] = useState(false)
   if (!stripMode && peekWanted) setPeekWanted(false)
   const peeking = stripMode && peekWanted
-  // The overlay's panel content is mounted while it is out and for the slide
-  // back, then dropped, so a collapsed dock costs nothing while unseen.
+  // The overlay's panel is mounted the first time it slides out and then
+  // stays until the dock is pinned, so a search, a filter or a window opened
+  // from it (New voice, recording) survives the sidebar sliding back.
   const [peekContent, setPeekContent] = useState(false)
   if (peeking && !peekContent) setPeekContent(true)
   if (!stripMode && peekContent) setPeekContent(false)
-  useEffect(() => {
-    if (peeking || !peekContent) return
-    const timer = setTimeout(() => setPeekContent(false), PEEK_UNMOUNT_MS)
-    return () => clearTimeout(timer)
-  }, [peeking, peekContent])
   const overlayRef = useRef<HTMLDivElement | null>(null)
   const expandRef = useRef<HTMLButtonElement | null>(null)
   const peekTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -273,10 +264,17 @@ export function AppShell({
   /** Set by a press inside the strip or overlay (React tree, so portalled
    *  menus opened from the overlay count as inside); read by the document. */
   const pressInsideRef = useRef(false)
-  /** Escape was pressed with the pointer resting on the overlay. As it slides
-   *  away the strip lands under that still pointer, which counts as entering
-   *  it; ignore that until the pointer really moves. */
-  const escapedUnderPointerRef = useRef(false)
+  const stripRef = useRef<HTMLDivElement | null>(null)
+  const dockToggleRef = useRef<HTMLDivElement | null>(null)
+  /** Where the mouse is, and what a press that began in the dock is doing. */
+  const pointerRef = useRef<{ x: number; y: number } | null>(null)
+  const pressedInDockRef = useRef(false)
+  const mouseDownRef = useRef(false)
+  const pendingWidthRef = useRef<number | null>(null)
+  /** The strip appeared under a pointer that was already there (Hide, a drag
+   *  that closed the dock, Escape, picking a file). That is not someone
+   *  resting on it: wait until the pointer has left it. */
+  const heldBackRef = useRef(false)
   const clearPeekTimer = useCallback(() => {
     if (peekTimer.current) clearTimeout(peekTimer.current)
     peekTimer.current = null
@@ -303,6 +301,53 @@ export function AppShell({
     if (peeking || !stripMode) return
     if (overlayRef.current?.contains(document.activeElement)) expandRef.current?.focus()
   }, [peeking, stripMode])
+  useLayoutEffect(() => {
+    if (!stripMode || peeking) return
+    const at = pointerRef.current
+    const rect = stripRef.current?.getBoundingClientRect()
+    if (at && rect && at.x >= rect.left && at.x <= rect.right && at.y >= rect.top && at.y <= rect.bottom) {
+      heldBackRef.current = true
+      clearPeekTimer()
+    }
+  }, [stripMode, peeking, clearPeekTimer])
+  useEffect(() => {
+    if (!useDockResize || mobileNav) return
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse") return
+      pointerRef.current = { x: event.clientX, y: event.clientY }
+      if (heldBackRef.current && !stripRef.current?.contains(event.target as Node)) heldBackRef.current = false
+    }
+    const onDown = (event: PointerEvent) => {
+      mouseDownRef.current = true
+      if (event.pointerType !== "mouse") return
+      pointerRef.current = { x: event.clientX, y: event.clientY }
+      pressedInDockRef.current = Boolean(overlayRef.current?.contains(event.target as Node))
+    }
+    // A press or drag that began in the overlay keeps it out until it ends;
+    // `dragend` because a native drag ends without a pointerup.
+    const onUp = (event: MouseEvent) => {
+      mouseDownRef.current = false
+      if (pendingWidthRef.current !== null) {
+        writeStoredDockWidth(dockStorageKey, pendingWidthRef.current)
+        pendingWidthRef.current = null
+      }
+      if (!pressedInDockRef.current) return
+      pressedInDockRef.current = false
+      const rect = overlayRef.current?.getBoundingClientRect()
+      const inside = rect && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom
+      if (!inside) schedulePeek(false, PEEK_CLOSE_DELAY_MS)
+    }
+    document.addEventListener("pointermove", onMove, true)
+    document.addEventListener("pointerdown", onDown, true)
+    document.addEventListener("pointerup", onUp, true)
+    document.addEventListener("dragend", onUp, true)
+    return () => {
+      document.removeEventListener("pointermove", onMove, true)
+      document.removeEventListener("pointerdown", onDown, true)
+      document.removeEventListener("pointerup", onUp, true)
+      document.removeEventListener("dragend", onUp, true)
+    }
+  }, [useDockResize, mobileNav, dockStorageKey, schedulePeek])
   /** Leaving the overlay waits while someone is typing in it (the file
    *  filter), so a stray mouse does not snatch the text box away. */
   const typingInOverlay = () => {
@@ -318,10 +363,6 @@ export function AppShell({
     pressInsideRef.current = false
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return
-      if (overlayRef.current?.matches(":hover")) {
-        escapedUnderPointerRef.current = true
-        document.addEventListener("pointermove", () => { escapedUnderPointerRef.current = false }, { once: true, capture: true })
-      }
       schedulePeek(false, 0)
     }
     // Listen in the capture phase, so a press the page stops from bubbling
@@ -349,17 +390,24 @@ export function AppShell({
   const markPressInside = useCallback(() => {
     pressInsideRef.current = true
   }, [])
+  const focusToggleRef = useRef(false)
   const pinDock = useCallback(() => {
     clearPeekTimer()
+    // The button just used is about to go; its place is taken by Hide.
+    focusToggleRef.current = true
     if (pinRef.current) pinRef.current()
     else onDockSnap?.(false)
   }, [clearPeekTimer, onDockSnap])
+  useLayoutEffect(() => {
+    if (stripMode || !focusToggleRef.current) return
+    focusToggleRef.current = false
+    dockToggleRef.current?.querySelector("button")?.focus({ preventScroll: true })
+  }, [stripMode])
   const dockStripValue = useMemo<DockStripValue>(() => ({
     strip: stripMode,
-    peeking,
     contentShown: stripMode && peekContent,
     setPin: (pin) => { pinRef.current = pin },
-  }), [stripMode, peeking, peekContent])
+  }), [stripMode, peekContent])
   const overlayWidth = readStoredDockWidth(dockStorageKey)
 
   // A pick inside the sheet can navigate by query alone — choosing an Agent
@@ -486,13 +534,14 @@ export function AppShell({
   const stripEl = (
     <div
       data-slot="app-shell-dock-strip"
+      ref={stripRef}
       className="flex h-full w-full min-w-0 flex-col overflow-hidden"
       onPointerDownCapture={markPressInside}
       onPointerEnter={(event) => {
-        if (event.pointerType !== "touch" && !escapedUnderPointerRef.current) schedulePeek(true, PEEK_OPEN_DELAY_MS)
+        if (event.pointerType === "mouse" && !heldBackRef.current) schedulePeek(true, PEEK_OPEN_DELAY_MS)
       }}
       onPointerLeave={(event) => {
-        if (event.pointerType !== "touch") schedulePeek(false, PEEK_CLOSE_DELAY_MS)
+        if (event.pointerType === "mouse") schedulePeek(false, PEEK_CLOSE_DELAY_MS)
       }}
       onClick={() => schedulePeek(true, 0)}
     >
@@ -530,10 +579,10 @@ export function AppShell({
       <div
         className="ms-4 mb-3 flex size-6 shrink-0 items-center justify-center"
         onPointerEnter={(event) => {
-          if (event.pointerType !== "touch") clearPeekTimer()
+          if (event.pointerType === "mouse") clearPeekTimer()
         }}
         onPointerLeave={(event) => {
-          if (event.pointerType !== "touch") schedulePeek(true, PEEK_OPEN_DELAY_MS)
+          if (event.pointerType === "mouse") schedulePeek(true, PEEK_OPEN_DELAY_MS)
         }}
       >
         <EnvironmentDot />
@@ -576,7 +625,7 @@ export function AppShell({
                 : "justify-between px-2",
           )}
         >
-          <div className="flex items-center">
+          <div ref={dockToggleRef} className="flex items-center">
             {dockChrome && (stripMode ? keepOpenButton : logoAccessory)}
             {resolvedLogo}
           </div>
@@ -760,10 +809,14 @@ export function AppShell({
                 snappedState.current = closed
                 onDockSnap?.(closed)
               }
+              if (closed) pendingWidthRef.current = null
               const fromRail = (dockSizeRef.current ?? 0) <= DOCK_COLLAPSED_WIDTH
               dockSizeRef.current = size.inPixels
               if (!railCollapsed && !fromRail && size.inPixels >= DOCK_MIN_WIDTH) {
-                writeStoredDockWidth(dockStorageKey, size.inPixels)
+                // While dragging, wait for the release: a drag that ends up
+                // closing the dock passes through its minimum on the way.
+                if (mouseDownRef.current) pendingWidthRef.current = size.inPixels
+                else writeStoredDockWidth(dockStorageKey, size.inPixels)
               }
             }}
           >
@@ -777,10 +830,10 @@ export function AppShell({
               inert={stripMode && !peeking ? true : undefined}
               onPointerDownCapture={stripMode ? markPressInside : undefined}
               onPointerEnter={stripMode ? (event) => {
-                if (event.pointerType !== "touch") clearPeekTimer()
+                if (event.pointerType === "mouse") clearPeekTimer()
               } : undefined}
               onPointerLeave={stripMode ? (event) => {
-                if (event.pointerType !== "touch" && !typingInOverlay()) schedulePeek(false, PEEK_CLOSE_DELAY_MS)
+                if (event.pointerType === "mouse" && !pressedInDockRef.current && !typingInOverlay()) schedulePeek(false, PEEK_CLOSE_DELAY_MS)
               } : undefined}
               className={cn(
                 stripMode

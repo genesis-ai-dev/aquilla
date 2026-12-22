@@ -85,6 +85,9 @@ export interface LeftDockProps {
   /** Controlled owners retain this across responsive dock unmounts. */
   restoreTab?: DockTab
   onActiveTabChange?: (tab: DockTab | null) => void
+  /** The tab shown while a collapsed dock is slid out over the page (`null`
+   *  when it shows none); `picked` when the person clicked it. */
+  onPeekTab?: (tab: DockTab | null, picked: boolean) => void
 }
 
 // ---------------------------------------------------------------------------
@@ -203,6 +206,7 @@ export function LeftDock({
   activeTab: controlledTab,
   restoreTab,
   onActiveTabChange,
+  onPeekTab,
 }: LeftDockProps) {
   const t = useT()
   const { position: railPosition } = useDockRailPosition()
@@ -246,7 +250,7 @@ export function LeftDock({
   // seen in the overlay that slides out over the page, so it renders open
   // there on the last-used tab. A tab picked in the overlay is shown without
   // pinning (for the rest of this collapse); Keep open pins the tab on show.
-  // The panel is mounted only while the overlay is out or sliding back.
+  // The panel stays mounted from the first slide-out until the dock is pinned.
   const dockStrip = useDockStrip()
   const stripMode = Boolean(dockStrip?.strip) && activeTab === null
   const [peekTab, setPeekTab] = useState<DockTab | null>(null)
@@ -261,6 +265,10 @@ export function LeftDock({
     return () => setStripPin(null)
   }, [setStripPin, pinTab, setActiveTab])
 
+  // The workspace prepares what a tab needs (Voices' lines) for the overlay too.
+  const peekedTab = stripMode ? shownTab : null
+  useEffect(() => { onPeekTab?.(peekedTab, false) }, [onPeekTab, peekedTab])
+
   const isOpen = shownTab !== null
 
   // ---- toggle collapsed ↔ expanded -----------------------------------------
@@ -268,7 +276,10 @@ export function LeftDock({
     if (stripMode) {
       // In the overlay: show that tab there; nothing pins until Keep open.
       if (surfaceTab === tab && onSurfaceTabToggle) onSurfaceTabToggle(tab)
-      else setPeekTab(tab)
+      else {
+        setPeekTab(tab)
+        onPeekTab?.(tab, true)
+      }
     } else if (activeTab === tab) {
       // Clicking the active tab collapses the dock
       setActiveTab(null)

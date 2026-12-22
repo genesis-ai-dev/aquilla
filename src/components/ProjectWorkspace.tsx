@@ -1962,12 +1962,13 @@ export function ProjectWorkspace() {
   }, [fileFilterFocus, showDockTabProgrammatically])
   // q332: pinned from lg up, but a touch screen below 1280px gets the sheet.
   const dockPinned = useIsDockPinned()
-  // The mobile sheet is an overlay, not a rail — keep a tab selected so the
-  // sheet opens onto the files list instead of a 40px icon strip. (The Agent
-  // tab is allowed on mobile: the team conversations list is single-column.)
-  useEffect(() => {
-    if (!dockPinned && dockTab === null) setDockTab("files")
-  }, [dockPinned, dockTab])
+  // The mobile sheet is an overlay, not a rail — it always shows a tab, never
+  // a 40px icon strip. (The Agent tab is allowed on mobile: the team
+  // conversations list is single-column.) Only shown, not selected, so a
+  // collapsed sidebar is still collapsed when the window is wide again.
+  const shownDockTab = dockTab ?? (dockPinned ? null : lastDockTab ?? "files")
+  /** The tab the collapsed sidebar shows while it is slid out over the page. */
+  const [peekedDockTab, setPeekedDockTab] = useState<typeof dockTab>(null)
   // Back to editor and file-tab navigation retain the Agent tab; only its × closes it.
   const [agentTabOpen, setAgentTabOpen] = useState(
     () => centerSurface === "agent" || readAgentTabOpen(projectId),
@@ -16839,7 +16840,8 @@ export function ProjectWorkspace() {
   }, [project?.id, activeFileId, timelineAudioByCellId, frontierSession, currentUsername])
 
   const legacyCellsNeeded =
-    dockTab === "voices" ||
+    shownDockTab === "voices" ||
+    peekedDockTab === "voices" ||
     timelineEditorVisible ||
     lens === "audio" ||
     makeCharacterOpen ||
@@ -22125,6 +22127,10 @@ export function ProjectWorkspace() {
     // the per-line voice controls show alongside the panel.
     if (tab === "voices" && lens !== "audio") switchLens("audio")
   })
+  const handlePeekDockTab = useStableCallback((tab: typeof dockTab, picked: boolean) => {
+    setPeekedDockTab(tab)
+    if (picked && tab === "voices" && lens !== "audio") switchLens("audio")
+  })
   const notificationFiles = useMemo(
     () => (project?.files ?? []).map((file) => ({ id: file.id, name: file.name })),
     [project?.files],
@@ -22161,6 +22167,22 @@ export function ProjectWorkspace() {
     )
   }
 
+  const hideDockButton = dockTab !== null && dockPinned ? (
+    <AppTooltip content={t("nav.dock.hidePanel")} side="bottom">
+      {/* Same size and spot as the strip's Expand (q284). */}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label={t("nav.dock.hidePanel")}
+        className="shrink-0 text-muted-foreground hover:text-foreground"
+        onClick={() => setDockTab(null)}
+      >
+        <PanelLeftClose className="size-4" />
+      </Button>
+    </AppTooltip>
+  ) : null
+
   // AQU-1325: while the project record loads, paint the real chrome (rail,
   // account switcher, breadcrumb) around a main-area skeleton. None of the
   // chrome depends on the record, so blanking it behind a whole-page template
@@ -22174,9 +22196,10 @@ export function ProjectWorkspace() {
         railCollapsed={dockTab === null}
         onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
         dockStorageKey={projectId}
+        logoAccessory={hideDockButton}
         leftDock={
           <LeftDock
-            activeTab={dockTab}
+            activeTab={shownDockTab}
             onActiveTabChange={setDockTab}
             filesPanel={
               <div className="flex flex-col gap-2 p-3" aria-hidden="true">
@@ -22732,26 +22755,10 @@ export function ProjectWorkspace() {
         railCollapsed={dockTab === null}
         onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
         dockStorageKey={projectId}
-        logoAccessory={
-          dockTab !== null && dockPinned ? (
-            <AppTooltip content={t("nav.dock.hidePanel")} side="bottom">
-              {/* Same size and spot as the strip's Expand (q284). */}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={t("nav.dock.hidePanel")}
-                className="shrink-0 text-muted-foreground hover:text-foreground"
-                onClick={() => setDockTab(null)}
-              >
-                <PanelLeftClose className="size-4" />
-              </Button>
-            </AppTooltip>
-          ) : null
-        }
+        logoAccessory={hideDockButton}
         leftDock={
           <LeftDock
-            activeTab={dockTab}
+            activeTab={shownDockTab}
             restoreTab={lastDockTab}
             // AQU-1079: the Agent workbench lives in the center pane, so mark
             // its rail icon active while it is up; clicking it then (with the
@@ -22759,6 +22766,7 @@ export function ProjectWorkspace() {
             surfaceTab={centerSurface === "agent" ? "agent" : null}
             onSurfaceTabToggle={handleDockSurfaceTabToggle}
             onActiveTabChange={handleDockActiveTabChange}
+            onPeekTab={handlePeekDockTab}
             toolsPanel={extensionsOn ? <ToolsDockPanel file={activeFile ? { fileId: activeFile.id, name: fileDisplayName(activeFile) } : undefined} /> : undefined}
             voicesPanel={
               project ? (

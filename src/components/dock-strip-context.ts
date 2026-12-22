@@ -14,10 +14,8 @@ export interface DockStripValue {
   /** The dock is collapsed to the strip (lg+ only). LeftDock is then shown
    *  only inside the overlay, so it renders open there. */
   strip: boolean
-  /** The overlay is out. */
-  peeking: boolean
-  /** The overlay's panel content should be mounted: while it is out and
-   *  during its slide back. */
+  /** The overlay's panel content should be mounted: from the first time it
+   *  slides out until the dock is pinned. */
   contentShown: boolean
   /** LeftDock registers how to pin the dock open (`null` on unmount). */
   setPin: (pin: (() => void) | null) => void

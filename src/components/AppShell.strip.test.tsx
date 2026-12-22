@@ -215,20 +215,45 @@ describe("AppShell collapsed strip overlay", () => {
     expect(peek()).toBe("open")
   })
 
+  /** The strip fills x 0–48; the pointer is where the test last put it. */
+  const placeStrip = () => vi.spyOn(strip(), "getBoundingClientRect").mockReturnValue({ left: 0, right: 48, top: 0, bottom: 800 } as DOMRect)
+
   it("stays back after Escape while the pointer rests where the strip lands", () => {
     renderStrip()
+    placeStrip()
     enter(strip())
+    fireEvent.pointerMove(strip(), { pointerType: "mouse", clientX: 20, clientY: 400 })
     act(() => { vi.advanceTimersByTime(260) })
-    const matches = sidebar().matches.bind(sidebar())
-    vi.spyOn(sidebar(), "matches").mockImplementation((s) => s === ":hover" || matches(s))
+    expect(peek()).toBe("open")
     fireEvent.keyDown(document.body, { key: "Escape" })
     enter(strip())
     act(() => { vi.advanceTimersByTime(600) })
     expect(peek()).toBe("closed")
     leave(strip())
-    fireEvent.pointerMove(screen.getByTestId("page"))
+    fireEvent.pointerMove(screen.getByTestId("page"), { pointerType: "mouse", clientX: 500, clientY: 400 })
     enter(strip())
     act(() => { vi.advanceTimersByTime(260) })
+    expect(peek()).toBe("open")
+  })
+
+  it("stays out while a drag that began in it strays off, and goes back when it ends outside", () => {
+    renderStrip()
+    enter(strip())
+    act(() => { vi.advanceTimersByTime(260) })
+    fireEvent.pointerDown(sidebar(), { pointerType: "mouse", clientX: 100, clientY: 100 })
+    leave(sidebar())
+    act(() => { vi.advanceTimersByTime(600) })
+    expect(peek()).toBe("open")
+    fireEvent(document.body, new MouseEvent("dragend", { bubbles: true, clientX: 700, clientY: 100 }))
+    act(() => { vi.advanceTimersByTime(260) })
+    expect(peek()).toBe("closed")
+  })
+
+  it("ignores a pen lifting off (a leave), like touch", () => {
+    renderStrip()
+    fireEvent.click(strip())
+    leave(sidebar(), "pen")
+    act(() => { vi.advanceTimersByTime(600) })
     expect(peek()).toBe("open")
   })
 
@@ -300,7 +325,7 @@ describe("AppShell collapsed strip overlay", () => {
     expect(sidebar().style.top).toBe("33px")
   })
 
-  it("drops the overlay's panel once it has slid back", () => {
+  it("keeps the overlay's panel after it has slid back, so a search or an open window survives", () => {
     renderStrip({
       leftDock: (
         <LeftDock
@@ -316,10 +341,8 @@ describe("AppShell collapsed strip overlay", () => {
     act(() => { vi.advanceTimersByTime(260) })
     expect(screen.getByText("Files panel")).toBeInTheDocument()
     fireEvent.keyDown(document, { key: "Escape" })
-    // Still there for the slide back…
+    act(() => { vi.advanceTimersByTime(1000) })
     expect(screen.getByText("Files panel")).toBeInTheDocument()
-    act(() => { vi.advanceTimersByTime(250) })
-    expect(screen.queryByText("Files panel")).toBeNull()
   })
 
   it("leaves the below-lg sheet as it was: no strip, no top-bar history slot", () => {

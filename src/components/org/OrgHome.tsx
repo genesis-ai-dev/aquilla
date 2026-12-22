@@ -118,7 +118,7 @@ function useOrgSummaryColumns(): ColumnDef<OrgPortfolioSummary>[] {
         ),
         meta: { className: "min-w-[12rem]" },
         cell: ({ row }) => (
-          <OrgWithAvatar name={orgDisplayName(row.original.org)} size="xs" className="max-w-full" />
+          <OrgWithAvatar name={orgDisplayName(row.original.org)} imageUrl={row.original.org.imageUrl} size="xs" className="max-w-full" />
         ),
       },
       {

@@ -11,6 +11,7 @@ import { Check, UserPlus, Users, CloudDownload, CloudOff, HardDriveDownload } fr
 import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
+import { useActiveOrgOptional } from "@/context/OrgContext"
 import {
   downloadProjectOffline,
   removeOfflineProject,
@@ -60,6 +61,7 @@ import { isManagedBy } from "./project-pm-filter"
 import { UsernameWithAvatar } from "@/components/UsernameWithAvatar"
 import { cn } from "@/lib/utils"
 import { useMediaQuery } from "@/hooks/useIsLgUp"
+import { useDockStrip } from "@/components/dock-strip-context"
 import { useIsPhone } from "@/hooks/useIsPhone"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { canOpenAssignUi } from "@/lib/sync/role-policy"
@@ -236,6 +238,8 @@ function OfflineRowMenuItems({ projectId, jwt }: { projectId: string; jwt: strin
  */
 /** q328: a touch screen under 900px wide (phones are excluded by useIsPhone). */
 const NARROW_TABLE_QUERY = "(max-width: 899.98px) and (pointer: coarse)"
+/** The same, with the 224px sidebar open beside the page. */
+const NARROW_TABLE_BESIDE_SIDEBAR_QUERY = "(max-width: 1123.98px) and (pointer: coarse)"
 const NARROW_HIDDEN = new Set(["pm", "units"])
 const NARROW_HIDDEN_EMBEDDED = new Set(["org", "units"])
 /** Narrow tablets: Updated and the row ⋯ pinned together at the end (the md+ pair, from any width). */
@@ -365,13 +369,25 @@ export function OrgProjectsDataTable({
     [jwt, author, embedded, archivedProjectIds, roleByProjectId, allowSelfAssignment, assignmentMinRole],
   )
 
+  // q307: each org's own image beside its name, from the orgs already loaded
+  // (memberships). A project shared from a guest org, or one seen through the
+  // operator catalog, keeps its initials.
+  const memberOrgs = useActiveOrgOptional()?.orgs
+  const orgImageById = useMemo(
+    () => new Map((memberOrgs ?? []).map((o) => [o.id, o.imageUrl ?? null] as const)),
+    [memberOrgs],
+  )
+
   // q328 (Sam, Dec 20): a tablet narrower than about 900px (an iPad upright,
   // an iPad mini) hides the least-needed columns so the rest fit uncut and a
   // row's ⋯ stays on screen: Org and Done on All organizations, PM and Done on
   // an organization's Projects. A touch screen only: a narrow desktop window
   // keeps every column, and so do phones (their table swipes sideways). The
   // column the table is sorted by is never hidden, so the sort stays visible.
-  const coarseNarrow = useMediaQuery(NARROW_TABLE_QUERY, false)
+  const narrowWindow = useMediaQuery(NARROW_TABLE_QUERY, false)
+  const narrowBesideSidebar = useMediaQuery(NARROW_TABLE_BESIDE_SIDEBAR_QUERY, false)
+  const sidebar = useDockStrip()
+  const coarseNarrow = narrowWindow || (narrowBesideSidebar && sidebar !== null && !sidebar.strip)
   const phone = useIsPhone()
   const narrowTable = coarseNarrow && !phone
   // The column sorted by now: a header click, else the starting sort.
@@ -437,6 +453,7 @@ export function OrgProjectsDataTable({
               >
                 <OrgWithAvatar
                   name={row.original.orgName}
+                  imageUrl={row.original.orgId != null ? orgImageById.get(row.original.orgId) : null}
                   size="xs"
                   className="w-full max-w-full"
                   nameClassName="font-normal"
@@ -767,6 +784,7 @@ export function OrgProjectsDataTable({
       locale,
       embedded,
       viewerUsername,
+      orgImageById,
       t,
     ],
   )

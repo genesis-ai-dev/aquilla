@@ -32,6 +32,7 @@ import { Button } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { InfoNote, NoteOnClick } from "@/components/ui/info-note"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import {
   alignCell,
   confirmAlignment,
@@ -47,6 +48,7 @@ import {
 import { alignOriginalWords, type OriginalWordAlignment } from "@/lib/completion/macula-align"
 import type { MorphWord } from "@/lib/sync/morph-read"
 import { cn } from "@/lib/utils"
+import { ChangeArrow } from "@/components/ui/change-arrow"
 
 export interface InterlinearAlignmentPanelProps {
   /** Raw source-language text for this cell. */
@@ -121,6 +123,7 @@ function AlignmentRow({
   onInvalidate: () => void
 }) {
   const t = useT()
+  const format = useFormat()
   const band = confirmed ? "high" : confidenceLabel(link.confidence)
   const pct = Math.round(link.confidence * 100)
 
@@ -150,7 +153,7 @@ function AlignmentRow({
       </AppTooltip>
 
       {/* Arrow + confidence badge */}
-      <span className="shrink-0 text-muted-foreground">→</span>
+      <ChangeArrow className="shrink-0 text-muted-foreground" />
 
       {/* Target token */}
       <AppTooltip content={link.tgtToken}>
@@ -176,7 +179,7 @@ function AlignmentRow({
                 : "bg-amber-500/15 text-amber-700 dark:text-amber-400",
             )}
           >
-            {pct}%
+            {format.percent(pct / 100)}
           </span>
         </NoteOnClick>
       )}
@@ -256,6 +259,7 @@ function AlignmentRow({
  */
 function OriginalWordRow({ word }: { word: OriginalWordAlignment }) {
   const t = useT()
+  const format = useFormat()
   const details = [word.lemma, word.strongs, word.morphCode].filter(Boolean).join(" · ")
   const pct = Math.round(word.confidence * 100)
 
@@ -264,11 +268,11 @@ function OriginalWordRow({ word }: { word: OriginalWordAlignment }) {
       <span className="min-w-0 flex-1 truncate">
         <span className="text-sm font-semibold" dir="auto">{word.surface}</span>
         {details && (
-          <span className="ml-1.5 text-[10px] text-muted-foreground" dir="auto">{details}</span>
+          <span className="ms-1.5 text-[10px] text-muted-foreground"><bdi>{details}</bdi></span>
         )}
       </span>
 
-      <span className="shrink-0 text-muted-foreground">→</span>
+      <ChangeArrow className="shrink-0 text-muted-foreground" />
 
       <span className="min-w-0 flex-1 truncate">
         {word.tgtToken ? (
@@ -287,7 +291,7 @@ function OriginalWordRow({ word }: { word: OriginalWordAlignment }) {
                 note={t("workspace.alignment.originalViaLemmaTooltip", {
                   lemma: word.lemma ?? word.surface,
                 })}
-                className="ml-1.5"
+                className="ms-1.5"
               >
                 <span className="rounded-md bg-amber-500/15 px-1.5 py-px text-[9px] font-medium text-amber-700 dark:text-amber-400">
                   {t("workspace.alignment.originalViaLemma")}
@@ -304,7 +308,7 @@ function OriginalWordRow({ word }: { word: OriginalWordAlignment }) {
 
       {word.tgtToken && (
         <span className="shrink-0 rounded-md bg-muted px-1.5 py-px text-[9px] font-medium text-muted-foreground">
-          {pct}%
+          {format.percent(pct / 100)}
         </span>
       )}
     </div>

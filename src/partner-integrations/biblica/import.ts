@@ -17,6 +17,7 @@ import { t } from "@/lib/i18n/standalone"
 import type { FileReference } from "@/lib/parsers/types"
 import type { PartnerImportProgress } from "@/lib/partners/types"
 import { BIBLICA_EDITIONS, type BiblicaEdition } from "./editions"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 // The `builtin:*` profile ids are part of this module's public face: callers and
 // tests that stamp or assert a Biblica file's profile read them from here.
@@ -63,7 +64,7 @@ export async function importBiblicaStudyNotes(
   // Every Biblica title ships as InDesign, so a non-IDML file is the user
   // picking the wrong importer rather than a package this reader cannot handle.
   if (!/\.idml$/i.test(file.name)) {
-    throw new Error(t("importExport.errors.biblicaExpectsIdml"))
+    throw new LocalizedError(t("importExport.errors.biblicaExpectsIdml"))
   }
   return importPartnerNotes(file, ctx, onProgress, editionOptions(options))
 }
@@ -74,7 +75,7 @@ export async function previewBiblicaStudyNotes(
   options?: BiblicaImportOptions,
 ): Promise<TranslatableString[]> {
   if (!/\.idml$/i.test(file.name)) {
-    throw new Error(t("importExport.errors.biblicaExpectsIdml"))
+    throw new LocalizedError(t("importExport.errors.biblicaExpectsIdml"))
   }
   const prepared = await readPartnerNoteStrings(file, editionOptions(options))
   return prepared.strings

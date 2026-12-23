@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { formatNumber } from "@/lib/i18n/format"
-import { toUserFacingError } from "@/lib/errors/user-error"
+import { toUserFacingError, errorText } from "@/lib/errors/user-error"
 import {
   fetchSegmentation,
   generateSegmentation,
@@ -97,7 +97,7 @@ export function FileSegmentationDialog({
         setNote(next.segmentation?.note ?? "")
       })
       .catch((err: unknown) => {
-        if (!cancelled) setLoadError(err instanceof Error ? err.message : t("segmentation.loadFailed"))
+        if (!cancelled) setLoadError(errorText(err, t("segmentation.loadFailed")))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)

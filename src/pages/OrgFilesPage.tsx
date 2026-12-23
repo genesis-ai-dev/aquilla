@@ -482,7 +482,7 @@ export function OrgFilesPage() {
             }}
           />
 
-          {state.status === "loading" && <LoadingPanel />}
+          {state.status === "loading" && <LoadingPanel lineClassName="p-0" />}
 
           {state.status === "forbidden" && (
             <div className="rounded-lg border border-border bg-card px-6 py-12 text-center text-sm text-muted-foreground">

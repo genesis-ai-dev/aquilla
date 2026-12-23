@@ -35,7 +35,9 @@ import {
 import {
   assemblePromptSections,
   checksHintBlock,
+  knowledgeBlock,
   terminologyBlock,
+  type KnowledgeHint,
   type TermHint,
 } from "../../../db/shared/prompt-blocks"
 import type { LanguageProfile } from "../../../db/shared/language-profile"
@@ -378,19 +380,21 @@ export function buildChecksBlock(
 }
 
 /** The copilot's standing guidance, in the one order (db/shared/prompt-blocks):
- *  Instructions → Checks → Terminology. Shared by the single-cell, batch and
+ *  Instructions → Checks → Terminology → Knowledge. Shared by the single-cell, batch and
  *  paragraph builders and therefore by the Agent API's prompt preview. */
 export function copilotGuidanceBlocks(options: {
   instructions?: string
   rules?: readonly PromptRule[]
   styleInstructions?: readonly string[]
   languageProfile?: LanguageProfile | null
+  knowledge?: readonly KnowledgeHint[]
   sourceText: string
 }): string {
   return assemblePromptSections({
     instructions: instructionsPromptBlock(options.instructions),
     checks: buildChecksBlock(options.rules, options.styleInstructions, options.languageProfile),
     terminology: buildTerminologyBlock(options.rules, { sourceText: options.sourceText }),
+    knowledge: knowledgeBlock(options.knowledge ?? []),
   })
 }
 
@@ -415,6 +419,8 @@ export interface BuildPromptOptions {
   styleInstructions?: string[]
   /** The Language profile — its filled slots join the checks hint. */
   languageProfile?: LanguageProfile | null
+  /** Passages of the project's uploaded documents for this source (AQU-2022). */
+  knowledge?: readonly KnowledgeHint[]
   /** Pre-filtered validated pairs from the project — prepended to examples. */
   validatedPairs?: ValidatedPair[]
   /** How to render few-shot examples. Default "source-and-target". */

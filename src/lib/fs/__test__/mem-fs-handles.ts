@@ -21,6 +21,10 @@ export class MemoryFileHandle {
       async text() {
         return new TextDecoder().decode(d);
       },
+      slice(start?: number, end?: number) {
+        const part = d.slice(start, end);
+        return { size: part.byteLength, async arrayBuffer() { return part.buffer; } };
+      },
     } as unknown as File;
   }
 

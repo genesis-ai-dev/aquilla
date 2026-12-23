@@ -5,6 +5,7 @@
  * read after that goes through the project's link on the server.
  */
 
+import type { MessageKey } from "@/lib/i18n/messages/en"
 import { AUTH_BASE } from "../frontier/auth"
 import type {
   KnownPassage,
@@ -33,6 +34,11 @@ export class LangQuestLinkError extends Error {
     this.status = status
     this.reason = reason
     this.needsReauth = needsReauth
+  }
+
+  /** AQU-3025: read by `errorText`, so a rejected token isn't told as an expired Aquilla session. */
+  get messageKey(): MessageKey | undefined {
+    return this.needsReauth ? "langquest.error.tokenRejected" : undefined
   }
 
   /** LangQuest's change-feed cursor is too old; start again from a full listing. */

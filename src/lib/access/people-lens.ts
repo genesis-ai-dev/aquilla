@@ -4,6 +4,8 @@
  * Places lens. This module does not decide who can open a place.
  */
 import type { TFunction } from "@/lib/i18n/I18nProvider"
+import { activeLocale } from "@/lib/i18n/standalone"
+import { compareNames } from "@/lib/i18n/format"
 import { ORG_WIDE_ACCESS_FLOOR } from "@/lib/frontier/roles"
 
 import { formatScopePath, scopeCrumbs, scopePathKey } from "./scope-path"
@@ -152,7 +154,7 @@ export function formatReach(t: TFunction, reach: Reach): string {
 export function grantedAtPlaces(person: RosterPerson): { shown: ScopePath[]; extra: number } {
   const direct = person.grants.filter((grant) => grant.origin.kind === "direct" || grant.origin.kind === "creator")
   direct.sort((a, b) => {
-    const byLabel = formatScopePath(a.scopePath).localeCompare(formatScopePath(b.scopePath))
+    const byLabel = compareNames(formatScopePath(a.scopePath), formatScopePath(b.scopePath), activeLocale())
     if (byLabel !== 0) return byLabel
     return scopePathKey(a.scopePath).localeCompare(scopePathKey(b.scopePath))
   })

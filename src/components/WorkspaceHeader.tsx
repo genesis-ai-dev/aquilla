@@ -1,4 +1,5 @@
 import type { ReactNode } from "react"
+import { useT } from "@/lib/i18n/I18nProvider"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import { OrgBreadcrumb, type OrgBreadcrumbTrailSegment } from "@/components/org/OrgBreadcrumb"
 import { OverflowMenu, type OverflowMenuItem } from "./OverflowMenu"
@@ -49,9 +50,10 @@ export function WorkspaceHeader({
   editorHref,
   bookLabel,
 }: Props) {
+  const t = useT()
   const items = extraMenuItems ?? []
   const trail: OrgBreadcrumbTrailSegment[] = []
-  if (editorHref) trail.push({ label: "Editor", to: editorHref })
+  if (editorHref) trail.push({ label: t("editor.navTitle.editor"), to: editorHref })
   if (surfaceLabel) trail.push({ label: surfaceLabel })
   if (bookLabel) trail.push({ label: bookLabel })
   return (

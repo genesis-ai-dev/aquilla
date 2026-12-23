@@ -1,5 +1,4 @@
 import { LoadingTemplate } from "@/components/ui/loading-overlay"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
 
 export { ValidatedBar } from "./ValidatedBar"
 
@@ -13,11 +12,7 @@ export { ValidatedBar } from "./ValidatedBar"
  */
 export function AdminSectionSkeleton({ label }: { label: string; blocks?: number }) {
   return (
-    <LoadingTemplate label={label} className="min-h-[18rem]" templateClassName="min-h-[18rem]">
-      <div className="flex flex-col gap-4">
-        <LoadingCursor className="text-xl" />
-      </div>
-    </LoadingTemplate>
+    <LoadingTemplate label={label} className="min-h-[18rem]" lineClassName="p-0" />
   )
 }
 

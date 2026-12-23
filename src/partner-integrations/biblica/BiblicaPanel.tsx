@@ -14,6 +14,7 @@ import { useEffect, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { buildBulkCellsWithSpeakers } from "@/lib/import"
 import { countReimportDiff, type ReimportChangeCounts } from "@/lib/import/reimport-diff"
 import { ReimportAnalysis, ReimportUpdateNote } from "@/components/import/ReimportAnalysis"
@@ -26,6 +27,7 @@ import {
   TREASURE_HUNT_PROFILE_ID,
   type BiblicaEdition,
 } from "./editions"
+import { errorText } from "@/lib/errors/user-error"
 
 /**
  * One tick-box option on the Biblica panel: the label doubles as the control's
@@ -84,6 +86,7 @@ function BiblicaPanel({
   reimport,
 }: PartnerImportPanelProps) {
   const t = useT()
+  const format = useFormat()
   const [importing, setImporting] = useState(false)
   const [progress, setProgress] = useState<BiblicaProgress | null>(null)
   const [phaseLabel, setPhaseLabel] = useState<string | null>(null)
@@ -131,7 +134,7 @@ function BiblicaPanel({
       .catch((err: unknown) => {
         if (cancelled) return
         setChanges(null)
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorText(err))
       })
       .finally(() => {
         if (!cancelled) setReading(false)
@@ -175,7 +178,7 @@ function BiblicaPanel({
       )
       await onImported(ref)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setError(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       setProgress(null)
@@ -221,7 +224,7 @@ function BiblicaPanel({
         </Button>
         {file && !importing && (
           <p className="text-xs text-muted-foreground">
-            {file.name} — {(file.size / 1024 / 1024).toFixed(2)} MB
+            {file.name} — {format.fileSize(file.size)}
           </p>
         )}
         {/* How finely to cut the text, which every edition answers the same way. */}
@@ -290,8 +293,8 @@ function BiblicaPanel({
             <>
               <p>
                 {t("importExport.tn.uploadingNotes", {
-                  enqueued: (progress.cellsEnqueued ?? 0).toLocaleString(),
-                  total: progress.cellsTotal.toLocaleString(),
+                  enqueued: format.count(progress.cellsEnqueued ?? 0),
+                  total: format.count(progress.cellsTotal),
                 })}
               </p>
               <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-muted">

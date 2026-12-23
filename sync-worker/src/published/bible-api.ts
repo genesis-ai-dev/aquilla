@@ -8,8 +8,10 @@
 import { parseUnitRef } from "../../../src/lib/bible-document/unit-ref"
 import { getBookName, isKnownBookCode } from "../../../src/lib/file-labeling/bible-book-names"
 import { segmentUsfmForDisplay } from "../../../src/lib/parsers/usfm-display"
+import { LICENCES, type LicenceId } from "../../../src/lib/published/licences"
 
 export interface PublishedLine {
+  cellId?: string
   ref: string | null
   type: string | null
   paragraphStart: boolean
@@ -26,6 +28,11 @@ export interface TranslationMeta {
   textDirection: "ltr" | "rtl"
   /** Path the API is served under, with no trailing slash: "/sync/published/<token>/api". */
   apiPath: string
+  /** Null when the publisher stated none. */
+  license: LicenceId | null
+  approvedOnly: boolean
+  /** The link serves AI text that no person has reviewed. */
+  unreviewedAi: boolean
 }
 
 type VerseContent = string | { lineBreak: true }
@@ -77,7 +84,7 @@ export function buildBooks(lines: readonly PublishedLine[]): PublishedBook[] {
       if (!text) continue
       // Side text with no address: a title page, an introduction.
       if (line.type === "paratext" && headingMarker === null) continue
-      const frontMatter = chapter === 0
+      const frontMatter = chapter === 0 && !/^(s|ms|mr|r|d|sp|qa)\d*$/.test(headingMarker ?? "")
       if (frontMatter) {
         if (code && isKnownBookCode(code) && headingMarker && /^(h|mt1?)$/.test(headingMarker)) {
           const book = books.get(code) ?? { title: "", chapters: new Map() }
@@ -124,6 +131,14 @@ const versesIn = (book: PublishedBook) => sum(book.chapters.map((chapter) => cha
 const chapterLink = (meta: TranslationMeta, book: string, chapter: number) =>
   `${meta.apiPath}/${meta.id}/${book}/${chapter}.json`
 
+function notice(meta: TranslationMeta): string {
+  return [
+    meta.approvedOnly ? "Shows approved verses only." : "Draft translation shared for review.",
+    ...(meta.unreviewedAi ? ["Includes AI text that no person has reviewed."] : []),
+    ...(meta.license ? [`License: ${LICENCES[meta.license].name}.`] : []),
+  ].join(" ")
+}
+
 function translationJson(meta: TranslationMeta, books: readonly PublishedBook[]) {
   return {
     id: meta.id,
@@ -135,9 +150,9 @@ function translationJson(meta: TranslationMeta, books: readonly PublishedBook[])
     languageEnglishName: meta.languageName,
     textDirection: meta.textDirection,
     website: "https://aquilla.app",
-    // No licence is recorded in Aquilla, so none is claimed here.
-    licenseUrl: "",
-    licenseNotice: "Draft translation shared for review.",
+    // Blank unless the publisher chose a licence; none is ever inferred.
+    licenseUrl: meta.license ? LICENCES[meta.license].url : "",
+    licenseNotice: notice(meta),
     availableFormats: ["json"],
     listOfBooksApiLink: `${meta.apiPath}/${meta.id}/books.json`,
     numberOfBooks: books.length,

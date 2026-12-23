@@ -64,9 +64,3 @@ export const UNPLAYABLE_AUDIO_EXTS: ReadonlySet<string> = new Set<string>([
  *  camera roll / Files app, so every extension is listed too. */
 export const AUDIO_FILE_ACCEPT =
   ["audio/*", ...AUDIO_FILE_EXTS.map((ext) => `.${ext}`)].join(",")
-
-/** The formats to NAME to a person, container aliases folded in (`.mp4` is the
- *  same container as `.m4a`; `.oga`/`.opus` are Ogg). Prose, not a parser
- *  input — the machine-readable list is `AUDIO_FILE_EXTS`. */
-export const AUDIO_FORMATS_LABEL =
-  ".wav, .mp3, .m4a, .aac, .ogg, .opus, .flac or .webm"

@@ -3,6 +3,7 @@ import { defineNamespace, plural } from "./types"
 export const nav = defineNamespace({
   keys: {
     "nav.projects": "Projects",
+    "nav.homeLinkAria": "{brand} — home",
     "nav.settings": "Settings",
     "nav.search": "Search",
 
@@ -63,6 +64,7 @@ export const nav = defineNamespace({
     "nav.dock.agentUnread": "{count} unread",
     "nav.dock.expandSidebar": "Expand sidebar",
     "nav.dock.hidePanel": "Hide sidebar panel",
+    "nav.dock.keepOpen": "Keep sidebar open",
     "nav.shell.openSidebar": "Open sidebar",
     "nav.shell.navigation": "Navigation",
 
@@ -309,6 +311,7 @@ export const nav = defineNamespace({
     "nav.environment.unknown": "Unknown backend",
     "nav.environment.tooltip":
       "Not production. This app is reading and writing {host}, so nothing you see here is production data.",
+    "nav.environment.dotTooltip": "{label}: this is not the real site",
 
     // -- TabStrip: open-file tabs above the editor --
     "nav.tabStrip.openFiles": "Open files",
@@ -382,6 +385,8 @@ export const nav = defineNamespace({
     "nav.fileRow.collapse": "Collapse",
     "nav.fileRow.expand": "Expand",
     "nav.fileRow.importedAsTooltip": "{name} (imported as {originalName})",
+    "nav.fileRow.linksTo": "Links to {name}",
+    "nav.fileRow.linkedFrom": "Linked from {name}",
     "nav.fileRow.progressAriaLabel": "{translated}% translated, {validated}% validated",
     "nav.fileRow.audioProgressAriaLabel": "{recorded}% recorded, {audioValidated}% audio validated",
     "nav.fileRow.progressWithAudioAriaLabel":
@@ -404,6 +409,7 @@ export const nav = defineNamespace({
     "nav.fileList.noFilesImported": "No files imported yet.",
     "nav.fileList.expandGroup": "Expand {group}",
     "nav.fileList.collapseGroup": "Collapse {group}",
+    "nav.fileList.joinedCount": plural({ one: "{count} file", other: "{count} files" }),
     "nav.fileList.renameGroup": "Rename {group}",
     "nav.fileList.ungroupedLabel": "Ungrouped",
     "nav.fileList.jumpToTestament": "Jump to testament",
@@ -503,6 +509,7 @@ export const nav = defineNamespace({
     "nav.outbox.timeMinutesAgo": "{min}m ago",
     "nav.outbox.timeHoursAgo": "{hr}h ago",
     "nav.outbox.timeDaysAgo": "{d}d ago",
+    "nav.liveness.liveSynced": "Live · synced {time}",
     "nav.outbox.cellDetailLabel": "Cell",
     "nav.outbox.eventDetailLabel": "Event",
     "nav.outbox.errorDetailLabel": "Error",
@@ -526,6 +533,13 @@ export const nav = defineNamespace({
         description:
           "Sidebar link to the list of translation projects the user belongs to. Plural " +
           "noun naming a destination, not an action.",
+      },
+      "nav.homeLinkAria": {
+        description:
+          "Accessible name of the logo link at the top of the sidebar, which goes to the home page.",
+        placeholders: {
+          brand: "The product's name, not translated.",
+        },
       },
       "nav.settings": {
         description:
@@ -742,16 +756,24 @@ export const nav = defineNamespace({
       },
       "nav.dock.expandSidebar": {
         description:
-          "Tooltip and accessible name for the button on the collapsed 40px icon rail " +
-          "that restores the last open dock panel (or the first available one).",
+          "Tooltip and accessible name for the button at the start of the top bar while the " +
+          "sidebar is closed. Clicking it opens the sidebar beside the page, which moves over.",
       },
       "nav.dock.hidePanel": {
-        description: "Hide the sidebar's content panel while keeping its icon rail and the current main view.",
+        description:
+          "Tooltip and accessible name for the button at the top of the open sidebar " +
+          "that closes it, giving the page the full width.",
+      },
+      "nav.dock.keepOpen": {
+        description:
+          "Tooltip and accessible name for the button at the top of the sidebar while it " +
+          "has slid out over the page because the pointer rests on its button or the edge. " +
+          "Clicking it keeps the sidebar open (pinned) and moves the page over.",
       },
       "nav.shell.openSidebar": {
         description:
           "Tooltip and accessible name for the PanelLeft control to the left of the " +
-          "header breadcrumbs. Below the lg breakpoint (1024px) it opens the org sidebar " +
+          "header breadcrumbs. In a narrow window (below 700px) it opens the org sidebar " +
           "or the editor dock in a left sheet.",
       },
       "nav.shell.navigation": {
@@ -1244,6 +1266,14 @@ export const nav = defineNamespace({
           "non-production on purpose. Short.",
         maxLength: 16,
       },
+      "nav.environment.dotTooltip": {
+        description:
+          "Tooltip and accessible name for the small amber dot at the foot of the " +
+          "collapsed sidebar strip, shown only when the app is not on production. " +
+          "{label} is the warning chip's own text (e.g. 'Local data', 'Preview data'). " +
+          "'the real site' means the production app people use.",
+        placeholders: { label: "The environment chip's text, e.g. 'Local data'." },
+      },
       "nav.environment.tooltip": {
         description:
           "Tooltip and accessible name for the non-production warning chip, spelling " +
@@ -1554,6 +1584,19 @@ export const nav = defineNamespace({
       "nav.fileRow.expand": {
         description: "Accessible name for the chevron toggle in its collapsed state.",
       },
+      "nav.fileRow.linksTo": {
+        description:
+          "Tooltip on the small link mark after a subtitle file's name in the sidebar: " +
+          "this subtitle file is linked to a dub file (the dubbing workflow; the dub file " +
+          "takes its text and characters from it). Short.",
+        placeholders: { name: "The linked dub file's name (user content)." },
+      },
+      "nav.fileRow.linkedFrom": {
+        description:
+          "Tooltip on the small link mark after a dub file's name in the sidebar: this dub " +
+          "file is linked from a subtitle file (the dubbing workflow). Short.",
+        placeholders: { name: "The subtitle file's name (user content)." },
+      },
       "nav.fileRow.importedAsTooltip": {
         description:
           "Tooltip on a file's name showing both its current (possibly renamed) name " +
@@ -1664,6 +1707,13 @@ export const nav = defineNamespace({
       "nav.fileList.collapseGroup": {
         description: "Mirrors nav.fileList.expandGroup for the currently-expanded state.",
         placeholders: { group: "The corpus/group's own label." },
+      },
+      "nav.fileList.joinedCount": {
+        description:
+          "Muted count at the right end of the row that groups files joined by a reference in the " +
+          "files sidebar (for example a dub file and its subtitles file). Says how many files the group holds.",
+        placeholders: { count: "How many files are in the group, usually 2." },
+        maxLength: 14,
       },
       "nav.fileList.renameGroup": {
         description:
@@ -1919,6 +1969,12 @@ export const nav = defineNamespace({
       "nav.outbox.timeDaysAgo": {
         description: "Relative-time label for events a day or more old.",
         placeholders: { d: "Whole days elapsed." },
+      },
+      "nav.liveness.liveSynced": {
+        description:
+          "Note and accessible name of the small green status dot on the Living Memory page: the page " +
+          "is connected, and when it last received a change. Opens on a click of the dot.",
+        placeholders: { time: "How long ago the last change arrived, already translated, e.g. '12s ago' or 'just now'." },
       },
       "nav.outbox.cellDetailLabel": {
         description: "Field label in a row's expanded detail panel, before the raw cell id.",

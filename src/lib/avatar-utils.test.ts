@@ -2,6 +2,16 @@ import { describe, it, expect } from "vitest"
 import { colorFromName, initialsFromName } from "./avatar-utils"
 
 describe("initialsFromName", () => {
+  it.each([
+    ["प्रिया", "प्रि"],
+    ["เพชร แสงดี", "พ"],
+    ["محمد علي", "م"],
+    ["😀 Team", "😀T"],
+    ["王小明", "王小"],
+  ])("shows whole letters for %s", (name, initials) => {
+    expect(initialsFromName(name)).toBe(initials)
+  })
+
   it("takes the first two letters of a single word", () => {
     expect(initialsFromName("ryder")).toBe("RY")
     expect(initialsFromName("alice")).toBe("AL")

@@ -53,6 +53,7 @@ export function takeLevelsOf(
     const end = on(ends[i])
     const gapBeforeSec = start - prevEnd
     prevEnd = end
-    return { start, end, gapBeforeSec, att: attachments[id] }
+    // A piece placed over the one before (a joined clock that overlaps them).
+    return { start, end, ...(gapBeforeSec < 0 ? { overlapBeforeSec: -gapBeforeSec } : { gapBeforeSec }), att: attachments[id] }
   }))
 }

@@ -247,9 +247,9 @@ describe("media import preview: the frame-number check", () => {
       onConfirm={onConfirm} onCancel={() => {}} />)
     expect(await screen.findByTestId("frames-as-hundredths")).toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId("frames-as-hundredths-rate-source"))
-      .toHaveTextContent("Converted at 24 frames a second, from the frame numbers."))
+      .toHaveTextContent("Converted at 23.976 frames a second, from the frame numbers."))
     fireEvent.click(screen.getByRole("button", { name: "Continue import" }))
-    expect(sample(onConfirm.mock.calls[0][0])).toBeCloseTo(SAMPLE_CUE.startAt24, 6)
+    expect(sample(onConfirm.mock.calls[0][0])).toBeCloseTo(SAMPLE_CUE.startAt23976, 6)
   })
 
   it("keeps the times as delivered when asked", async () => {

@@ -17,7 +17,8 @@ vi.mock("./peaks-cache", () => ({
 
 const audioCacheGet = vi.fn<(audioId: string, ext: string) => Promise<Uint8Array | null>>()
 const audioCachePut = vi.fn<(audioId: string, ext: string, b: Uint8Array) => Promise<void>>()
-vi.mock("./bytes-cache", () => ({
+vi.mock("./bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: (...a: [string, string]) => audioCacheGet(...a),
   audioCachePut: (...a: [string, string, Uint8Array]) => audioCachePut(...a),
 }))

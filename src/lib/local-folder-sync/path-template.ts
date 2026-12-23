@@ -12,6 +12,10 @@
  *   {name}  — Aquilla file display name, sanitized for filenames
  */
 
+import type { TFunction } from "@/lib/i18n/I18nProvider"
+import type { MessageKey } from "@/lib/i18n/messages/en"
+import { t } from "@/lib/i18n/standalone"
+
 export const DEFAULT_OUTPUT_TEMPLATE = "translations/{stem}_{lang}{ext}"
 
 export interface OutputTemplatePreset {
@@ -56,7 +60,37 @@ export interface ResolveOutputPathInput {
 
 export type TemplateValidationResult =
   | { ok: true }
-  | { ok: false; error: string }
+  | { ok: false; error: OutputTemplateError }
+
+/** What is wrong with a template. `outputTemplateErrorText` words it. */
+export type OutputTemplateError =
+  | {
+      code:
+        | "empty"
+        | "invalid-character"
+        | "absolute"
+        | "escapes-folder"
+        | "forbidden-character"
+        | "needs-subfolder"
+    }
+  | { code: "overwrites-source"; path: string }
+
+const TEMPLATE_ERROR_KEYS = {
+  empty: "importExport.localFolder.templateEmpty",
+  "invalid-character": "importExport.localFolder.templateInvalidCharacter",
+  absolute: "importExport.localFolder.templateAbsolute",
+  "escapes-folder": "importExport.localFolder.templateEscapes",
+  "forbidden-character": "importExport.localFolder.templateForbiddenCharacter",
+  "needs-subfolder": "importExport.localFolder.templateNeedsSubfolder",
+  "overwrites-source": "importExport.localFolder.templateOverwritesSource",
+} as const satisfies Record<OutputTemplateError["code"], MessageKey>
+
+export function outputTemplateErrorText(error: OutputTemplateError, t: TFunction): string {
+  return t(TEMPLATE_ERROR_KEYS[error.code], {
+    langToken: "{lang}",
+    ...(error.code === "overwrites-source" ? { path: error.path } : {}),
+  })
+}
 
 /** Normalize a relative path to POSIX `/` separators with no leading `./` or `/`. */
 export function normalizeRelPath(raw: string): string {
@@ -128,31 +162,28 @@ export function validateOutputTemplate(
 ): TemplateValidationResult {
   const trimmed = template.trim()
   if (!trimmed) {
-    return { ok: false, error: "Output path template cannot be empty." }
+    return { ok: false, error: { code: "empty" } }
   }
   if (hasControlChar(trimmed)) {
-    return { ok: false, error: "Output path template contains an invalid character." }
+    return { ok: false, error: { code: "invalid-character" } }
   }
   const normalized = trimmed.replace(/\\/g, "/")
   if (normalized.startsWith("/") || /^[a-zA-Z]:/.test(normalized)) {
-    return { ok: false, error: "Output path must be relative to the linked folder." }
+    return { ok: false, error: { code: "absolute" } }
   }
   const segments = normalized.split("/")
   if (segments.some((s) => s === "..")) {
-    return { ok: false, error: "Output path cannot escape the linked folder using '..'." }
+    return { ok: false, error: { code: "escapes-folder" } }
   }
   if (/[*?<>|"]/.test(normalized)) {
-    return { ok: false, error: "Output path contains characters not allowed in filenames." }
+    return { ok: false, error: { code: "forbidden-character" } }
   }
   // Must stay inside a subfolder or distinguish by language so write-back never
   // overwrites the source file in place.
   const hasLang = normalized.includes("{lang}")
   const hasSubdir = segments.length > 1
   if (!hasLang && !hasSubdir) {
-    return {
-      ok: false,
-      error: "Include a subfolder (e.g. translations/...) or {lang} so exports never overwrite source files.",
-    }
+    return { ok: false, error: { code: "needs-subfolder" } }
   }
   if (opts.sourceRelPaths && opts.sourceRelPaths.length > 0) {
     const sources = new Set(opts.sourceRelPaths.map(normalizeRelPath))
@@ -161,10 +192,7 @@ export function validateOutputTemplate(
       // the case that can collide.
       const resolved = applyOutputTemplate(trimmed, { relPath, lang: "xx" })
       if (sources.has(resolved)) {
-        return {
-          ok: false,
-          error: `This path would overwrite the source file ${resolved}. Use a different subfolder or add {lang}.`,
-        }
+        return { ok: false, error: { code: "overwrites-source", path: resolved } }
       }
     }
   }
@@ -175,7 +203,7 @@ export function validateOutputTemplate(
 export function resolveOutputPath(template: string, input: ResolveOutputPathInput): string {
   const check = validateOutputTemplate(template)
   if (!check.ok) {
-    throw new Error(check.error)
+    throw new Error(outputTemplateErrorText(check.error, t))
   }
   const collapsed = applyOutputTemplate(template, input)
   if (!collapsed || collapsed.split("/").some((s) => s === "..")) {

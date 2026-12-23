@@ -104,6 +104,7 @@ describe("overlaySettings", () => {
       importExcludeFrontMatter: true,
       draftContext: { precedingTargetCells: 4 },
       termMatching: { prefixes: ["re"], suffixes: [] },
+      knowledgeBaseEnabled: true,
     }
     const out = overlaySettings(makeRecord({ timingLocked: true }), blob)
     expect(out.sourceLanguage).toBe("English")
@@ -121,6 +122,9 @@ describe("overlaySettings", () => {
     // AQU-1692: a dropped key would save a maintainer's voice correction and
     // never show it.
     expect(out.bibleVoiceOverrides?.["sp:a-b"]?.speaker).toBe("person:Jesus")
+    // AQU-2022: a dropped key would leave editor drafts without the project's
+    // documents while its other drafts quote them.
+    expect(out.knowledgeBaseEnabled).toBe(true)
     expect(out.importExcludeFrontMatter).toBe(true)
     expect(out.draftContext).toEqual({ precedingTargetCells: 4 })
     expect(out.termMatching).toEqual({ prefixes: ["re"], suffixes: [] })

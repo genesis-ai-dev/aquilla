@@ -111,8 +111,7 @@ describe("KnowledgeBaseSurface", () => {
       .not.toBeInTheDocument()
     expect(screen.getAllByRole("button", { name: "Delete document" })).toHaveLength(1)
 
-    // AQU-2342: knowledge documents never reach a drafting prompt, so the
-    // surface offers no "use in drafting" switch.
+    // Without a `drafting` prop (an organization's library) there is no setting to show.
     expect(screen.queryByRole("switch")).not.toBeInTheDocument()
   })
 

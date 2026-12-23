@@ -107,7 +107,10 @@ describe("buildAsHeardList", () => {
   it("a hidden line following the recordings is stepped over, as in Play", () => {
     const cells = book().map((c) => (c.id === "v2" ? ({ ...c, hidden: true } as CellData) : c))
     const list = buildAsHeardList({ cells, timing: "recordings", tracks: [MAIN, VOICE2] })
-    expect(list.clips.map((c) => [c.cellId, c.startSec])).toEqual([["v1", 0], ["v4", 2], ["v4", 2]])
+    // AQU-2503: the hidden line is not laid out, so the lines after it are
+    // placed by the layout's own sums (to the microsecond here: a float's
+    // last digit is not a moment).
+    expect(list.clips.map((c) => [c.cellId, Math.round(c.startSec * 1e6) / 1e6])).toEqual([["v1", 0], ["v4", 2], ["v4", 2]])
     expect(list.lines.find((l) => l.cellId === "v2")?.state).toBe("hidden")
   })
 

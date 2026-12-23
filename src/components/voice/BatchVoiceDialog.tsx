@@ -33,12 +33,14 @@ import { getOrgBilling } from "@/lib/sync/billing"
 import { formatWordCount } from "@/lib/billing/plans"
 import { formatCredits } from "@/lib/credits"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { CellData } from "@/hooks/useCells"
 import { useOnline } from "@/hooks/useOnline"
 import { useConnectivity } from "@/lib/offline/connectivity"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
+import { errorText } from "@/lib/errors/user-error"
 
 /** How many line names a summary spells out before it counts the rest. */
 const REFS_SHOWN = 6
@@ -91,6 +93,7 @@ export function BatchVoiceDialog({
 }: BatchVoiceDialogProps) {
   const t = useT()
   const { locale } = useI18n()
+  const format = useFormat()
   const voices = useMemo(() => getVoiceLibrary(project.ttsSettings), [project.ttsSettings])
   const [voiceId, setVoiceId] = useState(() => resolveVoice(project.ttsSettings, undefined).id)
   const [existing, setExisting] = useState<BatchVoiceExisting>("skip")
@@ -163,7 +166,7 @@ export function BatchVoiceDialog({
       toast.add({
         type: "error",
         title: t("audio.batchVoice.failedTitle"),
-        description: e instanceof Error ? e.message : String(e),
+        description: errorText(e),
       })
       return
     }
@@ -242,7 +245,7 @@ export function BatchVoiceDialog({
             <p className="text-sm font-medium">
               {t("audio.batchVoice.estimate", {
                 count: plan.targets.length,
-                words: formatWordCount(plan.words),
+                words: formatWordCount(plan.displayWords, format.locale),
                 credits: formatCredits(plan.credits, locale),
               })}
             </p>

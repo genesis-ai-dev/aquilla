@@ -14,6 +14,8 @@
  */
 
 import { roleLevelFromName } from "@/lib/frontier/roles"
+import { compareNames } from "@/lib/i18n/format"
+import { activeLocale } from "@/lib/i18n/standalone"
 
 export const ROLE_FILTER_ALL = "all"
 
@@ -68,7 +70,7 @@ export function roleFilterNames(
     if (levelA != null && levelB != null) return levelA - levelB
     if (levelA != null) return -1
     if (levelB != null) return 1
-    return a.localeCompare(b)
+    return compareNames(a, b, activeLocale())
   })
 }
 

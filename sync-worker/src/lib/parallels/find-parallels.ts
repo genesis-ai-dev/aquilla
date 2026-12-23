@@ -2,29 +2,30 @@
 // in the project whose SOURCE says nearly the same thing (Psalm 18 and
 // 2 Samuel 22, Kings and Chronicles, the synoptic gospels).
 //
-// It compares text the way example retrieval does (AD-13): by the character
-// n-grams of `../text/char-ngrams`, so it works the same in a script with no
-// spaces between words. Branching search answers one verse per request and
-// reads the whole corpus to do it; a chapter asks about every verse at once,
-// so here the corpus is indexed ONCE and each verse looks itself up:
+// A verse's closest verses are ranked with BM25 over the character n-grams of
+// `../text/char-ngrams` (`./rank-related`), so it works the same in a script
+// with no spaces between words. The best of them are then measured exactly:
+// 1 − normalized edit distance of the normalized texts, the same "87% match"
+// the Examples panel shows. One at or above the floor is a near-copy, whose
+// translation can be reused; near-copies lead the list.
 //
-//   1. index every cell's distinct n-grams (n-gram → cells holding it);
-//   2. for a verse, count which cells share its n-grams, leaving out the ones
-//      that are in a large share of the corpus (" th", "and" are in every cell
-//      and say nothing);
-//   3. score the few best candidates exactly: 1 − normalized edit distance of
-//      the normalized texts, the same "87% match" the Examples panel shows.
+// Most verses have no near-copy, so the rest of the ranking follows them: the
+// list is not empty just because nothing repeats word for word.
 //
+// Indexing the corpus is most of the work (a whole Bible: ~0.4 s), and a
+// chapter asks about its verses over several requests, so the index is a value
+// (`prepareParallels`) the route keeps between requests. It holds source text
+// only; translations are read from the corpus given to each call.
 //
-// Near-copies are the ones a translation can be reused for. Most verses have
-// none, so each verse also gets the few verses that share the most distinctive
-// wording with it, ranked with BM25 (`./rank-related`): the list is then never
-// empty just because nothing repeats word for word.
+// Ahead of both go the verses the UBS Parallel Passage Database pairs with this
+// one (`./listed-passages`). It covers Bible books only; everything else, and a
+// verse it does not mention, has the text comparison alone.
 //
 // Pure functions only — no DB, no env. Deterministic: ties keep corpus order.
 
-import { forEachNgram, normalizeForNgrams } from "../text/char-ngrams"
-import { buildRelatedIndex } from "./rank-related"
+import { normalizeForNgrams } from "../text/char-ngrams"
+import { buildListedIndex, type ListedIndex } from "./listed-passages"
+import { buildRelatedIndex, type RelatedIndex } from "./rank-related"
 
 export interface ParallelCorpusCell {
   cellId: string
@@ -50,8 +51,13 @@ export interface ParallelMatch {
   /** How much of this verse's distinctive wording the match shares: its BM25
    *  score over the verse's score against itself. [0, 1]. */
   relevance: number
-  /** The words the two sources share, most distinctive first. */
-  sharedTerms: string[]
+  /** Where the shared wording is in `sourceText`: half-open ranges of its NFC
+   *  form, in order. */
+  sharedSpans: [number, number][]
+  /** The UBS list names it as a parallel. Such a match can read quite
+   *  differently (a quotation, another gospel's telling), so `similarity`
+   *  still says whether its translation can be reused. */
+  listed?: true
 }
 
 export interface FindParallelsOptions {
@@ -60,7 +66,10 @@ export interface FindParallelsOptions {
   floor: number
   /** At most this many near-copies per cell, closest first. */
   limit: number
-  /** At most this many further verses per cell, ranked by shared wording. */
+  /** How many further verses per cell, ranked by shared wording. Up to this
+   *  many more are added from further down the ranking when they have a
+   *  translation and the first ones do not, so a reader who wants only
+   *  translated verses still gets this many. */
   related: number
 }
 
@@ -71,20 +80,31 @@ export const PARALLEL_DEFAULTS: FindParallelsOptions = { floor: 0.75, limit: 4, 
 export const MIN_PARALLEL_CHARS = 16
 /** Edit distance is O(n·m); a very long cell is compared on its head. */
 const MAX_COMPARE_CHARS = 600
-/** How many n-gram candidates get the exact comparison. */
-const MAX_CANDIDATES = 8
 /** How many verses the ranking by shared wording returns per cell, before the
  *  near-copies among them are set apart. */
 const RANKED_POOL = 24
+/** At most this many listed verses per cell. Most have one to four. */
+const MAX_LISTED = 12
 /** A verse sharing less of the wording than this cannot be a near-copy. */
 const NEAR_COPY_MIN_RELEVANCE = 0.3
 
-interface Indexed {
-  cell: ParallelCorpusCell
-  /** Normalized text without the padding spaces. */
-  text: string
-  /** Distinct n-grams. */
-  grams: number[]
+/** A corpus's source side, indexed. Good for any corpus with the same cells
+ *  in the same order and the same source text; `findParallels` checks the
+ *  first two and builds its own when they do not hold. */
+export interface PreparedParallels {
+  /** How many cells the corpus it was built from had. */
+  corpusSize: number
+  /** Per indexed cell: its position in the corpus, its key, and its
+   *  normalized source without the padding spaces. */
+  positions: Int32Array
+  keys: string[]
+  texts: string[]
+  related: RelatedIndex
+  /** Per corpus position, its indexed document. */
+  docAt: Map<number, number>
+  /** Every corpus position by `cellKey`, short sources included. */
+  positionOf: Map<string, number>
+  listed: ListedIndex
 }
 
 function cellKey(cell: { fileId?: string; cellId: string }): string {
@@ -122,12 +142,50 @@ export function sourceSimilarity(a: string, b: string): number {
   return 1 - editDistance(x, y) / longest
 }
 
+export function prepareParallels(corpus: readonly ParallelCorpusCell[]): PreparedParallels {
+  const positions: number[] = []
+  const keys: string[] = []
+  const texts: string[] = []
+  const sources: string[] = []
+  const docAt = new Map<number, number>()
+  const positionOf = new Map<string, number>()
+  corpus.forEach((cell, position) => {
+    positionOf.set(cellKey(cell), position)
+    const text = normalizeForNgrams(cell.sourceText).trim()
+    if (text.length < MIN_PARALLEL_CHARS) return
+    docAt.set(position, keys.length)
+    positions.push(position)
+    keys.push(cellKey(cell))
+    texts.push(text)
+    sources.push(cell.sourceText)
+  })
+  return {
+    corpusSize: corpus.length,
+    positions: Int32Array.from(positions),
+    keys,
+    texts,
+    related: buildRelatedIndex(sources),
+    docAt,
+    positionOf,
+    listed: buildListedIndex(corpus),
+  }
+}
+
+function fits(prepared: PreparedParallels, corpus: readonly ParallelCorpusCell[]): boolean {
+  if (prepared.corpusSize !== corpus.length) return false
+  for (let i = 0; i < prepared.keys.length; i++) {
+    if (cellKey(corpus[prepared.positions[i]]) !== prepared.keys[i]) return false
+  }
+  return true
+}
+
 /**
- * For each requested cell, its parallels in `corpus`: near-copies first,
- * closest first, then the verses that share the most distinctive wording.
+ * For each requested cell, its parallels in `corpus`: the verses the UBS list
+ * pairs with it, then near-copies, closest first, then the verses that share the most distinctive wording.
  *
  * `wanted` names the cells to answer for, as `(fileId, cellId)`; a cell that is
- * not in the corpus, or whose source is too short, gets no entry. A cell is
+ * not in the corpus gets no entry, and one whose source is too short to compare
+ * gets only its listed parallels. A cell is
  * never its own parallel, and neither is the same cell id in another file (a
  * linked project pairs cells across files by id).
  */
@@ -135,34 +193,16 @@ export function findParallels(
   corpus: readonly ParallelCorpusCell[],
   wanted: readonly { fileId: string; cellId: string }[],
   options: FindParallelsOptions = PARALLEL_DEFAULTS,
+  prepared?: PreparedParallels,
 ): Map<string, ParallelMatch[]> {
   const out = new Map<string, ParallelMatch[]>()
   if (corpus.length === 0 || wanted.length === 0) return out
+  const index = prepared && fits(prepared, corpus) ? prepared : prepareParallels(corpus)
+  const cellAt = (doc: number): ParallelCorpusCell => corpus[index.positions[doc]]
 
-  const indexed: Indexed[] = []
-  const byKey = new Map<string, number>()
-  const postings = new Map<number, number[]>()
-  const seen = new Set<number>()
-  for (const cell of corpus) {
-    const padded = normalizeForNgrams(cell.sourceText)
-    const text = padded.trim()
-    if (text.length < MIN_PARALLEL_CHARS) continue
-    seen.clear()
-    forEachNgram(padded, (key) => { seen.add(key) })
-    const index = indexed.length
-    const grams = [...seen]
-    indexed.push({ cell, text, grams })
-    byKey.set(cellKey(cell), index)
-    for (const key of grams) {
-      const list = postings.get(key)
-      if (list) list.push(index)
-      else postings.set(key, [index])
-    }
-  }
-
-  const relatedIndex = buildRelatedIndex(indexed.map((entry) => entry.cell.sourceText))
-  const toMatch = (index: number, similarity: number, relevance: number, sharedTerms: string[]): ParallelMatch => {
-    const { cell } = indexed[index]
+  const matchOf = (
+    cell: ParallelCorpusCell, similarity: number, relevance: number, sharedSpans: [number, number][],
+  ): ParallelMatch => {
     return {
       cellId: cell.cellId,
       fileId: cell.fileId ?? "",
@@ -172,90 +212,74 @@ export function findParallels(
       canonicalRef: cell.canonicalRef?.trim() || null,
       similarity: Math.round(similarity * 1000) / 1000,
       relevance,
-      sharedTerms,
+      sharedSpans,
     }
   }
 
-  const hits = new Map<number, number>()
   for (const want of wanted) {
-    const self = byKey.get(cellKey(want))
-    if (self === undefined) continue
-    const query = indexed[self]
+    const position = index.positionOf.get(cellKey(want))
+    if (position === undefined) continue
+    const query = corpus[position]
+    const queryCellId = query.cellId
+    const queryText = normalizeForNgrams(query.sourceText).trim()
+    const self = index.docAt.get(position)
+    const ranked = self === undefined
+      ? []
+      : index.related.related(self, RANKED_POOL, (other) => cellAt(other).cellId === queryCellId)
+    const rankedBy = new Map(ranked.map((hit) => [hit.doc, hit]))
 
-    // Count shared n-grams, skipping the ones that are in a large share of the
-    // corpus: they cost the most to walk and tell near-copies apart the least.
-    // A verse made only of common n-grams falls back to its rarest few.
-    const byRarity = [...query.grams].sort(
-      (x, y) => (postings.get(x)?.length ?? 0) - (postings.get(y)?.length ?? 0),
-    )
-    const commonAbove = Math.max(64, Math.ceil(indexed.length * 0.02))
-    const distinctive = byRarity.filter((key) => (postings.get(key)?.length ?? 0) <= commonAbove)
-    const probe = distinctive.length >= 6 ? distinctive : byRarity.slice(0, 6)
-    hits.clear()
-    for (const key of probe) {
-      for (const candidate of postings.get(key) ?? []) {
-        if (candidate === self) continue
-        hits.set(candidate, (hits.get(candidate) ?? 0) + 1)
+    // The same verse can be in the project twice; the file that has it
+    // translated is shown. A long verse is several cells of one file: all of
+    // them are.
+    const listed: ParallelMatch[] = []
+    const listedDocs = new Set<number>()
+    for (const group of index.listed.listed(position)) {
+      const others = group.filter((other) => corpus[other].cellId !== queryCellId)
+      for (const other of others) {
+        const doc = index.docAt.get(other)
+        if (doc !== undefined) listedDocs.add(doc)
+      }
+      const chosen = others.find((other) => corpus[other].targetText.trim() !== "") ?? others[0]
+      for (const shown of others) {
+        if (corpus[shown].fileId !== corpus[chosen].fileId || listed.length >= MAX_LISTED) continue
+        const hit = rankedBy.get(index.docAt.get(shown) ?? -1)
+        const similarity = sourceSimilarity(queryText, normalizeForNgrams(corpus[shown].sourceText).trim())
+        listed.push({ ...matchOf(corpus[shown], similarity, hit?.relevance ?? 0, hit?.sharedSpans ?? []), listed: true })
       }
     }
-    const needed = Math.max(2, Math.ceil(probe.length * 0.3))
-    const candidates = [...hits]
-      .filter(([candidate, count]) => {
-        if (count < needed) return false
-        const other = indexed[candidate]
-        if (other.cell.cellId === query.cell.cellId) return false
-        // Lengths too far apart can never reach the floor.
-        const longest = Math.max(other.text.length, query.text.length)
-        return Math.abs(other.text.length - query.text.length) / longest <= 1 - options.floor
-      })
-      .sort((x, y) => y[1] - x[1] || x[0] - y[0])
-      .slice(0, MAX_CANDIDATES)
-
-    // Rank by shared wording first: it gives every match its relevance and
-    // shared words, and it finds near-copies the n-gram probe can miss.
-    const sameCell = (other: number) => indexed[other].cell.cellId === query.cell.cellId
-    const ranked = relatedIndex.related(self, RANKED_POOL, sameCell)
-    const rankedBy = new Map(ranked.map((hit) => [hit.doc, hit]))
 
     // Edit distance is the expensive step, so it is run only where a
     // near-copy is still possible: lengths close enough to reach the floor,
-    // and, for a verse found by shared wording alone, most of it shared.
+    // and most of the wording shared.
     const measured = new Map<number, number>()
-    const similarityTo = (candidate: number, relevance: number | undefined): number => {
-      const known = measured.get(candidate)
-      if (known !== undefined) return known
-      const other = indexed[candidate]
-      const longest = Math.max(other.text.length, query.text.length)
-      const lengthsAllow = Math.abs(other.text.length - query.text.length) / longest <= 1 - options.floor
-      const possible = lengthsAllow && (relevance === undefined || relevance >= NEAR_COPY_MIN_RELEVANCE)
-      const similarity = possible ? sourceSimilarity(query.text, other.text) : 0
-      measured.set(candidate, similarity)
-      return similarity
-    }
-
     const near: [number, number][] = []
-    for (const [candidate] of candidates) {
-      const similarity = similarityTo(candidate, undefined)
-      if (similarity >= options.floor) near.push([candidate, similarity])
-    }
     for (const hit of ranked) {
-      if (measured.has(hit.doc)) continue
-      const similarity = similarityTo(hit.doc, hit.relevance)
+      if (listedDocs.has(hit.doc)) continue
+      const otherText = index.texts[hit.doc]
+      const longest = Math.max(otherText.length, queryText.length)
+      const possible = hit.relevance >= NEAR_COPY_MIN_RELEVANCE
+        && Math.abs(otherText.length - queryText.length) / longest <= 1 - options.floor
+      const similarity = possible ? sourceSimilarity(queryText, otherText) : 0
+      measured.set(hit.doc, similarity)
       if (similarity >= options.floor) near.push([hit.doc, similarity])
     }
     near.sort((x, y) => y[1] - x[1] || x[0] - y[0])
-    const nearCopies = new Set(near.map(([candidate]) => candidate))
-    const matches = near.slice(0, options.limit).map(([candidate, similarity]) => {
-      const hit = rankedBy.get(candidate)
-      return toMatch(candidate, similarity, hit?.relevance ?? 0, hit?.sharedTerms ?? [])
-    })
+    const nearCopies = new Set(near.map(([doc]) => doc))
+    const matches = [...listed, ...near.slice(0, options.limit).map(([doc, similarity]) => {
+      const hit = rankedBy.get(doc)
+      return matchOf(cellAt(doc), similarity, hit?.relevance ?? 0, hit?.sharedSpans ?? [])
+    })]
 
     let related = 0
+    let translated = 0
     for (const hit of ranked) {
-      if (related >= options.related) break
-      if (nearCopies.has(hit.doc)) continue
-      related++
-      matches.push(toMatch(hit.doc, measured.get(hit.doc) ?? 0, hit.relevance, hit.sharedTerms))
+      if (related >= options.related && translated >= options.related) break
+      if (nearCopies.has(hit.doc) || listedDocs.has(hit.doc)) continue
+      const hasTranslation = cellAt(hit.doc).targetText.trim() !== ""
+      if (related >= options.related && !hasTranslation) continue
+      if (related < options.related) related++
+      if (hasTranslation) translated++
+      matches.push(matchOf(cellAt(hit.doc), measured.get(hit.doc) ?? 0, hit.relevance, hit.sharedSpans))
     }
     if (matches.length === 0) continue
     out.set(want.cellId, matches)

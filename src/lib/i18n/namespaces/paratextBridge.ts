@@ -90,7 +90,7 @@ export const paratextBridge = defineNamespace({
     "paratextBridge.project.someBooks": plural({ one: "{count} book", other: "{count} books" }),
     "paratextBridge.project.location": "On this computer",
     "paratextBridge.project.folder": "Folder",
-    "paratextBridge.project.sendReceive": "Paratext's Send/Receive carries your edits to the team. Aquilla never uploads this project.",
+    "paratextBridge.project.sendReceive": "Paratext's Send/Receive carries your edits to the team.",
     "paratextBridge.project.reveal": "Copy folder path",
     "paratextBridge.project.copied": "Folder path copied",
     "paratextBridge.project.fromParatext": "Paratext project",

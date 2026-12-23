@@ -157,7 +157,7 @@ import { BackLink, NavList, NavRow } from "@/components/ui/nav-list"
 import { readValidationCount, readValidationCountAudio } from "@/lib/progress/read-validation-count"
 import { setUserApiKey, useUserApiKey } from "@/lib/store/user-api-keys"
 import type { CellEditingTier, CellLabelTier, MilestoneFloor, SourceTextTier } from "@/lib/sync/project-settings"
-import { FLOOR_LABEL } from "@/pages/settings/constants"
+import { floorLabel } from "@/pages/settings/constants"
 import { CELL_EDITING_FLOOR_OPTIONS, CELL_LABEL_FLOOR_OPTIONS, MILESTONE_FLOOR_OPTIONS, SOURCE_TEXT_FLOOR_OPTIONS, cellEditingTierLabel, sourceTextTierLabel } from "@/components/ProjectSettings/cell-editing-floor-options"
 import { OrgDefaultSource, orgBooleanOptionLabel } from "@/components/ProjectSettings/OrgDefaultSource"
 import { ProjectImportFloorSection } from "@/components/ProjectSettings/ProjectImportFloorSection"
@@ -166,10 +166,13 @@ import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { ElevenLabsConnectCard } from "@/components/voice/elevenlabs/ElevenLabsConnectCard"
 import { PERMISSION_DOCS_URL } from "@/components/PermissionDeniedAlert"
 import { resolveRoleName, ROLE } from "@/lib/frontier/roles"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import { usePostEditMetrics } from "@/lib/metrics/use-post-edit-metrics"
 import { PostEditMetricsSection } from "@/components/metrics/PostEditMetricsSection"
+import { errorText } from "@/lib/errors/user-error"
 
 /**
  * =============================================================================
@@ -416,6 +419,7 @@ export function ProjectSettings(props: ProjectSettingsProps = {}) {
 
 function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
   const t = useT()
+  const format = useFormat()
   // The dialog opens with the focus on itself, not on its first button: that
   // is the settings Undo, so Space or Enter on opening would undo a settings
   // change, even one from an earlier session (Nov 2 shortcut review).
@@ -934,7 +938,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       if (lastModelFetchKeyRef.current !== fetchKey) return
       setModels([])
       setConnected(false)
-      setConnectionError(err instanceof Error ? err.message : "Connection failed")
+      setConnectionError(errorText(err))
     } finally {
       if (lastModelFetchKeyRef.current === fetchKey) setConnecting(false)
     }
@@ -1127,7 +1131,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
     ? ALL_SECTIONS.filter(
         (s) =>
           s.visible !== false &&
-          (s.label.toLowerCase().includes(lowerQuery) ||
+          (stripBidiIsolates(s.label).toLowerCase().includes(lowerQuery) ||
             s.keywords?.some((k) => k.toLowerCase().includes(lowerQuery))),
       )
     : ALL_SECTIONS.filter((s) => s.visible !== false)
@@ -1415,7 +1419,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       : null
   const breadcrumb = (
     <OrgBreadcrumb
-      section={project?.name ?? "Project"}
+      section={project?.name ?? t("common.project")}
       sectionTo={id ? `/projects/${id}` : undefined}
       orgId={project?.orgId}
       trail={[
@@ -1434,11 +1438,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
   )
 
   if (loading) {
-    const loadingContent = (
-      <Page size={pageSize}>
-        <LoadingPanel label={t("projectSettings.loadingLabel")} />
-      </Page>
-    )
+    const loadingContent = <LoadingPanel label={t("projectSettings.loadingLabel")} />
     if (modal) {
       return (
         <Dialog open onOpenChange={(open) => { if (!open) closeSettings() }}>
@@ -1606,7 +1606,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                   sharedUpdatedAt && sharedVersion != null && sharedVersion > 0
                     ? lastEditedLine(
                         settingsEditorName(sharedUpdatedBy),
-                        new Date(sharedUpdatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }),
+                        format.date(sharedUpdatedAt),
                         t,
                       )
                     : t("projectSettings.shared.nameHint")
@@ -1708,7 +1708,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <Select
                       items={CELL_EDITING_FLOOR_OPTIONS.map((o) => ({
                         value: o.value,
-                        label: (o.level != null ? FLOOR_LABEL[o.level] : undefined) ?? t(o.labelKey),
+                        label: floorLabel(t, o),
                       }))}
                       disabled={!canChangeShared}
                       value={effectiveCellEditingFloor}
@@ -1749,7 +1749,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <Select
                       items={MILESTONE_FLOOR_OPTIONS.map((o) => ({
                         value: o.value,
-                        label: FLOOR_LABEL[o.level] ?? t(o.labelKey),
+                        label: floorLabel(t, o),
                       }))}
                       disabled={!canChangeShared}
                       value={effectiveMilestoneFloor}
@@ -1840,7 +1840,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <Select
                       items={CELL_LABEL_FLOOR_OPTIONS.map((o) => ({
                         value: o.value,
-                        label: FLOOR_LABEL[o.level] ?? t(o.labelKey),
+                        label: floorLabel(t, o),
                       }))}
                       disabled={!canChangeShared}
                       value={effectiveCellLabelFloor}
@@ -2233,7 +2233,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
             <SettingsGroup
               description={sharedLockedLine}
               label={
-                <span className="inline-flex w-full items-center justify-between gap-4 pr-4">
+                <span className="inline-flex w-full items-center justify-between gap-4 pe-4">
                   <span>{t("projectSettings.advancedLlm.summary")}</span>
                   <span className="text-xs font-normal text-muted-foreground">
                     {provider === "frontier"
@@ -2330,6 +2330,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <div className="flex gap-2">
                       <CommitTextInput
                         id="ep"
+                        dir="ltr"
                         value={endpoint}
                         onCommit={(next, info) => setDrafting("endpoint", next, info)}
                         placeholder="http://localhost:8000"
@@ -2757,7 +2758,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <span className="block text-xs text-muted-foreground">{t("projectSettings.timeline.lockHint")}</span>
                   </InfoReveal>
                 </span>
-                <SaveStatus id="timingLocked" className="max-w-56 text-right" />
+                <SaveStatus id="timingLocked" className="max-w-56 text-end" />
                 <OrgDefaultSource
                   id="timing-locked-source"
                   settingLabel={t("projectSettings.timeline.lockLabel")}
@@ -2796,7 +2797,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <span className="block text-xs text-muted-foreground">{t("projectSettings.timeline.trackEditingHint")}</span>
                   </InfoReveal>
                 </span>
-                <SaveStatus id="allowTrackEditing" className="max-w-56 text-right" />
+                <SaveStatus id="allowTrackEditing" className="max-w-56 text-end" />
                 <OrgDefaultSource
                   id="allow-track-editing-source"
                   settingLabel={t("projectSettings.timeline.trackEditingLabel")}
@@ -2836,7 +2837,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <span className="block text-xs text-muted-foreground">{t("projectSettings.timeline.filmAndSourcesInfo")}</span>
                   </InfoReveal>
                 </span>
-                <SaveStatus id="filmAndSources" className="max-w-56 text-right" />
+                <SaveStatus id="filmAndSources" className="max-w-56 text-end" />
               </div>
             </CardContent>
           </Card>

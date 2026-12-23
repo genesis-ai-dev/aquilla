@@ -43,8 +43,10 @@ import {
   useFramesAsHundredths,
 } from "@/components/import/FramesAsHundredthsNotice"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { RichMessage } from "@/lib/i18n/RichMessage"
 import { fmtClock } from "./format"
+import { errorText } from "@/lib/errors/user-error"
 
 interface Props {
   open: boolean
@@ -110,6 +112,7 @@ export function ImportAudioVttDialog({
   onCancel,
 }: Props) {
   const { t, locale } = useI18n()
+  const format = useFormat()
   const [picked, setPicked] = useState<{ parsed: ParsedAudioVtt; fileName: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
   /** Removal asks twice, in place. It takes a whole track away and — when
@@ -225,7 +228,7 @@ export function ImportAudioVttDialog({
       }
       setPicked({ parsed, fileName: file.name })
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(errorText(cause))
     }
   }
 
@@ -389,7 +392,7 @@ export function ImportAudioVttDialog({
                       {". "}
                       {t("editor.timeline.audioVttRetimeShift", {
                         count: plan.retimes.length,
-                        seconds: plan.maxShiftSec.toFixed(1),
+                        seconds: format.number(plan.maxShiftSec, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
                       })}
                     </>
                   )}

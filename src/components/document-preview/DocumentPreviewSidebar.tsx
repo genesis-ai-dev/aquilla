@@ -56,7 +56,7 @@ export function DocumentPreviewSidebar(props: DocumentPreviewSidebarProps) {
       className="hidden sm:flex"
       resizeLabel={t("documentPreview.resize")}
     >
-      <section aria-label={t("common.preview")} className="flex h-full w-full flex-col border-l bg-card text-sm" data-testid="document-preview-panel">
+      <section aria-label={t("common.preview")} className="flex h-full w-full flex-col border-s bg-card text-sm" data-testid="document-preview-panel">
         <div className="flex items-center justify-between gap-2 border-b p-2">
           <div className="flex min-w-0 items-center gap-1.5 font-medium">
             <FileSearch className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />

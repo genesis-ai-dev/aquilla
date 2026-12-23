@@ -37,11 +37,12 @@ export function filmLabelFor(url: string, fallback: string): string {
 }
 
 export function MediaTopBar({
-  afterTools,
+  leading,
   trailing,
 }: {
-  /** After the timeline's tools, on the left: History (board 55). */
-  afterTools?: ReactNode
+  /** First on the left, before the timeline's tools: History, and References
+   *  on a joined file (question 279: History sits on the left in every view). */
+  leading?: ReactNode
   /** The status ring, the views, Panels and ⋯ — right-aligned. */
   trailing: ReactNode
 }) {
@@ -52,8 +53,9 @@ export function MediaTopBar({
     >
       {/* The timeline's tools land here (TimelineEditor portals them):
           Sources, Timing, a divider, Check. */}
+      {leading}
+      {leading ? <span aria-hidden data-testid="media-top-divider" className="mx-0.5 h-5 w-px shrink-0 bg-border" /> : null}
       <div ref={uiSlotRef("media-top-tools")} className="flex min-w-0 items-center gap-1.5 overflow-hidden" />
-      {afterTools}
       <div className="ms-auto flex shrink-0 items-center gap-1.5">{trailing}</div>
     </div>
   )

@@ -67,7 +67,8 @@ export function EditorModeToggle({
       className="gap-0"
     >
       {/* 2 px between the views (Sam, Oct 28: "we can spare a couple of pixels"). */}
-      <TabsList className="gap-0.5">
+      {/* q330: on touch screens each view is a 32 px button, so the list grows to hold them. */}
+      <TabsList className="gap-0.5 pointer-coarse:group-data-horizontal/tabs:h-[38px]">
         <ModeTab value="text" label={t("editor.lens.text")} icon={Pencil} labeled={labeledFor("text")} />
         <ModeTab value="audio" label={t("nav.lens.media")} icon={AudioWaveform} labeled={labeledFor("audio")} />
         <ModeTab value="transcribe" label={t("nav.lens.transcribe")} icon={Captions} labeled={labeledFor("transcribe")} />
@@ -95,7 +96,7 @@ function ModeTab({
       <TabsTrigger
         value={value}
         aria-label={label}
-        className={labeled ? undefined : "size-6 p-0"}
+        className={labeled ? "pointer-coarse:h-8" : "size-6 p-0 pointer-coarse:size-8"}
       >
         <Icon />
         {labeled ? <span>{label}</span> : null}

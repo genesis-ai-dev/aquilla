@@ -6,6 +6,7 @@ import { Popover, PopoverContent } from "@/components/ui/popover"
 import { Button } from "@/components/ui/button"
 import { useT } from "@/lib/i18n/I18nProvider"
 import type { SmartEditSuggestion } from "@/lib/smart-edits/client"
+import { ChangeArrow } from "@/components/ui/change-arrow"
 
 
 /** Reason keys the harmonizer may send. A key the client does not know (a
@@ -65,9 +66,9 @@ export function SmartEditPopover({
             <div className="font-medium">{suggestion.old}</div>
           ) : (
             <div className="flex flex-wrap items-baseline gap-2">
-              <span className="text-muted-foreground line-through">{suggestion.old}</span>
-              <span aria-hidden>→</span>
-              <span className="font-medium">{suggestion.new}</span>
+              <span dir="auto" className="text-muted-foreground line-through">{suggestion.old}</span>
+              <ChangeArrow />
+              <span dir="auto" className="font-medium">{suggestion.new}</span>
             </div>
           )}
           {suggestion.tier === "harmonize" && (

@@ -32,11 +32,12 @@ import {
 // uses the standalone `t()` — see AQU-820/AQU-832.
 import { t } from "../i18n/standalone";
 import { clearSessionExpired } from "@/lib/errors/session-expired-signal";
+import { LocalizedError } from "@/lib/errors/localized-error";
 
-export class FrontierAuthError extends Error {
+export class FrontierAuthError extends LocalizedError {
   public status: number;
-  constructor(message: string, status: number) {
-    super(message);
+  constructor(message: string, status: number, options?: ErrorOptions) {
+    super(message, options);
     this.status = status;
   }
 }
@@ -138,23 +139,26 @@ export async function register(args: RegisterArgs): Promise<FrontierSession> {
     body: JSON.stringify(args),
   });
   if (!res.ok) {
-    // AQU-820: the server's { detail, error } is a validation/conflict reason
-    // (e.g. "username already taken") — genuinely useful for the user to know
-    // which field to fix, so it's kept, but woven into our own translated
-    // sentence frame rather than shown verbatim and unlocalized. Anything
-    // else (network/server error, no body) falls back to a fully translated
-    // generic message with no server text at all.
+    // The server's { detail, error } is English, so it stays on `cause` and
+    // the status picks the sentence. (409, "already taken", is worded by the
+    // sign-up form.)
     let detail: string | undefined;
+    let code: string | undefined;
     try {
-      const body = (await res.json()) as { detail?: string; error?: string };
+      const body = (await res.json()) as { detail?: string; error?: string; code?: string };
       detail = body.detail || body.error || undefined;
+      code = body.code;
     } catch {
       // keep generic
     }
-    const message = detail
-      ? t("auth.signup.failedWithDetail", { detail })
-      : t("auth.signup.failedGeneric");
-    throw new FrontierAuthError(message, res.status);
+    const message = t(
+      res.status === 429
+        ? "error.network.tooManyRequests"
+        : res.status === 403 && code === "dev_access_restricted"
+          ? "auth.login.devAccessRestricted"
+          : "auth.signup.failedGeneric",
+    );
+    throw new FrontierAuthError(message, res.status, { cause: detail });
   }
   const data = (await res.json()) as AuthResponse;
   return finalizeSession(args.username, data, args.email);
@@ -293,22 +297,23 @@ export async function requestAccountPasswordReset(jwt: string): Promise<void> {
  * Returns normally on success; throws FrontierAuthError on invalid/expired.
  *
  * Server contract: POST /api/v2/auth/password-reset/verify { token, username }
- *   200 → { message: "Token is valid" }
+ *   200 → { message: "Token is valid", setup: boolean }
  *   400 → { error: "Invalid token" | "Token expired" }
  */
-export async function verifyResetToken(token: string, username: string): Promise<void> {
+export async function verifyResetToken(token: string, username: string): Promise<{ setup: boolean; hasActiveTokens?: boolean }> {
   const res = await recoveryFetch(`${AUTH_BASE}/api/v2/auth/password-reset/verify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token, username }),
   });
   if (!res.ok) {
-    // AQU-820: the caller (ResetPassword.tsx) only ever branches on
-    // success/failure here, never reads .message — but drop the raw
+    // AQU-820: drop the raw
     // { error: "Invalid token" | "Token expired" } body anyway so this
     // never becomes a second, inconsistent source of unlocalized text.
     throw new FrontierAuthError(t("auth.resetPassword.tokenNoLongerValid"), res.status);
   }
+  const result = await res.json() as { setup?: boolean; hasActiveTokens?: boolean };
+  return { setup: result.setup === true, ...(result.hasActiveTokens ? { hasActiveTokens: true } : {}) };
 }
 
 /**
@@ -385,7 +390,7 @@ export async function resetPassword(
   newPassword: string,
   factorCode?: string,
   recovery?: boolean,
-): Promise<void> {
+): Promise<{ tokensRevoked: boolean } | undefined> {
   const res = await recoveryFetch(`${AUTH_BASE}/api/v2/auth/password-reset/reset`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -404,6 +409,9 @@ export async function resetPassword(
         : t("auth.resetPassword.failedToReset");
     throw new FrontierAuthError(message, res.status);
   }
+  // A successful reset has spent the link, even with an older or empty response.
+  const result = await res.json().catch(() => null) as { tokensRevoked?: boolean } | null;
+  return typeof result?.tokensRevoked === "boolean" ? { tokensRevoked: result.tokensRevoked } : undefined;
 }
 
 /**

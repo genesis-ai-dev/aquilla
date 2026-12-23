@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react"
 import { Section } from "@/components/ui/page"
 import { LoadingTemplate } from "@/components/ui/loading-overlay"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { AdminOverviewHome, type OverviewTile } from "@/components/admin/AdminOverviewHome"
 import { AdminTenantsSection } from "@/components/admin/AdminTenantsSection"
 import { AdminTeamsSection } from "@/components/admin/AdminTeamsSection"
@@ -134,9 +133,7 @@ export function AdminOverviewTab({
   if (overviewError) return <DirectoryError message={overviewError} />
   if (!overview) {
     return (
-      <LoadingTemplate label="Loading admin console" className="min-h-[34rem]" templateClassName="min-h-[34rem]">
-        <LoadingCursor className="text-xl" />
-      </LoadingTemplate>
+      <LoadingTemplate label="Loading admin console" className="min-h-[34rem]" lineClassName="p-0" />
     )
   }
 

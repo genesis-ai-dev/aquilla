@@ -47,6 +47,7 @@ import { AudioBulkProgressBanner } from "@/components/AudioBulkProgressBanner"
 import { CompletionBatchStatusHost } from "@/components/CompletionBulkProgressBanner"
 import { PrivateModeBanner } from "@/components/PrivateModeBanner"
 import { StorageFullBanner } from "@/components/StorageFullBanner"
+import { TokenExpiryBanner } from "@/components/TokenExpiryBanner"
 import { SessionExpiredBanner } from "@/components/SessionExpiredBanner"
 import { AdminElevationPrompt } from "@/components/admin/AdminElevationPrompt"
 import { ExpiredSessionGate } from "@/components/ExpiredSessionGate"
@@ -439,6 +440,9 @@ export default function App() {
         <InFlowVersionProvider>
           <div data-slot="app-banners" className="sticky top-0 z-40 shrink-0 *:mac-titlebar-clear">
             <SessionExpiredBanner />
+            {active && (hydrationRequired || offlineProjectTransition) && (
+              <TokenExpiryBanner key={active.username} jwt={active.jwt} />
+            )}
             <PrivateModeBanner />
             <StorageFullBanner />
             <SyncFreezeOverlay />

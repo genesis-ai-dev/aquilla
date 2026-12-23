@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useLocation } from "react-router-dom"
+import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { FrontierLoginForm } from "@/components/git-import/FrontierLoginForm"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { FieldGroup } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
+import { PageLanguageSwitcher } from "@/lib/i18n/PageLanguageSwitcher"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { leaveForClient, mcpOAuthCall, type McpOAuthClient } from "@/lib/sync/agent-connect"
 
@@ -32,10 +34,12 @@ const AUTHORIZE_PARAMS = [
 export function OAuthConsent() {
   const { session } = useFrontierSession()
   const { search } = useLocation()
-  return <OAuthConsentContent key={`${session?.jwt ?? "signed-out"}:${search}`} />
+  const [revision, setRevision] = useState(0)
+  return <OAuthConsentContent key={`${session?.jwt ?? "signed-out"}:${search}:${revision}`}
+    retry={() => setRevision(value => value + 1)} />
 }
 
-function OAuthConsentContent() {
+function OAuthConsentContent({ retry }: { retry: () => void }) {
   const t = useT()
   const { search } = useLocation()
   const { session, loading } = useFrontierSession()
@@ -55,6 +59,11 @@ function OAuthConsentContent() {
   const [error, setError] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const inFlight = useRef(false)
+  const active = useRef(true)
+  useEffect(() => {
+    active.current = true
+    return () => { active.current = false }
+  }, [])
 
   // Describe the request as soon as someone is signed in. Errors the client
   // must hear about (bad PKCE, wrong response_type) go straight back to it.
@@ -67,7 +76,11 @@ function OAuthConsentContent() {
         if (cancelled) return
         if (!described.ok) {
           if (described.redirect) { setLeaving(true); leaveForClient(described.redirect) }
-          else setInvalid(true)
+          else if (described.status === 400) setInvalid(true)
+          else {
+            if (described.status === 401) void notifySessionExpiredIfCurrent(jwt)
+            setError(true)
+          }
           return
         }
         setClient(described.data)
@@ -90,6 +103,9 @@ function OAuthConsentContent() {
         ...(approve && supportAccess ? { support_access: true } : {}),
         ...(approve && client.scopeChoices ? { mode, access } : {}),
       })
+      // A newer consent screen or account now owns navigation.
+      if (!active.current) return
+      if (!result.ok && result.status === 401) void notifySessionExpiredIfCurrent(jwt)
       const redirect = result.ok ? result.data.redirect : result.redirect
       if (redirect) { setLeaving(true); leaveForClient(redirect); return }
       setError(true)
@@ -97,8 +113,9 @@ function OAuthConsentContent() {
     finally { setBusy(false); inFlight.current = false }
   }
 
-  return <main data-ph-mask className="flex min-h-screen items-center justify-center p-4">
-    <Card className="w-full max-w-lg">
+  return <main data-ph-mask className="flex min-h-screen flex-col items-center p-4 sm:p-6">
+    <PageLanguageSwitcher />
+    <Card className="my-auto w-full max-w-lg">
       <CardHeader>
         <CardTitle>{client ? t("onboarding.oauth.title", { client: client.clientName }) : t("onboarding.oauth.titleGeneric")}</CardTitle>
         <CardDescription>{t("onboarding.oauth.description")}</CardDescription>
@@ -180,8 +197,8 @@ function OAuthConsentContent() {
             {supportAccess ? null : (
               <p className="text-sm text-muted-foreground">{t("onboarding.oauth.scopeHint")}</p>
             )}
+            <p className="text-sm text-muted-foreground">{t("onboarding.oauth.expiry")}</p>
             <p className="text-sm text-muted-foreground">{t("onboarding.oauth.validation")}</p>
-            <p className="text-sm text-muted-foreground">{t("onboarding.connect.expiry")}</p>
             <p className="text-sm text-muted-foreground">{t("onboarding.oauth.return", { host: client.redirectHost })}</p>
           </FieldGroup>
           <div className="flex gap-2">
@@ -189,7 +206,10 @@ function OAuthConsentContent() {
             <Button variant="outline" disabled={busy} onClick={() => void decide(false)}>{t("onboarding.connect.deny")}</Button>
           </div>
         </>}
-        {error && <p role="alert">{t("onboarding.connect.error")}</p>}
+        {error && <>
+          <p role="alert">{t("onboarding.connect.error")}</p>
+          <Button variant="outline" onClick={retry}>{t("common.retry")}</Button>
+        </>}
       </CardContent>
     </Card>
   </main>

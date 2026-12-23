@@ -6,6 +6,10 @@ const CORE_SENTINELS = [
 ]
 
 const DOMAIN_RULES: Array<{ source: RegExp; sentinels: string[] }> = [
+  {
+    source: /^(?:src\/(?:components|lib)\/published\/|sync-worker\/src\/published\/|db\/postgres\/migrations\/(?:0234|0238)_published)/,
+    sentinels: ["e2e/specs/projects/published-bible.smoke.spec.ts"],
+  },
   { source: /(?:account-security|AccountSecurity|LoginMethodsSection|0206_login_method_security|auth-worker\/src\/routes\/(?:auth|email-change|oauth-google)\.ts)/, sentinels: ["e2e/specs/auth/account-security.spec.ts"] },
   { source: /(?:oauth-google|desktop-google|DesktopGoogle|google-login|GoogleLogin|google-return|0194_google_login)/, sentinels: ["e2e/specs/auth/google-login.spec.ts", "e2e/specs/projects/onboarding.smoke.spec.ts"] },
   { source: /^src\/(?:pages\/Signup|lib\/navigation\/login-path)/, sentinels: ["e2e/specs/projects/onboarding.smoke.spec.ts"] },

@@ -1,0 +1,970 @@
+{
+  "locale": "ur",
+  "rules": [
+    "Write Modern Standard Urdu as used in Pakistan. Address the user as آپ, never تم or تو. Use اپنا, not آپ کا, when the owner is the subject. Keep known loanwords and leave out \"please\".",
+    "Buttons and menu actions take the polite command in -یں (محفوظ کریں، حذف کریں), never کرنا, کیجیے or a bare noun. Headings, tabs and columns are nouns.",
+    "In progress is ہو رہا ہے… agreeing with its noun (فائلیں اپ لوڈ ہو رہی ہیں…). A failure is … نہیں ہو سکی۔ Confirm with کیا آپ واقعی … کرنا چاہتے ہیں؟ and repeat the action on the button.",
+    "End a full sentence with ۔ and no space before it. Buttons and labels take no end mark. Use ، ؛ ؟ and never the Latin , ; ?.",
+    "Quotes are “ ” in that order, and … is one character. Digits are 0-9, never ۰-۹. Use the Urdu letters ی ک ہ ے, never the Arabic ي ك ه.",
+    "The plural form \"one\" is only for 1; 0 takes \"other\". After a number the noun is plural (2 فائلیں، 2 تبصرے) and changes again before a postposition (2 فائلوں میں). Verbs and participles agree too.",
+    "Masculine nouns in -ہ change before a postposition (خانے میں، منصوبے کا). ترمیم کریں and تلاش کریں need میں for a place. For a placeholder of unknown gender write {name} کو ہٹا دیا گیا.",
+    "Keep these acts apart: validate a cell تصدیق کریں and approve a term or change منظور کریں. Confirm shares تصدیق, so a dialog button names its action instead.",
+    "Keep these apart: reject رد کریں, discard مسترد کریں and cancel منسوخ کریں; copy نقل کریں and transliteration نقل حرفی; deadline آخری تاریخ and expiry میعاد; project منصوبہ and subscription plan پلان."
+  ],
+  "terms": [
+    {
+      "en": "cell",
+      "tr": "خانہ",
+      "avoid": [
+        "قطار"
+      ],
+      "note": "Masculine; plural خانے, oblique خانوں. قطار is a table row, not a cell",
+      "evidence": "Telegram: خانے ضم کریں (merge cells)",
+      "status": "attested"
+    },
+    {
+      "en": "project",
+      "tr": "منصوبہ",
+      "avoid": [],
+      "note": "Masculine; oblique منصوبے. Do not mix in پروجیکٹ, which other apps use but this app does not",
+      "evidence": "shipped; MediaWiki. GlotPress uses پروجیکٹ",
+      "status": "shipped"
+    },
+    {
+      "en": "file",
+      "tr": "فائل",
+      "avoid": [],
+      "note": "Feminine; plural فائلیں, oblique فائلوں",
+      "evidence": "Chrome, Android, Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "source (side, column)",
+      "tr": "ماخذ",
+      "avoid": [
+        "مآخذ"
+      ],
+      "note": "Masculine. مآخذ is the plural spelling. The text itself: ماخذ متن",
+      "evidence": "WordPress; zabanoadab.gcuf.edu.pk",
+      "status": "attested"
+    },
+    {
+      "en": "source language",
+      "tr": "ماخذ زبان",
+      "avoid": [],
+      "note": "Feminine. Not اصل زبان, which readers take as Hebrew or Greek",
+      "evidence": "WordPress; Daryaft (NUML)",
+      "status": "attested"
+    },
+    {
+      "en": "original text (Hebrew, Greek)",
+      "tr": "اصل متن",
+      "avoid": [],
+      "note": "Only for the original-language text, never for the source column",
+      "evidence": "urdugeoversion.com/ur/about.html",
+      "status": "attested"
+    },
+    {
+      "en": "target (side, column)",
+      "tr": "ہدف",
+      "avoid": [],
+      "note": "Masculine. In sentences prefer ترجمہ; ہدف also means goal",
+      "evidence": "MediaWiki Translate, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "target language",
+      "tr": "ہدف زبان",
+      "avoid": [],
+      "note": "In running text ترجمے کی زبان is plainer",
+      "evidence": "Urdu Wikipedia (لفظی معنی); zabanoadab.gcuf.edu.pk",
+      "status": "attested"
+    },
+    {
+      "en": "translator",
+      "tr": "مترجم",
+      "avoid": [],
+      "note": "Plural مترجمین, oblique the same; not مترجموں",
+      "evidence": "MediaWiki Translate",
+      "status": "attested"
+    },
+    {
+      "en": "draft (noun)",
+      "tr": "مسودہ",
+      "avoid": [],
+      "note": "Masculine; plural مسودے. Do not mix in ڈرافٹ",
+      "evidence": "ContentTranslation, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "draft (verb)",
+      "tr": "مسودہ بنائیں",
+      "avoid": [],
+      "note": "Drafting: مسودہ بن رہا ہے…",
+      "evidence": "adapted from Signal and ContentTranslation",
+      "status": "shipped"
+    },
+    {
+      "en": "validate (verb)",
+      "tr": "تصدیق کریں",
+      "avoid": [
+        "منظور کریں"
+      ],
+      "note": "For cells and recordings only. Governs کی: خانے کی تصدیق کریں",
+      "evidence": "shipped; Signal and Common Voice use the word for verified/validated",
+      "status": "shipped"
+    },
+    {
+      "en": "validated",
+      "tr": "تصدیق شدہ",
+      "avoid": [
+        "نظر ثانی شدہ"
+      ],
+      "note": "Adjective, no inflection. نظر ثانی شدہ reads as \"Revised Version\"",
+      "evidence": "Common Voice, Signal, Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "unvalidated",
+      "tr": "غیر تصدیق شدہ",
+      "avoid": [],
+      "note": "Write it in full; do not cut to غیر تصدیق",
+      "evidence": "Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "validator (person)",
+      "tr": "تصدیق کنندہ",
+      "avoid": [
+        "توثیق کار"
+      ],
+      "note": "Plural تصدیق کنندگان. توثیق کار is an authenticator app in Signal",
+      "evidence": "rekhtadictionary.com/meaning-of-testifier; GlotPress has توثیق کنندہ",
+      "status": "attested"
+    },
+    {
+      "en": "approve",
+      "tr": "منظور کریں",
+      "avoid": [
+        "تصدیق کریں"
+      ],
+      "note": "For terms, memories and agent changes, never for a cell",
+      "evidence": "GlotPress, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "approved",
+      "tr": "منظور شدہ",
+      "avoid": [],
+      "note": "Badge form; not bare منظور",
+      "evidence": "GlotPress, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "reject",
+      "tr": "رد کریں",
+      "avoid": [],
+      "note": "Rejected badge: رد شدہ. مسترد کریں means the same but is kept for discard here",
+      "evidence": "GlotPress (اس ترجمہ کو رد کریں)",
+      "status": "attested"
+    },
+    {
+      "en": "discard",
+      "tr": "مسترد کریں",
+      "avoid": [],
+      "note": "Discard changes: تبدیلیاں مسترد کریں",
+      "evidence": "WordPress, ContentTranslation, MediaWiki Translate",
+      "status": "attested"
+    },
+    {
+      "en": "confirm",
+      "tr": "تصدیق کریں",
+      "avoid": [],
+      "note": "Same word as validate. In a dialog name the action instead (حذف کریں); for a word pair say جوڑ کی تصدیق کریں",
+      "evidence": "Signal, MediaWiki Translate",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "cancel",
+      "tr": "منسوخ کریں",
+      "avoid": [],
+      "note": "Button form everywhere; not bare منسوخ",
+      "evidence": "Chrome, Android, Signal, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "save",
+      "tr": "محفوظ کریں",
+      "avoid": [],
+      "note": "Saved: محفوظ ہو گیا. Saving: محفوظ ہو رہا ہے…",
+      "evidence": "Chrome, Android, Signal, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "unsaved changes",
+      "tr": "غیر محفوظ شدہ تبدیلیاں",
+      "avoid": [],
+      "note": "Keep شدہ: غیر محفوظ alone also means unsafe",
+      "evidence": "WordPress; Telegram drops شدہ",
+      "status": "attested"
+    },
+    {
+      "en": "delete",
+      "tr": "حذف کریں",
+      "avoid": [],
+      "note": "Deleted: حذف شدہ (badge), حذف ہو گئی/ہو گیا (event)",
+      "evidence": "Chrome, Android, Signal, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "remove",
+      "tr": "ہٹائیں",
+      "avoid": [],
+      "note": "Takes a thing off a list; it is not deletion",
+      "evidence": "Joplin",
+      "status": "attested"
+    },
+    {
+      "en": "edit (verb)",
+      "tr": "ترمیم کریں",
+      "avoid": [
+        "تبدیل کریں"
+      ],
+      "note": "Needs میں: فائل میں ترمیم کریں, not فائل ترمیم کریں",
+      "evidence": "Android, WordPress, VisualEditor",
+      "status": "attested"
+    },
+    {
+      "en": "pending changes",
+      "tr": "زیر التوا تبدیلیاں",
+      "avoid": [],
+      "note": "One spelling: زیر التوا, no zer and no hamza",
+      "evidence": "shipped; WordPress and Signal have زیر التواء",
+      "status": "attested"
+    },
+    {
+      "en": "undo",
+      "tr": "کالعدم کریں",
+      "avoid": [
+        "واپس کریں"
+      ],
+      "note": "Not واپس کریں, which is return or go back",
+      "evidence": "Chrome, Android, Signal, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "retry",
+      "tr": "دوبارہ کوشش کریں",
+      "avoid": [],
+      "note": "Same for Try again. Never bare دوبارہ",
+      "evidence": "Chrome, Android, Signal, MediaWiki",
+      "status": "attested"
+    },
+    {
+      "en": "import",
+      "tr": "درآمد کریں",
+      "avoid": [],
+      "note": "Noun درآمد is feminine. Do not mix in امپورٹ",
+      "evidence": "Chrome, MediaWiki, WordPress, Joplin",
+      "status": "attested"
+    },
+    {
+      "en": "export",
+      "tr": "برآمد کریں",
+      "avoid": [],
+      "note": "Noun برآمد is feminine",
+      "evidence": "Chrome, MediaWiki, WordPress, Joplin",
+      "status": "attested"
+    },
+    {
+      "en": "download",
+      "tr": "ڈاؤن لوڈ کریں",
+      "avoid": [],
+      "note": "Downloaded: ڈاؤن لوڈ شدہ, not bare ڈاؤن لوڈ",
+      "evidence": "Chrome, Signal, Joplin",
+      "status": "attested"
+    },
+    {
+      "en": "sync (verb)",
+      "tr": "ہم آہنگ کریں",
+      "avoid": [
+        "ہم وقت کریں"
+      ],
+      "note": "Noun ہم آہنگی, feminine. ہم وقت reads as \"at the same time\"; مطابقت means match",
+      "evidence": "WordPress, Joplin",
+      "status": "attested"
+    },
+    {
+      "en": "synced",
+      "tr": "ہم آہنگ",
+      "avoid": [
+        "ہم وقت"
+      ],
+      "note": "All changes synced: تمام تبدیلیاں ہم آہنگ ہو گئیں",
+      "evidence": "WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "archive (verb)",
+      "tr": "آرکائیو کریں",
+      "avoid": [
+        "محفوظ کریں"
+      ],
+      "note": "Governs کو",
+      "evidence": "Chrome, Signal, Android Settings",
+      "status": "attested"
+    },
+    {
+      "en": "archived",
+      "tr": "آرکائیو شدہ",
+      "avoid": [
+        "محفوظ شدہ"
+      ],
+      "note": "محفوظ شدہ means saved",
+      "evidence": "adapted from Chrome, Signal, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "restore",
+      "tr": "بحال کریں",
+      "avoid": [],
+      "note": "Restored: بحال ہو گیا/ہو گئی",
+      "evidence": "Chrome, Joplin, WooCommerce",
+      "status": "attested"
+    },
+    {
+      "en": "search",
+      "tr": "تلاش کریں",
+      "avoid": [],
+      "note": "Noun and heading: تلاش",
+      "evidence": "Chrome, Android, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "replace",
+      "tr": "بدلیں",
+      "avoid": [],
+      "note": "Replace with: اس سے بدلیں. تبدیل کریں is equally common elsewhere; this app uses one word",
+      "evidence": "Chrome, Android Settings",
+      "status": "attested"
+    },
+    {
+      "en": "filter",
+      "tr": "فلٹر کریں",
+      "avoid": [],
+      "note": "Noun فلٹر, masculine. Do not mix in چھانیں (to sieve)",
+      "evidence": "Chrome, Signal, WordPress noun فلٹر",
+      "status": "attested"
+    },
+    {
+      "en": "sort",
+      "tr": "ترتیب دیں",
+      "avoid": [],
+      "note": "Sort by: ترتیب بلحاظ. Bare ترتیب also reads as order or arrangement",
+      "evidence": "WordPress, Signal, Chrome",
+      "status": "attested"
+    },
+    {
+      "en": "copy",
+      "tr": "نقل کریں",
+      "avoid": [],
+      "note": "Feminine noun نقل. Kept for copying only, never for transcribing",
+      "evidence": "WordPress, VisualEditor; vendors use کاپی کریں",
+      "status": "attested"
+    },
+    {
+      "en": "comment",
+      "tr": "تبصرہ",
+      "avoid": [],
+      "note": "Masculine; plural تبصرے, oblique تبصرے/تبصروں",
+      "evidence": "MediaWiki, WordPress, Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "comment thread",
+      "tr": "تھریڈ",
+      "avoid": [
+        "دھاگا",
+        "دھاگہ"
+      ],
+      "note": "Masculine. دھاگا is sewing thread. گفتگو also works in sentences",
+      "evidence": "Telegram, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "resolve (a comment)",
+      "tr": "حل کریں",
+      "avoid": [],
+      "note": "Resolved: حل شدہ",
+      "evidence": "WordPress, Jetpack",
+      "status": "attested"
+    },
+    {
+      "en": "assign (work)",
+      "tr": "تفویض کریں",
+      "avoid": [],
+      "note": "Formal. Governs کو: {name} کو تفویض کریں",
+      "evidence": "WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "assigned to",
+      "tr": "ذمہ دار",
+      "avoid": [
+        "تفویض برائے"
+      ],
+      "note": "Label form, \"person responsible\". تفویض برائے reads \"assignment for the purpose of\"",
+      "evidence": "unverified",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "member",
+      "tr": "رکن",
+      "avoid": [],
+      "note": "Plural ارکان, also before a postposition. اراکین is equally correct; use one only",
+      "evidence": "shipped plural; WordPress, MediaWiki, Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "role",
+      "tr": "کردار",
+      "avoid": [],
+      "note": "Masculine, same in the plural. Never use it for a story character on the same screen",
+      "evidence": "WordPress, Jetpack",
+      "status": "attested"
+    },
+    {
+      "en": "maintainer",
+      "tr": "نگہدار",
+      "avoid": [],
+      "note": "Plural نگہدار. Below مالک. منتظم is taken by admin",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "project lead",
+      "tr": "سربراہِ منصوبہ",
+      "avoid": [],
+      "note": "Keep the zer. Plural سربراہانِ منصوبہ. In sentences منصوبے کے سربراہ",
+      "evidence": "shipped; Urdu Wikipedia has منصوبے کے سربراہ",
+      "status": "shipped"
+    },
+    {
+      "en": "reviewer",
+      "tr": "جائزہ کار",
+      "avoid": [
+        "مبصر"
+      ],
+      "note": "Plural جائزہ کار. مبصر is a commentator",
+      "evidence": "Google Gemini help (جائزہ کاران)",
+      "status": "attested"
+    },
+    {
+      "en": "review (verb)",
+      "tr": "جائزہ لیں",
+      "avoid": [
+        "تبصرہ"
+      ],
+      "note": "Governs کا. Noun جائزہ, masculine",
+      "evidence": "Chrome, ContentTranslation, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "invite (verb)",
+      "tr": "مدعو کریں",
+      "avoid": [],
+      "note": "Noun دعوت, feminine: دعوت بھیجیں. Button is never bare دعوت",
+      "evidence": "Signal, Telegram, Jetpack",
+      "status": "attested"
+    },
+    {
+      "en": "organization",
+      "tr": "تنظیم",
+      "avoid": [],
+      "note": "Feminine; plural تنظیمیں",
+      "evidence": "Chrome, Android, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "language lane",
+      "tr": "زبان کی لین",
+      "avoid": [],
+      "note": "Feminine; plural زبان کی لینیں. No app was found that uses لین this way",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "verse",
+      "tr": "آیت",
+      "avoid": [],
+      "note": "Feminine; plural آیات, oblique plural آیات. Never شعر",
+      "evidence": "jw.org Urdu Bible; wordproject.org",
+      "status": "attested"
+    },
+    {
+      "en": "chapter",
+      "tr": "باب",
+      "avoid": [
+        "اسباق",
+        "سبق"
+      ],
+      "note": "Masculine; plural ابواب",
+      "evidence": "jw.org Urdu Bible; bibleproject.com/urdu",
+      "status": "attested"
+    },
+    {
+      "en": "passage",
+      "tr": "عبارت",
+      "avoid": [],
+      "note": "Feminine; plural عبارات, not عبارتوں. When a reference is picked, حوالہ is clearer",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "reference (John 3:16)",
+      "tr": "حوالہ",
+      "avoid": [],
+      "note": "Masculine; plural حوالے. Digits stay 3:16",
+      "evidence": "WordPress, Telegram, MediaWiki",
+      "status": "attested"
+    },
+    {
+      "en": "segment",
+      "tr": "قطعہ",
+      "avoid": [],
+      "note": "Masculine; plural قطعات",
+      "evidence": "ContentTranslation (section)",
+      "status": "attested"
+    },
+    {
+      "en": "Bible",
+      "tr": "بائبل",
+      "avoid": [],
+      "note": "Feminine. Neutral across churches; plural بائبلیں when versions are meant",
+      "evidence": "Urdu Wikipedia; jw.org",
+      "status": "attested"
+    },
+    {
+      "en": "Scripture",
+      "tr": "کتابِ مقدس",
+      "avoid": [
+        "شاستر"
+      ],
+      "note": "Keep the zer. Use بائبل where the English only means Bible text",
+      "evidence": "urdugeoversion.com/ur/about.html",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "Old Testament",
+      "tr": "پرانا عہد نامہ",
+      "avoid": [
+        "پرانا عہد"
+      ],
+      "note": "Masculine; oblique پرانے عہد نامے",
+      "evidence": "urdugeoversion.com/ur/about.html; Urdu Wikipedia",
+      "status": "attested"
+    },
+    {
+      "en": "New Testament",
+      "tr": "نیا عہد نامہ",
+      "avoid": [
+        "نیا عہد"
+      ],
+      "note": "Masculine; oblique نئے عہد نامے",
+      "evidence": "wordproject.org; bibleproject.com/urdu",
+      "status": "attested"
+    },
+    {
+      "en": "footnote",
+      "tr": "حاشیہ",
+      "avoid": [],
+      "note": "Masculine; oblique حاشیے, plural حواشی",
+      "evidence": "WordPress, MediaWiki Cite",
+      "status": "attested"
+    },
+    {
+      "en": "cross-reference",
+      "tr": "متعلقہ حوالہ",
+      "avoid": [],
+      "note": "Plural متعلقہ حوالے. حوالہ جات alone is only \"references\"",
+      "evidence": "adapted; no Urdu source labels it",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "key term",
+      "tr": "کلیدی اصطلاح",
+      "avoid": [],
+      "note": "Feminine; plural کلیدی اصطلاحات. Never چابی",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "term base",
+      "tr": "اصطلاحی ذخیرہ",
+      "avoid": [],
+      "note": "Masculine; oblique اصطلاحی ذخیرے. فرہنگِ اصطلاحات is the usual word for a printed glossary",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "rendering",
+      "tr": "ترجمہ",
+      "avoid": [
+        "ادائیگی"
+      ],
+      "note": "Plural ترجمے. Say اصطلاح کا ترجمہ when unclear. ادائیگی is payment",
+      "evidence": "adapted; Signal, Telegram and Urdu Wikipedia for ادائیگی = payment",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "back-translation",
+      "tr": "معکوس ترجمہ",
+      "avoid": [],
+      "note": "Masculine. One form only; do not mix in واپسی ترجمہ. Explain on first use",
+      "evidence": "shipped; Android has معکوس for reverse",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "word alignment",
+      "tr": "لفظی جوڑ",
+      "avoid": [],
+      "note": "Masculine. For one word pair: جوڑ",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "transcribe (verb)",
+      "tr": "ٹرانسکرپشن بنائیں",
+      "avoid": [
+        "نقل کریں"
+      ],
+      "note": "Help text: آڈیو کو متن میں بدلیں. نقل کریں is Copy",
+      "evidence": "adapted from Telegram",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "transcription",
+      "tr": "ٹرانسکرپشن",
+      "avoid": [
+        "نقل حرفی"
+      ],
+      "note": "Feminine. نقل نویسی is copying out by hand; نقل حرفی is transliteration",
+      "evidence": "Telegram; YouTube Help has ٹرانسکرپٹ",
+      "status": "attested"
+    },
+    {
+      "en": "recording",
+      "tr": "ریکارڈنگ",
+      "avoid": [],
+      "note": "Feminine; plural ریکارڈنگز",
+      "evidence": "Android SystemUI, Common Voice",
+      "status": "attested"
+    },
+    {
+      "en": "take (one recording)",
+      "tr": "ٹیک",
+      "avoid": [
+        "ٹیکس"
+      ],
+      "note": "Feminine; plural ٹیک, oblique ٹیکوں. ٹیکس is the word for tax",
+      "evidence": "shipped; Urdu Wikipedia: ٹیکس = tax",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "track",
+      "tr": "ٹریک",
+      "avoid": [],
+      "note": "Masculine; plural ٹریکس",
+      "evidence": "WordPress, YouTube Help",
+      "status": "attested"
+    },
+    {
+      "en": "subtitle",
+      "tr": "سب ٹائٹل",
+      "avoid": [
+        "ذیلی عنوان"
+      ],
+      "note": "Masculine; plural سب ٹائٹلز. ذیلی عنوان is a subheading",
+      "evidence": "WordPress, AndroidX media, YouTube Help",
+      "status": "attested"
+    },
+    {
+      "en": "caption",
+      "tr": "کیپشن",
+      "avoid": [
+        "سرخی",
+        "عنوان"
+      ],
+      "note": "Masculine; plural کیپشنز",
+      "evidence": "YouTube Help, Android Settings, Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "cue (timed line)",
+      "tr": "کیو",
+      "avoid": [
+        "اشارہ"
+      ],
+      "note": "Masculine; plural کیوز. اشارہ is a hint or gesture",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "voice",
+      "tr": "آواز",
+      "avoid": [],
+      "note": "Feminine; plural آوازیں. Volume is والیوم, not آواز",
+      "evidence": "Common Voice",
+      "status": "attested"
+    },
+    {
+      "en": "speaker (person)",
+      "tr": "بولنے والا",
+      "avoid": [
+        "گویندہ"
+      ],
+      "note": "Plural بولنے والے, oblique plural بولنے والوں. گویندہ is rare; Urdu Wikipedia uses it for a loudspeaker",
+      "evidence": "videodubbing.com/ur/faq; Urdu Wikipedia",
+      "status": "attested"
+    },
+    {
+      "en": "play",
+      "tr": "چلائیں",
+      "avoid": [
+        "کھیلیں"
+      ],
+      "note": "Playback speed: پلے بیک کی رفتار",
+      "evidence": "AndroidX media, Android SystemUI",
+      "status": "attested"
+    },
+    {
+      "en": "pause",
+      "tr": "موقوف کریں",
+      "avoid": [],
+      "note": "Paused: موقوف ہے. روکیں is Stop, so keep them apart",
+      "evidence": "AndroidX media, Android, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "AI",
+      "tr": "اے آئی",
+      "avoid": [],
+      "note": "No inflection. Do not mix with Latin AI in Urdu text",
+      "evidence": "bolnews.com/urdu; Google and Telegram write AI",
+      "status": "attested"
+    },
+    {
+      "en": "agent",
+      "tr": "ایجنٹ",
+      "avoid": [],
+      "note": "Masculine. On first use اے آئی ایجنٹ, since ایجنٹ alone is a sales agent",
+      "evidence": "bolnews.com/urdu",
+      "status": "attested"
+    },
+    {
+      "en": "Autopilot run",
+      "tr": "Autopilot کا کام",
+      "avoid": [
+        "چال",
+        "چالیں"
+      ],
+      "note": "Plural Autopilot کے کام. چال is a trick or a chess move",
+      "evidence": "adapted; rekhtadictionary.com for چال",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "changeset",
+      "tr": "تبدیلیوں کا مجموعہ",
+      "avoid": [],
+      "note": "Masculine. Replaces مجموعۂ تبدیلی (set of one change). For approval screens تجویز کردہ تبدیلیاں is clearer",
+      "evidence": "adapted",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "credits",
+      "tr": "کریڈٹس",
+      "avoid": [
+        "انتسابات"
+      ],
+      "note": "Masculine plural: کریڈٹس ختم ہو گئے",
+      "evidence": "Jetpack, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "plan (subscription)",
+      "tr": "پلان",
+      "avoid": [
+        "منصوبہ"
+      ],
+      "note": "Masculine; plural پلانز. منصوبہ is a project here",
+      "evidence": "Signal, Telegram, Jetpack",
+      "status": "attested"
+    },
+    {
+      "en": "plan (work schedule)",
+      "tr": "کام کا پلان",
+      "avoid": [
+        "منصوبہ"
+      ],
+      "note": "منصوبے سے پیچھے reads \"behind the project\"",
+      "evidence": "adapted from Jetpack پلان",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "deadline",
+      "tr": "آخری تاریخ",
+      "avoid": [
+        "میعاد"
+      ],
+      "note": "Feminine. Overdue: آخری تاریخ گزر گئی. میعاد is a validity period",
+      "evidence": "Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "target date",
+      "tr": "ہدف تاریخ",
+      "avoid": [],
+      "note": "Feminine. Only for a plan item, not the project deadline",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "expired",
+      "tr": "میعاد ختم",
+      "avoid": [],
+      "note": "Sentence: لنک کی میعاد ختم ہو گئی ہے",
+      "evidence": "WordPress, Telegram, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "progress",
+      "tr": "پیش رفت",
+      "avoid": [],
+      "note": "Feminine. In progress: جاری ہے",
+      "evidence": "WordPress, Signal, Chrome",
+      "status": "attested"
+    },
+    {
+      "en": "health",
+      "tr": "صحت",
+      "avoid": [],
+      "note": "Feminine. Say منصوبے کی صحت in sentences",
+      "evidence": "WordPress (سائٹ کی صحت)",
+      "status": "attested"
+    },
+    {
+      "en": "waive (an issue)",
+      "tr": "نظر انداز کریں",
+      "avoid": [
+        "معاف کریں"
+      ],
+      "note": "Waived: نظر انداز شدہ. معاف کریں is to forgive",
+      "evidence": "WordPress (Ignore), MediaWiki Translate",
+      "status": "attested"
+    },
+    {
+      "en": "translation brief",
+      "tr": "ترجمے کا بریف",
+      "avoid": [
+        "خلاصہ"
+      ],
+      "note": "Masculine. خلاصہ is a summary; ہدایات is taken by Instructions",
+      "evidence": "adapted from shipped بریف",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "history",
+      "tr": "سرگزشت",
+      "avoid": [],
+      "note": "Feminine. Do not mix in تاریخچہ or تاریخ (date)",
+      "evidence": "Android, Telegram, GlotPress",
+      "status": "attested"
+    },
+    {
+      "en": "publish",
+      "tr": "شائع کریں",
+      "avoid": [],
+      "note": "Published: شائع شدہ",
+      "evidence": "ContentTranslation, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "notification",
+      "tr": "اطلاع",
+      "avoid": [],
+      "note": "Feminine; plural اطلاعات",
+      "evidence": "Chrome, Android, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "sign in",
+      "tr": "لاگ ان کریں",
+      "avoid": [],
+      "note": "One word for sign in and log in. Do not mix in سائن ان",
+      "evidence": "WordPress; Google uses سائن ان",
+      "status": "attested"
+    },
+    {
+      "en": "sign out",
+      "tr": "لاگ آؤٹ کریں",
+      "avoid": [],
+      "note": "Pairs with لاگ ان",
+      "evidence": "WordPress, Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "username",
+      "tr": "صارف نام",
+      "avoid": [],
+      "note": "Masculine",
+      "evidence": "MediaWiki, Android",
+      "status": "attested"
+    },
+    {
+      "en": "live",
+      "tr": "لائیو",
+      "avoid": [
+        "زندہ"
+      ],
+      "note": "زندہ is alive. Living memory is a separate name and needs its own answer",
+      "evidence": "Android Settings (لائیو), shipped in part",
+      "status": "attested"
+    },
+    {
+      "en": "bold",
+      "tr": "بولڈ",
+      "avoid": [
+        "موٹا"
+      ],
+      "note": "موٹا is fat or thick",
+      "evidence": "WordPress, Telegram, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "dismiss",
+      "tr": "ہٹائیں",
+      "avoid": [
+        "برخاست کریں"
+      ],
+      "note": "برخاست کریں is to sack someone, though Chrome and Android ship it",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "done (button)",
+      "tr": "ہو گیا",
+      "avoid": [],
+      "note": "The status word is مکمل",
+      "evidence": "Chrome, Android, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "upstream project",
+      "tr": "ماخذ منصوبہ",
+      "avoid": [],
+      "note": "Masculine. Do not leave upstream in Latin letters",
+      "evidence": "adapted from ماخذ",
+      "status": "needs-speaker"
+    }
+  ]
+}

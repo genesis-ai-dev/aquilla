@@ -2,7 +2,7 @@
 //
 // Play sends everything it mixes through one limiter just under full scale
 // (lib/audio/mixer.ts, `ensureGraph`): a Web Audio DynamicsCompressorNode at
-// threshold -1 dBFS, ratio 20, hard knee, 3 ms attack, 100 ms release. So a
+// threshold -1 dBFS, ratio 20, hard knee, 1 ms attack, 100 ms release. So a
 // raised take, two voices over each other, or speech over a music bed never
 // clips in Play. The exports used to add the same material and clamp it at
 // full scale, which flattens every loud syllable.
@@ -32,13 +32,13 @@
 // today's WAVs byte-identical where no limiter acts.
 //
 // What still differs from Play (Web Audio's compressor is not specified to
-// the sample, and has a make-up gain): see `PLAY_DIFFERENCE` below.
+// the sample): see `PLAY_DIFFERENCE` below.
 
 /** The settings Play's guard uses (lib/audio/mixer.ts). */
 export const PEAK_GUARD = {
   thresholdDb: -1,
   ratio: 20,
-  /** Play's attack is 3 ms; Chromium's compressor also delays its audio by
+  /** Play's attack is 1 ms; Chromium's compressor also delays its audio by
    *  6 ms ("pre-delay") to see a peak coming. Here the 6 ms is the look-ahead
    *  and the gain's ramp down. */
   lookAheadSec: 0.006,
@@ -48,22 +48,24 @@ export const PEAK_GUARD = {
 /**
  * What still differs from Play, for the report and for anyone comparing an
  * export with what they heard:
- *   - Make-up gain. Web Audio's compressor raises EVERYTHING it passes by
- *     (1 / its gain at 0 dBFS)^0.6: at these settings +0.57 dB. The export
- *     does not, so below the threshold it keeps the recorded level (and the
- *     bytes) exactly, and Play is 0.57 dB louder there. Above it, a steady
- *     +3 dBFS sum comes out at -0.80 dBFS here and about -0.23 dBFS in Play.
+ *   - Not the make-up gain, any more. Web Audio's compressor raises
+ *     EVERYTHING it passes by (1 / its gain at 0 dBFS)^0.6: at these settings
+ *     +0.57 dB. Play undoes it right after its limiter (AQU-2471, met at the
+ *     merge with AQU-2488: lib/audio/mixer.ts `GUARD_MAKEUP_UNDONE`), so
+ *     below the threshold Play and the export both keep the recorded level,
+ *     and a steady +3 dBFS sum comes out at about -0.80 dBFS in both.
  *   - Ceiling. Play's limiter is followed by a knee from -1 dBFS (AQU-2668,
  *     lib/audio/peak-guard.ts `guardPeak`, a WaveShaper), which bends what
- *     its make-up and 3 ms attack let past it (a steady input over about
- *     +7.6 dBFS, the first milliseconds of a sudden onset); here the
+ *     its 1 ms attack lets past it (the first milliseconds of a sudden
+ *     onset, a steady input over about +19 dBFS), and then by a plain hard
+ *     limit at full scale (AQU-2471), which the knee never reaches; here the
  *     look-ahead holds everything up to about +15 dBFS under CEILING_KNEE,
  *     and the knee above it (`ceiling`) anything louder. Neither clips.
  *   - Release. Chromium's release is program-dependent; this one is a fixed
  *     100 ms.
  *   - Detection. Chromium measures in blocks of 32 samples; this per sample.
  */
-export const PLAY_DIFFERENCE = "make-up +0.57 dB, ceiling, release shape, detection"
+export const PLAY_DIFFERENCE = "ceiling, release shape, detection"
 
 /** Where the guard's last safety starts to bend (-0.18 dBFS): above what the
  *  guard hands on from anything under about +15 dBFS, so every such file

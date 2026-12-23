@@ -8,6 +8,7 @@
 import { FRONTIER_BASE } from "../frontier/auth"
 import { fetchWithTimeout } from "../frontier/orgs"
 import type { BillingPlan, BillingStatus } from "@/lib/billing/plans"
+import { ServerMessageError } from "@/lib/errors/localized-error"
 
 export interface OrgBilling {
   plan: BillingPlan
@@ -81,7 +82,7 @@ export async function startBillingCheckout(
   )
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
-    throw new Error(body.message ?? body.error ?? `Checkout failed (${res.status})`)
+    throw new ServerMessageError(body.message ?? body.error ?? `Checkout failed (${res.status})`, res.status)
   }
   const json = (await res.json()) as { url?: string }
   if (!json.url) throw new Error("Checkout session missing URL")
@@ -95,7 +96,7 @@ export async function startBillingPortal(jwt: string, orgId: number): Promise<st
   )
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
-    throw new Error(body.message ?? body.error ?? `Portal failed (${res.status})`)
+    throw new ServerMessageError(body.message ?? body.error ?? `Portal failed (${res.status})`, res.status)
   }
   const json = (await res.json()) as { url?: string }
   if (!json.url) throw new Error("Portal session missing URL")

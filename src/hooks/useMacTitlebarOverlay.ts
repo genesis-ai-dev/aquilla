@@ -21,8 +21,6 @@ export interface MacTitlebarOverlay {
 /** Horizontal room the traffic lights take, from the window's left edge:
  *  x (16) + the three buttons (~52) + breathing room. */
 export const TRAFFIC_LIGHTS_WIDTH = 76
-/** Vertical room: the buttons' bottom edge (y≈33) + breathing room. */
-export const TRAFFIC_LIGHTS_HEIGHT = 40
 /** Title-bar band for pages outside AppShell: the same 52px as AppShell's
  *  header, so the traffic lights sit centred in it there too. */
 export const TITLEBAR_BAND_HEIGHT = 52
@@ -49,19 +47,14 @@ export interface TitlebarInsetInput {
   /** Narrow window: the sidebar opens as a sheet, not in flow. */
   mobileNav: boolean
   rtl: boolean
-  /** The in-flow sidebar is collapsed to its icon rail. */
-  chromeCollapsed: boolean
-  /** …and that rail really is narrow (the resizable dock), not the w-56 org aside. */
-  railIsNarrow: boolean
-  collapsedRailWidth: number
+  /** The sidebar beside the page is closed: the header starts at the window's edge. */
+  sidebarClosed: boolean
 }
 
 export interface TitlebarInsets {
   /** Push the sidebar chrome row (or the sheet's) past the lights; its brand
    *  mark and beta chip give up their room. */
   insetSidebarRow: boolean
-  /** Drop the collapsed rail's icon stack below the lights. */
-  insetRail: boolean
   /** Left padding for AppShell's header band, in px. */
   headerInset: number
 }
@@ -73,32 +66,22 @@ export interface TitlebarInsets {
  *    in the header still links home) and the row's start is pushed past
  *    the lights. The beta chip is dropped too, so the row still fits at
  *    the dock's 200px minimum;
- *  - collapsed rail: its icon stack drops below the lights. Only the
- *    resizable dock actually narrows to the collapsed width (the org aside
- *    stays w-56), so only then does the header clear the overhang;
+ *  - closed sidebar: nothing is left of it, so the header starts at x=0 and
+ *    clears the lights itself (as does the sidebar's row when it slides out);
  *  - no in-flow sidebar (narrow window): the header band starts at x=0.
  *    The sidebar opens as a sheet from the window's left edge instead, so
  *    the sheet's chrome row clears the lights the same way as the expanded
- *    sidebar's (the sheet is never a collapsed rail).
+ *    sidebar's.
  * The lights stay at the window's physical top-left whatever the text
  * direction, so every inset is physical (paddingLeft, never inline-start).
  * In an RTL locale the in-flow sidebar flips to the right edge, leaving the
  * header to clear the lights; the sheet stays on the left (side="left").
  */
 export function titlebarInsets(input: TitlebarInsetInput): TitlebarInsets {
-  const { inset, mobileNav, rtl, chromeCollapsed, railIsNarrow, collapsedRailWidth } = input
-  const sidebarAtLeft = !mobileNav && !rtl
-  const headerInset = !inset
-    ? 0
-    : !sidebarAtLeft
-      ? TRAFFIC_LIGHTS_WIDTH
-      : railIsNarrow
-        ? TRAFFIC_LIGHTS_WIDTH - collapsedRailWidth
-        : 0
+  const { inset, mobileNav, rtl, sidebarClosed } = input
   return {
-    insetSidebarRow: inset && !chromeCollapsed && (mobileNav || sidebarAtLeft),
-    insetRail: inset && sidebarAtLeft && chromeCollapsed,
-    headerInset,
+    insetSidebarRow: inset && (mobileNav || !rtl),
+    headerInset: inset && (mobileNav || rtl || sidebarClosed) ? TRAFFIC_LIGHTS_WIDTH : 0,
   }
 }
 

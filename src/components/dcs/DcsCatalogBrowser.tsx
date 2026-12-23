@@ -29,6 +29,7 @@ import { DcsClient, type CatalogSearchParams } from "@/lib/dcs/catalog"
 import { toDcsLangSeed } from "@/lib/dcs/lang-seed"
 import { isSupportedCatalogEntry } from "@/lib/dcs/resource-map"
 import type { DcsCatalogEntry } from "@/lib/dcs/types"
+import { errorText } from "@/lib/errors/user-error"
 
 // Sentinel for "any" in the Select — Base UI/Radix selects can't carry an empty
 // string value, so we map this back to `undefined` when building the query.
@@ -116,7 +117,7 @@ export function DcsCatalogBrowser({ onPick, client, defaultLang }: DcsCatalogBro
       setResults(rows)
     } catch (err) {
       if (seq !== searchSeq.current) return
-      setError(err instanceof Error ? err.message : t("importExport.dcs.catalogSearchFailed"))
+      setError(errorText(err, t("importExport.dcs.catalogSearchFailed")))
       setResults([])
     } finally {
       if (seq === searchSeq.current) setLoading(false)

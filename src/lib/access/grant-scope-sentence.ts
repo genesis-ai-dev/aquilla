@@ -6,6 +6,7 @@
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { TVars } from "@/lib/i18n/translate"
 import { ORG_WIDE_ACCESS_FLOOR, roleDisplayLabel, roleNameKey } from "@/lib/frontier/roles"
+import { formatList } from "@/lib/i18n/format"
 
 export type GrantTranslator = (key: MessageKey, vars?: TVars) => string
 
@@ -52,8 +53,8 @@ export interface DescribeGrantInput {
   stays?: boolean
 }
 
-function formatList(items: readonly string[], locale: string): string {
-  return new Intl.ListFormat(locale, { type: "conjunction", style: "long" }).format([...items])
+function andList(items: readonly string[], locale: string): string {
+  return formatList(items, locale, { type: "conjunction" })
 }
 
 function roleLabel(t: GrantTranslator, level: number, count: number): string {
@@ -115,7 +116,7 @@ function scopeParts(
     }
   }
   return {
-    scope: t("org.grantScope.scope.lanesOnly", { project, lanes: formatList(labels, locale) }),
+    scope: t("org.grantScope.scope.lanesOnly", { project, lanes: andList(labels, locale) }),
     echo,
   }
 }
@@ -137,7 +138,7 @@ export function laneScopeEcho(
   const clean = labels.map((label) => label.trim()).filter(Boolean)
   if (clean.length === 0) return null
   if (clean.length === 1) return t("org.grantScope.echo.laneOnly", { lane: clean[0] })
-  return t("org.grantScope.echo.lanesOnly", { lanes: formatList(clean, locale) })
+  return t("org.grantScope.echo.lanesOnly", { lanes: andList(clean, locale) })
 }
 
 /** Sentence + button echo for the form's current subject, role, and scope. */
@@ -160,7 +161,7 @@ export function describeGrant(t: GrantTranslator, input: DescribeGrantInput): Gr
     })
   } else {
     sentence = t("org.grantScope.sentence.people", {
-      names: formatList(names, locale),
+      names: andList(names, locale),
       role,
       scope: parts.scope,
     })

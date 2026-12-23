@@ -32,7 +32,9 @@ vi.mock("./decode-mono", () => ({ decodeToMono48k: vi.fn(async () => new Float32
 vi.mock("./denoise", () => ({
   denoiseMono48k: vi.fn(async () => ({ blob: new Blob(["x"], { type: "audio/webm" }), durationMs: 4000, mimeType: "audio/webm" })),
 }))
-vi.mock("./bytes-cache", () => ({ audioCachePutBlob: vi.fn(async () => {}) }))
+vi.mock("./bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCachePutBlob: vi.fn(async () => {}) }))
 
 import { denoiseSplitTake } from "./denoise-take"
 import type { AudioAttachmentOut } from "@/lib/sync/cell-audio-read-types"

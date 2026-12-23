@@ -6,6 +6,7 @@ import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { useI18n, type TFunction } from "@/lib/i18n/I18nProvider"
+import { formatList } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import {
   PROCESS_NODE_SIZE,
@@ -373,8 +374,7 @@ export function AutopilotProcessGraph({
   )
   const liveLine = model.liveSpanLabels.length > 0
     ? t("autopilot.graph.liveSpans", {
-      spans: new Intl.ListFormat(locale, { style: "narrow", type: "conjunction" })
-        .format(model.liveSpanLabels),
+      spans: formatList(model.liveSpanLabels, locale, { style: "narrow", type: "conjunction" }),
     })
     : t("autopilot.graph.noLiveSpan")
   const lastDecision = decisionLine(model.lastDecision, t)

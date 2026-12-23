@@ -37,17 +37,36 @@ export function parallelState(ownTarget: string | null | undefined, match: Pick<
   return own === other ? "same" : "differs"
 }
 
+/** Whether the two sources read alike enough for one translation to serve
+ *  both. A listed parallel can be a loose quotation, and its translation is
+ *  then something to read, not to reuse or to be consistent with. */
+export function isNearCopy(match: Pick<ParallelMatch, "similarity">): boolean {
+  return match.similarity >= PARALLEL_FLOOR
+}
+
 export interface SplitParallels {
-  /** At or above the floor, best first. */
+  /** Listed by UBS, or at or above the floor, in the server's order. */
   parallels: ParallelMatch[]
-  /** Below the floor, best first. */
+  /** The rest, best first. */
   similar: ParallelMatch[]
 }
 
-export function splitParallels(matches: readonly ParallelMatch[]): SplitParallels {
+/** How many verses that are not near-copies the panel lists. The server sends
+ *  more than this when the closest ones have no translation, so that "only
+ *  translated" still has this many to show. */
+export const SIMILAR_SHOWN = 5
+
+export function splitParallels(
+  matches: readonly ParallelMatch[],
+  { translatedOnly = false }: { translatedOnly?: boolean } = {},
+): SplitParallels {
   const parallels: ParallelMatch[] = []
   const similar: ParallelMatch[] = []
-  for (const match of matches) (match.similarity >= PARALLEL_FLOOR ? parallels : similar).push(match)
+  for (const match of matches) {
+    if (translatedOnly && comparableTranslation(match.targetText) === "") continue
+    if (match.listed || isNearCopy(match)) parallels.push(match)
+    else if (similar.length < SIMILAR_SHOWN) similar.push(match)
+  }
   return { parallels, similar }
 }
 
@@ -55,10 +74,16 @@ export function splitParallels(matches: readonly ParallelMatch[]): SplitParallel
  * The one parallel a row names on its chip: the closest one, except that a
  * translated parallel beats an untranslated one of any closeness — the chip is
  * there to offer or check a translation, and an empty verse offers nothing.
+ * Only near-copies: see `listedParallel` for the others.
  */
 export function primaryParallel(matches: readonly ParallelMatch[]): ParallelMatch | null {
-  const { parallels } = splitParallels(matches)
-  return parallels.find((match) => comparableTranslation(match.targetText) !== "") ?? parallels[0] ?? null
+  const copies = matches.filter(isNearCopy)
+  return copies.find((match) => comparableTranslation(match.targetText) !== "") ?? copies[0] ?? null
+}
+
+/** The parallel a row names when none is a near-copy: the first one listed. */
+export function listedParallel(matches: readonly ParallelMatch[]): ParallelMatch | null {
+  return matches.find((match) => match.listed) ?? null
 }
 
 export function similarityPercent(similarity: number): number {

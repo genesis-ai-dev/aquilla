@@ -16,7 +16,8 @@ import { MemberMultiSelect } from "@/components/MemberMultiSelect"
 import { DisabledFieldTooltip } from "./DisabledFieldTooltip"
 import { useProjectMembers } from "@/hooks/useProjectMembers"
 import { VALIDATION_FLOOR_ROLE_OPTIONS, resolveRoleName } from "@/lib/frontier/roles"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useI18n, type useT } from "@/lib/i18n/I18nProvider"
+import { compareNames } from "@/lib/i18n/format"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import { OrgDefaultSource, SELECT_LIST_BELOW, orgBooleanOptionLabel } from "./OrgDefaultSource"
 
@@ -153,7 +154,7 @@ export function ValidationSettingsSection({
   repetitionPropagationRow,
   onChange,
 }: Props) {
-  const t = useT()
+  const { t, locale } = useI18n()
   // AQU-1768: the value in force — the project's own, else the organization's,
   // else the built-in one. Shown (disabled) while the project follows the org.
   const effectiveFloorAudio: ValidationRoleFloor = validationRoleFloorAudio ?? orgValidationRoleFloorAudio ?? "reviewer"
@@ -168,7 +169,7 @@ export function ValidationSettingsSection({
       ...members.map((m) => m.username),
       ...validationNamedUsers,
     ]),
-  ).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }))
+  ).sort((a, b) => compareNames(a, b, locale))
 
   // AQU-1771: "Organization default (N)" or this project's own number, then
   // the number in force. Picking the default clears the project's value;

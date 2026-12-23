@@ -45,12 +45,12 @@ function LaneChip({
   compact?: boolean
 }) {
   const t = useT()
-  const { count } = useFormat()
+  const { percent } = useFormat()
   // Media redesign slice 1: an Audio language reads its recorded share where
   // a Text one reads its translated share (the same figure as before).
   const audioOnly = laneDeliversAudioOnly(lane)
   const pct = safePct(laneStartedPct(lane))
-  const pctPlain = `${count(pct)}%`
+  const pctPlain = percent(pct / 100)
   // Isolate only what is SEEN. The bidi isolates keep "40%" from reordering
   // beside RTL text, but they are invisible control characters: in an
   // accessible name they are noise a screen reader linearises away anyway, and

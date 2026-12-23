@@ -3,7 +3,7 @@ import { History, RotateCcw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useI18n } from "@/lib/i18n/I18nProvider"
 import { fmtShortCalendarDate } from "@/lib/format-date"
 import { versionRequest } from "@/lib/tools/builder-model"
 import { fetchToolSource, listToolVersions, saveToolVersion, type ToolDetail, type ToolVersion } from "@/lib/tools/tools-api"
@@ -24,7 +24,7 @@ export function VersionList({
   tool: ToolDetail
   onRestored: (next: ToolDetail, from: number) => void
 }) {
-  const t = useT()
+  const { t, locale } = useI18n()
   const [versions, setVersions] = useState<ToolVersion[] | null>(null)
   const [busy, setBusy] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -83,7 +83,7 @@ export function VersionList({
                   <span className="flex flex-wrap items-center gap-1.5">
                     <span>{t(`extensions.versions.origin.${v.origin}`)}</span>
                     {current && <Badge variant="soft">{t("extensions.versions.current")}</Badge>}
-                    <span className="text-xs text-muted-foreground">{fmtShortCalendarDate(v.createdAt)}</span>
+                    <span className="text-xs text-muted-foreground">{fmtShortCalendarDate(v.createdAt, undefined, locale)}</span>
                   </span>
                   {words && <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">“{words}”</span>}
                 </span>

@@ -36,6 +36,7 @@ import { ADMIN_TABLE_CLASS, ADMIN_TABLE_SECTION_CONTENT, ADMIN_TABLE_SECTION_HEA
 import { cn } from "@/lib/utils"
 import { Search, Building2, AlertTriangle } from "lucide-react"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import { SignedOutWorkspace } from "./SignedOutWorkspace"
 import { progressPercentOfFraction } from "@/lib/progress/progress-percent"
@@ -167,6 +168,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
   sessionState: ReturnType<typeof useFrontierSession>
 }) {
   const { t } = useI18n()
+  const format = useFormat()
   const { isAdmin, loading: adminLoading } = usePlatformAdmin()
   const orgSummaryColumns = useOrgSummaryColumns()
   const {
@@ -452,7 +454,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
         overdueCount: row?.overdueCount ?? 0,
       }
     })
-    .sort((a, b) => orgDisplayName(a.org).localeCompare(orgDisplayName(b.org)))
+    .sort((a, b) => format.compare(orgDisplayName(a.org), orgDisplayName(b.org)))
 
   function openOrg(orgId: number) {
     setActiveOrg(orgId)
@@ -508,7 +510,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
                           <p className="text-xs text-muted-foreground">
                             {t("org.orgHome.pendingInvitations.invitedByAs", { username: inv.createdBy })}{" "}
                             <RoleLabel name={inv.role.name} />
-                            {inv.expiresAt ? ` · expires ${new Date(inv.expiresAt).toLocaleDateString()}` : ""}
+                            {inv.expiresAt ? ` · ${t("common.expiresOn", { date: format.date(inv.expiresAt) })}` : ""}
                           </p>
                         </div>
                         <Link
@@ -536,8 +538,8 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
               <div className={STAT_TILE_GRID} aria-busy={!summaryReady}>
                 <StatTile label={t("org.orgHome.organizations")} value={orgs.length} />
                 <StatTile label={t("nav.projects")} value={showSummary ? rollup.projectCount : "—"} />
-                <StatTile label={t("org.orgHome.avgTranslated")} value={showSummary ? `${progressPercentOfFraction(avgTranslatedPct)}%` : "—"} />
-                <StatTile label={t("org.orgHome.avgValidated")} value={showSummary ? `${progressPercentOfFraction(avgValidatedPct)}%` : "—"} />
+                <StatTile label={t("org.orgHome.avgTranslated")} value={showSummary ? format.percent(progressPercentOfFraction(avgTranslatedPct) / 100) : "—"} />
+                <StatTile label={t("org.orgHome.avgValidated")} value={showSummary ? format.percent(progressPercentOfFraction(avgValidatedPct) / 100) : "—"} />
                 <StatTile label={t("org.orgHome.stalled")} value={showSummary ? stalledCount : "—"} />
                 <StatTile
                   label={t("org.orgHome.overdue")}

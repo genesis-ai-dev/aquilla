@@ -167,6 +167,7 @@ import { ElevenLabsConnectCard } from "@/components/voice/elevenlabs/ElevenLabsC
 import { PERMISSION_DOCS_URL } from "@/components/PermissionDeniedAlert"
 import { resolveRoleName, ROLE } from "@/lib/frontier/roles"
 import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import { usePostEditMetrics } from "@/lib/metrics/use-post-edit-metrics"
 import { PostEditMetricsSection } from "@/components/metrics/PostEditMetricsSection"
@@ -416,6 +417,7 @@ export function ProjectSettings(props: ProjectSettingsProps = {}) {
 
 function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
   const t = useT()
+  const format = useFormat()
   // The dialog opens with the focus on itself, not on its first button: that
   // is the settings Undo, so Space or Enter on opening would undo a settings
   // change, even one from an earlier session (Nov 2 shortcut review).
@@ -1602,7 +1604,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                   sharedUpdatedAt && sharedVersion != null && sharedVersion > 0
                     ? lastEditedLine(
                         settingsEditorName(sharedUpdatedBy),
-                        new Date(sharedUpdatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }),
+                        format.date(sharedUpdatedAt),
                         t,
                       )
                     : t("projectSettings.shared.nameHint")

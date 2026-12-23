@@ -8,6 +8,7 @@
 // the next time it is regenerated or changed.
 import { useState } from "react"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { Slider } from "@/components/ui/slider"
 import { elevenLabsSettingsOf } from "@/lib/audio/elevenlabs/settings"
 import type { MessageKey } from "@/lib/i18n/messages/en"
@@ -32,6 +33,7 @@ export interface CharacterVoiceSettingsProps {
 
 export function CharacterVoiceSettings({ character, allVoices, canEdit, onSaveSettings }: CharacterVoiceSettingsProps) {
   const t = useT()
+  const format = useFormat()
   const stored = elevenLabsSettingsOf(character)
   // What is being dragged; saved when the thumb is let go.
   const [draft, setDraft] = useState<ElevenLabsVoiceSettings | null>(null)
@@ -61,7 +63,7 @@ export function CharacterVoiceSettings({ character, allVoices, canEdit, onSaveSe
         <div key={knob.key} className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="font-medium">{t(knob.labelKey)}</span>
-            <span className="tabular-nums text-muted-foreground">{Math.round(shown[knob.key] * 100)}%</span>
+            <span className="tabular-nums text-muted-foreground">{format.percent(shown[knob.key])}</span>
           </div>
           <Slider
             min={0} max={1} step={0.05} disabled={!canEdit}

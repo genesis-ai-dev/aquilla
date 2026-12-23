@@ -7,7 +7,7 @@ const CORE_SENTINELS = [
 
 const DOMAIN_RULES: Array<{ source: RegExp; sentinels: string[] }> = [
   {
-    source: /^(?:src\/(?:components|lib)\/published\/|sync-worker\/src\/published\/|db\/postgres\/migrations\/0234_published)/,
+    source: /^(?:src\/(?:components|lib)\/published\/|sync-worker\/src\/published\/|db\/postgres\/migrations\/(?:0234|0238)_published)/,
     sentinels: ["e2e/specs/projects/published-bible.smoke.spec.ts"],
   },
   { source: /(?:account-security|AccountSecurity|LoginMethodsSection|0206_login_method_security|auth-worker\/src\/routes\/(?:auth|email-change|oauth-google)\.ts)/, sentinels: ["e2e/specs/auth/account-security.spec.ts"] },

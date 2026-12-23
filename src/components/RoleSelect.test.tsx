@@ -4,7 +4,9 @@ import { render, screen, fireEvent, within } from "@testing-library/react"
 import { RoleSelect } from "./RoleSelect"
 import { LINK_ROLE_OPTIONS, PROJECT_ROLE_OPTIONS, roleDescription } from "@/lib/frontier/roles"
 import { I18nProvider } from "@/lib/i18n/I18nProvider"
+import { fr } from "@/lib/i18n/messages/fr"
 import { LOCALE_STORAGE_KEY } from "@/lib/i18n/store"
+import { translate } from "@/lib/i18n/translate"
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -68,7 +70,10 @@ describe("RoleSelect", () => {
           <RoleSelect options={PROJECT_ROLE_OPTIONS} value={500} onValueChange={() => {}} aria-label="Role" />
         </I18nProvider>,
       )
-      expect(screen.getByRole("combobox", { name: "Role" })).toHaveTextContent(/^Chef de Projet/)
+      // Read from the catalog, so a better translation does not break this test.
+      const lead = translate(fr, "common.role.projectLead", { count: 1 }, "fr")
+      expect(lead).not.toBe("Project Lead")
+      expect(screen.getByRole("combobox", { name: "Role" }).textContent?.startsWith(lead)).toBe(true)
     })
   })
 })

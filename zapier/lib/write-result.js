@@ -1,7 +1,8 @@
 'use strict';
 
-// Every action returns the same shape: either the change was applied
-// ("committed") or it waits for a person in Aquilla ("awaiting_approval").
+// Every action returns the same shape: the change was applied ("committed"), it
+// waits for a person in Aquilla ("awaiting_approval"), or nothing was changed
+// because a person wrote or approved the text ("skipped").
 const resultSample = {
   status: 'committed',
   changesetId: '01929c4e-7b1a-7c3e-9f00-0000000000aa',
@@ -15,7 +16,7 @@ const resultSample = {
 };
 
 const resultOutputFields = [
-  { key: 'status', label: 'Status (committed or awaiting_approval)' },
+  { key: 'status', label: 'Status (committed, awaiting_approval or skipped)' },
   { key: 'changesetId', label: 'Changeset ID' },
   { key: 'approvalUrl', label: 'Approval link' },
   { key: 'appliedCount', label: 'Changes applied', type: 'integer' },

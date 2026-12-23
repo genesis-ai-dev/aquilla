@@ -169,4 +169,15 @@ describe("buildProjectZip", () => {
     const zip = await JSZip.loadAsync(blob)
     expect(Object.keys(zip.files)).toContain("GEN.tmx")
   })
+
+  it("keeps a hostile file name to one path segment and never drops a same-named file", async () => {
+    const names = ["../../evil.usfm", "C:\\Users\\x.usfm", "Matthew.usfm", "Matthew.usfm"]
+    const files = names.map((fileName, i) => ({ fileId: `f${i}`, fileName, cells: CELLS }))
+    const zip = await JSZip.loadAsync(await buildProjectZip({ files, format: "txt" }))
+    const entries = Object.values(zip.files).map((e) => (e as { unsafeOriginalName?: string }).unsafeOriginalName ?? e.name)
+    expect(entries).toHaveLength(4)
+    expect(entries.filter((n) => /[\\/:]/.test(n))).toEqual([])
+    expect(entries).toContain("Matthew.txt")
+    expect(entries).toContain("Matthew (2).txt")
+  })
 })

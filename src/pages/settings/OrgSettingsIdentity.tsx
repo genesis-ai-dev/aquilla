@@ -71,7 +71,7 @@ export function OrgSettingsIdentity() {
     if (!canEdit || !jwt || activeOrgId == null || activeOrg == null) return
     const trimmed = name.trim()
     if (!trimmed) {
-      setNameError("Organization name is required.")
+      setNameError(t("org.createDialog.nameRequiredError"))
       setName(activeOrg.name ?? "")
       return
     }
@@ -82,7 +82,7 @@ export function OrgSettingsIdentity() {
       await renameOrg(jwt, activeOrgId, trimmed)
       setName(trimmed)
       await refresh()
-      toast.add({ type: "success", title: "Organization name updated" })
+      toast.add({ type: "success", title: t("settings.orgIdentity.nameUpdated") })
     } catch (err) {
       setSubmitError(errorText(err))
       setName(activeOrg.name ?? "")
@@ -206,9 +206,9 @@ export function OrgSettingsIdentity() {
 
   return (
     <OrgSettingsDetailPage
-      title={ORG_SETTINGS_SECTION_TITLES.identity}
+      title={t(ORG_SETTINGS_SECTION_TITLES.identity)}
       page="identity"
-      description={ORG_SETTINGS_SECTION_DESCRIPTIONS.identity}
+      description={t(ORG_SETTINGS_SECTION_DESCRIPTIONS.identity)}
     >
       <SettingsGroup>
         <SettingsRow

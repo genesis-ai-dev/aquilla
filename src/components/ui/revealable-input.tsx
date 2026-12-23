@@ -21,9 +21,9 @@ export function RevealableInput({
 }: RevealableInputProps) {
   const [visible, setVisible] = useState(false)
   const t = useT()
-  const revealLabel = revealKind === "key"
-    ? t(visible ? "common.hideKey" : "common.showKey")
-    : t(visible ? "common.hidePassword" : "common.showPassword")
+  const toggleLabel = revealKind === "key"
+    ? t(visible ? "common.hideKeyAria" : "common.showKeyAria")
+    : t(visible ? "common.hidePasswordAria" : "common.showPasswordAria")
 
   return (
     <InputGroup className={className}>
@@ -39,7 +39,7 @@ export function RevealableInput({
           size="icon-sm"
           variant="ghost"
           onClick={() => setVisible((v) => !v)}
-          aria-label={revealLabel}
+          aria-label={toggleLabel}
           disabled={disabled}
         >
           {visible ? <EyeOff /> : <Eye />}

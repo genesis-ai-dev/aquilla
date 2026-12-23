@@ -4,7 +4,7 @@ import { usePanelRef } from "react-resizable-panels"
 import { PanelLeft, PanelLeftClose, PanelLeftOpen } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { BrandContext } from "@/branding/use-brand"
-import { useI18nOptional } from "@/lib/i18n/I18nProvider"
+import { useI18nOptional, useT } from "@/lib/i18n/I18nProvider"
 import { LanguageSwitcher } from "@/lib/i18n/LanguageSwitcher"
 import { HelpMenu } from "./HelpMenu"
 import { EnvironmentDot, VersionTag } from "./VersionBadge"
@@ -194,10 +194,11 @@ export function AppShell({
   // ~20 page-level tests that don't wrap I18nProvider, so this reads null
   // there instead of throwing — the switcher just doesn't render.
   const i18n = useI18nOptional()
+  const t = useT()
   const brandLogo = logoSlot ?? (brand ? (
     <Link
       to="/"
-      aria-label={`${brand.app.name} — home`}
+      aria-label={t("nav.homeLinkAria", { brand: brand.app.name })}
       className="flex w-fit min-w-0 cursor-default items-center gap-1.5 rounded-md p-1.5 hover:bg-accent/60"
     >
       <brand.logo.Mark className="h-6 w-6 shrink-0" aria-hidden />

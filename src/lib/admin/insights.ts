@@ -6,7 +6,6 @@
 
 import type { AdminProject, AdminOrg, AdminUser } from "@/lib/frontier/admin"
 import {
-  PROJECT_STATUS_LABEL,
   portfolioActivityStatus,
   type ProjectAttentionReason,
 } from "@/lib/project-status"
@@ -64,9 +63,9 @@ export function attentionReasons(p: AdminProject, now: number): AttentionReason[
   if (p.archived) return []
   const reasons: AttentionReason[] = []
   const dl = deadlineState(p, now)
-  if (dl === "overdue") reasons.push({ kind: "overdue", label: PROJECT_STATUS_LABEL.overdue })
-  else if (dl === "soon") reasons.push({ kind: "soon", label: PROJECT_STATUS_LABEL.soon })
-  if (isStalled(p, now)) reasons.push({ kind: "stalled", label: PROJECT_STATUS_LABEL.stalled })
+  if (dl === "overdue") reasons.push({ kind: "overdue" })
+  else if (dl === "soon") reasons.push({ kind: "soon" })
+  if (isStalled(p, now)) reasons.push({ kind: "stalled" })
   return reasons
 }
 

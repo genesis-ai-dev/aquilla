@@ -172,13 +172,13 @@ function ScopedAgentDockView({
         }
       } catch (err) {
         draftStore.setAttachmentError(
-          err instanceof ArtifactUploadError ? err.message : "Could not attach that file. Try again.",
+          err instanceof ArtifactUploadError ? err.message : t("agent.dock.attachFailed"),
         )
       } finally {
         if (mountedRef.current) setUploading(false)
       }
     },
-    [jwt, projectId, draftStore],
+    [jwt, projectId, draftStore, t],
   )
 
   const removeAttachment = useCallback((artifactId: string) => {
@@ -359,9 +359,7 @@ function ScopedAgentDockView({
                 ))}
                 {state.queued.length > 0 && (
                   <div className="px-1 py-0.5 text-[11px] text-muted-foreground">
-                    {state.queued.length === 1
-                      ? "1 message queued — sends when the current run finishes."
-                      : `${state.queued.length} messages queued — send in order when the current run finishes.`}
+                    {t("agent.dock.queuedMessages", { count: state.queued.length })}
                   </div>
                 )}
               </MessageScrollerContent>

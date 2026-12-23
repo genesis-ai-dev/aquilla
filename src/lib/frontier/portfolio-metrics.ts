@@ -435,7 +435,11 @@ export function portfolioActivityStatus<L extends LaneActivity>(
   return "active"
 }
 
-/** User-facing project health labels — single source of truth. */
+/**
+ * The English status names auth-worker writes to a Monday.com status column.
+ * They must not change with the reader's language. The app's own labels come
+ * from the message catalog.
+ */
 export const PROJECT_STATUS_LABEL = {
   overdue: "Overdue",
   behindPlan: "Behind plan",
@@ -449,7 +453,6 @@ export type ProjectAttentionKind = "overdue" | "behind-plan" | "soon" | "stalled
 
 export interface ProjectAttentionReason {
   kind: ProjectAttentionKind
-  label: string
 }
 
 /** Why an org portfolio project needs attention (deadline + activity). */
@@ -465,10 +468,10 @@ export function portfolioAttentionReasons<L extends LaneActivity>(
 ): ProjectAttentionReason[] {
   const reasons: ProjectAttentionReason[] = []
   const dl = deadlineStatus(p, now)
-  if (dl === "overdue") reasons.push({ kind: "overdue", label: PROJECT_STATUS_LABEL.overdue })
-  else if (dl === "soon") reasons.push({ kind: "soon", label: PROJECT_STATUS_LABEL.soon })
+  if (dl === "overdue") reasons.push({ kind: "overdue" })
+  else if (dl === "soon") reasons.push({ kind: "soon" })
   if (portfolioActivityStatus(p, now) === "stalled") {
-    reasons.push({ kind: "stalled", label: PROJECT_STATUS_LABEL.stalled })
+    reasons.push({ kind: "stalled" })
   }
   // AQU-1097: a project can be comfortably inside its own deadline while units
   // inside it are already late. That is the thing a PM overseeing many
@@ -480,7 +483,7 @@ export function portfolioAttentionReasons<L extends LaneActivity>(
   // deadline — so a row could read Overdue while every other surface agreed
   // the project was fine, and nothing told the reader which was meant.
   if (dl !== "overdue" && (p.unitsOverdue ?? 0) > 0) {
-    reasons.push({ kind: "behind-plan", label: PROJECT_STATUS_LABEL.behindPlan })
+    reasons.push({ kind: "behind-plan" })
   }
   return reasons
 }

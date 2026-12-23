@@ -104,6 +104,7 @@ import {
   type DirectionMode,
   type TextDirection,
 } from "@/lib/text-direction"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 /** Window before a quiet keystroke pause counts as a commit-worthy idle. */
 export const COMMIT_IDLE_MS = 1_200
@@ -2498,7 +2499,7 @@ function footnoteTargetLabel(caller: string, index: number, numberOffset: number
 }
 
 function isWordChar(value: string): boolean {
-  return /^[\p{L}\p{N}'’-]$/u.test(value)
+  return /^(?:[\p{L}\p{M}\p{N}'’-]|\u200C|\u200D)$/u.test(value)
 }
 
 function getWordAnchor(
@@ -2577,5 +2578,5 @@ function pmPositionToPlainPosition(doc: ProseMirrorNode, position: number): numb
 function normalizeAnchorPreview(value: string): string {
   const normalized = value.replace(/\s+/g, " ").trim()
   if (normalized.length <= 80) return normalized
-  return `${normalized.slice(0, 77).trimEnd()}...`
+  return `${sliceGraphemes(normalized, 77).trimEnd()}...`
 }

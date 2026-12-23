@@ -69,7 +69,7 @@ export function CellTranscribeBadge({ audioId, hasTimings: _hasTimings, onJumpTo
     const pill = (
       <>
         <CheckCircle2 className="h-2.5 w-2.5" />
-        <span className="tabular-nums">{flashedDone.wordCount}w</span>
+        <span className="tabular-nums">{t("workspace.transcribeBadge.wordCountShort", { count: flashedDone.wordCount })}</span>
       </>
     )
     const pillClass = cn(badgeVariants({ variant: "secondary" }), PILL, "text-emerald-700 dark:text-emerald-400")
@@ -143,7 +143,7 @@ export function CellTranscribeBadge({ audioId, hasTimings: _hasTimings, onJumpTo
     const dismiss = () => { if (audioId) clearTranscribeStatus(audioId) }
     const actions: AiStatusAction[] = []
     if (onRetry) {
-      actions.push({ label: "Retry", primary: true, onClick: () => { dismiss(); onRetry() } })
+      actions.push({ label: t("common.retry"), primary: true, onClick: () => { dismiss(); onRetry() } })
     }
     if (onChangeModel && error.category === "transcription-model-unavailable") {
       actions.push({ label: t("workspace.transcribeBadge.changeModel"), onClick: () => { dismiss(); onChangeModel() } })

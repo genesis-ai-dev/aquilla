@@ -143,6 +143,14 @@ export const onboarding = defineNamespace({
 
     // — WelcomeStep —
     "onboarding.step.welcome.getStarted": "Get started",
+    "onboarding.step.welcome.headline": "Welcome to {brand}",
+    "onboarding.step.welcome.subheadAquilla":
+      "Translators, lifted — the steering system your team can live in.",
+    "onboarding.step.welcome.subheadCodex": "The translation steering system your team can live in.",
+    "onboarding.step.welcome.subheadHoneycomb":
+      "Translation is human work. This is where that work happens.",
+    "onboarding.step.welcome.subheadContext":
+      "Every translation decision is a context decision. We make that explicit.",
 
     // — PrivacyStep —
     "onboarding.step.privacy.heading": "Help us improve",
@@ -673,6 +681,25 @@ export const onboarding = defineNamespace({
       "onboarding.step.ready.description": {
         description: "Confirmation sentence on the final onboarding step, naming the project just created.",
         placeholders: { projectName: "The new project's name, as entered by the user. Not translated." },
+      },
+      "onboarding.step.welcome.headline": {
+        description: "Heading of the first sign-up step.",
+        placeholders: {
+          brand: "The product's name, not translated.",
+        },
+      },
+      "onboarding.step.welcome.subheadAquilla": {
+        description:
+          "Tagline under 'Welcome to Aquilla' on the first sign-up step. Aquilla means eagle, hence 'lifted'.",
+      },
+      "onboarding.step.welcome.subheadCodex": {
+        description: "Tagline under 'Welcome to Codex' on the first sign-up step.",
+      },
+      "onboarding.step.welcome.subheadHoneycomb": {
+        description: "Tagline under 'Welcome to Honeycomb Studio' on the first sign-up step.",
+      },
+      "onboarding.step.welcome.subheadContext": {
+        description: "Tagline under 'Welcome to Context Studio' on the first sign-up step.",
       },
       "onboarding.checklist.drawer.progress": {
         description:

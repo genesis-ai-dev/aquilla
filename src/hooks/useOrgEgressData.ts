@@ -43,9 +43,6 @@ export interface EgressFileRow {
   cellCount: number
   sourceLanguage: string
   targetLanguage: string
-  /** Cells with target content, when a data source carries it. The projects
-   *  list endpoint does not — absent renders as "—" in the table. */
-  filledCount?: number
   /** The project's lane rollups in display order ('' default lane first). */
   lanes: PortfolioLane[]
   /** Project-level audio presence — the list endpoint has no per-file signal. */
@@ -68,6 +65,8 @@ export interface EgressProjectMeta {
   targetLanguage: string
   /** Portfolio recorded-audio total, for the options-panel estimate line. */
   recordedMs: number
+  /** The languages this project has; absent when the portfolio did not say. */
+  lanes?: string[]
 }
 
 export interface OrgEgressData {
@@ -90,30 +89,40 @@ const FALLBACK_DEFAULT_LANE: PortfolioLane = Object.freeze({
   lastEditAt: null,
 })
 
-function buildLaneOptions(
-  projects: CloudProjectSummary[],
-  portfolioById: Map<string, PortfolioProject>,
+/**
+ * The languages the export can write: one per tag any project really has, by
+ * name. '' is offered only where a project still keeps its language there (or
+ * the portfolio could not say): exported from a project without one, it writes
+ * files with no translation in them.
+ */
+export function buildLaneOptions(
+  projects: readonly CloudProjectSummary[],
+  portfolioById: ReadonlyMap<string, PortfolioProject>,
 ): EgressLaneOption[] {
-  const named = new Set<string>()
+  const named = new Map<string, string>()
   const defaultLabels = new Set<string>()
+  let hasDefault = false
   for (const p of projects) {
     const pf = portfolioById.get(p.id)
     for (const l of pf ? displayLanes(pf) : [FALLBACK_DEFAULT_LANE]) {
       if (l.lane === "") {
+        hasDefault = true
         const t = l.name?.trim() || (pf ? portfolioTargetLabel(pf) : "") || ""
         if (t) defaultLabels.add(t)
-      } else {
-        named.add(l.name?.trim() || l.lane)
+      } else if (!named.has(l.lane)) {
+        named.set(l.lane, l.name?.trim() || l.lane)
       }
     }
   }
-  // '' lane first. Its label is the org's target language when every project
-  // agrees on one; "Default" when mixed or unknown (a lane-code label would
-  // misattribute one project's language to all of them).
+  // Its label is the org's target language when every project agrees on one;
+  // "Default" when mixed or unknown (a lane-code label would misattribute one
+  // project's language to all of them).
   const defaultLabel = defaultLabels.size === 1 ? [...defaultLabels][0] : "Default"
   return [
-    { lane: "", label: defaultLabel },
-    ...[...named].sort().map((lane) => ({ lane, label: lane })),
+    ...(hasDefault ? [{ lane: "", label: defaultLabel }] : []),
+    ...[...named]
+      .map(([lane, label]) => ({ lane, label }))
+      .sort((x, y) => x.label.localeCompare(y.label)),
   ]
 }
 
@@ -133,14 +142,15 @@ export function egressInventoryOf(
     const sourceLanguage = pf ? portfolioSourceLabel(pf) ?? "" : ""
     // AQU-1977: the project's main target language, not only its '' lane's.
     const targetLanguage = pf ? portfolioMainTargetLabel(pf) ?? "" : ""
+    const lanes = pf ? displayLanes(pf) : [FALLBACK_DEFAULT_LANE]
     projectMeta.set(p.id, {
       projectId: p.id,
       projectName: p.name,
       sourceLanguage,
       targetLanguage,
       recordedMs: pf?.recordedMs ?? 0,
+      ...(pf ? { lanes: lanes.map((l) => l.lane) } : {}),
     })
-    const lanes = pf ? displayLanes(pf) : [FALLBACK_DEFAULT_LANE]
     for (const f of p.files ?? []) {
       // AQU-1566: a cue sheet or a caption track's content is timeline data,
       // not a file of the project. The files listing the export checks the
@@ -200,6 +210,7 @@ export function egressSelections(
         projectName: meta?.projectName ?? row.projectName,
         sourceLanguage: meta?.sourceLanguage ?? "",
         targetLanguage: meta?.targetLanguage ?? "",
+        ...(meta?.lanes ? { lanes: meta.lanes } : {}),
         files: [],
       }
       byProject.set(row.projectId, sel)

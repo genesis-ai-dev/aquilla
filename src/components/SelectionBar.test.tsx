@@ -1978,7 +1978,7 @@ describe("SelectionBar — narrow windows keep every action reachable (question 
 
   const bar = () => screen.getByRole("toolbar", { name: "Selection actions" })
   const onBar = (name: RegExp) => within(bar()).queryByRole("button", { name })
-  const ALL = [/^Copy source/, /^Copy target/, /^Play selected/, /^Voice together/, /^Generate voice/, /^Validate audio/, /^Remove my audio validations/]
+  const ALL = [/^Copy source/, /^Copy target/, /^Play selected/, /^Voice together/, /^Generate voice/, /^Validate audio/, /^Remove my audio validations/, /^Delete audio/]
 
   it("changes nothing on a wide window: every action on the bar, no More", () => {
     renderAudioBar()
@@ -2004,6 +2004,7 @@ describe("SelectionBar — narrow windows keep every action reachable (question 
       expect.stringMatching(/^Generate voice/),
       expect.stringMatching(/^Validate audio/),
       expect.stringMatching(/^Remove my audio validations/),
+      expect.stringMatching(/^Delete audio/),
     ])
     // A greyed row keeps its reason behind its (i).
     const off = screen.getByRole("menuitem", { name: /^Remove my audio validations/ })

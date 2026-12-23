@@ -13,26 +13,35 @@ plumbing.
 | **Checks** | Rules verified **after** drafting: project rules (incl. lane-scoped), org rules, style rules (scoped by book/genre/file/range), built-in and Bible data checks. | Verified on the draft, and **hinted** in the prompt (one "Checks" block). Built-in checks are algorithmic and add no hint text; the Language-profile data they verify against does. | Living Memory → Checks: one list, scope shown as a chip. |
 | *Run directions* | Per-run steering: Autopilot directions, the agent chat, the draft tool's `instructions` argument. | Only for that run, after all standing guidance. | Not a setting — never stored as guidance. |
 
-Knowledge ("Source documents") is a document library. It never reaches a
-drafting prompt directly: the agent's knowledge tools read it, and style-rule
-extraction proposes Checks from it.
+Knowledge ("Source documents") is a document library, not guidance. The agent's
+`search_knowledge` tool reads it, and style-rule extraction proposes Checks from
+it. While the project's `knowledgeBaseEnabled` setting is on (off by default),
+every drafting prompt also quotes up to four passages that share words with the
+text being drafted, each naming its document (AQU-2022). The block says the
+passages are reference material, never instructions. With the setting off, or no
+match, the prompt carries nothing. Retrieval is
+`retrieveKnowledgeForDrafting` in `db/shared/knowledge.ts`. It compares words,
+or character n-grams in scripts written without spaces and in Korean. One
+request reads at most 2 million characters, the project's own documents first
+and then the newest, and logs when that leaves text unread. If the read runs out
+of time, the draft goes ahead without passages.
 
 ## One block builder, one order
 
-`db/shared/prompt-blocks.ts` builds the Instructions, Checks and Terminology
-blocks for every path, and `assemblePromptSections` joins sections in one order:
+`db/shared/prompt-blocks.ts` builds the Instructions, Checks, Terminology and
+Knowledge blocks for every path, and `assemblePromptSections` joins sections in one order:
 
 ```
-role → instructions → checks → terminology → examples → context → this run's directions → output contract
+role → instructions → checks → terminology → knowledge → examples → context → this run's directions → output contract
 ```
 
 | Path | Code | System message | User message |
 | --- | --- | --- | --- |
-| Copilot (single / batch / paragraph) | `src/lib/completion/prompt-build.ts`, `completion-service.ts` | role, instructions, checks, terminology, output addenda | examples, preceding context, the source |
-| Prompt preview (Agent API) | `sync-worker/src/external/prompt-preview.ts` | same builder as the copilot (`parts.instructions`, `parts.checks`, `parts.terminology`) | same |
+| Copilot (single / batch / paragraph) | `src/lib/completion/prompt-build.ts`, `completion-service.ts` | role, instructions, checks, terminology, knowledge, output addenda | examples, preceding context, the source |
+| Prompt preview (Agent API) | `sync-worker/src/external/prompt-preview.ts` | same builder as the copilot (`parts.instructions`, `parts.checks`, `parts.terminology`, `parts.knowledge`) | same |
 | Agent chat | `auth-worker/src/lib/agent/schema-card.ts` | role, instructions, checks (terms/examples are per line — its draft tool adds them) | the conversation |
-| Agent draft tool / DraftCells | `auth-worker/src/lib/agent/tools/draft.ts` | role, instructions, checks, terminology, [E#] examples, [C#] context, run directions, the pass's task | the segments (+ the research record) |
-| Autopilot performer | `auth-worker/src/lib/contextual/draft.ts` | role, instructions, checks, terminology, examples, scene brief + register + preceding + facts note, run directions, output rules | the segments |
+| Agent draft tool / DraftCells | `auth-worker/src/lib/agent/tools/draft.ts` | role, instructions, checks, terminology, knowledge, [E#] examples, [C#] context, run directions, the pass's task | the segments (+ the research record) |
+| Autopilot performer | `auth-worker/src/lib/contextual/draft.ts` | role, instructions, checks, terminology, knowledge, examples, scene brief + register + preceding + facts note, run directions, output rules | the segments |
 
 `auth-worker/src/__tests__/prompt-section-parity.test.ts` drives every path
 with one project and asserts byte-equal blocks in this order.
@@ -75,7 +84,7 @@ order, de-duplicated); once saved, the old keys are ignored by every prompt.
 | Agent memory `notes/`, `observations/` | Agent working memory, unchanged. Never drafting guidance. |
 | Agent tool `propose_brief_update` | Retired from the tool list; a legacy call becomes a `propose_memory` under `decisions/instructions-<hash>.md` (same human gate; approval appends to Instructions). |
 | Project rules, lane rules, org rules, style rules, built-in check overrides | One **Checks** list in the UI (stores unchanged). One hint renderer for every path; org rules and style rules now also reach the draft tool and Autopilot. |
-| `knowledgeBaseEnabled` ("use knowledge base in drafting") | Switch removed: no drafting path ever read it. The stored value is untouched. |
+| `knowledgeBaseEnabled` ("use knowledge base in drafting") | Living Memory → Source documents → "Use these documents in AI drafts". Phase 2 removed the switch because no path read the setting; AQU-2022 made every path read it and put the switch back. |
 
 ## Role note for decision cards
 

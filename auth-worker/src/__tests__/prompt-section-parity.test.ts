@@ -1,10 +1,10 @@
 // AQU-2342 phase 2: every drafting path carries the SAME standing-guidance
 // blocks, built by db/shared/prompt-blocks.ts, in the ONE section order:
-// role → instructions → checks → terminology → examples → context → this
-// run's directions (→ the path's output contract).
+// role → instructions → checks → terminology → knowledge → examples → context →
+// this run's directions (→ the path's output contract).
 //
 // One project, five paths. Each path is driven with the same guidance and the
-// test asserts (a) the instructions, checks and terminology text is byte-equal
+// test asserts (a) the instructions, checks, terminology and knowledge text is byte-equal
 // to the copilot's, and (b) the sections appear in the canonical order. The
 // DB-backed loading for the draft tool is covered in agent-tools.test.ts;
 // Autopilot's loading in contextual-project-context.test.ts.
@@ -15,6 +15,7 @@ import { compileConceptsToRulesCore, type CompileLabels } from "../../../src/lib
 import {
   checksHintBlock,
   CHECKS_BLOCK_HEADING,
+  knowledgeBlock,
   terminologyBlock,
   TERMINOLOGY_BLOCK_HEADING,
 } from "../../../db/shared/prompt-blocks"
@@ -56,6 +57,8 @@ const LABELS: CompileLabels = {
 const instructions = instructionsPromptBlock(INSTRUCTIONS)
 const checks = checksHintBlock({ rules: [RULE], styleInstructions: STYLE, languageProfile: PROFILE })
 const terminology = terminologyBlock(termHints(termGuidanceForSpan([MOSES], [SOURCE])))
+const PASSAGES = [{ docName: "guide.md", snippet: "Moses is the lawgiver." }]
+const knowledge = knowledgeBlock(PASSAGES)
 
 /** Indexes of `needles` in `text`, each required to be present. */
 function positions(text: string, needles: readonly string[]): number[] {
@@ -93,8 +96,9 @@ describe("one guidance, one order — every drafting path", () => {
       styleInstructions: STYLE,
       languageProfile: PROFILE,
       instructions: INSTRUCTIONS,
+      knowledge: PASSAGES,
     })
-    expectAscending(positions(sys.content, ["You are a translation assistant", instructions, checks, terminology]))
+    expectAscending(positions(sys.content, ["You are a translation assistant", instructions, checks, terminology, knowledge]))
     // Examples, then context, then the live source: the user message continues the order.
     expectAscending(positions(user.content, ["EX_SRC", "PREV_SRC", `Source: ${SOURCE}`]))
   })
@@ -111,6 +115,7 @@ describe("one guidance, one order — every drafting path", () => {
       styleInstructions: STYLE,
       languageProfile: PROFILE,
       terms: termGuidanceForSpan([MOSES], [SOURCE]),
+      knowledge: PASSAGES,
       steeringDirections: ["Use vosotros."],
       llm,
       budget: createRunBudget(),
@@ -121,6 +126,7 @@ describe("one guidance, one order — every drafting path", () => {
         instructions,
         checks,
         terminology,
+        knowledge,
         "EX_SRC",
         "Scene brief: SCENE",
         "PREV_SRC",
@@ -145,6 +151,7 @@ describe("one guidance, one order — every drafting path", () => {
     const guidance = {
       checks,
       terminology,
+      knowledge,
       examples: "Translation pairs from this project (imitate them):\n[E1] EX_SRC",
       context: "Immediately preceding, validated context:\n[C1] PREV_SRC",
       directions: "This run's directions: - Use vosotros.",
@@ -156,6 +163,7 @@ describe("one guidance, one order — every drafting path", () => {
           instructions,
           checks,
           terminology,
+          knowledge,
           "EX_SRC",
           "PREV_SRC",
           "This run's directions",

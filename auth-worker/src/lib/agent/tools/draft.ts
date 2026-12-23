@@ -24,9 +24,11 @@ import { instructionsPromptBlock } from "../../../../../db/shared/translation-in
 import {
   assemblePromptSections,
   checksHintBlock,
+  knowledgeBlock,
   runDirectionsBlock,
   terminologyBlock,
 } from "../../../../../db/shared/prompt-blocks"
+import { retrieveKnowledgeForDrafting } from "../../../../../db/shared/knowledge"
 import { styleInstructionsForCells } from "../../../../../db/shared/style-instructions"
 import { loadProjectContext, termGuidanceForSpan, termHints } from "../../contextual/project-context"
 import { rulesForLane } from "../lint"
@@ -169,7 +171,8 @@ const ALTERNATIVES_MIN = 2
 const ALTERNATIVES_MAX = 5
 const RESEARCH_RECORD_MAX_CHARS = 12_000
 // v5 (AQU-2342 phase 2): checks hint + matching terms, one shared section order.
-const PROMPT_VERSION = "agent-draft-v5-guidance"
+// v6 (AQU-2022): passages from the project's uploaded documents.
+const PROMPT_VERSION = "agent-draft-v6-knowledge"
 
 /** The standing guidance and evidence one draft call carries, built once and
  *  shared by the research and generation passes. */
@@ -178,6 +181,8 @@ export interface DraftGuidance {
   checks: string
   /** db/shared/prompt-blocks terminology block for the work list ("" when none). */
   terminology: string
+  /** db/shared/prompt-blocks knowledge block for the work list ("" when none). */
+  knowledge: string
   /** [E#]-labelled validated pairs ("" when none). */
   examples: string
   /** [C#]-labelled preceding validated context ("" when none). */
@@ -187,8 +192,8 @@ export interface DraftGuidance {
 }
 
 /** One section order for every drafting path (db/shared/prompt-blocks.ts):
- *  role → instructions → checks → terminology → examples → context → this
- *  run's directions → the pass's own task. */
+ *  role → instructions → checks → terminology → knowledge → examples → context →
+ *  this run's directions → the pass's own task. */
 function passSystemPrompt(ctx: DraftGenerationContext, guidance: DraftGuidance, task: string): string {
   const pair = ctx.targetLanguage
     ? `You translate${ctx.sourceLanguage ? ` from ${ctx.sourceLanguage}` : ""} into ${ctx.targetLanguage}.`
@@ -198,6 +203,7 @@ function passSystemPrompt(ctx: DraftGenerationContext, guidance: DraftGuidance, 
     instructions: instructionsPromptBlock(ctx.translationInstructions),
     checks: guidance.checks,
     terminology: guidance.terminology,
+    knowledge: guidance.knowledge,
     examples: guidance.examples,
     context: guidance.context,
     directions: guidance.directions,
@@ -554,6 +560,7 @@ export async function generateDrafts(
   // could only be told about a violation after the lint).
   const guidance: DraftGuidance = {
     ...(await loadDraftGuidance(db, ctx, work, scope.fileId, { laneId: resolvedLane.laneId, tag: resolvedLane.targetLang ?? "" })),
+    knowledge: knowledgeBlock(await retrieveKnowledgeForDrafting(db, ctx.projectId, work.map((p) => p.source))),
     examples: examplesBlock,
     context: precedingBlock,
     // The caller's per-run steering: last, after the standing guidance.

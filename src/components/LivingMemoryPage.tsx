@@ -471,6 +471,11 @@ export function LivingMemoryPage({
             scope={{ kind: "project", id: projectId }}
             jwt={session?.jwt ?? null}
             canManage={entriesReady && roleLevel != null && roleLevel >= ROLE.PROJECT_LEAD}
+            drafting={{
+              checked: settings.knowledgeBaseEnabled ?? false,
+              disabled: !(entriesReady && canEdit),
+              onCheckedChange: (checked) => void patchSettings({ knowledgeBaseEnabled: checked }),
+            }}
           />
           </>
         ) : null

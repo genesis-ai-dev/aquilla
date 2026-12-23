@@ -2,7 +2,7 @@ import { AUTH_BASE } from "@/lib/frontier/auth"
 import { activeLocale, t } from "@/lib/i18n/standalone"
 import { formatFileSize } from "@/lib/i18n/format"
 import { fetchWithTimeout, RequestTimeoutError, type FetchTimeoutOptions } from "@/lib/sync/fetch-timeout"
-import { MAX_KB_TEXT_CHARS } from "../../../db/shared/knowledge"
+import { MAX_KB_TEXT_CHARS, type KnowledgeSnippet } from "../../../db/shared/knowledge"
 import { MAX_DOCX_BYTES } from "../../../shared/docx-limit"
 import { LocalizedError } from "@/lib/errors/localized-error"
 import { errorText } from "@/lib/errors/user-error"
@@ -222,6 +222,32 @@ export async function getKnowledgeDocumentContent(
   )
   const body = (await response.json()) as { text: string }
   return body.text
+}
+
+/** How long an editor draft waits for matching document passages (AQU-2022).
+ *  Leaves headroom above the server's KNOWLEDGE_STATEMENT_TIMEOUT_MS for CORS
+ *  preflight, auth/role resolution, cold Workers and high-latency links, with
+ *  no retry so an unreachable endpoint still falls back to drafting without
+ *  passages. */
+export const DRAFTING_KNOWLEDGE_TIMEOUT_MS = 8_000
+
+/** The passages an editor draft of `sourceTexts` should quote (AQU-2022). The
+ *  server checks the project's setting. A draft waits on this, so the limit is
+ *  bounded and there is no retry. */
+export async function fetchDraftingKnowledge(
+  projectId: string,
+  jwt: string,
+  sourceTexts: string[],
+): Promise<KnowledgeSnippet[]> {
+  const response = await request(
+    { kind: "project", id: projectId },
+    jwt,
+    "/drafting-context",
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sourceTexts }) },
+    { totalMs: DRAFTING_KNOWLEDGE_TIMEOUT_MS },
+  )
+  const body = (await response.json()) as { snippets: KnowledgeSnippet[] }
+  return body.snippets
 }
 
 /** An uploaded document, and whether only the first part of its text was

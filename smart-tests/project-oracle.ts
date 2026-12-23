@@ -30,3 +30,21 @@ export function verifiedOutcome(checks: Record<string, boolean>, inputObserved: 
         : "The agent did not establish the intended input.",
   }
 }
+
+const INCONCLUSIVE_DRIVER_STATUSES = new Set([
+  "driver_error",
+  "timed_out",
+  "budget_exhausted",
+  "blocked",
+])
+
+/**
+ * Downgrade an outcome when the Jev driver stopped without finishing cleanly
+ * (including `blocked`, e.g. repeating a no-op click after typing without submitting).
+ */
+export function applyDriverStatus(outcome: Outcome, status: string): Outcome {
+  if (INCONCLUSIVE_DRIVER_STATUSES.has(status)) {
+    return { ...outcome, verdict: "inconclusive", reason: `Driver stopped: ${status}` }
+  }
+  return outcome
+}

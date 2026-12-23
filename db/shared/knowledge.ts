@@ -16,6 +16,9 @@
 // same handle each inject as `env.AQUILLA_PG`.
 
 import type { AquillaDb } from "../shim/postgres"
+import { tokenize } from "../../src/lib/completion/tokenize"
+import { forEachNgram } from "../../sync-worker/src/lib/text/char-ngrams"
+import { ENGLISH_STOPWORDS } from "../../src/lib/terminology/stopwords"
 
 // ──────────────────────────────────────────────────────────────────────────
 // Types
@@ -378,4 +381,244 @@ export async function searchKnowledge(
     .bind(needle, projectId, projectId, needle, limit)
     .all<{ id: string; name: string; snippet: string }>()
   return results.map((r) => ({ docId: r.id, docName: r.name, snippet: r.snippet.trim() }))
+}
+
+/** Length of a passage: 240 characters before the match and the rest after, as searchKnowledge cuts them. */
+const PASSAGE_CHARS = 560
+/** With PASSAGE_CHARS, the most document text one prompt can carry. */
+export const MAX_KNOWLEDGE_PASSAGES = 4
+/** Bounds the scan for a long batch. */
+const MAX_QUERY_WORDS = 60
+/** How many of a batch's n-grams are looked up before the rarest MAX_QUERY_WORDS are kept. */
+const MAX_QUERY_NGRAMS = 600
+/** The most document text one request reads. Past it, documents go unread and the log says so. */
+export const MAX_KNOWLEDGE_SCAN_CHARS = 2_000_000
+/** Shared by the reads of one request. A draft waits on them, so they give up long before the connection's own ceiling. */
+export const KNOWLEDGE_STATEMENT_TIMEOUT_MS = 1_500
+
+/** A run of a script compared by character n-grams, not words: those written
+ *  without spaces, and Korean, whose particles join the noun (docs/decisions/0018).
+ *  U+30FC is the Japanese long-vowel mark, which Unicode gives no script. */
+const NGRAM_RUN =
+  /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30FC\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]+)/u
+
+/** U+0130 is the one letter that lowercases to two characters, which would shift every position after it. */
+function keepLength(text: string): string {
+  return text.replaceAll("\u0130", "i")
+}
+
+/** `tokenize`, with a change between spaced and unspaced script ending a word: "羊飼いはshepherdと" has "shepherd". */
+function scriptWords(text: string): string[] {
+  return tokenize(keepLength(text.normalize("NFC"))).flatMap((token) => token.split(NGRAM_RUN).filter(Boolean))
+}
+
+/** `max` of `items`, taken evenly from the whole list so the end of a long batch counts too. */
+function spread<T>(items: T[], max: number): T[] {
+  if (items.length <= max) return items
+  return Array.from({ length: max }, (_, i) => items[Math.floor((i * items.length) / max)])
+}
+
+interface QueryWord {
+  word: string
+  /** An n-gram matches wherever it occurs; a word only where a word starts. */
+  anywhere: boolean
+}
+
+function queryWords(text: string): QueryWord[] {
+  const words = new Set<string>()
+  const ngrams = new Set<string>()
+  for (const w of scriptWords(text.replace(/<[^>]*>/g, " "))) {
+    if (NGRAM_RUN.test(w)) {
+      forEachNgram(w, (_key, start, length) => ngrams.add(w.slice(start, start + length)))
+    } else if (
+      // Three letters are a content word in Hebrew or Arabic; in Latin script, mostly a function word.
+      w.length >= (/\p{Script=Latin}/u.test(w) ? 4 : 3) && /\p{L}/u.test(w) && !ENGLISH_STOPWORDS.has(w)
+    ) {
+      words.add(w)
+    }
+  }
+  const longest = [...words]
+    .sort((a, b) => b.length - a.length)
+    .slice(0, MAX_QUERY_WORDS)
+  return [
+    ...longest.map((word) => ({ word, anywhere: false })),
+    ...spread([...ngrams], MAX_QUERY_NGRAMS).map((word) => ({ word, anywhere: true })),
+  ]
+}
+
+const WORD_CHAR = /[\p{L}\p{N}\p{M}]/u
+
+/** Every place `low` uses the word: "shepherd" finds "shepherds", "rest" does not find "forest". */
+function usesOf(low: string, { word, anywhere }: QueryWord): number[] {
+  const at: number[] = []
+  for (let i = low.indexOf(word); i >= 0; i = low.indexOf(word, i + word.length)) {
+    const before = low[i - 1]
+    if (anywhere || before === undefined || !WORD_CHAR.test(before) || NGRAM_RUN.test(before)) at.push(i)
+  }
+  return at
+}
+
+interface Passage {
+  docId: string
+  docName: string
+  pos: number
+  snippet: string
+  score: number
+  uses: number
+}
+
+/** The passages, across the project's own and its org's shared docs, that share
+ *  the rarest words with `text`. Unlike searchKnowledge, which needs `q` to
+ *  appear whole, this takes a sentence or a batch of them. Reads the extracted
+ *  text, so a document without a summary is found too. The matching runs here,
+ *  not in SQL: one pass over text already in memory is faster than a scan per
+ *  word, and does not depend on the database's locale. Throws when the read
+ *  outlasts KNOWLEDGE_STATEMENT_TIMEOUT_MS. */
+export async function findKnowledgePassages(
+  db: AquillaDb,
+  projectId: string,
+  text: string,
+  limit = MAX_KNOWLEDGE_PASSAGES,
+): Promise<KnowledgeSnippet[]> {
+  const candidates = queryWords(text)
+  if (candidates.length === 0) return []
+  // One statement (one transaction under withStatementTimeout) sizes the
+  // project's own documents first, then the newest org documents, and reads
+  // only the prefix within MAX_KNOWLEDGE_SCAN_CHARS. octet_length reads the
+  // TOAST header without decompressing skipped documents.
+  const { results } = await (db.withStatementTimeout?.(KNOWLEDGE_STATEMENT_TIMEOUT_MS) ?? db)
+    .prepare(
+      `WITH ranked AS (
+         SELECT
+           id,
+           LEAST(octet_length(extracted_text), ?::int) AS size,
+           COALESCE(
+             SUM(LEAST(octet_length(extracted_text), ?::int)) OVER (
+               ORDER BY (project_id IS NULL), updated_at DESC, id
+               ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+             ),
+             0
+           )::bigint AS used_before,
+           COUNT(*) OVER ()::int AS total_docs
+         FROM knowledge_docs
+         WHERE project_id = ? OR org_id = (SELECT org_id FROM projects WHERE id = ?)
+       ),
+       budgeted AS (
+         SELECT
+           id,
+           size,
+           GREATEST(0::bigint, ?::bigint - used_before) AS budget_left,
+           total_docs
+         FROM ranked
+       ),
+       summary AS (
+         SELECT
+           COUNT(*) FILTER (WHERE size > budget_left)::int AS cut_docs,
+           MAX(total_docs)::int AS total_docs
+         FROM budgeted
+       )
+       SELECT
+         k.id,
+         k.name,
+         left(k.extracted_text, LEAST(b.size::bigint, b.budget_left)::int) AS body,
+         s.cut_docs,
+         s.total_docs
+       FROM budgeted b
+       CROSS JOIN summary s
+       JOIN knowledge_docs k ON k.id = b.id
+       WHERE b.size > 0 AND b.budget_left > 0
+       ORDER BY k.name, k.id`,
+    )
+    .bind(MAX_KB_TEXT_CHARS, MAX_KB_TEXT_CHARS, projectId, projectId, MAX_KNOWLEDGE_SCAN_CHARS)
+    .all<{ id: string; name: string; body: string; cut_docs: number; total_docs: number }>()
+  if (results.length === 0) return []
+  const cut = Number(results[0].cut_docs ?? 0)
+  if (cut > 0) {
+    console.warn(
+      `[knowledge] scan limit of ${MAX_KNOWLEDGE_SCAN_CHARS} characters reached in project ${projectId}: ` +
+        `${cut} of ${Number(results[0].total_docs ?? results.length)} documents not read in full`,
+    )
+  }
+
+  const read = results.map((r) => {
+    const body = r.body.normalize("NFC")
+    const low = keepLength(body).toLowerCase()
+    return { id: r.id, name: r.name, body, uses: candidates.map((w) => usesOf(low, w)) }
+  })
+  // Cut to the rarest only now, so a key term used once in a long batch is not lost among n-grams no document has.
+  const kept = candidates
+    .map((_, w) => ({ w, total: read.reduce((sum, d) => sum + d.uses[w].length, 0) }))
+    .filter((c) => c.total > 0)
+    .sort((a, b) => a.total - b.total)
+    .slice(0, MAX_QUERY_WORDS)
+  const words = kept.map((c) => candidates[c.w])
+  const docs = read.map((d) => ({ ...d, uses: kept.map((c) => d.uses[c.w]) }))
+  const rarity = kept.map((c) => 1 / c.total)
+
+  const passages: Passage[] = []
+  for (const doc of docs) {
+    // Every use of every word in reading order, each packed into one number so the sort stays cheap.
+    const hits = Float64Array.from(doc.uses.flatMap((at, w) => at.map((pos) => pos * words.length + w))).sort()
+    const posOf = (hit: number) => Math.floor(hits[hit] / words.length)
+    const wordOf = (hit: number) => hits[hit] % words.length
+    // A passage may start at any use, so a word's first one (often a contents
+    // page) does not hide a later rule. The best of each stretch is kept.
+    const best = new Map<number, { pos: number; score: number; uses: number }>()
+    const inside = words.map(() => 0)
+    let first = 0
+    let end = 0
+    for (let i = 0; i < hits.length; i++) {
+      const pos = posOf(i)
+      const start = Math.max(0, pos - 240)
+      while (end < hits.length && posOf(end) + words[wordOf(end)].word.length <= start + PASSAGE_CHARS) inside[wordOf(end++)]++
+      while (posOf(first) < start) inside[wordOf(first++)]--
+      const score = inside.reduce((sum, n, w) => (n > 0 ? sum + rarity[w] : sum), 0)
+      const stretch = Math.floor(pos / PASSAGE_CHARS)
+      const kept = best.get(stretch)
+      if (!kept || score > kept.score || (score === kept.score && end - first > kept.uses)) {
+        best.set(stretch, { pos, score, uses: end - first })
+      }
+    }
+    for (const { pos, score, uses } of best.values()) {
+      if (score === 0) continue
+      const start = Math.max(0, pos - 240)
+      passages.push({ docId: doc.id, docName: doc.name, pos, snippet: doc.body.slice(start, start + PASSAGE_CHARS), score, uses })
+    }
+  }
+  // Of passages with the same words, the one that uses them more: a rule above a contents page.
+  passages.sort((a, b) => b.score - a.score || b.uses - a.uses)
+
+  const picked: Passage[] = []
+  for (const p of passages) {
+    if (picked.length >= limit) break
+    if (picked.some((q) => q.docId === p.docId && Math.abs(q.pos - p.pos) < PASSAGE_CHARS)) continue
+    picked.push(p)
+  }
+  return picked.map((p) => ({ docId: p.docId, docName: p.docName, snippet: p.snippet.trim() }))
+}
+
+/** The project's "use in drafting" setting, default off. It gates drafting
+ *  prompts only; the agent's own search of the documents is never gated. */
+export async function isKnowledgeBaseEnabled(db: AquillaDb, projectId: string): Promise<boolean> {
+  const enabled = await db.prepare(
+    `SELECT settings::jsonb ->> 'knowledgeBaseEnabled' AS enabled
+     FROM project_settings WHERE project_id = ?`,
+  ).bind(projectId).first<string>("enabled")
+  return enabled === "true"
+}
+
+/** What a drafting prompt's knowledge block is built from: [] with the setting
+ *  off or nothing relevant. Best-effort, a failed read never fails a draft. */
+export async function retrieveKnowledgeForDrafting(
+  db: AquillaDb,
+  projectId: string,
+  sourceTexts: readonly string[],
+): Promise<KnowledgeSnippet[]> {
+  try {
+    if (!(await isKnowledgeBaseEnabled(db, projectId))) return []
+    return await findKnowledgePassages(db, projectId, sourceTexts.join("\n"))
+  } catch (err) {
+    console.warn("[knowledge] drafting without documents:", err instanceof Error ? err.message : err)
+    return []
+  }
 }

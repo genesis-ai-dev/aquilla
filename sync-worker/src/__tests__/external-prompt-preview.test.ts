@@ -21,6 +21,7 @@ import { describe, it, expect, beforeEach } from "vitest"
 import { handleExternalReadRequest } from "../external/read-routes"
 import { mintApiToken } from "../../../db/shared/api-credentials"
 import { loadTranslationInstructions } from "../../../db/shared/load-translation-instructions"
+import { knowledgeBlock } from "../../../db/shared/prompt-blocks"
 import { instructionsPromptBlock } from "../../../db/shared/translation-instructions"
 import { makeTestDb, type TestDb } from "./helpers/pg-test-db"
 import { buildPrompt, DEFAULT_SYSTEM_PROMPT, type ChatMessage } from "../../../src/lib/completion/prompt-build"
@@ -45,6 +46,7 @@ interface PreviewBody {
     instructions: string
     checks: string
     terminology: string
+    knowledge: string
     injectedTerms: {
       conceptId: string
       sourceTerm: string
@@ -409,6 +411,30 @@ describe("external prompt preview", () => {
       expect(body.parts.instructions).toBe(
         "Project instructions (follow these):\nKeep divine names as in the 1999 Bible.",
       )
+    })
+
+    // AQU-2022
+    it("shows a matching document's passage exactly where the draft prompt carries it, only with the setting on", async () => {
+      await testDb.pg.query(
+        `INSERT INTO knowledge_docs (id, project_id, name, size_bytes, sha256, r2_key, extracted_text, created_by)
+         VALUES ('13131313-1313-1313-1313-131313131313', 'proj-a', 'guide.md', 1, 'x', 'k', 'Render light as lumière.', 'u')`,
+      )
+      const off = (await preview(testDb, token)).body
+      expect(off.parts.knowledge).toBe("")
+
+      await putSettings(testDb, "proj-a", { knowledgeBaseEnabled: true })
+      const on = (await preview(testDb, token)).body
+      expect(on.parts.knowledge).toBe(knowledgeBlock([{ docName: "guide.md", snippet: "Render light as lumière." }]))
+      expect(on.messages).toEqual(
+        buildPrompt({
+          sourceLanguage: "English",
+          targetLanguage: "French",
+          sourceText: "God saw the light",
+          examples: [],
+          knowledge: [{ docName: "guide.md", snippet: "Render light as lumière." }],
+        }),
+      )
+      expect(on.messages[0].content.replace(`\n\n${on.parts.knowledge}`, "")).toBe(off.messages[0].content)
     })
 
     it("404s a cell with no source row in this project", async () => {

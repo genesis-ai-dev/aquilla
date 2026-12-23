@@ -21,7 +21,7 @@ export function ImportDialogBackButton({
       aria-label={label}
       className="-ms-2"
     >
-      <ArrowLeft />
+      <ArrowLeft className="rtl:-scale-x-100" />
     </Button>
   )
 }

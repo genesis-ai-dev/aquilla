@@ -113,7 +113,7 @@ export function MondayAddColumnsDialog({
           <DialogTitle>{t(copy.title)}</DialogTitle>
           <DialogDescription>{t(chooserCopy.intro)}</DialogDescription>
         </DialogHeader>
-        <div className="max-h-[60vh] overflow-y-auto pr-1">
+        <div className="max-h-[60vh] overflow-y-auto pe-1">
           <MondayColumnChooser
             rows={rows}
             boardColumns={boardColumns}

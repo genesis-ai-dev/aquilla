@@ -67,7 +67,7 @@ function CopyEmailButton({ email }: { email: string }) {
   return (
     <button
       type="button"
-      className="max-w-full truncate text-left text-muted-foreground hover:text-foreground"
+      className="max-w-full truncate text-start text-muted-foreground hover:text-foreground"
       aria-label={t("org.membersPage.orgTable.copyEmailAriaLabel", { email })}
       onClick={(e) => {
         e.stopPropagation()
@@ -149,7 +149,7 @@ export function OrgMembersTable({
                 {isOpen ? (
                   <ChevronDown className="size-3.5" />
                 ) : (
-                  <ChevronRight className="size-3.5" />
+                  <ChevronRight className="size-3.5 rtl:-scale-x-100" />
                 )}
               </button>
               <div className="flex min-w-0 flex-col">
@@ -323,16 +323,16 @@ export function OrgMembersTable({
                 <Button
                   type="button"
                   variant="outline"
-                  className="ml-auto shrink-0"
+                  className="ms-auto shrink-0"
                   onClick={onAddToProjects}
                 >
-                  <UserPlus className="mr-1.5 size-4" />
+                  <UserPlus className="me-1.5 size-4" />
                   {t("org.membersPage.orgPage.addToProjectsButton")}
                 </Button>
               ) : null}
               {isOwner ? (
                 <Button
-                  className={canAddToProjects ? "shrink-0" : "ml-auto shrink-0"}
+                  className={canAddToProjects ? "shrink-0" : "ms-auto shrink-0"}
                   onClick={() => setAdding(true)}
                 >
                   {t("org.membersPage.orgTable.addMemberTitle")}

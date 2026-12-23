@@ -362,7 +362,7 @@ export function UpstreamChangesPanel({
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
                         <Button variant="outline" size="sm" onClick={() => openToRetranslate(item)}>
-                          <ArrowRight className="me-1 h-3.5 w-3.5" />
+                          <ArrowRight className="me-1 h-3.5 w-3.5 rtl:-scale-x-100" />
                           {t("org.overviewLaneTable.openAction")}
                         </Button>
                         {item.target && (

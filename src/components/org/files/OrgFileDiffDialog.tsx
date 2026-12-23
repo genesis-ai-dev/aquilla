@@ -27,6 +27,7 @@ import { useI18n } from "@/lib/i18n/I18nProvider"
 import { formatDateTime, formatRelativeTime } from "@/lib/i18n/format"
 import type { ReimportChangeCounts } from "@/lib/import/reimport-diff"
 import { wordDiff } from "@/lib/text/word-diff"
+import { ChangeArrow } from "@/components/ui/change-arrow"
 
 type DiffFilter = "all" | "changed" | "added" | "removed"
 
@@ -178,7 +179,7 @@ export function OrgFileDiffDialog({
               </SelectContent>
             </Select>
 
-            <ArrowRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <ArrowRight className="size-4 shrink-0 text-muted-foreground rtl:-scale-x-100" aria-hidden />
 
             <Select
               value={String(toVersion)}
@@ -206,7 +207,7 @@ export function OrgFileDiffDialog({
 
             {fromMeta && toMeta && (
               <span className="text-xs text-muted-foreground">
-                {formatDateTime(fromMeta.uploadedAt, locale)} → {formatDateTime(toMeta.uploadedAt, locale)}
+                <bdi>{formatDateTime(fromMeta.uploadedAt, locale)}</bdi> <ChangeArrow /> <bdi>{formatDateTime(toMeta.uploadedAt, locale)}</bdi>
               </span>
             )}
           </div>

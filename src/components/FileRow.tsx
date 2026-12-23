@@ -221,7 +221,7 @@ export function FileRow(props: FileRowProps) {
                 onClick={(e) => { e.stopPropagation(); onToggleExpand() }}
                 aria-label={expanded ? t("nav.fileRow.collapse") : t("nav.fileRow.expand")}
               >
-                <ChevronRight className={cn("h-3 w-3", expanded && "rotate-90")} />
+                <ChevronRight className={cn("h-3 w-3", expanded ? "rotate-90" : "rtl:rotate-180")} />
               </button>
             </AppTooltip>
           ) : (
@@ -265,7 +265,10 @@ export function FileRow(props: FileRowProps) {
                   <button
                     type="button"
                     ref={nameRef}
-                    className={cn("block truncate text-left", linkDirection ? "min-w-0" : "w-full")}
+                    // Cut at the name's own end, lined up with the interface
+                    // (`rtl:` would match the name's own direction too).
+                    dir="auto"
+                    className={cn("block truncate text-left [[dir=rtl]_&]:text-right", linkDirection ? "min-w-0" : "w-full")}
                     onClick={(e) => {
                       e.stopPropagation()
                       onSelect()
@@ -406,7 +409,7 @@ function FileLinkMark({ direction, otherName, onOpen }: {
           className="inline-flex shrink-0 items-center gap-px rounded-sm text-[11px] font-semibold text-sky-700 hover:bg-sky-100 dark:text-sky-400 dark:hover:bg-sky-950"
         >
           <Link className="h-3 w-3" aria-hidden="true" />
-          <span className="text-[10px]" aria-hidden="true">{direction === "to" ? "→" : "←"}</span>
+          <span className="inline-block text-[10px] rtl:-scale-x-100" aria-hidden="true">{direction === "to" ? "→" : "←"}</span>
         </button>
       </AppTooltip>
     )
@@ -420,7 +423,7 @@ function FileLinkMark({ direction, otherName, onOpen }: {
         className="inline-flex shrink-0 items-center gap-px text-[11px] font-semibold text-sky-700 dark:text-sky-400"
       >
         <Link className="h-3 w-3" aria-hidden="true" />
-        <span className="text-[10px]" aria-hidden="true">{direction === "to" ? "→" : "←"}</span>
+        <span className="inline-block text-[10px] rtl:-scale-x-100" aria-hidden="true">{direction === "to" ? "→" : "←"}</span>
       </span>
     </AppTooltip>
   )
@@ -456,7 +459,7 @@ export function JoinedGroupRow({ name, count, collapsed, onToggle, onOpenReferen
         aria-label={toggleLabel}
         onClick={(e) => { e.stopPropagation(); onToggle() }}
       >
-        <ChevronRight className={cn("h-3 w-3", !collapsed && "rotate-90")} />
+        <ChevronRight className={cn("h-3 w-3", !collapsed ? "rotate-90" : "rtl:rotate-180")} />
       </button>
       {onOpenReferences ? (
         <AppTooltip content={t("editor.references.title")} side="bottom" align="start">

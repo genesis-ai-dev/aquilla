@@ -230,7 +230,7 @@ function ConceptViolationRow({
         {open ? (
           <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
         ) : (
-          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground rtl:-scale-x-100" />
         )}
         <span className="flex-1 truncate text-sm font-medium">
           {group.sourceTerm}

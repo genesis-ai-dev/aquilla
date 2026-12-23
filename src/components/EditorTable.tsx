@@ -4731,7 +4731,7 @@ function CellSourceMenu({
             <>
               <RowInsertItem
                 testId="cell-menu-pull-linked"
-                icon={<ArrowDownToLine className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                icon={<ArrowDownToLine className="me-2 h-3.5 w-3.5 shrink-0" />}
                 label={t("editor.dub.pullLinked")}
                 onSelect={onPullLinked}
               />
@@ -4741,7 +4741,7 @@ function CellSourceMenu({
           {copyText ? (
             <RowInsertItem
               testId="cell-menu-copy-source"
-              icon={<Copy className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Copy className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={t("editor.cellMenu.copySource")}
               onSelect={onCopySource}
             />
@@ -4755,7 +4755,7 @@ function CellSourceMenu({
                 disabled
                 className="w-full"
               >
-                <Copy className="mr-2 h-3.5 w-3.5 shrink-0" />
+                <Copy className="me-2 h-3.5 w-3.5 shrink-0" />
                 <span>{t("editor.cellMenu.copySource")}</span>
               </ContextMenuItem>
             </AppTooltip>
@@ -4763,7 +4763,7 @@ function CellSourceMenu({
           {(onToggleSourceEdit || sourceEditDisabledReason) && (
             <RowInsertItem
               testId="cell-menu-edit-source"
-              icon={<Pencil className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Pencil className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={sourceEditing ? t("editor.source.doneEditing") : t("editor.source.editText")}
               reason={sourceEditDisabledReason}
               onSelect={onToggleSourceEdit}
@@ -4772,7 +4772,7 @@ function CellSourceMenu({
           {timestamps && (
             <RowInsertItem
               testId="cell-menu-edit-timestamps"
-              icon={<Clock className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Clock className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={t("editor.cellMenu.editTimestamps")}
               // A maintainer may OPEN it while the project is locked — the
               // form is what points them at the setting, so the entry must not
@@ -4789,7 +4789,7 @@ function CellSourceMenu({
           {onSetMilestone && (
             <RowInsertItem
               testId="cell-menu-set-milestone"
-              icon={<Flag className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Flag className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={t("editor.cellMenu.setMilestone")}
               onSelect={onSetMilestone}
             />
@@ -4798,8 +4798,8 @@ function CellSourceMenu({
             <RowInsertItem
               testId="cell-menu-toggle-hidden"
               icon={hidden
-                ? <Eye className="mr-2 h-3.5 w-3.5 shrink-0" />
-                : <EyeOff className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                ? <Eye className="me-2 h-3.5 w-3.5 shrink-0" />
+                : <EyeOff className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={hidden ? t("editor.row.showCell") : t("editor.row.hideCell")}
               reason={hiddenDisabledReason}
               onSelect={toggleHidden}
@@ -4808,7 +4808,7 @@ function CellSourceMenu({
           {!structural && (onSplitIntoLines || splitIntoLinesDisabledReason) && (
             <RowInsertItem
               testId="cell-menu-split-lines"
-              icon={<Rows3 className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Rows3 className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={t("editor.splitLines.menuItem")}
               reason={splitIntoLinesDisabledReason}
               onSelect={onSplitIntoLines}
@@ -4818,14 +4818,14 @@ function CellSourceMenu({
             <>
               <RowInsertItem
                 testId="cell-menu-insert-above"
-                icon={<ArrowUp className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                icon={<ArrowUp className="me-2 h-3.5 w-3.5 shrink-0" />}
                 label={t("editor.row.insertAbove")}
                 reason={aboveDisabledReason}
                 onSelect={onInsertAbove}
               />
               <RowInsertItem
                 testId="cell-menu-insert-below"
-                icon={<ArrowDown className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                icon={<ArrowDown className="me-2 h-3.5 w-3.5 shrink-0" />}
                 label={t("editor.row.insertBelow")}
                 reason={belowDisabledReason}
                 onSelect={onInsertBelow}
@@ -4833,7 +4833,7 @@ function CellSourceMenu({
               {(onSplitAtQuotes || splitDisabledReason) && (
                 <RowInsertItem
                   testId="cell-menu-split-quotes"
-                  icon={<Quote className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                  icon={<Quote className="me-2 h-3.5 w-3.5 shrink-0" />}
                   label={t("editor.row.splitAtQuotes")}
                   reason={splitDisabledReason}
                   onSelect={onSplitAtQuotes}
@@ -4843,7 +4843,7 @@ function CellSourceMenu({
               {(onSplitIntoLines || splitIntoLinesDisabledReason) && (
                 <RowInsertItem
                   testId="cell-menu-split-lines"
-                  icon={<Rows3 className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                  icon={<Rows3 className="me-2 h-3.5 w-3.5 shrink-0" />}
                   label={t("editor.splitLines.menuItem")}
                   reason={splitIntoLinesDisabledReason}
                   onSelect={onSplitIntoLines}
@@ -4851,7 +4851,7 @@ function CellSourceMenu({
               )}
               <RowInsertItem
                 testId="cell-menu-remove"
-                icon={<X className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                icon={<X className="me-2 h-3.5 w-3.5 shrink-0" />}
                 label={t("editor.row.removeLine")}
                 reason={removeDisabledReason}
                 onSelect={onRemove}

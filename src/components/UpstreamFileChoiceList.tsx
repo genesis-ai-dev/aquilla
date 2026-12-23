@@ -161,7 +161,7 @@ export function ReplaceFileOption({
   const targetName =
     choices.ownFiles.find((f) => f.id === target)?.name ?? (target !== undefined && target === file.clashFileId ? file.name : undefined)
   return (
-    <div className="mb-1 ml-6 space-y-1">
+    <div className="mb-1 ms-6 space-y-1">
       <label className="flex items-start gap-2 text-xs">
         <Checkbox
           className="mt-0.5"
@@ -174,7 +174,7 @@ export function ReplaceFileOption({
           : t("projectSettings.linkSource.replaceOptionChoose")}
       </label>
       {on && choices.ownFiles.length > 0 && (
-        <div className="ml-6">
+        <div className="ms-6">
           <Select
             items={choices.ownFiles.map((f) => ({ value: f.id, label: f.name }))}
             value={target ?? null}

@@ -51,7 +51,7 @@ export function AiTracePanel({
         className="flex items-center gap-0.5 text-muted-foreground hover:text-foreground"
         aria-expanded={open}
       >
-        <Chevron className="h-3 w-3" />
+        <Chevron className="h-3 w-3 rtl:-scale-x-100" />
         {open ? t("editor.history.aiTrace.hide") : t("editor.history.aiTrace.show")}
       </button>
       {open && (

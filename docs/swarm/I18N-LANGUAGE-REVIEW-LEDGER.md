@@ -14,24 +14,61 @@ Stages: **R** researched from outside sources · **C** every shipped string read
 
 | Language | R | C (chunks) | V | S | L |
 |---|---|---|---|---|---|
-| es | done | 10 of 10 | done: 1,224 corrected | – | PR 2495 open |
-| ar | done | 12 of 12 | done: 3,692 corrected | – | PR 2496 open |
-| my | done | 11 of 11 | done: 2,670 corrected | – | PR 2497 open |
-| pa, am, ha, ur, th, bn, hi | done | running (70) | running | – | – |
-| zh-Hans, zh-Hant, ms, id, ru, fr, pt, sw | done | next (79) | – | – | – |
+| es | done | 10 of 10 | done: 1,224 corrected | after everything lands | PR 2495 merged |
+| ar | done | 12 of 12 | done: 3,692 corrected | sample: before, after | PR 2496 merged |
+| my | done | 11 of 11 | done: 2,670 corrected | sample: before, after | PR 2497 merged |
+| pa | done | 10 of 10 | done: 2,668 corrected | after everything lands | PR 2498 merged |
+| am | done | 10 of 10 | done: 3,033 corrected | after everything lands | PR 2499 open |
+| ha | done | 10 of 10 | done: 3,636 corrected | after everything lands | PR 2500 merged |
+| ur | done | 10 of 10 | done: 2,933 corrected | sample: before, after | PR 2501 merged |
+| th | done | 10 of 10 | done: 1,735 corrected | sample: before, after | PR 2502 merged |
+| bn | done | 10 of 10 | done: 2,482 corrected | after everything lands | PR 2503 merged |
+| hi | done | 10 of 10 | done: 2,275 corrected | sample: before, after | PR 2504 merged |
+| zh-Hans | done | all | done: 2,658 corrected | after everything lands | PR 2509 open |
+| zh-Hant | done | all | done: 1,137 corrected | after everything lands | PR 2510 open |
+| fr | done | all | done: 1,199 (+1,227 no-break spaces) corrected | after everything lands | PR 2511 open, needs 2520 |
+| ru | done | all | done: 1,225 corrected | after everything lands | PR 2512 merged |
+| pt | done | all | done: 1,175 corrected | after everything lands | PR 2516 open |
+| sw | done | all | done: 2,040 corrected | after everything lands | PR 2517 open |
+| ms | done | all | done: 1,715 corrected | after everything lands | PR 2518 open |
+| id | done | all | done: 878 corrected | after everything lands | PR 2519 open |
+
+"Sample" in S means about 10 of the 36 captured screens were compared by eye. The rest were captured only.
 
 Control on V: a different model without the standard judged 100 random accepted corrections per
-language. New / equal / old better: es 61/29/10, ar 81/13/6, my 79/9/12. It caught one wrong rule
-("de" after exact millions in Spanish), which is out of the standard and the corrections.
+language. New / equal / old better: es 61/29/10, ar 81/13/6, my 79/9/12, pa 91/6/3, am 90/10/0,
+ha 83/14/2 (neither in 1), ur 96/4/0, th 70/27/3, bn 90/4/6, hi 90/6/4, zh-Hans 77/22/1,
+zh-Hant 85/14/1, fr 73/17/10, ru 78/17/5, pt 55/39/6, sw 75/15/9 (neither in 1), ms 75/21/4,
+id 45/34/21. It caught two wrong rules, both removed: "de" after exact millions in Spanish, and
+"editan" for "suntingan" in Indonesian. Indonesian is the weakest result and most needs a speaker.
 
 ## Pull requests
 
-- 2494: glossaries, style standards and this ledger; the fill job uses the glossaries.
-- 2495 Spanish, 2496 Arabic, 2497 Burmese: corrected strings.
+- 2494 (merged): glossaries, style standards and this ledger; the fill job uses the glossaries.
+- Corrected strings: one PR per language, in the table above.
+- 2508 (merged), 2520: tests that had old Amharic and French words typed in now read the catalog.
+- App fixes: 2513, 2514, 2515, 2521 (next section).
 
 ## App defects found (not translation)
 
-Audit running.
+| Work | State |
+|---|---|
+| Mirrored layout in Arabic and Urdu | PR 2513 open |
+| Names and numbers kept in one piece in Arabic and Urdu sentences | PR 2514 open |
+| Dates, numbers and sorting follow the app language | PR 2515 open |
+| Fonts, line heights and word limits per script | PR 2521 open |
+| English left in the editor, organization, audio and agent screens | being fixed, three branches |
+| Signed-out pages and error messages | to do |
+| Emails, link previews, desktop menus | AQU-3026 |
+| Interface language saved on the account | AQU-3027 |
+| Autopilot questions and AI suggestions in English | AQU-3028 |
+| Bible book names, assignment text, workspace name, exported reports | AQU-3029 |
+| Billing word count for languages without spaces (decision) | AQU-3030 |
+| Sentences built from fragments, missing plurals | AQU-3031 |
+
+Small catalog leftovers, to do: native digits in 50 `my` and 6 `bn` lines; settings paths with a
+left-to-right arrow in 37 `ur` and 8 `ar` lines; file extensions that lose their leading dot in
+`ar` and `ur`; the missing Free plan name in `ar`, `ru`, `th`, `zh-Hans` and `zh-Hant`.
 
 Raised by the language standards. None is decided, and none was checked in the app here.
 
@@ -120,6 +157,7 @@ Nothing here is answered. The list comes from the "Open questions" section of ea
 - Would teams prefer the everyday set (सेव करें, प्रोजेक्ट, शेयर करें) over the formal one?
 
 ### id
+- Transcribe: "mentranskripsikan" (ours) or "mentranskripsi"?
 - Validate: does "Validasi" sound like a machine test? Is "Tandai sudah ditinjau" better?
 - Subtitle: "takarir" or "subtitel"?
 - Offline: "luring" or "offline"?

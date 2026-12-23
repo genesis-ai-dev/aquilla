@@ -14,12 +14,20 @@ Stages: **R** researched from outside sources · **C** every shipped string read
 
 | Language | R | C (chunks) | V | S | L |
 |---|---|---|---|---|---|
-| es, ar, my | done | running (33) | running | – | – |
-| pa, th, ms, id, zh-Hans, zh-Hant, ru, fr, pt, sw, hi, ha, ur, bn, am | done | – (149) | – | – | – |
+| es | done | 10 of 10 | done: 1,224 corrected | – | PR 2495 open |
+| ar | done | 12 of 12 | done: 3,692 corrected | – | PR 2496 open |
+| my | done | 11 of 11 | done: 2,670 corrected | – | PR 2497 open |
+| pa, am, ha, ur, th, bn, hi | done | running (70) | running | – | – |
+| zh-Hans, zh-Hant, ms, id, ru, fr, pt, sw | done | next (79) | – | – | – |
+
+Control on V: a different model without the standard judged 100 random accepted corrections per
+language. New / equal / old better: es 61/29/10, ar 81/13/6, my 79/9/12. It caught one wrong rule
+("de" after exact millions in Spanish), which is out of the standard and the corrections.
 
 ## Pull requests
 
-- Glossaries, style standards and this ledger; the fill job uses the glossaries.
+- 2494: glossaries, style standards and this ledger; the fill job uses the glossaries.
+- 2495 Spanish, 2496 Arabic, 2497 Burmese: corrected strings.
 
 ## App defects found (not translation)
 

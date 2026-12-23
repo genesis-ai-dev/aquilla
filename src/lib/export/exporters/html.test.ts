@@ -3,6 +3,7 @@
 // never run anything a translation typed.
 import { describe, it, expect } from "vitest"
 import { buildHtmlPage, exportHtml, hasBibleVerses } from "./html"
+import type { BibleStyle } from "@/lib/bible-style/style"
 import type { CellData } from "@/hooks/useCells"
 import { buildBulkCellsWithSpeakers } from "@/lib/import"
 import { usfmSectionToStrings } from "@/lib/parsers/parse-text-formats"
@@ -605,5 +606,48 @@ describe("buildHtmlPage — a USFM book through the real import path", () => {
     const html = buildHtmlPage([legacy], { fileName: "psa.usfm", now: NOW })
     expect(html.match(/class="note-marker footnote"/g)).toHaveLength(1)
     expect(html).toContain('<span class="note-text">Hebrew: torah</span>')
+  })
+})
+
+// AQU-1138: the page honours the project's Bible stylesheet, and a project
+// without one exports exactly the page it exported before stylesheets existed.
+describe("the project's Bible stylesheet", () => {
+  const page = (style?: BibleStyle | null) => buildHtmlPage(GENESIS, { fileName: "gen.usfm", now: NOW, style })
+
+  it("changes not one byte for a project that has no house style", () => {
+    const plain = page()
+    expect(page(undefined)).toBe(plain)
+    expect(page(null)).toBe(plain)
+    expect(page({})).toBe(plain)
+    // A settings form that saves the defaults is still no change.
+    expect(page({ bodySize: 1.0625, leading: 1.7, measure: 42, verseNumbers: "superscript" })).toBe(plain)
+  })
+
+  it("appends the house style after the page's own, inside the one style block", () => {
+    const html = page({ bodyFont: "gentium", measure: 50, redLetter: "#b00020" })
+    const style = html.slice(html.indexOf("<style>"), html.indexOf("</style>"))
+    // The page's own stylesheet is still there, and the house rules follow it,
+    // so they override what they name and nothing else.
+    expect(style).toContain("main{max-width:42rem;margin:0 auto")
+    expect(style.indexOf("main{max-width:42rem")).toBeLessThan(style.indexOf("main{max-width:50rem}"))
+    expect(style).toContain(`body{font-family:"Gentium Plus"`)
+    expect(style).toContain(":root{--accent:#b00020}")
+    expect(html.match(/<style>/g)).toHaveLength(1)
+  })
+
+  it("keeps a hostile stylesheet inside the style block", () => {
+    const html = page({
+      textColor: "#fff;}</style><script>alert(1)</script>",
+      bodyFont: "serif</style>" as never,
+    })
+    expect(html).toBe(page())
+    expect(html).not.toContain("<script>")
+  })
+
+  it("hides verse numbers for a publisher who sets them that way", () => {
+    expect(page({ verseNumbers: "hidden" })).toContain(".verse-number{display:none}")
+    // The numbers are still in the markup — hiding is typography, not content,
+    // so the same page read with the style off still shows them.
+    expect(page({ verseNumbers: "hidden" })).toContain('class="verse-number"')
   })
 })

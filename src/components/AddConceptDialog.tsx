@@ -254,6 +254,7 @@ export function AddConceptPopover({
                       id={`${id}-term`}
                       name={field.name}
                       value={field.state.value}
+                      dir={field.state.value ? "auto" : undefined}
                       onBlur={field.handleBlur}
                       onChange={(e) => field.handleChange(e.target.value)}
                       placeholder={t("terminology.addConcept.sourceTermPlaceholder")}
@@ -289,6 +290,7 @@ export function AddConceptPopover({
                     id={`${id}-rendering`}
                     name={field.name}
                     value={field.state.value}
+                    dir={field.state.value ? "auto" : undefined}
                     onBlur={field.handleBlur}
                     onChange={(e) => field.handleChange(e.target.value)}
                     placeholder={t("terminology.addConcept.renderingPlaceholder")}
@@ -360,7 +362,7 @@ export function AddConceptPopover({
                 aria-expanded={optionsOpen}
                 onClick={() => setOptionsOpen((v) => !v)}
               >
-                <ChevronRight className={optionsOpen ? "size-3 rotate-90" : "size-3"} aria-hidden />
+                <ChevronRight className={optionsOpen ? "size-3 rotate-90" : "size-3 rtl:rotate-180"} aria-hidden />
                 {t("terminology.match.optionsLabel")}
               </Button>
               {optionsOpen && (

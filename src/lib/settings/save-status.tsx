@@ -16,6 +16,7 @@ import { createContext, useContext, useEffect, useState, useSyncExternalStore, t
 import { Check } from "lucide-react"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { cn } from "@/lib/utils"
+import { errorText } from "@/lib/errors/user-error"
 
 /** How a change ended. `none`: nothing to say (no change was made). */
 export type SaveResult =
@@ -66,7 +67,7 @@ class SaveStatusStore {
     try {
       result = await run()
     } catch (err) {
-      result = { kind: "failed", message: err instanceof Error ? err.message : String(err) }
+      result = { kind: "failed", message: errorText(err) }
     }
     // A newer change to the same setting speaks for it now.
     if (this.runs.get(id) === mine) this.set(id, result.kind === "none" ? undefined : result)

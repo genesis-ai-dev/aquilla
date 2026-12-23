@@ -1398,6 +1398,29 @@ export const importExport = defineNamespace({
     "importExport.errors.sandboxFallbackFailed": "{primary}. AI-assisted import also failed: {fallback}",
     "importExport.errors.importCouldNotPublish": "Import could not publish any files: {reason}",
     "importExport.errors.emptyFile": "{fileName} is empty.",
+    "importExport.errors.filesTooLarge": "This is too large to import. The limit is {limit} MB.",
+    "importExport.errors.oneFileTooLarge": "One of the files in this import is too large. The limit is {limit} MB for each file.",
+    "importExport.errors.tooManyFiles": "This import holds too many files. The limit is {limit}.",
+    "importExport.errors.archiveUnsafe": "This file is damaged or was not packed safely, so it was not imported. Export it again, then try the new copy.",
+    "importExport.errors.bibleLibraryUnavailable": "The Bible library could not be reached, or it is limiting downloads. Wait a minute, then try again.",
+    "importExport.errors.bibleNotInLibrary": "This translation was not found in the eBible Corpus.",
+    "importExport.errors.youTubeLinkNeeded": "Enter a YouTube video link.",
+    "importExport.errors.linkedVideoNameNeeded": "Give the video a name.",
+    "importExport.errors.captionFileNeeded": "Choose a VTT, SRT or SBV caption file.",
+    "importExport.errors.captionsHaveNoText": "The caption export contains no timed text.",
+    "importExport.errors.captionFileNameNeeded": "Give the caption export a file name.",
+    "importExport.errors.trackNameNeeded": "Enter a track name.",
+    "importExport.errors.trackNeeded": "Choose the track to overwrite.",
+    "importExport.errors.driveDidNotOpen": "Google Drive did not open. Check your connection and try again.",
+    "importExport.errors.driveSignInFailed": "Google sign-in was not completed. Try again.",
+    "importExport.errors.driveFolderFailed": "That Google Drive folder could not be opened. Try again.",
+    "importExport.errors.driveFileFailed": "{fileName} could not be downloaded from Google Drive. Try again.",
+    "importExport.errors.driveTooManyFiles": "That selection contains more than {limit} files. Pick a smaller folder or select files directly.",
+    "importExport.errors.driveSheetsUnsupported": "Google Sheets aren't supported yet — download as .xlsx and upload it instead.",
+    "importExport.errors.driveSlidesUnsupported": "Google Slides aren't supported yet — download as .pptx and upload it instead.",
+    "importExport.errors.driveTypeUnsupported": "This Google file type can't be imported.",
+    "importExport.errors.fileTypeUnsupported": "Unsupported file type ({extension}).",
+    "importExport.errors.fileTypeUnknown": "Unsupported file type.",
     "importExport.errors.unsupportedFileTypeSignIn": "Unsupported file type: {fileName}. Sign in to use AI-assisted format detection.",
     "importExport.errors.obsListFailed": "Failed to list Open Bible Stories content.",
     "importExport.errors.importCancelled": "Import canceled",
@@ -3593,6 +3616,81 @@ export const importExport = defineNamespace({
       "importExport.errors.importCouldNotPublish": {
         description: "Thrown when every file in a batch failed to publish; {reason} is the first failure's raw reason, interpolated as data.",
         placeholders: { reason: "Raw failure reason for the first file — not translated." },
+      },
+      "importExport.errors.filesTooLarge": {
+        description: "Import error for a file, a ZIP or a folder that is over a size limit. For a ZIP the limit counts its contents once unpacked.",
+        placeholders: { limit: "The limit in megabytes, a plain number such as 95 or 512." },
+      },
+      "importExport.errors.oneFileTooLarge": {
+        description: "Import error for a ZIP or folder that holds one file over the size limit.",
+        placeholders: { limit: "The limit in megabytes, a plain number such as 128." },
+      },
+      "importExport.errors.tooManyFiles": {
+        description: "Import error for a ZIP or folder with more files in it than the app will open.",
+        placeholders: { limit: "The largest number of files allowed, e.g. 10000." },
+      },
+      "importExport.errors.archiveUnsafe": {
+        description: "Import error for a ZIP-based file (Word, PowerPoint, Excel, EPUB, Paratext ZIP) whose contents list is broken or suspicious. The person cannot repair it, only export it again from the program that made it.",
+      },
+      "importExport.errors.bibleLibraryUnavailable": {
+        description: "Import error when an online library of Bible translations (the eBible Corpus or Hello AO) does not answer or refuses the download for now.",
+      },
+      "importExport.errors.bibleNotInLibrary": {
+        description: "Import error when the chosen Bible translation has no file in the eBible Corpus, an online collection of Bible texts. \"eBible Corpus\" is a name; keep it.",
+      },
+      "importExport.errors.youTubeLinkNeeded": {
+        description: "Error under the form that imports a YouTube video's caption file, shown when the link box is empty or holds something else.",
+      },
+      "importExport.errors.linkedVideoNameNeeded": {
+        description: "Error under the form that imports a YouTube video's caption file, shown when the name box for the video is empty.",
+      },
+      "importExport.errors.captionFileNeeded": {
+        description: "Error under a caption import form when no file, or a file of another type, was chosen. VTT, SRT and SBV are file formats; keep them.",
+      },
+      "importExport.errors.captionsHaveNoText": {
+        description: "Error under the form that imports a YouTube video's caption file, shown when the caption file has no lines with times in it.",
+      },
+      "importExport.errors.captionFileNameNeeded": {
+        description: "Error under the form that imports a YouTube video's caption file, shown when the caption file has no name before its extension.",
+      },
+      "importExport.errors.trackNameNeeded": {
+        description: "Error in the dialog that imports captions as a timeline track, when the track name is empty or too long.",
+      },
+      "importExport.errors.trackNeeded": {
+        description: "Error in the dialog that imports captions as a timeline track, when \"overwrite\" is on but no existing track is chosen.",
+      },
+      "importExport.errors.driveDidNotOpen": {
+        description: "Shown in the Google Drive import panel when Google's sign-in or file picker fails to load. \"Google Drive\" is a product name.",
+      },
+      "importExport.errors.driveSignInFailed": {
+        description: "Shown in the Google Drive import panel when the person closes the Google sign-in window or Google refuses it.",
+      },
+      "importExport.errors.driveFolderFailed": {
+        description: "Shown in the Google Drive import panel when listing the files of the chosen folder fails.",
+      },
+      "importExport.errors.driveFileFailed": {
+        description: "Shown in the Google Drive import panel when one of the chosen files fails to download.",
+        placeholders: { fileName: "Name of the file, not translated." },
+      },
+      "importExport.errors.driveTooManyFiles": {
+        description: "Shown in the Google Drive import panel when the chosen folders hold too many files.",
+        placeholders: { limit: "The largest number of files allowed, e.g. 500." },
+      },
+      "importExport.errors.driveSheetsUnsupported": {
+        description: "Reason beside a file that was skipped in a Google Drive import. \"Google Sheets\" is a product name.",
+      },
+      "importExport.errors.driveSlidesUnsupported": {
+        description: "Reason beside a file that was skipped in a Google Drive import. \"Google Slides\" is a product name.",
+      },
+      "importExport.errors.driveTypeUnsupported": {
+        description: "Reason beside a file that was skipped in a Google Drive import, such as a Google Form or Drawing.",
+      },
+      "importExport.errors.fileTypeUnsupported": {
+        description: "Reason beside a file that was skipped in a Google Drive import.",
+        placeholders: { extension: "The file extension with its dot, e.g. .zip." },
+      },
+      "importExport.errors.fileTypeUnknown": {
+        description: "Reason beside a file with no extension that was skipped in a Google Drive import.",
       },
       "importExport.errors.emptyFile": {
         description: "Thrown when a selected file has zero bytes.",

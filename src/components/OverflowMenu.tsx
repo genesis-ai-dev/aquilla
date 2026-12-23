@@ -1,3 +1,4 @@
+import { useT } from "@/lib/i18n/I18nProvider"
 import { Fragment, useId, type ComponentType, type ReactNode, type Ref } from "react"
 import type { VariantProps } from "class-variance-authority"
 import { MoreHorizontal } from "lucide-react"
@@ -210,7 +211,7 @@ export function OverflowMenu({
   triggerVariant = "ghost",
   triggerSize = "icon",
   triggerClassName,
-  ariaLabel = "More",
+  ariaLabel,
   testId,
   triggerRef,
   triggerLabel,
@@ -220,6 +221,7 @@ export function OverflowMenu({
   side,
   align,
 }: Props) {
+  const t = useT()
   if (items.length === 0) return null
 
   const TriggerIcon = triggerIcon ?? MoreHorizontal
@@ -233,7 +235,7 @@ export function OverflowMenu({
           // A labelled trigger cannot be an icon-sized square.
           size={triggerLabel ? (triggerSize === "icon" ? "sm" : triggerSize) : triggerSize}
           className={triggerClassName}
-          aria-label={triggerLabel ?? ariaLabel}
+          aria-label={triggerLabel ?? ariaLabel ?? t("audio.library.moreTooltip")}
           data-testid={testId}
         >
           <TriggerIcon className="h-4 w-4" />

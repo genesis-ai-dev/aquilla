@@ -1,4 +1,5 @@
 import { useT } from '@/lib/i18n/I18nProvider'
+import { PageLanguageSwitcher } from '@/lib/i18n/PageLanguageSwitcher'
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useFrontierSession } from '@/hooks/useFrontierSession'
@@ -17,6 +18,7 @@ export function BillingSelection() {
   const intent = readBillingIntent(params)
   const { session, loading, sessionLoadError, retrySessionLoad } = useFrontierSession()
   if (intent.kind !== 'paid') return <main className="mx-auto flex max-w-xl flex-col gap-4 p-8">
+    <PageLanguageSwitcher />
     <h1 className="text-2xl font-semibold">{t("billing.selection.unavailable")}</h1>
     <p>{t("billing.selection.invalid")}</p>
     <a href="/pricing">{t("billing.selection.compare")}</a>
@@ -25,6 +27,7 @@ export function BillingSelection() {
   if (sessionLoadError && !session) return <SessionHydrationError retry={retrySessionLoad} />
   const path = billingSelectionPath(intent.selection)
   return <main className="mx-auto flex max-w-xl flex-col gap-6 p-8">
+    <PageLanguageSwitcher />
     <h1 className="text-2xl font-semibold">{t("billing.selection.title")}</h1>
     <p>{t("billing.selection.description")}</p>
     {!session || isJwtExpired(session.jwt) ? <>

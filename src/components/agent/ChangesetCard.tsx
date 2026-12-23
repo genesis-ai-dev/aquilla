@@ -27,7 +27,6 @@ import { useFrontierSession } from "@/hooks/useFrontierSession"
 import type { ChangesetItem } from "@/lib/agent/run-state"
 import {
   approveChangeset,
-  ChangesetApiError,
   fetchChangesetApproval,
   rejectChangeset,
   type ChangesetApproval,
@@ -42,6 +41,7 @@ import {
 import { ChangeList, ImportPreviewView } from "@/components/changesets/ChangeList"
 import { LiveChangesetCard } from "./LiveChangesetCard"
 import { startVisibleInterval } from "@/lib/visible-interval"
+import { errorText } from "@/lib/errors/user-error"
 
 const POLL_INTERVAL_MS = 5000
 
@@ -121,11 +121,7 @@ function LegacyChangesetCard({ item }: { item: ChangesetItem }) {
         setStatus("discarded")
       }
     } catch (err) {
-      setActionError(
-        err instanceof ChangesetApiError
-          ? err.message
-          : "Couldn't reach the server. Check your connection and try again.",
-      )
+      setActionError(errorText(err, t("auth.join.networkError")))
     } finally {
       setWorking(false)
     }

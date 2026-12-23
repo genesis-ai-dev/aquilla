@@ -28,6 +28,7 @@ import { buildVoiceReferenceId, uploadVoiceReference } from "@/lib/audio/voice-c
 import type { Voice } from "@/lib/parsers/types"
 import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface CloneVoicePanelProps {
   draft: Voice
@@ -75,7 +76,7 @@ export function CloneVoicePanel({
       })
       onChange({ referenceAudioId, referenceTakeKey: cloneTakeKey(cell.id, audioId) })
     } catch (e) {
-      onError(e instanceof Error ? e.message : String(e))
+      onError(errorText(e))
     } finally {
       setCopying(null)
     }

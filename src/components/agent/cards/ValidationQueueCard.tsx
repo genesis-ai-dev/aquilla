@@ -22,6 +22,7 @@ import { useT } from "@/lib/i18n/I18nProvider"
 import { applyStagedEvent, type ApplyContext } from "@/lib/agent/apply"
 import { shortCellId } from "@/lib/cells/short-cell-id"
 import type { AgentProposal, StagedEvent } from "@/lib/agent/protocol"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface ValidationQueueCardProps {
   proposal: AgentProposal
@@ -60,7 +61,7 @@ export function ValidationQueueCard({ proposal, applyContext, onApplied, canVali
       if (ev.cellId) await onApplied?.([eventId], [ev.cellId])
     } catch (err) {
       setRowState((prev) => new Map(prev).set(idx, "error"))
-      setRowError(err instanceof Error ? err.message : String(err))
+      setRowError(errorText(err))
     }
   }
 

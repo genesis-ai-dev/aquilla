@@ -94,7 +94,7 @@ export function AgentDocumentContext({ workspace, onChooseFile, onFocusedCellIdC
       <header className="shrink-0 border-b border-border/70">
         <div className="flex min-h-10 items-center gap-3 px-4 py-2">
           <h2 className="min-w-0 truncate text-sm font-medium">{workspace.fileName || t("agentWorkspace.chooseFile")}</h2>
-          <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">
+          <span className="ms-auto shrink-0 text-xs tabular-nums text-muted-foreground">
             {t("common.cellCount", { count: workspace.totalCells ?? workspace.cells.length })}
           </span>
           {onChooseFile && workspace.cells.length > 0 && (

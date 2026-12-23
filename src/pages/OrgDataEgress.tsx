@@ -24,6 +24,7 @@ import { LoadingPanel } from "@/components/ui/loading-overlay"
 import { EmptyState, Page, PageHeader } from "@/components/ui/page"
 import { AlertTriangle, Building2, Lock } from "lucide-react"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 export function OrgDataEgress() {
   const t = useT()
@@ -193,7 +194,7 @@ function EgressBody({
     } catch (e) {
       // A user cancel is not a failure — return to idle quietly.
       if (controller.signal.aborted) setRun({ kind: "idle" })
-      else setRun({ kind: "error", message: e instanceof Error ? e.message : String(e) })
+      else setRun({ kind: "error", message: errorText(e) })
     } finally {
       abortRef.current = null
     }

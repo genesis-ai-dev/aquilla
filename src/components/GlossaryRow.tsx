@@ -66,6 +66,7 @@ function ExpanderNotes({
   return (
     <Textarea
       value={draft}
+      dir={draft ? "auto" : undefined}
       aria-label={t("terminology.row.notesAria", { term: concept.sourceTerm })}
       placeholder={t("terminology.row.notesPlaceholder")}
       disabled={!canManage}
@@ -105,6 +106,7 @@ function InlineCell({
       <Input
         autoFocus
         value={draft}
+        dir={draft ? "auto" : undefined}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => {
           setEditing(false)
@@ -124,6 +126,7 @@ function InlineCell({
   return (
     <button
       type="button"
+      dir={value.trim() ? "auto" : undefined}
       className={cn(
         "w-full text-start text-sm leading-relaxed rounded px-1 -mx-1",
         editable && "cursor-text hover:bg-muted/50 transition-colors",
@@ -179,6 +182,7 @@ function ExpanderRenderingRow({
     <div className="flex items-center gap-2">
       <Input
         value={draft}
+        dir={draft ? "auto" : undefined}
         aria-label={t("terminology.row.renderingTextAria", { position: index + 1 })}
         placeholder={t("terminology.editor.renderingLabel")}
         disabled={!canManage}
@@ -291,7 +295,7 @@ export const GlossaryRow = memo(function GlossaryRow({
           className="mt-0.5 text-muted-foreground hover:text-foreground"
           onClick={() => setExpanded((v) => !v)}
         >
-          {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+          {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4 rtl:-scale-x-100" />}
         </button>
 
         {/* Source (left) */}

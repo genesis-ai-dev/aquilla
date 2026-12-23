@@ -6,6 +6,7 @@ import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { formatNumber } from "@/lib/i18n/format"
 import { RichMessage } from "@/lib/i18n/RichMessage"
 import type { FileReference } from "@/lib/parsers/types"
+import { errorText } from "@/lib/errors/user-error"
 
 interface ObsPanelProps {
   projectId: string
@@ -53,7 +54,7 @@ export function ObsPanel({ projectId, username, sourceLanguage, targetLanguage, 
       // English OBS — seed the project source language when unset.
       await onImported(ref, { sourceLanguage: "en" })
     } catch (err) {
-      setImportErr(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setImportErr(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       abortRef.current = null

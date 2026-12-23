@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import type { ProjectRecord, ProjectPermissions } from "@/lib/parsers/types";
 import { ROLE } from "@/lib/frontier/roles";
-import { t } from "@/lib/i18n/standalone";
+import { t as standaloneT } from "@/lib/i18n/standalone";
+import { useT, type TFunction } from "@/lib/i18n/I18nProvider";
 import {
   meetsSourceTextFloor,
   sourceTextAuthorityLevel,
@@ -86,12 +87,11 @@ export interface EditorCapabilities {
 /** Shown wherever the source-edit affordance is suppressed by a DCS pin.
  *  Detach is gated at MAINTAINER (600) — see DcsUpstreamPanel — so the copy
  *  must not tell a project_lead (500) reader to do it themselves. */
-export const DCS_SOURCE_LOCK_REASON =
-  "Source is synced from Door43 — a maintainer can detach it in Project Settings."
+export const dcsSourceLockReason = (t: TFunction = standaloneT): string => t("editor.readOnly.door43Source")
 
 /** Banner copy for a member whose lane has been archived (AQU-1463). */
-export function archivedLaneReadOnlyLabel(laneLabel: string): string {
-  return `${laneLabel} is archived — read-only. You can still read, search, export and comment.`
+export function archivedLaneReadOnlyLabel(laneLabel: string, t: TFunction = standaloneT): string {
+  return t("editor.readOnly.laneArchived", { lane: laneLabel })
 }
 
 export interface EditorCapabilityOpts {
@@ -123,6 +123,7 @@ export interface EditorCapabilityOpts {
 export function resolveEditorCapabilities(
   project: ProjectRecord | null | undefined,
   opts?: EditorCapabilityOpts,
+  t: TFunction = standaloneT,
 ): EditorCapabilities {
   const level = project?.syncRole?.level ?? null
   const hasDcsUpstream = opts?.hasDcsUpstream === true
@@ -134,7 +135,7 @@ export function resolveEditorCapabilities(
     mayEditSourceText(project) &&
     project?.sourceLinkMode !== "live" &&
     !hasDcsUpstream
-  const sourceReadOnlyReason = hasDcsUpstream ? DCS_SOURCE_LOCK_REASON : null
+  const sourceReadOnlyReason = hasDcsUpstream ? dcsSourceLockReason(t) : null
 
   // AQU-1463: an archived lane is frozen for every role, so the target-side
   // answer is no before the role ladder is consulted. `canEditSource` and the
@@ -146,7 +147,7 @@ export function resolveEditorCapabilities(
       canValidate: false,
       canEditSource,
       sourceReadOnlyReason,
-      readOnlyLabel: archivedLaneReadOnlyLabel(archivedLaneLabel),
+      readOnlyLabel: archivedLaneReadOnlyLabel(archivedLaneLabel, t),
     }
   }
 
@@ -176,7 +177,7 @@ export function resolveEditorCapabilities(
       canValidate: true,
       canEditSource,
       sourceReadOnlyReason,
-      readOnlyLabel: "Viewing as reviewer — you can validate and comment",
+      readOnlyLabel: t("editor.readOnly.reviewer"),
     }
   }
   if (level >= ROLE.COMMENTER) {
@@ -185,7 +186,7 @@ export function resolveEditorCapabilities(
       canValidate: false,
       canEditSource,
       sourceReadOnlyReason,
-      readOnlyLabel: "Viewing as commenter — you can comment",
+      readOnlyLabel: t("editor.readOnly.commenter"),
     }
   }
   // VIEWER or unknown low level
@@ -194,7 +195,7 @@ export function resolveEditorCapabilities(
     canValidate: false,
     canEditSource,
     sourceReadOnlyReason,
-    readOnlyLabel: "Viewing as viewer — read only",
+    readOnlyLabel: t("editor.readOnly.viewer"),
   }
 }
 
@@ -210,10 +211,11 @@ export function useEditorCapabilities(
   project: ProjectRecord | null | undefined,
   opts?: EditorCapabilityOpts,
 ): EditorCapabilities {
+  const t = useT()
   const hasDcsUpstream = opts?.hasDcsUpstream
   const archivedLaneLabel = opts?.archivedLaneLabel ?? null
   return useMemo(
-    () => resolveEditorCapabilities(project, { hasDcsUpstream, archivedLaneLabel }),
-    [project, hasDcsUpstream, archivedLaneLabel],
+    () => resolveEditorCapabilities(project, { hasDcsUpstream, archivedLaneLabel }, t),
+    [project, hasDcsUpstream, archivedLaneLabel, t],
   );
 }

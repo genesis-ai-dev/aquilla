@@ -384,7 +384,7 @@ function BadgeChip({
               )}
               {badge.openPanel && (
                 <Button size="xs" variant="outline" onClick={() => ctx?.openInPanel(badge.toolId)}>
-                  <PanelLeft className="size-3" aria-hidden />
+                  <PanelLeft className="size-3 rtl:-scale-x-100" aria-hidden />
                   {t("extensions.palette.openPanel", { name: badge.toolName })}
                 </Button>
               )}
@@ -487,7 +487,7 @@ function SpanChip({
                 setOpen(false)
               }}
             >
-              <PanelLeft className="size-3" aria-hidden />
+              <PanelLeft className="size-3 rtl:-scale-x-100" aria-hidden />
               {t("extensions.palette.openPanel", { name: span.toolName })}
             </Button>
           )}
@@ -574,7 +574,7 @@ export function CellExtensionActions({
           data-testid={`cell-menu-extension-${action.id}`}
           onClick={() => ctx.runAction(tool.id, action.id, "cell", { cell: { fileId, cellId, ref: cellRef } })}
         >
-          <span className="mr-2 inline-flex shrink-0 items-center" aria-hidden>
+          <span className="me-2 inline-flex shrink-0 items-center" aria-hidden>
             <ExtensionMarker iconOnly />
           </span>
           <span className="truncate">{action.label}</span>

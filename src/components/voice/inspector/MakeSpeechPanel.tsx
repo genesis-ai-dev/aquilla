@@ -44,6 +44,7 @@ import {
 import type { VoiceBlocker } from "@/lib/audio/voice-usable"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { LineDelivery, Voice } from "@/lib/parsers/types"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface MakeSpeechLine {
   cellId: string
@@ -226,7 +227,7 @@ export function MakeSpeechPanel({
           try {
             await actions.saveText(cellId, text.trim())
           } catch (e) {
-            setLine(cellId, { kind: "failed", step: "translate", reason: e instanceof Error ? e.message : String(e) })
+            setLine(cellId, { kind: "failed", step: "translate", reason: errorText(e) })
           }
         }
       }
@@ -245,7 +246,7 @@ export function MakeSpeechPanel({
     <div ref={panelRef} className="flex h-full min-h-0 flex-col overflow-y-auto overflow-x-hidden" data-testid="make-speech-panel" data-showcase="voice.make-speech">
       <div className="flex items-center gap-2 border-b p-3">
         <Button type="button" variant="outline" size="icon-sm" aria-label={t("audio.inspector.backToVoices")} onClick={onBack}>
-          <ArrowLeft />
+          <ArrowLeft className="rtl:-scale-x-100" />
         </Button>
         <h2 className="text-sm font-semibold">{t("audio.makeSpeech.title")}</h2>
       </div>

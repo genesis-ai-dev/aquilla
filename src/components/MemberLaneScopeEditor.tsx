@@ -45,6 +45,7 @@ import { laneLanguageForTag, laneOptionLabel } from "@/lib/lanes/lane-language"
 import { resolveLaneScopeValue } from "@/lib/lanes/scope-ids"
 import { memberLaneAccess, type MemberLaneAccessVerdict } from "@/lib/lanes/grant-gap"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface MemberLaneScopeEditorProps {
   jwt: string
@@ -254,7 +255,7 @@ function LaneScopeEditorPanel({
       onSaved(saved.scopes, saved.laneNames)
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     } finally {
       setSaving(false)
     }
@@ -281,7 +282,7 @@ function LaneScopeEditorPanel({
       if (saved.laneAccess) setLaneAccess(saved.laneAccess)
       onSaved(saved.scopes, saved.laneNames)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     } finally {
       setSaving(false)
     }

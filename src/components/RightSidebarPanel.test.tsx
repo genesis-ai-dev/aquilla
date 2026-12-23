@@ -43,4 +43,27 @@ describe("RightSidebarPanel", () => {
     expect(handle).toHaveAttribute("aria-valuenow", "328")
     expect(localStorage.getItem("right-sidebar-width:test-panel")).toBe("328")
   })
+
+  // Mirrored, the panel is on the left of the window and its boundary with the
+  // editor is its right edge, so dragging right is what makes it wider.
+  it.each([
+    { dir: "ltr", key: "ArrowLeft", dragTo: 80 },
+    { dir: "rtl", key: "ArrowRight", dragTo: 120 },
+  ])("widens away from the panel in $dir", ({ dir, key, dragTo }) => {
+    render(
+      <div style={{ direction: dir as "ltr" | "rtl" }}>
+        <RightSidebarPanel storageKey="test-panel" defaultWidth={320}>
+          <div>body</div>
+        </RightSidebarPanel>
+      </div>,
+    )
+    const handle = screen.getByRole("separator", { name: /resize panel/i })
+    handle.setPointerCapture = () => {}
+    fireEvent.keyDown(handle, { key })
+    expect(handle).toHaveAttribute("aria-valuenow", "328")
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 100 })
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: dragTo })
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: dragTo })
+    expect(handle).toHaveAttribute("aria-valuenow", "348")
+  })
 })

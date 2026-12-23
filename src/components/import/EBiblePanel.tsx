@@ -13,6 +13,7 @@ import { RichMessage } from "@/lib/i18n/RichMessage"
 import type { FileReference } from "@/lib/parsers/types"
 import { fetchTranslationsList, type EBibleTranslation } from "@/lib/parsers/ebible"
 import { EBibleTargetReviewPanel } from "@/components/EBibleTargetReviewPanel"
+import { errorText } from "@/lib/errors/user-error"
 
 interface EBiblePanelProps {
   projectId: string
@@ -58,7 +59,7 @@ export function EBiblePanel({ projectId, username, sourceLanguage, targetLanguag
         if (!cancelled) setTranslations(list)
       })
       .catch((err) => {
-        if (!cancelled) setLoadErr(err instanceof Error ? err.message : String(err))
+        if (!cancelled) setLoadErr(errorText(err))
       })
     return () => {
       cancelled = true
@@ -104,7 +105,7 @@ export function EBiblePanel({ projectId, username, sourceLanguage, targetLanguag
       // sourceLanguage so the project can seed it when unset (AQU-249).
       await onImported(refs, { sourceLanguage: selected.languageCode || selected.id })
     } catch (err) {
-      setImportErr(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setImportErr(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       abortRef.current = null
@@ -136,7 +137,7 @@ export function EBiblePanel({ projectId, username, sourceLanguage, targetLanguag
       setMatchResult(result)
       setTargetStep("review")
     } catch (err) {
-      setTargetErr(err instanceof Error ? err.message : t("importExport.ebible.preparationFailed"))
+      setTargetErr(errorText(err, t("importExport.ebible.preparationFailed")))
     } finally {
       setImporting(false)
       abortRef.current = null
@@ -156,7 +157,7 @@ export function EBiblePanel({ projectId, username, sourceLanguage, targetLanguag
       )
       setTargetStep("done")
     } catch (err) {
-      setTargetErr(err instanceof Error ? err.message : t("importExport.ebible.applyFailed"))
+      setTargetErr(errorText(err, t("importExport.ebible.applyFailed")))
       setTargetStep("review")
     }
   }

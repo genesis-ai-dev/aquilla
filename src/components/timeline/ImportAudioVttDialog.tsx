@@ -46,6 +46,7 @@ import { useI18n } from "@/lib/i18n/I18nProvider"
 import { useFormat } from "@/lib/i18n/format"
 import { RichMessage } from "@/lib/i18n/RichMessage"
 import { fmtClock } from "./format"
+import { errorText } from "@/lib/errors/user-error"
 
 interface Props {
   open: boolean
@@ -227,7 +228,7 @@ export function ImportAudioVttDialog({
       }
       setPicked({ parsed, fileName: file.name })
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(errorText(cause))
     }
   }
 

@@ -9,6 +9,8 @@ describe("film and import counts take their plural forms", () => {
     expect(t("editor.timeline.audioVttDroppedCues", { count: 1 })).toBe("1 line carried no usable text and was skipped.")
     expect(t("editor.timeline.charactersAssignedLeadSubtitle", { count: 1 })).toBe("1 line gets a character")
     expect(t("importExport.scriptAlignment.overwrite", { count: 1 })).toBe("1 segment in this track will be overwritten.")
+    const people = t("editor.characters.peopleCount", { count: 1 })
+    expect(t("editor.characters.linesImported", { count: 12, people })).toBe("12 lines now carry a character — 1 person.")
   })
   it("many", () => {
     expect(t("editor.timeline.subtitleSourceImportCues", { count: 39 })).toBe("Extract 39 cues")

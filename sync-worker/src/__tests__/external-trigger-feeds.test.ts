@@ -55,11 +55,11 @@ async function seed(testDb: TestDb) {
 
 async function insertEvent(
   testDb: TestDb,
-  e: { seq: number; kind: string; author?: string; payload?: unknown; fileId?: string; cellId?: string },
+  e: { seq: number; kind: string; author?: string; payload?: unknown; fileId?: string; cellId?: string; provenance?: unknown },
 ) {
   await testDb.pg.query(
-    `INSERT INTO events (id, schema_version, project_id, file_id, cell_id, kind, author, payload, client_ts, server_ts, parent_id, server_seq)
-     VALUES ($1, 1, 'proj-a', $2, $3, $4, $5, $6, $7, $7, NULL, $7)`,
+    `INSERT INTO events (id, schema_version, project_id, file_id, cell_id, kind, author, payload, client_ts, server_ts, parent_id, server_seq, provenance)
+     VALUES ($1, 1, 'proj-a', $2, $3, $4, $5, $6, $7, $7, NULL, $7, $8::text::jsonb)`,
     [
       `evt-${e.seq}`,
       e.fileId ?? "file-x",
@@ -68,6 +68,7 @@ async function insertEvent(
       e.author ?? "importer",
       JSON.stringify(e.payload ?? {}),
       e.seq,
+      e.provenance ? JSON.stringify(e.provenance) : null,
     ],
   )
 }
@@ -87,7 +88,7 @@ async function get(testDb: TestDb, path: string, token: string, extra: Record<st
 }
 
 interface ActivityBody {
-  items: Array<{ id: string; kind: string; serverSeq: number; author?: string; data: Record<string, unknown> }>
+  items: Array<{ id: string; kind: string; serverSeq: number; origin: string; author?: string; data: Record<string, unknown> }>
   nextCursor: string | null
 }
 
@@ -216,6 +217,71 @@ describe("GET /projects/:pid/activity", () => {
     const { token } = await seedCredential(testDb, { userId: 1 })
     const res = await get(testDb, `${ACTIVITY}?cursor=not-a-cursor`, token)
     expect(res.status).toBe(400)
+  })
+
+  it("says whether an agent, a tool or a person made each event, without the envelope", async () => {
+    const envelope = { human_authority: { user_id: "1", credential_id: "cred-secret" }, changeset_id: "cs-secret" }
+    const tool = { origin: "tool", toolId: "t1", version: 1, codeHash: "a".repeat(64) }
+    const commit = "target.cell.commit"
+    await insertEvent(testDb, { seq: 1, kind: commit, provenance: { origin: "agent", channel: "rest", ...envelope } })
+    await insertEvent(testDb, { seq: 2, kind: commit, payload: { agent_run_id: "run-1" } })
+    await insertEvent(testDb, { seq: 3, kind: commit, provenance: { ...tool, ...envelope } })
+    // The tool stamp lands after the event does; the claim is already there.
+    await insertEvent(testDb, { seq: 4, kind: commit, payload: { tool_origin: tool } })
+    await insertEvent(testDb, { seq: 5, kind: commit, payload: { value: "typed" } })
+    // A person's import goes through the changeset engine, which stamps "agent".
+    await insertEvent(testDb, {
+      seq: 6, kind: commit, provenance: { origin: "agent", channel: "app", ...envelope },
+      payload: { imported_origin: { fileName: "luke.usfm", importedAt: 1 } },
+    })
+    const { token } = await seedCredential(testDb, { userId: 1 })
+
+    const res = await get(testDb, ACTIVITY, token)
+    expect((res.body as unknown as ActivityBody).items.map((i) => [i.serverSeq, i.origin])).toEqual([
+      [6, "human"], [5, "human"], [4, "tool"], [3, "tool"], [2, "agent"], [1, "agent"],
+    ])
+    for (const secret of ["cred-secret", "cs-secret", "run-1"]) expect(res.raw).not.toContain(secret)
+  })
+
+  it("names the concept a term event is about, never its text", async () => {
+    await insertEvent(testDb, { seq: 1, kind: "term.update", payload: { conceptId: "c1", sourceTerm: "covenant" } })
+    const { token } = await seedCredential(testDb, { userId: 1 })
+    const page = (await get(testDb, ACTIVITY, token)).body as unknown as ActivityBody
+    expect(page.items[0]!.data).toEqual({ conceptId: "c1" })
+  })
+
+  it("since is an exclusive floor that a paged walk reaches without repeats or gaps", async () => {
+    const newest = ACTIVITY_SCAN_WINDOW + 20
+    await testDb.pg.query(
+      `INSERT INTO events (id, schema_version, project_id, file_id, cell_id, kind, author, payload, client_ts, server_ts, parent_id, server_seq)
+       SELECT 'evt-' || g, 1, 'proj-a', 'file-x', NULL,
+              CASE WHEN g % 10 = 0 AND g <= 40 THEN 'comment.create' ELSE 'target.cell.commit' END,
+              'importer', '{}', g, g, NULL, g
+         FROM generate_series(1, $1::int) g`,
+      [newest],
+    )
+    const { token } = await seedCredential(testDb, { userId: 1 })
+    const walk = async (query: string) => {
+      const seen: number[] = []
+      let cursor: string | null = null
+      do {
+        const page = (await get(testDb, `${ACTIVITY}?${query}${cursor ? `&cursor=${cursor}` : ""}`, token))
+          .body as unknown as ActivityBody
+        seen.push(...page.items.map((i) => i.serverSeq))
+        cursor = page.nextCursor
+      } while (cursor)
+      return seen
+    }
+
+    expect(await walk(`since=${newest - 5}&limit=2`)).toEqual([0, 1, 2, 3, 4].map((n) => newest - n))
+    // The matches sit on both sides of the scan window's floor (seq 21).
+    expect(await walk("kinds=comment.create&since=10&limit=1")).toEqual([40, 30, 20])
+    expect(await walk(`since=${newest}`)).toEqual([])
+  })
+
+  it.each(["", "abc", "-1", "1.5", "99999999999999999999"])("rejects since=%s instead of replaying the feed", async (since) => {
+    const { token } = await seedCredential(testDb, { userId: 1 })
+    expect((await get(testDb, `${ACTIVITY}?since=${since}`, token)).status).toBe(400)
   })
 })
 

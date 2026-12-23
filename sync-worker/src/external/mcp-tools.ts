@@ -1269,6 +1269,13 @@ const TOOL_SPECS: McpToolSpec[] = [
                 required: ['model'],
                 additionalProperties: false,
               },
+              overwriteHuman: {
+                type: 'boolean',
+                description:
+                  'Default false: a translation a person wrote, approved or cleared is skipped with a ' +
+                  'human_owned warning. Set true only when the user asked to replace it. The whole ' +
+                  'changeset then needs a person to approve it, even in act mode.',
+              },
             },
             required: ['cellId', 'fileId', 'value', 'laneId'],
             additionalProperties: false,

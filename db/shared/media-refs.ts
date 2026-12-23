@@ -123,7 +123,7 @@ export function playedObject(url: string | null): { fileId: string | null; name:
  *  from its removal (`cell_audio.deleted_ts`). Undo brings a removed take
  *  back by choosing it again, so its bytes must outlive the removal for as
  *  long as Undo (and, later, the Library's Delete) can offer it back. The one
- *  number to change; 30 days is the pick pending Sam's answer (question 342). */
+ *  number to change. */
 export const REMOVED_AUDIO_KEEP_DAYS = 30
 export const REMOVED_AUDIO_KEEP_MS = REMOVED_AUDIO_KEEP_DAYS * 24 * 60 * 60 * 1000
 /** When a take removed before migration 0243 counts as removed: nobody wrote

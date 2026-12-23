@@ -10,6 +10,7 @@
  */
 
 import JSZip from "jszip"
+import { uniqueZipEntryName } from "../../../shared/import-contract"
 import type { CellData } from "@/hooks/useCells"
 import type { ExportFormat } from "@/components/ExportDialog"
 import { exportPlainTextStructured } from "./exporters/plaintext"
@@ -89,10 +90,11 @@ export async function buildProjectZip(opts: BuildProjectZipOptions): Promise<Blo
   const { files, format, sourceLanguage = "und", targetLanguage = "und" } = opts
   const ext = FORMAT_EXT[format]
   const zip = new JSZip()
+  const used = new Set<string>()
 
   for (const f of files) {
     const baseName = f.fileName.replace(/\.[^.]+$/, "")
-    const entryName = `${baseName}${ext}`
+    const entryName = uniqueZipEntryName(`${baseName}${ext}`, used)
     const blob = exportFileCells(f.cells, format, sourceLanguage, targetLanguage)
     // JSZip accepts Blob directly in browser environments.
     zip.file(entryName, blob)

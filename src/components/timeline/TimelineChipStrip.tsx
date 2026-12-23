@@ -19,7 +19,6 @@
 
 import { VolumeX } from "lucide-react"
 import { fmtClock } from "./format"
-import { MISSING_AUDIO_MESSAGE } from "@/lib/audio/play-queue"
 import { NoteOnClick } from "@/components/ui/info-note"
 import { uiSlotRef } from "@/lib/ui-slots"
 import type { CellData } from "@/hooks/useCells"
@@ -320,7 +319,7 @@ export function TimelineTimingRow({ cell, chipStats, audioMissing, pairing }: Ti
               className="inline-flex items-center gap-1 font-medium text-red-600 dark:text-red-400"
             >
               <VolumeX className="h-3 w-3 shrink-0" />
-              {MISSING_AUDIO_MESSAGE}
+              {t("audio.error.clipMissing")}
             </span>
           </Pill>
         )}

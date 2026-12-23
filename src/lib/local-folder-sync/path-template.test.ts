@@ -72,7 +72,7 @@ describe("local-folder-sync path templates", () => {
   ])("rejects a template that lands on a source file: %s", (_label, template, sources) => {
     const result = validateOutputTemplate(template, { sourceRelPaths: sources })
     expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.error).toContain(sources[0])
+    if (!result.ok) expect(result.error).toEqual({ code: "overwrites-source", path: sources[0] })
   })
 
   it("accepts templates that never resolve onto a tracked source", () => {

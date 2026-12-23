@@ -6,6 +6,7 @@ import { describe, it, expect, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import { CellTtsButton } from "./CellTtsButton"
 import { setTtsStatus, ttsStatusKey } from "@/lib/audio/tts"
+import { en } from "@/lib/i18n/messages/en"
 import { expectClickNote, expectTooltip, renderWithTooltips } from "@/test-utils/tooltip"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 
@@ -100,10 +101,12 @@ describe("CellTtsButton — the hover names it; explanations open on click", () 
     setTtsStatus(ttsStatusKey("c-err"), { kind: "idle" })
   })
 
-  it("after a failure, the reason is behind the (i) beside it", async () => {
+  // AQU-3025: the status holds the raw English error; the note must show the
+  // translated explanation, not that text.
+  it("after a failure, the categorized reason is behind the (i) beside it", async () => {
     setTtsStatus(ttsStatusKey("c-err2"), { kind: "error", message: "Gemini API key required" })
     renderWithTooltips(<CellTtsButton cellId="c-err2" text="Hello there" projectTtsSettings={{}} />)
-    await expectClickNote(screen.getByRole("button", { name: /^About / }), "Couldn't generate audio — Gemini API key required")
+    await expectClickNote(screen.getByRole("button", { name: /^About / }), `Couldn't generate audio — ${en["audio.aiError.geminiKeyRequiredBody"]}`)
     setTtsStatus(ttsStatusKey("c-err2"), { kind: "idle" })
   })
 

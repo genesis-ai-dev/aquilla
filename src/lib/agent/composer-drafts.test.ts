@@ -59,7 +59,7 @@ describe("scoped composer drafts", () => {
     localStorage.setItem(composerDraftKey(bob), localStorage.getItem(composerDraftKey(scope))!)
     const loaded = createComposerDraftStore(bob).getSnapshot()
     expect(loaded.attachments).toEqual([])
-    expect(loaded.persistenceError).toContain("Could not restore")
+    expect(loaded.persistenceError).toBe("agent.dock.draftRestoreFailed")
   })
 
   it.each(["{", '{"version":900}', JSON.stringify({
@@ -67,18 +67,18 @@ describe("scoped composer drafts", () => {
     documentRevision: 0, attachments: [],
   })])("reports corrupt or unsupported storage explicitly (%s)", (raw) => {
     localStorage.setItem(composerDraftKey(scope), raw)
-    expect(createComposerDraftStore(scope).getSnapshot().persistenceError).toContain("Could not restore")
+    expect(createComposerDraftStore(scope).getSnapshot().persistenceError).toBe("agent.dock.draftRestoreFailed")
   })
 
   it("retains in-tab edits on blocked/quota-limited storage and clears the error after recovery", () => {
     const blockedRead = vi.spyOn(window.localStorage, "getItem").mockImplementation(() => { throw new Error("blocked") })
     const store = composerDraftStore(scope)
-    expect(store.getSnapshot().persistenceError).toContain("Could not restore")
+    expect(store.getSnapshot().persistenceError).toBe("agent.dock.draftRestoreFailed")
     blockedRead.mockRestore()
     const blockedWrite = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("quota") })
     store.setDocument(document)
     expect(composerDraftStore(scope).getSnapshot().document).toEqual(document)
-    expect(store.getSnapshot().persistenceError).toContain("Could not save")
+    expect(store.getSnapshot().persistenceError).toBe("agent.dock.draftSaveFailed")
     blockedWrite.mockRestore()
     store.setDocument(document)
     expect(store.getSnapshot().persistenceError).toBeNull()

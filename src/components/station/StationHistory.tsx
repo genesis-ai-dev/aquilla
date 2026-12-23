@@ -3,6 +3,7 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { takeDisplayName } from "@/lib/audio/take-groups"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import type { EditOp } from "@/lib/station/edit-list"
 import { draftRows, historyRowsFromEvents, historyWhen, type HistoryRow } from "@/lib/station/history-rows"
@@ -141,7 +142,9 @@ export function StationHistory({
 
   if (!ui.historyOpen) return null
   const text = (r: HistoryRow) => {
-    const row = t(r.key as never, r.params as never)
+    // The app names takes itself through the same rename event, as "Take N".
+    const params = r.key === "editor.station.hRenamed" ? { name: takeDisplayName(String(r.params?.name), t) } : r.params
+    const row = t(r.key as never, params as never)
     return STATION_PICKS.historyNamesWho && r.who && r.at
       ? t("editor.station.historyWho", { row, who: r.who, when: historyWhen(r.at, locale) })
       : row

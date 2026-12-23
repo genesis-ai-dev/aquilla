@@ -22,7 +22,11 @@ import { AlertTriangle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import posthog from "@/lib/posthog"
 import { cn } from "@/lib/utils"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useI18nOptional, type TFunction } from "@/lib/i18n/I18nProvider"
+import { DEFAULT_LOCALE } from "@/lib/i18n/locales"
+import { en } from "@/lib/i18n/messages/en"
+import { t as standaloneT } from "@/lib/i18n/standalone"
+import { translate } from "@/lib/i18n/translate"
 import {
   CHUNK_HOST_UNREACHABLE_EVENT,
   chunkLoadKey,
@@ -115,6 +119,23 @@ if (typeof window !== "undefined") {
   })
 }
 
+/**
+ * `t()` for the crash screen. The root boundary sits OUTSIDE `I18nProvider`
+ * (the provider itself may be what crashed), where `useT()` is always English,
+ * so the stored locale is read instead. This screen must draw whatever broke:
+ * any throw from translating falls back to the English that ships with the app.
+ */
+function useCrashScreenT(): TFunction {
+  const provided = useI18nOptional()?.t ?? standaloneT
+  return (key, vars) => {
+    try {
+      return provided(key, vars)
+    } catch {
+      return translate(en, key, vars, DEFAULT_LOCALE)
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Fallback screen — styled to match existing empty-state pattern from
 // CellAreaPlaceholder.tsx (centred icon + title + description + action button).
@@ -141,7 +162,7 @@ function ErrorFallback({
    * data-slot note below. */
   boundary: string
 }) {
-  const t = useT()
+  const t = useCrashScreenT()
   return (
     // AQU-642: `data-slot` + `data-boundary` are the only machine-readable
     // signal that a render throw replaced a surface with this screen. The e2e
@@ -160,14 +181,14 @@ function ErrorFallback({
           <AlertTriangle className="h-10 w-10" aria-hidden />
         </div>
         <h3 className="text-base font-medium">
-          {offlineChunk ? t("workspace.errorBoundary.offlineTitle") : isChunkError ? "App updated — reload needed" : "Something went wrong"}
+          {offlineChunk ? t("workspace.errorBoundary.offlineTitle") : isChunkError ? t("workspace.errorBoundary.updatedTitle") : t("error.generic.title")}
         </h3>
         <p className="text-sm text-muted-foreground">
           {offlineChunk
             ? t(online ? "workspace.errorBoundary.reconnectedDescription" : "workspace.errorBoundary.offlineDescription")
             : isChunkError
-            ? "A new version of the app was deployed. Your work is saved locally — reload to pick it up."
-            : "An unexpected error occurred. Your work is saved locally — reload to continue."}
+            ? t("workspace.errorBoundary.updatedDescription")
+            : t("workspace.errorBoundary.crashedDescription")}
         </p>
         <div className="mt-2">
           <Button type="button" variant="outline" disabled={offlineChunk && !online} onClick={onReload}>

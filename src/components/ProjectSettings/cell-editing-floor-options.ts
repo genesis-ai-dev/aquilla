@@ -2,8 +2,8 @@
 // the organization's Project defaults page, so both offer the same ladder
 // spelled the same way.
 
-import { ROLE } from "@/lib/frontier/roles"
-import { FLOOR_LABEL } from "@/pages/settings/constants"
+import { ROLE, type RoleT } from "@/lib/frontier/roles"
+import { floorLabel } from "@/pages/settings/constants"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { CellEditingTier, CellLabelTier, MilestoneFloor, SourceTextTier } from "@/lib/sync/project-settings"
 
@@ -23,9 +23,9 @@ import type { CellEditingTier, CellLabelTier, MilestoneFloor, SourceTextTier } f
  * keeps a phrase of its own.
  *
  * `level` is what makes the two-tier labelling work, exactly as in
- * RosterProgressSection: FLOOR_LABEL supplies the short word for the closed
+ * RosterProgressSection: floorLabel supplies the short word for the closed
  * trigger and the message key the fuller row in the open list. "No one" has no
- * level and therefore no FLOOR_LABEL entry, so it shows its row text in both.
+ * level and therefore no role name, so it shows its row text in both.
  */
 export const CELL_EDITING_FLOOR_OPTIONS: readonly {
   value: CellEditingTier
@@ -48,14 +48,14 @@ export const CELL_EDITING_FLOOR_OPTIONS: readonly {
  * "No one", exactly as the Select above labels them.
  */
 export function cellEditingTierLabel(
-  t: (key: MessageKey) => string,
+  t: RoleT,
   tier: CellEditingTier,
 ): string {
   const option = CELL_EDITING_FLOOR_OPTIONS.find((o) => o.value === tier) ?? CELL_EDITING_FLOOR_OPTIONS[0]
   // "No one — default" is the open-list row; "default" would be wrong inside
   // "Organization default (…)", so the refusal gets its own short name.
   if (option.level == null) return t("projectSettings.mediaDefaults.cellEditingNobody")
-  return FLOOR_LABEL[option.level] ?? t(option.labelKey)
+  return floorLabel(t, option)
 }
 
 /**
@@ -101,7 +101,7 @@ export const SOURCE_TEXT_FLOOR_OPTIONS: readonly {
   { value: "contributor", labelKey: "projectSettings.sourceText.optionContributor" },
 ]
 
-export function sourceTextTierLabel(t: (key: MessageKey) => string, tier: SourceTextTier): string {
+export function sourceTextTierLabel(t: RoleT, tier: SourceTextTier): string {
   const option = SOURCE_TEXT_FLOOR_OPTIONS.find((o) => o.value === tier) ?? SOURCE_TEXT_FLOOR_OPTIONS[0]
   return t(option.labelKey)
 }

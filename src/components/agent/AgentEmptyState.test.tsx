@@ -6,7 +6,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, fireEvent } from "@testing-library/react"
-import { AgentEmptyState, AGENT_GUIDE_URL, EXAMPLE_PROMPTS } from "./AgentEmptyState"
+import { AgentEmptyState, AGENT_GUIDE_URL } from "./AgentEmptyState"
 
 beforeEach(() => {
   localStorage.clear()
@@ -39,7 +39,7 @@ describe("AgentEmptyState", () => {
     const onPromptSelect = vi.fn()
     render(<AgentEmptyState onPromptSelect={onPromptSelect} />)
     fireEvent.click(screen.getByRole("button", { name: "Draft untranslated passages" }))
-    expect(onPromptSelect).toHaveBeenCalledWith(EXAMPLE_PROMPTS[0])
+    expect(onPromptSelect).toHaveBeenCalledWith("Draft the untranslated cells in this chapter")
   })
 
   it("dismiss persists and falls back to the minimal state with a guide link", () => {

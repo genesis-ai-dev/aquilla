@@ -34,7 +34,8 @@ import { TargetValidationControl } from "@/components/cell/TargetValidationContr
 import type { TextValidationBlock } from "@/lib/review/text-validation-policy"
 import { HealthRibbon } from "@/components/HealthRibbon"
 import { TranslatedEditor, type TranslatedEditorCommit } from "../TranslatedEditor"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
+import type { MessageKey } from "@/lib/i18n/messages/en"
 import { lockHolderForCell } from "@/hooks/useFocusLock"
 import { errorText } from "@/lib/errors/user-error"
 
@@ -128,6 +129,23 @@ interface AgentContextRowsProps extends AgentContextPaneProps {
   sourceLanguage?: string | null
 }
 
+const STATUS_KEYS: Record<string, MessageKey> = {
+  empty: "agentWorkspace.cellStatusEmpty",
+  unvalidated: "editor.state.unvalidated",
+  validated: "editor.state.validated",
+}
+
+function statusText(status: string, t: TFunction): string {
+  return STATUS_KEYS[status] ? t(STATUS_KEYS[status]) : status
+}
+
+function cellAriaLabel(cell: AgentWorkbenchCell, t: TFunction): string {
+  return t("agentWorkspace.cellAria", {
+    cell: cell.ref || t("agentWorkspace.unnamedCell"),
+    status: statusText(cell.status || "unvalidated", t),
+  })
+}
+
 function SourceContextCell({
   cell,
   language,
@@ -142,7 +160,7 @@ function SourceContextCell({
   const t = useT()
   return (
     <EditorSourceCellSurface
-      aria-label={`${cell.ref || "Cell"} — ${cell.status || "unvalidated"}`}
+      aria-label={cellAriaLabel(cell, t)}
       dir="auto"
       lang={language || undefined}
       fontSize={13}
@@ -298,7 +316,7 @@ export function AgentContextRows({
           {cells.map((cell) => {
             const text = isSource ? cell.source : cell.target
             const heldByLabel = lockHolderForCell(cellLockHolders, cell.cellId, lane)
-            const editorLabel = `${cell.ref || "Cell"} — ${cell.status || "unvalidated"}`
+            const editorLabel = cellAriaLabel(cell, t)
             const canEditCell = targetEditable && !heldByLabel
             const targetHasRichFormatting = hasMeaningfulRichText(cell.targetHtml)
             const idmlStyleCatalog = cell.idmlConfiguration?.kind === "ready"
@@ -423,7 +441,7 @@ export function AgentContextRows({
                         {paired && <span className="@min-[36rem]:sr-only">{t("editor.column.target")}</span>}
                         {paired && validation}
                         <span className="truncate font-mono text-[10px]">{cell.ref || "·"}</span>
-                        {cell.status && <span className="ms-auto text-[10px]">{cell.status}</span>}
+                        {cell.status && <span className="ms-auto text-[10px]">{statusText(cell.status, t)}</span>}
                         {paired && <div className="ms-auto [&_button]:min-h-6 [&_button]:min-w-6">{actions}</div>}
                       </>
                     )}
@@ -544,14 +562,14 @@ export function AgentContextPane(props: AgentContextPaneProps) {
     .filter(Boolean)
     .join(" · ")
   const emptyDescription = loading
-    ? `Loading ${fileName ?? "file"}…`
+    ? fileName ? t("agentWorkspace.loadingFile", { file: fileName }) : t("agentWorkspace.loadingUnnamedFile")
     : !scopeAvailable
-      ? "Choose a file to load its source and target text into the workbench."
+      ? t("agentWorkspace.noFileScope")
       : fileName
-        ? `No ${kind} text is available in ${fileName} yet.`
-        : "Choose a file to give the agent a working area."
+        ? t(isSource ? "agentWorkspace.noSourceDescription" : "agentWorkspace.noTargetDescription", { file: fileName })
+        : t("agentWorkspace.noFileChosen")
   return (
-    <section aria-label={`${title} pane`} className="flex h-full min-h-0 flex-col bg-background">
+    <section aria-label={t(isSource ? "agentWorkspace.sourcePane" : "agentWorkspace.targetPane")} className="flex h-full min-h-0 flex-col bg-background">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border/70 px-3">
         <span className="text-[11px] font-semibold tracking-tight text-foreground/90">{title}</span>
         <span className="ms-auto max-w-40 truncate text-[10px] tabular-nums text-muted-foreground">{paneMeta}</span>
@@ -569,7 +587,7 @@ export function AgentContextPane(props: AgentContextPaneProps) {
         <Empty className="min-h-0 flex-1 px-5">
           <EmptyHeader>
             <EmptyMedia variant="icon">{isSource ? <FileText /> : <Languages />}</EmptyMedia>
-            <EmptyTitle>{fileName ? `No ${kind} text` : "Choose a file"}</EmptyTitle>
+            <EmptyTitle>{t(!fileName ? "agentWorkspace.chooseFileTitle" : isSource ? "agentWorkspace.noSourceTitle" : "agentWorkspace.noTargetTitle")}</EmptyTitle>
             <EmptyDescription>{emptyDescription}</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>

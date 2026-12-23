@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { en } from "@/lib/i18n/messages/en"
 import { audio } from "@/lib/i18n/namespaces/audio"
 import {
   DEFAULT_GEMINI_VOICE,
@@ -100,8 +101,9 @@ describe("TTS provider normalization", () => {
 
   it("describes Inworld as both TTS 2 and Flash", () => {
     const inworld = TTS_PROVIDER_INFOS.find((p) => p.id === "inworld")
-    expect(inworld?.blurb).toMatch(/TTS 2/)
-    expect(inworld?.blurb).toMatch(/Flash/)
+    const blurb = en[inworld!.blurbKey]
+    expect(blurb).toMatch(/TTS 2/)
+    expect(blurb).toMatch(/Flash/)
     const hint = audio.keys["audio.provider.inworldHint"]
     expect(hint).toMatch(/TTS 2 Flash/)
     expect(hint).toMatch(/Highest uses Inworld TTS 2/)

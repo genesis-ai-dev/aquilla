@@ -34,7 +34,7 @@ import {
 import { ROLE } from "@/lib/frontier/roles"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import type { MessageKey } from "@/lib/i18n/messages/en"
-import { FLOOR_LABEL } from "@/pages/settings/constants"
+import { floorLabel } from "@/pages/settings/constants"
 import type { UseOrgSettings } from "@/hooks/useOrgSettings"
 import { useStricterProjectCounts } from "@/hooks/useStricterProjectCounts"
 import { projectOverviewPath } from "@/lib/navigation/org-paths"
@@ -48,7 +48,7 @@ interface RosterProgressSectionProps {
   orgId?: number | null
 }
 
-// The closed-trigger text comes from FLOOR_LABEL (short); labelKey is the
+// The closed-trigger text comes from floorLabel (short); labelKey is the
 // fuller sentence shown in the open dropdown list — see FloorSelect below.
 const ROSTER_PROGRESS_ROLE_OPTIONS: { level: number; labelKey: MessageKey }[] = [
   { level: ROLE.VIEWER, labelKey: "settings.rosterProgress.optionViewer" },
@@ -81,9 +81,9 @@ export function RosterProgressSection({ orgSettings, canEdit, orgId }: RosterPro
     setRosterError(null)
     const result = await patch({ rosterViewMinRole: newLevel })
     if (result.kind === "error") {
-      setRosterError(result.message ?? "Save failed")
+      setRosterError(result.message ?? t("settings.structuralCells.saveFailed"))
     } else if (result.kind === "blocked") {
-      setRosterError("Only org owners can change the roster visibility policy.")
+      setRosterError(t("settings.rosterProgress.rosterOwnerOnlyError"))
     }
     setRosterBusy(false)
   }
@@ -93,9 +93,9 @@ export function RosterProgressSection({ orgSettings, canEdit, orgId }: RosterPro
     setProgressError(null)
     const result = await patch({ memberProgressViewMinRole: newLevel })
     if (result.kind === "error") {
-      setProgressError(result.message ?? "Save failed")
+      setProgressError(result.message ?? t("settings.structuralCells.saveFailed"))
     } else if (result.kind === "blocked") {
-      setProgressError("Only org owners can change the member-progress visibility policy.")
+      setProgressError(t("settings.rosterProgress.progressOwnerOnlyError"))
     }
     setProgressBusy(false)
   }
@@ -184,7 +184,7 @@ function FloorSelect({
       <Select
         items={ROSTER_PROGRESS_ROLE_OPTIONS.map((opt) => ({
           value: String(opt.level),
-          label: FLOOR_LABEL[opt.level] ?? t(opt.labelKey),
+          label: floorLabel(t, opt),
         }))}
         value={String(value)}
         onValueChange={(v) => { if (v) onChange(Number(v)) }}

@@ -14,8 +14,8 @@ export const honeycombData: BrandData = {
   },
   logo: { faviconHref: "/favicon-honeycomb.svg" },
   marketing: {
-    onboardingHeadline: "Welcome to Honeycomb Studio",
-    onboardingSubhead: "Translation is human work. This is where that work happens.",
+    onboardingName: "Honeycomb Studio",
+    onboardingSubhead: { key: "onboarding.step.welcome.subheadHoneycomb" },
   },
   theme: {
     light: {

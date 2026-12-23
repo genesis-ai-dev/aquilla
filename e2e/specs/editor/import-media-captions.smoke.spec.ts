@@ -77,7 +77,7 @@ test(`aligned paragraphs from ${source} reuse source timings and persist an inde
       modelStarts.push(request.url())
     }
   })
-  await alice.getByTestId("tl-sources-menu").click()
+  await ws.openFileOverflowMenu()
   await alice.getByRole("menuitem", { name: "Align script" }).click()
   const script = "First caption.\n\nSecond caption."
   const scriptBytes = source === "file"

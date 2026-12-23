@@ -22,6 +22,7 @@
 // Untranslated paragraphs are left byte-for-byte semantically unchanged.
 
 import JSZip from "jszip"
+import { assertSafeArchiveInputSize, assertSafeZipArchive } from "@/lib/parsers/zip-safety"
 import type { CellData } from "@/hooks/useCells"
 import { pptxParagraphBlocks, pptxSlideParts } from "@/lib/parsers/pptx"
 import {
@@ -77,7 +78,9 @@ export async function exportPptx(
   cells: CellData[],
   options: PptxExportOptions = {},
 ): Promise<PptxExportResult> {
+  assertSafeArchiveInputSize(rawPptxBytes.byteLength, "PPTX original")
   const zip = await JSZip.loadAsync(rawPptxBytes)
+  assertSafeZipArchive(zip, "PPTX original", { allowEmptyEntries: true })
 
   // Slide files in numeric order — the same helper extractPptxStrings uses.
   const slideFiles = pptxSlideParts(zip)

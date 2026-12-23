@@ -89,6 +89,7 @@ import orgAccountsRoutes from "./routes/org-accounts"
 import orgAccessLaneRoutes from "./routes/org-access-lanes"
 import orgAccessPersonRoutes from "./routes/org-access-person"
 import orgFilesRoutes from "./routes/org-files"
+import orgImageRoutes from "./routes/org-image"
 import accessAuditRoutes from "./routes/access-audit"
 import adminRoutes from "./routes/admin"
 import testResetRoutes from "./routes/test-reset"
@@ -158,6 +159,7 @@ type HonoEnv = { Bindings: Env; Variables: Variables }
 import { makePostgres } from "../../db/shim/postgres"
 import { withEmailSuppressions } from "../../db/shared/email-suppressions"
 import { setAccessGrantsMode } from "../../db/shared/project-roles"
+import { sendTokenExpiryReminders } from "./lib/token-expiry-reminders"
 import { sendScheduledRetentionReport } from "./lib/retention-cron"
 import { importEmailSuppressions } from "./lib/email-suppression-import"
 import { shipLog, shipErrorResponse } from "./posthog-logs"
@@ -341,6 +343,10 @@ app.route("/api/v2/sync-token", syncTokenRoutes)
 app.route("/api/v2/users", usersRoutes)
 app.route("/api/v2/users", accessRoutes)
 app.route("/api/v2/me", meRoutes)
+// An org's own image (q307). First at this prefix: its GET is public (an
+// <img> sends no Authorization) and the routers below put authMiddleware on
+// /api/v2/orgs/* with use("*").
+app.route("/api/v2/orgs", orgImageRoutes)
 app.route("/api/v2/orgs", orgCommentsRoutes)
 app.route("/api/v2/orgs", orgAccessRoutes)
 app.route("/api/v2/orgs", orgAccountsRoutes)
@@ -648,8 +654,14 @@ const scheduled = async (
       console.log(`[retention cron] ${controller.cron}: ${recap}`)
       return
     }
-    const flushed = await flushDirtyLinks(runEnv, 20)
-    if (flushed > 0) console.log(`[monday cron] flushed ${flushed} dirty link(s)`)
+    // A failure listing integration links must not prevent the independent
+    // cleanup, token reminder and automation jobs on the same schedule.
+    try {
+      const flushed = await flushDirtyLinks(runEnv, 20)
+      if (flushed > 0) console.log(`[monday cron] flushed ${flushed} dirty link(s)`)
+    } catch {
+      console.error("[integrations] queue flush failed, retrying next tick")
+    }
     // revoked_tokens hygiene lives here now, off the request path (it used to
     // be a random 2%-of-logouts DELETE). Non-throwing.
     await pruneExpiredRevokedTokens(runEnv.AQUILLA_PG)
@@ -670,6 +682,11 @@ const scheduled = async (
       }
     } catch (err) {
       console.warn("[email-suppressions] import failed (non-fatal):", err)
+    }
+    try {
+      await sendTokenExpiryReminders(runEnv)
+    } catch {
+      console.warn("[token-reminders] sweep failed, retrying next tick")
     }
     // Autopilot prompt/reply traces expire after 30 days. Non-throwing.
     await pruneExpiredTraces(runEnv.AQUILLA_PG)

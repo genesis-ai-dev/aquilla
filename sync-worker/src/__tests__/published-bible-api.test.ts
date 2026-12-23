@@ -5,7 +5,8 @@ const line = (ref: string | null, text: string, extra: Partial<PublishedLine> = 
   ({ ref, text, type: "verse", paragraphStart: false, ...extra })
 const heading = (ref: string | null, text: string) => line(ref, text, { type: "heading" })
 const meta: TranslationMeta = { id: "aq_1", name: "Test Bible", shortName: "TB", language: "eng",
-  languageName: "English", textDirection: "ltr", apiPath: "/sync/published/tok/api" }
+  languageName: "English", textDirection: "ltr", apiPath: "/sync/published/tok/api",
+  license: null, approvedOnly: false, unreviewedAi: false }
 const contentOf = (lines: PublishedLine[], chapter = 1) =>
   buildBooks(lines)[0].chapters.find((c) => c.number === chapter)?.content
 
@@ -50,6 +51,16 @@ describe("API documents", () => {
     expect(booksResponse(meta, books).books[0]).toMatchObject({ id: "MRK", order: 1, numberOfChapters: 2,
       lastChapterApiLink: "/sync/published/tok/api/aq_1/MRK/2.json" })
   })
+  it("claims only the licence the publisher chose, and admits unreviewed AI text beside it", () => {
+    const claim = (extra: Partial<TranslationMeta>) => {
+      const { licenseUrl, licenseNotice } = availableTranslations({ ...meta, ...extra }, books).translations[0]
+      return [licenseUrl, licenseNotice]
+    }
+    expect(claim({})).toEqual(["", "Draft translation shared for review."])
+    expect(claim({ license: "cc-by-sa", unreviewedAi: true })).toEqual(["https://creativecommons.org/licenses/by-sa/4.0/",
+      "Draft translation shared for review. Includes AI text that no person has reviewed. License: CC BY-SA 4.0."])
+    expect(claim({ approvedOnly: true })[1]).not.toContain("Draft")
+  })
   it("turns the page from one book into the next, and stops at both ends", () => {
     expect(chapterResponse(meta, books, "MRK", 2)).toMatchObject({
       nextChapterApiLink: "/sync/published/tok/api/aq_1/LUK/1.json",
@@ -58,4 +69,9 @@ describe("API documents", () => {
     expect(chapterResponse(meta, books, "LUK", 1)?.nextChapterApiLink).toBeNull()
     expect(chapterResponse(meta, books, "LUK", 9)).toBeNull()
   })
+})
+
+it("keeps a section heading before the first chapter", () => {
+  expect(contentOf([heading("MRK:s1:1", "Opening"), line("MRK 1:1", "Verse")])?.[0])
+    .toEqual({ type: "heading", content: ["Opening"] })
 })

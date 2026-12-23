@@ -15,7 +15,8 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { renderHook, act } from "@testing-library/react"
-import { useSmoothedText, segmentGraphemes } from "./useSmoothedText"
+import { segmentGraphemes } from "@/lib/text/graphemes"
+import { useSmoothedText } from "./useSmoothedText"
 
 const FRAME_MS = 16
 
@@ -196,22 +197,5 @@ describe("useSmoothedText", () => {
     expect(vi.getTimerCount()).toBe(0)
     rerender({ text: "short and more text now", streaming: true })
     expect(vi.getTimerCount()).toBeGreaterThan(0) // loop restarts on new chunk
-  })
-})
-
-describe("segmentGraphemes fallback (no Intl.Segmenter)", () => {
-  it("falls back to code-point-safe slicing that never splits surrogate pairs", async () => {
-    vi.resetModules()
-    const original = Intl.Segmenter
-    // Simulate an environment without Intl.Segmenter.
-    ;(Intl as { Segmenter?: typeof Intl.Segmenter }).Segmenter = undefined
-    try {
-      const fresh = await import("./useSmoothedText")
-      const parts = fresh.segmentGraphemes("a𝄞b😀") // 𝄞 and 😀 are surrogate pairs
-      expect(parts).toEqual(["a", "𝄞", "b", "😀"])
-    } finally {
-      ;(Intl as { Segmenter?: typeof Intl.Segmenter }).Segmenter = original
-      vi.resetModules()
-    }
   })
 })

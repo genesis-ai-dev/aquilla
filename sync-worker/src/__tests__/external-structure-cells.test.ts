@@ -22,6 +22,7 @@ vi.mock('partyserver', () => ({
 }))
 
 import { handleExternalChangesetsRequest } from '../external/changesets-route'
+import { eventOrigin } from '../external/event-origin'
 import { handleEventsWriteRequest } from '../events/route'
 import { mintApiToken } from '../../../db/shared/api-credentials'
 import { makeTestDb, type TestDb } from './helpers/pg-test-db'
@@ -438,6 +439,64 @@ describe('SplitCell', () => {
     for (const row of (await cells(tdb)).filter((r) => r.side === 'target')) {
       expect(row.validated, `${row.cell_id} should be unvalidated after a split`).toBe(0)
     }
+  })
+
+  // The split commits are the agent's own events. If they alone decided who owns
+  // the text, a split followed by SetTranslation would erase a person's work.
+  const divideAfter = async (payload: Record<string, unknown>, approve = false, offset = 4) => {
+    await tdb.pg.query(`DELETE FROM cells WHERE side = 'target'`)
+    const base = { schemaVersion: 1 as const, projectId: PROJECT, fileId: FILE, cellId: 'b', author: 'seeder', clientTs: 1 }
+    await seedEvent(tdb, { ...base, id: 't-1', kind: 'target.cell.commit', parentId: null, payload } as RawEvent)
+    if (approve) {
+      await seedEvent(tdb, { ...base, id: 'v-1', kind: 'cell.validate', parentId: null, payload: { editEventId: 't-1' } } as RawEvent)
+    }
+    const token = await memberToken(tdb, ROLE.PROJECT_LEAD)
+    await apply(env, token, {
+      kind: 'SplitCell', fileId: FILE, cellId: 'b', newCellId: 'b2', offset: SPLIT_AT, targets: 'divide',
+      targetOffsets: [{ laneId: bridgeLane, offset }],
+    })
+    return prepare(env, token, ['b', 'b2'].map((cellId) => (
+      { kind: 'SetTranslation', fileId: FILE, cellId, laneId: bridgeLane, value: 'agent text' })))
+  }
+
+  it.each([
+    ['text a person wrote', { value: 'uno dos' }, false],
+    ['an AI draft a person approved', { value: 'uno dos', ai_suggestion: true }, true],
+  ])('keeps both halves protected: %s', async (_name, payload, approve) => {
+    const { res, body } = await divideAfter(payload, approve)
+    expect(res.status).toBe(400)
+    const { warnings } = body.error!.details as { warnings: { code: string; cellId: string }[] }
+    expect(warnings.map((w) => [w.code, w.cellId])).toEqual([['human_owned', 'b'], ['human_owned', 'b2']])
+    // The words are a person's, but the agent made the split, and the feed says so.
+    const { rows } = await tdb.pg.query<{ payload: unknown; provenance: unknown }>(
+      `SELECT payload, provenance FROM events WHERE kind = 'target.cell.commit' AND id <> 't-1'`)
+    expect(rows.map((r) => eventOrigin(r.payload, r.provenance))).toEqual(['agent', 'agent'])
+  })
+
+  it.each([
+    ['an AI draft nobody approved', { value: 'uno dos', ai_suggestion: true }],
+    // The marker counts only beside the server's own agent stamp.
+    ['an AI draft whose sender claims a person wrote it', { value: 'uno dos', ai_suggestion: true, human_text: true }],
+  ])('leaves both halves open to the agent: %s', async (_name, payload) => {
+    const { res, body } = await divideAfter(payload)
+    expect(res.status).toBe(200)
+    expect(body.summary!.warnings).toEqual([])
+  })
+
+  it('leaves an empty half open, since it holds none of the words', async () => {
+    const { res, body } = await divideAfter({ value: 'uno dos' }, false, 'uno dos'.length)
+    expect(res.status).toBe(200)
+    expect((body.summary!.warnings as { cellId: string }[]).map((w) => w.cellId)).toEqual(['b'])
+  })
+
+  it("SetTranslation cannot set the marker that makes text count as a person's", async () => {
+    const token = await memberToken(tdb, ROLE.PROJECT_LEAD)
+    const write = { kind: 'SetTranslation', fileId: FILE, cellId: 'a', laneId: bridgeLane, value: 'agent text', human_text: true }
+    await apply(env, token, write)
+    const { res } = await prepare(env, token, write)
+    expect(res.status).toBe(200)
+    const { rows } = await tdb.pg.query<{ payload: unknown }>(`SELECT payload FROM events WHERE kind = 'target.cell.commit'`)
+    expect(JSON.stringify(rows)).not.toContain('human_text')
   })
 
   it("targets: 'blank' drops the existing translation rather than guessing a cut", async () => {

@@ -14,6 +14,7 @@ import { AUTH_BASE } from "@/lib/frontier/auth"
 import { fetchWithTimeout } from "@/lib/frontier/orgs"
 import { t } from "@/lib/i18n/standalone"
 import type { UploadedArtifact } from "./protocol"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 /** Client-side ceiling mirroring the server's MAX_AGENT_ARTIFACT_BYTES (25MB),
  *  so an oversize file is rejected before the upload round-trip. */
@@ -22,7 +23,7 @@ export const MAX_AGENT_ARTIFACT_BYTES = 25 * 1024 * 1024
 /** Upload times can dwarf the 15s API default for a large file; give it room. */
 const UPLOAD_TIMEOUT_MS = 60_000
 
-export class ArtifactUploadError extends Error {
+export class ArtifactUploadError extends LocalizedError {
   public status: number
   constructor(message: string, status: number) {
     super(message)

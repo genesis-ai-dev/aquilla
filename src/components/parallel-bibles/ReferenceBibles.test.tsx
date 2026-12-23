@@ -88,7 +88,7 @@ describe("ReferenceBibles failure recovery (AQU-849)", () => {
     render(<ReferenceBibles trackedRef="GEN 1:1" />)
 
     const retry = await screen.findByRole("button", { name: "Retry BSB" })
-    expect(screen.getByText("Failed to fetch BSB/GEN/1 (503)")).toBeInTheDocument()
+    expect(screen.getByText(/couldn.t reach the server/i)).toBeInTheDocument()
 
     fireEvent.click(retry)
 
@@ -135,7 +135,7 @@ describe("ReferenceBibles failure recovery (AQU-849)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add version" }))
 
     const retry = await screen.findByRole("button", { name: "Retry loading versions" })
-    expect(screen.getByText("Failed to load: offline")).toBeInTheDocument()
+    expect(screen.getByText(/Failed to load: Couldn.t reach the server/)).toBeInTheDocument()
 
     fireEvent.click(retry)
 

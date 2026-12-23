@@ -1,8 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import type { ComponentProps } from "react"
 import { I18nProvider } from "@/lib/i18n/I18nProvider"
 import { BacktranslationPanel } from "./BacktranslationPanel"
+import { LiveBacktranslationPanel } from "./LiveBacktranslationPanel"
+import type { FastBtReading, GlossQuery } from "@/lib/completion/fastbt"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { expectClickNote, expectDisabledNote } from "@/test-utils/tooltip"
 import type { CellData } from "@/hooks/useCells"
@@ -53,6 +55,38 @@ function renderPanel(over: Partial<ComponentProps<typeof BacktranslationPanel>> 
 }
 
 describe("BacktranslationPanel", () => {
+  it("ignores a late prediction after the draft changes and keeps the correction visible", async () => {
+    const panel = (query: GlossQuery, text: string) => (
+      <I18nProvider>
+        <TooltipProvider delay={0}>
+          <LiveBacktranslationPanel
+            cell={cell()} visibleTranslated={text} query={query}
+            editable alignmentOpen={false} onAlignmentOpenChange={vi.fn()}
+            alignmentModel={null} showAlignment={false}
+          />
+        </TooltipProvider>
+      </I18nProvider>
+    )
+    const reading = (text: string): FastBtReading => ({
+      text, semantic: text, sentences: [], words: [], phrases: [],
+    })
+    let finish!: (value: FastBtReading) => void
+    const first = vi.fn(() => new Promise<FastBtReading>(resolve => { finish = resolve }))
+    const view = render(panel({ text: "", corrected: false, predict: first }, "maison"))
+    await waitFor(() => expect(first).toHaveBeenCalledOnce())
+    view.rerender(panel({
+      text: "my dwelling", corrected: true, stale: true,
+      predict: async () => reading("my house"),
+    }, "ma maison"))
+    expect(screen.getByText("my dwelling")).toBeTruthy()
+    const explore = await screen.findByRole("button", { name: /alternative readings/i })
+    await act(async () => finish(reading("obsolete")))
+    fireEvent.click(explore)
+    expect(screen.getByText("my house")).toBeTruthy()
+    expect(screen.queryByText("obsolete")).toBeNull()
+    expect(screen.getByText("my dwelling")).toBeTruthy()
+  })
+
   it("offers Generate back-translation when there is a translation and no reading", () => {
     renderPanel()
     expect(screen.getByRole("button", { name: /generate back-translation/i })).toBeTruthy()
@@ -68,6 +102,146 @@ describe("BacktranslationPanel", () => {
     renderPanel({ statisticalGloss: "house of him" })
     expect(screen.getByRole("heading", { name: /statistical gloss/i })).toBeTruthy()
     expect(screen.getByText("house of him")).toBeTruthy()
+  })
+
+  it.each([
+    { props: { glossLoading: true }, role: "status" },
+    { props: { glossError: true }, role: "alert" },
+  ])("announces the gloss $role separately from too little evidence", ({ props, role }) => {
+    renderPanel(props)
+    expect(screen.getByRole(role)).toBeTruthy()
+    expect(screen.queryByText(/translate a few more lines/i)).toBeNull()
+    expect(screen.queryByRole("button", { name: /alternative readings/i })).toBeNull()
+  })
+
+  it("previews overlapping readings without changing the saved correction", async () => {
+    const onSaveGloss = vi.fn()
+    const onSaveBacktranslation = vi.fn()
+    renderPanel({
+      statisticalGloss: "his dwelling",
+      glossCorrected: true,
+      glossStale: true,
+      isBacktranslationConfigured: false,
+      onSaveGloss,
+      onSaveBacktranslation,
+      fastBt: {
+        text: "house of him",
+        semantic: "his house",
+        sentences: ["his house", "his home", "his home", "house of him"],
+        words: [
+          {
+            input: "maison", positions: [0], selected: "house", support: 0.62,
+            alternatives: [
+              { output: "home", support: 0.3, positions: [0] },
+              { output: "house of", support: 0.08, positions: [0, 1] },
+            ],
+          },
+          { input: "de", positions: [1], selected: "of", support: 0.95, alternatives: [] },
+          { input: "lui", positions: [2], selected: "him", support: 0.77, alternatives: [] },
+        ],
+        phrases: [
+          {
+            input: "de lui", output: "his", positions: [1, 2], support: 0.7,
+            pairedRows: 3, inputRows: 5, state: "sparse",
+          },
+          {
+            input: "maison … lui", output: "his house", positions: [0, 2],
+            support: 0.4, pairedRows: 2, inputRows: 6, state: "sparse",
+          },
+        ],
+      },
+    })
+    const toggle = screen.getByRole("button", { name: /alternative readings/i, expanded: false })
+    expect(screen.queryByText("his home")).toBeNull()
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    expect(screen.getByText("his dwelling")).toBeTruthy()
+    expect(screen.getByText(/earlier version/i)).toBeTruthy()
+    expect(screen.getByText("his home")).toBeTruthy()
+    expect(screen.getByText("his house")).toBeTruthy()
+    expect(screen.queryByRole("table")).toBeNull()
+    const group = within(screen.getByRole("group", { name: /computed gloss/i }))
+    const linked = (s: string) => group.getByText(s).hasAttribute("data-linked")
+    fireEvent.click(group.getByText("house"))
+    const menu = within(await screen.findByRole("dialog"))
+    expect(menu.getByText("62%")).toBeTruthy()
+    expect(menu.getByText("30%")).toBeTruthy()
+    expect(menu.getByText("home")).toBeTruthy()
+    expect(menu.queryByText("de lui")).toBeNull()
+    expect(menu.getByText(/ellipsis/i)).toBeTruthy()
+    const phrase = menu.getByRole("button", { name: /maison … lui/i })
+    fireEvent.mouseEnter(phrase)
+    expect(["maison", "de", "lui"].map(linked)).toEqual([true, false, true])
+    expect(["house", "of", "him"].map(linked)).toEqual([true, false, true])
+    fireEvent.mouseLeave(phrase)
+    expect(["maison", "de", "lui"].map(linked)).toEqual([true, false, false])
+    const overlapping = menu.getByRole("button", { name: /house of/i })
+    fireEvent.focus(overlapping)
+    expect(["maison", "de", "lui"].map(linked)).toEqual([true, true, false])
+    fireEvent.keyDown(overlapping, { key: "Escape", code: "Escape" })
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    fireEvent.click(group.getByText("lui"))
+    const last = within(await screen.findByRole("dialog"))
+    expect(last.getByText("de lui")).toBeTruthy()
+    expect(last.getByText(/together in 3 of 5 examples/i)).toBeTruthy()
+    fireEvent.click(last.getByText("his"))
+    expect(["maison", "de", "lui"].map(linked)).toEqual([false, true, true])
+    fireEvent.click(screen.getByRole("button", { name: "Correct the statistical gloss" }))
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("his dwelling")
+    expect(onSaveGloss).not.toHaveBeenCalled()
+    expect(onSaveBacktranslation).not.toHaveBeenCalled()
+  })
+
+  it("highlights a subphrase only at its own occurrence in a punctuated draft", async () => {
+    renderPanel({
+      visibleTranslated: "Et Dieu dit, Dieu !",
+      statisticalGloss: "and god said god",
+      fastBt: {
+        text: "and god said god", semantic: "", sentences: [],
+        words: [
+          {
+            positions: [0, 1], input: "Et Dieu", selected: "and god",
+            support: 0.54, alternatives: [
+              { positions: [0], output: "and", support: 0.24 },
+            ],
+          },
+          { positions: [2], input: "dit", selected: "said", support: 0.7, alternatives: [] },
+          { positions: [3], input: "Dieu", selected: "god", support: 0.9, alternatives: [] },
+        ],
+        phrases: [{
+          positions: [1, 2], input: "dieu dit", output: "god spoke",
+          pairedRows: 7, inputRows: 9, state: "stable", support: 0.83,
+        }],
+      },
+    })
+    const group = within(screen.getByRole("group", { name: /computed gloss/i }))
+    expect(group.getByRole("button", { name: /dit.*said.*70%/i }).textContent).toContain("dit,")
+    fireEvent.click(group.getByText("Et"))
+    const menu = within(await screen.findByRole("dialog"))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("dialog")))
+    expect(group.getAllByText("Dieu")[0].hasAttribute("data-linked")).toBe(true)
+    fireEvent.mouseEnter(menu.getByRole("button", { name: "Et and 24%" }))
+    expect(group.getAllByText("Dieu")[0].hasAttribute("data-linked")).toBe(false)
+    fireEvent.mouseEnter(menu.getByRole("button", { name: /god spoke/i }))
+    expect(group.getByText("Et").hasAttribute("data-linked")).toBe(false)
+    expect(group.getByText("dit").hasAttribute("data-linked")).toBe(true)
+    expect(group.getAllByText("Dieu").map(el => el.hasAttribute("data-linked")))
+      .toEqual([true, false])
+  })
+
+  it("reports an unchanged semantic prediction without repeating the gloss", () => {
+    renderPanel({
+      editable: false,
+      statisticalGloss: "house of him",
+      fastBt: {
+        text: "house of him", semantic: "house of him",
+        words: [], phrases: [], sentences: ["house of him"],
+      },
+    })
+    fireEvent.click(screen.getByRole("button", { name: /alternative readings/i }))
+    expect(screen.getByText(/matches the gloss above/i)).toBeTruthy()
+    expect(screen.getByText("house of him")).toBeTruthy()
+    expect(screen.queryByRole("table")).toBeNull()
   })
 
   // AQU-1408 §3: the order is the point. The gloss is the project's own

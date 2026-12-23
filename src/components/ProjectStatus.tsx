@@ -9,11 +9,12 @@ import {
 import { cn } from "@/lib/utils"
 import { NoteOnClick } from "@/components/ui/info-note"
 import {
-  PROJECT_STATUS_LABEL,
   type ProjectAttentionKind,
   type ProjectAttentionReason,
 } from "@/lib/project-status"
 import { fmtLabeledDeadlineDate } from "@/lib/format-date"
+import { useI18n, useT, type TFunction } from "@/lib/i18n/I18nProvider"
+import type { MessageKey } from "@/lib/i18n/messages/en"
 
 type StatusIcon = LucideIcon | ComponentType<{ className?: string }>
 type StatusTone = "success" | "danger" | "warning" | "muted"
@@ -73,25 +74,26 @@ const TONE_STYLES: Record<StatusTone, { iconBg: string; icon: string; label: str
 
 const KIND_CONFIG: Record<
   ProjectAttentionKind | "on-track" | "archived",
-  { icon: StatusIcon; tone: StatusTone; label: string }
+  { icon: StatusIcon; tone: StatusTone; labelKey: MessageKey }
 > = {
-  overdue: { icon: TrendLineDownIcon, tone: "danger", label: PROJECT_STATUS_LABEL.overdue },
+  overdue: { icon: TrendLineDownIcon, tone: "danger", labelKey: "org.orgHome.overdue" },
   // Amber, not red: the project's own deadline is still intact. Red here
   // would recreate in colour the confusion the separate label just removed.
-  "behind-plan": { icon: CalendarClock, tone: "warning", label: PROJECT_STATUS_LABEL.behindPlan },
-  soon: { icon: Clock, tone: "warning", label: PROJECT_STATUS_LABEL.soon },
-  stalled: { icon: CircleDashed, tone: "muted", label: PROJECT_STATUS_LABEL.stalled },
-  "on-track": { icon: TrendLineIcon, tone: "success", label: PROJECT_STATUS_LABEL.onTrack },
-  archived: { icon: Archive, tone: "muted", label: PROJECT_STATUS_LABEL.archived },
+  "behind-plan": { icon: CalendarClock, tone: "warning", labelKey: "org.projectStatus.behindPlan" },
+  soon: { icon: Clock, tone: "warning", labelKey: "org.orgHome.dueSoon" },
+  stalled: { icon: CircleDashed, tone: "muted", labelKey: "org.orgHome.stalled" },
+  "on-track": { icon: TrendLineIcon, tone: "success", labelKey: "org.projectStatus.onTrack" },
+  archived: { icon: Archive, tone: "muted", labelKey: "org.projectStatus.archived" },
 }
 
 /** Tooltip body matching the org projects table deadline hover — date only. */
-export function deadlineStatusTooltip(
-  _status: "overdue" | "soon",
+function deadlineStatusTooltip(
+  t: TFunction,
+  locale: string,
   deadlineAt: string | null | undefined,
 ): ReactNode {
   if (!deadlineAt) return null
-  return fmtLabeledDeadlineDate(deadlineAt, "Due")
+  return t("org.orgHome.dueDate", { date: fmtLabeledDeadlineDate(deadlineAt, "", locale) })
 }
 
 /** Linear-style status: tinted icon orb + label (no pill). */
@@ -137,8 +139,9 @@ export function ProjectStatusChip({
   className?: string
   testId?: string
 }) {
-  const { icon, tone, label } = KIND_CONFIG[kind]
-  return <LinearStatus icon={icon} label={label} tone={tone} className={className} testId={testId} />
+  const t = useT()
+  const { icon, tone, labelKey } = KIND_CONFIG[kind]
+  return <LinearStatus icon={icon} label={t(labelKey)} tone={tone} className={className} testId={testId} />
 }
 
 /** One or more attention reasons (overdue / due soon / stalled). */
@@ -152,6 +155,7 @@ export function ProjectAttentionStatuses({
   deadlineAt?: string | null
   className?: string
 }) {
+  const { t, locale } = useI18n()
   if (reasons.length === 0) return null
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
@@ -162,7 +166,7 @@ export function ProjectAttentionStatuses({
           // opens the project on click.
           return (
             <span key={r.kind} className="w-fit" onClick={(e) => e.stopPropagation()}>
-              <NoteOnClick note={deadlineStatusTooltip(r.kind, deadlineAt)} className="w-fit rounded-md">
+              <NoteOnClick note={deadlineStatusTooltip(t, locale, deadlineAt)} className="w-fit rounded-md">
                 <ProjectStatusChip kind={r.kind} />
               </NoteOnClick>
             </span>

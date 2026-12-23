@@ -408,8 +408,8 @@ describe("ChangesetCard — live review (AQU-926 frames)", () => {
     expect(screen.getByText("SetTranslation")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /Approve & apply/ })).toBeEnabled()
     expect(screen.getByRole("button", { name: /Reject/ })).toBeEnabled()
-    // The frame's summary line still heads the card.
-    expect(screen.getByText("Set 2 translations in Genesis")).toBeInTheDocument()
+    // AQU-3025: headed in the reader's language, from the plan's own counts.
+    expect(screen.getByText("Add 1 translation · Change 1 translation")).toBeInTheDocument()
   })
 
   it("caps the diff list at 20 rows and counts the remainder", async () => {
@@ -475,7 +475,7 @@ describe("ChangesetCard — live review (AQU-926 frames)", () => {
     expect(screen.queryByText("Und die Erde")).not.toBeInTheDocument()
     expect(container.querySelector('[data-changeset-collapsed="true"]')).not.toBeNull()
     // The trace stays: summary + Committed chip + the receipt line above.
-    expect(screen.getByText("Set 2 translations in Genesis")).toBeInTheDocument()
+    expect(screen.getByText("Add 1 translation · Change 1 translation")).toBeInTheDocument()
     expect(screen.getByText("Committed")).toBeInTheDocument()
   })
 
@@ -677,6 +677,13 @@ describe("testimonyEntriesFor", () => {
 // ───────────────────────────────────────────────────────────────────────────
 
 describe("changeset status helpers (P1 §1)", () => {
+  it("takes every status word from the catalog (AQU-3025)", () => {
+    const statuses = ["committing", "committed", "discarded", "stale", "superseded", "expired", "staged"]
+    for (const status of statuses) {
+      expect(changesetStatusLabel((key) => key, status, false)).toMatch(/^agent\.changeset\.status/)
+    }
+  })
+
   it("gives superseded its own label — never stale's", () => {
     expect(changesetStatusLabel(standaloneT, "superseded", false)).toBe("Already done")
     expect(changesetStatusLabel(standaloneT, "stale", false)).toBe("Stale")

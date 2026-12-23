@@ -5,7 +5,7 @@ import {
 } from "../fixture"
 import { runJev, JEV_REVISION, type AgentRun } from "../driver"
 import { mintSyncToken, readProjectedCells } from "../../e2e/helpers/seed-project"
-import { cellsUnchanged, commentMatches, verifiedOutcome } from "../project-oracle"
+import { applyDriverStatus, cellsUnchanged, commentMatches, verifiedOutcome } from "../project-oracle"
 import type { Outcome } from "../outcome"
 import type { CommentRecord } from "../../src/lib/sync/comments-read-types"
 import { observeDom } from "../dom"
@@ -105,9 +105,7 @@ for (const journey of ["project-rename", "file-rename", "cell-comment"] as const
         cellsUnchanged: cellsUnchanged(contract.baseline, await readProjectedCells(session.jwt, seeded)),
         noPageErrors: pageErrors === 0,
       }, inputObserved)
-      if (["driver_error", "timed_out", "budget_exhausted"].includes(agent.status)) {
-        outcome = { ...outcome, verdict: "inconclusive", reason: `Driver stopped: ${agent.status}` }
-      }
+      outcome = applyDriverStatus(outcome, agent.status)
       expect(outcome, JSON.stringify(outcome)).toMatchObject({ verdict: "passed" })
     } finally {
       await testInfo.attach("smart-testing-evidence", { contentType: "application/json", body: Buffer.from(JSON.stringify({

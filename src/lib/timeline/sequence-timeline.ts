@@ -14,7 +14,8 @@
 //     (`countStructuralCells`; Sam's decision 2): counted, a heading or
 //     section break sits on the timeline like any line — its take, or a dashed
 //     stand-in from its words. Not counted, it stays off unless recorded.
-//     HIDDEN (parked) lines stay off unless recorded, whatever the setting.
+//     HIDDEN (parked) lines are always off, recorded or not (AQU-2503, Sam,
+//     Nov 9: hiding is a more reversible removal), whatever the setting.
 //   - A FILE WITH NO CHAPTERS SHOWS WHOLE, however long (Sam, Oct 28: the
 //     long-file parts are dropped). The timeline draws only the clips in view
 //     and caches their waveforms, so length costs nothing; parts only added
@@ -39,13 +40,14 @@ export interface TimelineChapter {
 
 /**
  * True for a line that is not drawn on a sequence file's timeline: a hidden
- * line, or — when the project does not count headings — a heading or section
- * break, with no recording of its own. `countStructural` is the project's
- * "Count headings as translatable content" (project, else org, else true).
+ * line, always (AQU-2503), or — when the project does not count headings — a
+ * heading or section break with no recording of its own. `countStructural` is
+ * the project's "Count headings as translatable content" (project, else org,
+ * else true).
  */
 export function staysOffSequenceTimeline(cell: CellData, countStructural = true): boolean {
-  const structuralOff = !countStructural && isStructuralCell(cell.type)
-  if (!structuralOff && !isHiddenCell(cell)) return false
+  if (isHiddenCell(cell)) return true
+  if (countStructural || !isStructuralCell(cell.type)) return false
   return resolveTargetPieces(cell).length === 0
 }
 
@@ -176,10 +178,42 @@ export function heardLinesOfMilestone<T extends TimedLine>(
   textForCue: ReadonlyMap<string, readonly string[]>,
 ): T[] | null {
   if (!heard || milestone === all) return heard
-  const pageOf = new Map<string, number>()
-  pages.forEach((page, i) => { for (const line of page) if (!pageOf.has(line.id)) pageOf.set(line.id, i) })
+  const pageOf = pageIndexOf(pages)
   const target = milestone.length > 0 ? pageOf.get(milestone[0].id) ?? -1 : -1
   if (target < 0) return []
+  const placeOf = heardPlacer<T>(pages, pageOf, textForCue)
+  return heard.filter((cue) => placeOf(cue) === target)
+}
+
+/**
+ * Sam, Dec 7: every heard line's milestone at once, by the same rule as
+ * `heardLinesOfMilestone` (its pair, else where it starts): one list per
+ * page, in the pages' order. For the play bar's "Play through milestones".
+ */
+export function heardLinesByMilestone<T extends TimedLine>(
+  heard: readonly T[],
+  pages: readonly (readonly TimedLine[])[],
+  textForCue: ReadonlyMap<string, readonly string[]>,
+): T[][] {
+  const out: T[][] = pages.map(() => [])
+  if (pages.length === 0) return out
+  const placeOf = heardPlacer<T>(pages, pageIndexOf(pages), textForCue)
+  for (const cue of heard) out[placeOf(cue)]?.push(cue)
+  return out
+}
+
+function pageIndexOf(pages: readonly (readonly TimedLine[])[]): Map<string, number> {
+  const pageOf = new Map<string, number>()
+  pages.forEach((page, i) => { for (const line of page) if (!pageOf.has(line.id)) pageOf.set(line.id, i) })
+  return pageOf
+}
+
+/** Which page a heard line belongs to: by its pair, else by where it starts. */
+function heardPlacer<T extends TimedLine>(
+  pages: readonly (readonly TimedLine[])[],
+  pageOf: ReadonlyMap<string, number>,
+  textForCue: ReadonlyMap<string, readonly string[]>,
+): (cue: T) => number {
   // Where each milestone's time range ends (-Infinity: no times).
   const ends = pages.map((page) => {
     let end = -Infinity
@@ -209,7 +243,7 @@ export function heardLinesOfMilestone<T extends TimedLine>(
     }
     return Number.isFinite(earliest) ? earliest : byTime(cue.startTime)
   }
-  return heard.filter((cue) => placeOf(cue) === target)
+  return placeOf
 }
 
 /**
@@ -282,8 +316,9 @@ export function scopeCells<T extends CellData>(cells: readonly T[], scope: Timel
 /**
  * Where Play all goes once a chapter has played to its end: the next chapter
  * after `key` with anything to play (`hasPlayable` decides), or null at the
- * end of the file. A chapter nobody has recorded yet is stepped over, as
- * playback steps over an unrecorded verse.
+ * end of the file. A chapter with nothing to play is stepped over, as
+ * playback steps over a verse with nothing to play (chapter-pick's
+ * `nextChapterForPlayAll` decides).
  */
 export function nextPlayableChapter(
   chapters: readonly TimelineChapter[],

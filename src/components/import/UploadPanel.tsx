@@ -20,6 +20,7 @@ import { detectParatextProject, type ProjectEntry } from "@/lib/parsers/paratext
 import { detectCollisions, type CollisionResult } from "@/lib/import-collision"
 import { IMPORT_FAILED } from "@/lib/event-names"
 import type { CollisionResolution } from "./import-dialog-types"
+import { errorText } from "@/lib/errors/user-error"
 
 interface UploadPanelProps {
   /**
@@ -239,7 +240,7 @@ export function UploadPanel({ variant = "upload", projectId, username, sourceLan
             file_exts: fileExts(list),
             error_message: err instanceof Error ? err.message : String(err),
           })
-          setError(err instanceof Error ? err.message : t("importExport.upload.parseFailed"))
+          setError(errorText(err, t("importExport.upload.parseFailed")))
           setImporting(false)
           setPhase("")
           return
@@ -285,7 +286,7 @@ export function UploadPanel({ variant = "upload", projectId, username, sourceLan
           await onImported(checkpoint.refs, undefined, checkpoint.skipped)
           finalizationCheckpointRef.current = null
         } catch (err) {
-          const message = err instanceof Error ? err.message : t("importExport.upload.finalizationFailed")
+          const message = errorText(err, t("importExport.upload.finalizationFailed"))
           setError(message)
           onCommitError?.(message)
         } finally {
@@ -366,13 +367,13 @@ export function UploadPanel({ variant = "upload", projectId, username, sourceLan
         await onImported(allRefs, undefined, skipped)
         finalizationCheckpointRef.current = null
       } catch (err) {
-        const message = err instanceof Error ? err.message : t("importExport.errors.importFailed")
+        const message = errorText(err, t("importExport.errors.importFailed"))
         analytics.captureException(err, { import_stage: "upload", project_id: projectId, file_exts: fileExts(list) })
         analytics.capture(IMPORT_FAILED, {
           import_stage: "upload",
           project_id: projectId,
           file_exts: fileExts(list),
-          error_message: message,
+          error_message: err instanceof Error ? err.message : String(err),
         })
         if (allRefs.length > 0 && !handoffAttempted) {
           const failedAndUnattempted = [
@@ -391,7 +392,7 @@ export function UploadPanel({ variant = "upload", projectId, username, sourceLan
             } catch (castError) {
               failedAndUnattempted.push({
                 book: t("importExport.upload.castAssignmentsLabel"),
-                reason: castError instanceof Error ? castError.message : String(castError),
+                reason: errorText(castError),
               })
             }
           }
@@ -408,7 +409,7 @@ export function UploadPanel({ variant = "upload", projectId, username, sourceLan
             await onImported(allRefs, undefined, failedAndUnattempted)
             finalizationCheckpointRef.current = null
           } catch (handoffError) {
-            const handoffMessage = handoffError instanceof Error ? handoffError.message : t("importExport.upload.finalizationFailed")
+            const handoffMessage = errorText(handoffError, t("importExport.upload.finalizationFailed"))
             setError(handoffMessage)
             onCommitError?.(handoffMessage)
           }

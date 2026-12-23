@@ -64,7 +64,7 @@ export function ParatextBookPage() {
         <div className="flex h-full min-h-0 flex-col">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-3">
             <div className="flex min-w-0 items-center gap-2">
-              <Button variant="ghost" size="icon-sm" nativeButton={false} aria-label={t("paratextBridge.book.back")} render={<Link to={projectPage} />}><ArrowLeft /></Button>
+              <Button variant="ghost" size="icon-sm" nativeButton={false} aria-label={t("paratextBridge.book.back")} render={<Link to={projectPage} />}><ArrowLeft className="rtl:-scale-x-100" /></Button>
               <h1 className="truncate text-base font-semibold">{title}</h1>
               {project ? <Badge variant="outline">{project.settings.name}</Badge> : null}
               <Badge variant="secondary">{t("paratextBridge.book.readOnly")}</Badge>

@@ -16,21 +16,54 @@ import { defineNamespace, plural } from "./types"
 export const projectSettings = defineNamespace({
   keys: {
     "projectSettings.published.flagLabel": "Public Bible links (experimental)",
-    "projectSettings.published.flagDescription": "Publish one translated book so that anyone with the link can read it in Seed Bible. This applies to the whole project. Turning it off stops every link until you turn it on again.",
+    "projectSettings.published.flagDescription": "Publish translated Scripture so that anyone with the link can read it in Seed Bible. This applies to the whole project. Turning it off stops every link until you turn it on again.",
     "projectSettings.published.title": "Public Bible links",
-    "projectSettings.published.warning": "Anyone with the link can read the translation, including drafts and verses nobody has approved. New edits appear there straight away. Seed Bible also receives the link. The source text is not published.",
+    "projectSettings.published.warning": "Anyone with the link can read the translation. Unless you publish approved verses only, that includes drafts and verses nobody has approved. Changes appear there straight away. Seed Bible also receives the link. The source text is not published.",
     "projectSettings.published.loading": "Loading files…",
     "projectSettings.published.file": "File",
     "projectSettings.published.filePlaceholder": "Choose a file",
     "projectSettings.published.languagePlaceholder": "Choose a language",
     "projectSettings.published.name": "Bible name",
     "projectSettings.published.nameHelp": "Readers see this name in Seed Bible.",
+    "projectSettings.published.approvedOnly": "Approved verses only",
+    "projectSettings.published.approvedOnlyHelp": "Verses without the approvals this project asks for are left out. If an approved verse is edited, it leaves the link until it is approved again.",
+    "projectSettings.published.allVerses": "All verses, approved or not",
+    "projectSettings.published.license": "License",
+    "projectSettings.published.licenseNone": "Not stated",
+    "projectSettings.published.licenseCc0": "CC0 1.0: anyone can use it for anything",
+    "projectSettings.published.licenseCcBy": "CC BY 4.0: anyone can share and change it if they give credit",
+    "projectSettings.published.licenseCcBySa": "CC BY-SA 4.0: anyone can share and change it if they give credit and keep this license",
+    "projectSettings.published.licenseCcByNcNd": "CC BY-NC-ND 4.0: anyone can share it unchanged if they give credit and do not sell it",
     "projectSettings.published.publish": "Publish",
     "projectSettings.published.urlLabel": "Seed Bible link for {name}",
     "projectSettings.published.copy": "Copy link",
     "projectSettings.published.copied": "Copied",
     "projectSettings.published.copyFailed": "The link could not be copied. Select it and copy it yourself.",
     "projectSettings.published.open": "Open in Seed Bible",
+    "projectSettings.published.entire": "Entire Bible",
+    "projectSettings.published.choose": "Select books",
+    "projectSettings.published.scope": "Include all current and future translated Scripture files in this language.",
+    "projectSettings.published.upgrade": "Upgrade to entire Bible",
+    "projectSettings.published.confirmUpgrade": "Make all current and future translated books public through this existing link?",
+    "projectSettings.published.loads": "Show chapter and verse loads",
+    "projectSettings.published.proxy": "Counts include prefetches and repeat requests. Cached readings may never reach Aquilla. These totals cannot tell us how many people read a verse.",
+    "projectSettings.published.chaptersServed": "Chapters served",
+    "projectSettings.published.versesServed": "Verses served",
+    "projectSettings.published.connecting": "Connecting to Seed Bible…",
+    "projectSettings.published.connectFailed": "Could not connect to Seed Bible. Cancel and try again.",
+    "projectSettings.published.email": "Email for your Seed Bible account",
+    "projectSettings.published.code": "Verification code from your email",
+    "projectSettings.published.terms": "I accept the CasualOS terms of service",
+    "projectSettings.published.retryLogin": "Check your details and try again.",
+    "projectSettings.published.sendCode": "Send verification code",
+    "projectSettings.published.verify": "Verify and create review link",
+    "projectSettings.published.cancel": "Cancel",
+    "projectSettings.published.review": "Create or show review link",
+    "projectSettings.published.shared": "Only share this review link with trusted reviewers. Anyone with it can read and change shared notes. Stopping publication does not erase the shared record.",
+    "projectSettings.published.fetchNotes": "Import new verse notes as comments every 30 seconds while this panel is open",
+    "projectSettings.published.queued": "Notes queued for sync",
+    "projectSettings.published.reviewLink": "Shared review link",
+    "projectSettings.published.more": "Show more verses",
     "projectSettings.published.stop": "Stop publishing",
     "projectSettings.published.signIn": "Sign in to publish.",
     "projectSettings.published.failed": "Something went wrong. Try again.",
@@ -90,6 +123,16 @@ export const projectSettings = defineNamespace({
     "projectSettings.checking.pressPlay": "Press Play to continue listening.",
     "projectSettings.checking.end": "You have reached the end of the recordings.",
     "projectSettings.checking.openFailed": "Could not open this link.",
+    "projectSettings.checking.unavailable": "Checking is temporarily unavailable. Please try again.",
+    "projectSettings.checking.linkUnavailable": "This checking link is unavailable.",
+    "projectSettings.checking.tooManyAttempts": "Too many attempts. Try again in 15 minutes.",
+    "projectSettings.checking.tooMuchFeedback": "Too much feedback at once. Try again in 15 minutes.",
+    "projectSettings.checking.nameOrPinInvalid": "Enter your name and the PIN, if supplied.",
+    "projectSettings.checking.listenOnlyLink": "This link allows listening only.",
+    "projectSettings.checking.passageUnavailable": "This passage is no longer available.",
+    "projectSettings.checking.selectionUnavailable": "Some selected passages are no longer available.",
+    "projectSettings.checking.selectionInvalid": "Select 1–2000 units, a title, a role, and an optional 4–12 digit PIN.",
+    "projectSettings.checking.leadRequired": "Project Lead access is required to share checking links.",
     "projectSettings.checking.syncing": "Feedback saved on this device. Syncing…",
     "projectSettings.checking.saveFailed": "Could not save feedback.",
     "projectSettings.checking.pendingFeedback": "Feedback stays on this device until it can sync. {reason}",
@@ -399,9 +442,9 @@ export const projectSettings = defineNamespace({
       "Puts buttons on each row to insert or remove cells. Removing one also removes its " +
       "translations, recordings and comments. Whoever this allows can remove any cell, " +
       "including cells that came in with an imported file.",
-    // Open-dropdown option text for the cell-editing floor select. FLOOR_LABEL
+    // Open-dropdown option text for the cell-editing floor select. floorLabel()
     // (src/pages/settings/constants.ts) supplies the shorter closed-trigger
-    // word for each rung; "No one" is not a role, so it has no FLOOR_LABEL
+    // word for each rung; "No one" is not a role, so it has no short
     // entry and shows this string in both places. AQU-1068 (Matthew's review):
     // these were bespoke phrases ("Maintainers and project leads", "Anyone who
     // can edit") and are now the product's standard ladder, so a project admin
@@ -1363,6 +1406,8 @@ export const projectSettings = defineNamespace({
       "This removes {username}'s direct {role} membership on this project. Access through the organization, a team, or as the project creator stays.",
     "projectSettings.members.revokeAllAccess": "Revoke all access…",
     "projectSettings.members.noActionsAvailable": "No actions available",
+    "projectSettings.members.emptyTable": "No members yet. Add someone to grant project access.",
+    "projectSettings.members.emptyFilter": "No members match this filter.",
     "projectSettings.members.roleChangeNeedsRole":
       "{role} or higher can change member roles",
     "projectSettings.members.roleChangeOutranked":
@@ -1729,6 +1774,22 @@ export const projectSettings = defineNamespace({
     "projectSettings.inherit.field.systemPrompt": "Instructions",
     "projectSettings.inherit.fromUpstream": "from {upstream}",
     "projectSettings.inherit.detach": "Detach",
+    // AQU-3025
+    "projectSettings.monday.wizardPushedItems": plural({ one: "Pushed {count} item.", other: "Pushed {count} items." }, "count"),
+    "projectSettings.monday.wizardPushed": "Pushed this project's progress.",
+    "projectSettings.monday.wizardPushFailed": "The first push didn't go through.",
+    "projectSettings.monday.wizardLinkedPushFailed": "Linked, but the first push failed: {reason} You can retry with Sync now.",
+    "projectSettings.monday.wizardDoneTitle": "Monday.com is set up",
+    "projectSettings.monday.wizardIntroTitle": "Set up Monday.com with AI",
+    "projectSettings.monday.wizardSyncsToBoard": "This project now syncs to {board}.",
+    "projectSettings.monday.wizardSyncs": "This project now syncs to Monday.",
+    "projectSettings.monday.wizardScan": "Scan and propose",
+    "projectSettings.monday.wizardConnectAndScan": "Connect and scan",
+    "projectSettings.monday.syncPushedItems": plural({ one: "Pushed to Monday ({count} item).", other: "Pushed to Monday ({count} items)." }, "count"),
+    "projectSettings.monday.syncPushed": "Pushed to Monday.",
+    "projectSettings.monday.syncFailed": "Sync failed.",
+    "projectSettings.monday.syncFailedReason": "Sync failed: {reason}",
+    "projectSettings.monday.saveMapping": "Save mapping",
   },
   context: {
     _context: {
@@ -3079,6 +3140,12 @@ export const projectSettings = defineNamespace({
           "when the viewer may manage membership in general but not THIS member, whose " +
           "current role is at or above the viewer's own.",
       },
+      "projectSettings.members.emptyTable": {
+        description: "Shown in the empty project members table.",
+      },
+      "projectSettings.members.emptyFilter": {
+        description: "Shown in the project members table when the chosen filter leaves nobody.",
+      },
       "projectSettings.create.upstreamProjectSearchAriaLabel": {
         description:
           "Accessible name of the search box inside the Create New Project dialog's " +
@@ -3609,9 +3676,72 @@ export const projectSettings = defineNamespace({
           "Label of the switch that sets the project-wide default for ignoring vowel marks/accents " +
           "when matching terms, absent a per-concept override.",
       },
+      "projectSettings.published.approvedOnly": { description: "Checkbox when making a public link, ticked by default. Also shown under a link that has it. The link leaves out every verse the team has not approved." },
+      "projectSettings.published.approvedOnlyHelp": { description: "Help text under the Approved verses only checkbox." },
+      "projectSettings.published.allVerses": { description: "Shown under a public link that is not limited to approved verses." },
+      "projectSettings.published.license": { description: "Label of the list where the publisher picks the license readers see for a public link. Also shown before the chosen license under each link." },
+      "projectSettings.published.licenseNone": { description: "Choice in the license list, picked by default. The link then says nothing about a license." },
+      "projectSettings.published.licenseCc0": { description: "Choice in the license list. Keep the license name CC0 1.0 as it is." },
+      "projectSettings.published.licenseCcBy": { description: "Choice in the license list. Keep the license name CC BY 4.0 as it is." },
+      "projectSettings.published.licenseCcBySa": { description: "Choice in the license list. Keep the license name CC BY-SA 4.0 as it is." },
+      "projectSettings.published.licenseCcByNcNd": { description: "Choice in the license list. Keep the license name CC BY-NC-ND 4.0 as it is." },
+      "projectSettings.published.entire": { description: "Seed Bible publication settings. Entire Bible" },
+      "projectSettings.published.choose": { description: "Seed Bible publication settings. Select books" },
+      "projectSettings.published.scope": { description: "Seed Bible publication settings. Include all current and future translated Scripture files in this language." },
+      "projectSettings.published.upgrade": { description: "Seed Bible publication settings. Upgrade to entire Bible" },
+      "projectSettings.published.confirmUpgrade": { description: "Seed Bible publication settings. Make all current and future translated books public through this existing link?" },
+      "projectSettings.published.loads": { description: "Seed Bible publication settings. Show chapter and verse loads" },
+      "projectSettings.published.proxy": { description: "Seed Bible publication settings. Counts include prefetches and repeat requests. Cached readings may never reach Aquilla. These totals cannot tell us how many people read a verse." },
+      "projectSettings.published.chaptersServed": { description: "Seed Bible publication settings. Chapters served" },
+      "projectSettings.published.versesServed": { description: "Seed Bible publication settings. Verses served" },
+      "projectSettings.published.connecting": { description: "Publisher sign-in to create a shared review record on Seed Bible. Connecting to Seed Bible…" },
+      "projectSettings.published.connectFailed": { description: "Publisher sign-in to create a shared review record on Seed Bible. Could not connect to Seed Bible. Cancel and try again." },
+      "projectSettings.published.email": { description: "Publisher sign-in to create a shared review record on Seed Bible. Email for your Seed Bible account" },
+      "projectSettings.published.code": { description: "Publisher sign-in to create a shared review record on Seed Bible. Verification code from your email" },
+      "projectSettings.published.terms": { description: "Publisher sign-in to create a shared review record on Seed Bible. I accept the CasualOS terms of service" },
+      "projectSettings.published.retryLogin": { description: "Publisher sign-in to create a shared review record on Seed Bible. Check your details and try again." },
+      "projectSettings.published.sendCode": { description: "Publisher sign-in to create a shared review record on Seed Bible. Send verification code" },
+      "projectSettings.published.verify": { description: "Publisher sign-in to create a shared review record on Seed Bible. Verify and create review link" },
+      "projectSettings.published.cancel": { description: "Publisher sign-in to create a shared review record on Seed Bible. Cancel" },
+      "projectSettings.published.review": { description: "Seed Bible publication settings. Create or show review link" },
+      "projectSettings.published.shared": { description: "Seed Bible publication settings. Only share this review link with trusted reviewers. Anyone with it can read and change shared notes. Stopping publication does not erase the shared record." },
+      "projectSettings.published.fetchNotes": { description: "Seed Bible publication settings. Import new verse notes as comments every 30 seconds while this panel is open" },
+      "projectSettings.published.queued": { description: "Seed Bible publication settings. Notes queued for sync" },
+      "projectSettings.published.reviewLink": { description: "Seed Bible publication settings. Shared review link" },
+      "projectSettings.published.more": { description: "Seed Bible publication settings. Show more verses" },
       "projectSettings.published.urlLabel": {
         description: "Accessible label of the read-only box holding a public link to a translation.",
         placeholders: { name: "The name the user gave the published Bible." },
+      },
+      "projectSettings.checking.unavailable": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the server fails for a reason of its own.",
+      },
+      "projectSettings.checking.linkUnavailable": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the link has expired or was turned off, or the PIN is wrong. It must not say which.",
+      },
+      "projectSettings.checking.tooManyAttempts": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the link was opened too many times in a short while.",
+      },
+      "projectSettings.checking.tooMuchFeedback": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when too many comments were sent through the link in a short while.",
+      },
+      "projectSettings.checking.nameOrPinInvalid": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the name is missing or the PIN is not 4 to 12 digits.",
+      },
+      "projectSettings.checking.listenOnlyLink": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when they send a comment through a link that does not allow comments.",
+      },
+      "projectSettings.checking.passageUnavailable": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the passage they comment on was deleted.",
+      },
+      "projectSettings.checking.selectionUnavailable": {
+        description: "Error when a project lead creates a checking link and a chosen passage was deleted meanwhile.",
+      },
+      "projectSettings.checking.selectionInvalid": {
+        description: "Error when a project lead creates a checking link with something missing. A unit is one passage.",
+      },
+      "projectSettings.checking.leadRequired": {
+        description: "Error on the checking links panel for someone whose role is below Project Lead, a role name.",
       },
       "projectSettings.checking.position": {
         description: "Progress line on the community checking guest page, showing which passage is open out of all passages in the link.",
@@ -3802,6 +3932,22 @@ export const projectSettings = defineNamespace({
         description: "Section heading in Project Settings → Integrations for linking a local folder on this computer to watch source files and write back translations.",
         maxLength: 32,
       },
+      // AQU-3025
+      "projectSettings.monday.wizardPushedItems": { description: "Result of the first sync at the end of the Monday.com setup. An item is a row on a Monday.com board.", placeholders: { count: "How many Monday.com items were updated." } },
+      "projectSettings.monday.wizardPushed": { description: "The same result when the number of items is not known." },
+      "projectSettings.monday.wizardPushFailed": { description: "Reason used in projectSettings.monday.wizardLinkedPushFailed when Monday.com gave none." },
+      "projectSettings.monday.wizardLinkedPushFailed": { description: "Warning at the end of the Monday.com setup. 'Sync now' is a button on the settings page.", placeholders: { reason: "What went wrong, a full sentence." } },
+      "projectSettings.monday.wizardDoneTitle": { description: "Heading of the last step of the Monday.com setup when all went well." },
+      "projectSettings.monday.wizardIntroTitle": { description: "Heading of the first step of the Monday.com setup. Imperative." },
+      "projectSettings.monday.wizardSyncsToBoard": { description: "First sentence of the last step of the Monday.com setup.", placeholders: { board: "The Monday.com board's name." } },
+      "projectSettings.monday.wizardSyncs": { description: "The same sentence when the board's name is not known. Monday is the product Monday.com, not the weekday." },
+      "projectSettings.monday.wizardScan": { description: "Button that starts the Monday.com setup: the AI reads the boards and proposes a setup. Imperative.", maxLength: 32 },
+      "projectSettings.monday.wizardConnectAndScan": { description: "The same button when Monday.com is not connected yet. Imperative.", maxLength: 32 },
+      "projectSettings.monday.syncPushedItems": { description: "Result after syncing to Monday.com. Monday is the product, not the weekday.", placeholders: { count: "How many Monday.com items were updated." } },
+      "projectSettings.monday.syncPushed": { description: "The same result when the number of items is not known." },
+      "projectSettings.monday.syncFailed": { description: "Result after syncing to Monday.com failed and gave no reason." },
+      "projectSettings.monday.syncFailedReason": { description: "Result after syncing to Monday.com failed.", placeholders: { reason: "What went wrong." } },
+      "projectSettings.monday.saveMapping": { description: "Button that saves which board column holds which project figure. Imperative.", maxLength: 24 },
     },
   },
   surfaces: [],

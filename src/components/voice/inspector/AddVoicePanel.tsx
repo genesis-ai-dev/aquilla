@@ -207,7 +207,7 @@ export function AddVoicePanel({
       <div className="space-y-2.5 border-b p-3">
         <div className="flex items-center gap-2">
           <Button type="button" variant="outline" size="icon-sm" aria-label={t("audio.inspector.backToVoices")} onClick={onBack}>
-            <ArrowLeft />
+            <ArrowLeft className="rtl:-scale-x-100" />
           </Button>
           <h2 className="text-sm font-semibold">{t("audio.addVoice.title")}</h2>
         </div>

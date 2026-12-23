@@ -74,7 +74,8 @@ CREATE TABLE organizations (
     created_at    TIMESTAMPTZ DEFAULT now(),
     updated_at    TIMESTAMPTZ DEFAULT now(),
     legacy_uuid   TEXT,
-    billing_scope TEXT CHECK (billing_scope IN ('personal', 'team'))
+    billing_scope TEXT CHECK (billing_scope IN ('personal', 'team')),
+    image_key     TEXT
 );
 
 CREATE TABLE org_members (
@@ -969,6 +970,11 @@ CREATE TABLE cells (
     -- and survives both. Nothing is deleted — text, translations, recordings,
     -- comments and validations all come back untouched on show.
     hidden_at         BIGINT,
+    -- COMEANDSEE slice 2 (migration 0221): on a Dub line, the exact text the
+    -- last Pull linked text put there (`pulled_from.text` on the commit).
+    -- Cleared when the line is emptied; kept across a person's edits, so the
+    -- app can tell "the subtitle changed" from "you edited it". NULL elsewhere.
+    pulled_text       TEXT,
     -- Replaces SQLite FTS5. Maintained automatically; no triggers needed.
     value_tsv         tsvector GENERATED ALWAYS AS (to_tsvector('simple', value)) STORED,
     -- Identity is lane_id (AQU-1420). The projection target_lang column was
@@ -1996,6 +2002,11 @@ CREATE TABLE IF NOT EXISTS api_credentials (
     project_id   TEXT,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at   TIMESTAMPTZ,
+    acknowledged_at TIMESTAMPTZ,
+    advance_dismissed_days SMALLINT,
+    expiry_dismissed_at TIMESTAMPTZ,
+    expiry_failed_at TIMESTAMPTZ,
+    reminder_days SMALLINT,
     last_used_at TIMESTAMPTZ,
     revoked_at   TIMESTAMPTZ,
     -- AQU-1180 (0091): opt-IN human identity. Default false — an agent token
@@ -2022,6 +2033,17 @@ CREATE TABLE IF NOT EXISTS api_credentials (
     CONSTRAINT api_credentials_org_ids_array CHECK (org_ids IS NULL OR
       (jsonb_typeof(org_ids) = 'array' AND org_id IS NULL AND project_id IS NULL))
 );
+-- One delivery lease and daily dismissal per token owner, independent of
+-- how many tokens are due. Calendar dates use UTC.
+CREATE TABLE IF NOT EXISTS token_reminder_state (
+    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    sent_on DATE,
+    retry_at TIMESTAMPTZ,
+    dismissed_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_credentials_reminders ON api_credentials(expires_at)
+  WHERE revoked_at IS NULL AND expires_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_api_credentials_user ON api_credentials(user_id);
 CREATE INDEX IF NOT EXISTS idx_api_credentials_token_hash ON api_credentials(token_hash);
 
@@ -3372,14 +3394,14 @@ CREATE TABLE IF NOT EXISTS checking_links (
 CREATE INDEX IF NOT EXISTS checking_links_project ON checking_links(project_id);
 
 -- 0229_published_bibles.sql
--- Prototype: one translated file served publicly in the Free Use Bible API
--- format, so Seed Bible can open it. Rows are credentials (the token is the
--- public address) and confer no project membership. The route is off unless
+-- Migration 0234 allows a publication to span multiple files. Keep file_id
+-- nullable here because the drift check reads this declaration directly.
+-- The public token grants no project membership. The route is off unless
 -- PUBLISHED_BIBLES_ENABLED is "true" (sync-worker/src/published/route.ts).
 CREATE TABLE IF NOT EXISTS published_bibles (
   token TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  file_id TEXT NOT NULL,
+  file_id TEXT,
   lane_id TEXT NOT NULL,
   created_by BIGINT NOT NULL REFERENCES users(id),
   name TEXT NOT NULL,
@@ -3607,3 +3629,46 @@ CREATE INDEX IF NOT EXISTS idx_org_file_project_uses_org
 
 CREATE INDEX IF NOT EXISTS idx_org_file_project_uses_project
     ON org_file_project_uses (project_id);
+-- AQU-3003. NULL selection follows the project. Preserve every legacy scope.
+ALTER TABLE published_bibles ALTER COLUMN file_id DROP NOT NULL;
+ALTER TABLE published_bibles ADD COLUMN IF NOT EXISTS selection JSONB;
+ALTER TABLE published_bibles ADD COLUMN IF NOT EXISTS annotation_key TEXT;
+UPDATE published_bibles SET selection = jsonb_build_array(file_id)
+  WHERE file_id IS NOT NULL AND selection IS NULL;
+
+-- Cache only the table of contents. Text stays in the live projection.
+CREATE TABLE IF NOT EXISTS published_book_index (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  lane_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  books JSONB NOT NULL,
+  PRIMARY KEY (project_id, lane_id, file_id)
+);
+
+-- One increment per chapter response. Store the exact set of verse numbers
+-- returned so a newly translated verse never inherits earlier loads.
+CREATE TABLE IF NOT EXISTS published_chapter_loads (
+  token TEXT NOT NULL REFERENCES published_bibles(token) ON DELETE CASCADE,
+  book TEXT NOT NULL,
+  chapter INTEGER NOT NULL,
+  verses TEXT NOT NULL,
+  loads BIGINT NOT NULL DEFAULT 1,
+  PRIMARY KEY (token, book, chapter, verses)
+);
+-- A published link can be limited to approved verses and can carry a licence.
+-- FALSE and NULL ("not stated") leave every existing link as it was.
+ALTER TABLE published_bibles ADD COLUMN IF NOT EXISTS approved_only BOOLEAN NOT NULL DEFAULT FALSE;
+-- A key from src/lib/published/licences.ts, or NULL when none was stated.
+ALTER TABLE published_bibles ADD COLUMN IF NOT EXISTS license TEXT;
+
+-- published_book_index for links limited to approved verses. A separate table,
+-- because the worker already running still upserts on that table's primary key.
+CREATE TABLE IF NOT EXISTS published_approved_book_index (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  lane_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  books JSONB NOT NULL,
+  PRIMARY KEY (project_id, lane_id, file_id)
+);

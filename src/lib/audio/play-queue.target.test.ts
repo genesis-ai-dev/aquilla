@@ -9,6 +9,8 @@ import { overlayKey, planEarlyDub, planTargetOverlay } from "./play-queue"
 import { RECORDING_SLOT, slotAudible } from "@/lib/timeline/track-slots"
 import type { CellData } from "@/hooks/useCells"
 
+// (AQU-2501, stage 3: pure planners — nothing here plays, on a player or from memory.)
+
 const NONE: ReadonlySet<string> = new Set()
 /**
  * The "already sounding" set.

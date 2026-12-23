@@ -352,13 +352,13 @@ describe("the timing note", () => {
 // their AUDIO_ONLY file — it gets the same warning, choice and conversion as
 // every other VTT import.
 describe("times written as frame numbers in hundredths (AQU-2197)", () => {
-  it("warns and imports the times converted at the suggested 24 fps", async () => {
+  it("warns and imports the times converted at the suggested 23.976 fps", async () => {
     const { onConfirm } = await pick(framesAsHundredthsVtt(), { existingCues: undefined, onReconcile: undefined })
     expect(screen.getByTestId("frames-as-hundredths")).toHaveTextContent(/frame numbers written as hundredths/)
     fireEvent.click(screen.getByTestId("import-audio-vtt-confirm"))
     const cue = onConfirm.mock.calls[0][0].cues.find((c: { original: string }) => c.original === SAMPLE_CUE.text)
-    expect(cue.start).toBeCloseTo(SAMPLE_CUE.startAt24, 6)
-    expect(cue.end).toBeCloseTo(SAMPLE_CUE.endAt24, 6)
+    expect(cue.start).toBeCloseTo(SAMPLE_CUE.startAt23976, 6)
+    expect(cue.end).toBeCloseTo(SAMPLE_CUE.endAt23976, 6)
   })
 
   it("imports the times as they are when the person keeps them", async () => {

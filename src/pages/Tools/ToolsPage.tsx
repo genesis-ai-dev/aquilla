@@ -34,6 +34,7 @@ import { requestPanelOnArrival } from "@/lib/tools/panel-handoff"
 import { grantableAtInstall } from "@/lib/tools/permissions"
 import { installTool, listTools, removeTool, setToolGrant, type ToolSummary } from "@/lib/tools/tools-api"
 import type { ToolScope } from "../../../shared/tools/manifest"
+import { errorText } from "@/lib/errors/user-error"
 
 type Sheet = { kind: "permissions" | "activity" | "copy" | "review"; toolId: string } | null
 
@@ -72,7 +73,7 @@ export function ToolsPage() {
       setError(null)
       mounts?.refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mounts.refresh is stable per project
   }, [jwt, projectId])
@@ -116,7 +117,7 @@ export function ToolsPage() {
       }
       navigate(postInstallTarget(projectId, tool.id, tool.manifest, { where, fileId: returnFileId }))
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     } finally {
       setAdding(false)
     }
@@ -153,7 +154,7 @@ export function ToolsPage() {
     <div className="solid-primary mx-auto flex w-full max-w-3xl flex-col gap-12 px-4 pt-5 pb-16 sm:px-6">
       <header className="flex items-center gap-2">
         <Button variant="ghost" size="icon-sm" aria-label={t("extensions.backToEditor")} render={<Link to={returnFileId ? `/project/${projectId}/editor/file/${returnFileId}` : `/project/${projectId}/editor`} />}>
-          <ArrowLeft className="size-4" aria-hidden />
+          <ArrowLeft className="size-4 rtl:-scale-x-100" aria-hidden />
         </Button>
         <h1 className="flex min-w-0 items-baseline gap-2 text-sm font-semibold">
           <ExtensionMarker iconOnly className="self-center" />

@@ -461,6 +461,15 @@ describe("lineValidationTakes — takes on more than one track", () => {
     expect(new Set(takes.map((t) => t.label))).toEqual(new Set(["Target audio · Take 1", "Track · Take 1"]))
   })
 
+  // AQU-3025: "Take 1" inside a joined label cannot be translated afterwards.
+  it("words the take's name for the reader before joining it to its track", () => {
+    const { takes } = lineValidationTakes(
+      twoTracks("line-1", "subs"), undefined, {}, policy(), reason, name, track,
+      (label) => label?.replace("Take", "Prise") ?? null,
+    )
+    expect(new Set(takes.map((t) => t.label))).toEqual(new Set(["Target audio · Prise 1", "Track · Prise 1"]))
+  })
+
   it("names a heard line's takes by its words, track and take", () => {
     const heard = twoTracks("cue-a", "cues", "Bring back some bread,")
     const { takes } = lineValidationTakes({ id: "line-1", fileId: "subs" }, [{ cell: heard, hasTake: true }], {}, policy(), reason, name, track)

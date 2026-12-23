@@ -51,9 +51,9 @@ export function OrgProviderSection({ orgSettings }: OrgProviderSectionProps) {
         },
       })
       if (result.kind === "blocked" || result.kind === "forbidden") {
-        setSubmitError("Only org maintainers and owners can set org-level API keys.")
+        setSubmitError(t("settings.providerKeys.forbiddenError"))
       } else if (result.kind === "error") {
-        setSubmitError(result.message ?? "Save failed")
+        setSubmitError(result.message ?? t("settings.structuralCells.saveFailed"))
       }
     },
   })
@@ -108,7 +108,7 @@ export function OrgProviderSection({ orgSettings }: OrgProviderSectionProps) {
                       value={field.state.value}
                       onBlur={field.handleBlur}
                       onChange={(e) => field.handleChange(e.target.value)}
-                      placeholder={canEditOrgKeys ? "Paste Gemini API key…" : currentGeminiKey ? "(set by org admin)" : "(not set)"}
+                      placeholder={t(canEditOrgKeys ? "settings.providerKeys.geminiPlaceholder" : currentGeminiKey ? "settings.providerKeys.setByAdminPlaceholder" : "settings.providerKeys.notSetPlaceholder")}
                       readOnly={!canEditOrgKeys}
                       aria-invalid={invalid}
                       autoComplete="off"
@@ -135,7 +135,7 @@ export function OrgProviderSection({ orgSettings }: OrgProviderSectionProps) {
             <div className="flex gap-2">
               <Button type="submit" form="org-provider-form">
                 {form.state.isSubmitting && <Spinner data-icon="inline-start" />}
-                {form.state.isSubmitting ? "Saving…" : "Save key"}
+                {form.state.isSubmitting ? t("common.saving") : t("onboarding.checklist.aiModels.saveKey")}
               </Button>
               {currentGeminiKey && (
                 <Button

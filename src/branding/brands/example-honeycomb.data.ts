@@ -15,7 +15,7 @@ export const exampleHoneycombData: BrandData = {
   },
   logo: { faviconHref: "/favicon-aquilla.svg" },
   marketing: {
-    onboardingHeadline: "Welcome to Example Honeycomb",
-    onboardingSubhead: "A sample custom-branded translation workspace.",
+    onboardingName: "Example Honeycomb",
+    onboardingSubhead: { text: "A sample custom-branded translation workspace." },
   },
 }

@@ -32,6 +32,7 @@ import {
   utf8ByteLength,
   type SourceArtifactFormat,
 } from "../../../shared/import-contract"
+import { LocalizedError, ServerMessageError } from "@/lib/errors/localized-error"
 
 /** Cells per HTTP request, when they are small. The worker turns each chunk
  *  into bounded multi-row Postgres inserts. A chunk also stops once its JSON
@@ -606,7 +607,7 @@ export async function publishStagedImport(args: PublishStagedImportArgs): Promis
     if (response) {
       if (response.ok) return
       const detail = await response.text().catch(() => "")
-      lastError = new Error(importRefusalMessage("Import publication failed", response.status, detail))
+      lastError = importRefusal("Import publication failed", response.status, detail)
       if (response.status === 401 && attempt < IMPORT_ATTEMPTS - 1) {
         const refreshed = await args.getToken(args.fileId)
         if (refreshed) {
@@ -636,6 +637,15 @@ const FILM_REFUSAL = "invalid linked picture publication"
 export function importRefusalMessage(prefix: string, status: number, detail: string): string {
   if (status === 400 && detail.trim() === FILM_REFUSAL) return t("importExport.errors.filmRefused")
   return `${prefix} (HTTP ${status})${detail ? `: ${detail.slice(0, 200)}` : ""}`
+}
+
+/** The error to throw for it: the film sentence is already the reader's own
+ *  words, the server's are English (AQU-3025). */
+function importRefusal(prefix: string, status: number, detail: string): Error {
+  const message = importRefusalMessage(prefix, status, detail)
+  return status === 400 && detail.trim() === FILM_REFUSAL
+    ? new LocalizedError(message)
+    : new ServerMessageError(message, status)
 }
 
 /**
@@ -769,7 +779,7 @@ async function uploadSourceChunks(args: BulkUploadArgs): Promise<void> {
         }
 
         const detail = await response.text().catch(() => "")
-        lastError = new Error(importRefusalMessage("Upload failed", response.status, detail))
+        lastError = importRefusal("Upload failed", response.status, detail)
 
         // Large imports can outlive their original file token. Refresh it and
         // retry the exact same idempotent chunk once the server returns 401.

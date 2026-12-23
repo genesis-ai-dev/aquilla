@@ -50,6 +50,7 @@ import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import type { DockRailPosition } from "@/lib/dock-rail-position"
 import { useSkipReplaceConfirm, setSkipReplaceConfirm } from "@/lib/store/replace-confirm-pref"
+import { setSaveData, useSaveData } from "@/lib/net/save-data"
 import {
   LOCAL_AUTHOR_NAME_SETTING_ID,
   setLocalAuthorName,
@@ -310,6 +311,7 @@ function GeneralSection({
           }
         />
       </div>
+      <SaveDataSetting />
       {/* AQU-2263: the one Share usage data setting, as onboarding shows it. */}
       <ShareUsageDataSetting enabled={enabled} onEnabledChange={setEnabled} disabled={sharingDisabled} />
       {sharingError && <div role="alert"><p className="text-sm text-destructive">{t("onboarding.privacy.saveFailed")}</p><Button variant="outline" size="sm" onClick={() => void retrySharing()}>{t("common.retry")}</Button></div>}
@@ -330,6 +332,23 @@ function GeneralSection({
           : t("settings.preferences.recording.hint.thisDevice")}
       />
     </SettingsGroup>
+  )
+}
+
+/**
+ * AQU-2836: Save data. Kept on this device (a connection belongs to the
+ * device). When the app turned it on for this session after a slow upload,
+ * the line under it says so; switching it off wins for the session.
+ */
+function SaveDataSetting() {
+  const { t } = useI18n()
+  const saveData = useSaveData()
+  return (
+    <SettingsRow
+      label={<label htmlFor="save-data">{t("settings.preferences.saveData.label")}</label>}
+      description={t(saveData.auto ? "settings.preferences.saveData.autoDescription" : "settings.preferences.saveData.description")}
+      control={<Switch id="save-data" checked={saveData.on} onCheckedChange={(on) => setSaveData(on)} />}
+    />
   )
 }
 
@@ -571,7 +590,7 @@ function PreferencesIndex({ modal = false, backgroundLocation }: { modal?: boole
   return (
     <AppShell
       sidebar={<OrgSidebar />}
-      header={<OrgBreadcrumb section="Preferences" />}
+      header={<OrgBreadcrumb section={t("nav.account.preferences")} />}
       statusBar={null}
       main={content}
     />
@@ -605,7 +624,7 @@ function PreferencesDetail({ slug, modal = false }: { slug: string; modal?: bool
         />}
     </div>
     return modal ? content : <AppShell sidebar={<OrgSidebar />}
-      header={<OrgBreadcrumb parent={{ label: "Preferences", to: "/preferences" }} section={t(section.titleKey)} />}
+      header={<OrgBreadcrumb parent={{ label: t("nav.account.preferences"), to: "/preferences" }} section={t(section.titleKey)} />}
       statusBar={null} main={content} />
   }
   if (modal) {
@@ -627,7 +646,7 @@ function PreferencesDetail({ slug, modal = false }: { slug: string; modal?: bool
   return (
     <AppShell
       sidebar={<OrgSidebar />}
-      header={<OrgBreadcrumb parent={{ label: "Preferences", to: "/preferences" }} section={t(section.titleKey)} />}
+      header={<OrgBreadcrumb parent={{ label: t("nav.account.preferences"), to: "/preferences" }} section={t(section.titleKey)} />}
       statusBar={null}
       main={
         <Page>

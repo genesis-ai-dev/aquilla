@@ -31,6 +31,8 @@ import type { JoinSpan } from "@/lib/audio/tail-cut"
 
 /** Chrome reports a playing element's position about four times a second. */
 const TIMEUPDATE_MS = 250
+/** What a player says, to whoever listens, when its clip has loaded. */
+const LOAD_EVENTS = ["loadedmetadata", "canplay"] as const
 
 interface Span {
   el: SimAudio
@@ -89,8 +91,21 @@ export class SimAudio {
     this._t = 0
     this._src = v
     this.duration = v ? sim.durationOf(v) : Number.NaN
-    this.readyState = v ? 4 : 0
-    if (v) queueMicrotask(() => { if (this._src === v) this.onloadedmetadata?.() })
+    // As a browser: a player just given its source has nothing yet; what it
+    // needs lands a moment later, and its events with it. (AQU-2501, met at
+    // the merge with AQU-2488: the queue tells a NEW player, which it seeks to
+    // its take's start once its metadata lands, from one made ready ahead,
+    // already there, by exactly this. Ready at once, a new player for a layer
+    // trimmed 0.1 s at its head was taken for the second and played from 0.)
+    this.readyState = 0
+    if (v) queueMicrotask(() => {
+      if (this._src !== v) return
+      this.readyState = 4
+      this.onloadedmetadata?.()
+      this.ondurationchange?.()
+      this.oncanplay?.()
+      for (const type of LOAD_EVENTS) for (const fn of [...(this.listeners.get(type) ?? [])]) fn()
+    })
   }
 
   get currentTime(): number {
@@ -134,8 +149,10 @@ export class SimAudio {
   addEventListener(type: string, fn: () => void): void {
     if (!this.listeners.has(type)) this.listeners.set(type, new Set())
     this.listeners.get(type)!.add(fn)
-    // Every clip here is ready the moment it is asked for.
-    if (this._src && (type === "canplay" || type === "loadedmetadata")) queueMicrotask(fn)
+    // Every clip here is ready a moment after it is asked for: one that
+    // already is says so again to whoever asks; one still loading says so to
+    // everybody when it lands (the `src` setter).
+    if (this._src && this.readyState >= 1 && (type === "canplay" || type === "loadedmetadata")) queueMicrotask(fn)
   }
 
   removeEventListener(type: string, fn: () => void): void {

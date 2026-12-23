@@ -11,12 +11,14 @@ import { Link } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { NotFoundIcon } from "@/components/ui/empty"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { PageLanguageSwitcher } from "@/lib/i18n/PageLanguageSwitcher"
 
 export function NotFound() {
   const t = useT()
   return (
-    <div className="min-h-screen flex items-center justify-center p-8">
-      <div className="flex max-w-sm flex-col items-center gap-2 text-center">
+    <div className="flex min-h-screen flex-col items-center p-4 sm:p-6">
+      <PageLanguageSwitcher />
+      <div className="my-auto flex max-w-sm flex-col items-center gap-2 text-center">
         <div className="text-muted-foreground">
           <NotFoundIcon className="h-10 w-10" aria-hidden />
         </div>

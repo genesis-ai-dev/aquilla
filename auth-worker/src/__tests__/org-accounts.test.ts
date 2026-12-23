@@ -421,3 +421,60 @@ describe("GET /api/v2/orgs/:orgId/accounts — which accounts the caller may res
     expect((await list("tom")).status).toBe(403)
   })
 })
+
+it("keeps the working setup link when an organization rescue link cannot be saved", async () => {
+  await seedOrg()
+  const { id, sent } = await createNia()
+  const first = linkParts(sent[0].text)
+  const db = env.AQUILLA_PG
+  await db.prepare("ALTER TABLE password_reset_tokens ADD CONSTRAINT reject_rescue CHECK (origin IS DISTINCT FROM 'rescue')").run()
+  try {
+    expect((await rescue("wendi", id)).status).toBe(500)
+    expect(await db.prepare("SELECT description FROM activity_logs WHERE user_id = ? AND activity_type = 'password_reset_requested'").bind(id).first()).toBeNull()
+    expect((await redeem(first.token, first.username, "usable-password-1")).status).toBe(200)
+  } finally {
+    await db.prepare("ALTER TABLE password_reset_tokens DROP CONSTRAINT reject_rescue").run()
+  }
+})
+
+it("rolls back a passwordless account and membership if its initial setup link cannot be saved", async () => {
+  await seedOrg()
+  const db = env.AQUILLA_PG
+  await db.prepare("ALTER TABLE password_reset_tokens ADD CONSTRAINT reject_setup CHECK (origin IS DISTINCT FROM 'account_setup')").run()
+  const input = { username: "nia", email: "nia@aquilla.app", role: 400 }
+  try {
+    expect((await create("wendi", input)).status).toBe(500)
+    expect(await userRow("nia")).toBeNull()
+  } finally {
+    await db.prepare("ALTER TABLE password_reset_tokens DROP CONSTRAINT reject_setup").run()
+  }
+  expect((await create("wendi", input)).status).toBe(201)
+})
+
+it("reports a suppressed account link as unsent", async () => {
+  await seedOrg()
+  const dropped = { ...env, EMAIL: { send: async () => ({ messageId: "" }) } }
+  const response = await create("wendi", { username: "nia", email: "nia@aquilla.app", role: 400 }, dropped)
+  expect(await response.json()).toMatchObject({ emailSent: false })
+})
+
+it("abandons a delayed rescue when the mailbox changes before issuance", async () => {
+  await seedOrg()
+  const { id } = await createNia()
+  const db = env.AQUILLA_PG
+  const box = mailbox()
+  const transaction = db.transaction!.bind(db)
+  const spy = vi.spyOn(db, "transaction").mockImplementationOnce(async work => {
+    await db.prepare("UPDATE users SET email = 'new@aquilla.app' WHERE id = ?").bind(id).run()
+    await db.prepare("UPDATE password_reset_tokens SET email_at_issue = 'new@aquilla.app' WHERE user_id = ?").bind(id).run()
+    return transaction(work)
+  })
+  try {
+    const response = await rescue("wendi", id, box.env)
+    expect(spy).toHaveBeenCalled()
+    expect(response.status).toBe(403)
+    expect(box.sent).toHaveLength(0)
+    expect(await db.prepare("SELECT email_at_issue FROM password_reset_tokens WHERE user_id = ?").bind(id).first())
+      .toEqual({ email_at_issue: "new@aquilla.app" })
+  } finally { spy.mockRestore() }
+})

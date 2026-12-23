@@ -12,6 +12,7 @@ import {
   isAppInventedMilestoneKind,
   planUserMilestones,
 } from "@/lib/editor/user-milestone-spans"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 /**
  * `ImportMilestone.label`/`shortLabel` are a wire-format field (see
@@ -684,7 +685,7 @@ function shortOrdinal(value: string): string {
 
 function compactLabel(value: string): string {
   const normalized = value.replace(/\s+/g, " ").trim()
-  return normalized.length > 80 ? `${normalized.slice(0, 77).trimEnd()}…` : normalized
+  return normalized.length > 80 ? `${sliceGraphemes(normalized, 77).trimEnd()}…` : normalized
 }
 
 function formatClock(valueMs: number): string {

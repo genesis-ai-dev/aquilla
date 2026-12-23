@@ -14,6 +14,7 @@ import type { ProjectRecord } from "@/lib/parsers/types"
 import type { Concept } from "./types"
 import { hasPronunciation } from "./pronunciation"
 import { t } from "@/lib/i18n/standalone"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 // ---------------------------------------------------------------------------
 // addConcept
@@ -113,16 +114,16 @@ export function mergeConcepts(
   survivorId: string,
 ): ProjectRecord {
   if (mergeIds.length < 2) {
-    throw new Error(t("terminology.store.mergeMinConcepts"))
+    throw new LocalizedError(t("terminology.store.mergeMinConcepts"))
   }
   if (!mergeIds.includes(survivorId)) {
-    throw new Error(t("terminology.store.survivorNotInMergeIds"))
+    throw new LocalizedError(t("terminology.store.survivorNotInMergeIds"))
   }
 
   const all = project.terminology ?? []
   const toMerge = mergeIds.map((id) => {
     const c = all.find((x) => x.id === id)
-    if (!c) throw new Error(t("terminology.store.conceptNotFound", { id }))
+    if (!c) throw new LocalizedError(t("terminology.store.conceptNotFound", { id }))
     return c
   })
 

@@ -5,7 +5,7 @@ import { getOrg } from "@/lib/frontier/get-org"
 import { fetchAccessibleProjectsResult, type CloudProjectSummary } from "@/lib/sync/cloud-projects"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { isJwtExpired } from "@/lib/frontier/auth"
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { rememberListedProjects } from "@/lib/sync/project-record-seed"
 import {
@@ -184,7 +184,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         // re-raise the banner (see lib/frontier/session-expiry.ts).
         void notifySessionExpiredIfCurrent(jwt)
       }
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
       return []
     } finally {
       if (orgRequestRef.current === requestId) {
@@ -260,7 +260,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         // no shared projects" — guest orgs and shared projects just vanished.
         if (projectsRequestRef.current === requestId) {
           setAccessibleProjects([])
-          setAccessibleProjectsError(e instanceof Error ? e.message : String(e))
+          setAccessibleProjectsError(errorText(e))
         }
         return []
       } finally {

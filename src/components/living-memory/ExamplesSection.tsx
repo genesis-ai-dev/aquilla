@@ -14,7 +14,6 @@ import { useT } from "@/lib/i18n/I18nProvider"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { EmptyState } from "@/components/ui/empty"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { LoadingTemplate } from "@/components/ui/loading-overlay"
 import type { LivingMemoryCell } from "@/hooks/useLivingMemory"
 
@@ -26,18 +25,8 @@ function LivingMemorySkeleton() {
     <LoadingTemplate
       label={t("terminology.livingMemory.loadingValidatedTranslations")}
       className="min-h-96"
-      templateClassName="min-h-96"
-    >
-      <div className="flex flex-col gap-3">
-        {Array.from({ length: 6 }).map((_, i) => (
-          <Card key={i} className="overflow-hidden">
-            <CardContent className="flex flex-col gap-2 p-3">
-              {i === 0 ? <LoadingCursor /> : null}
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-    </LoadingTemplate>
+      lineClassName="p-0"
+    />
   )
 }
 
@@ -188,7 +177,7 @@ export function RecentExamplesSection({
           className="flex w-full items-center gap-1.5 rounded-sm text-xs font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ChevronRight
-            className={`h-3.5 w-3.5 shrink-0 transition-transform rtl:-scale-x-100 ${open ? "rotate-90" : ""}`}
+            className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? "rotate-90" : "rtl:rotate-180"}`}
             aria-hidden="true"
           />
           {t("terminology.livingMemory.recentExamplesTitle")}

@@ -14,6 +14,7 @@ import { AppTooltip } from "@/components/ui/tooltip"
 import { InfoNote } from "@/components/ui/info-note"
 import { toast } from "@/components/ui/toast"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { cn } from "@/lib/utils"
 import { synthesizeForCell, setTtsStatus, ttsStatusKey, useTtsStatus } from "@/lib/audio/tts"
 import { generateAndAttachCellVoice } from "@/lib/audio/generate-voice"
@@ -163,6 +164,7 @@ export function CellTtsButton({
   playOnly,
 }: Props) {
   const t = useT()
+  const format = useFormat()
   const trimmed = text.trim()
   const statusKey = ttsStatusKey(cellId)
   const status = useTtsStatus(statusKey)
@@ -383,11 +385,11 @@ export function CellTtsButton({
           setTtsStatus(statusKey, { kind: "idle" })
           return
         }
-        // AQU-510: AQU-891's categoriser turns a raw provider payload into a
-        // localized, actionable sentence.
+        // Raw, as every other writer of this status leaves it: whoever shows it
+        // categorizes it, once (AQU-3025).
         setTtsStatus(statusKey, {
           kind: "error",
-          message: categorizeAiError(e instanceof Error ? e.message : String(e)).body,
+          message: categorizeAiError(e instanceof Error ? e.message : String(e)).raw,
         })
         return
       }
@@ -458,25 +460,27 @@ export function CellTtsButton({
   const offlineBlocked = offlineGate.kind === "blocked" && !playableAttachId
   // What the button does — the only thing its hover says (AQU-2260).
   const name = isPlaying
-    ? "Pause"
+    ? t("common.pause")
     : playableAttachId
-      ? `Play generated voice (${voice.name})`
-      : `Generate & play (${voice.name} — ${engineName})`
+      ? t("audio.tts.playGenerated", { voice: voice.name })
+      : t("audio.tts.generateAndPlay", { voice: voice.name, engine: engineName })
   // Why it is greyed out: opens on a click on the greyed-out button.
   const tooltip = noText
-    ? "Translate this line first to generate voice"
+    ? t("audio.tts.translateFirst")
     : offlineBlocked
       ? offlineGate.suggestLocal
         ? t("audio.tts.offlineSuggestLocal", { engine: engineName })
         : t("audio.tts.offlineBlocked", { engine: engineName })
       : isLoadingModel
-        ? pct != null ? `Downloading voice model (${pct}%)…` : "Loading voice model…"
+        ? pct != null ? t("audio.tts.downloadingModel", { percent: pct }) : t("audio.tts.loadingModel")
         : isSynthesizing
-          ? "Synthesizing speech…"
+          ? t("audio.tts.synthesizing")
           : name
   // An explanation of an enabled button: behind an (i) beside it, on a click.
+  // AQU-510: AQU-891's categoriser turns a raw provider payload into a
+  // localized, actionable sentence.
   const note = isError
-    ? t("audio.tts.failedTooltip", { reason: status.kind === "error" ? status.message : "" })
+    ? t("audio.tts.failedTooltip", { reason: status.kind === "error" ? categorizeAiError(status.message).body : "" })
     : offlineGate.kind === "previewOnly" && !playableAttachId && !isLoadingModel && !isSynthesizing && !isPlaying
       ? t("audio.tts.offlinePreviewOnly")
       : null
@@ -510,7 +514,7 @@ export function CellTtsButton({
        isPlaying ? <Pause /> :
        <Volume2 />}
       {isLoadingModel && pct != null && (
-        <span className="tabular-nums text-[9px] font-medium leading-none">{pct}%</span>
+        <span className="tabular-nums text-[9px] font-medium leading-none">{format.percent(pct / 100)}</span>
       )}
     </Button>
   )

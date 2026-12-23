@@ -32,6 +32,7 @@ import { useContextualDraftsSummary } from "@/lib/contextual/drafts-store"
 import { installContextualTransport, type ContextualRunRecord } from "@/lib/contextual/transport"
 import { CONVERSATION_PARAM, runThreadId } from "@/lib/agent/team-channel"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { formatList } from "@/lib/i18n/format"
 import { ContextualSteering } from "./ContextualSteering"
 
 // The activity inspector (process graph, run history) opens from the pill; its
@@ -355,10 +356,10 @@ function ContextualRunPillScoped({
             </Button>
             <InfoNote
               label={t("common.aboutAria", {
-                name: new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format([
+                name: formatList([
                   t("autopilot.action.continue"),
                   t("autopilot.action.translateEverything"),
-                ]),
+                ], locale, { type: "conjunction" }),
               })}
               testId="contextual-continue-info"
             >

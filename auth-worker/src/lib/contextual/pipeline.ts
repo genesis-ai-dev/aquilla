@@ -27,6 +27,7 @@ import { tallyVotes } from "./quorum"
 import { cellFindings } from "./findings"
 import { verifySpan } from "./verify"
 import type { LintRule } from "../agent/lint"
+import type { KnowledgeHint } from "../../../../db/shared/prompt-blocks"
 import {
   createRunBudget,
   type Construal,
@@ -73,6 +74,8 @@ export interface RunSpanDeps {
   languageProfile?: LanguageProfile
   /** AQU-2342: the style-rule instructions in force for this span. */
   styleInstructions?: string[]
+  /** AQU-2022: passages of the project's uploaded documents for this span. */
+  knowledge?: readonly KnowledgeHint[]
   /** The project's affix inventory, so terms are found as the editor finds them. */
   termMatching?: TermMatchingSettings
   /** AQU-1690: Bible data for this span, when autopilot uses it. */
@@ -313,6 +316,7 @@ export async function runSpan(deps: RunSpanDeps): Promise<SpanReport> {
       ...(spanTerms.length > 0 ? { terms: spanTerms } : {}),
       ...(deps.languageProfile ? { languageProfile: deps.languageProfile } : {}),
       ...(deps.styleInstructions?.length ? { styleInstructions: deps.styleInstructions } : {}),
+      ...(deps.knowledge?.length ? { knowledge: deps.knowledge } : {}),
       ...(deps.rules ? { rules: deps.rules } : {}),
       ...(constraints.length > 0 ? { constraints } : {}),
       ...(deps.bible ? { facts: deps.bible.draftFacts } : {}),

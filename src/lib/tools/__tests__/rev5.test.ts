@@ -15,6 +15,7 @@
  * checked through the shipped runtime in the fake frame.
  */
 
+import { t as englishT } from "@/lib/i18n/standalone"
 import { describe, it, expect, vi } from "vitest"
 import { SDK_TEST_EDITOR_MANIFEST, SDK_TEST_EDITOR_SOURCE } from "./sdk-test-editor"
 import { TOOL_SCOPES } from "../../../../shared/tools/manifest"
@@ -83,15 +84,15 @@ describe("apiRev 5 read-only banner (the built-in's wording)", () => {
   const project = (level: number | null, extra: Partial<ProjectRecord> = {}) =>
     ({ id: "p", name: "P", syncRole: level === null ? undefined : { level }, ...extra }) as unknown as ProjectRecord
   it("an archived lane outranks the role and says what is still possible (AQU-1463)", () => {
-    const b = extensionEditorReadOnlyBanner({ project: project(ROLE.MAINTAINER), archivedLaneLabel: "Swahili", username: "ana", t })
+    const b = extensionEditorReadOnlyBanner({ project: project(ROLE.MAINTAINER), archivedLaneLabel: "Swahili", username: "ana", t: englishT })
     expect(b).toEqual({ readOnlyLabel: "Swahili is archived — read-only. You can still read, search, export and comment.", readOnlyKind: "lane-archived" })
   })
   it("viewers and commenters get the role banner; contributors none", () => {
-    expect(extensionEditorReadOnlyBanner({ project: project(ROLE.VIEWER), archivedLaneLabel: null, username: "ana", t }))
+    expect(extensionEditorReadOnlyBanner({ project: project(ROLE.VIEWER), archivedLaneLabel: null, username: "ana", t: englishT }))
       .toEqual({ readOnlyLabel: "Viewing as viewer — read only", readOnlyKind: "role" })
-    expect(extensionEditorReadOnlyBanner({ project: project(ROLE.COMMENTER), archivedLaneLabel: null, username: "ana", t }).readOnlyLabel)
+    expect(extensionEditorReadOnlyBanner({ project: project(ROLE.COMMENTER), archivedLaneLabel: null, username: "ana", t: englishT }).readOnlyLabel)
       .toBe("Viewing as commenter — you can comment")
-    expect(extensionEditorReadOnlyBanner({ project: project(ROLE.CONTRIBUTOR), archivedLaneLabel: null, username: "ana", t }))
+    expect(extensionEditorReadOnlyBanner({ project: project(ROLE.CONTRIBUTOR), archivedLaneLabel: null, username: "ana", t: englishT }))
       .toEqual({ readOnlyLabel: null, readOnlyKind: null })
   })
 })

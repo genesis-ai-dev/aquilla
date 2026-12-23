@@ -161,14 +161,14 @@ export function CommentsDrawer({ project, cell, liveComments, onClose, onNewThre
       : t("common.readOnlyGit")
 
   // AQU-1957: one line for the refused comments, naming the dominant reason.
-  // `forbiddenReasonCopy` turns the server's reason into a past-tense clause
-  // (the refusal may predate a settings change), and falls back to the raw
-  // reason so an unmapped server message is still shown rather than swallowed.
+  // `forbiddenReasonCopy` turns the server's reason into a past-tense sentence
+  // (the refusal may predate a settings change), and quotes
+  // an unmapped server message rather than swallowing it.
   const refusalNotice = ((): string | null => {
     if (submitRefusals.length === 0) return null
     const counts = new Map<string, number>()
     for (const refusal of submitRefusals) {
-      const copy = forbiddenReasonCopy(refusal.reason ?? "forbidden")
+      const copy = forbiddenReasonCopy(t, refusal.reason ?? "forbidden")
       counts.set(copy, (counts.get(copy) ?? 0) + 1)
     }
     const [dominant] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]
@@ -271,7 +271,7 @@ export function CommentsDrawer({ project, cell, liveComments, onClose, onNewThre
               disabled={!onWalkStep || walkPosition.index <= 1}
               aria-label={t("comments.drawer.walkPrevious")}
             >
-              <ChevronLeft />
+              <ChevronLeft className="rtl:-scale-x-100" />
             </Button>
             <Button
               variant="outline"
@@ -280,7 +280,7 @@ export function CommentsDrawer({ project, cell, liveComments, onClose, onNewThre
               disabled={!onWalkStep || walkPosition.index >= walkPosition.total}
               aria-label={t("comments.drawer.walkNext")}
             >
-              <ChevronRight />
+              <ChevronRight className="rtl:-scale-x-100" />
             </Button>
           </div>
         </div>
@@ -288,11 +288,11 @@ export function CommentsDrawer({ project, cell, liveComments, onClose, onNewThre
 
       <div className="border-b px-3 py-2 text-xs">
         <div className="text-muted-foreground">{t("editor.column.source")}</div>
-        <div className="mt-0.5">{cell.original}</div>
+        <div dir="auto" className="mt-0.5">{cell.original}</div>
         {cell.translated && (
           <>
             <div className="mt-1.5 text-muted-foreground">{t("editor.column.target")}</div>
-            <div className="mt-0.5">{cell.translated}</div>
+            <div dir="auto" className="mt-0.5">{cell.translated}</div>
           </>
         )}
       </div>

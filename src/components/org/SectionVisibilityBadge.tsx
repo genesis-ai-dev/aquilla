@@ -219,19 +219,20 @@ export function SectionVisibilityBadge({
     <Badge
       variant="outline"
       className={cn(
-        "gap-1 font-normal text-muted-foreground",
+        // A long translation breaks inside the badge, not out of its card.
+        "h-auto min-h-5 max-w-full shrink gap-1 text-start font-normal whitespace-normal text-muted-foreground",
         interactive && "hover:bg-muted",
         className,
       )}
     >
-      <Icon className="size-3" />
+      <Icon className="size-3 shrink-0" />
       {floorLabel}
-      {interactive && <ChevronDown className="size-3" />}
+      {interactive && <ChevronDown className="size-3 shrink-0" />}
     </Badge>
   )
 
   if (!interactive) {
-    return <span data-testid="section-visibility-badge">{badgeContent}</span>
+    return <span data-testid="section-visibility-badge" className="inline-flex min-w-0 max-w-full">{badgeContent}</span>
   }
 
   async function handleChange(value: string | null) {
@@ -270,7 +271,7 @@ export function SectionVisibilityBadge({
           <button
             type="button"
             data-testid="section-visibility-badge"
-            className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            className="inline-flex min-w-0 max-w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
             aria-label={t("org.sectionVisibilityBadge.changeVisibilityAriaLabel", { label })}
           >
             {badgeContent}

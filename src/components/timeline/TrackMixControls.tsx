@@ -11,26 +11,29 @@
 //   writes once when the drag ends; arrow keys write after a 400 ms pause. So a
 //   slow device draws and plays smoothly and the outbox sees one write.
 // - ≈ opens the Even out window on this track. Grey until the track is evened,
-//   blue when it is, amber when some takes couldn't go all the way up.
+//   blue when it is. Question 129: takes too quiet to bring all the way up are
+//   normal, so they don't change it; the window says so quietly.
 //
 // Sizes and colours are board 74's (`lg_btn`, `lg_fader` in even_out.py); the
 // `--lg-*` tokens live in index.css for both themes.
 
 import { EqualApproximately } from "lucide-react"
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type SyntheticEvent } from "react"
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent, type SyntheticEvent } from "react"
+import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { cn } from "@/lib/utils"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { FADER_MAX_DB, FADER_TICKS, faderDb, faderPos, formatDbValue, parseDbValue } from "@/lib/audio/fader-scale"
 import { TRACK_VOLUME_FLOOR_DB, clampTrackVolumeDb } from "@/lib/audio/track-volume-store"
 
-/** One button's box: 20×18, a 1px border, the letter 11px bold. */
-const BOX = "inline-flex h-[18px] w-5 shrink-0 items-center justify-center border p-0 text-[11px] leading-none font-bold outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+/** One button's box: 20×18, a 1px border, the letter 11px bold. On a touch screen it
+ *  is drawn the same but takes taps 8px above and below it too (never sideways:
+ *  M and S touch). */
+const BOX = "relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2 pointer-coarse:after:content-[''] inline-flex h-[18px] w-5 shrink-0 items-center justify-center border p-0 text-[11px] leading-none font-bold outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
 const OFF = "border-[var(--lg-btn-bd)] bg-[var(--lg-btn)] text-[var(--lg-ink)]"
 const LIT = {
   m: "relative z-[2] border-[var(--lg-m)] bg-[var(--lg-m)] text-[var(--lg-m-ink)]",
   s: "relative z-[2] border-[var(--lg-s)] bg-[var(--lg-s)] text-[var(--lg-s-ink)]",
   ev: "border-[var(--lg-ev)] bg-[var(--lg-ev)] text-[var(--lg-ev-ink)]",
-  part: "border-[var(--lg-part)] bg-[var(--lg-part)] text-[var(--lg-part-ink)]",
 } as const
 
 /** The row is a drag handle and a click target; a control's own press is not. */
@@ -80,11 +83,11 @@ export function MuteSoloPair({ name, testKey, muted, soloed, onMute, onSolo, mut
   )
 }
 
-export type EvenState = "none" | "full" | "part"
+export type EvenState = "none" | "full"
 
 export function EvenOutButton({ testKey, state, onClick }: { testKey: string; state: EvenState; onClick(): void }) {
   const t = useT()
-  const label = state === "part" ? t("editor.mix.evenPart") : state === "full" ? t("editor.mix.evenFull") : t("editor.mix.evenOff")
+  const label = state === "full" ? t("editor.mix.evenFull") : t("editor.mix.evenOff")
   return (
     <button
       type="button"
@@ -95,7 +98,7 @@ export function EvenOutButton({ testKey, state, onClick }: { testKey: string; st
       title={label}
       onPointerDown={keep}
       onClick={(e) => { keep(e); onClick() }}
-      className={cn(BOX, "rounded-[4px]", state === "part" ? LIT.part : state === "full" ? LIT.ev : OFF)}
+      className={cn(BOX, "rounded-[4px]", state === "full" ? LIT.ev : OFF)}
     >
       <EqualApproximately className="size-[13px]" strokeWidth={2.6} aria-hidden />
     </button>
@@ -344,6 +347,28 @@ export function TrackFader({ name, testKey, db, onLive, onCommit, disabled = fal
         style={{ left: `${x.toFixed(1)}px` }}
       >
         <span className="absolute top-[3px] bottom-[3px] left-1 w-px bg-foreground/50" />
+      </span>
+    </span>
+  )
+}
+
+/**
+ * AQU-2837: in the fader's place on the film's row, where the device plays
+ * the film at its own volume (iPhone, iPad: film-volume.ts). Mute still
+ * works, so the row keeps its M; an (i) says why there is no slider, opening
+ * the reason under it on a click.
+ */
+export function FilmVolumeMuteOnlyNote() {
+  const t = useT()
+  const [open, toggle] = useInfoOpen()
+  const id = useId()
+  return (
+    <span className="relative inline-flex items-center" data-testid="tl-film-volume-mute-only">
+      <InfoToggle open={open} onToggle={toggle} controls={id} label={t("editor.timeline.filmVolumeMuteOnlyWhy")} testId="tl-film-volume-why" />
+      <span className="absolute left-0 top-full z-20 w-56">
+        <InfoReveal open={open} id={id} className="rounded-md border border-border bg-popover p-2 text-xs text-muted-foreground shadow-md">
+          {t("editor.timeline.filmVolumeMuteOnly")}
+        </InfoReveal>
       </span>
     </span>
   )

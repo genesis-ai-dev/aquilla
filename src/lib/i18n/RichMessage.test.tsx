@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { render, screen } from "@testing-library/react"
+import "@/test-utils/all-catalogs"
 import { I18nProvider } from "./I18nProvider"
 import { RichMessage, renderRichMessage } from "./RichMessage"
+import { LOCALE_STORAGE_KEY } from "./store"
 
 describe("renderRichMessage", () => {
   it("substitutes a node for its placeholder and keeps the surrounding text", () => {
@@ -107,6 +109,24 @@ describe("RichMessage", () => {
       </I18nProvider>,
     )
     expect(screen.getByTestId("line").textContent).toBe("Switch language to Burmese")
+  })
+
+  // AQU-3025: a styled value is reordered in Arabic just as a plain one is, and
+  // it never passes through interpolate(), so it needs its own isolates.
+  it("isolates styled and plain values in a right-to-left locale", () => {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, "ar")
+    try {
+      render(
+        <I18nProvider>
+          <p data-testid="styled"><RichMessage k="editor.footnote.attachedTo" values={{ ref: <em>1 John (2)</em> }} /></p>
+          <p data-testid="plain"><RichMessage k="editor.footnote.attachedTo" values={{ ref: "1 John (2)" }} /></p>
+        </I18nProvider>,
+      )
+      expect(screen.getByTestId("styled").textContent).toContain("\u20681 John (2)\u2069")
+      expect(screen.getByTestId("plain").textContent).toBe(screen.getByTestId("styled").textContent)
+    } finally {
+      window.localStorage.removeItem(LOCALE_STORAGE_KEY)
+    }
   })
 
   it("styles the count itself while the number still selects the plural form", () => {

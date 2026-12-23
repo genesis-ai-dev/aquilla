@@ -33,7 +33,7 @@ export function BuildFailureCard({ failure, onEdit, onRetry }: { failure: string
             aria-expanded={details}
             onClick={() => setDetails((v) => !v)}
           >
-            <ChevronRight className={cn("size-3 transition-transform duration-150 motion-reduce:transition-none", details && "rotate-90")} aria-hidden />
+            <ChevronRight className={cn("size-3 transition-transform duration-150 motion-reduce:transition-none", details ? "rotate-90" : "rtl:rotate-180")} aria-hidden />
             {t("extensions.build.details")}
           </button>
           {details && <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-muted p-2.5 text-xs whitespace-pre-wrap text-muted-foreground">{failure}</pre>}

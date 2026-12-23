@@ -233,9 +233,9 @@ export function NotificationsInbox({
           side="bottom"
           sideOffset={6}
           initialFocus={shown.length > 0 ? listRef : undefined}
-          className="flex max-h-[min(560px,calc(100vh-6rem))] w-[420px] max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-hidden pt-2 pr-0 pb-0 pl-2"
+          className="flex max-h-[min(560px,calc(100vh-6rem))] w-[420px] max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-hidden pt-2 pe-0 pb-0 ps-2"
         >
-          <header className="flex shrink-0 items-center justify-between gap-2 pr-2">
+          <header className="flex shrink-0 items-center justify-between gap-2 pe-2">
             <h3 className="text-base font-semibold tracking-tight">{t("comments.inbox.title")}</h3>
             {notices.length > 0 && (
               <div className="flex items-center gap-1">
@@ -502,7 +502,7 @@ function NotificationList({
       ref={handleScrollRef}
       aria-label={label}
       tabIndex={-1}
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-thin pr-2 pb-2 outline-hidden"
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-thin pe-2 pb-2 outline-hidden"
     >
       <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((virtualItem) => {
@@ -517,7 +517,7 @@ function NotificationList({
             <div
               key={virtualItem.key}
               data-index={virtualItem.index}
-              className="absolute top-0 left-0 w-full"
+              className="absolute top-0 start-0 w-full"
               style={{
                 height: virtualItem.size,
                 transform: `translateY(${virtualItem.start}px)`,

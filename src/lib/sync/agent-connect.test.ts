@@ -54,3 +54,42 @@ describe("leaveForClient", () => {
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("vscode://aquilla/cb?code=c"))
   })
 })
+
+describe("malformed reconnection responses", () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it.each(["request", "decision"] as const)("checks the OAuth %s response before handing it to the page", async path => {
+    const { mcpOAuthCall } = await import("./agent-connect")
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({})))
+    expect(await mcpOAuthCall("jwt", path, {})).toMatchObject({ ok: false })
+  })
+  it("does not claim a pending agent has been revoked on an HTML fallback", async () => {
+    const { revokeUncollectedGrant } = await import("./agent-connect")
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html>offline</html>")))
+    await expect(revokeUncollectedGrant("jwt", "pending")).rejects.toThrow()
+  })
+  it("does not pass malformed grants to the pending list", async () => {
+    const { listUncollectedGrants } = await import("./agent-connect")
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({})))
+    await expect(listUncollectedGrants("jwt")).rejects.toThrow()
+  })
+})
+
+it("uses the worker clock for both device approval and collection deadlines", async () => {
+  const { connectionRequest, listUncollectedGrants } = await import("./agent-connect")
+  const serverTime = Date.now() + 3600000
+  const expiresAt = new Date(serverTime + 60000).toISOString()
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json({ serverTime, expiresAt }))
+    .mockResolvedValueOnce(Response.json({ serverTime, grants: [{ id: "pending", expiresAt }] })))
+  try {
+    const before = Date.now()
+    const review = await connectionRequest<{ localDeadline: number }>("jwt", "request", {})
+    const [grant] = await listUncollectedGrants("jwt")
+    for (const item of [review, grant]) {
+      expect(item.localDeadline).toBeGreaterThanOrEqual(before + 60000)
+      expect(item.localDeadline).toBeLessThanOrEqual(Date.now() + 60000)
+    }
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

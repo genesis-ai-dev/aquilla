@@ -15,6 +15,7 @@ import {
   type LocalLlmSettings,
 } from "@/lib/offline/llm-settings"
 import { listLocalLlmModels, testLocalLlmConnection } from "@/lib/offline/local-llm-client"
+import { errorText } from "@/lib/errors/user-error"
 
 type TestState =
   | { kind: "idle" }
@@ -76,7 +77,7 @@ export function LocalLlmSection() {
     } catch (error) {
       setDetectState({
         kind: "error",
-        message: error instanceof Error ? error.message : "Detection failed.",
+        message: errorText(error),
       })
     }
   }
@@ -102,6 +103,7 @@ export function LocalLlmSection() {
             {/* An empty field is never saved: the last endpoint stays. */}
             <CommitTextInput
               id="local-llm-endpoint"
+              dir="ltr"
               value={settings.endpoint}
               required
               onCommit={(next) => save("endpoint", next)}

@@ -39,6 +39,7 @@ describe("OAuth consent for MCP hosts", () => {
   it("approves selected organizations in fixed act mode and returns to the client", async () => {
     mount()
     const allow = await screen.findByRole("button", { name: "Allow access" })
+    expect(screen.getByText(/Access expires in 90 days/)).toBeInTheDocument()
     // Nothing chosen yet: nothing to approve.
     expect(allow).toBeDisabled()
     expect(screen.queryByRole("radio")).not.toBeInTheDocument()
@@ -194,5 +195,63 @@ describe("support access (AQU-2504)", () => {
     await waitFor(() => expect(api).toHaveBeenLastCalledWith("jwt", "decision", {
       ...PARAMS, approve: true, org_ids: ["2"],
     }))
+  })
+})
+
+describe("reconnecting after expiry", () => {
+  it.each(["MCP", "Zapier", "support"])("gives one consistent token lifetime for %s", async kind => {
+    api.mockReset().mockResolvedValueOnce({ ok: true, data: {
+      ...described, scopeChoices: kind === "Zapier", supportAccessAvailable: kind === "support",
+    } })
+    mount()
+    await screen.findByRole("button", { name: "Allow access" })
+    if (kind === "support") fireEvent.click(screen.getByRole("checkbox", { name: /Connect for support work/ }))
+    expect(screen.queryByText(/doesn.t expire/i)).toBeNull()
+    expect(screen.getByText(/90 days/)).toBeInTheDocument()
+    expect(screen.queryByText(/expires with your current admin session/)).toBeNull()
+  })
+
+  it.each([429, 500, 502, 503, 200, 0])("lets the owner retry temporary request failure %s without reapproving", async status => {
+    api.mockReset()
+    if (status) api.mockResolvedValueOnce({ ok: false, status })
+    else api.mockRejectedValueOnce(new Error("offline"))
+    api.mockResolvedValueOnce({ ok: true, data: described })
+    mount()
+    await screen.findByRole("alert")
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    expect(await screen.findByRole("button", { name: "Allow access" })).toBeDisabled()
+    expect(api).toHaveBeenLastCalledWith("jwt", "request", PARAMS)
+    expect(leave).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])("ignores a decision response after leaving the consent page (approve=%s)", async approve => {
+    const view = mount()
+    const allow = await screen.findByRole("button", { name: "Allow access" })
+    fireEvent.click(screen.getByRole("checkbox", { name: "Come and See" }))
+    let finish!: () => void
+    const result = new Promise<void>(resolve => { finish = resolve })
+    api.mockImplementationOnce(async () => {
+      await result
+      return { ok: false, status: 400, redirect: "https://chatgpt.com/cb?error=invalid_request" }
+    })
+    fireEvent.click(approve ? allow : screen.getByRole("button", { name: "Deny access" }))
+    view.unmount()
+    finish()
+    await result
+    await Promise.resolve()
+    expect(leave).not.toHaveBeenCalled()
+  })
+
+  it("drops stale selections and reloads eligible organizations after a scope rejection", async () => {
+    mount()
+    const allow = await screen.findByRole("button", { name: "Allow access" })
+    fireEvent.click(screen.getByRole("checkbox", { name: "Come and See" }))
+    api.mockResolvedValueOnce({ ok: false, status: 403 })
+      .mockResolvedValueOnce({ ok: true, data: { ...described, organizations: described.organizations.slice(1) } })
+    fireEvent.click(allow)
+    await screen.findByRole("alert")
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    expect(await screen.findByRole("button", { name: "Allow access" })).toBeDisabled()
+    expect(screen.queryByRole("checkbox", { name: "Come and See" })).toBeNull()
   })
 })

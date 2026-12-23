@@ -37,7 +37,7 @@
 // bracketing, since the analysis already did that work and discarding it would
 // be lossy. On episode 101 this holds back 2 of 655 pairings.
 
-import { cueSimilarity, dominantScript, planCueLinks, type LinkableCue } from "./cue-links"
+import { autoLinkable, cueSimilarity, dominantScript, planCueLinks, type CueLinkPlan, type LinkableCue } from "./cue-links"
 import type { CueLink } from "@/lib/sync/cell-links-read"
 
 /** Above this, identical-enough wording makes the pairing near-certain. */
@@ -87,6 +87,19 @@ export interface CueLinkReview {
 }
 
 const key = (textCellId: string, cueCellId: string): string => `${textCellId} ${cueCellId}`
+/** The pairs a person said are not pairs, matched either way round: a record
+ *  is kept on whichever file the pairs were stored from when it was made, and
+ *  which way that is can change (pairing-view.ts decides it from the pairs
+ *  that still exist; with none left it falls back to the default). Line ids
+ *  are unique across files, so either order names the same two lines. */
+const declinedSet = (rejected: readonly { fromCellId: string; toCellId: string }[] | undefined): Set<string> => {
+  const out = new Set<string>()
+  for (const r of rejected ?? []) {
+    out.add(key(r.fromCellId, r.toCellId))
+    out.add(key(r.toCellId, r.fromCellId))
+  }
+  return out
+}
 
 export interface ReviewCueLinksArgs {
   /** In document order. */
@@ -110,7 +123,7 @@ export function reviewCueLinks({
     ;(cueToText.get(l.toCellId) ?? cueToText.set(l.toCellId, []).get(l.toCellId)!).push(l.fromCellId)
     ;(textToCue.get(l.fromCellId) ?? textToCue.set(l.fromCellId, []).get(l.fromCellId)!).push(l.toCellId)
   }
-  const declined = new Set((rejected ?? []).map((r) => key(r.fromCellId, r.toCellId)))
+  const declined = declinedSet(rejected)
 
   const textIndex = new Map(textCells.map((c, i) => [c.id, i]))
   const unpairedTextIdx = textCells
@@ -251,4 +264,46 @@ export function reviewCueLinks({
       lowConfidence.length +
       crossScript.length,
   }
+}
+
+// ── Pairing without asking (Sam, Dec 11: "these should be autopaired too") ──
+//
+// What every auto-pairing path writes: the matcher's safe pairings
+// (`autoLinkable`), plus the review's "Almost certainly the same line" rows —
+// identical-enough wording, the only candidate in a hole the alignment left.
+// Those rows are found against the pairings, so each round's new pairs can
+// close another hole; it runs until nothing new turns up (a few rounds at
+// most). A pair a person said is not a pair is never written again. A person
+// can still unpair any of them afterwards.
+
+export interface AutoPairsArgs {
+  /** In document order. */
+  textCells: readonly LinkableCue[]
+  /** In document order. */
+  audioCues: readonly LinkableCue[]
+  /** Pairs a person has said are NOT pairs (subtitle side first). */
+  rejected?: readonly { fromCellId: string; toCellId: string }[]
+}
+
+const AUTO_PAIR_ROUNDS = 4
+
+export function autoPairs({ textCells, audioCues, rejected }: AutoPairsArgs): CueLinkPlan[] {
+  const declined = declinedSet(rejected)
+  const out = autoLinkable(planCueLinks({ textCells, audioCues }))
+    .filter((p) => !declined.has(key(p.textCellId, p.cueCellId)))
+  const have = new Set(out.map((p) => key(p.textCellId, p.cueCellId)))
+  for (let round = 0; round < AUTO_PAIR_ROUNDS; round++) {
+    const links: CueLink[] = out.map((p) => ({
+      kind: "auto", fromFileId: "", fromCellId: p.textCellId, toFileId: "", toCellId: p.cueCellId,
+      origin: "auto", confidence: p.confidence,
+    }))
+    const fresh = reviewCueLinks({ textCells, audioCues, links, rejected }).confident
+      .filter((r) => !have.has(key(r.textCellId, r.cueCellId)) && !declined.has(key(r.textCellId, r.cueCellId)))
+    if (fresh.length === 0) break
+    for (const r of fresh) {
+      have.add(key(r.textCellId, r.cueCellId))
+      out.push({ textCellId: r.textCellId, cueCellId: r.cueCellId, confidence: r.similarity, basis: "words" })
+    }
+  }
+  return out
 }

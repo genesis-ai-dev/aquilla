@@ -245,7 +245,7 @@ describe("CommentsDrawer — refused comment submissions (AQU-1957)", () => {
   it("names the role refusal for a single refused comment", () => {
     renderWithRefusals([refusal("r1", "role too low for comment.create")])
     expect(screen.getByTestId("comments-drawer-submit-refused")).toHaveTextContent(
-      "1 comment you wrote wasn't posted — your role wasn't allowed to comment on this project.",
+      "1 comment you wrote wasn't posted. Your role wasn't allowed to comment on this project.",
     )
   })
 
@@ -256,7 +256,7 @@ describe("CommentsDrawer — refused comment submissions (AQU-1957)", () => {
       refusal("r3", "file 'file-1' not in scope for comment.create"),
     ])
     expect(screen.getByTestId("comments-drawer-submit-refused")).toHaveTextContent(
-      "3 comments you wrote weren't posted — your role wasn't allowed to comment on this project.",
+      "3 comments you wrote weren't posted. Your role wasn't allowed to comment on this project.",
     )
   })
 

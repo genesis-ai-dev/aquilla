@@ -18,13 +18,15 @@
 // Restore does. A fresh full screen starts a fresh note.
 
 // The Station (AQU-2327) is a tab beside Lines (the text): Sam, Oct 28.
-export type DockPanel = "film" | "text" | "station"
+// References (COMEANDSEE batch 3, board 18): the other files this one shows,
+// a tab in the right-hand area while the file has any.
+export type DockPanel = "film" | "text" | "station" | "references"
 export type DockArea = "ll" | "lr"
 export type DockRegion = "tl" | DockArea
 
 export const DOCK_AREAS: readonly DockArea[] = ["ll", "lr"]
 export const DOCK_REGIONS: readonly DockRegion[] = ["tl", "ll", "lr"]
-export const DOCK_PANELS: readonly DockPanel[] = ["film", "text", "station"]
+export const DOCK_PANELS: readonly DockPanel[] = ["film", "text", "station", "references"]
 
 /** The Station's narrowest width (AQU-2327, spec item 42). */
 export const STATION_MIN_WIDTH = 480
@@ -72,10 +74,11 @@ export interface DockLayout {
 export const MEDIA_VIEW_BODY_CLASS = "isolate min-h-0 flex-1"
 
 /** Every file starts here: the film bottom left, the text bottom right, and
- *  the Station a tab behind the text (AQU-2327). */
+ *  the Station a tab behind the text (AQU-2327), References behind that
+ *  (only a file with references has the tab). */
 export function startDockLayout(): DockLayout {
   return {
-    areas: { ll: ["film"], lr: ["text", "station"] },
+    areas: { ll: ["film"], lr: ["text", "station", "references"] },
     active: { ll: "film", lr: "text" },
     folded: { tl: false, ll: false, lr: false },
     fullUndo: [],
@@ -88,6 +91,8 @@ export function startDockLayout(): DockLayout {
 export interface DockPresence {
   film: boolean
   station?: boolean
+  /** The file refers to another file, or another refers to it. Absent: no tab. */
+  references?: boolean
 }
 
 export interface DockView {
@@ -113,7 +118,9 @@ export interface DockView {
 }
 
 export function dockView(layout: DockLayout, presence: DockPresence): DockView {
-  const present = DOCK_PANELS.filter((p) => (p === "film" ? presence.film : p === "station" ? presence.station !== false : true))
+  const present = DOCK_PANELS.filter((p) =>
+    p === "film" ? presence.film : p === "station" ? presence.station !== false : p === "references" ? presence.references === true : true,
+  )
   const list = (area: DockArea) => layout.areas[area].filter((p) => present.includes(p))
   const areaOf = (panel: DockPanel) => DOCK_AREAS.find((a) => layout.areas[a].includes(panel)) ?? null
   const activeOf = (area: DockArea) => {
@@ -317,7 +324,7 @@ export function undoTargets(layout: DockLayout): Array<DockRegion | "left"> {
 const KEY_PREFIX = "aquilla:mediaDock:"
 
 function isPanel(x: unknown): x is DockPanel {
-  return x === "film" || x === "text" || x === "station"
+  return x === "film" || x === "text" || x === "station" || x === "references"
 }
 
 /** The stored arrangement, or null for anything missing or malformed — the
@@ -339,7 +346,15 @@ export function readStoredDock(fileId: string | null | undefined): DockLayout | 
       if (areas.ll.includes(p) || areas.lr.includes(p)) continue
       // The Station's home is wherever the text is (an arrangement saved
       // before it existed gains it there, behind the text).
-      const home: DockArea = p === "film" ? "ll" : p === "station" ? (areas.ll.includes("text") ? "ll" : "lr") : "lr"
+      // References, saved before it existed, gain it on the right — unless
+      // nothing is there (every panel moved left), when it goes behind the
+      // text rather than opening a new column of its own.
+      const textArea: DockArea = areas.ll.includes("text") ? "ll" : "lr"
+      const home: DockArea =
+        p === "film" ? "ll"
+          : p === "station" ? textArea
+            : p === "references" ? (areas.lr.length > 0 ? "lr" : textArea)
+              : "lr"
       areas[home].push(p)
     }
     const active = {

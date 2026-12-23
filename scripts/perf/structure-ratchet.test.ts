@@ -44,3 +44,24 @@ describe("structure ratchet (AQU-2654)", () => {
     ).toBeLessThanOrEqual(useState)
   })
 })
+
+/**
+ * AQU-2655 — one suppressed hooks rule stops the React Compiler compiling the
+ * whole component, silently: `EditorRow` ran unmemoized for four weeks behind
+ * one. The benchmark checks the build itself (`lib/compiled-components.ts`);
+ * this catches the usual cause with the unit tests.
+ */
+describe("React Compiler suppressions (AQU-2655)", () => {
+  it.each(["src/components/EditorTable.tsx", "src/components/TranslatedEditor.tsx"])(
+    "%s suppresses no hooks rule",
+    (file) => {
+      const lines = readFileSync(path.join(REPO_ROOT, file), "utf8").split("\n")
+      const suppressed = lines.flatMap((line, i) =>
+        /eslint-disable.*react-hooks\//.test(line) ? [`${file}:${i + 1}`] : [])
+      expect(
+        suppressed,
+        "An eslint-disable of a react-hooks rule makes the React Compiler skip the whole component. List every dep, or call the code through useStableCallback.",
+      ).toEqual([])
+    },
+  )
+})

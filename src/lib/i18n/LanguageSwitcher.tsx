@@ -32,33 +32,44 @@ import { useI18n } from "./I18nProvider"
 export function LanguageSwitcher({
   className,
   ariaLabel,
+  showName = false,
 }: {
   className?: string
   /** Already-translated accessible name. Defaults to `t("language.label")`. */
   ariaLabel?: string
+  /** Show the current language's own name beside the globe, and open downward:
+   *  for the top corner of a page with no app chrome (AQU-3025). */
+  showName?: boolean
 }) {
   const { locale, locales, setLocale, t } = useI18n()
+  const current = locales.find((l) => l.code === locale)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
           <button
             type="button"
-            aria-label={ariaLabel ?? t("language.label")}
+            aria-label={
+              showName && current
+                ? t("language.switcher.current", { language: current.nativeName })
+                : ariaLabel ?? t("language.label")
+            }
             className={cn(
               // Match HelpMenu's compact trigger: muted size-4 glyph in a
               // size-8 hit area, no bordered button chrome.
               "flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/40 hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground",
+              showName && "h-9 w-auto gap-2 px-2.5 text-sm",
               className,
             )}
           />
         }
       >
         <Globe className="size-4 shrink-0" aria-hidden />
+        {showName && current && <span lang={current.code} dir={current.dir}>{current.nativeName}</span>}
       </DropdownMenuTrigger>
-      {/* Opens upward like the sibling HelpMenu, but start-aligned so the
+      {/* In the app chrome it opens upward like the sibling HelpMenu, but start-aligned so the
           list grows from the globe toward the workspace, not off the rail. */}
-      <DropdownMenuContent align="start" side="top" sideOffset={4} className="min-w-40">
+      <DropdownMenuContent align={showName ? "end" : "start"} side={showName ? "bottom" : "top"} sideOffset={4} className="min-w-40">
         <DropdownMenuRadioGroup value={locale} onValueChange={setLocale}>
           {locales.map((l) => (
             <DropdownMenuRadioItem

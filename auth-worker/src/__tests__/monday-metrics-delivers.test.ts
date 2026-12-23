@@ -209,3 +209,24 @@ describe("Monday metrics — one project, two languages (gap 5)", () => {
     expect(project.validated_count).toBe(4 + 11)
   })
 })
+
+describe("Monday metrics — a file's own Delivers (question 276)", () => {
+  it("counts a file set to Audio by its recordings in a Text language, and only that file", async () => {
+    await seed({ delivers: "text" })
+    await env.AQUILLA_PG.prepare(
+      "INSERT INTO files (id, project_id, name, event_id, cell_count, filled_count, approved_count, meta) VALUES ('f2', 'pa', 'RUT 2', 'e2', 22, 0, 0, '{\"delivers\":\"audio\"}')",
+    ).run()
+    // Both files: 22 lines, 11 with text (4 validated), 22 recorded (11 approved).
+    const row = { total: 22, filled: 11, text: { "2": 4 }, recorded: 22, audio: { "2": 11 } }
+    await progress(row)
+    await progress({ ...row, file: "f2" })
+    const { project, files } = (await computeProjectMetrics(env.AQUILLA_PG, "pa"))!
+    const byId = new Map(files.map((f) => [f.fileId, f.metrics]))
+    // f1 follows its Text language: Completion is its text (11 of 22).
+    expect(byId.get("f1")!.completion_pct).toBe(50)
+    expect(byId.get("f1")!.validated_count).toBe(4)
+    // f2 delivers Audio: its approved recordings (11 of 22).
+    expect(byId.get("f2")!.validated_count).toBe(11)
+    expect(project.validated_count).toBe(4 + 11)
+  })
+})

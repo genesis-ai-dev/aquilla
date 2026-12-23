@@ -110,8 +110,8 @@ describe("GlossaryEditor — failed concepts read (AQU-1340)", () => {
     expect(alert).toHaveTextContent("Couldn’t load terms")
     // The point of the ticket: the user must not be told their terms are gone.
     expect(screen.queryByText(/No terms yet/)).not.toBeInTheDocument()
-    // The raw server reason is carried through so the cause is diagnosable.
-    expect(alert).toHaveTextContent(/HTTP 500/)
+    // The reason is carried through in words; the raw one is in the console.
+    expect(alert).toHaveTextContent(/went wrong on the server/)
   })
 
   it("disables every whole-termbase write while the termbase is unknown", async () => {

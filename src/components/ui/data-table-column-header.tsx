@@ -40,22 +40,39 @@ interface DataTableColumnHeaderProps<TData, TValue>
   extends React.ComponentProps<"div"> {
   column: Column<TData, TValue>
   title: string
+  /**
+   * Let a title longer than its column break onto another line. For tables
+   * with fixed column widths, where a long translation would otherwise run
+   * into the next heading.
+   */
+  wrap?: boolean
 }
 
 export function DataTableColumnHeader<TData, TValue>({
   column,
   title,
+  wrap,
   className,
   ...props
 }: DataTableColumnHeaderProps<TData, TValue>) {
   const sorting = React.useContext(DataTableSortingContext)
   const alignEnd = className?.includes("justify-end")
   const rootClass = cn("flex items-center gap-1", alignEnd && "w-full justify-end", className)
+  const label = wrap ? (
+    <span
+      className={cn(
+        "min-w-0 whitespace-normal break-words hyphens-auto leading-tight",
+        alignEnd ? "text-end" : "text-start",
+      )}
+    >
+      {title}
+    </span>
+  ) : title
 
   if (!column.getCanSort()) {
     return (
       <div className={rootClass} {...props}>
-        {title}
+        {label}
       </div>
     )
   }
@@ -87,6 +104,7 @@ export function DataTableColumnHeader<TData, TValue>({
           "group/sort -mx-1.5 -my-0.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-muted-foreground",
           "hover:bg-accent/40",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+          wrap && "min-w-0",
         )}
         onClick={column.getToggleSortingHandler()}
         aria-sort={
@@ -96,11 +114,11 @@ export function DataTableColumnHeader<TData, TValue>({
         {alignEnd ? (
           <>
             {sortIcon}
-            {title}
+            {label}
           </>
         ) : (
           <>
-            {title}
+            {label}
             {sortIcon}
           </>
         )}

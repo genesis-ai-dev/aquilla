@@ -12,6 +12,7 @@ import { DateTooltip } from "@/components/ui/date-tooltip"
 import type { TextValidationBlock } from "@/lib/review/text-validation-policy"
 import { nextValidatorsListState } from "./validators-list-state"
 import { ValidatedOnLine } from "./ValidatedOnLine"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 interface TargetValidationControlProps {
   cellRef: string
@@ -62,7 +63,7 @@ function ValidationHistoryTimeline({
       <ul className="space-y-0.5">
         {historical.map((entry, index) => {
           const snippet = typeof entry.value === "string"
-            ? (entry.value.length > 40 ? `${entry.value.slice(0, 40)}…` : entry.value)
+            ? (entry.value.length > 40 ? `${sliceGraphemes(entry.value, 40)}…` : entry.value)
             : ""
           const authors = entry.authors.join(", ")
           const expanded = expandedIdx === index

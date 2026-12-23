@@ -31,6 +31,7 @@
 // translatable string is minted here.
 
 import type { ImportMilestone } from "../../../shared/import-contract"
+import { sliceGraphemes } from "../text/graphemes"
 
 /** Seam strength, as defined by AQU-1386's `boundary_level` question. */
 export type BoundaryLevel = 0 | 1 | 2 | 3 | 4
@@ -409,7 +410,7 @@ function openingWords(cells: readonly SectionPlanCell[], range: Range): string {
 function compactLabel(value: string): string {
   const normalized = value.replace(/\s+/g, " ").trim()
   if (normalized.length <= MAX_LABEL_CHARS) return normalized
-  const clipped = normalized.slice(0, MAX_LABEL_CHARS - 1)
+  const clipped = sliceGraphemes(normalized, MAX_LABEL_CHARS - 1)
   const lastSpace = clipped.lastIndexOf(" ")
   // Clip on a word boundary when there is one late enough to keep most of the
   // text; mid-word truncation reads like a bug in scripts without spaces.

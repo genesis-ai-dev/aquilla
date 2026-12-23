@@ -37,6 +37,7 @@ import { useT } from "@/lib/i18n/I18nProvider"
 import { translateRuleName } from "@/lib/lqa/builtin-resolver"
 import { formatInfractionMessage } from "@/lib/rules/format-infraction"
 import { InlineAiError } from "@/components/InlineAiError"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 import { errorText } from "@/lib/errors/user-error"
 
 // ── Lint ───────────────────────────────────────────────────────────────────
@@ -90,7 +91,7 @@ function TruncatableText({ text, className }: { text: string; className?: string
   const t = useT()
   const [expanded, setExpanded] = useState(false)
   const needsTruncation = text.length > TRUNCATE_AT
-  const shown = expanded || !needsTruncation ? text : `${text.slice(0, TRUNCATE_AT)}…`
+  const shown = expanded || !needsTruncation ? text : `${sliceGraphemes(text, TRUNCATE_AT)}…`
   return (
     <span className={className}>
       {shown}

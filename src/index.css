@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
+@import "./lib/i18n/scripts.css";
 
 @custom-variant dark (&:is(.dark *));
 /* Phones only: narrow (under md) AND a finger for a pointer AND a small
@@ -19,7 +20,8 @@
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: 'Geist Variable', sans-serif;
+    /* Geist, then the faces each interface language needs: lib/i18n/scripts.css. */
+    --font-sans: var(--app-font-sans);
     /* AQU-2464: lighter weight scale, matching help.aquilla.app. The help site sets
        nearly all text in the same Geist Variable at 400 with headings at 500-600,
        while the app leans on font-medium (~960 uses) and font-semibold (~200),

@@ -13,6 +13,7 @@
 // edges, which is the part worth a unit test rather than a click.
 
 import type { ImportMilestone, ImportMilestoneKind } from "../../../shared/import-contract"
+import { sliceGraphemes } from "../text/graphemes"
 
 /**
  * How much of a cell's text a picker row shows.
@@ -65,7 +66,7 @@ export function milestoneDraftCells(
       lineNumber: index + 1,
       reference: reference ? reference : null,
       preview: text.length > MILESTONE_PREVIEW_LENGTH
-        ? `${text.slice(0, MILESTONE_PREVIEW_LENGTH).trimEnd()}…`
+        ? `${sliceGraphemes(text, MILESTONE_PREVIEW_LENGTH).trimEnd()}…`
         : text,
     }
   })

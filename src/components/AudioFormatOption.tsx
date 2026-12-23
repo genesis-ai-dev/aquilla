@@ -19,6 +19,7 @@ import { useEffect, useId, useRef, useState } from "react"
 import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { formatNumber } from "@/lib/i18n/format"
 import type { AudioFileFormat } from "@/lib/export/audio-format/formats"
 import {
   offeredContainers,
@@ -116,7 +117,7 @@ export function AudioFormatOption({ formats, value, onChange }: {
   const containers = offeredContainers(list)
   const parts = shownParts(list, chosen)
   const hasNotes = chosen.notes.length > 0
-  const number = (n: number) => new Intl.NumberFormat(locale).format(n)
+  const number = (n: number) => formatNumber(n, locale)
 
   const partLabel = (p: AudioFormatPart) =>
     p === "bitDepth"

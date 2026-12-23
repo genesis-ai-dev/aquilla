@@ -21,11 +21,28 @@
  * in an Arabic sentence. This is the same technique `nav.sidebarSection`
  * already documents for its setup-progress chip; this module makes it a
  * shared helper instead of a pattern every caller reinvents.
+ *
+ * Digits and calendar (AQU-3025): every formatter here writes Latin digits,
+ * because the catalogs and the `t()` counts do (Bengali, Burmese and some
+ * Arabic regions default to native digits), and Gregorian years, because Thai
+ * defaults to the Buddhist era while everything typed or stored is Gregorian.
+ * Burmese, Hausa and Punjabi fall back to `cldr-fallback.ts` in browsers that
+ * have no data for them, so call these helpers rather than `Intl` directly.
  */
 
 import { useMemo } from "react"
 import { useI18n } from "./I18nProvider"
-import { DEFAULT_LOCALE } from "./locales"
+import {
+  fallbackDateTime,
+  fallbackList,
+  fallbackRelativeTime,
+  fallbackUnit,
+  needsCldrFallback,
+  type DurationUnit,
+} from "./cldr-fallback"
+import { DEFAULT_LOCALE, directionFor } from "./locales"
+
+const LATIN_DIGITS = { numberingSystem: "latn" } as const
 
 // ---------------------------------------------------------------------------
 // Bidi isolation
@@ -54,12 +71,24 @@ function toDate(value: Date | number | string): Date {
   return value instanceof Date ? value : new Date(value)
 }
 
+function dateTimeText(
+  value: Date | number | string,
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+): string {
+  const date = toDate(value)
+  // Intl throws on an unreadable date; `toLocaleString()` prints this, and one bad stamp must not take a page down.
+  if (Number.isNaN(date.getTime())) return "Invalid Date"
+  if (needsCldrFallback(locale)) return fallbackDateTime(date, locale, options)
+  return new Intl.DateTimeFormat(locale, { ...LATIN_DIGITS, calendar: "gregory", ...options }).format(date)
+}
+
 export function formatDate(
   value: Date | number | string,
   locale: string = DEFAULT_LOCALE,
   options?: Intl.DateTimeFormatOptions,
 ): string {
-  return new Intl.DateTimeFormat(locale, options ?? { dateStyle: "medium" }).format(toDate(value))
+  return dateTimeText(value, locale, options ?? { dateStyle: "medium" })
 }
 
 export function formatTime(
@@ -67,7 +96,7 @@ export function formatTime(
   locale: string = DEFAULT_LOCALE,
   options?: Intl.DateTimeFormatOptions,
 ): string {
-  return new Intl.DateTimeFormat(locale, options ?? { timeStyle: "short" }).format(toDate(value))
+  return dateTimeText(value, locale, options ?? { timeStyle: "short" })
 }
 
 export function formatDateTime(
@@ -75,10 +104,7 @@ export function formatDateTime(
   locale: string = DEFAULT_LOCALE,
   options?: Intl.DateTimeFormatOptions,
 ): string {
-  return new Intl.DateTimeFormat(
-    locale,
-    options ?? { dateStyle: "medium", timeStyle: "short" },
-  ).format(toDate(value))
+  return dateTimeText(value, locale, options ?? { dateStyle: "medium", timeStyle: "short" })
 }
 
 const RELATIVE_DIVISIONS: { amount: number; unit: Intl.RelativeTimeFormatUnit }[] = [
@@ -91,6 +117,18 @@ const RELATIVE_DIVISIONS: { amount: number; unit: Intl.RelativeTimeFormatUnit }[
   { amount: Number.POSITIVE_INFINITY, unit: "years" },
 ]
 
+/** A whole number of units from now: `(-1, "day")` is "yesterday" ("1 day ago" with `"always"`). */
+export function formatRelativeUnit(
+  value: number,
+  unit: Intl.RelativeTimeFormatUnit,
+  locale: string = DEFAULT_LOCALE,
+  numeric: "auto" | "always" = "auto",
+): string {
+  if (needsCldrFallback(locale)) return fallbackRelativeTime(value, unit, locale, numeric)
+  return new Intl.RelativeTimeFormat(locale, { ...LATIN_DIGITS, numeric } as Intl.RelativeTimeFormatOptions)
+    .format(value, unit)
+}
+
 /** "3 days ago" / "in 2 hours", grammatically correct for `locale`. */
 export function formatRelativeTime(
   value: Date | number | string,
@@ -98,14 +136,13 @@ export function formatRelativeTime(
   now: number = Date.now(),
 ): string {
   let duration = (toDate(value).getTime() - now) / 1000
-  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" })
   for (const division of RELATIVE_DIVISIONS) {
     if (Math.abs(duration) < division.amount) {
-      return rtf.format(Math.round(duration), division.unit)
+      return formatRelativeUnit(Math.round(duration), division.unit, locale)
     }
     duration /= division.amount
   }
-  return rtf.format(Math.round(duration), "years")
+  return formatRelativeUnit(Math.round(duration), "years", locale)
 }
 
 // ---------------------------------------------------------------------------
@@ -117,14 +154,13 @@ export function formatNumber(
   locale: string = DEFAULT_LOCALE,
   options?: Intl.NumberFormatOptions,
 ): string {
-  return new Intl.NumberFormat(locale, options).format(value)
+  return new Intl.NumberFormat(locale, { ...LATIN_DIGITS, ...options }).format(value)
 }
 
 /**
  * Format a count for interpolation into a plural-governed `t()` message
  * (`t("x.y", { count: formatCount(n, locale) })`). Grouping is localized like
- * `formatNumber`, but digits are always forced to ASCII (`numberingSystem:
- * "latn"`): `pluralCountFrom` (`i18n/plurals.ts`) recovers the selection
+ * `formatNumber`, and digits are always ASCII (`numberingSystem: "latn"`): `pluralCountFrom` (`i18n/plurals.ts`) recovers the selection
  * magnitude from an already-formatted count by stripping non-`[0-9]`
  * characters, and only matches ASCII digits. A locale whose default
  * numbering system renders native digits (e.g. some Arabic dialects use
@@ -132,7 +168,7 @@ export function formatNumber(
  * silently fall back to the `other` plural category.
  */
 export function formatCount(value: number, locale: string = DEFAULT_LOCALE): string {
-  return new Intl.NumberFormat(locale, { numberingSystem: "latn" }).format(value)
+  return formatNumber(value, locale)
 }
 
 /** `value` is a 0–1 fraction; renders as a localized percentage ("31%"). */
@@ -141,7 +177,34 @@ export function formatPercent(
   locale: string = DEFAULT_LOCALE,
   options?: Intl.NumberFormatOptions,
 ): string {
-  return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0, ...options }).format(value)
+  return formatNumber(value, locale, { style: "percent", maximumFractionDigits: 0, ...options })
+}
+
+/** Money in minor units (cents), e.g. `(1250, "USD")` is "$12.50". */
+export function formatMoney(
+  minorUnits: number,
+  currency: string,
+  locale: string = DEFAULT_LOCALE,
+  options?: Intl.NumberFormatOptions,
+): string {
+  return formatNumber(minorUnits / 100, locale, { style: "currency", currency: currency.toUpperCase(), ...options })
+}
+
+/**
+ * A short length of time in one unit: `(3.4, "second")` is "3.4s" in English,
+ * "3,4s" in French. Isolated in RTL locales, where it sits beside timecodes and
+ * other left-to-right text. Timecodes themselves (`1:23.4`) do not come here.
+ */
+export function formatDuration(
+  value: number,
+  unit: DurationUnit,
+  locale: string = DEFAULT_LOCALE,
+  options?: Intl.NumberFormatOptions,
+): string {
+  const text = needsCldrFallback(locale)
+    ? fallbackUnit(value, formatNumber(value, locale, options), unit, locale)
+    : formatNumber(value, locale, { unitDisplay: "narrow", ...options, style: "unit", unit })
+  return directionFor(locale) === "rtl" ? bidiIsolate(text) : text
 }
 
 // ---------------------------------------------------------------------------
@@ -220,20 +283,52 @@ export function formatBytesProgress(
 // Lists
 // ---------------------------------------------------------------------------
 
+const LIST_SEPARATORS: Readonly<Record<string, string>> = {
+  "zh-Hans": "、",
+  "zh-Hant": "、",
+  ar: "، ",
+  ur: "، ",
+  am: "፣ ",
+  my: "၊ ",
+}
+
 /**
  * Join `items` the way a sentence in `locale` would, instead of a bare
- * `.join(", ")`. Defaults to `type: "unit"` — comma-separated with no
- * conjunction, the locale-aware equivalent of `.join(", ")` — since most
- * existing call sites are enumerations ("Saved: name, source language.") not
- * natural-language lists. Pass `type: "conjunction"` for "A, B, and C" /
- * `"disjunction"` for "A, B, or C".
+ * `.join(", ")`. By default the items are separated by the locale's own comma
+ * with no conjunction, since most call sites are enumerations ("Saved: name,
+ * source language.") or go on with their own "and N more". Pass `type:
+ * "conjunction"` for "A, B, and C" / `"disjunction"` for "A, B, or C".
+ *
+ * The default does not use `Intl.ListFormat`'s `unit` type: that joins Chinese
+ * with nothing (chapters 4, 9 and 17 read "4917"), Russian with spaces, and
+ * adds "and" in French, Spanish and others (AQU-3025).
  */
 export function formatList(
   items: readonly string[],
   locale: string = DEFAULT_LOCALE,
   options?: Intl.ListFormatOptions,
 ): string {
-  return new Intl.ListFormat(locale, { type: "unit", style: "long", ...options }).format(items)
+  const separator = LIST_SEPARATORS[locale] ?? ", "
+  const type = options?.type ?? "unit"
+  if (type === "unit") return items.join(separator)
+  if (needsCldrFallback(locale)) return fallbackList(items, locale, type, separator)
+  return new Intl.ListFormat(locale, { style: "long", ...options, type }).format(items)
+}
+
+// ---------------------------------------------------------------------------
+// Sorting
+// ---------------------------------------------------------------------------
+
+const collators = new Map<string, Intl.Collator>()
+
+/** Order for names a person reads, in the app language's alphabet. Not numeric: "Episode 10" stays before "Episode 2", as the file lists have it. */
+export function compareNames(a: string, b: string, locale: string = DEFAULT_LOCALE): number {
+  let collator = collators.get(locale)
+  if (!collator) {
+    collator = new Intl.Collator(locale)
+    collators.set(locale, collator)
+  }
+  return collator.compare(a, b)
 }
 
 // ---------------------------------------------------------------------------
@@ -246,12 +341,17 @@ export interface LocaleFormatters {
   time: (value: Date | number | string, options?: Intl.DateTimeFormatOptions) => string
   dateTime: (value: Date | number | string, options?: Intl.DateTimeFormatOptions) => string
   relativeTime: (value: Date | number | string, now?: number) => string
+  relativeUnit: (value: number, unit: Intl.RelativeTimeFormatUnit) => string
   number: (value: number, options?: Intl.NumberFormatOptions) => string
   count: (value: number) => string
   percent: (value: number, options?: Intl.NumberFormatOptions) => string
+  money: (minorUnits: number, currency: string, options?: Intl.NumberFormatOptions) => string
+  duration: (value: number, unit: DurationUnit, options?: Intl.NumberFormatOptions) => string
   bytes: (bytes: number) => string
+  fileSize: (bytes: number) => string
   bytesProgress: (received: number | undefined, total: number | undefined) => string
   list: (items: readonly string[], options?: Intl.ListFormatOptions) => string
+  compare: (a: string, b: string) => number
   isolate: (value: string | number) => string
 }
 
@@ -265,12 +365,17 @@ export function useFormat(): LocaleFormatters {
       time: (value, options) => formatTime(value, locale, options),
       dateTime: (value, options) => formatDateTime(value, locale, options),
       relativeTime: (value, now) => formatRelativeTime(value, locale, now),
+      relativeUnit: (value, unit) => formatRelativeUnit(value, unit, locale),
       number: (value, options) => formatNumber(value, locale, options),
       count: (value) => formatCount(value, locale),
       percent: (value, options) => formatPercent(value, locale, options),
+      money: (minorUnits, currency, options) => formatMoney(minorUnits, currency, locale, options),
+      duration: (value, unit, options) => formatDuration(value, unit, locale, options),
       bytes: (bytes) => formatMB(bytes, locale),
+      fileSize: (bytes) => formatFileSize(bytes, locale),
       bytesProgress: (received, total) => formatBytesProgress(received, total, locale),
       list: (items, options) => formatList(items, locale, options),
+      compare: (a, b) => compareNames(a, b, locale),
       isolate: bidiIsolate,
     }),
     [locale],

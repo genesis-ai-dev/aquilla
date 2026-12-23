@@ -23,7 +23,7 @@ import { useOnline } from "@/hooks/useOnline"
 import type { BkpEntityId, BkpEntityType } from "@/lib/bible-data/pack-types"
 import { refOfWord } from "@/lib/bible-data/versification"
 import { useT } from "@/lib/i18n/I18nProvider"
-import { useFormat } from "@/lib/i18n/format"
+import { useFormat, compareNames } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import { voiceOverrideFailureKey, type SaveVoiceOverride, type VoiceOverrideChange } from "./use-voice-override-writer"
 import type { BibleVoicesContextValue } from "./voices-context"
@@ -56,8 +56,8 @@ export function VoiceOverrideDialog({ speechId, voices, onSave, onClose }: Voice
       Object.entries(entities)
         .filter(([, entity]) => PARTICIPANT_TYPES.has(entity.type))
         .map(([id]) => ({ id, name: labelFor(id)?.label ?? id }))
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    [entities, labelFor],
+        .sort((a, b) => compareNames(a.name, b.name, fmt.locale)),
+    [entities, labelFor, fmt.locale],
   )
   if (!speech) return null
 

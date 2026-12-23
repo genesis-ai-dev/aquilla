@@ -11,6 +11,8 @@
  */
 
 import type { PortfolioProject } from "@/lib/frontier/portfolio"
+import { compareNames } from "@/lib/i18n/format"
+import { activeLocale } from "@/lib/i18n/standalone"
 
 export const PM_FILTER_ALL = "all"
 export const PM_FILTER_UNASSIGNED = "unassigned"
@@ -93,7 +95,7 @@ export function pmFilterUsernames(
     if (!byLower.has(key)) byLower.set(key, username)
   }
   return [...byLower.values()].sort((a, b) =>
-    a.localeCompare(b, undefined, { sensitivity: "base" }),
+    compareNames(a, b, activeLocale()),
   )
 }
 

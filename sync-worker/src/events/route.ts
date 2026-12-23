@@ -25,7 +25,7 @@ import type { RealtimeMessage, ProjectionTable } from './realtime'
 import { authorize, type AuthorizedEvent } from './authorize'
 import { stampToolProvenance } from './tool-provenance'
 import { dispatchEvent, type DispatchOutcome } from './dispatch'
-import { allocateSeqRange, buildBulkEventInsertStmt, buildSettleSeqRangeStmt } from './event-insert'
+import { allocateSeqRange, buildBulkEventInsertStmt, buildSettleSeqRangeStmt, provenanceStmt } from './event-insert'
 import {
   CELL_ROW_COLUMNS,
   mapCellRow,
@@ -768,6 +768,9 @@ export interface EventsWriteInternalOpts {
    *  (e.g. final chunk after earlier deferred chunks, even if the final chunk
    *  had 0 accepted events). */
   extraRecomputeFiles?: ReadonlyArray<{ projectId: string; fileId: string }>
+  /** Envelope written to `events.provenance` in the SAME transaction as the
+   *  events, so a changeset's event is never readable without its origin. */
+  provenance?: Record<string, unknown>
 }
 
 async function buildFileCounterRecomputeStmts(
@@ -2684,7 +2687,12 @@ export async function handleEventsWriteRequest(
 
     try {
       for (const chunk of chunks) {
-        const results = await runBatch(chunk.stmts)
+        // Appended last so the per-entry offsets into `results` stay true.
+        const results = await runBatch(
+          internalOpts?.provenance
+            ? [...chunk.stmts, provenanceStmt(db, internalOpts.provenance, chunk.entries.map((e) => e.id))]
+            : chunk.stmts,
+        )
         flagChainLosers(chunk, results)
         committedEntries.push(...chunk.entries)
       }

@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/combobox"
 import { cn } from "@/lib/utils"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
-import { formatNumber } from "@/lib/i18n/format"
+import { formatNumber, formatDuration } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { BookNameIndex, englishBookName } from "@/lib/audio/bulk-upload/book-names"
@@ -210,8 +210,8 @@ const LOAD_CONCURRENCY = 3
 /** "3.1 minutes", "12 seconds": how long a recording runs, in the reader's language. */
 function lengthText(ms: number, locale: string): string {
   return ms >= 60_000
-    ? new Intl.NumberFormat(locale, { style: "unit", unit: "minute", unitDisplay: "long", maximumFractionDigits: 1 }).format(Math.round(ms / 6_000) / 10)
-    : new Intl.NumberFormat(locale, { style: "unit", unit: "second", unitDisplay: "long", maximumFractionDigits: 0 }).format(Math.round(ms / 1000))
+    ? formatDuration(Math.round(ms / 6_000) / 10, "minute", locale, { unitDisplay: "long", maximumFractionDigits: 1 })
+    : formatDuration(Math.round(ms / 1000), "second", locale, { unitDisplay: "long", maximumFractionDigits: 0 })
 }
 
 function reasonText(t: ReturnType<typeof useT>, reason: UnmatchedReason, fmt: (n: number) => string, len: (ms: number) => string): string {

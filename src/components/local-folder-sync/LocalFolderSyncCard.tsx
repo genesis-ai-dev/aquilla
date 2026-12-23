@@ -35,6 +35,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import { isLocalFolderSyncSupported } from "@/lib/local-folder-sync/adapter"
 import {
@@ -83,6 +84,7 @@ export function LocalFolderSyncCard({
   ...hookOpts
 }: LocalFolderSyncCardProps) {
   const t = useT()
+  const format = useFormat()
   const supported = isLocalFolderSyncSupported()
   const {
     link,
@@ -277,7 +279,7 @@ export function LocalFolderSyncCard({
           <p className="text-xs text-muted-foreground">
             {t("importExport.localFolder.filesTracked", { count: mappedCount })}
             {link.lastSyncAt
-              ? ` · ${t("importExport.localFolder.lastSynced", { time: new Date(link.lastSyncAt).toLocaleTimeString() })}`
+              ? ` · ${t("importExport.localFolder.lastSynced", { time: format.time(link.lastSyncAt, { timeStyle: "medium" }) })}`
               : ""}
           </p>
         </div>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useT } from '@/lib/i18n/I18nProvider'
+import { useFormat } from '@/lib/i18n/format'
 import { RichMessage } from '@/lib/i18n/RichMessage'
 import { billingOfferLabels } from '../../../db/shared/billing-offers'
 import type { BillingPlanSelection } from '@/lib/sync/billing-review'
@@ -11,6 +12,7 @@ export function BillingChangeReview({ jwt, orgId, selection, onDismiss }: {
   jwt: string; orgId: number; selection: BillingPlanSelection; onDismiss: () => void
 }) {
   const t = useT()
+  const format = useFormat()
   const region = useRef<HTMLElement>(null)
   const [review, setReview] = useState<Review | null>(null)
   const [failed, setFailed] = useState(false)
@@ -25,9 +27,7 @@ export function BillingChangeReview({ jwt, orgId, selection, onDismiss }: {
     }).catch(() => { if (!canceled) setFailed(true) })
     return () => { canceled = true }
   }, [jwt, orgId, selection, attempt])
-  const money = (amount: number) => new Intl.NumberFormat(undefined, {
-    style: 'currency', currency: 'USD',
-  }).format(amount / 100)
+  const money = (amount: number) => format.money(amount, 'USD')
   return <section ref={region} tabIndex={-1} aria-label={t('billing.change.title')} aria-live="polite" className="px-4 py-3">
     <p className="text-sm font-medium text-foreground">{t('billing.change.title')}</p>
     <div className="mt-2 flex flex-col gap-3">
@@ -44,11 +44,11 @@ export function BillingChangeReview({ jwt, orgId, selection, onDismiss }: {
           <p><RichMessage k="billing.change.dueNow" values={{ amount: <strong>{money(review.amountDueNow)}</strong> }} /></p>
           <p>{t('billing.change.upgradeHelp')}</p>
         </> : <>
-          <p>{t('billing.change.downgradeStarts', { date: new Date(review.effectiveAt).toLocaleString() })}</p>
+          <p>{t('billing.change.downgradeStarts', { date: format.dateTime(review.effectiveAt) })}</p>
           <p>{t('billing.change.downgradeHelp')}</p>
         </>}
-        <p>{t('billing.change.usageResets', { date: new Date(review.usagePeriodEnd).toLocaleString() })}</p>
-        <p>{t('billing.change.expires', { date: new Date(review.expiresAt).toLocaleString() })}</p>
+        <p>{t('billing.change.usageResets', { date: format.dateTime(review.usagePeriodEnd) })}</p>
+        <p>{t('billing.change.expires', { date: format.dateTime(review.expiresAt) })}</p>
         <Button disabled>{t('billing.change.comingSoon')}</Button>
       </>}
       <Button variant="ghost" onClick={onDismiss}>{t('billing.change.close')}</Button>

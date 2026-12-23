@@ -151509,7 +151509,7 @@
     "projectSettings.group.generalDescription": "cf74f15c05a4b92b",
     "projectSettings.group.sourceSyncLabel": "407355074b9e24c3",
     "projectSettings.group.sourceSyncDescription": "430407e723ae57ac",
-    "projectSettings.group.aiLabel": "ba7399717836b0e9",
+    "projectSettings.group.aiLabel": "11fb682be0a0233d",
     "projectSettings.group.validationLabel": "d214b5a61c4def6e",
     "projectSettings.group.validationDescription": "01483ad45d37ac6f",
     "projectSettings.group.audioMediaDescription": "9a896a7a0d313979",
@@ -157934,7 +157934,17 @@
     "settings.orgIdentity.imageWrongType": "076f167fe60cf229",
     "settings.orgIdentity.imageTooLarge": "6216507eb848020f",
     "settings.orgIdentity.imageFailed": "16bf4e26acc3692a",
-    "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f"
+    "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f",
+    "editor.bibles.addBible": "de263e88d7e7e13e",
+    "editor.bibles.versNumberingDiffers": "d086725367933ccf",
+    "editor.bibles.versShifted": "e4d95243fd4d57b2",
+    "editor.bibles.versPsalmTitle": "e945033deecea3e9",
+    "editor.bibles.versPsalmUnsure": "3c686bf2ba02626d",
+    "editor.bibles.makeProjectDefaults": "4f98dfe94ec9f4be",
+    "editor.bibles.useProjectDefaults": "69376e58378174f3",
+    "editor.bibles.usingProjectDefaults": "c5b6e75ad4084f40",
+    "editor.bibles.projectDefaultsSaved": "bb91c93164d4402e",
+    "editor.bibles.projectDefaultsFailed": "ce82149c997a48df"
   },
   "ur": {
     "common.save": "1509f561f2416598",

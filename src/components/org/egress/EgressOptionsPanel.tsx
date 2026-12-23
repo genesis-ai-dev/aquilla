@@ -147,8 +147,8 @@ export function EgressOptionsPanel({
       </fieldset>
 
       <fieldset className="flex flex-col gap-1.5">
-        <legend className="mb-1.5 text-xs font-medium text-muted-foreground">{t("org.egress.options.targetLanes")}</legend>
-        <div role="group" aria-label={t("org.egress.options.targetLanes")} className="flex flex-col">
+        <legend className="mb-1.5 text-xs font-medium text-muted-foreground">{t("fileDetails.languages")}</legend>
+        <div role="group" aria-label={t("fileDetails.languages")} className="flex flex-col">
           {laneOptions.map((o) => (
             <label key={o.lane || "__default"} className="flex items-center gap-2 py-1 text-sm">
               <Checkbox
@@ -179,7 +179,7 @@ export function EgressOptionsPanel({
       </label>
 
       <fieldset className="flex min-w-0 flex-col gap-1.5">
-        <legend className="mb-1.5 text-xs font-medium text-muted-foreground">{t("nav.outbox.previewAudio")}</legend>
+        <legend className="mb-1.5 text-xs font-medium text-muted-foreground">{t("nav.lens.audio")}</legend>
         <RadioGroup
           value={options.audioMode}
           onValueChange={(v) => onChange({ audioMode: v as EgressAudioMode })}

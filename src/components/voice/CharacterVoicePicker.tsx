@@ -22,6 +22,7 @@ import {
   type CharacterVoiceFilter,
   type CharacterVoiceRange,
 } from "@/lib/audio/character-voices"
+import { firstLetterOfName } from "@/lib/avatar-utils"
 
 export interface CharacterVoicePickerProps {
   /** The character the voice being edited points at; highlighted. */
@@ -175,7 +176,7 @@ export function CharacterVoicePicker({ selectedId, inCastIds, onPick, editing = 
                     />
                   )}
                   <span className={cn("transition-opacity", (playing ? "opacity-0" : "group-hover/card:opacity-0"))}>
-                    {c.name.charAt(0)}
+                    {firstLetterOfName(c.name)}
                   </span>
                   <span
                     aria-hidden

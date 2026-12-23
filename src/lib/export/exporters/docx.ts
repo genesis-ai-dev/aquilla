@@ -67,6 +67,7 @@
 // text box are rendered in place inside the run that holds the box.
 
 import JSZip from "jszip"
+import { assertSafeArchiveInputSize, assertSafeZipArchive } from "@/lib/parsers/zip-safety"
 import type { RoundTripCell } from "@/lib/export/roundtrip-cell"
 import {
   directRprChild,
@@ -277,7 +278,9 @@ export async function exportDocxBytes(
 ): Promise<DocxBytesExportResult> {
   // createFolders: false — JSZip otherwise adds a "word/" folder entry the
   // client's package never had (AQU-2539: the export had one part too many).
+  assertSafeArchiveInputSize(rawDocxBytes.byteLength, "DOCX original")
   const zip = await JSZip.loadAsync(rawDocxBytes, { createFolders: false })
+  assertSafeZipArchive(zip, "DOCX original", { allowEmptyEntries: true })
 
   const xml = await zip.file(DOCUMENT_PART)?.async("string")
   if (!xml) {

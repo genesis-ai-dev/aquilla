@@ -5,6 +5,11 @@
 
 import { aiRefusalError } from "@/lib/billing/ai-refusal"
 
+// The constants below are thrown as English markers. `categorizeAiError` picks
+// its branch by them and shows the translated `audio.aiError.*Body` instead.
+export const SIGN_IN_TO_GENERATE_VOICE = "Not signed in — sign in again to generate voice."
+export const SIGN_IN_TO_CHANGE_VOICE = "Not signed in — sign in again to change the voice."
+
 export const HOSTED_TTS_NOT_CONFIGURED_BODY =
   "This line uses Inworld TTS, not Gemini. Hosted TTS isn't wired on this server, so a Gemini API key will not fix it."
 

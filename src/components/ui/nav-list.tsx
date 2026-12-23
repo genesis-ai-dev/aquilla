@@ -82,7 +82,7 @@ function NavRow({
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-medium text-foreground">{title}</span>
         {description ? (
-          <span className="mt-0.5 block truncate text-xs text-muted-foreground">{description}</span>
+          <span className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{description}</span>
         ) : null}
       </span>
       {hint ? (

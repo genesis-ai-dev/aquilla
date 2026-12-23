@@ -39,6 +39,7 @@ import {
   isTerminalChangesetStatus,
 } from "@/lib/agent/changeset-review"
 import { ChangeList, ImportPreviewView } from "@/components/changesets/ChangeList"
+import { changesetHeadline } from "@/lib/agent/approval-headline"
 import { LiveChangesetCard } from "./LiveChangesetCard"
 import { startVisibleInterval } from "@/lib/visible-interval"
 import { errorText } from "@/lib/errors/user-error"
@@ -148,7 +149,7 @@ function LegacyChangesetCard({ item }: { item: ChangesetItem }) {
     >
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         <FileDiff className="h-3.5 w-3.5 shrink-0 text-sky-500" />
-        <span className="min-w-0 flex-1 truncate font-medium">{item.summary}</span>
+        <span className="min-w-0 flex-1 truncate font-medium">{changesetHeadline(t, approval?.summary) ?? item.summary}</span>
         <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
           {t("common.cellCount", { count: item.cellCount })}
         </Badge>

@@ -22,6 +22,7 @@ import {
 } from "@/lib/frontier/knowledge-base"
 import type { FrontierSession } from "@/lib/frontier/types"
 import type { CompletionSettings, RuleCheck } from "@/lib/parsers/types"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 import type { UsageCallback } from "./rule-suggester"
 import type { StyleRuleCandidate, StyleRuleCategory, StyleRuleExample } from "./style-rule-types"
 
@@ -248,7 +249,7 @@ export function flattenLeafNodes(tree: KnowledgeNode[]): KnowledgeNode[] {
 function excerpt(text: string): string {
   const collapsed = text.trim().replace(/\s+/g, " ")
   if (collapsed.length <= MAX_QUOTE_CHARS) return collapsed
-  const slice = collapsed.slice(0, MAX_QUOTE_CHARS)
+  const slice = sliceGraphemes(collapsed, MAX_QUOTE_CHARS)
   const lastSpace = slice.lastIndexOf(" ")
   return `${(lastSpace > MAX_QUOTE_CHARS / 2 ? slice.slice(0, lastSpace) : slice).trimEnd()}…`
 }

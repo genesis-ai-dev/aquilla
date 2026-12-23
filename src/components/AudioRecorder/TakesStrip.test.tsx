@@ -766,7 +766,7 @@ describe("TakesStrip — reporting the last take", () => {
 
       const stamp = await screen.findByTestId("take-recorded-a")
       expect(stamp.textContent).toContain("mariette")
-      expect(stamp.textContent).toContain(fmtShortCalendarDate(Date.parse("2026-06-30T10:00:00Z")))
+      expect(stamp.textContent).toContain(fmtShortCalendarDate(Date.parse("2026-06-30T10:00:00Z"), undefined, "en"))
       expect(stamp.querySelector("[title]")).toBeNull()
     })
 
@@ -778,7 +778,7 @@ describe("TakesStrip — reporting the last take", () => {
       const stamp = await screen.findByTestId("take-recorded-a")
       const trigger = stamp.querySelector("[data-slot=tooltip-trigger]")
       expect(trigger).toBeTruthy()
-      await expectTooltip(trigger!, fmtLabeledDateTime(recordedAt, "Recorded"))
+      await expectTooltip(trigger!, fmtLabeledDateTime(recordedAt, "Recorded", undefined, "en"))
     })
 
     it("says a synthesised take was GENERATED, not recorded", async () => {
@@ -791,7 +791,7 @@ describe("TakesStrip — reporting the last take", () => {
       const stamp = await screen.findByTestId("take-recorded-g")
       const trigger = stamp.querySelector("[data-slot=tooltip-trigger]")
       expect(trigger).toBeTruthy()
-      await expectTooltip(trigger!, fmtLabeledDateTime(recordedAt, "Generated"))
+      await expectTooltip(trigger!, fmtLabeledDateTime(recordedAt, "Generated", undefined, "en"))
       expect(screen.getByRole("tooltip").textContent).not.toContain("Recorded")
     })
 

@@ -43,7 +43,7 @@ describe("FileDetailsModal", () => {
     expect(screen.getByText("USFM")).toBeTruthy()
     expect(screen.getByText("GEN")).toBeTruthy()
     expect(screen.getByText("1533")).toBeTruthy()
-    expect(screen.getByText(fmtShortCalendarDate(usfmFile.createdAt))).toBeTruthy()
+    expect(screen.getByText(fmtShortCalendarDate(usfmFile.createdAt, undefined, "en"))).toBeTruthy()
   })
 
   it("labels the file's declared source and target languages", () => {

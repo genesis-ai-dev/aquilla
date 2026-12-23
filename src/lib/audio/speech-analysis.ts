@@ -34,6 +34,7 @@ import {
   type SpeechSegment,
 } from "../timeline/silence-split"
 import { blobRangeReader, planMp3Chunks, type Mp3ChunkPlan } from "./mp3-chunks"
+import { LocalizedError } from "../errors/localized-error"
 
 /** Sample rate the chunked/reduced analysis decodes at. Silence detection is
  *  a broadband energy measurement, so it does not need musical bandwidth —
@@ -301,7 +302,7 @@ async function decodeWholeFile(
   // Decoding failed") — rewrap so anything that surfaces or logs the message
   // is user-actionable. The original error is preserved as `cause`.
   return decode(bytes, sampleRate).catch((err: unknown) => {
-    throw new Error(t("importExport.errors.couldNotDecodeAudio", { fileName: file.name }), { cause: err })
+    throw new LocalizedError(t("importExport.errors.couldNotDecodeAudio", { fileName: file.name }), { cause: err })
   })
 }
 

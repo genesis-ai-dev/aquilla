@@ -7,6 +7,7 @@ import { DcsCatalogBrowser } from "@/components/dcs/DcsCatalogBrowser"
 import { importDcsResource } from "@/lib/dcs/import-dcs"
 import { DcsClient } from "@/lib/dcs/catalog"
 import type { DcsCatalogEntry, DcsCursor } from "@/lib/dcs/types"
+import { errorText } from "@/lib/errors/user-error"
 
 interface DcsPanelProps {
   projectId: string
@@ -74,7 +75,7 @@ export function DcsPanel({ projectId, getToken, defaultLang, patchDcsCursor, onI
         result.skipped,
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setError(errorText(err, t("importExport.errors.importFailed")))
       setStage("browse")
     } finally {
       abortRef.current = null

@@ -23,6 +23,7 @@ import { useFormat } from "@/lib/i18n/format"
 import { KeyInUseLine } from "@/components/settings/KeyInUseLine"
 import { geminiKeyInUse } from "@/lib/settings/key-in-use"
 import { useUserApiKey } from "@/lib/store/user-api-keys"
+import { errorText } from "@/lib/errors/user-error"
 
 type VoiceChoice = "none" | TtsProvider
 
@@ -179,7 +180,7 @@ export function AiModelsStep({ project, onUpdated }: AiModelsStepProps) {
         mmsLanguage: DEFAULT_MMS_LANGUAGE,
       })
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     }
   }
 

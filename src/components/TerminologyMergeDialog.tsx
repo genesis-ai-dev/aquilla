@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils"
 import type { Concept, TermRendering } from "@/lib/terminology/types"
 import { renderingStatusLabelKey } from "@/lib/terminology/types"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 // ── Merge preview helpers (pure, mirrors store.mergeConcepts logic) ─────────
 
@@ -216,7 +217,7 @@ export function TerminologyMergeDialog({
       await onMerge(selectedIds, survivorId)
       handleClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("terminology.mergeDialog.mergeFailed"))
+      setError(errorText(err, t("terminology.mergeDialog.mergeFailed")))
     } finally {
       setMerging(false)
     }

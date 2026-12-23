@@ -67,6 +67,7 @@ import { useI18n } from "@/lib/i18n/I18nProvider"
 import { useFormat, formatDate, formatRelativeUnit } from "@/lib/i18n/format"
 import { canOpenAssignUi } from "@/lib/sync/role-policy"
 import { progressPercent, progressPercentOfFraction } from "@/lib/progress/progress-percent"
+import { errorText } from "@/lib/errors/user-error"
 
 function ProjectProgress({ project, medium }: { project: PortfolioProject; medium: "text" | "audio" }) {
   const { t } = useI18n()
@@ -188,7 +189,7 @@ function OfflineRowMenuItems({ projectId, jwt }: { projectId: string; jwt: strin
     try {
       await downloadProjectOffline(store, projectId, jwt)
     } catch (e) {
-      toast.add({ type: "error", title: e instanceof Error ? e.message : String(e) })
+      toast.add({ type: "error", title: errorText(e) })
     }
   }
 

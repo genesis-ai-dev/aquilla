@@ -22,6 +22,7 @@ import { useI18n } from "@/lib/i18n/I18nProvider"
 import { useSubmitError } from "@/lib/forms/submit-error"
 import { orgPath } from "@/lib/navigation/org-paths"
 import { TeamSettingsShell } from "./TeamSettingsShell"
+import { errorText } from "@/lib/errors/user-error"
 
 export function TeamSettingsIndex() {
   const { t } = useI18n()
@@ -80,7 +81,7 @@ export function TeamSettingsIndex() {
         // Identity-level renames get a toast; routine field saves stay silent.
         if (successTitle) toast.add({ type: "success", title: successTitle })
       } catch (err) {
-        setSubmitError(err instanceof Error ? err.message : "Couldn't save team.")
+        setSubmitError(errorText(err))
       }
     },
     [jwt, activeOrgId, groupIdNum, canEdit, clearSubmitError, setSubmitError],

@@ -5,6 +5,7 @@ import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { formatNumber, useFormat } from "@/lib/i18n/format"
 import { RichMessage } from "@/lib/i18n/RichMessage"
 import type { FileReference } from "@/lib/parsers/types"
+import { errorText } from "@/lib/errors/user-error"
 
 interface TnPanelProps {
   projectId: string
@@ -35,7 +36,7 @@ export function TnPanel({ projectId, username, getToken, onImported }: TnPanelPr
       )
       await onImported(ref)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setError(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       setProgress(null)

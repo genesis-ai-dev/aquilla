@@ -13,6 +13,7 @@ import type { MessageKey } from "@/lib/i18n/messages/en"
 import { extractPdfImport, extractPdfText, PdfReadError, type PdfReadErrorCode } from "@/lib/parsers/pdf"
 import type { CellUnit, TranslatableString } from "@/lib/parsers/types"
 import type { ImportPreviewNotice } from "./import-service"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 const REFUSAL: Record<PdfReadErrorCode, MessageKey> = {
   scanned: "importExport.errors.pdfScanned",
@@ -25,7 +26,7 @@ const REFUSAL: Record<PdfReadErrorCode, MessageKey> = {
 }
 
 /** A PDF the reader refused, with its message in the person's words. */
-export class PdfRefusal extends Error {
+export class PdfRefusal extends LocalizedError {
   readonly code: PdfReadErrorCode
 
   constructor(err: PdfReadError) {

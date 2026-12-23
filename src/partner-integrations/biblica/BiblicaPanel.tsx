@@ -27,6 +27,7 @@ import {
   TREASURE_HUNT_PROFILE_ID,
   type BiblicaEdition,
 } from "./editions"
+import { errorText } from "@/lib/errors/user-error"
 
 /**
  * One tick-box option on the Biblica panel: the label doubles as the control's
@@ -133,7 +134,7 @@ function BiblicaPanel({
       .catch((err: unknown) => {
         if (cancelled) return
         setChanges(null)
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorText(err))
       })
       .finally(() => {
         if (!cancelled) setReading(false)
@@ -177,7 +178,7 @@ function BiblicaPanel({
       )
       await onImported(ref)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setError(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       setProgress(null)

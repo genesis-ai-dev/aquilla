@@ -75,6 +75,8 @@ import { buildFileScopedTokenFetcher } from "@/lib/sync/cqrs-bridge"
 import { fetchConceptSuggestions, fetchTerminologyCandidates } from "@/lib/sync/terminology-scan-read"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { isHiddenTimelineFile, type ProjectRecord } from "@/lib/parsers/types"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 interface GlossaryEditorProps {
   /** Workspace-authoritative files include optimistic imports before the
@@ -428,7 +430,7 @@ export function GlossaryEditor({
       } catch (err) {
         conceptsRef.current = prev
         if (pendingWritesRef.current === 1) setOptimisticConcepts(null)
-        setError(err instanceof Error ? err.message : t("terminology.editor.errorBlocked"))
+        setError(errorText(err, t("terminology.editor.errorBlocked")))
         ok = false
       }
       pendingWritesRef.current -= 1
@@ -649,7 +651,7 @@ export function GlossaryEditor({
         const page = await fetchTerminologyCandidates(project.id, token)
         if (!cancel) await persist(withCandidateDrafts(project, serverConcepts, page.candidates))
       } catch (err) {
-        if (!cancel) setError(err instanceof Error ? err.message : t("terminology.editor.suggestFailed"))
+        if (!cancel) setError(errorText(err, t("terminology.editor.suggestFailed")))
       }
       if (!cancel) setSuggestRequested(false)
     })()
@@ -669,7 +671,7 @@ export function GlossaryEditor({
         })
         setPredictedSuggestions(suggestions)
       } catch (err) {
-        setError(err instanceof Error ? err.message : t("terminology.editor.suggestFailed"))
+        setError(errorText(err, t("terminology.editor.suggestFailed")))
       }
       setSuggestionsLoading(false)
     })()
@@ -725,7 +727,7 @@ export function GlossaryEditor({
       // Rejecting keeps the dialog open on its error line instead of closing
       // over a merge that never reached the outbox.
       if (!p || !(await persist(mergeConcepts(p, mergeIds, survivorId)))) {
-        throw new Error(t("terminology.mergeDialog.mergeFailed"))
+        throw new LocalizedError(t("terminology.mergeDialog.mergeFailed"))
       }
     },
     [guard, persist, t],
@@ -745,7 +747,7 @@ export function GlossaryEditor({
         try {
           plan = planTermImport(file.name, text, existing, lanes, activeLane)
         } catch (err) {
-          setError(err instanceof Error ? err.message : t("terminology.editor.errorImportFailed"))
+          setError(errorText(err, t("terminology.editor.errorImportFailed")))
           return
         }
         // AQU-684: a file that yields nothing used to persist an unchanged

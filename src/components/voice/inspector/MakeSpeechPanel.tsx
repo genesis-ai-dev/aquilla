@@ -44,6 +44,7 @@ import {
 import type { VoiceBlocker } from "@/lib/audio/voice-usable"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { LineDelivery, Voice } from "@/lib/parsers/types"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface MakeSpeechLine {
   cellId: string
@@ -226,7 +227,7 @@ export function MakeSpeechPanel({
           try {
             await actions.saveText(cellId, text.trim())
           } catch (e) {
-            setLine(cellId, { kind: "failed", step: "translate", reason: e instanceof Error ? e.message : String(e) })
+            setLine(cellId, { kind: "failed", step: "translate", reason: errorText(e) })
           }
         }
       }

@@ -33,6 +33,7 @@ import { NAV_PAGE_ICONS } from "@/lib/navigation/page-icons"
 import { ArchiveRestore, Building2 } from "lucide-react"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
+import { errorText } from "@/lib/errors/user-error"
 
 type ArchivedTab = "projects" | "files"
 
@@ -83,7 +84,7 @@ export function ArchivedProjects() {
       .catch((caught) => {
         if (projectsRequestRef.current !== request || loadScopeRef.current !== loadScopeKey) return
         setProjects([])
-        setProjectsLoadError(caught instanceof Error ? caught.message : String(caught))
+        setProjectsLoadError(errorText(caught))
       })
       .finally(() => {
         if (projectsRequestRef.current === request && loadScopeRef.current === loadScopeKey) setProjectsLoading(false)
@@ -112,7 +113,7 @@ export function ArchivedProjects() {
       .catch((caught) => {
         if (filesRequestRef.current !== request || loadScopeRef.current !== loadScopeKey) return
         setFiles([])
-        setFilesLoadError(caught instanceof Error ? caught.message : String(caught))
+        setFilesLoadError(errorText(caught))
       })
       .finally(() => {
         if (filesRequestRef.current !== request || loadScopeRef.current !== loadScopeKey) return
@@ -178,7 +179,7 @@ export function ArchivedProjects() {
         if (e instanceof InsufficientRoleError) {
           setActionError("Only project leads and above can restore a file.")
         } else {
-          setActionError(e instanceof Error ? e.message : "Couldn't restore that file.")
+          setActionError(errorText(e))
         }
       } finally {
         setRestoringId(null)

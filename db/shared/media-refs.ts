@@ -126,6 +126,11 @@ export function playedObject(url: string | null): { fileId: string | null; name:
  *  number to change; 30 days is the pick pending Sam's answer (question 342). */
 export const REMOVED_AUDIO_KEEP_DAYS = 30
 export const REMOVED_AUDIO_KEEP_MS = REMOVED_AUDIO_KEEP_DAYS * 24 * 60 * 60 * 1000
+/** When a take removed before migration 0243 counts as removed: nobody wrote
+ *  that down, and most lost their audio long ago, but one removed just before
+ *  the release still has it and gets its window too. A day by which 0243 is
+ *  live; a window after it, this does nothing. */
+export const REMOVED_BEFORE_STAMPS_TS = Date.UTC(2027, 0, 15)
 
 /** Every `(fileId, audioId)` an audio object is still reachable through.
  *  `now` is the clock the removed-take window is measured on (the sweep
@@ -148,8 +153,8 @@ export async function loadAudioRefs(
   // has passed its bytes ARE collectable — that is the point of sweeping
   // regenerated and removed takes. Inside the window they are kept, because
   // Undo un-deletes the row and would otherwise hand back a take with no
-  // sound. A row removed before migration 0243 has no `deleted_ts` and is
-  // collected as before.
+  // sound. A row removed before migration 0243 has no `deleted_ts`; see
+  // REMOVED_BEFORE_STAMPS_TS.
   //
   // A live take keeps three names alive, not one: its own id, the object its
   // url plays, and the take it was cut from. They differ for a cut piece
@@ -160,9 +165,9 @@ export async function loadAudioRefs(
   const takes = await db
     .prepare(
       `SELECT file_id, audio_id, url, piece_of FROM cell_audio
-        WHERE project_id = ? AND (deleted = 0 OR deleted_ts > ?)`,
+        WHERE project_id = ? AND (deleted = 0 OR COALESCE(deleted_ts, ?) > ?)`,
     )
-    .bind(projectId, now - REMOVED_AUDIO_KEEP_MS)
+    .bind(projectId, REMOVED_BEFORE_STAMPS_TS, now - REMOVED_AUDIO_KEEP_MS)
     .all<{ file_id: string; audio_id: string; url: string | null; piece_of: string | null }>()
   for (const r of takes.results ?? []) {
     add(r.file_id, r.audio_id)
@@ -263,9 +268,9 @@ export async function loadVoiceRefs(
   const takes = await db
     .prepare(
       `SELECT DISTINCT reference_audio_id AS ref FROM cell_audio
-        WHERE project_id = ? AND (deleted = 0 OR deleted_ts > ?) AND reference_audio_id IS NOT NULL`,
+        WHERE project_id = ? AND (deleted = 0 OR COALESCE(deleted_ts, ?) > ?) AND reference_audio_id IS NOT NULL`,
     )
-    .bind(projectId, now - REMOVED_AUDIO_KEEP_MS)
+    .bind(projectId, REMOVED_BEFORE_STAMPS_TS, now - REMOVED_AUDIO_KEEP_MS)
     .all<{ ref: string }>()
   for (const r of takes.results ?? []) if (r.ref) refs.add(r.ref)
 

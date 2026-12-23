@@ -15,8 +15,9 @@
 -- the upload, so a take removed more than a day after it was made could lose
 -- its audio the same night.
 --
--- No backfill: a row removed before this migration has deleted_ts NULL and
--- keeps today's behaviour (its bytes go at the next sweep, as now). A rebuild
+-- No backfill, which would be a write to every removed row of a large table: a
+-- row removed before this migration has deleted_ts NULL, and the sweep reads
+-- those as removed on one fixed day (REMOVED_BEFORE_STAMPS_TS). A rebuild
 -- replays the removing events and writes their own server times.
 -- Additive and idempotent; a database loaded from schema.sql already has it.
 

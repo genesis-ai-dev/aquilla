@@ -22,7 +22,7 @@ import {
 import { runR2GcSweep, readGcCursors, writeGcCursors, R2_GC_CRON } from "../r2-gc-cron"
 import { handleAdminRequest } from "../admin"
 import { makeTestDb, type TestDb } from "./helpers/pg-test-db"
-import { REMOVED_AUDIO_KEEP_MS } from "../../../db/shared/media-refs"
+import { REMOVED_AUDIO_KEEP_MS, REMOVED_BEFORE_STAMPS_TS } from "../../../db/shared/media-refs"
 import { buildEventProjectionStmts, type PersistedEvent } from "../events/event-projection"
 import type { EventKind } from "../events/types"
 
@@ -119,6 +119,8 @@ function take(over: Record<string, unknown> = {}) {
     deleted: 0,
     event_id: "e1",
     created_ts: 1000,
+    // Removed long ago, unless a test says when.
+    deleted_ts: over.deleted ? 2000 : null,
     ...over,
   }
 }
@@ -848,10 +850,12 @@ describe("a removed take keeps its audio while Undo can bring it back", () => {
     expect(bucket._has("projects/p1/voices/ref-source.webm")).toBe(true)
   })
 
-  it("still collects a take removed before the removal time was recorded", async () => {
-    await seed("cell_audio", [take({ audio_id: "take-old.webm", url: "frontier-audio://take-old.webm", deleted: 1 })])
+  it("gives a take removed before the removal time was recorded its window from one fixed day, then collects it", async () => {
+    await seed("cell_audio", [take({ audio_id: "take-old.webm", url: "frontier-audio://take-old.webm", deleted: 1, deleted_ts: null })])
     const bucket = makeStubBucket([{ key: KEY }])
-    await sweepOrphanedR2Objects(envFor(bucket), { now: NOW })
+    await sweepOrphanedR2Objects(envFor(bucket), { now: REMOVED_BEFORE_STAMPS_TS + REMOVED_AUDIO_KEEP_MS - DAY })
+    expect(bucket._has(KEY)).toBe(true)
+    await sweepOrphanedR2Objects(envFor(bucket), { now: REMOVED_BEFORE_STAMPS_TS + REMOVED_AUDIO_KEEP_MS + DAY })
     expect(bucket._has(KEY)).toBe(false)
   })
 })

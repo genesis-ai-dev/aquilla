@@ -1,0 +1,932 @@
+{
+  "locale": "fr",
+  "rules": [
+    "Write standard French and address the user as vous, never tu or on. Be formal but plain, prefer gender-neutral wording, and never use a median dot. Drop \"avec succès\" and most exclamation marks.",
+    "Buttons and menu items take the infinitive (Enregistrer les modifications). Help text and empty states take the vous imperative (Choisissez un fichier). Titles, tabs and log events are nouns.",
+    "In progress is a noun with … (Synchronisation…). Done is a participle that agrees (Fichier importé.). A failure is \"Impossible de\" + infinitive. Nothing there is \"Aucun\" + singular.",
+    "Put a no-break space (U+00A0) before : ; ! ? % and inside « », even where shipped strings have an ordinary space.",
+    "Quotes are « », with “ ” only inside them. Use the straight apostrophe and the single character … with no space before it. Replace a long dash with a colon, a comma or a new sentence.",
+    "Use sentence case everywhere and keep accents on capitals (Équipe, État). Full sentences end with a full stop; labels and buttons do not.",
+    "The plural form \"one\" also covers 0, so keep the number in it. \"many\" with digits uses the same text as \"other\". Participles and adjectives agree (2 cellules validées). Never write \"(s)\".",
+    "Keep these acts apart: valider (a person confirms a cell or take), approuver (terms and proposed changes), appliquer (writes the changes), vérification (an automatic check).",
+    "Keep these apart: importer (brings content into cells), téléverser (sends a file) and télécharger (gets one); supprimer (destroys) and retirer (takes off a list); restaurer (restore), rétablir (redo) and réinitialiser (reset).",
+    "Enregistrer means both save and record, and annuler means both cancel and undo. Name the object where the two could be confused (Enregistrer une prise, Annuler l'importation)."
+  ],
+  "terms": [
+    {
+      "en": "cell",
+      "tr": "cellule",
+      "avoid": [],
+      "note": "Feminine: cellule validée. Not \"ligne\" for a cell in history or menus.",
+      "evidence": "shipped; spreadsheet sense only elsewhere (Subtitle Edit)",
+      "status": "shipped"
+    },
+    {
+      "en": "project",
+      "tr": "projet",
+      "avoid": [],
+      "note": "Masculine.",
+      "evidence": "GitLab, Weblate fr",
+      "status": "attested"
+    },
+    {
+      "en": "file",
+      "tr": "fichier",
+      "avoid": [],
+      "note": "Masculine. Format name follows: fichier USFM.",
+      "evidence": "GitLab, Nextcloud fr",
+      "status": "attested"
+    },
+    {
+      "en": "source (text)",
+      "tr": "texte source",
+      "avoid": [],
+      "note": "Label \"Source\"; side by side with \"Cible\". Not \"texte original\", which suggests Hebrew or Greek.",
+      "evidence": "Scripture Forge, Virtaal, Paratext manual fr",
+      "status": "attested"
+    },
+    {
+      "en": "target (text)",
+      "tr": "cible",
+      "avoid": [],
+      "note": "\"Texte cible\" beside \"texte source\"; \"la traduction\" in ordinary sentences.",
+      "evidence": "Virtaal, Weblate fr",
+      "status": "attested"
+    },
+    {
+      "en": "target language",
+      "tr": "langue cible",
+      "avoid": [],
+      "note": "The language itself, not a lane.",
+      "evidence": "Weblate, Scripture Forge fr",
+      "status": "attested"
+    },
+    {
+      "en": "language lane",
+      "tr": "piste de langue",
+      "avoid": [
+        "piste linguistique"
+      ],
+      "note": "Always the full phrase. Never bare \"piste\": that is an audio track.",
+      "evidence": "shipped; Azure Boards fr has \"couloir\", for board rows only",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "translation",
+      "tr": "traduction",
+      "avoid": [],
+      "note": "Feminine.",
+      "evidence": "Weblate fr",
+      "status": "attested"
+    },
+    {
+      "en": "draft (noun)",
+      "tr": "brouillon",
+      "avoid": [],
+      "note": "Masculine. \"Ébauche\" is the Paratext and Scripture Forge word; do not mix the two.",
+      "evidence": "GitLab, WordPress, Outline fr",
+      "status": "attested"
+    },
+    {
+      "en": "draft (verb)",
+      "tr": "rédiger",
+      "avoid": [],
+      "note": "\"Rédigé par l'IA\". \"Draft all\" = \"Tout rédiger\". Replace the few \"ébaucher\", which breaks the pair with \"brouillon\".",
+      "evidence": "shipped; Paratext manual fr uses \"Rédaction\" for the stage",
+      "status": "shipped"
+    },
+    {
+      "en": "validate",
+      "tr": "valider",
+      "avoid": [],
+      "note": "A person confirming a cell or take. Never for save, OK, commit or an automatic check.",
+      "evidence": "Subtitle Edit fr (Approve = Valider)",
+      "status": "attested"
+    },
+    {
+      "en": "validated",
+      "tr": "validé",
+      "avoid": [],
+      "note": "Agrees: cellule validée, prise validée, enregistrement validé.",
+      "evidence": "Subtitle Edit fr",
+      "status": "attested"
+    },
+    {
+      "en": "unvalidated",
+      "tr": "non validé",
+      "avoid": [],
+      "note": "Agrees. The action is \"retirer la validation\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "approve",
+      "tr": "approuver",
+      "avoid": [
+        "valider"
+      ],
+      "note": "For terms, spellings and proposed changes. Not for cells.",
+      "evidence": "GitLab, Weblate, Pontoon fr",
+      "status": "attested"
+    },
+    {
+      "en": "reject",
+      "tr": "rejeter",
+      "avoid": [],
+      "note": "For proposals, alignments, renderings.",
+      "evidence": "GitLab fr",
+      "status": "attested"
+    },
+    {
+      "en": "confirm (word alignment)",
+      "tr": "confirmer",
+      "avoid": [
+        "valider"
+      ],
+      "note": "Only for word pairs and dialogs.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "commit (apply approved changes)",
+      "tr": "appliquer",
+      "avoid": [
+        "valider"
+      ],
+      "note": "\"Valider\" would say that a person has validated the text.",
+      "evidence": "shipped (\"Approuver et appliquer\")",
+      "status": "shipped"
+    },
+    {
+      "en": "review (a translation)",
+      "tr": "réviser",
+      "avoid": [
+        "éditer"
+      ],
+      "note": "Noun \"révision\". \"Prêt pour révision\".",
+      "evidence": "Weblate fr (\"En attente de révision\")",
+      "status": "attested"
+    },
+    {
+      "en": "review (a request, change or plan)",
+      "tr": "examiner",
+      "avoid": [],
+      "note": "Before accepting or paying. Not \"vérifier\".",
+      "evidence": "Element, Cal.com fr",
+      "status": "attested"
+    },
+    {
+      "en": "reviewer",
+      "tr": "réviseur",
+      "avoid": [
+        "examinateur"
+      ],
+      "note": "One word for role and person; replace \"relecteur\", which now competes with it.",
+      "evidence": "Weblate, Scripture Forge fr; common.role.reviewer",
+      "status": "attested"
+    },
+    {
+      "en": "check (verb)",
+      "tr": "vérifier",
+      "avoid": [],
+      "note": "Automatic checks, or \"please check this\".",
+      "evidence": "Weblate fr",
+      "status": "attested"
+    },
+    {
+      "en": "check (noun, automatic)",
+      "tr": "vérification",
+      "avoid": [
+        "validation"
+      ],
+      "note": "Feminine. \"Vérifications\".",
+      "evidence": "Weblate, Pontoon fr",
+      "status": "attested"
+    },
+    {
+      "en": "issue",
+      "tr": "problème",
+      "avoid": [],
+      "note": "Masculine. The tab too: \"Problèmes\", not \"Constats\".",
+      "evidence": "shipped in rules checks; \"Constats\" only on one tab",
+      "status": "shipped"
+    },
+    {
+      "en": "waive (a flagged issue)",
+      "tr": "ignorer",
+      "avoid": [
+        "déroger"
+      ],
+      "note": "\"Déroger\" needs \"à\" and is legal language. Undo: \"Ne plus ignorer\".",
+      "evidence": "Weblate fr (Dismiss a check = Ignorer)",
+      "status": "attested"
+    },
+    {
+      "en": "dismiss",
+      "tr": "ignorer",
+      "avoid": [
+        "rejeter"
+      ],
+      "note": "For a suggestion or hint. To close a notice: \"Fermer\".",
+      "evidence": "Weblate, WordPress fr",
+      "status": "attested"
+    },
+    {
+      "en": "sync (verb)",
+      "tr": "synchroniser",
+      "avoid": [
+        "synchro"
+      ],
+      "note": "\"Synchroniser maintenant\".",
+      "evidence": "Firefox, Weblate fr; Microsoft guide",
+      "status": "attested"
+    },
+    {
+      "en": "pending changes",
+      "tr": "modifications en attente",
+      "avoid": [],
+      "note": "Feminine plural.",
+      "evidence": "Weblate, Scripture Forge fr (\"en attente\")",
+      "status": "attested"
+    },
+    {
+      "en": "offline",
+      "tr": "hors ligne",
+      "avoid": [
+        "hors-ligne"
+      ],
+      "note": "Invariable, no hyphen. Do not mix with \"hors connexion\".",
+      "evidence": "GitLab, Nextcloud, AndBible fr",
+      "status": "attested"
+    },
+    {
+      "en": "import (verb)",
+      "tr": "importer",
+      "avoid": [],
+      "note": "Bring content into the project's cells. Noun \"importation\".",
+      "evidence": "GitLab, WordPress fr",
+      "status": "attested"
+    },
+    {
+      "en": "export (verb)",
+      "tr": "exporter",
+      "avoid": [],
+      "note": "Noun \"exportation\". \"Exporter en CSV\".",
+      "evidence": "GitLab, Audacity fr",
+      "status": "attested"
+    },
+    {
+      "en": "upload (verb)",
+      "tr": "téléverser",
+      "avoid": [
+        "télécharger",
+        "importer"
+      ],
+      "note": "Send a file or recording. Noun and progress: \"Téléversement…\". \"Importer\" is another action here.",
+      "evidence": "OQLF; GitLab, WordPress, Nextcloud fr",
+      "status": "attested"
+    },
+    {
+      "en": "download (verb)",
+      "tr": "télécharger",
+      "avoid": [],
+      "note": "Noun \"téléchargement\".",
+      "evidence": "OQLF; all apps read",
+      "status": "attested"
+    },
+    {
+      "en": "save",
+      "tr": "enregistrer",
+      "avoid": [
+        "sauver"
+      ],
+      "note": "Saved = \"Enregistré\". Same verb as record, so record must name its object.",
+      "evidence": "WordPress, Firefox, GitLab fr",
+      "status": "attested"
+    },
+    {
+      "en": "record (verb)",
+      "tr": "enregistrer l'audio",
+      "avoid": [],
+      "note": "Button names the object: \"Enregistrer une prise\". Re-record = \"Réenregistrer\".",
+      "evidence": "Orature, HearThis, Bloom fr; shipped",
+      "status": "attested"
+    },
+    {
+      "en": "recording (noun)",
+      "tr": "enregistrement",
+      "avoid": [],
+      "note": "Masculine.",
+      "evidence": "Audacity, SayMore fr",
+      "status": "attested"
+    },
+    {
+      "en": "take (noun)",
+      "tr": "prise",
+      "avoid": [
+        "saisie"
+      ],
+      "note": "Feminine: prise validée, nouvelle prise.",
+      "evidence": "Apple Logic Pro, Ardour, Orature fr",
+      "status": "attested"
+    },
+    {
+      "en": "transcribe",
+      "tr": "transcrire",
+      "avoid": [],
+      "note": "\"Transcrire\" on buttons.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "track",
+      "tr": "piste",
+      "avoid": [],
+      "note": "Feminine. Audio tracks only.",
+      "evidence": "Audacity, Kdenlive, Aegisub fr",
+      "status": "attested"
+    },
+    {
+      "en": "timeline",
+      "tr": "chronologie",
+      "avoid": [],
+      "note": "Feminine.",
+      "evidence": "Subtitle Edit fr",
+      "status": "attested"
+    },
+    {
+      "en": "subtitle; caption",
+      "tr": "sous-titre",
+      "avoid": [
+        "légende"
+      ],
+      "note": "\"Fichier de sous-titres\". Both English words give the same term.",
+      "evidence": "YouTube help, Subtitle Edit, Kdenlive fr",
+      "status": "attested"
+    },
+    {
+      "en": "cue",
+      "tr": "réplique",
+      "avoid": [
+        "repère"
+      ],
+      "note": "Feminine. One spoken line and its time. \"Repère\" here is a footnote or time marker.",
+      "evidence": "ATAA dubbing glossary (spoken line)",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "voice",
+      "tr": "voix",
+      "avoid": [],
+      "note": "Feminine, same in the plural.",
+      "evidence": "Subtitle Edit fr",
+      "status": "attested"
+    },
+    {
+      "en": "speaker (person)",
+      "tr": "locuteur",
+      "avoid": [
+        "haut-parleur"
+      ],
+      "note": "Who is talking. \"Haut-parleur\" is only the device.",
+      "evidence": "Google Cloud Speech-to-Text fr",
+      "status": "attested"
+    },
+    {
+      "en": "character (in the film)",
+      "tr": "personnage",
+      "avoid": [
+        "caractère"
+      ],
+      "note": "Masculine.",
+      "evidence": "ATAA glossary",
+      "status": "attested"
+    },
+    {
+      "en": "cast",
+      "tr": "distribution",
+      "avoid": [],
+      "note": "Feminine. Adopt voices as cast: \"comme distribution\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "dub (noun)",
+      "tr": "doublage",
+      "avoid": [],
+      "note": "Masculine.",
+      "evidence": "Subtitle Edit fr, OQLF",
+      "status": "attested"
+    },
+    {
+      "en": "play (verb)",
+      "tr": "lire",
+      "avoid": [
+        "jouer"
+      ],
+      "note": "\"Lire l'audio\", \"Lire la prise\". Name the object beside verse text.",
+      "evidence": "Subtitle Edit, Aegisub, HearThis fr",
+      "status": "attested"
+    },
+    {
+      "en": "term base",
+      "tr": "base terminologique",
+      "avoid": [],
+      "note": "Feminine, two words. Not \"glossaire\", which can be a Bible's own word list.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "key term",
+      "tr": "terme clé",
+      "avoid": [
+        "mot-clé"
+      ],
+      "note": "No hyphen. Plural \"termes clés\".",
+      "evidence": "translationCore, Paratext manual fr",
+      "status": "attested"
+    },
+    {
+      "en": "concept",
+      "tr": "concept",
+      "avoid": [],
+      "note": "Masculine.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "rendering (of a term)",
+      "tr": "équivalent",
+      "avoid": [
+        "rendu"
+      ],
+      "note": "Masculine. \"Ajouter un équivalent\". \"Rendu\" reads as graphic rendering.",
+      "evidence": "Scripture Forge, Paratext manual fr",
+      "status": "attested"
+    },
+    {
+      "en": "deprecated (concept)",
+      "tr": "obsolète",
+      "avoid": [],
+      "note": "Same form for both genders.",
+      "evidence": "GitLab fr",
+      "status": "attested"
+    },
+    {
+      "en": "stale, out of date",
+      "tr": "obsolète",
+      "avoid": [],
+      "note": "Same form for both genders. For a source that moved on, say \"source modifiée\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "back-translation",
+      "tr": "rétrotraduction",
+      "avoid": [
+        "rétro-traduction"
+      ],
+      "note": "Feminine, one word. Paratext says \"retraduction\"; name it once in help.",
+      "evidence": "Le Sycomore; Wikipedia fr",
+      "status": "attested"
+    },
+    {
+      "en": "alignment (word)",
+      "tr": "alignement",
+      "avoid": [],
+      "note": "\"Alignement des mots\".",
+      "evidence": "translationCore fr",
+      "status": "attested"
+    },
+    {
+      "en": "translation brief",
+      "tr": "brief de traduction",
+      "avoid": [
+        "résumé"
+      ],
+      "note": "Masculine. Gloss once: \"public, but et style de la traduction\".",
+      "evidence": "shipped; Nord's French abstract says \"cahier des charges\"",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "instructions (for the AI)",
+      "tr": "instructions",
+      "avoid": [],
+      "note": "Feminine plural. Not the brief.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "knowledge base",
+      "tr": "base de connaissances",
+      "avoid": [],
+      "note": "Feminine; \"connaissances\" plural.",
+      "evidence": "shipped; ChatGPT help fr (\"Connaissances\")",
+      "status": "shipped"
+    },
+    {
+      "en": "AI",
+      "tr": "IA",
+      "avoid": [
+        "AI"
+      ],
+      "note": "\"avec l'IA\", \"Crédits IA\".",
+      "evidence": "GitLab, WordPress, Weblate fr",
+      "status": "attested"
+    },
+    {
+      "en": "AI agent",
+      "tr": "agent IA",
+      "avoid": [],
+      "note": "Masculine.",
+      "evidence": "AndBible, Microsoft fr",
+      "status": "attested"
+    },
+    {
+      "en": "AI model",
+      "tr": "modèle d'IA",
+      "avoid": [],
+      "note": "Masculine.",
+      "evidence": "Subtitle Edit, AndBible fr (\"modèle\")",
+      "status": "attested"
+    },
+    {
+      "en": "Autopilot",
+      "tr": "Autopilote",
+      "avoid": [
+        "pilote auto"
+      ],
+      "note": "Feature name: capital, no article: \"Lancer Autopilote\".",
+      "evidence": "shipped; GitHub Docs fr has \"Pilote automatique\"",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "changeset",
+      "tr": "ensemble de modifications",
+      "avoid": [
+        "changeset"
+      ],
+      "note": "Masculine. In sentences \"les modifications proposées\" is plainer.",
+      "evidence": "Microsoft Azure Repos fr; MediaWiki Translate fr",
+      "status": "attested"
+    },
+    {
+      "en": "comment (noun)",
+      "tr": "commentaire",
+      "avoid": [],
+      "note": "Verb \"commenter\".",
+      "evidence": "WordPress, Nextcloud fr",
+      "status": "attested"
+    },
+    {
+      "en": "resolve (a comment)",
+      "tr": "résoudre",
+      "avoid": [],
+      "note": "Resolved = \"résolu\". Reopen = \"Rouvrir\".",
+      "evidence": "GitLab, Weblate fr",
+      "status": "attested"
+    },
+    {
+      "en": "assign",
+      "tr": "assigner",
+      "avoid": [],
+      "note": "One verb: replace \"attribuer\" for work. A role is \"accordé\".",
+      "evidence": "GitLab, WordPress fr",
+      "status": "attested"
+    },
+    {
+      "en": "organization",
+      "tr": "organisation",
+      "avoid": [
+        "organization"
+      ],
+      "note": "With s. Feminine.",
+      "evidence": "GitLab, Nextcloud fr",
+      "status": "attested"
+    },
+    {
+      "en": "role",
+      "tr": "rôle",
+      "avoid": [],
+      "note": "Circumflex on ô.",
+      "evidence": "GitLab, Outline fr",
+      "status": "attested"
+    },
+    {
+      "en": "owner",
+      "tr": "propriétaire",
+      "avoid": [],
+      "note": "Same form for both genders.",
+      "evidence": "GitLab, Nextcloud fr",
+      "status": "attested"
+    },
+    {
+      "en": "maintainer",
+      "tr": "mainteneur",
+      "avoid": [],
+      "note": "Role name.",
+      "evidence": "OQLF 2015; GitLab has \"Chargé de maintenance\"",
+      "status": "attested"
+    },
+    {
+      "en": "project lead",
+      "tr": "responsable de projet",
+      "avoid": [
+        "Chef de Projet"
+      ],
+      "note": "The permission role. Same form for both genders.",
+      "evidence": "shipped in settings",
+      "status": "shipped"
+    },
+    {
+      "en": "project manager",
+      "tr": "chef de projet",
+      "avoid": [
+        "responsable de projet"
+      ],
+      "note": "The named person who runs the project, not the role.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "contributor",
+      "tr": "contributeur",
+      "avoid": [],
+      "note": "Role name.",
+      "evidence": "GitHub Docs fr",
+      "status": "attested"
+    },
+    {
+      "en": "viewer",
+      "tr": "lecteur",
+      "avoid": [],
+      "note": "Role name.",
+      "evidence": "Outline, Discourse fr",
+      "status": "attested"
+    },
+    {
+      "en": "invite (verb)",
+      "tr": "inviter",
+      "avoid": [],
+      "note": "Noun \"invitation\".",
+      "evidence": "GitLab, Element fr",
+      "status": "attested"
+    },
+    {
+      "en": "workspace",
+      "tr": "espace de travail",
+      "avoid": [],
+      "note": "Masculine.",
+      "evidence": "GitLab, Weblate fr",
+      "status": "attested"
+    },
+    {
+      "en": "settings",
+      "tr": "paramètres",
+      "avoid": [],
+      "note": "Plural. One setting = \"un paramètre\".",
+      "evidence": "GitLab, Firefox fr",
+      "status": "attested"
+    },
+    {
+      "en": "edit (verb)",
+      "tr": "modifier",
+      "avoid": [
+        "éditer"
+      ],
+      "note": "Noun \"modification\".",
+      "evidence": "13 of 15 apps read",
+      "status": "attested"
+    },
+    {
+      "en": "delete",
+      "tr": "supprimer",
+      "avoid": [
+        "effacer"
+      ],
+      "note": "It is destroyed.",
+      "evidence": "GitLab, Android fr",
+      "status": "attested"
+    },
+    {
+      "en": "remove",
+      "tr": "retirer",
+      "avoid": [],
+      "note": "It still exists elsewhere: a member, a book from a list.",
+      "evidence": "WordPress, Nextcloud, OpenProject fr",
+      "status": "attested"
+    },
+    {
+      "en": "discard",
+      "tr": "abandonner",
+      "avoid": [],
+      "note": "\"Abandonner les modifications\".",
+      "evidence": "GitLab fr",
+      "status": "attested"
+    },
+    {
+      "en": "archive (verb)",
+      "tr": "archiver",
+      "avoid": [],
+      "note": "Archived = \"archivé\", agrees.",
+      "evidence": "GitLab, Discourse fr",
+      "status": "attested"
+    },
+    {
+      "en": "restore",
+      "tr": "restaurer",
+      "avoid": [
+        "rétablir"
+      ],
+      "note": "\"Rétablir\" is redo.",
+      "evidence": "GitLab, WordPress fr",
+      "status": "attested"
+    },
+    {
+      "en": "undo",
+      "tr": "annuler",
+      "avoid": [],
+      "note": "Same word as cancel. Where both show, name the object.",
+      "evidence": "GitLab, WordPress, Android fr",
+      "status": "attested"
+    },
+    {
+      "en": "redo",
+      "tr": "rétablir",
+      "avoid": [],
+      "note": "Pairs with \"annuler\".",
+      "evidence": "WordPress, Nextcloud fr",
+      "status": "attested"
+    },
+    {
+      "en": "back",
+      "tr": "retour",
+      "avoid": [],
+      "note": "Use \"Précédent\" only as the pair of \"Suivant\".",
+      "evidence": "15 apps read",
+      "status": "attested"
+    },
+    {
+      "en": "link (verb)",
+      "tr": "lier",
+      "avoid": [],
+      "note": "Noun \"lien\".",
+      "evidence": "GitLab fr",
+      "status": "attested"
+    },
+    {
+      "en": "unlink",
+      "tr": "dissocier",
+      "avoid": [],
+      "note": "Replace \"délier\", which also ships.",
+      "evidence": "GitLab fr",
+      "status": "attested"
+    },
+    {
+      "en": "upstream (project)",
+      "tr": "projet en amont",
+      "avoid": [],
+      "note": "\"Modifications en amont\". Not \"projet amont\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "progress",
+      "tr": "progression",
+      "avoid": [],
+      "note": "Feminine.",
+      "evidence": "GitLab, Weblate fr",
+      "status": "attested"
+    },
+    {
+      "en": "health",
+      "tr": "santé",
+      "avoid": [],
+      "note": "Feminine. Needs a tooltip: it is a confidence signal.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "billing",
+      "tr": "facturation",
+      "avoid": [],
+      "note": "Feminine.",
+      "evidence": "GitLab, Weblate fr",
+      "status": "attested"
+    },
+    {
+      "en": "plan (subscription)",
+      "tr": "forfait",
+      "avoid": [
+        "plan"
+      ],
+      "note": "\"Plan\" stays for the work plan.",
+      "evidence": "GitLab, Signal fr",
+      "status": "attested"
+    },
+    {
+      "en": "credits",
+      "tr": "crédits",
+      "avoid": [],
+      "note": "Masculine plural.",
+      "evidence": "GitLab fr",
+      "status": "attested"
+    },
+    {
+      "en": "deadline",
+      "tr": "échéance",
+      "avoid": [
+        "délai"
+      ],
+      "note": "Feminine. \"Délai\" is a length of time.",
+      "evidence": "GitLab, Nextcloud fr (\"Date d'échéance\")",
+      "status": "attested"
+    },
+    {
+      "en": "target date",
+      "tr": "date cible",
+      "avoid": [],
+      "note": "For plan items only.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "sign in",
+      "tr": "se connecter",
+      "avoid": [],
+      "note": "Noun \"connexion\".",
+      "evidence": "WordPress, Firefox fr",
+      "status": "attested"
+    },
+    {
+      "en": "email",
+      "tr": "e-mail",
+      "avoid": [
+        "mail"
+      ],
+      "note": "Masculine. \"Courriel\" is the Quebec word.",
+      "evidence": "WordPress, Discourse, Nextcloud fr",
+      "status": "attested"
+    },
+    {
+      "en": "community checking",
+      "tr": "vérification communautaire",
+      "avoid": [],
+      "note": "Scripture Forge: \"vérification par la communauté\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "verse",
+      "tr": "verset",
+      "avoid": [
+        "vers"
+      ],
+      "note": "\"Vers\" is a line of poetry.",
+      "evidence": "all Bible tools read",
+      "status": "attested"
+    },
+    {
+      "en": "passage",
+      "tr": "passage",
+      "avoid": [],
+      "note": "Masculine.",
+      "evidence": "AndBible, Scripture Forge fr",
+      "status": "attested"
+    },
+    {
+      "en": "cross-reference",
+      "tr": "référence croisée",
+      "avoid": [],
+      "note": "Replace the few \"renvoi\".",
+      "evidence": "AndBible fr",
+      "status": "attested"
+    },
+    {
+      "en": "footnote",
+      "tr": "note de bas de page",
+      "avoid": [],
+      "note": "Short form \"note\" once the context is clear.",
+      "evidence": "Scripture Forge, AndBible fr",
+      "status": "attested"
+    },
+    {
+      "en": "Bible",
+      "tr": "Bible",
+      "avoid": [],
+      "note": "Capital B. \"Données bibliques\" for the adjective.",
+      "evidence": "Alliance biblique française",
+      "status": "attested"
+    },
+    {
+      "en": "Scripture",
+      "tr": "les Écritures",
+      "avoid": [
+        "écriture"
+      ],
+      "note": "Plural, capital, accent. Functional labels: \"texte biblique\", \"référence biblique\".",
+      "evidence": "Scripture Forge, YouVersion fr",
+      "status": "attested"
+    }
+  ]
+}

@@ -1,12 +1,12 @@
 import { useState } from "react"
 import { Eye, EyeOff } from "lucide-react"
+import { useT } from "@/lib/i18n/I18nProvider"
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group"
-import { useT } from "@/lib/i18n/I18nProvider"
 
 type RevealableInputProps = Omit<React.ComponentProps<typeof InputGroupInput>, "type"> & {
   /** "password" → Show/Hide password; "key" → Show/Hide key */

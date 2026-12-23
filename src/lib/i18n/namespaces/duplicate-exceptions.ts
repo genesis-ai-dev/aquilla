@@ -1066,4 +1066,12 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "lane, and org.orgSidebar.archived heads a date column. A participle that " +
     "agrees with its noun takes a different gender for a file than for a lane or " +
     "an evidence item.",
+  "editor.timeline.filmOwnSound":
+    "The object of a verb: it fills {name} in 'Mute {name}' and 'Solo {name}'. " +
+    "editor.timeline.soundSourceVideo is the same words standing alone as a menu " +
+    "option. A language with cases needs a different form after the verb.",
+  "workspace.analysis.band.new":
+    "Names a band of WORDS in the word-count report: text with no earlier match. " +
+    "org.guestOrgHome.newBadge is a badge on one newly shared PROJECT. The " +
+    "adjective agrees with a different noun, in number too.",
 }

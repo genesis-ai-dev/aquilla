@@ -3602,6 +3602,216 @@ export const editor = defineNamespace({
     "editor.splitLines.undoWaits": "Undo will run as soon as the split has finished saving.",
     "editor.splitLines.noPermission": "You don\u2019t have permission to split lines here.",
     "editor.history.stepSplitLines": "Split into lines",
+    // AQU-3025: toasts and errors that ProjectWorkspace.tsx and EditorTable.tsx
+    // used to build in English.
+    "editor.characters.changeOffline": "Characters can't be changed while offline.",
+    "editor.characters.importOffline": "Characters can't be imported while offline.",
+    "editor.characters.clearOffline": "Characters can't be cleared while offline.",
+    "editor.characters.removing": plural({ one: "Removing \"{name}\" from {count} line…", other: "Removing \"{name}\" from {count} lines…" }),
+    "editor.characters.removingProgress": "Removing \"{name}\" — {done} of {total}…",
+    "editor.characters.removedSaving": "\"{name}\" removed — saving to the server…",
+    "editor.characters.removeFailed": "Couldn't remove the character: {reason}",
+    "editor.characters.removedCastFailed": "Character removed, but the cast assignments could not be updated.",
+    "editor.characters.removed": plural({ one: "Removed \"{name}\" from {count} line.", other: "Removed \"{name}\" from {count} lines." }),
+    "editor.characters.clearOneFailed": "Couldn't clear the character.",
+    "editor.characters.savingDecisions": plural({ one: "Saving {count} decision…", other: "Saving {count} decisions…" }),
+    "editor.characters.savingDecisionsProgress": "Saving decisions — {done} of {total}…",
+    "editor.characters.decisionsSaved": plural({ one: "{count} decision saved.", other: "{count} decisions saved." }),
+    "editor.characters.decisionsFailed": "Couldn't save that: {reason}",
+    "editor.characters.undoingDecisions": plural({ one: "Undoing {count} decision…", other: "Undoing {count} decisions…" }),
+    "editor.characters.undoingDecisionsProgress": "Undoing decisions — {done} of {total}…",
+    "editor.characters.decisionsUndone": "Every character decision was undone — the disagreements are back in the list.",
+    "editor.characters.undoDecisionsFailed": "Couldn't reset: {reason}",
+    "editor.characters.assigning": plural({ one: "Assigning {count} character…", other: "Assigning {count} characters…" }),
+    "editor.characters.assigningProgress": "Assigning characters — {done} of {total}…",
+    "editor.characters.assignedSaving": plural({ one: "{count} character assigned — saving to the server…", other: "All {count} characters assigned — saving to the server…" }),
+    "editor.characters.importFailed": "Couldn't import the characters: {reason}",
+    "editor.characters.importedCastFailed": "Characters imported, but the cast list could not be updated.",
+    "editor.characters.peopleCount": plural({ one: "{count} person", other: "{count} people" }),
+    "editor.characters.castAdded": plural({ one: "{count} added to the cast", other: "{count} added to the cast" }),
+    "editor.characters.linesImported": plural({ one: "{count} line now carries a character — {people}.", other: "{count} lines now carry a character — {people}." }),
+    "editor.characters.linesImportedNewVoices": plural({ one: "{count} line now carries a character — {people}, {added}.", other: "{count} lines now carry a character — {people}, {added}." }),
+    "editor.characters.cuesImported": plural({ one: "{count} cue now carries a character — {people}.", other: "{count} cues now carry a character — {people}." }),
+    "editor.characters.cuesImportedNewVoices": plural({ one: "{count} cue now carries a character — {people}, {added}.", other: "{count} cues now carry a character — {people}, {added}." }),
+    "editor.characters.rowsSkipped": plural({ one: "{count} row skipped as unspoken text.", other: "{count} rows skipped as unspoken text." }),
+    "editor.characters.noneLines": "There were no characters on the subtitle lines to clear.",
+    "editor.characters.clearingLines": plural({ one: "Clearing {count} subtitle line…", other: "Clearing {count} subtitle lines…" }),
+    "editor.characters.clearingLinesProgress": "Clearing subtitle lines — {done} of {total}…",
+    "editor.characters.clearedLinesSaving": plural({ one: "{count} subtitle line cleared — saving to the server…", other: "All {count} subtitle lines cleared — saving to the server…" }),
+    "editor.characters.clearedLines": plural({ one: "Cleared the characters on {count} subtitle line.", other: "Cleared the characters on {count} subtitle lines." }),
+    "editor.characters.noneCues": "There were no characters on the cues to clear.",
+    "editor.characters.clearingCues": plural({ one: "Clearing {count} cue…", other: "Clearing {count} cues…" }),
+    "editor.characters.clearingCuesProgress": "Clearing cues — {done} of {total}…",
+    "editor.characters.clearedCuesSaving": plural({ one: "{count} cue cleared — saving to the server…", other: "All {count} cues cleared — saving to the server…" }),
+    "editor.characters.clearedCues": plural({ one: "Cleared the characters on {count} cue.", other: "Cleared the characters on {count} cues." }),
+    "editor.characters.clearFailed": "Couldn't clear the characters: {reason}",
+    "editor.characters.clearedCastFailed": "Characters cleared, but the cast assignments could not be updated.",
+    "editor.audioCues.updateOffline": "Audio cues can't be updated while offline.",
+    "editor.audioCues.updating": plural({ one: "Updating {count} audio cue…", other: "Updating {count} audio cues…" }),
+    "editor.audioCues.updatingProgress": "Updating audio cues — {done} of {total}…",
+    "editor.audioCues.updatedSaving": plural({ one: "{count} cue edit made — saving to the server…", other: "All {count} cue edits made — saving to the server…" }),
+    "editor.audioCues.updateFailed": "Couldn't update the cues: {reason}",
+    "editor.audioCues.pairingProgress": "Pairing the new cues — {done} of {total}…",
+    "editor.audioCues.pairingUnfinished": "The cues are updated, but pairing them didn't finish.",
+    "editor.audioCues.nothingChanged": "Nothing needed changing.",
+    "editor.audioCues.changeRetimed": plural({ one: "retimed {count}", other: "retimed {count}" }),
+    "editor.audioCues.changeAdded": plural({ one: "added {count}", other: "added {count}" }),
+    "editor.audioCues.changeRemoved": plural({ one: "removed {count}", other: "removed {count}" }),
+    "editor.audioCues.changePairings": plural({ one: "changed {count} pairing", other: "changed {count} pairings" }),
+    "editor.audioCues.updated": "Audio cues updated — {changes}.",
+    "editor.audioCues.recordingsUnreachable": plural({ one: "{count} recording is no longer reachable.", other: "{count} recordings are no longer reachable." }),
+    "editor.audioCues.recordingsKept": plural({ one: "The {count} recording stayed attached.", other: "All {count} recordings stayed attached." }),
+    "editor.audioCues.repairedSame": "The pairings came out the same.",
+    "editor.audioCues.repaired": plural({ one: "Re-paired the cues — changed {count} pairing.", other: "Re-paired the cues — changed {count} pairings." }),
+    "editor.audioCues.repairFailed": "Couldn't re-pair the cues.",
+    "editor.audioCues.pairingSaveFailed": "Couldn't save that pairing.",
+    "editor.audioCues.moveFailed": "Couldn't move that cue.",
+    "editor.audioCues.noPairedLine": "No line is paired with this line yet.",
+    "editor.subtitles.noClip": "That file has no clip to take subtitles from.",
+    "editor.subtitles.alreadyExtracted": "That file already has source lines — extracting again would duplicate them.",
+    "editor.subtitles.extracting": plural({ one: "Extracting {count} cue…", other: "Extracting {count} cues…" }),
+    "editor.captions.saveFailed": "Couldn't save caption timing.",
+    "editor.timing.lockedProject": "The timings are locked for this project.",
+    "editor.timing.modeChangeFailed": "Couldn't change the timing mode: {reason}",
+    "editor.timing.modeOffline": "The timing mode can't be changed while offline.",
+    "editor.video.linkSaveFailed": "Could not save the video link.",
+    "editor.validation.changeSaveFailed": "Couldn't save this validation change.",
+    "editor.direction.localOnly": "Direction applied locally only — saving project-wide needs a maintainer.",
+    "editor.backTranslation.saveFailed": "Couldn't save the back-translation locally — copy your text and reload.",
+    "editor.backTranslation.glossSaveFailed": "Couldn't save the gloss correction locally — copy your text and reload.",
+    "editor.backTranslation.empty": "The model returned an empty back-translation.",
+    "editor.cell.saveFailed": "Couldn't save this change locally — copy your text and reload.",
+    "editor.draft.outdatedRetry": "The draft was outdated by another change to this cell and was not saved — try again",
+    "editor.draft.outdated": "The draft was outdated by another change and was not saved",
+    "editor.draft.noPermission": "You do not have permission to commit target cells",
+    "editor.draft.laneArchived": "{lane} is archived and is read-only.",
+    "editor.draft.notPrepared": "The draft could not be prepared",
+    "editor.draft.cellRemoved": "This cell was removed while the draft was generating, so it was not saved",
+    "editor.draft.refused": "The server refused this draft ({status})",
+    "editor.file.renameFailed": "Rename failed",
+    "editor.file.renameFailedReason": "Rename failed: {reason}",
+    "editor.tracks.renameFailed": "Couldn't rename the track: {reason}",
+    "editor.tracks.addFailed": "Couldn't add the track: {reason}",
+    "editor.tracks.lineLengthsFailed": "Couldn't change whether the track sets line lengths: {reason}",
+    "editor.tracks.colourFailed": "Couldn't change the colour: {reason}",
+    "editor.tracks.volumeFailed": "Couldn't change the track's volume: {reason}",
+    "editor.tracks.leaveFolderFailed": "Couldn't take the track out of its folder: {reason}",
+    "editor.tracks.moveFailed": "Couldn't move the track: {reason}",
+    "editor.tracks.makeFolderFailed": "Couldn't make the folder: {reason}",
+    "editor.tracks.undoFailed": "Couldn't undo the track change: {reason}",
+    "editor.tracks.orderOffline": "Track order can't be changed while offline.",
+    "editor.tracks.deleteRefused": "The track wasn't deleted: {reason}",
+    "editor.tracks.deleteNotPermitted": "The track wasn't deleted: not permitted",
+    "editor.tracks.deleteNotNow": "The track couldn't be deleted just now — its recordings were left alone.",
+    "editor.tracks.deletePartial": "The track was deleted, but some of its recordings were not: {reason}",
+    "editor.tracks.deleteFailed": "Couldn't delete the track: {reason}",
+    // AQU-3025: BookHealthSpine.tsx, one whole message per state of a square.
+    "editor.bookHealth.cellExcluded": "Cell {number}: heading — not counted toward progress",
+    "editor.bookHealth.cellAudioValidated": "Cell {number}: audio validated",
+    "editor.bookHealth.cellRecorded": "Cell {number}: recorded, awaiting audio validation",
+    "editor.bookHealth.cellValidated": "Cell {number}: human validated",
+    "editor.bookHealth.cellAiDraft": "Cell {number}: AI draft, not validated yet",
+    "editor.bookHealth.cellTranslated": "Cell {number}: translated, not validated yet",
+    "editor.bookHealth.cellUntranslated": "Cell {number}: untranslated",
+    "editor.bookHealth.cellTextValidatedRecordingApproved": "Cell {number}: text validated; recording approved",
+    "editor.bookHealth.cellTextValidatedRecorded": "Cell {number}: text validated; recorded, not validated yet",
+    "editor.bookHealth.cellTextValidatedNotRecorded": "Cell {number}: text validated; not recorded yet",
+    "editor.bookHealth.cellAiDraftRecordingApproved": "Cell {number}: AI draft, not validated yet; recording approved",
+    "editor.bookHealth.cellAiDraftRecorded": "Cell {number}: AI draft, not validated yet; recorded, not validated yet",
+    "editor.bookHealth.cellAiDraftNotRecorded": "Cell {number}: AI draft, not validated yet; not recorded yet",
+    "editor.bookHealth.cellTranslatedRecordingApproved": "Cell {number}: translated, not validated yet; recording approved",
+    "editor.bookHealth.cellTranslatedRecorded": "Cell {number}: translated, not validated yet; recorded, not validated yet",
+    "editor.bookHealth.cellTranslatedNotRecorded": "Cell {number}: translated, not validated yet; not recorded yet",
+    "editor.bookHealth.cellNoTextRecordingApproved": "Cell {number}: recording approved; no text yet",
+    "editor.bookHealth.cellNoTextRecorded": "Cell {number}: recorded, not validated yet; no text yet",
+    "editor.bookHealth.cellNoTextNotRecorded": "Cell {number}: not recorded yet; no text yet",
+    "editor.bookHealth.cellWithWarning": "{cell} · automatic warning",
+    // AQU-3025: the automatic checks' reasons (fastiso-mapping.ts, HealthRibbon.tsx).
+    "editor.health.noteStandsOut": "stands out from how this project translates similar lines",
+    "editor.health.noteForeignScript": "uses characters from another script",
+    "editor.health.noteUntranslated": "looks like an untranslated source word",
+    "editor.health.noteNumberMismatch": "number does not match the source",
+    "editor.health.notePossibleTypo": "possible typo",
+    "editor.health.noteTermMismatch": "word does not match how this project usually translates this source",
+    "editor.health.noteRepeated": "repeated wording",
+    "editor.health.noteWordOrder": "word order is unusual for this project",
+    "editor.health.noteSpelling": "spelling is unusual for this project",
+    "editor.health.notePhrasing": "phrasing is unusual for this project",
+    "editor.health.noteTypoFix": "possible typo — try “{fix}”",
+    "editor.health.noteRepeatedFix": "repeated wording — consider removing the duplicate",
+    "editor.health.wordNote": "“{word}”: {note}",
+    "editor.health.wordNoteInline": "“{word}” ({note})",
+    "editor.health.phraseStandsOut": "“{phrase}” stands out from similar lines in this project",
+    "editor.health.phraseStandsOutShort": "“{phrase}” stands out from similar lines",
+    "editor.health.signalWording": "Wording to check",
+    "editor.health.signalWords": "Words to check",
+    "editor.health.signalMissingTerm": "Missing project term",
+    "editor.health.signalPhrase": "Phrase to check",
+    "editor.health.signalConsistency": "Consistency note",
+    "editor.health.signalNaturalness": "Naturalness note",
+    "editor.health.checkOne": "Check {hint}",
+    "editor.health.checkTwo": "Check {first} and {second}",
+    "editor.health.hintOverallMatch": "overall match with similar lines in this project",
+    "editor.health.hintWordChoices": "word choices compared with this project",
+    "editor.health.hintMissingOrExtra": "missing or extra content compared with the source",
+    "editor.health.hintPhraseOrder": "phrase order compared with the source",
+    "editor.health.hintNegation": "negation or emphasis compared with the source",
+    "editor.health.hintRareWords": "words that rarely appear in similar contexts",
+    "editor.health.hintSpellingNumbers": "spelling, numbers, or punctuation",
+    "editor.health.hintLengthFlow": "length and flow compared with this project",
+    "editor.health.hintCrossCheck": "cross-check against similar lines in this project",
+    "editor.health.hintWordFrequency": "word frequency pattern compared with this project",
+    "editor.health.hintSpellingPatterns": "spelling patterns compared with this project",
+    "editor.health.hintUnusualWording": "unusual wording for this project",
+    "editor.health.hintUnusualCombinations": "unusual word combinations for this project",
+    "editor.health.hintSentenceStructure": "sentence structure compared with this project",
+    "editor.health.hintPhrasingFlow": "phrasing flow compared with this project",
+    "editor.health.hintWordPairing": "word pairing compared with this project",
+    "editor.health.hintCharacterFlow": "character flow compared with this project",
+    "editor.health.ribbonMajorIssue": "{line} · major automatic issue",
+    "editor.health.ribbonIssue": "{line} · automatic issue",
+    "editor.health.majorIssue": "Major automatic issue",
+    "editor.health.issue": "Automatic issue",
+    // AQU-3025: why the text is read-only (useProjectPermissions.ts).
+    "editor.readOnly.reviewer": "Viewing as reviewer — you can validate and comment",
+    "editor.readOnly.commenter": "Viewing as commenter — you can comment",
+    "editor.readOnly.viewer": "Viewing as viewer — read only",
+    "editor.readOnly.laneArchived": "{lane} is archived — read-only. You can still read, search, export and comment.",
+    "editor.readOnly.door43Source": "Source is synced from Door43 — a maintainer can detach it in Project Settings.",
+    // AQU-3025: blocked edits in InDesign cells (idml-editor.ts), by diagnostic code.
+    "editor.idml.anchorsInvalid": "The IDML formatting anchors are invalid.",
+    "editor.idml.anchorMissing": "This edit would remove protected InDesign formatting. Undo the change or re-import the IDML.",
+    "editor.idml.anchorDuplicated": "This edit would duplicate protected InDesign formatting. Paste text inside an existing formatting slot.",
+    "editor.idml.anchorReordered": "Protected InDesign formatting cannot be reordered.",
+    "editor.idml.newerMetadata": "This IDML cell uses a newer metadata version. Update Aquilla before editing it.",
+    "editor.idml.unsupportedMetadata": "This IDML cell has unsupported formatting metadata and must be re-imported.",
+    // AQU-3025: timeline names and video controls that were English.
+    "editor.timeline.trackTargetText": "Target text",
+    "editor.timeline.trackSourceCues": "Source cues",
+    "editor.timeline.trackDefault": "Track",
+    "editor.timeline.trackDefaultNumbered": "Track {number}",
+    "editor.timeline.folderDefaultNumbered": "Folder {number}",
+    "editor.timeline.laneTargetTextSub": "text · translated",
+    "editor.timeline.laneFolderSub": "group",
+    "editor.timeline.filmOwnSound": "the film's own sound",
+    "editor.timeline.captionsOnVideo": "On video",
+    "editor.timeline.captionsInBar": "In bar",
+    "editor.timeline.filmAudioNamed": "Film audio: {name}",
+    "editor.timeline.takeRecorded": "Recorded take",
+    "editor.timeline.takeLength": "{seconds}s",
+    "editor.timeline.takeLengthRatio": "{seconds}s — {ratio}× the original",
+    "editor.milestone.frameRange": "Frames {range}",
+    "editor.milestone.segmentCount": plural({ one: "{count} segment", other: "{count} segments" }),
+    "editor.milestone.label.slideTitled": "Slide {number}: {title}",
+    "editor.note.footnoteTooltip": "Footnote: {text}",
+    "editor.note.footnoteTooltipRef": "Footnote {ref}: {text}",
+    "editor.note.footnoteRef": "Footnote {ref}",
+    "editor.sync.liveSynced": "Live · synced {ago}",
+    // AQU-3025: an edit made in the agent workbench or an extension was refused.
+    "editor.agentCommit.readOnly": "This project is read-only.",
+    "editor.agentCommit.roleCannotEdit": "Your project role cannot edit translations.",
+    "editor.agentCommit.cellGone": "This cell is no longer available in the open file.",
+    "editor.agentCommit.lockedBy": "{name} is editing this cell.",
   },
   context: {
     _context: {
@@ -14015,6 +14225,719 @@ export const editor = defineNamespace({
       "editor.splitLines.undoWaits": { description: "Toast when Undo is pressed on the split toast while the new lines are still being saved. Undo then runs by itself once they are." },
       "editor.splitLines.noPermission": { description: "The reason given, after 'Couldn't split …' or 'Couldn't transcribe …', when the person's role is too low to split a recording into lines in this project." },
       "editor.history.stepSplitLines": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a source recording was split into several lines. A short verb phrase.", maxLength: 40 },
+      "editor.characters.changeOffline": {
+        description: "Error toast in the editor. Someone tried to change or remove a character (the person who speaks a line) with no connection.",
+      },
+      "editor.characters.importOffline": {
+        description: "Error toast in the editor. Importing a character sheet with no connection.",
+      },
+      "editor.characters.clearOffline": {
+        description: "Error toast in the editor. Clearing every character from a file with no connection.",
+      },
+      "editor.characters.removing": {
+        description: "A loading toast in the editor. A character is being taken off every line that has it.",
+        placeholders: { name: "The character's name, as the team typed it.", count: "How many lines have the character." },
+      },
+      "editor.characters.removingProgress": {
+        description: "A loading toast in the editor. Progress of taking a character off its lines.",
+        placeholders: { name: "The character's name, as the team typed it.", done: "How many are finished so far.", total: "How many there are in all." },
+      },
+      "editor.characters.removedSaving": {
+        description: "A loading toast in the editor. The character is off every line on this device; the server is not yet told.",
+        placeholders: { name: "The character's name, as the team typed it." },
+      },
+      "editor.characters.removeFailed": {
+        description: "Error toast in the editor. Taking a character off its lines failed.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.characters.removedCastFailed": {
+        description: "Warning toast in the editor. The lines changed, but the list of which voice speaks which line did not.",
+      },
+      "editor.characters.removed": {
+        description: "Success toast in the editor. The character was taken off its lines.",
+        placeholders: { name: "The character's name, as the team typed it.", count: "How many lines changed." },
+      },
+      "editor.characters.clearOneFailed": {
+        description: "Error toast in the editor. Taking the character off one line failed for an unknown reason.",
+      },
+      "editor.characters.savingDecisions": {
+        description: "A loading toast in the editor. In the character check, someone chose which of two disagreeing sheets is right for several lines.",
+        placeholders: { count: "How many choices are being saved." },
+      },
+      "editor.characters.savingDecisionsProgress": {
+        description: "A loading toast in the editor. Progress of saving character-check choices.",
+        placeholders: { done: "How many are finished so far.", total: "How many there are in all." },
+      },
+      "editor.characters.decisionsSaved": {
+        description: "Success toast in the editor. Character-check choices were saved.",
+        placeholders: { count: "How many choices were saved." },
+      },
+      "editor.characters.decisionsFailed": {
+        description: "Error toast in the editor. Saving character-check choices failed.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.characters.undoingDecisions": {
+        description: "A loading toast in the editor. Every character-check choice is being taken back.",
+        placeholders: { count: "How many choices are being undone." },
+      },
+      "editor.characters.undoingDecisionsProgress": {
+        description: "A loading toast in the editor. Progress of taking back character-check choices.",
+        placeholders: { done: "How many are finished so far.", total: "How many there are in all." },
+      },
+      "editor.characters.decisionsUndone": {
+        description: "Success toast in the editor. All character-check choices were taken back, so the lines where the two sheets disagree are listed again.",
+      },
+      "editor.characters.undoDecisionsFailed": {
+        description: "Error toast in the editor. Taking back the character-check choices failed.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.characters.assigning": {
+        description: "A loading toast in the editor. An imported character sheet is being applied, one character name per line.",
+        placeholders: { count: "How many lines get a character." },
+      },
+      "editor.characters.assigningProgress": {
+        description: "A loading toast in the editor. Progress of applying a character sheet.",
+        placeholders: { done: "How many are finished so far.", total: "How many there are in all." },
+      },
+      "editor.characters.assignedSaving": {
+        description: "A loading toast in the editor. The character sheet is applied on this device; the server is not yet told.",
+        placeholders: { count: "How many lines got a character." },
+      },
+      "editor.characters.importFailed": {
+        description: "Error toast in the editor. Applying a character sheet failed.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.characters.importedCastFailed": {
+        description: "Warning toast in the editor. The lines have their characters, but the project's list of voices did not change.",
+      },
+      "editor.characters.peopleCount": {
+        description: "Fills {people} in '12 lines now carry a character — {people}.' People are characters who speak. No capital, no full stop.",
+        placeholders: { count: "How many different characters there are." },
+      },
+      "editor.characters.castAdded": {
+        description: "Fills {added} in '12 lines now carry a character — 3 people, {added}.': characters that were not in the project's cast before. No capital, no full stop.",
+        placeholders: { count: "How many characters were new." },
+      },
+      "editor.characters.linesImported": {
+        description: "Success toast in the editor. A character sheet was applied to the file's lines. 'People' are characters.",
+        placeholders: { count: "How many lines or cues now have a character.", people: "How many different characters, already translated, e.g. '3 people'." },
+      },
+      "editor.characters.linesImportedNewVoices": {
+        description: "Success toast in the editor. A character sheet was applied to the file's lines, and some characters were new to the project's cast.",
+        placeholders: { count: "How many lines or cues now have a character.", people: "How many different characters, already translated, e.g. '3 people'.", added: "How many of them are new, already translated, e.g. '2 added to the cast'." },
+      },
+      "editor.characters.cuesImported": {
+        description: "Success toast in the editor. A character sheet was applied to the file's audio cues (lines heard in the film's sound). 'People' are characters.",
+        placeholders: { count: "How many lines or cues now have a character.", people: "How many different characters, already translated, e.g. '3 people'." },
+      },
+      "editor.characters.cuesImportedNewVoices": {
+        description: "Success toast in the editor. A character sheet was applied to the file's audio cues (lines heard in the film's sound), and some characters were new to the project's cast.",
+        placeholders: { count: "How many lines or cues now have a character.", people: "How many different characters, already translated, e.g. '3 people'.", added: "How many of them are new, already translated, e.g. '2 added to the cast'." },
+      },
+      "editor.characters.rowsSkipped": {
+        description: "A second sentence after the toast that says a character sheet was applied: rows of the sheet with no character, such as on-screen titles.",
+        placeholders: { count: "How many rows were skipped." },
+      },
+      "editor.characters.noneLines": {
+        description: "Toast in the editor. Someone asked to clear the characters from a file's subtitle lines, but there were none.",
+      },
+      "editor.characters.clearingLines": {
+        description: "A loading toast in the editor. The character names are being taken off the file's subtitle lines.",
+        placeholders: { count: "How many have a character." },
+      },
+      "editor.characters.clearingLinesProgress": {
+        description: "A loading toast in the editor. Progress of taking the character names off the file's subtitle lines.",
+        placeholders: { done: "How many are finished so far.", total: "How many there are in all." },
+      },
+      "editor.characters.clearedLinesSaving": {
+        description: "A loading toast in the editor. The character names are off the subtitle lines on this device; the server is not yet told.",
+        placeholders: { count: "How many were cleared." },
+      },
+      "editor.characters.clearedLines": {
+        description: "Success toast in the editor. The character names were taken off the file's subtitle lines.",
+        placeholders: { count: "How many were cleared." },
+      },
+      "editor.characters.noneCues": {
+        description: "Toast in the editor. Someone asked to clear the characters from a file's audio cues (lines heard in the film's sound), but there were none.",
+      },
+      "editor.characters.clearingCues": {
+        description: "A loading toast in the editor. The character names are being taken off the file's audio cues (lines heard in the film's sound).",
+        placeholders: { count: "How many have a character." },
+      },
+      "editor.characters.clearingCuesProgress": {
+        description: "A loading toast in the editor. Progress of taking the character names off the file's audio cues (lines heard in the film's sound).",
+        placeholders: { done: "How many are finished so far.", total: "How many there are in all." },
+      },
+      "editor.characters.clearedCuesSaving": {
+        description: "A loading toast in the editor. The character names are off the audio cues (lines heard in the film's sound) on this device; the server is not yet told.",
+        placeholders: { count: "How many were cleared." },
+      },
+      "editor.characters.clearedCues": {
+        description: "Success toast in the editor. The character names were taken off the file's audio cues (lines heard in the film's sound).",
+        placeholders: { count: "How many were cleared." },
+      },
+      "editor.characters.clearFailed": {
+        description: "Error toast in the editor. Taking every character off a file failed.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.characters.clearedCastFailed": {
+        description: "Warning toast in the editor. The lines changed, but the list of which voice speaks which line did not.",
+      },
+      "editor.audioCues.updateOffline": {
+        description: "Error toast in the editor. Importing a corrected cue file with no connection. An audio cue is a line heard in the film's sound, with its start and end time.",
+      },
+      "editor.audioCues.updating": {
+        description: "A loading toast in the editor. A corrected cue file is being applied. An audio cue is a line heard in the film's sound, with its start and end time.",
+        placeholders: { count: "How many cues change." },
+      },
+      "editor.audioCues.updatingProgress": {
+        description: "A loading toast in the editor. Progress of applying a corrected cue file. An audio cue is a line heard in the film's sound, with its start and end time.",
+        placeholders: { done: "How many are finished so far.", total: "How many there are in all." },
+      },
+      "editor.audioCues.updatedSaving": {
+        description: "A loading toast in the editor. The cue changes are made on this device; the server is not yet told.",
+        placeholders: { count: "How many cues changed." },
+      },
+      "editor.audioCues.updateFailed": {
+        description: "Error toast in the editor. Applying a corrected cue file failed.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.audioCues.pairingProgress": {
+        description: "A loading toast in the editor. New audio cues are being matched to the subtitle lines that say the same words.",
+        placeholders: { done: "How many are finished so far.", total: "How many there are in all." },
+      },
+      "editor.audioCues.pairingUnfinished": {
+        description: "Warning toast in the editor. The audio cues changed, but matching the new ones to subtitle lines failed.",
+      },
+      "editor.audioCues.nothingChanged": {
+        description: "Success toast in the editor. The cue file that was imported matches the cues already there.",
+      },
+      "editor.audioCues.changeRetimed": {
+        description: "One item in the list inside 'Audio cues updated — {changes}.': cues whose times changed. No capital, no full stop.",
+        placeholders: { count: "How many cues." },
+      },
+      "editor.audioCues.changeAdded": {
+        description: "One item in the list inside 'Audio cues updated — {changes}.': new cues. No capital, no full stop.",
+        placeholders: { count: "How many cues." },
+      },
+      "editor.audioCues.changeRemoved": {
+        description: "One item in the list inside 'Audio cues updated — {changes}.': deleted cues. No capital, no full stop.",
+        placeholders: { count: "How many cues." },
+      },
+      "editor.audioCues.changePairings": {
+        description: "One item in the list inside 'Audio cues updated — {changes}.': matches between a cue and a subtitle line that changed. No capital, no full stop.",
+        placeholders: { count: "How many matches." },
+      },
+      "editor.audioCues.updated": {
+        description: "Success toast in the editor. A corrected cue file was applied. An audio cue is a line heard in the film's sound, with its start and end time.",
+        placeholders: { changes: "A list of what changed, built from the messages above, e.g. 'retimed 3, added 2'." },
+      },
+      "editor.audioCues.recordingsUnreachable": {
+        description: "A second sentence after 'Audio cues updated': the cues these recordings belonged to were deleted, so nothing in the app opens them.",
+        placeholders: { count: "How many recordings." },
+      },
+      "editor.audioCues.recordingsKept": {
+        description: "A second sentence after 'Audio cues updated': every recording is still on its cue.",
+        placeholders: { count: "How many recordings." },
+      },
+      "editor.audioCues.repairedSame": {
+        description: "Success toast in the editor. Someone asked the app to match cues and subtitle lines again, and nothing changed.",
+      },
+      "editor.audioCues.repaired": {
+        description: "Success toast in the editor. The app matched cues and subtitle lines again.",
+        placeholders: { count: "How many matches changed." },
+      },
+      "editor.audioCues.repairFailed": {
+        description: "Error toast in the editor. Matching cues and subtitle lines again failed.",
+      },
+      "editor.audioCues.pairingSaveFailed": {
+        description: "Error toast in the editor. Linking or unlinking one cue and one subtitle line was not saved.",
+      },
+      "editor.audioCues.moveFailed": {
+        description: "Error toast in the editor. Dragging an audio cue to a new time was not saved.",
+      },
+      "editor.audioCues.noPairedLine": {
+        description: "Toast in the editor. Someone pressed Record on a subtitle line, but recordings belong to audio cues and no cue is matched to that line.",
+      },
+      "editor.subtitles.noClip": {
+        description: "Error toast in the editor. Extracting subtitles from a video, but the file has no video.",
+      },
+      "editor.subtitles.alreadyExtracted": {
+        description: "Error toast in the editor. Extracting subtitles from a video into a file that already has lines.",
+      },
+      "editor.subtitles.extracting": {
+        description: "A loading toast in the editor. Subtitles are being taken from a video into the file.",
+        placeholders: { count: "How many subtitle lines." },
+      },
+      "editor.captions.saveFailed": {
+        description: "Error toast in the editor. The new time of a caption was not saved.",
+      },
+      "editor.timing.lockedProject": {
+        description: "Warning toast in the editor. Someone tried to change when a line starts or ends, but the project does not allow it.",
+      },
+      "editor.timing.modeChangeFailed": {
+        description: "Error toast in the editor. The timing mode says whether a file follows the source's times or its own recordings.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.timing.modeOffline": {
+        description: "Error toast in the editor. The timing mode says whether a file follows the source's times or its own recordings.",
+      },
+      "editor.video.linkSaveFailed": {
+        description: "Error toast in the editor. Linking a film to the file failed for an unknown reason.",
+      },
+      "editor.validation.changeSaveFailed": {
+        description: "Error toast in the editor. Marking a translation as validated, or taking that back, was not saved.",
+      },
+      "editor.direction.localOnly": {
+        description: "Warning toast in the editor. After an import set the text direction (left to right or right to left): it changed on this device but not for the team, because only a Maintainer can save it.",
+      },
+      "editor.backTranslation.saveFailed": {
+        description: "Error bar in the editor. A back-translation could not be stored on this device and may be lost; the person should copy it and reload the page.",
+      },
+      "editor.backTranslation.glossSaveFailed": {
+        description: "Error bar in the editor. A corrected word-by-word gloss could not be stored on this device and may be lost; the person should copy it and reload the page.",
+      },
+      "editor.backTranslation.empty": {
+        description: "Error in the back-translation tab of a cell: the AI answered with no text.",
+      },
+      "editor.cell.saveFailed": {
+        description: "Error in a cell of the editor. A change could not be stored on this device and may be lost; the person should copy the text and reload the page.",
+      },
+      "editor.draft.outdatedRetry": {
+        description: "Error on a cell. An AI draft arrived after someone else had changed the cell. No full stop.",
+      },
+      "editor.draft.outdated": {
+        description: "Error on a cell after drafting many cells. An AI draft arrived after someone else had changed the cell. No full stop.",
+      },
+      "editor.draft.noPermission": {
+        description: "Error when AI drafts cannot be saved because the person's role may not edit translations. No full stop.",
+      },
+      "editor.draft.laneArchived": {
+        description: "Error when AI drafts cannot be saved because the language was archived by a project manager.",
+        placeholders: { lane: "The archived language's own label, e.g. 'Spanish'. Content, do not translate." },
+      },
+      "editor.draft.notPrepared": {
+        description: "Error on a cell after drafting many cells: the draft was never sent. No full stop.",
+      },
+      "editor.draft.cellRemoved": {
+        description: "Error after drafting many cells: someone deleted the cell while the AI was writing. No full stop.",
+      },
+      "editor.draft.refused": {
+        description: "Error on a cell after drafting many cells. No full stop.",
+        placeholders: { status: "The HTTP status number, e.g. 403." },
+      },
+      "editor.file.renameFailed": {
+        description: "Error toast in the editor. Renaming a file failed for an unknown reason. No full stop.",
+      },
+      "editor.file.renameFailedReason": {
+        description: "Error toast in the editor. Renaming files failed.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.tracks.renameFailed": {
+        description: "Error toast in the editor. A track is one row of the timeline.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.tracks.addFailed": {
+        description: "Error toast in the editor. A track is one row of the timeline.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.tracks.lineLengthsFailed": {
+        description: "Error toast in the editor. The 'Sets line lengths' switch of a timeline track.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.tracks.colourFailed": {
+        description: "Error toast in the editor. The colour of a timeline track.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.tracks.volumeFailed": {
+        description: "Error toast in the editor. The volume slider of a timeline track.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.tracks.leaveFolderFailed": {
+        description: "Error toast in the editor. Timeline tracks can be grouped in folders.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.tracks.moveFailed": {
+        description: "Error toast in the editor. Moving a timeline track up, down or into a folder.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.tracks.makeFolderFailed": {
+        description: "Error toast in the editor. A folder groups timeline tracks.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.tracks.undoFailed": {
+        description: "Error toast in the editor. Undo of a change to a timeline track.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.tracks.orderOffline": {
+        description: "Error toast in the editor. Dragging a timeline track with no connection.",
+      },
+      "editor.tracks.deleteRefused": {
+        description: "Error toast in the editor. The server refused to delete the recordings on a timeline track, so the track stayed.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.tracks.deleteNotPermitted": {
+        description: "Error toast in the editor. The server refused to delete the recordings on a timeline track and gave no reason. No full stop.",
+      },
+      "editor.tracks.deleteNotNow": {
+        description: "Error toast in the editor. The server could not be reached while deleting a timeline track.",
+      },
+      "editor.tracks.deletePartial": {
+        description: "Error toast in the editor. The timeline track is gone, but recordings on it are still stored.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.tracks.deleteFailed": {
+        description: "Error toast in the editor. Deleting a timeline track failed.",
+        placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
+      },
+      "editor.bookHealth.cellExcluded": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The line is a heading, so progress leaves it out.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellAudioValidated": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. Someone approved the recording.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellRecorded": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. There is a recording nobody has approved yet.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellValidated": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. A person marked the translation as correct.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellAiDraft": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text was written by AI and nobody has checked it.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellTranslated": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. There is text nobody has checked.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellUntranslated": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. There is no text yet.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellTextValidatedRecordingApproved": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is checked and the recording is approved.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellTextValidatedRecorded": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is checked and the recording is not approved.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellTextValidatedNotRecorded": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is checked and there is no recording.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellAiDraftRecordingApproved": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is an unchecked AI draft and the recording is approved.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellAiDraftRecorded": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is an unchecked AI draft and the recording is not approved.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellAiDraftNotRecorded": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is an unchecked AI draft and there is no recording.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellTranslatedRecordingApproved": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is not checked and the recording is approved.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellTranslatedRecorded": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is not checked and the recording is not approved.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellTranslatedNotRecorded": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is not checked and there is no recording.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellNoTextRecordingApproved": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. There is no text and the recording is approved.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellNoTextRecorded": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. There is no text and the recording is not approved.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellNoTextNotRecorded": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. There is no text and there is no recording.",
+        placeholders: { number: "The line's place in the chapter, counted from 1." },
+      },
+      "editor.bookHealth.cellWithWarning": {
+        description: "Screen-reader name of one small square in the sidebar's chapter progress when an automatic check also found a problem on that line.",
+        placeholders: { cell: "The square's name without the warning, already translated, e.g. 'Cell 3: untranslated'." },
+      },
+      "editor.health.noteStandsOut": {
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
+      },
+      "editor.health.noteForeignScript": {
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop. Script means writing system, such as Latin or Arabic.",
+      },
+      "editor.health.noteUntranslated": {
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
+      },
+      "editor.health.noteNumberMismatch": {
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
+      },
+      "editor.health.notePossibleTypo": {
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
+      },
+      "editor.health.noteTermMismatch": {
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
+      },
+      "editor.health.noteRepeated": {
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
+      },
+      "editor.health.noteWordOrder": {
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
+      },
+      "editor.health.noteSpelling": {
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
+      },
+      "editor.health.notePhrasing": {
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
+      },
+      "editor.health.noteTypoFix": {
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
+        placeholders: { fix: "The suggested spelling, unchanged." },
+      },
+      "editor.health.noteRepeatedFix": {
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
+      },
+      "editor.health.wordNote": {
+        description: "Tooltip on an underlined word in the translation: an automatic check found it unusual.",
+        placeholders: { word: "The word from the translation, unchanged.", note: "The reason, one of the 'editor.health.note…' messages, already translated." },
+      },
+      "editor.health.wordNoteInline": {
+        description: "One item in a list of words that an automatic check found unusual.",
+        placeholders: { word: "The word from the translation, unchanged.", note: "The reason, one of the 'editor.health.note…' messages, already translated." },
+      },
+      "editor.health.phraseStandsOut": {
+        description: "Tooltip on an underlined phrase in the translation.",
+        placeholders: { phrase: "The phrase from the translation, unchanged." },
+      },
+      "editor.health.phraseStandsOutShort": {
+        description: "Reason beside 'Phrase to check' in a cell's health details.",
+        placeholders: { phrase: "The phrase from the translation, unchanged." },
+      },
+      "editor.health.signalWording": {
+        description: "Label in a cell's health details and in the health ribbon's popover. After it comes words that read unnaturally.",
+      },
+      "editor.health.signalWords": {
+        description: "Label in a cell's health details and in the health ribbon's popover. After it comes words that do not fit the project.",
+      },
+      "editor.health.signalMissingTerm": {
+        description: "Label in a cell's health details and in the health ribbon's popover. After it comes key terms of the project that the translation leaves out.",
+      },
+      "editor.health.signalPhrase": {
+        description: "Label in a cell's health details and in the health ribbon's popover. After it comes a phrase that does not fit the project.",
+      },
+      "editor.health.signalConsistency": {
+        description: "Label in a cell's health details and in the health ribbon's popover. After it comes a comparison with how the project translates similar lines.",
+      },
+      "editor.health.signalNaturalness": {
+        description: "Label in a cell's health details and in the health ribbon's popover. After it comes a comparison with the wording and flow of the project.",
+      },
+      "editor.health.checkOne": {
+        description: "Reason beside 'Consistency note' or 'Naturalness note'.",
+        placeholders: { hint: "What to look at, one of the 'editor.health.hint…' messages, already translated." },
+      },
+      "editor.health.checkTwo": {
+        description: "Reason beside 'Consistency note' or 'Naturalness note'.",
+        placeholders: { first: "What to look at, one of the 'editor.health.hint…' messages, already translated.", second: "The second thing to look at, from the same messages." },
+      },
+      "editor.health.hintOverallMatch": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintWordChoices": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintMissingOrExtra": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintPhraseOrder": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintNegation": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintRareWords": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintSpellingNumbers": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintLengthFlow": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintCrossCheck": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintWordFrequency": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintSpellingPatterns": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintUnusualWording": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintUnusualCombinations": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintSentenceStructure": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintPhrasingFlow": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintWordPairing": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.hintCharacterFlow": {
+        description: "What to look at, placed inside 'Check …' in a cell's health details, e.g. 'Check phrase order compared with the source'. No capital, no full stop.",
+      },
+      "editor.health.ribbonMajorIssue": {
+        description: "Screen-reader name of the thin coloured strip beside a line, when an automatic check found a serious problem.",
+        placeholders: { line: "What the strip says about the line, already translated, e.g. 'Automatic estimate 40%'." },
+      },
+      "editor.health.ribbonIssue": {
+        description: "Screen-reader name of the thin coloured strip beside a line, when an automatic check found a problem.",
+        placeholders: { line: "What the strip says about the line, already translated, e.g. 'Automatic estimate 40%'." },
+      },
+      "editor.health.majorIssue": {
+        description: "Line in the popover of the thin coloured strip beside a line: an automatic check found a serious problem.",
+      },
+      "editor.health.issue": {
+        description: "Line in the popover of the thin coloured strip beside a line: an automatic check found a problem.",
+      },
+      "editor.readOnly.reviewer": {
+        description: "Banner above the editor for someone who cannot edit the text. Reviewer is a role.",
+      },
+      "editor.readOnly.commenter": {
+        description: "Banner above the editor for someone who cannot edit the text. Commenter is a role.",
+      },
+      "editor.readOnly.viewer": {
+        description: "Banner above the editor for someone who cannot edit the text. Viewer is a role.",
+      },
+      "editor.readOnly.laneArchived": {
+        description: "Banner above the editor for someone who cannot edit the text. The language they are in was archived by a project manager.",
+        placeholders: { lane: "The archived language's own label, e.g. 'Spanish'. Content, do not translate." },
+      },
+      "editor.readOnly.door43Source": {
+        description: "Why the source text cannot be edited. Door43 is a website the text comes from; Maintainer is a role; detach means stop following Door43.",
+      },
+      "editor.idml.anchorsInvalid": {
+        description: "Error in a cell from an InDesign file: the hidden marks that hold its formatting are damaged. IDML is InDesign's file format.",
+      },
+      "editor.idml.anchorMissing": {
+        description: "Error in a cell from an InDesign file when an edit is blocked. IDML is InDesign's file format.",
+      },
+      "editor.idml.anchorDuplicated": {
+        description: "Error in a cell from an InDesign file when an edit is blocked. A slot is a stretch of text with one formatting.",
+      },
+      "editor.idml.anchorReordered": {
+        description: "Error in a cell from an InDesign file when an edit is blocked.",
+      },
+      "editor.idml.newerMetadata": {
+        description: "Error in a cell from an InDesign file that a newer version of the app imported. IDML is InDesign's file format.",
+      },
+      "editor.idml.unsupportedMetadata": {
+        description: "Error in a cell from an InDesign file that the app can no longer read. IDML is InDesign's file format.",
+      },
+      "editor.timeline.trackTargetText": {
+        description: "Name of the timeline row that holds the translated text, until someone renames it.",
+      },
+      "editor.timeline.trackSourceCues": {
+        description: "Name of the timeline row that holds the lines heard in the film's own sound, with their times, until someone renames it.",
+      },
+      "editor.timeline.trackDefault": {
+        description: "Name the app gives a new row on the timeline, until someone renames it.",
+      },
+      "editor.timeline.trackDefaultNumbered": {
+        description: "Name the app gives the next new row on the timeline, until someone renames it.",
+        placeholders: { number: "The number that tells several apart, from 1." },
+      },
+      "editor.timeline.folderDefaultNumbered": {
+        description: "Name the app gives the next new folder of timeline rows, until someone renames it.",
+        placeholders: { number: "The number that tells several apart, from 1." },
+      },
+      "editor.timeline.laneTargetTextSub": {
+        description: "Small caption under the 'Target text' row's name on the timeline: what the row holds. Lower case.",
+      },
+      "editor.timeline.laneFolderSub": {
+        description: "Small caption for a folder of rows on the timeline. A noun, lower case.",
+      },
+      "editor.timeline.filmOwnSound": {
+        description: "The name put inside 'Mute {name}' and 'Solo {name}' on the timeline's film row: the sound recorded with the film.",
+      },
+      "editor.timeline.captionsOnVideo": {
+        description: "One of two choices for where subtitles show: over the picture.",
+        maxLength: 14,
+      },
+      "editor.timeline.captionsInBar": {
+        description: "One of two choices for where subtitles show: in a bar under the picture.",
+        maxLength: 14,
+      },
+      "editor.timeline.filmAudioNamed": {
+        description: "Tooltip and screen-reader name of the globe button that picks one of the film's soundtracks.",
+        placeholders: { name: "The soundtrack playing now, as the film names it, e.g. 'English'." },
+      },
+      "editor.timeline.takeRecorded": {
+        description: "Heading of the details of a recording on the timeline that a person recorded, as opposed to 'Generated voice'.",
+      },
+      "editor.timeline.takeLength": {
+        description: "The length of a recording on the timeline; s is short for seconds.",
+        placeholders: { seconds: "A number with one decimal, e.g. '2.4'." },
+      },
+      "editor.timeline.takeLengthRatio": {
+        description: "The length of a recording on the timeline, compared with the original line; s is short for seconds.",
+        placeholders: { seconds: "A number with one decimal, e.g. '2.4'.", ratio: "How many times as long as the original it is, e.g. '1.3'." },
+      },
+      "editor.milestone.frameRange": {
+        description: "Small text under a story's name in the navigator above the text. A frame is one picture of an Open Bible Stories story with its text.",
+        placeholders: { range: "The frame numbers, e.g. '1–15'." },
+      },
+      "editor.milestone.segmentCount": {
+        description: "Small text under a stretch of time in the navigator above the text. A segment is one subtitle line.",
+        placeholders: { count: "How many segments." },
+      },
+      "editor.milestone.label.slideTitled": {
+        description: "Name of a slide in the navigator above the text.",
+        placeholders: { number: "The slide's number.", title: "The slide's own title. Content, do not translate." },
+      },
+      "editor.note.footnoteTooltip": {
+        description: "Screen-reader name of a footnote mark in the text.",
+        placeholders: { text: "The footnote's own text. Content." },
+      },
+      "editor.note.footnoteTooltipRef": {
+        description: "Screen-reader name of a footnote mark in the text.",
+        placeholders: { ref: "The verse it belongs to, e.g. '1:3'.", text: "The footnote's own text. Content." },
+      },
+      "editor.note.footnoteRef": {
+        description: "Screen-reader name of a footnote mark in the text that has no text yet.",
+        placeholders: { ref: "The verse it belongs to, e.g. '1:3'." },
+      },
+      "editor.sync.liveSynced": {
+        description: "Tooltip on the small dot that says the page is up to date.",
+        placeholders: { ago: "How long ago, already translated, e.g. '5s ago'." },
+      },
+      "editor.agentCommit.readOnly": {
+        description: "Error in the side panel's editor for a translation. Nobody can edit this project now.",
+      },
+      "editor.agentCommit.roleCannotEdit": {
+        description: "Error in the side panel's editor for a translation. The person's role may not edit.",
+      },
+      "editor.agentCommit.cellGone": {
+        description: "Error in the side panel's editor for a translation. Someone deleted or moved the cell.",
+      },
+      "editor.agentCommit.lockedBy": {
+        description: "Error in the side panel's editor for a translation. Someone else has the cell open.",
+        placeholders: { name: "The other person's user name." },
+      },
     },
   },
   surfaces: [

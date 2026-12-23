@@ -159,6 +159,11 @@ export const common = defineNamespace({
     // is one, is data and is not catalogued. The id is never part of this label.
     "common.userChip.anonymous": "User",
     "common.userChip.idTooltip": "User ID {id}",
+    // AQU-3025: default names of shared controls.
+    "common.removeNamed": "Remove {label}",
+    "common.showFullName": "Show full name: {name}",
+    "common.scrollToEnd": "Scroll to end",
+    "common.scrollToStart": "Scroll to start",
   },
   context: {
     _context: {
@@ -866,6 +871,20 @@ export const common = defineNamespace({
           id: "The account's user id, exactly as stored. Not a name.",
         },
         maxLength: 40,
+      },
+      "common.removeNamed": {
+        description: "Screen-reader name of the × button on a chip.",
+        placeholders: { label: "What the chip says. Content." },
+      },
+      "common.showFullName": {
+        description: "Screen-reader name of a shortened name that opens in full when pressed.",
+        placeholders: { name: "The full name. Content." },
+      },
+      "common.scrollToEnd": {
+        description: "Screen-reader name of the arrow button that jumps to the newest message.",
+      },
+      "common.scrollToStart": {
+        description: "Screen-reader name of the arrow button that jumps to the oldest message.",
       },
     },
   },

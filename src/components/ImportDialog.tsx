@@ -37,6 +37,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { SegmentTabs, Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { useFormat } from "@/lib/i18n/format"
 import { t as tStandalone } from "@/lib/i18n/standalone"
@@ -86,7 +87,6 @@ import { MediaUploadProgress } from "@/components/import/MediaUploadProgress"
 import { fitsTranscribeOnImport } from "@/lib/audio/decode-budget"
 import type { MultipartUploadProgress } from "@/lib/audio/multipart-upload"
 import { UsfmStructureFindings } from "@/components/import/UsfmStructureFindings"
-import { formatBytesProgress } from "@/lib/format-bytes"
 import type { CellUnit, FileReference, ProjectTtsSettings } from "@/lib/parsers/types"
 import { detectFileType, isMediaFileType } from "@/lib/parsers/types"
 import { filterEpubStrings } from "@/lib/parsers/epub"
@@ -3415,7 +3415,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
                   <>
                     {" · "}
                     <span data-testid="upload-bytes">
-                      {formatBytesProgress(progress.bytesReceived, progress.bytesTotal)}
+                      {fmt.bytesProgress(progress.bytesReceived, progress.bytesTotal)}
                     </span>
                   </>
                 ) : null}
@@ -4193,7 +4193,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
             {progress.phase === "download"
               ? t("importExport.ebible.downloading", {
                   id: selected?.id ?? "",
-                  progress: formatProgress(progress.received, progress.total),
+                  progress: fmt.bytesProgress(progress.received, progress.total),
                 })
               : progress.phase === "parse"
                 ? t("importExport.helloao.parsingVerses")
@@ -4224,7 +4224,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
             {targetProgress.phase === "download"
               ? t("importExport.ebible.downloading", {
                   id: selected?.id ?? "",
-                  progress: formatProgress(targetProgress.received, targetProgress.total),
+                  progress: fmt.bytesProgress(targetProgress.received, targetProgress.total),
                 })
               : targetProgress.phase === "parse"
                 ? t("importExport.helloao.parsingVerses")
@@ -4474,7 +4474,7 @@ function HelloaoPanel({ projectId, username, sourceLanguage, targetLanguage, get
               {progress.phase === "download"
                 ? t("importExport.ebible.downloading", {
                     id: selected.id,
-                    progress: formatProgress(progress.received, progress.total),
+                    progress: fmt.bytesProgress(progress.received, progress.total),
                   })
                 : progress.phase === "parse"
                   ? t("importExport.helloao.parsingVerses")
@@ -4706,7 +4706,7 @@ function ImportResultPanel({ importedCount, skipped, onDismiss, error }: ImportR
 
   async function handleCopy() {
     try {
-      await navigator.clipboard.writeText(reportText)
+      await navigator.clipboard.writeText(stripBidiIsolates(reportText))
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
@@ -5046,7 +5046,7 @@ function ObsPanel({ projectId, username, sourceLanguage, targetLanguage, getToke
           <p>
             {progress.phase === "download"
               ? t("importExport.obs.downloading", {
-                  progress: formatProgress(progress.received, progress.total),
+                  progress: fmt.bytesProgress(progress.received, progress.total),
                 })
               : progress.phase === "parse"
                 ? t("importExport.obs.parsingFrames")
@@ -5487,8 +5487,3 @@ function ImportDialogBackButton({
     </Button>
   )
 }
-
-// AQU-520: byte-transfer progress is formatted by the shared `formatBytesProgress`
-// helper (src/lib/format-bytes.ts) — kept as a thin alias so the download-phase
-// call sites below read the same and the behaviour is unit-tested in one place.
-const formatProgress = formatBytesProgress

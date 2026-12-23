@@ -133,6 +133,7 @@ const UNCOVERED: Record<string, string> = {
   // Only the sync worker uses this cache after checking the publication token
   // or publisher permissions. Anonymous chapter requests have no user context.
   published_book_index: "never granted to app_runtime — publication metadata cache (0234)",
+  published_approved_book_index: "never granted to app_runtime — publication metadata cache (0238)",
   project_brief_history: "never granted to app_runtime",
   project_brief_proposals: "never granted to app_runtime",
   project_briefs: "never granted to app_runtime",

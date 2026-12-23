@@ -31,6 +31,7 @@ import {
   getDocText,
   deleteDoc,
   searchKnowledge,
+  retrieveKnowledgeForDrafting,
   kbExtension,
   kbR2Key,
   MAX_KB_ORIGINAL_BYTES,
@@ -813,6 +814,22 @@ projectKnowledge.get("/:projectId/knowledge/search", authMiddleware, async (c) =
   // Clamped both ways: a negative `limit` reached Postgres `LIMIT` and 500'd.
   const limit = Math.max(1, Math.min(Number.parseInt(c.req.query("limit") ?? "5", 10) || 5, 20))
   return c.json({ snippets: await searchKnowledge(c.env.AQUILLA_PG, projectId, q, limit) })
+})
+
+// The editor's drafts are assembled in the browser, so it asks for the passages
+// its prompt should carry (AQU-2022). A POST because source text is too long
+// for a query string; it reads only what the search above can read.
+projectKnowledge.post("/:projectId/knowledge/drafting-context", authMiddleware, async (c) => {
+  const projectId = c.req.param("projectId") ?? ""
+  const gate = await requireRole(c, projectId, ROLE.VIEWER)
+  if (!gate.ok) return gate.res
+  const payload = (await c.req.json().catch(() => null)) as { sourceTexts?: unknown } | null
+  const sourceTexts = payload?.sourceTexts
+  if (!Array.isArray(sourceTexts) || !sourceTexts.every((text) => typeof text === "string")) {
+    const { body, status } = errorJson("validation_failed", "sourceTexts must be an array of strings", 400)
+    return c.json(body, status)
+  }
+  return c.json({ snippets: await retrieveKnowledgeForDrafting(c.env.AQUILLA_PG, projectId, sourceTexts) })
 })
 
 projectKnowledge.get("/:projectId/knowledge/:docId", authMiddleware, async (c) => {

@@ -416,10 +416,10 @@ export interface ProjectWideSettings {
   bibleVoiceOverrides?: import("../../../db/shared/bible-voice-overrides").BibleVoiceOverrides
   /**
    * Knowledge base drafting toggle (spec docs/superpowers/specs/2026-08-07-knowledge-base-design.md).
-   * When true, translation generation + predictions inject KB string-search
-   * snippets into draft prompts. Agent access to the KB is NOT gated by this.
-   * Default false. Read server-side by the draft tool via
-   * auth-worker/src/lib/knowledge/gate.ts.
+   * When true, every drafting path quotes matching passages of the uploaded
+   * documents in its prompt. Agent access to the KB is NOT gated by this.
+   * Default false. Read server-side through retrieveKnowledgeForDrafting
+   * (db/shared/knowledge.ts).
    */
   knowledgeBaseEnabled?: boolean
   /**

@@ -84,20 +84,20 @@ export function TeamSettingsIndex() {
         setSubmitError(errorText(err))
       }
     },
-    [jwt, activeOrgId, groupIdNum, canEdit, clearSubmitError, setSubmitError],
+    [jwt, activeOrgId, groupIdNum, canEdit, clearSubmitError, setSubmitError, t],
   )
 
   async function handleNameBlur() {
     if (!canEdit || team == null) return
     const trimmed = name.trim()
     if (!trimmed) {
-      setNameError("Team name is required.")
+      setNameError(t("workspace.forms.requiredField", { label: t("org.teamForm.nameLabel") }))
       setName(team.name)
       return
     }
     setNameError(null)
     if (trimmed === team.name) return
-    await savePatch({ name: trimmed }, "Team name updated")
+    await savePatch({ name: trimmed }, t("settings.teamSettings.nameUpdated"))
   }
 
   async function handleDescriptionBlur() {
@@ -256,7 +256,7 @@ export function TeamSettingsIndex() {
                   onClick={() => void handleDelete()}
                   disabled={deleting}
                 >
-                  {deleting ? "Deleting…" : "Confirm"}
+                  {deleting ? t("org.teamDetail.deletingButton") : t("common.confirm")}
                 </Button>
               </DialogFooter>
             </DialogContent>
@@ -270,8 +270,8 @@ export function TeamSettingsIndex() {
     <TeamSettingsShell
       header={
         <OrgBreadcrumb
-          parent={{ label: team?.name ?? "Team", to: teamDetail }}
-          section="Settings"
+          parent={{ label: team?.name ?? t("editor.navTitle.team"), to: teamDetail }}
+          section={t("nav.settings")}
         />
       }
     >

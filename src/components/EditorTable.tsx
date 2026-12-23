@@ -403,6 +403,7 @@ import {
   type UsfmNoteSegment,
 } from "@/lib/parsers/usfm-display"
 import { extractUsfmFootnotes, type ExtractedFootnote } from "@/lib/footnotes/extract"
+import { lastVisibleWordBeforeFootnote } from "@/lib/footnotes/anchor-word"
 import {
   countLetteredFootnotes,
   countNumericFootnotes,
@@ -5993,17 +5994,6 @@ function footnoteAnchorText(anchor: FootnoteInsertionAnchor | null): string {
     return anchor.previewText ?? ""
   }
   return lastVisibleWordBeforeFootnote(anchor.previewBefore ?? "")
-}
-
-const FOOTNOTE_ANCHOR_RE = /\\f\s+[^\s\\]+[\s\S]*?\\f\*/g
-
-function lastVisibleWordBeforeFootnote(value: string): string {
-  const visible = value
-    .replace(FOOTNOTE_ANCHOR_RE, "")
-    .replace(/\\[a-z0-9*]+/gi, " ")
-    .trim()
-  const match = visible.match(/([\p{L}\p{N}][\p{L}\p{N}'’-]*)[^\p{L}\p{N}]*$/u)
-  return match?.[1] ?? ""
 }
 
 function UsfmSourceText(props: SourceWithTermLookupProps) {

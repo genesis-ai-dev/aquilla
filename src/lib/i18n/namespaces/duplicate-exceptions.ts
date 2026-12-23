@@ -1053,6 +1053,11 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "archived glossary terms. A file, a lane and a term are unrelated referents, " +
     "and where 'archived' agrees with the noun it describes the three cannot " +
     "share one form.",
+  "org.projectStatus.archived":
+    "Status of a whole PROJECT in the Status column of the projects table. " +
+    "org.orgSidebar.archived heads a date column, and the other 'Archived' keys " +
+    "describe a file, a language lane or an evidence item. A participle that agrees " +
+    "with its noun takes a different form for each.",
   "org.files.archivedBadge":
     "Inline status badge on one archived FILE row in the org Files tree, shown " +
     "while 'Show archived' is on. autopilot.evidence.status.archived is one value " +

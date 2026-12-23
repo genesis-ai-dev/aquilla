@@ -795,7 +795,7 @@ import { useStableCallback, useChangeSignal } from "@/hooks/useStableCallback"
 import { memoWhileClosed } from "@/components/memoWhileClosed"
 import { useStableValue, mapsEqual, shallowEqualObjects } from "@/hooks/useStableValue"
 import { ChapterNavTrailingContext, CHAPTER_NAV_TRAILING_OUTLET, ChapterNavLeadingContext, CHAPTER_NAV_LEADING_OUTLET } from "@/components/ChapterNavTrailingSlot"
-import { ReferencesButton, ReferencesMenuContext, CLOSED_FILE_REFERENCES_MENU } from "@/components/timeline/ReferencesMenu"
+import { ReferencesButton, ReferencesMenuProvider, CLOSED_FILE_REFERENCES_MENU } from "@/components/timeline/ReferencesMenu"
 import type { ReferencesPanelProps } from "@/components/timeline/ReferencesPanel"
 import { RemoveReferenceDialog } from "@/components/timeline/RemoveReferenceDialog"
 import { showBulkValidateToast, useRepetitionValidation, type BulkRepetitionOutcome, type UseRepetitionValidation } from "@/hooks/useRepetitionValidation"
@@ -1545,8 +1545,8 @@ export function ProjectWorkspace() {
         type: "error",
         priority: "high",
         title: entry.reason
-          ? t("editor.file.deleteRefused", { reason: forbiddenReasonCopy(entry.reason) })
-          : t("editor.file.deleteRefusedNoReason"),
+          ? t("workspace.refused.fileDelete", { reason: forbiddenReasonCopy(t, entry.reason) })
+          : t("workspace.refused.fileDeleteNoReason"),
       })
     }
   }, [refusedFileDeletes, optimisticDeletes, t])
@@ -22812,7 +22812,7 @@ export function ProjectWorkspace() {
                     onDismiss={handleDismissBanner}
                   />
                 )}
-                <ReferencesMenuContext.Provider value={openReferencesFor}>
+                <ReferencesMenuProvider onOpen={openReferencesFor}>
                 <ExpandableFileList
                   projectId={projectId!}
                   files={project.files}
@@ -22853,7 +22853,7 @@ export function ProjectWorkspace() {
                   onReorderFiles={handleFileListReorder}
                   onMoveFileToGroup={handleFileListMoveToGroup}
                 />
-                </ReferencesMenuContext.Provider>
+                </ReferencesMenuProvider>
                 <SidebarProjectSection items={projectNavItems}>
                   {/* FRO-192: member's per-project assignment pickup — a sidebar button that opens a popover. */}
                   {project?.id && jwt && (
@@ -23225,7 +23225,7 @@ export function ProjectWorkspace() {
                 silent flip-then-revert behind the "N failed" pill. */}
             {showForbiddenBanner && (
               <div className="flex items-center justify-between gap-2 bg-rose-50 px-4 py-2 text-xs text-rose-800 dark:bg-rose-950 dark:text-rose-300">
-                <span>{forbiddenBannerMessage(forbiddenEntries)}</span>
+                <span>{forbiddenBannerMessage(t, forbiddenEntries)}</span>
                 <button
                   type="button"
                   onClick={dismissForbidden}

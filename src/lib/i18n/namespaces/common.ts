@@ -71,6 +71,11 @@ export const common = defineNamespace({
     "common.noMatches": "No matches",
     "common.searchPlaceholder": "Search…",
     "common.searchListAria": "Search the list",
+    "common.suggestionsAria": "Suggestions",
+    "common.showPasswordAria": "Show password",
+    "common.hidePasswordAria": "Hide password",
+    "common.showKeyAria": "Show key",
+    "common.hideKeyAria": "Hide key",
     "common.aboutAria": "About {name}",
     "common.readOnlyGit": "Read-only (imported from Git)",
     "common.refresh": "Refresh",
@@ -156,10 +161,6 @@ export const common = defineNamespace({
     "common.userChip.idTooltip": "User ID {id}",
     // AQU-3025: default names of shared controls.
     "common.removeNamed": "Remove {label}",
-    "common.showPassword": "Show password",
-    "common.hidePassword": "Hide password",
-    "common.showKey": "Show key",
-    "common.hideKey": "Hide key",
     "common.showFullName": "Show full name: {name}",
     "common.scrollToEnd": "Scroll to end",
     "common.scrollToStart": "Scroll to start",
@@ -549,6 +550,21 @@ export const common = defineNamespace({
           "Accessible name (never visible) of that same search box at the top of a dropdown " +
           "list. Says what typing in it does: it narrows the list it sits in. No ellipsis.",
       },
+      "common.suggestionsAria": {
+        description: "Accessible name (screen readers only) of the list of results under a search field.",
+      },
+      "common.showPasswordAria": {
+        description: "Accessible name of the eye button in a password field while the password is hidden.",
+      },
+      "common.hidePasswordAria": {
+        description: "Accessible name of the eye button in a password field while the password is visible.",
+      },
+      "common.showKeyAria": {
+        description: "Accessible name of the eye button in an API key field while the key is hidden.",
+      },
+      "common.hideKeyAria": {
+        description: "Accessible name of the eye button in an API key field while the key is visible.",
+      },
       "common.readOnlyGit": {
         description:
           "Explains that the open project came from a Git repository and cannot be written " +
@@ -859,18 +875,6 @@ export const common = defineNamespace({
       "common.removeNamed": {
         description: "Screen-reader name of the × button on a chip.",
         placeholders: { label: "What the chip says. Content." },
-      },
-      "common.showPassword": {
-        description: "Screen-reader name of the eye button in a password field.",
-      },
-      "common.hidePassword": {
-        description: "Screen-reader name of the eye button in a password field while the password shows.",
-      },
-      "common.showKey": {
-        description: "Screen-reader name of the eye button in an API key field.",
-      },
-      "common.hideKey": {
-        description: "Screen-reader name of the eye button in an API key field while the key shows.",
       },
       "common.showFullName": {
         description: "Screen-reader name of a shortened name that opens in full when pressed.",

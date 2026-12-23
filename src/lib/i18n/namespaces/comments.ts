@@ -116,8 +116,8 @@ export const comments = defineNamespace({
     "comments.drawer.newThreadPlaceholder": "Leave a comment…",
     "comments.drawer.post": "Post",
     "comments.drawer.submitRefused": plural({
-      one: "{count} comment you wrote wasn't posted — {reason}.",
-      other: "{count} comments you wrote weren't posted — {reason}.",
+      one: "{count} comment you wrote wasn't posted. {reason}",
+      other: "{count} comments you wrote weren't posted. {reason}",
     }),
     "comments.drawer.walkPosition": "Comment {index} of {total}",
     "comments.drawer.walkPrevious": "Previous comment",
@@ -602,11 +602,10 @@ export const comments = defineNamespace({
           "when the server permanently refused a comment this person wrote, so it " +
           "has been taken back out of the thread. Past tense: it reports what " +
           "happened to that comment, not current project policy. {count} is how many " +
-          "of their comments were refused; {reason} is a lower-case clause naming the " +
-          "refusal (e.g. \"your role wasn't allowed to comment on this project\") and " +
-          "completes the sentence after the dash.",
+          "of their comments were refused; {reason} is a sentence of its own naming the " +
+          "refusal (e.g. \"Your role wasn't allowed to comment on this project.\").",
         placeholders: {
-          reason: "Lower-case clause naming why the server refused the comment.",
+          reason: "Complete translated sentence saying why the server refused the comment (workspace.refused.reason.*), with its own full stop.",
           count: "How many of this person's comments were refused.",
         },
         screenshot: "cell-editor",

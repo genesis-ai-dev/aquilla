@@ -86,19 +86,15 @@ interface CellEditorProps {
 /**
  * AQU-170 vocabulary labels for each grant-path source. Catalog keys, not
  * display strings — resolved with `t()` at the render site below. Every
- * entry reuses an identical-text badge already minted elsewhere
- * (org.accessModelLegend.direct.label / .orgWide.label /
- * org.membersPanel.sourceViaGroup / org.memberAccessPanel.creatorGrantLabel
- * — the `capitalize` CSS class on the label means the reused keys' Title
- * Case renders identically to the lowercase this list otherwise uses; the
- * role chip beside it stays as the catalog writes it, AQU-2332)
- * rather than minting duplicate keys for the same words.
+ * entry reuses the access-model legend's label, which each catalog already
+ * writes with its own capital: no `capitalize` class, which would put a
+ * capital on every word in languages that do not do that (AQU-2332).
  */
 const SOURCE_LABEL: Record<string, MessageKey> = {
   override: "org.accessModelLegend.direct.label",
-  group: "org.membersPanel.sourceViaGroup",
+  group: "org.accessModelLegend.viaGroup.label",
   org: "org.accessModelLegend.orgWide.label",
-  creator: "org.memberAccessPanel.creatorGrantLabel",
+  creator: "org.accessModelLegend.creator.label",
 }
 
 /** Badge color classes keyed by badge letter. */
@@ -434,7 +430,7 @@ function CellPopoverPanel({
               <ul className="space-y-0.5">
                 {secondarySources.map((s) => (
                   <li key={s.source} className="text-muted-foreground">
-                    <span className="capitalize">{t(SOURCE_LABEL[s.source])}</span> · <RoleLabel name={s.name} />
+                    {t(SOURCE_LABEL[s.source])} · <RoleLabel name={s.name} />
                   </li>
                 ))}
               </ul>

@@ -433,9 +433,9 @@ export const projectSettings = defineNamespace({
       "Puts buttons on each row to insert or remove cells. Removing one also removes its " +
       "translations, recordings and comments. Whoever this allows can remove any cell, " +
       "including cells that came in with an imported file.",
-    // Open-dropdown option text for the cell-editing floor select. FLOOR_LABEL
+    // Open-dropdown option text for the cell-editing floor select. floorLabel()
     // (src/pages/settings/constants.ts) supplies the shorter closed-trigger
-    // word for each rung; "No one" is not a role, so it has no FLOOR_LABEL
+    // word for each rung; "No one" is not a role, so it has no short
     // entry and shows this string in both places. AQU-1068 (Matthew's review):
     // these were bespoke phrases ("Maintainers and project leads", "Anyone who
     // can edit") and are now the product's standard ladder, so a project admin
@@ -1397,6 +1397,8 @@ export const projectSettings = defineNamespace({
       "This removes {username}'s direct {role} membership on this project. Access through the organization, a team, or as the project creator stays.",
     "projectSettings.members.revokeAllAccess": "Revoke all access…",
     "projectSettings.members.noActionsAvailable": "No actions available",
+    "projectSettings.members.emptyTable": "No members yet. Add someone to grant project access.",
+    "projectSettings.members.emptyFilter": "No members match this filter.",
     "projectSettings.members.roleChangeNeedsRole":
       "{role} or higher can change member roles",
     "projectSettings.members.roleChangeOutranked":
@@ -3128,6 +3130,12 @@ export const projectSettings = defineNamespace({
           "Disabled note in a project Members row menu, shown in place of 'Change role' " +
           "when the viewer may manage membership in general but not THIS member, whose " +
           "current role is at or above the viewer's own.",
+      },
+      "projectSettings.members.emptyTable": {
+        description: "Shown in the empty project members table.",
+      },
+      "projectSettings.members.emptyFilter": {
+        description: "Shown in the project members table when the chosen filter leaves nobody.",
       },
       "projectSettings.create.upstreamProjectSearchAriaLabel": {
         description:

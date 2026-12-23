@@ -9230,7 +9230,7 @@ export const bn: Catalog = {
   "settings.orgIdentity.imageUpdated": "প্রতিষ্ঠানের ছবি হালনাগাদ হয়েছে",
   "settings.orgIdentity.imageRemoved": "প্রতিষ্ঠানের ছবি সরানো হয়েছে",
   "settings.orgIdentity.imageWrongType": "PNG, JPEG বা WebP ছবি বেছে নিন।",
-  "settings.orgIdentity.imageTooLarge": "ছবিটি অনেক বড়। ২ MB-এর কম একটি ছবি বেছে নিন।",
+  "settings.orgIdentity.imageTooLarge": "ছবিটি অনেক বড়। 2 MB-এর কম একটি ছবি বেছে নিন।",
   "settings.orgIdentity.imageFailed": "প্রতিষ্ঠানের ছবি বদলানো যায়নি।",
   "settings.orgIdentity.imageNotAllowed": "শুধু প্রতিষ্ঠানের মালিক ও অ্যাডমিনরা এর ছবি বদলাতে পারেন। প্ল্যাটফর্ম অ্যাডমিনের একটি উন্নীত সেশন লাগে।",
   "settings.orgIdentity.deleteOrganization": "প্রতিষ্ঠান মুছুন",

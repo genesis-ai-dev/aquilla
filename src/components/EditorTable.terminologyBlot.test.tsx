@@ -369,8 +369,8 @@ describe("EditorTable — terminology advisory band removed (AQU-664)", () => {
     await screen.findByRole("button", { name: /waive/i })
     expect(document.querySelector('[data-slot="toast-viewport"]')).toHaveClass(
       "bottom-4",
-      "sm:right-4",
-      "sm:left-auto",
+      "sm:end-4",
+      "sm:start-auto",
     )
     expect(document.querySelectorAll('[data-slot="toast"]')).toHaveLength(1)
     expect(screen.getByRole("button", { name: "Open cell details" })).toBeInTheDocument()

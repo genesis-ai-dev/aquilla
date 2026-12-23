@@ -267,10 +267,10 @@ export function YouTubeImportPanel({ ctx, onImported, mediaDisabledReason = null
         {shown.strings.length === 0 ? <p className="font-medium">{shown.name}</p>
           : <div className="max-h-72 overflow-auto rounded-md border">
           <table className="w-full text-sm">
-            <caption className="p-2 text-left font-medium">{shown.name}</caption>
+            <caption className="p-2 text-start font-medium">{shown.name}</caption>
             <thead><tr>
-              <th className="p-2 text-left">{t("importExport.youtube.time")}</th>
-              <th className="p-2 text-left">{t("importExport.youtube.text")}</th>
+              <th className="p-2 text-start">{t("importExport.youtube.time")}</th>
+              <th className="p-2 text-start">{t("importExport.youtube.text")}</th>
             </tr></thead>
             <tbody>{shown.strings.map((cue, index) => <tr key={index}>
               <td className="whitespace-nowrap p-2 tabular-nums">

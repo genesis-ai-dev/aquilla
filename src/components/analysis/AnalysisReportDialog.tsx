@@ -131,22 +131,22 @@ export function AnalysisReportDialog({
                 <TableHeader>
                   <TableRow>
                     <TableHead>{t("workspace.analysis.col.band")}</TableHead>
-                    <TableHead className="text-right">{t("workspace.analysis.col.segments")}</TableHead>
-                    <TableHead className="text-right">{t("workspace.analysis.col.words")}</TableHead>
-                    <TableHead className="text-right">{t("workspace.analysis.col.pct")}</TableHead>
-                    <TableHead className="text-right">{t("workspace.analysis.col.rate")}</TableHead>
-                    <TableHead className="text-right">{t("workspace.analysis.col.weighted")}</TableHead>
+                    <TableHead className="text-end">{t("workspace.analysis.col.segments")}</TableHead>
+                    <TableHead className="text-end">{t("workspace.analysis.col.words")}</TableHead>
+                    <TableHead className="text-end">{t("workspace.analysis.col.pct")}</TableHead>
+                    <TableHead className="text-end">{t("workspace.analysis.col.rate")}</TableHead>
+                    <TableHead className="text-end">{t("workspace.analysis.col.weighted")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {report.bands.map((b) => (
                     <TableRow key={b.band} data-testid={`analysis-band-${b.band}`} className={b.unpopulated ? "text-muted-foreground" : undefined}>
                       <TableCell>{bandLabel(b.band)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{format.number(b.segments)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{format.number(b.words)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{format.percent(b.pctOfWords / 100, { maximumFractionDigits: 1 })}</TableCell>
-                      <TableCell className="text-right tabular-nums">{format.percent(b.rate)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{format.number(b.payableWords)}</TableCell>
+                      <TableCell className="text-end tabular-nums">{format.number(b.segments)}</TableCell>
+                      <TableCell className="text-end tabular-nums">{format.number(b.words)}</TableCell>
+                      <TableCell className="text-end tabular-nums">{format.percent(b.pctOfWords / 100, { maximumFractionDigits: 1 })}</TableCell>
+                      <TableCell className="text-end tabular-nums">{format.percent(b.rate)}</TableCell>
+                      <TableCell className="text-end tabular-nums">{format.number(b.payableWords)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

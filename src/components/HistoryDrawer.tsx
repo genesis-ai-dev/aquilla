@@ -610,7 +610,7 @@ function GroupItem({
             onClick={() => setExpanded(!expanded)}
             className="mt-2 flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
           >
-            {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3 rtl:-scale-x-100" />}
             {expanded ? t("editor.history.hideIntermediate") : t("editor.history.showIntermediate")}
           </button>
           {expanded && (

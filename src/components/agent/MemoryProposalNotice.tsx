@@ -26,7 +26,7 @@ function ReviewLink({ onClick }: { onClick?: () => void }) {
       className="inline-flex shrink-0 items-center gap-1 font-medium text-sky-600 hover:underline dark:text-sky-400"
     >
       {t("agent.memory.reviewInMemoryTab")}
-      <ArrowRight className="h-3 w-3" />
+      <ArrowRight className="h-3 w-3 rtl:-scale-x-100" />
     </button>
   )
 }

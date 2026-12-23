@@ -201,7 +201,7 @@ function BackToProjectLink({ data }: { data: ApprovalData | null }) {
       to={projectOverviewPath(data.projectId)}
       className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-2 hover:underline"
     >
-      <ArrowLeft className="h-3 w-3" />
+      <ArrowLeft className="h-3 w-3 rtl:-scale-x-100" />
       {t("agent.changeset.backTo", { projectName: data.projectName ?? "project" })}
     </Link>
   )

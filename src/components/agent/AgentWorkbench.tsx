@@ -552,7 +552,7 @@ export function AgentWorkbench({ agent, credits, fileNames, editorHref, onCollap
             <>
               <div className="shrink-0 border-b px-3 py-2">
                 <Button variant="ghost" size="sm" onClick={() => setView("conversation")}>
-                  <ArrowLeft aria-hidden data-icon="inline-start" />
+                  <ArrowLeft aria-hidden data-icon="inline-start" className="rtl:-scale-x-100" />
                   {t("agentWorkspace.backToConversation")}
                 </Button>
               </div>

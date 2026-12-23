@@ -227,6 +227,7 @@ export function AiSetupDialog({
                 </FieldLabel>
                 <Input
                   id="ai-setup-endpoint"
+                  dir="ltr"
                   value={customEndpoint}
                   onChange={(e) => setCustomEndpoint(e.target.value)}
                   placeholder={OPENROUTER_BYOK_ENDPOINT}

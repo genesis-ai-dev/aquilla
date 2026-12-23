@@ -2231,7 +2231,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
             <SettingsGroup
               description={sharedLockedLine}
               label={
-                <span className="inline-flex w-full items-center justify-between gap-4 pr-4">
+                <span className="inline-flex w-full items-center justify-between gap-4 pe-4">
                   <span>{t("projectSettings.advancedLlm.summary")}</span>
                   <span className="text-xs font-normal text-muted-foreground">
                     {provider === "frontier"
@@ -2328,6 +2328,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <div className="flex gap-2">
                       <CommitTextInput
                         id="ep"
+                        dir="ltr"
                         value={endpoint}
                         onCommit={(next, info) => setDrafting("endpoint", next, info)}
                         placeholder="http://localhost:8000"
@@ -2755,7 +2756,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <span className="block text-xs text-muted-foreground">{t("projectSettings.timeline.lockHint")}</span>
                   </InfoReveal>
                 </span>
-                <SaveStatus id="timingLocked" className="max-w-56 text-right" />
+                <SaveStatus id="timingLocked" className="max-w-56 text-end" />
                 <OrgDefaultSource
                   id="timing-locked-source"
                   settingLabel={t("projectSettings.timeline.lockLabel")}
@@ -2794,7 +2795,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <span className="block text-xs text-muted-foreground">{t("projectSettings.timeline.trackEditingHint")}</span>
                   </InfoReveal>
                 </span>
-                <SaveStatus id="allowTrackEditing" className="max-w-56 text-right" />
+                <SaveStatus id="allowTrackEditing" className="max-w-56 text-end" />
                 <OrgDefaultSource
                   id="allow-track-editing-source"
                   settingLabel={t("projectSettings.timeline.trackEditingLabel")}
@@ -2834,7 +2835,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <span className="block text-xs text-muted-foreground">{t("projectSettings.timeline.filmAndSourcesInfo")}</span>
                   </InfoReveal>
                 </span>
-                <SaveStatus id="filmAndSources" className="max-w-56 text-right" />
+                <SaveStatus id="filmAndSources" className="max-w-56 text-end" />
               </div>
             </CardContent>
           </Card>

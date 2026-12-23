@@ -194,11 +194,11 @@ export function BacktranslationPanel({
           folded away behind an expander and not gated on the AI reading being
           absent — it is simply the first thing in the tab. */}
       {hasTranslation && !editing && (
-        <section className="relative overflow-hidden rounded-xl bg-muted/40 py-2.5 pr-3 pl-4">
+        <section className="relative overflow-hidden rounded-xl bg-muted/40 py-2.5 pe-3 ps-4">
           <span
             aria-hidden
             className={cn(
-              "absolute inset-y-0 left-0 w-[3px] rounded-md",
+              "absolute inset-y-0 start-0 w-[3px] rounded-md",
               glossStale ? "bg-amber-500/70" : glossCorrected ? "bg-emerald-500/55" : "bg-muted-foreground/30",
             )}
           />
@@ -480,14 +480,14 @@ export function BacktranslationPanel({
           ) : (
             <div
               className={cn(
-                "relative overflow-hidden rounded-xl py-3 pr-4 pl-4",
+                "relative overflow-hidden rounded-xl py-3 pe-4 ps-4",
                 readingStale ? "bg-amber-500/[0.06]" : "bg-muted/50",
               )}
             >
               <span
                 aria-hidden
                 className={cn(
-                  "absolute inset-y-0 left-0 w-[3px] rounded-md",
+                  "absolute inset-y-0 start-0 w-[3px] rounded-md",
                   readingStale ? "bg-amber-500/70" : originCorrected ? "bg-emerald-500/55" : "bg-primary/35",
                 )}
               />
@@ -546,7 +546,7 @@ export function BacktranslationPanel({
             aria-expanded={alignmentOpen}
             className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
           >
-            <ChevronRight className={cn("h-3 w-3 shrink-0", alignmentOpen && "rotate-90")} />
+            <ChevronRight className={cn("h-3 w-3 shrink-0", alignmentOpen ? "rotate-90" : "rtl:rotate-180")} />
             {t("editor.bt.alignment")}
             <span className="font-normal text-muted-foreground/60">{t("editor.bt.alignmentSub")}</span>
           </button>

@@ -542,7 +542,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
                 <StatTile label={t("org.orgHome.avgValidated")} value={showSummary ? format.percent(progressPercentOfFraction(avgValidatedPct) / 100) : "—"} />
                 <StatTile label={t("org.orgHome.stalled")} value={showSummary ? stalledCount : "—"} />
                 <StatTile
-                  label={t("org.orgHome.overdue")}
+                  label={t("org.orgHome.overdueProjects")}
                   value={
                     <span className={showSummary && overdueCount > 0 ? "text-destructive" : undefined}>
                       {showSummary ? overdueCount : "—"}

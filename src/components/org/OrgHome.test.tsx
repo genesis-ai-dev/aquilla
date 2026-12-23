@@ -596,6 +596,19 @@ describe("OrgOverview / OrgProjects", () => {
     expect(screen.queryByRole("button", { name: /view projects/i })).not.toBeInTheDocument()
   })
 
+  it("dates a project by its latest activity, as the Projects list does, not by its last text edit", async () => {
+    const { getPortfolio } = await import("@/lib/frontier/portfolio")
+    const rows = await getPortfolio("jwt", 1)
+    // Recorded in just now; its text was last typed a month ago.
+    vi.mocked(getPortfolio).mockResolvedValueOnce(rows.map((row) =>
+      row.id === "stalled-1" ? { ...row, lanes: [{ lane: "", lastEditAt: Date.now() + 1000 }] } as unknown as typeof row : row))
+    renderMemberOverview()
+    const table = await screen.findByTestId("org-overview-projects-table")
+    const recorded = within(table).getByText("Legacy Translation")
+    const typed = within(table).getByText("New Testament")
+    expect(recorded.compareDocumentPosition(typed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it("shows every project in a continuous list, with no show-more pager", async () => {
     const { getPortfolio } = await import("@/lib/frontier/portfolio")
     const now = Date.now()

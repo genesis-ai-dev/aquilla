@@ -22,7 +22,8 @@ import {
   type TypeaheadPerson,
 } from "@/components/UsernameTypeahead";
 import { toast } from "@/components/ui/toast";
-import { useI18n } from "@/lib/i18n/I18nProvider";
+import { formatList } from "@/lib/i18n/format";
+import { useI18n, type TFunction } from "@/lib/i18n/I18nProvider";
 import {
   describeGrant,
   grantButtonLabel,
@@ -248,7 +249,7 @@ export function MemberMultiAddRow({
       setAddError(
         onBatchErrorMessage
           ? onBatchErrorMessage(e)
-          : "Could not add — please try again.",
+          : t("org.memberAdd.failed"),
       );
       return;
     }
@@ -274,7 +275,7 @@ export function MemberMultiAddRow({
       });
     }
     if (failures.length > 0) {
-      setAddError(formatFailures(failures));
+      setAddError(formatFailures(t, locale, failures));
     } else {
       setRole(defaultRole);
     }
@@ -336,7 +337,6 @@ export function MemberMultiAddRow({
             disabled={adding || searchDisabled}
             describedBy={disabledReason ? searchDisabledReasonId : undefined}
             showModeToggle={false}
-            placeholder={{ username: "Aquilla username" }}
             excludedUserIds={excludedUserIds}
             scopedSearch={scopedUserSearch}
             suggestions={suggestions}
@@ -362,7 +362,7 @@ export function MemberMultiAddRow({
           onClick={() => void handleAdd()}
           disabled={adding || searchDisabled || !canAdd || !lanesChosen}
         >
-          {adding ? "Adding…" : grantCopy ? grantButtonLabel(t, t("common.add"), grantCopy.scopeEcho) : "Add"}
+          {adding ? t("common.adding") : grantCopy ? grantButtonLabel(t, t("common.add"), grantCopy.scopeEcho) : t("common.add")}
         </Button>
       </div>
       {needsLaneChoice(role, targetLanes.length) && (
@@ -410,10 +410,12 @@ function liveGrantScope(
   return { ...scope, lanes: labels };
 }
 
-function formatFailures(failures: MemberAddOutcome[]): string {
+function formatFailures(t: TFunction, locale: string, failures: MemberAddOutcome[]): string {
   const parts = failures.map((f) =>
     f.error ? `${f.username} (${f.error})` : f.username,
   );
-  const noun = failures.length === 1 ? "person" : "people";
-  return `Couldn't add ${failures.length} ${noun}: ${parts.join(", ")}.`;
+  return t("org.memberAdd.failedPeople", {
+    count: failures.length,
+    people: formatList(parts, locale),
+  });
 }

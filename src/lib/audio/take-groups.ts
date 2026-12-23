@@ -8,6 +8,7 @@
 
 import { audioIdSeededWith, isDenoisedAudioId } from "@/lib/audio/upload"
 import { pieceGroupOf, slotSelections, type AudioAttachmentOut, type CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
+import type { TFunction } from "@/lib/i18n/I18nProvider"
 import { DEFAULT_TARGET_TRACK_ID, slotForTrack, trackIdForSlot } from "@/lib/timeline/track-slots"
 
 export interface TakeGroup {
@@ -123,6 +124,22 @@ export function piecesOf(takes: readonly AudioAttachmentOut[], audioId: string |
 export function takeBaseLabel(label: string | null | undefined): string | null {
   if (!label) return null
   return label.replace(/\s·\s\d+$/, "")
+}
+
+/**
+ * How a take's name reads on screen. The app's own numbered names ("Take 3",
+ * "Take 3 · 2") are STORED in English on purpose: the next number, the pieces of
+ * a split take and other people's screens all read them back. So they are
+ * translated here, at display; a name somebody typed is theirs and stays as is.
+ */
+export function takeDisplayName(label: string | null | undefined, t: TFunction): string | null {
+  if (!label) return null
+  const numbered = /^Take (\d+)(?: · (\d+))?$/.exec(label)
+  if (!numbered) return label
+  const [, number, piece] = numbered
+  return piece
+    ? t("audio.takesStrip.numberedTakePiece", { number, piece })
+    : t("audio.takesStrip.numberedTake", { number })
 }
 
 const NUMBERED = /\s·\s\d+$/

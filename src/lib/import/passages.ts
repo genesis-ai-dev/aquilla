@@ -22,6 +22,7 @@
 // milestone assignment, and a caller layers them underneath.
 
 import type { ImportPassage } from "../../../shared/import-contract"
+import { sliceGraphemes } from "../text/graphemes"
 import {
   PASSAGE_BOUNDARY_LEVEL,
   isBreakAt,
@@ -254,7 +255,7 @@ function openingWords(
     const normalized = (cells[index]?.text ?? "").replace(/\s+/g, " ").trim()
     if (!normalized) continue
     if (normalized.length <= MAX_LABEL_CHARS) return normalized
-    const clipped = normalized.slice(0, MAX_LABEL_CHARS - 1)
+    const clipped = sliceGraphemes(normalized, MAX_LABEL_CHARS - 1)
     const lastSpace = clipped.lastIndexOf(" ")
     const stem = lastSpace > MAX_LABEL_CHARS / 2 ? clipped.slice(0, lastSpace) : clipped
     return `${stem.trimEnd()}…`

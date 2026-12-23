@@ -36,7 +36,7 @@ export interface ChangesetImportPreview {
 
 export function ChangeRow({ change }: { change: ChangesetChange }) {
   const t = useT()
-  const label = [change.canonicalRef ?? change.cellId, change.laneId ? `lane ${change.laneId}` : null]
+  const label = [change.canonicalRef ?? change.cellId, change.laneId ? t("agent.changeset.laneLabel", { lane: change.laneId }) : null]
     .filter(Boolean)
     .join(" · ")
   return (
@@ -94,9 +94,13 @@ export function ImportPreviewView({ preview }: { preview: ChangesetImportPreview
   return (
     <div className="space-y-1.5">
       <p className="text-xs font-medium text-muted-foreground">
-        {t("nav.workspaceActions.import")} {preview.fileName}
-        {preview.fileType ? ` (${preview.fileType})` : ""} — {preview.totalCells}{" "}
-        {preview.totalCells === 1 ? "cell" : "cells"}
+        {preview.fileType
+          ? t("agent.changeset.importPreviewTyped", {
+              fileName: preview.fileName,
+              fileType: preview.fileType,
+              count: preview.totalCells,
+            })
+          : t("agent.changeset.importPreview", { fileName: preview.fileName, count: preview.totalCells })}
       </p>
       {preview.sampleCells.map((cell, i) => (
         <div key={i} className="rounded-md border bg-background p-2">

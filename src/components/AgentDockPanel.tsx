@@ -140,8 +140,7 @@ export function AgentDockPanel({
               className="h-6 text-[11px]"
               onClick={() => onSummaryPrompt(bookSummaryPrompt(bibleSummary.bookName!))}
             >
-              {/* i18n-exempt existing untranslated quick-action labels (AQU-320) */}
-              Summarize book
+              {t("agent.dock.summarizeBook")}
             </Button>
           )}
           {/* AQU-2260: labelled, so no hover. Greyed out, it says why on click. */}
@@ -149,8 +148,7 @@ export function AgentDockPanel({
             content={
               bibleSummary.chapterRef
                 ? undefined
-                : // i18n-exempt pre-existing untranslated quick-action reason (AQU-320)
-                  "Focus a verse to summarize its chapter"
+                : t("agent.dock.summarizeChapterNoVerse")
             }
           >
             <Button
@@ -164,8 +162,7 @@ export function AgentDockPanel({
                 && onSummaryPrompt(chapterSummaryPrompt(bibleSummary.chapterRef))
               }
             >
-              {/* i18n-exempt existing untranslated quick-action labels (AQU-320) */}
-              Summarize chapter
+              {t("agent.dock.summarizeChapter")}
             </Button>
           </AppTooltip>
         </div>

@@ -1,4 +1,5 @@
 import type { ComponentType, HTMLAttributes } from "react"
+import type { MessageKey } from "../lib/i18n/messages/en.ts"
 
 export type BrandLogoProps = HTMLAttributes<HTMLElement> & { className?: string }
 
@@ -67,8 +68,10 @@ export interface BrandData {
     headingFamily?: string
   }
   marketing: {
-    onboardingHeadline: string
-    onboardingSubhead: string
+    /** The name in the sign-up heading, "Welcome to {brand}". */
+    onboardingName: string
+    /** Tagline under it: a catalog key, so it is translated, or the brand's own fixed text. */
+    onboardingSubhead: { key: MessageKey } | { text: string }
   }
   deploy?: {
     domain?: string

@@ -103,7 +103,7 @@ import { toast } from "@/components/ui/toast"
 // AQU-2488 / AQU-2489 (Nov 9): the format module's plain sentences for a
 // format it cannot write. Its own small file, so the module itself stays out
 // of this window's bundle until an export runs.
-import { cannotWriteMessage, type CannotWriteReason } from "@/lib/export/audio-format/support-reasons"
+import { CANNOT_WRITE_KEYS, type CannotWriteReason } from "@/lib/export/audio-format/support-reasons"
 import { estimateEpisodeExport, previewAudioByCharacter, previewExtraStems } from "@/lib/export/audio-by-character"
 import { previewAudioByChapter } from "@/lib/export/audio-chapter"
 import { exportMetadataCsv } from "@/lib/export/exporters/metadata-csv"
@@ -625,16 +625,14 @@ function audioFormatRefusal(e: unknown, t: ReturnType<typeof useT>, locale: stri
   switch (err.code) {
     // AQU-2488 / AQU-2489 (Nov 9, sam/export-formats merged): the MP3
     // encoder's own refusals — its file could not be loaded (offline), or a
-    // policy forbids it to run — in the format module's plain sentence for
-    // the reason (`cannotWriteMessage`); its window has no wording of its own
-    // for them yet.
+    // policy forbids it to run — in the plain sentence for the reason.
     case "cannot-load":
-      return cannotWriteMessage(isCannotWriteReason(err.reason) ? err.reason : "encoder-unavailable")
+      return t(CANNOT_WRITE_KEYS[isCannotWriteReason(err.reason) ? err.reason : "encoder-unavailable"])
     // AQU-2488 / AQU-2489 (second review, Nov 9): the format's own short
     // name (`audioFileType`), never "M4A" for whatever could not be written.
     case "cannot-write":
       if (err.reason === "encoder-unavailable" || err.reason === "webassembly-blocked" || err.reason === "no-webassembly") {
-        return cannotWriteMessage(err.reason)
+        return t(CANNOT_WRITE_KEYS[err.reason])
       }
       return t("importExport.status.audioCannotWrite", { format: err.shortName ?? err.formatName ?? "" })
     case "write-failed":
@@ -3183,7 +3181,7 @@ export function ExportDialog({
                 {([
                   {
                     id: "audio-by-character" as const,
-                    label: "By character",
+                    label: t("importExport.dialog.audioCharacterModeLabel"),
                     hint: t("importExport.dialog.audioCharacterModeHint"),
                   },
                   {
@@ -3193,7 +3191,7 @@ export function ExportDialog({
                   },
                   {
                     id: "audio-by-line" as const,
-                    label: "By line",
+                    label: t("importExport.dialog.audioLineModeLabel"),
                     hint: t("importExport.dialog.audioLineModeHint"),
                   },
                   {
@@ -3290,13 +3288,13 @@ export function ExportDialog({
                       {([
                         {
                           id: "subtitle" as const,
-                          label: `Subtitle ${nativeOption.id.toUpperCase()}`,
-                          hint: "The translated lines, timed to the film — the file this project produces.",
+                          label: t("importExport.dialog.subtitleTargetSubtitleLabel", { format: nativeOption.id.toUpperCase() }),
+                          hint: t("importExport.dialog.subtitleTargetSubtitleHint"),
                         },
                         {
                           id: "audio" as const,
-                          label: `Audio ${nativeOption.id.toUpperCase()}`,
-                          hint: "The audio cues, in their own timings — what was actually said, for checking the recordings against the picture.",
+                          label: t("importExport.dialog.subtitleTargetAudioLabel", { format: nativeOption.id.toUpperCase() }),
+                          hint: t("importExport.dialog.subtitleTargetAudioHint"),
                         },
                       ] as { id: SubtitleTarget; label: string; hint: string; disabled?: boolean }[]).map((choice) => (
                         <label

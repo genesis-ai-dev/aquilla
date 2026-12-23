@@ -14,8 +14,8 @@ export const codexData: BrandData = {
   },
   logo: { faviconHref: "/favicon-codex.svg" },
   marketing: {
-    onboardingHeadline: "Welcome to Codex",
-    onboardingSubhead: "The translation steering system your team can live in.",
+    onboardingName: "Codex",
+    onboardingSubhead: { key: "onboarding.step.welcome.subheadCodex" },
   },
   typography: {
     headingFamily:

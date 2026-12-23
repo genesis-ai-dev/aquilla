@@ -31,13 +31,9 @@ import { useT } from "@/lib/i18n/I18nProvider"
 
 type Mode = "login" | "forgot"
 
-// The messages requiredString() composes ("<label> is required") are built
-// inside lib/forms/schemas.ts, which cannot call the t() hook (AQU-510,
-// out of scope) — these labels stay English there even though the visible
-// FieldLabels below are translated.
 const loginSchema = z.object({
-  username: requiredString("Username or email"),
-  password: requiredString("Password"),
+  username: requiredString("auth.login.usernameLabel"),
+  password: requiredString("auth.login.passwordLabel"),
 })
 
 export function Login() {

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { Link } from "react-router-dom"
-import { Archive, BookOpen, Building2, CreditCard, KeyRound, Lock, Shield, SlidersHorizontal, SpellCheck, Table2, Workflow } from "lucide-react"
+import { Archive, BookOpen, Building2, CreditCard, KeyRound, Lock, Shield, SlidersHorizontal, SpellCheck, Table2, Type, Workflow } from "lucide-react"
 import { OrgBreadcrumb } from "@/components/org/OrgBreadcrumb"
 import { PageHeader } from "@/components/ui/page"
 import { NavList, NavRow } from "@/components/ui/nav-list"
@@ -74,6 +74,14 @@ export function OrgSettingsIndex() {
             icon={BookOpen}
             title={t("knowledgeBase.title")}
             hint={hintFor("knowledge", t("knowledgeBase.orgDescription"))}
+          />
+          {/* The fonts the paged InDesign preview is set in: org-wide, like the
+              Knowledge Base, because a publisher's licence covers the whole house. */}
+          <NavRow
+            to={orgSettingsPath(activeOrgId, "fonts")}
+            icon={Type}
+            title={t("documentPreview.fonts.title")}
+            hint={hintFor("fonts", t("documentPreview.fonts.navHint"))}
           />
           <NavRow to={orgSettingsPath(activeOrgId, "monday")} icon={Workflow} title="Monday.com" hint={hintFor("monday", t("settings.orgSettingsIndex.hintMonday"))} />
           <NavRow

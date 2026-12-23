@@ -1,10 +1,8 @@
 import type { BrandLogoProps } from "../../types"
 import { cn } from "@/lib/utils"
-// mark-icon.svg is a filter-free variant: linearGradient bg + white letterform.
-// The original mark-purple-dark.svg used heavy feGaussianBlur glow chains that
-// browsers rasterize at the displayed pixel size — fine at hero sizes, mushy at
-// dock sizes (32–48px). Stripping the filters keeps the brand gradient while
-// letting `<img>` paint vector paths crisply at any size.
+// mark-icon.svg is the one Aquilla logo, a white letterform on the blue tile:
+// the same drawing as /favicon-aquilla.svg. It has no blur filters, so `<img>`
+// paints it crisply at any size. Change both files together.
 import markHref from "./mark-icon.svg?url"
 
 // rounded-[22%] matches the macOS/iOS app-icon corner radius (squircle-ish).

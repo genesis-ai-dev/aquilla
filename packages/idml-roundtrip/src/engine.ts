@@ -46,11 +46,11 @@ import type { XmlDocument, XmlElement } from "./xml.js"
 import { extractIdmlStyleCatalogFromDocument } from "./style-catalog.js"
 
 const IDML_MIMETYPE = "application/vnd.adobe.indesign-idml-package"
-const DEFAULT_CHARACTER_STYLE = "CharacterStyle/$ID/[No character style]"
+export const DEFAULT_CHARACTER_STYLE = "CharacterStyle/$ID/[No character style]"
 const STORY_MEMBER_PATTERN = /^Stories\/[^/]+\.xml$/i
 const LAYOUT_MEMBER_PATTERN = /^(?:MasterSpreads|Spreads)\/[^/]+\.xml$/i
 const XML_MEMBER_PATTERN = /\.xml$/i
-const TRANSPARENT_LITERAL_CONTAINERS: ReadonlySet<string> = new Set([
+export const TRANSPARENT_LITERAL_CONTAINERS: ReadonlySet<string> = new Set([
   "CharacterStyleRange",
   "HyperlinkTextSource",
   "HyperlinkTextDestination",
@@ -110,22 +110,22 @@ interface SlotElement {
   readonly contentPartCount: number
 }
 
-interface ContentSlotFragment {
+export interface ContentSlotFragment {
   readonly kind: "slot"
   readonly text: string
   readonly encoding: "text" | "cdata"
 }
 
-interface ContentProtectedFragment {
+export interface ContentProtectedFragment {
   readonly kind: "protected"
   readonly tokenKind: "tab" | "unknown"
   readonly xmlName: string
   readonly raw: string
 }
 
-type ContentFragment = ContentSlotFragment | ContentProtectedFragment
+export type ContentFragment = ContentSlotFragment | ContentProtectedFragment
 
-interface ContentLayout {
+export interface ContentLayout {
   readonly opaque: boolean
   readonly fragments: readonly ContentFragment[]
 }
@@ -1129,7 +1129,7 @@ function discoverStoryMembers(
   return ordered
 }
 
-interface ItemTransform {
+export interface ItemTransform {
   readonly a: number
   readonly b: number
   readonly c: number
@@ -1138,7 +1138,7 @@ interface ItemTransform {
   readonly ty: number
 }
 
-const IDENTITY_TRANSFORM: ItemTransform = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }
+export const IDENTITY_TRANSFORM: ItemTransform = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }
 
 interface PlacedStoryFrame {
   readonly storyId: string
@@ -1208,7 +1208,7 @@ function absoluteTransform(element: XmlElement): ItemTransform {
   return transform
 }
 
-function parseItemTransform(value: string | undefined): ItemTransform {
+export function parseItemTransform(value: string | undefined): ItemTransform {
   if (!value) return IDENTITY_TRANSFORM
   const parts = value.trim().split(/\s+/).map(Number)
   if (parts.length !== 6 || parts.some((part) => !Number.isFinite(part))) return IDENTITY_TRANSFORM
@@ -1216,7 +1216,7 @@ function parseItemTransform(value: string | undefined): ItemTransform {
   return { a: a!, b: b!, c: c!, d: d!, tx: tx!, ty: ty! }
 }
 
-function multiplyTransforms(parent: ItemTransform, child: ItemTransform): ItemTransform {
+export function multiplyTransforms(parent: ItemTransform, child: ItemTransform): ItemTransform {
   return {
     a: parent.a * child.a + parent.c * child.b,
     b: parent.b * child.a + parent.d * child.b,
@@ -1227,7 +1227,7 @@ function multiplyTransforms(parent: ItemTransform, child: ItemTransform): ItemTr
   }
 }
 
-function applyTransform(transform: ItemTransform, x: number, y: number): { x: number; y: number } {
+export function applyTransform(transform: ItemTransform, x: number, y: number): { x: number; y: number } {
   return {
     x: transform.a * x + transform.c * y + transform.tx,
     y: transform.b * x + transform.d * y + transform.ty,
@@ -1629,7 +1629,7 @@ function contentText(element: XmlElement): string {
   return text
 }
 
-function analyzeContentLayout(source: string, element: XmlElement): ContentLayout {
+export function analyzeContentLayout(source: string, element: XmlElement): ContentLayout {
   if (element.selfClosing) {
     return {
       opaque: false,
@@ -1716,7 +1716,7 @@ function appendLiteralFragments(
   }
 }
 
-function processingInstructionFragments(
+export function processingInstructionFragments(
   source: string,
 ): ContentProtectedFragment[] | null {
   const fragments: ContentProtectedFragment[] = []

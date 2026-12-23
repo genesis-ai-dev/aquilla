@@ -11,6 +11,7 @@ import { withCors } from "../cors"
 import { ROLE } from "./role-policy"
 import { resolveExportFloor } from "./export-floor"
 import { humanOriginalDownloadName } from "../../../shared/import-contract"
+import { attachmentDisposition } from "./content-disposition"
 import { readOriginalSourceBytes } from "./original-source"
 
 export interface OriginalDownloadEnv {
@@ -20,11 +21,6 @@ export interface OriginalDownloadEnv {
 }
 
 const PATH_RE = /^\/api\/v1\/projects\/([^/]+)\/files\/([^/]+)\/original$/
-
-function attachmentDisposition(fileName: string): string {
-  const safe = fileName.replace(/[\r\n"]/g, "_").slice(0, 180)
-  return `attachment; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(safe)}`
-}
 
 export async function handleOriginalDownloadRequest(
   request: Request,

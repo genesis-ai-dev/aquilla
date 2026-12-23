@@ -8,9 +8,17 @@ const MAX_ARCHIVE_ENTRY_BYTES = 128 * 1024 * 1024
 const MAX_ARCHIVE_TOTAL_BYTES = 512 * 1024 * 1024
 const MAX_COMPRESSION_RATIO = 1_000
 
+/** The JSZip stream stage that hands inflated chunks to whoever reads a member. */
+interface InflatedChunkWorker {
+  processChunk(chunk: { data: { length: number } }): void
+  error(error: Error): boolean
+  on(event: "end", listener: () => void): unknown
+}
+
 interface LoadedZipMetadata {
   compressedSize?: number
   uncompressedSize?: number
+  getContentWorker?: () => InflatedChunkWorker
 }
 
 interface LoadedZipEntry {
@@ -28,6 +36,14 @@ export interface ZipArchiveSafetyOptions {
    * compression-ratio limits still apply to every member that is kept.
    */
   isOptionalEntry?: (name: string) => boolean
+  /**
+   * Accept members declared empty. JSZip swaps one for a promise of "", which
+   * has no sizes, so by default it reads as unreadable metadata and an import
+   * refuses it rather than losing a book. Set this when re-opening an original
+   * that was already imported: `zip-lite` and the IDML importer take such
+   * members, and what was imported must still export.
+   */
+  allowEmptyEntries?: boolean
 }
 
 export interface ZipArchiveSafetyReport {
@@ -43,7 +59,44 @@ export function assertSafeArchiveInputSize(byteLength: number, label: string): v
 }
 
 /**
- * Validate central-directory metadata before any member is decompressed.
+ * Stop inflating a member once it passes the size its header declared.
+ *
+ * The declared size is the uploader's claim. JSZip compares it with the real
+ * size only after the whole member is in memory, so a bomb that declares 1 KB
+ * passed every limit in this file and was inflated in full.
+ * `zip-lite`'s `inflateRaw` holds its own members to the same rule.
+ */
+function capInflationAtDeclaredSize(metadata: LoadedZipMetadata, declared: number, label: string, name: string): void {
+  const original = metadata.getContentWorker
+  if (typeof original !== "function") return
+  metadata.getContentWorker = () => {
+    const worker = original.call(metadata)
+    const forward = worker.processChunk
+    const oversized = () =>
+      new KeyedError(`${label} contains an entry that inflates past its declared size: ${name}`, "importExport.errors.archiveUnsafe")
+    let received = 0
+    worker.processChunk = (chunk) => {
+      const wasWithin = received <= declared
+      received += chunk.data.length
+      if (received <= declared) {
+        forward.call(worker, chunk)
+      } else if (wasWithin) {
+        // JSZip's emitter cannot be torn down from inside one of its own data
+        // callbacks, so drop this chunk and fail once the stack has unwound.
+        queueMicrotask(() => worker.error(oversized()))
+      }
+    }
+    // The stream can end before that microtask runs; never report success.
+    worker.on("end", () => {
+      if (received > declared) throw oversized()
+    })
+    return worker
+  }
+}
+
+/**
+ * Validate central-directory metadata before any member is decompressed, and
+ * hold every member to its declared size when it is.
  * JSZip intentionally exposes loaded entry sizes only through its internal
  * data object; keep this small adapter isolated so every browser ZIP importer
  * applies the same bomb/path/entry-count policy.
@@ -79,6 +132,7 @@ export function assertSafeZipArchive(
       skipped.push(entry.name)
       continue
     }
+    if (options?.allowEmptyEntries && entry._data instanceof Promise) continue
     if (!Number.isSafeInteger(uncompressed) || uncompressed! < 0) {
       throw new KeyedError(`${label} contains an entry with invalid size metadata: ${entry.name}`, "importExport.errors.archiveUnsafe")
     }
@@ -93,6 +147,7 @@ export function assertSafeZipArchive(
     if (totalUncompressed > MAX_ARCHIVE_TOTAL_BYTES) {
       throw new KeyedError(`${label} expands beyond the 512 MB safety limit.`, "importExport.errors.filesTooLarge", { limit: 512 })
     }
+    capInflationAtDeclaredSize(entry._data!, uncompressed!, label, entry.name)
   }
 
   if (totalCompressed > 0 && totalUncompressed / totalCompressed > MAX_COMPRESSION_RATIO) {

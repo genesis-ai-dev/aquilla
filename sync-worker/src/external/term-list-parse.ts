@@ -118,8 +118,10 @@ function readRows(rows: string[][]): Concept[] {
 
 const BULLET_RE = /^\s*(?:[-*+•‣◦–]|\d+[.)])\s+/
 /** Longest-lived separators first; a spaced hyphen before a colon, so
- *  "Son of Man - Menschensohn: see note" splits where the writer meant. */
-const SEPARATORS = [/\t+/, /\s+(?:→|->|=>|=)\s+/, /\s+[—–-]\s+/, /:\s+/]
+ *  "Son of Man - Menschensohn: see note" splits where the writer meant.
+ *  `(?<!\s)` starts a match only where a run of spaces does; without it a long
+ *  run is rescanned from every space in it. */
+const SEPARATORS = [/\t+/, /(?<!\s)\s+(?:→|->|=>|=)\s+/, /(?<!\s)\s+[—–-]\s+/, /:\s+/]
 
 /** "grace - Gnade - not Anmut" → [grace, Gnade, "not Anmut"]; null for prose. */
 function splitPair(line: string): string[] | null {
@@ -159,9 +161,16 @@ function markdownRow(line: string): string[] {
     .map((cell) => stripEmphasis(cell.replace(/\\\|/g, '|').trim()))
 }
 
+/** Past this a line is prose. The patterns below take time proportional to the
+ *  square of its length. */
+const MAX_EMPHASIS_CHARS = 1_000
+
 function stripEmphasis(text: string): string {
+  if (text.length > MAX_EMPHASIS_CHARS) return text
   return text.replace(/(\*\*|__|`)(.+?)\1/g, '$2').replace(/(^|\s)[*_](\S(?:.*?\S)?)[*_](?=\s|$|[:,;.])/g, '$1$2')
 }
+
+const TOO_COMPLEX = 'the Word file is too complex to read; save the list as CSV and upload that'
 
 async function docxBlocks(bytes: Uint8Array): Promise<Blocks> {
   let xml: string | null
@@ -169,13 +178,19 @@ async function docxBlocks(bytes: Uint8Array): Promise<Blocks> {
     assertSafeArchiveInputSize(bytes.byteLength, 'DOCX file')
     const archive = readZipLite(bytes)
     assertSafeZipLiteArchive(archive, 'DOCX file')
+    // Refused before it is inflated: a character is at most three UTF-8 bytes
+    // per UTF-16 unit, so nothing the check below accepts is turned away here.
+    if ((archive.byName.get('word/document.xml')?.uncompressedSize ?? 0) > MAX_DOCX_XML_CHARS * 3) {
+      throw new TermListError(TOO_COMPLEX)
+    }
     xml = await readZipLiteEntryText(archive, 'word/document.xml')
-  } catch {
+  } catch (error) {
+    if (error instanceof TermListError) throw error
     throw new TermListError('the Word file could not be opened; save it again as .docx and upload it')
   }
   if (xml === null) throw new TermListError('the file is not a Word document')
   if (xml.length > MAX_DOCX_XML_CHARS) {
-    throw new TermListError('the Word file is too complex to read; save the list as CSV and upload that')
+    throw new TermListError(TOO_COMPLEX)
   }
   const blocks: Blocks = { tables: [], lines: [] }
   collectDocx(parseXmlLite(xml), blocks)

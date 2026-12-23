@@ -7,6 +7,7 @@
 // because it was imported before the v3 side-car path landed; the UI surfaces
 // that as "re-import to enable export".
 
+import { uniqueZipEntryName } from "../../../shared/import-contract"
 import { syncWorkerHttpOrigin } from "./sync-worker-url"
 
 export interface DownloadSourceArgs {
@@ -321,6 +322,7 @@ export async function downloadProjectZip(
 
   const JSZipMod = (await import("jszip")).default
   const zip = new JSZipMod()
+  const used = new Set<string>()
   const skipped: { name: string; reason: string }[] = []
   let done = 0
 
@@ -334,7 +336,7 @@ export async function downloadProjectZip(
         targetLang: args.targetLang,
         validatedOnly: args.validatedOnly,
       })
-      zip.file(downloadName, text)
+      zip.file(uniqueZipEntryName(downloadName, used), text)
     } catch (e) {
       // Same skip copy as before the fetchInjectedSourceText refactor: 404 is
       // the "re-import to enable" nudge, other HTTP failures stay terse.

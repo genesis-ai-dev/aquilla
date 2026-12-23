@@ -10,6 +10,10 @@ import { Button } from "@/components/ui/button"
 import { DataTable, DataTableColumnHeader } from "@/components/ui/data-table"
 import { missingLast, SORT_MISSING_LAST } from "@/components/ui/data-table-missing"
 import { DateTooltip } from "@/components/ui/date-tooltip"
+import { ProjectDeadlineStatuses } from "@/components/ProjectStatus"
+import { deadlineStatus } from "@/lib/frontier/portfolio-metrics"
+import { assignmentDoneFraction, isValidationRow, validationHasAudio, validationLeftOverall } from "@/lib/assignments/validation-progress"
+import { ValidationBars } from "./ValidationBars"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { NoteOnClick } from "@/components/ui/info-note"
 import { EmptyState, Page, PageHeader, TableEmptyState } from "@/components/ui/page"
@@ -67,6 +71,8 @@ interface InboxResult {
   rows: MyOrgAssignment[]
   laneLabels: Map<string, string>
   error: string | null
+  /** When it was read: the clock the Overdue marks are measured against. */
+  now: number
 }
 
 /** Stable empties — identity feeds `useMemo` deps, so fresh ones would churn. */
@@ -116,6 +122,7 @@ export function AssignedToMe() {
   const loading = jwt != null && activeOrgId != null && settled == null
   const rows = settled?.rows ?? NO_ROWS
   const error = settled?.error ?? null
+  const now = settled?.now ?? 0
   const defaultLaneLabelByProjectId = settled?.laneLabels ?? NO_LANE_LABELS
 
   useEffect(() => {
@@ -132,7 +139,7 @@ export function AssignedToMe() {
         // Only an unnamed default lane consumes the portfolio fallback.
         const missingLabels = new Set(all.filter((row) => !row.targetLang && !row.laneName?.trim()).map((row) => row.projectId))
         if (missingLabels.size === 0) {
-          setResult({ jwt, orgId: activeOrgId, rows: all, laneLabels: NO_LANE_LABELS, error: null })
+          setResult({ jwt, orgId: activeOrgId, rows: all, laneLabels: NO_LANE_LABELS, error: null, now: Date.now() })
           return
         }
         const [firstProject] = missingLabels
@@ -141,7 +148,7 @@ export function AssignedToMe() {
         const laneLabels = new Map(
           portfolio.map((p) => [p.id, portfolioTargetLabel(p) ?? ""]),
         )
-        setResult({ jwt, orgId: activeOrgId, rows: all, laneLabels, error: null })
+        setResult({ jwt, orgId: activeOrgId, rows: all, laneLabels, error: null, now: Date.now() })
       } catch (e) {
         if (cancelled) return
         setResult({
@@ -150,6 +157,7 @@ export function AssignedToMe() {
           rows: NO_ROWS,
           laneLabels: NO_LANE_LABELS,
           error: errorText(e),
+          now: Date.now(),
         })
       }
     })()
@@ -254,7 +262,7 @@ export function AssignedToMe() {
       },
       {
         id: "progress",
-        accessorFn: (a) => (a.cellsTotal > 0 ? a.cellsDone / a.cellsTotal : 0),
+        accessorFn: assignmentDoneFraction,
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title={t("fileDetails.progress")} className="justify-end" />
         ),
@@ -262,6 +270,20 @@ export function AssignedToMe() {
         cell: ({ row }) => {
           const a = row.original
           const pct = progressPct(a)
+          if (isValidationRow(a) && validationHasAudio(a.validation)) {
+            // Text and recordings both: a bar each, and what is left of either.
+            const left = validationLeftOverall(a.validation)
+            return (
+              <div className="flex flex-col items-end gap-1">
+                <ValidationBars validation={a.validation} className="w-full max-w-[7.5rem]" />
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {left > 0
+                    ? t("org.validationProgress.left", { count: left })
+                    : t("org.projectOverview.plan.nothingLeft")}
+                </span>
+              </div>
+            )
+          }
           return (
             <div className="flex flex-col items-end gap-1">
               {/* AQU-1764: done cells are VALIDATED cells — the shared
@@ -295,16 +317,23 @@ export function AssignedToMe() {
         ),
         meta: { className: "w-[7rem]" },
         cell: ({ row }) => (
-          <DateTooltip
-            value={row.original.deadline}
-            label={t("org.assignedToMe.dueColumnLabel")}
-            variant="deadline"
-            className="text-muted-foreground"
-          />
+          <div className="flex flex-col items-start gap-0.5">
+            <DateTooltip
+              value={row.original.deadline}
+              label={t("org.assignedToMe.dueColumnLabel")}
+              variant="deadline"
+              className="text-muted-foreground"
+            />
+            {/* The manager's Team workload marks the same dates the same way. */}
+            <ProjectDeadlineStatuses
+              deadline={deadlineStatus({ deadlineAt: row.original.deadline }, now)}
+              testId={`assigned-deadline-${row.original.assignmentId}`}
+            />
+          </div>
         ),
       },
     ],
-    [t, defaultLaneLabelByProjectId, laneFallbackLabel],
+    [t, defaultLaneLabelByProjectId, laneFallbackLabel, now],
   )
 
   return (

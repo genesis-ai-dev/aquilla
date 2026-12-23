@@ -326,7 +326,7 @@
   "projectSettings.checking.pause": ["fr"],
   "projectSettings.create.destinationPersonal": ["es"],
   "projectSettings.gitSync.minutesAbbrev": ["es","fr","ms","pt"],
-  "projectSettings.group.aiLabel": ["am","ha","id","ms","pa","sw","th","zh-Hans","zh-Hant"],
+  "projectSettings.group.aiLabel": ["ha","id","ms","pa","sw","th","zh-Hans","zh-Hant"],
   "projectSettings.group.audioMediaLabel": ["id","ms"],
   "projectSettings.hint.git": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "projectSettings.hint.integrations": ["bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th"],

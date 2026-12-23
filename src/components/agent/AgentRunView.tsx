@@ -282,7 +282,7 @@ export function AgentRunView({
             <Spinner />
           </MarkerIcon>
           <MarkerContent>
-            {run.progress ? formatProgress(run.progress) : "Agent working…"}
+            {run.progress ? formatProgress(run.progress) : t("agent.run.working")}
           </MarkerContent>
         </Marker>
       )}

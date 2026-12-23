@@ -1074,4 +1074,16 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "Names a band of WORDS in the word-count report: text with no earlier match. " +
     "org.guestOrgHome.newBadge is a badge on one newly shared PROJECT. The " +
     "adjective agrees with a different noun, in number too.",
+  "agent.changeset.statusApproved":
+    "Status chip on a SET OF CHANGES the agent proposed, after a person approved " +
+    "it. autopilot.evidence.status.approved badges a piece of AI-gathered EVIDENCE. " +
+    "A participle that agrees with its noun differs between the two.",
+  "agentWorkspace.cellStatusEmpty":
+    "Status of a LINE with no translation yet, beside 'validated' and 'unvalidated'. " +
+    "audio.recordingModal.emptySource stands in for missing source text in the " +
+    "recording window. A status adjective agrees with 'line', the other with 'text'.",
+  "agent.changeset.statusExpired":
+    "Status chip on a SET OF CHANGES the agent proposed that nobody decided in " +
+    "time. onboarding.apiTokens.expiredBadge badges an API TOKEN. A participle that " +
+    "agrees with its noun differs between the two.",
 }

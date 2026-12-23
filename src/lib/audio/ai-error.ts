@@ -17,36 +17,23 @@
 // translated heading sat above an untranslated instruction — and the body is
 // the half that says what to do.
 //
-// Three things here are English ON PURPOSE:
+// Two things here are English ON PURPOSE:
 //   1. The `m.includes(...)` pattern matching below. `rawMessage` is diagnostic
 //      text produced elsewhere in the app and by upstream providers, most of it
 //      never translated, so the matches must not be run through `t()`.
 //   2. `body: raw` — the raw text in those branches is a sentence we wrote and
 //      threw ourselves. Localizing it means localizing each throw site.
-//   3. The four `*_BODY` constants imported below. They are match keys as well
-//      as copy: tts-engine-error.ts THROWS them, and the branches above select
-//      on English substrings of them ("this line uses inworld", "voice
-//      conversion isn't set up"). Translating them would break the matching that
-//      picks their own branch, so the throw sites and the matcher must change
-//      together.
-// `src/lib/errors/localized-error-text.test.ts` pins 2 and 3 so they cannot
-// quietly widen.
+// The `*_BODY` constants that tts-engine-error.ts THROWS are match keys only:
+// the branches below select on English substrings of them ("this line uses
+// inworld") and answer with their own `audio.aiError.*Body` message (AQU-3025).
+// `src/lib/errors/localized-error-text.test.ts` pins 2, and that no constant
+// comes back as a body, so neither can quietly widen.
 
 import { t } from "@/lib/i18n/standalone"
 import { isAiAllowanceMessage } from "@/lib/billing/ai-refusal"
-import {
-  HOSTED_TTS_FAILED_BODY,
-  HOSTED_TTS_NOT_CONFIGURED_BODY,
-  VOICE_CONVERT_FAILED_BODY,
-  VOICE_CONVERT_NOT_CONFIGURED_BODY,
-} from "./tts-engine-error"
 import { ELEVENLABS_ERROR_RE, elevenLabsMissingPermission, type ElevenLabsFailure } from "./elevenlabs/errors"
+import { SIGN_IN_TO_CHANGE_VOICE, SIGN_IN_TO_GENERATE_VOICE } from "./tts-engine-error"
 import type { MessageKey } from "@/lib/i18n/messages/en"
-
-/** Shown when hosted drafting has no OpenRouter key. Names the setting to
- *  change and states that a user-supplied key is not Aquilla-billed. */
-const OPENROUTER_KEY_REQUIRED_BODY =
-  "This server has no OpenRouter key for hosted AI. In Project settings → AI → AI model (advanced), switch the provider to Custom, choose OpenRouter, and paste your key. Your key is sent from this browser to OpenRouter and is not billed as Aquilla usage."
 
 /** Drafting/chat-proxy failures. Must not be classified as TTS/voice errors. */
 function isTextGenerationFailure(lowered: string): boolean {
@@ -266,7 +253,7 @@ export function categorizeAiError(rawMessage: string): ActionableError {
     return {
       category: "missing-openrouter-key",
       title: t("audio.aiError.openRouterKeyRequiredTitle"),
-      body: OPENROUTER_KEY_REQUIRED_BODY,
+      body: t("audio.aiError.openRouterKeyRequiredBody"),
       raw,
     }
   }
@@ -300,7 +287,7 @@ export function categorizeAiError(rawMessage: string): ActionableError {
     return {
       category: "hosted-tts-not-configured",
       title: t("audio.aiError.inworldNotConfiguredTitle"),
-      body: HOSTED_TTS_NOT_CONFIGURED_BODY,
+      body: t("audio.aiError.inworldNotConfiguredBody"),
       raw,
     }
   }
@@ -312,7 +299,7 @@ export function categorizeAiError(rawMessage: string): ActionableError {
     return {
       category: "hosted-tts-failed",
       title: t("audio.aiError.inworldFailedTitle"),
-      body: HOSTED_TTS_FAILED_BODY,
+      body: t("audio.aiError.inworldFailedBody"),
       raw,
     }
   }
@@ -323,7 +310,7 @@ export function categorizeAiError(rawMessage: string): ActionableError {
     return {
       category: "voice-convert-not-configured",
       title: t("audio.aiError.voiceConvertNotConfiguredTitle"),
-      body: VOICE_CONVERT_NOT_CONFIGURED_BODY,
+      body: t("audio.aiError.voiceConvertNotConfiguredBody"),
       raw,
     }
   }
@@ -343,7 +330,7 @@ export function categorizeAiError(rawMessage: string): ActionableError {
     return {
       category: "voice-convert-failed",
       title: t("audio.aiError.voiceConvertFailedTitle"),
-      body: VOICE_CONVERT_FAILED_BODY,
+      body: t("audio.aiError.voiceConvertFailedBody"),
       raw,
     }
   }
@@ -366,6 +353,15 @@ export function categorizeAiError(rawMessage: string): ActionableError {
       category: "gemini-failed",
       title: t("audio.aiError.geminiFailedTitle"),
       body: t("audio.aiError.geminiFailedBody"),
+      raw,
+    }
+  }
+  // Thrown by voice-generate-helpers.ts / change-voice.ts as English markers.
+  if (raw === SIGN_IN_TO_GENERATE_VOICE || raw === SIGN_IN_TO_CHANGE_VOICE) {
+    return {
+      category: "sign-in-required",
+      title: t("audio.aiError.signInRequiredTitle"),
+      body: t(raw === SIGN_IN_TO_GENERATE_VOICE ? "audio.aiError.signInGenerateBody" : "audio.aiError.signInChangeVoiceBody"),
       raw,
     }
   }

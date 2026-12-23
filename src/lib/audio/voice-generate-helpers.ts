@@ -10,6 +10,7 @@ import { resolveCastVoice } from "./voices"
 import { effectiveSourceText } from "@/lib/cell-text"
 import { laneLanguageForTag, sourceLaneLanguage } from "@/lib/lanes/lane-language"
 import { setTtsStatus, ttsStatusKey, synthesizeForCell } from "./tts"
+import { SIGN_IN_TO_GENERATE_VOICE } from "./tts-engine-error"
 import { AiModelConsentDeniedError } from "./ai-consent"
 import type { CellData } from "@/hooks/useCells"
 import type { LineDelivery, ProjectRecord } from "@/lib/parsers/types"
@@ -99,7 +100,7 @@ export async function generateCellVoice(args: GenerateCellVoiceArgs): Promise<bo
   if (!session?.jwt) {
     setTtsStatus(statusKey, {
       kind: "error",
-      message: "Not signed in — sign in again to generate voice.",
+      message: SIGN_IN_TO_GENERATE_VOICE,
     })
     return false
   }

@@ -3602,6 +3602,14 @@ export const editor = defineNamespace({
     "editor.splitLines.undoWaits": "Undo will run as soon as the split has finished saving.",
     "editor.splitLines.noPermission": "You don\u2019t have permission to split lines here.",
     "editor.history.stepSplitLines": "Split into lines",
+    // AQU-3025
+    "editor.audio.unavailableNoBrowser": "Recording unavailable — Browser API unavailable",
+    "editor.audio.unavailableNoRecorder": "Recording unavailable — MediaRecorder not supported in this browser",
+    "editor.audio.unavailableNoMicrophone": "Recording unavailable — Microphone API not exposed — this can happen in Tauri without mic entitlement, or in non-HTTPS contexts",
+    "editor.attachments.offline": "You're offline — attachments can't be saved without a connection. Reconnect and try again.",
+    "editor.attachments.emptyFile": "That file is empty.",
+    "editor.attachments.unsupportedType": "That file type isn't supported — attach a PNG, JPEG, GIF, WebP, AVIF or PDF.",
+    "editor.attachments.tooLarge": "That file is {size} MB — the limit is {limit} MB. Try a smaller image.",
     // AQU-3025: toasts and errors that ProjectWorkspace.tsx and EditorTable.tsx
     // used to build in English.
     "editor.characters.changeOffline": "Characters can't be changed while offline.",
@@ -14225,6 +14233,14 @@ export const editor = defineNamespace({
       "editor.splitLines.undoWaits": { description: "Toast when Undo is pressed on the split toast while the new lines are still being saved. Undo then runs by itself once they are." },
       "editor.splitLines.noPermission": { description: "The reason given, after 'Couldn't split …' or 'Couldn't transcribe …', when the person's role is too low to split a recording into lines in this project." },
       "editor.history.stepSplitLines": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a source recording was split into several lines. A short verb phrase.", maxLength: 40 },
+      // AQU-3025
+      "editor.audio.unavailableNoBrowser": { description: "Tooltip on a greyed-out microphone button when the page has no access to browser features." },
+      "editor.audio.unavailableNoRecorder": { description: "Tooltip on a greyed-out microphone button in a browser that cannot record. MediaRecorder is the browser feature's name." },
+      "editor.audio.unavailableNoMicrophone": { description: "Tooltip on a greyed-out microphone button when the browser or desktop app gives no access to a microphone. Tauri is the desktop app's framework." },
+      "editor.attachments.offline": { description: "Error when attaching an image or PDF to a line with no network connection." },
+      "editor.attachments.emptyFile": { description: "Error after picking a file with no content to attach to a line." },
+      "editor.attachments.unsupportedType": { description: "Error after picking a file of the wrong type to attach to a line." },
+      "editor.attachments.tooLarge": { description: "Error after picking a file too large to attach to a line.", placeholders: { size: "Size of the picked file in megabytes.", limit: "Largest size allowed in megabytes." } },
       "editor.characters.changeOffline": {
         description: "Error toast in the editor. Someone tried to change or remove a character (the person who speaks a line) with no connection.",
       },

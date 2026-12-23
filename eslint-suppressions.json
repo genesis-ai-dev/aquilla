@@ -1,9 +1,4 @@
 {
-  "src/components/ErrorBoundary.tsx": {
-    "i18n/no-unkeyed-string": {
-      "count": 4
-    }
-  },
   "src/components/MemberLaneScopeEditor.tsx": {
     "i18n/no-unkeyed-string": {
       "count": 2
@@ -24,67 +19,7 @@
       "count": 1
     }
   },
-  "src/components/ProjectSettings/MondayIntegrationSection.tsx": {
-    "i18n/no-unkeyed-string": {
-      "count": 2
-    }
-  },
-  "src/components/ProjectSettings/MondayMappingEditor.tsx": {
-    "i18n/no-unkeyed-string": {
-      "count": 2
-    }
-  },
-  "src/components/ProjectSettings/MondaySetupWizard.tsx": {
-    "i18n/no-unkeyed-string": {
-      "count": 5
-    }
-  },
-  "src/components/agent/AgentContextPane.tsx": {
-    "i18n/no-unkeyed-string": {
-      "count": 3
-    }
-  },
-  "src/components/agent/AgentDockView.tsx": {
-    "i18n/no-unkeyed-string": {
-      "count": 2
-    }
-  },
-  "src/components/agent/AgentRunView.tsx": {
-    "i18n/no-unkeyed-string": {
-      "count": 1
-    }
-  },
-  "src/components/agent/AquiferProposalCard.tsx": {
-    "i18n/no-unkeyed-string": {
-      "count": 4
-    }
-  },
-  "src/components/agent/ProposalCard.tsx": {
-    "i18n/no-unkeyed-string": {
-      "count": 2
-    }
-  },
   "src/components/agent/WorkingSetPanel.tsx": {
-    "i18n/no-unkeyed-string": {
-      "count": 1
-    }
-  },
-  "src/components/agent/memory/ApprovedMemoryList.tsx": {
-    "i18n/no-unkeyed-string": {
-      "count": 2
-    }
-  },
-  "src/components/audio/DenoiseButton.tsx": {
-    "i18n/no-unkeyed-string": {
-      "count": 4
-    }
-  },
-  "src/components/changesets/ChangeList.tsx": {
-    "i18n/no-unkeyed-string": {
-      "count": 2
-    }
-  },
-  "src/components/chat/ChatComposer.tsx": {
     "i18n/no-unkeyed-string": {
       "count": 1
     }

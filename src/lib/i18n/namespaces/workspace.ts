@@ -662,6 +662,18 @@ export const workspace = defineNamespace({
     "workspace.analysis.band.mt": "Machine translation",
     // AQU-3025: the word-count report's first band.
     "workspace.analysis.band.new": "New",
+    // AQU-3025
+    "workspace.errorBoundary.updatedTitle": "App updated — reload needed",
+    "workspace.errorBoundary.updatedDescription": "A new version of the app was deployed. Your work is saved locally — reload to pick it up.",
+    "workspace.errorBoundary.crashedDescription": "An unexpected error occurred. Your work is saved locally — reload to continue.",
+    "workspace.denoise.unsupported": "Noise removal isn't supported in this browser",
+    "workspace.denoise.remove": "Remove noise",
+    "workspace.denoise.removing": "Removing noise…",
+    "workspace.denoise.retry": "Retry noise removal",
+    "workspace.timelineAddMedia.unsupportedFormat": "\"{name}\" isn't a supported audio/video format.",
+    "workspace.targetAudioLane.recordedTake": "Recorded take",
+    "workspace.targetAudioLane.length": "{sec}s",
+    "workspace.targetAudioLane.lengthVersusOriginal": "{sec}s — {ratio}× the original",
   },
   context: {
     _context: {
@@ -2784,6 +2796,18 @@ export const workspace = defineNamespace({
       "workspace.analysis.band.new": {
         description: "Words with no earlier match in the project or the translation memory. Shown as a cell in the first column of the word-count report.",
       },
+      // AQU-3025
+      "workspace.errorBoundary.updatedTitle": { description: "Heading of the full-screen message shown when a new release replaced the app while it was open. The button below it reloads the page." },
+      "workspace.errorBoundary.updatedDescription": { description: "Text under that heading. 'Saved locally' means saved on this device." },
+      "workspace.errorBoundary.crashedDescription": { description: "Text on the crash screen, under the heading 'Something went wrong'. 'Saved locally' means saved on this device; the button below reloads the page." },
+      "workspace.denoise.unsupported": { description: "Note opened by a click on the greyed-out 'Remove noise' button, saying why it is off." },
+      "workspace.denoise.remove": { description: "Button beside a recorded take. It adds a copy of the take with background noise taken out. Imperative.", maxLength: 24 },
+      "workspace.denoise.removing": { description: "The same button's label while the cleaning runs.", maxLength: 24 },
+      "workspace.denoise.retry": { description: "The same button's label after the cleaning failed; a click tries again. Imperative.", maxLength: 28 },
+      "workspace.timelineAddMedia.unsupportedFormat": { description: "Error in the media view when the picked or dropped file is not audio or video the app can read.", placeholders: { name: "Name of the file." } },
+      "workspace.targetAudioLane.recordedTake": { description: "Names a take on the timeline that a person recorded, in the take's right-click menu. Its counterpart is 'Generated voice'." },
+      "workspace.targetAudioLane.length": { description: "Length of a take in seconds, in the take's right-click menu. 's' is the abbreviation for seconds.", placeholders: { sec: "Seconds with one decimal, e.g. 3.4." } },
+      "workspace.targetAudioLane.lengthVersusOriginal": { description: "Length of a take and how it compares with the original line, in the take's right-click menu.", placeholders: { sec: "Seconds with one decimal, e.g. 3.4.", ratio: "How many times as long as the original, e.g. 1.2." } },
     },
   },
   surfaces: [],

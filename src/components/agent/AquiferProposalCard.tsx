@@ -90,7 +90,7 @@ export function AquiferProposalCard({ proposal, projectId, jwt }: AquiferProposa
             onClick={() => setExpanded((v) => !v)}
             className="ms-1 inline-flex items-center align-baseline text-[10px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
           >
-            {expanded ? "Show less" : "Show more"}
+            {t(expanded ? "common.showLess" : "common.showMore")}
           </button>
         )}
       </div>
@@ -146,7 +146,7 @@ export function AquiferProposalCard({ proposal, projectId, jwt }: AquiferProposa
           >
             {t("common.discard")}
           </Button>
-          <AppTooltip content={!jwt ? "Sign in to publish" : undefined} disabled={Boolean(jwt)}>
+          <AppTooltip content={!jwt ? t("agent.aquifer.signInToPublish") : undefined} disabled={Boolean(jwt)}>
             <Button
               className="h-6 text-[11px]"
               onClick={() => void handleApply()}
@@ -157,7 +157,7 @@ export function AquiferProposalCard({ proposal, projectId, jwt }: AquiferProposa
                 <Spinner className="size-3" /> {t("agent.aquifer.publishing")}
               </>
             ) : (
-              "Apply"
+              t("autopilot.proposal.apply")
             )}
           </Button>
           </AppTooltip>

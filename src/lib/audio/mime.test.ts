@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
+import { en } from "@/lib/i18n/messages/en"
 import {
   AUDIO_FILE_ACCEPT,
   AUDIO_FILE_EXTS,
   AUDIO_FILE_EXT_SET,
-  AUDIO_FORMATS_LABEL,
   UNPLAYABLE_AUDIO_EXTS,
   audioMimeForExt,
 } from "./mime"
@@ -88,8 +88,10 @@ describe("the accepted audio-format list (AQU-1922)", () => {
   it("names only formats it actually accepts in the sentence shown to people", () => {
     // The prose folds container aliases in (.mp4 ≡ .m4a, .oga/.opus are Ogg),
     // so it is a subset — but every format it promises must really be accepted.
-    const named = AUDIO_FORMATS_LABEL.match(/\.[a-z0-9]+/g) ?? []
-    expect(named.length).toBeGreaterThan(0)
-    for (const dotted of named) expect(AUDIO_FILE_EXT_SET.has(dotted.slice(1))).toBe(true)
+    for (const sentence of [en["audio.attach.unplayable"], en["audio.attach.notAudio"]]) {
+      const named = String(sentence).match(/\.[a-z0-9]+/g) ?? []
+      expect(named.length).toBeGreaterThan(0)
+      for (const dotted of named) expect(AUDIO_FILE_EXT_SET.has(dotted.slice(1))).toBe(true)
+    }
   })
 })

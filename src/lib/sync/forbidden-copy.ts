@@ -100,6 +100,9 @@ export function forbiddenReasonCopy(t: TFunction, reason: string): string {
     const lane = archived[1] ?? ""
     return lane === "" ? t("workspace.refused.reason.laneArchivedNoName") : t("workspace.refused.reason.laneArchived", { lane })
   }
+  // The flusher's own placeholder for a refusal that came without a reason; it
+  // must not be quoted as something the server said.
+  if (r === "forbidden") return t("workspace.refused.reason.notGiven")
   return t("workspace.refused.reason.other", { reason })
 }
 

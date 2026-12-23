@@ -999,9 +999,7 @@ export const org = defineNamespace({
 
     // -- lib/frontier/roles.ts: per-role capability blurb (ROLE_INFO), shown
     // under the role name in RoleSelect (AD-6/AQU-138), ProjectSettings/
-    // MembersSection, StaffLanePopover, and — composed with the role name and
-    // level via roleHelpText() — TeamDetail/OrgMembersTable's locked-role
-    // tooltip. Distinct from the shorter common.role.*Description blurbs used
+    // MembersSection and StaffLanePopover. Distinct from the shorter common.role.*Description blurbs used
     // by MembersMatrixCellEditor/ProjectMembersPage/SharePanel — both are
     // real, separately-live UI copy; see the ROLE_INFO doc comment. --
     "org.role.descriptionViewer": "Read-only access. No edit or management actions.",
@@ -3555,8 +3553,7 @@ export const org = defineNamespace({
           "Capability blurb under 'Viewer' in RoleSelect and similar role pickers — the " +
           "sentence explaining what this role can and can't do, distinct from the shorter " +
           "common.role.viewerDescription used elsewhere (see the ROLE_INFO doc comment in " +
-          "src/lib/frontier/roles.ts). Also composed into roleHelpText()'s 'Viewer (100) " +
-          "— …' tooltip form, lowercasing its own first letter there.",
+          "src/lib/frontier/roles.ts).",
       },
       "org.role.descriptionCommenter": {
         description: "Same shape as org.role.descriptionViewer, for the Commenter role.",

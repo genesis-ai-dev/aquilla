@@ -69,6 +69,7 @@ export const workspace = defineNamespace({
     "workspace.refused.reason.laneMissing": "That language lane does not exist.",
     "workspace.refused.reason.laneArchived": "The {lane} language lane was archived.",
     "workspace.refused.reason.laneArchivedNoName": "The language lane was archived.",
+    "workspace.refused.reason.notGiven": "The server didn't give a reason.",
     "workspace.refused.reason.other": "The server gave this reason: {reason}",
     // Tauri offline mode (Phase 3): a locally queued write lost the AD-2 head
     // CAS on reconnect (someone else committed to the same cell while this
@@ -787,6 +788,10 @@ export const workspace = defineNamespace({
       "workspace.refused.reason.laneArchivedNoName": {
         description:
           "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). A lane is one of the project's target languages; this one has no name.",
+      },
+      "workspace.refused.reason.notGiven": {
+        description:
+          "Whole sentence, past tense, in the place of the reason when the server refused the change without saying why. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused).",
       },
       "workspace.refused.reason.other": {
         description:

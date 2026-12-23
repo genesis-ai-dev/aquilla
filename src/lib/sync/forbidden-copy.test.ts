@@ -97,6 +97,11 @@ describe("forbiddenReasonCopy", () => {
     )
   })
 
+  it("does not quote the app's own placeholder as the server's reason (AQU-3025)", () => {
+    // outbox-flush.ts fills in "forbidden" when the 403 came without a reason.
+    expect(forbiddenReasonCopy(t, "forbidden")).not.toMatch(/forbidden/i)
+  })
+
   it("names the lane when a write was refused because it was archived (AQU-1462)", () => {
     expect(forbiddenReasonCopy(t, "lane 'Spanish' is archived")).toBe("The Spanish language lane was archived.")
     expect(forbiddenBannerMessage(t, [entry("lane 'Spanish' is archived")])).toBe(

@@ -337,7 +337,6 @@ export function MemberMultiAddRow({
             disabled={adding || searchDisabled}
             describedBy={disabledReason ? searchDisabledReasonId : undefined}
             showModeToggle={false}
-            placeholder={{ username: "Aquilla username" }}
             excludedUserIds={excludedUserIds}
             scopedSearch={scopedUserSearch}
             suggestions={suggestions}

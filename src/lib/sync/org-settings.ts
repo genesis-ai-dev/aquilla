@@ -5,6 +5,7 @@ import {
   type OverrideProjectList,
 } from "./override-projects"
 import type { TranslationRule, PromotionRequest } from "@/lib/parsers/types"
+import { messageForStatus } from "@/lib/errors/user-error"
 import { t } from "@/lib/i18n/standalone"
 import type { CellEditingTier } from "./project-settings"
 import type { SourceTextTier } from "../../../db/shared/source-text-floor"
@@ -270,6 +271,16 @@ function authHeaders(jwt: string): HeadersInit {
   }
 }
 
+/** The request never got an answer. Every caller shows `message` as it is. */
+function unreachable(cause: unknown): { kind: "error"; status: number; message: string } {
+  console.warn("[org-settings] request failed:", cause)
+  return {
+    kind: "error",
+    status: 0,
+    message: t(navigator.onLine === false ? "settings.save.offline" : "settings.save.failed"),
+  }
+}
+
 /**
  * GET /api/v2/orgs/:orgId/settings.
  * Returns null on 403/404/network error — callers treat absence as empty.
@@ -309,7 +320,7 @@ export async function patchOrgSettings(
       body: JSON.stringify({ settings, ifMatchVersion }),
     })
   } catch (e) {
-    return { kind: "error", status: 0, message: e instanceof Error ? e.message : String(e) }
+    return unreachable(e)
   }
 
   if (res.ok) {
@@ -325,7 +336,7 @@ export async function patchOrgSettings(
     return { kind: "forbidden" }
   }
   const text = await res.text().catch(() => "")
-  return { kind: "error", status: res.status, message: text }
+  return { kind: "error", status: res.status, message: messageForStatus(res.status, text, "org").message }
 }
 
 export type PromotionRequestResult =
@@ -354,13 +365,13 @@ export async function postPromotionRequest(
       body: JSON.stringify({ rule, sourceProjectId }),
     })
   } catch (e) {
-    return { kind: "error", status: 0, message: e instanceof Error ? e.message : String(e) }
+    return unreachable(e)
   }
   if (res.ok) return { kind: "ok" }
   if (res.status === 409) return { kind: "duplicate" }
   if (res.status === 403) return { kind: "forbidden" }
   const text = await res.text().catch(() => "")
-  return { kind: "error", status: res.status, message: text }
+  return { kind: "error", status: res.status, message: messageForStatus(res.status, text, "org").message }
 }
 
 /**
@@ -409,13 +420,13 @@ export async function resetProjectOverrides(
       { method: "POST", headers: authHeaders(jwt) },
     )
     if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as { error?: string } | null
-      return { kind: "error", message: body?.error ?? `HTTP ${res.status}` }
+      const text = await res.text().catch(() => "")
+      return { kind: "error", message: messageForStatus(res.status, text, "org").message }
     }
     const body = (await res.json()) as { cleared: number }
     return { kind: "ok", cleared: Number(body.cleared) || 0 }
   } catch (err) {
-    return { kind: "error", message: String(err) }
+    return unreachable(err)
   }
 }
 

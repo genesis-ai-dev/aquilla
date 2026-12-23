@@ -2301,8 +2301,8 @@ export function ProjectOverview() {
                   title={t("org.projectOverview.archiveDialogTitle")}
                   description={
                     project?.name
-                      ? `Archive "${project.name}"? It will be hidden from the active projects list. Data is kept and maintainers can restore it anytime from Archived projects.`
-                      : "Archive this project? It will be hidden from the active projects list. Data is kept and maintainers can restore it anytime from Archived projects."
+                      ? t("org.projectOverview.archiveConfirmBody", { name: project.name })
+                      : t("org.projectOverview.archiveConfirmBodyNoName")
                   }
                   confirmLabel={t("org.projectOverview.archive")}
                   checkboxLabel={t("org.projectOverview.archiveConfirmCheckbox")}

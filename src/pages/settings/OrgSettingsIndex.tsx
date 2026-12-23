@@ -94,7 +94,7 @@ export function OrgSettingsIndex() {
           <NavRow
             to={orgSettingsPath(activeOrgId, "project-defaults")}
             icon={SlidersHorizontal}
-            title={ORG_SETTINGS_SECTION_TITLES["project-defaults"]}
+            title={t(ORG_SETTINGS_SECTION_TITLES["project-defaults"])}
             hint={hintFor("project-defaults", t("settings.orgSettingsIndex.hintProjectDefaults"))}
           />
           <NavRow to={orgPath(activeOrgId, "/archived")} icon={Archive} title={t("editor.navTitle.archivedProjects")} hint={t("common.restore")} />

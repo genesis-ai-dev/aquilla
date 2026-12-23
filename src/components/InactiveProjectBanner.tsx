@@ -79,7 +79,7 @@ export function InactiveProjectBanner({
           disabled={busy}
           data-testid="reactivate-button"
         >
-          {busy ? "Reactivating…" : "Reactivate"}
+          {busy ? t("workspace.inactiveBanner.reactivating") : t("workspace.inactiveBanner.reactivate")}
         </Button>
       )}
     </div>

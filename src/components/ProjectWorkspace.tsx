@@ -1545,8 +1545,8 @@ export function ProjectWorkspace() {
         type: "error",
         priority: "high",
         title: entry.reason
-          ? t("editor.file.deleteRefused", { reason: forbiddenReasonCopy(entry.reason) })
-          : t("editor.file.deleteRefusedNoReason"),
+          ? t("workspace.refused.fileDelete", { reason: forbiddenReasonCopy(t, entry.reason) })
+          : t("workspace.refused.fileDeleteNoReason"),
       })
     }
   }, [refusedFileDeletes, optimisticDeletes, t])
@@ -23224,7 +23224,7 @@ export function ProjectWorkspace() {
                 silent flip-then-revert behind the "N failed" pill. */}
             {showForbiddenBanner && (
               <div className="flex items-center justify-between gap-2 bg-rose-50 px-4 py-2 text-xs text-rose-800 dark:bg-rose-950 dark:text-rose-300">
-                <span>{forbiddenBannerMessage(forbiddenEntries)}</span>
+                <span>{forbiddenBannerMessage(t, forbiddenEntries)}</span>
                 <button
                   type="button"
                   onClick={dismissForbidden}

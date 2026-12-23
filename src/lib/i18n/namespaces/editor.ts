@@ -3690,8 +3690,6 @@ export const editor = defineNamespace({
     "editor.draft.refused": "The server refused this draft ({status})",
     "editor.file.renameFailed": "Rename failed",
     "editor.file.renameFailedReason": "Rename failed: {reason}",
-    "editor.file.deleteRefused": "That file wasn't deleted — {reason}.",
-    "editor.file.deleteRefusedNoReason": "That file wasn't deleted, so it's back in the file list.",
     "editor.tracks.renameFailed": "Couldn't rename the track: {reason}",
     "editor.tracks.addFailed": "Couldn't add the track: {reason}",
     "editor.tracks.lineLengthsFailed": "Couldn't change whether the track sets line lengths: {reason}",
@@ -14534,13 +14532,6 @@ export const editor = defineNamespace({
       "editor.file.renameFailedReason": {
         description: "Error toast in the editor. Renaming files failed.",
         placeholders: { reason: "Why it failed: the server's or the browser's own message, usually in English." },
-      },
-      "editor.file.deleteRefused": {
-        description: "Error toast in the editor. The server refused to delete a file, so it is back in the file list.",
-        placeholders: { reason: "Why, as a clause, e.g. 'your role wasn't allowed to make this change on this project'." },
-      },
-      "editor.file.deleteRefusedNoReason": {
-        description: "Error toast in the editor. The server refused to delete a file and gave no reason.",
       },
       "editor.tracks.renameFailed": {
         description: "Error toast in the editor. A track is one row of the timeline.",

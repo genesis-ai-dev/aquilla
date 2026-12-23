@@ -36,7 +36,7 @@ import {
 import { ROLE } from "@/lib/frontier/roles"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import type { MessageKey } from "@/lib/i18n/messages/en"
-import { FLOOR_LABEL } from "@/pages/settings/constants"
+import { floorLabel } from "@/pages/settings/constants"
 import type { UseOrgSettings } from "@/hooks/useOrgSettings"
 
 interface CommentPermissionsSectionProps {
@@ -83,9 +83,9 @@ export function CommentPermissionsSection({
     setCreateError(null)
     const result = await patch({ commentCreateMinRole: newLevel })
     if (result.kind === "error") {
-      setCreateError(result.message ?? "Save failed")
+      setCreateError(result.message ?? t("settings.structuralCells.saveFailed"))
     } else if (result.kind === "blocked") {
-      setCreateError("Only org owners can change the comment permission policy.")
+      setCreateError(t("settings.commentPermissions.ownerOnlyError"))
     }
     setCreateBusy(false)
   }
@@ -95,9 +95,9 @@ export function CommentPermissionsSection({
     setResolveError(null)
     const result = await patch({ commentResolveMinRole: newLevel })
     if (result.kind === "error") {
-      setResolveError(result.message ?? "Save failed")
+      setResolveError(result.message ?? t("settings.structuralCells.saveFailed"))
     } else if (result.kind === "blocked") {
-      setResolveError("Only org owners can change the comment permission policy.")
+      setResolveError(t("settings.commentPermissions.ownerOnlyError"))
     }
     setResolveBusy(false)
   }
@@ -164,7 +164,7 @@ function FloorSelect({
       <Select
         items={options.map((opt) => ({
           value: String(opt.level),
-          label: FLOOR_LABEL[opt.level] ?? t(opt.labelKey),
+          label: floorLabel(t, opt),
         }))}
         value={String(value)}
         onValueChange={(v) => { if (v) onChange(Number(v)) }}

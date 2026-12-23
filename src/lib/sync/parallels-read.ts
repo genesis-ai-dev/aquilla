@@ -4,8 +4,8 @@
 //     { fileId, cellIds, targetLang }
 //
 // For each named cell of the file: the other cells in the project whose source
-// is closest to it, with the project's translation of each. Near-copies come
-// first; after them, the verses that share the most distinctive wording.
+// is closest to it, with the project's translation of each. On a Bible book the
+// parallels listed by UBS come first, then near-copies; after them, the verses that share the most distinctive wording.
 
 import { syncWorkerHttpOrigin } from "./sync-worker-url"
 
@@ -25,6 +25,9 @@ export interface ParallelMatch {
   /** Where the shared wording is in `sourceText`: half-open ranges of its NFC
    *  form, in order. Absent from a server that predates them. */
   sharedSpans?: [number, number][]
+  /** The UBS Parallel Passage Database names it as a parallel. It can still
+   *  read quite differently; `similarity` says how alike the two are. */
+  listed?: boolean
 }
 
 export interface ParallelsResponse {

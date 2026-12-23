@@ -14,26 +14,30 @@ Stages: **R** researched from outside sources · **C** every shipped string read
 
 | Language | R | C (chunks) | V | S | L |
 |---|---|---|---|---|---|
-| es | done | 10 of 10 | done: 1,224 corrected | after everything lands | PR 2495 merged |
-| ar | done | 12 of 12 | done: 3,692 corrected | sample: before, after | PR 2496 merged |
-| my | done | 11 of 11 | done: 2,670 corrected | sample: before, after | PR 2497 merged |
-| pa | done | 10 of 10 | done: 2,668 corrected | after everything lands | PR 2498 merged |
-| am | done | 10 of 10 | done: 3,033 corrected | after everything lands | PR 2499 open |
-| ha | done | 10 of 10 | done: 3,636 corrected | after everything lands | PR 2500 merged |
-| ur | done | 10 of 10 | done: 2,933 corrected | sample: before, after | PR 2501 merged |
-| th | done | 10 of 10 | done: 1,735 corrected | sample: before, after | PR 2502 merged |
-| bn | done | 10 of 10 | done: 2,482 corrected | after everything lands | PR 2503 merged |
-| hi | done | 10 of 10 | done: 2,275 corrected | sample: before, after | PR 2504 merged |
-| zh-Hans | done | all | done: 2,658 corrected | after everything lands | PR 2509 open |
-| zh-Hant | done | all | done: 1,137 corrected | after everything lands | PR 2510 open |
-| fr | done | all | done: 1,199 (+1,227 no-break spaces) corrected | after everything lands | PR 2511 open, needs 2520 |
-| ru | done | all | done: 1,225 corrected | after everything lands | PR 2512 merged |
-| pt | done | all | done: 1,175 corrected | after everything lands | PR 2516 open |
-| sw | done | all | done: 2,040 corrected | after everything lands | PR 2517 open |
-| ms | done | all | done: 1,715 corrected | after everything lands | PR 2518 open |
-| id | done | all | done: 878 corrected | after everything lands | PR 2519 open |
+| es | done | 10 of 10 | done: 1,224 corrected | 4 screens | PR 2495 merged |
+| ar | done | 12 of 12 | done: 3,692 corrected | 12 screens | PR 2496 merged |
+| my | done | 11 of 11 | done: 2,670 corrected | 6 screens | PR 2497 merged |
+| pa | done | 10 of 10 | done: 2,668 corrected | 9 screens | PR 2498 merged |
+| am | done | 10 of 10 | done: 3,033 corrected | 6 screens | PR 2499 merged |
+| ha | done | 10 of 10 | done: 3,636 corrected | 6 screens | PR 2500 merged |
+| ur | done | 10 of 10 | done: 2,933 corrected | 6 screens | PR 2501 merged |
+| th | done | 10 of 10 | done: 1,735 corrected | 6 screens | PR 2502 merged |
+| bn | done | 10 of 10 | done: 2,482 corrected | 6 screens | PR 2503 merged |
+| hi | done | 10 of 10 | done: 2,275 corrected | 6 screens | PR 2504 merged |
+| zh-Hans | done | all | done: 2,658 corrected | 9 screens | PR 2509 merged |
+| zh-Hant | done | all | done: 1,137 corrected | 4 screens | PR 2510 merged |
+| fr | done | all | done: 1,199 (+1,227 no-break spaces) corrected | 9 screens | PR 2511 merged |
+| ru | done | all | done: 1,225 corrected | 6 screens | PR 2512 merged |
+| pt | done | all | done: 1,175 corrected | 6 screens | PR 2516 merged |
+| sw | done | all | done: 2,040 corrected | 6 screens | PR 2517 merged |
+| ms | done | all | done: 1,715 corrected | 4 screens | PR 2518 merged |
+| id | done | all | done: 878 corrected | 9 screens | PR 2519 merged |
 
-"Sample" in S means about 10 of the 36 captured screens were compared by eye. The rest were captured only.
+S counts the main screens looked at by eye with every app fix applied, before those fixes landed.
+Arabic and Thai also had every signed-out page on a phone. Each
+language also had 16 surfaces (6 for Hindi and Burmese) measured for cut-off or overlapping text. That found narrow columns in the projects table
+(French, Portuguese, Swahili, Amharic, Hausa, Russian), fixed in PR 2521. Still open and small: long
+track names on the timeline are shortened in Russian, Spanish, Portuguese and Swahili.
 
 Control on V: a different model without the standard judged 100 random accepted corrections per
 language. New / equal / old better: es 61/29/10, ar 81/13/6, my 79/9/12, pa 91/6/3, am 90/10/0,
@@ -45,20 +49,26 @@ id 45/34/21. It caught two wrong rules, both removed: "de" after exact millions 
 ## Pull requests
 
 - 2494 (merged): glossaries, style standards and this ledger; the fill job uses the glossaries.
-- Corrected strings: one PR per language, in the table above.
-- 2508 (merged), 2520: tests that had old Amharic and French words typed in now read the catalog.
-- App fixes: 2513, 2514, 2515, 2521 (next section).
+- Corrected strings: one PR per language, in the table above. All 18 are merged.
+- 2529 (merged): small string fixes. Urdu and Arabic arrows, the Free plan name, one Bengali line.
+- 2508, 2520 (merged): tests that had old Amharic and French words typed in now read the catalog.
+- 2524 (merged): an audio test that failed on slow machines.
+- App fixes: next section.
 
 ## App defects found (not translation)
 
+"In review" means the PR is open and waits for CI and the QA walk. The PR has the live state.
+
 | Work | State |
 |---|---|
-| Mirrored layout in Arabic and Urdu | PR 2513 open |
-| Names and numbers kept in one piece in Arabic and Urdu sentences | PR 2514 open |
-| Dates, numbers and sorting follow the app language | PR 2515 open |
-| Fonts, line heights and word limits per script | PR 2521 open |
-| English left in the editor, organization, audio and agent screens | being fixed, three branches |
-| Signed-out pages and error messages | to do |
+| Dates, numbers and sorting follow the app language | PR 2515 merged |
+| Mirrored layout in Arabic and Urdu | PR 2513 in review |
+| Names and numbers kept in one piece in Arabic and Urdu sentences | PR 2514 in review |
+| Fonts, line heights and word limits per script | PR 2521 in review |
+| English left in the editor | PR 2525 in review |
+| English left in organization, settings and invite screens | PR 2526 in review |
+| English left in audio, agent and export screens | PR 2527 in review |
+| Language choice before login, and translated error messages | PR 2528 in review |
 | Emails, link previews, desktop menus | AQU-3026 |
 | Interface language saved on the account | AQU-3027 |
 | Autopilot questions and AI suggestions in English | AQU-3028 |
@@ -66,9 +76,11 @@ id 45/34/21. It caught two wrong rules, both removed: "de" after exact millions 
 | Billing word count for languages without spaces (decision) | AQU-3030 |
 | Sentences built from fragments, missing plurals | AQU-3031 |
 
-Small catalog leftovers, to do: native digits in 50 `my` and 6 `bn` lines; settings paths with a
-left-to-right arrow in 37 `ur` and 8 `ar` lines; file extensions that lose their leading dot in
-`ar` and `ur`; the missing Free plan name in `ar`, `ru`, `th`, `zh-Hans` and `zh-Hant`.
+Still English after these PRs: 22 IDML errors, about 117 file-parser errors, the importer's fallback
+names, about 60 places that show a raw server message, and the admin console.
+
+New messages from 2525 to 2528 show in English until the fill job translates them, up to 4 hours
+after each merge. Nobody has reviewed those translations.
 
 Raised by the language standards. None is decided, and none was checked in the app here.
 

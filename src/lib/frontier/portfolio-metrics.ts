@@ -435,6 +435,20 @@ export function portfolioActivityStatus<L extends LaneActivity>(
   return "active"
 }
 
+/**
+ * The English status names auth-worker writes to a Monday.com status column.
+ * They must not change with the reader's language. The app's own labels come
+ * from the message catalog.
+ */
+export const PROJECT_STATUS_LABEL = {
+  overdue: "Overdue",
+  behindPlan: "Behind plan",
+  soon: "Due soon",
+  stalled: "Stalled",
+  onTrack: "On track",
+  archived: "Archived",
+} as const
+
 export type ProjectAttentionKind = "overdue" | "behind-plan" | "soon" | "stalled"
 
 export interface ProjectAttentionReason {

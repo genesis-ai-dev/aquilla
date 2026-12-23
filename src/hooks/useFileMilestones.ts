@@ -29,8 +29,6 @@ import {
   type FileMilestoneRow,
 } from "@/lib/sync/file-milestones-read"
 import type { FileMilestone } from "../../db/shared/file-milestones"
-import { compareNames } from "@/lib/i18n/format"
-import { activeLocale } from "@/lib/i18n/standalone"
 
 export interface UseFileMilestonesArgs {
   projectId: string | null
@@ -181,7 +179,7 @@ export function useFileMilestones({
     // Same order the route returns, so the navigator does not reshuffle when
     // an override retires.
     merged.sort((a, b) => (
-      compareNames(a.name, b.name, activeLocale()) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+      a.name.localeCompare(b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
     ))
     return merged
   }, [rows, overrides])

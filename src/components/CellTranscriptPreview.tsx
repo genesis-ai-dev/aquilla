@@ -138,7 +138,7 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
               type="button"
               variant="ghost"
               size="icon-xs"
-              className="ml-auto rounded-full text-muted-foreground hover:text-foreground"
+              className="ms-auto rounded-full text-muted-foreground hover:text-foreground"
               aria-label={t("editor.transcript.editAria")}
               onClick={() => {
                 setEditValue(transcript)
@@ -150,7 +150,7 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
           </AppTooltip>
         )}
         {editable === false && onCorrectTranscript && (
-          <AppTooltip content={t("editor.transcript.contributorRequired")} disabledTriggerClassName="ml-auto">
+          <AppTooltip content={t("editor.transcript.contributorRequired")} disabledTriggerClassName="ms-auto">
             <Button
               type="button"
               variant="ghost"
@@ -169,6 +169,7 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
         <div className="mt-1.5 flex flex-col gap-1.5">
           <textarea
             autoFocus
+            dir="auto"
             value={editValue}
             onChange={(e) => setEditValue(e.target.value)}
             onKeyDown={(e) => {
@@ -202,6 +203,7 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
         </div>
       ) : (
       <p
+        dir="auto"
         className={cn(
           "mt-1.5 break-words leading-relaxed",
           state === "match"

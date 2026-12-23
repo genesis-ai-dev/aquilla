@@ -12,22 +12,9 @@ export const importExport = defineNamespace({
     "importExport.mediaPreview.embedded": "Embedded captions {number}",
     "importExport.mediaPreview.embeddedLanguage": "Embedded captions {number} ({language})",
     "importExport.captionTrack.attach": "Attach captions",
-    "importExport.captionTrack.enableTracks": "Enable track editing in Project settings",
     "importExport.captionTrack.title": "Attach captions to {name}",
-    "importExport.captionTrack.description": "Add captions as a new text track, or replace the content in an existing track.",
     "importExport.captionTrack.file": "Caption file",
-    "importExport.captionTrack.destination": "Destination track",
-    "importExport.captionTrack.new": "New caption track",
-    "importExport.captionTrack.name": "Track name",
-    "importExport.captionTrack.overwrite": plural({
-      one: "{count} segment in this track will be overwritten.",
-      other: "{count} segments in this track will be overwritten.",
-    }),
-    "importExport.captionTrack.consent": "Overwrite the existing content in this track",
-    "importExport.captionTrack.add": "Add caption track",
-    "importExport.captionTrack.replace": "Overwrite caption track",
     "importExport.captionTrack.invalidFile": "Choose a VTT, SRT, or SBV caption file.",
-    "importExport.captionTrack.saveFailed": "Couldn't save this caption track.",
     // AQU-1566: on a linked video with no rows the same dialog adds the
     // captions as the file's own rows, so it asks for no track.
     "importExport.captionTrack.rowsDescription":
@@ -36,6 +23,15 @@ export const importExport = defineNamespace({
     "importExport.captionTrack.addAsRows": "Add captions as rows",
     "importExport.captionTrack.rowsExist": "Someone already added rows to this file. They're showing now.",
     "importExport.captionTrack.rowsFailed": "Couldn't add these captions as rows. Try again.",
+    // Sam, Dec 11: Attach captions (a timeline-only caption track) is retired
+    // for References. A caption file comes in as its own file, beside the open
+    // one, and is linked to it as a reference.
+    "importExport.captionReference.menu": "Add captions as a reference…",
+    "importExport.captionReference.title": "Add captions as a reference to {name}",
+    "importExport.captionReference.description":
+      "The caption file comes in as its own file, in the same folder as {name}, and is linked to it as a reference.",
+    "importExport.captionReference.add": "Add as a reference",
+    "importExport.captionReference.failed": "Couldn't add these captions as a reference. Try again.",
     "importExport.mediaPreview.title": "Import {name}",
     "importExport.mediaPreview.description": "Review wording and timing before importing. Your original files are preserved.",
     "importExport.mediaPreview.textSource": "Text source",
@@ -634,6 +630,20 @@ export const importExport = defineNamespace({
     "importExport.upload.finishingUp": "Finishing up…",
     "importExport.upload.finalizationFailed": "Import finalization failed",
     "importExport.upload.uploadingFile": "Uploading {fileName}…",
+    // AQU-2837: Import and transcribe… refused for a film whose sound this
+    // device can't hold in memory to transcribe (behind the (i) beside it).
+    "importExport.recordingChoice.filmTooLong": "This film is too long to transcribe on import. Import it whole, then Split into lines.",
+    "importExport.recordingChoice.filmTooLongTouch": "This film is too long to transcribe on a phone or iPad: the device doesn't have the memory to hold the whole film at once, and Split into lines needs that same memory. Import it whole here, then open the project on a computer to transcribe it or split it into lines.",
+    // AQU-2837: a big recording's or film's upload, under its progress bar.
+    "importExport.upload.mediaSent": "{sent} of {total}",
+    "importExport.upload.mediaRate": "{rate}/s",
+    "importExport.upload.mediaMinutesLeft": plural({
+      one: "about {count} minute left",
+      other: "about {count} minutes left",
+    }),
+    "importExport.upload.mediaUnderAMinute": "less than a minute left",
+    "importExport.upload.waitingForConnection": "Waiting for connection…",
+    "importExport.upload.mediaResumed": "Carrying on from where the last upload of this file stopped.",
     "importExport.upload.aligningIdmlStyles": "Aligning styles in {fileName}… {count}/{total}",
     "importExport.upload.notAttempted": "not attempted after an earlier file failed",
     "importExport.upload.castAssignmentsLabel": "Cast assignments",
@@ -661,6 +671,8 @@ export const importExport = defineNamespace({
     "importExport.upload.mediaNeedsEveryLanguage":
       "Importing audio or video adds the recording every language shares, so it needs access to every language in this project. A maintainer can import it.",
     "importExport.upload.mediaAccessChecking": "Checking whether you can import audio or video. Try again in a moment.",
+    // AQU-2836: the same moment while offline, when the server cannot answer.
+    "importExport.upload.mediaAccessOffline": "You're offline. Connect to import audio or video.",
 
     // — Main ImportDialog shell (title bar + top-level error frames) —
     "importExport.dialog.titleDirection": "Set translation direction",
@@ -1386,6 +1398,29 @@ export const importExport = defineNamespace({
     "importExport.errors.sandboxFallbackFailed": "{primary}. AI-assisted import also failed: {fallback}",
     "importExport.errors.importCouldNotPublish": "Import could not publish any files: {reason}",
     "importExport.errors.emptyFile": "{fileName} is empty.",
+    "importExport.errors.filesTooLarge": "This is too large to import. The limit is {limit} MB.",
+    "importExport.errors.oneFileTooLarge": "One of the files in this import is too large. The limit is {limit} MB for each file.",
+    "importExport.errors.tooManyFiles": "This import holds too many files. The limit is {limit}.",
+    "importExport.errors.archiveUnsafe": "This file is damaged or was not packed safely, so it was not imported. Export it again, then try the new copy.",
+    "importExport.errors.bibleLibraryUnavailable": "The Bible library could not be reached, or it is limiting downloads. Wait a minute, then try again.",
+    "importExport.errors.bibleNotInLibrary": "This translation was not found in the eBible Corpus.",
+    "importExport.errors.youTubeLinkNeeded": "Enter a YouTube video link.",
+    "importExport.errors.linkedVideoNameNeeded": "Give the video a name.",
+    "importExport.errors.captionFileNeeded": "Choose a VTT, SRT or SBV caption file.",
+    "importExport.errors.captionsHaveNoText": "The caption export contains no timed text.",
+    "importExport.errors.captionFileNameNeeded": "Give the caption export a file name.",
+    "importExport.errors.trackNameNeeded": "Enter a track name.",
+    "importExport.errors.trackNeeded": "Choose the track to overwrite.",
+    "importExport.errors.driveDidNotOpen": "Google Drive did not open. Check your connection and try again.",
+    "importExport.errors.driveSignInFailed": "Google sign-in was not completed. Try again.",
+    "importExport.errors.driveFolderFailed": "That Google Drive folder could not be opened. Try again.",
+    "importExport.errors.driveFileFailed": "{fileName} could not be downloaded from Google Drive. Try again.",
+    "importExport.errors.driveTooManyFiles": "That selection contains more than {limit} files. Pick a smaller folder or select files directly.",
+    "importExport.errors.driveSheetsUnsupported": "Google Sheets aren't supported yet — download as .xlsx and upload it instead.",
+    "importExport.errors.driveSlidesUnsupported": "Google Slides aren't supported yet — download as .pptx and upload it instead.",
+    "importExport.errors.driveTypeUnsupported": "This Google file type can't be imported.",
+    "importExport.errors.fileTypeUnsupported": "Unsupported file type ({extension}).",
+    "importExport.errors.fileTypeUnknown": "Unsupported file type.",
     "importExport.errors.unsupportedFileTypeSignIn": "Unsupported file type: {fileName}. Sign in to use AI-assisted format detection.",
     "importExport.errors.obsListFailed": "Failed to list Open Bible Stories content.",
     "importExport.errors.importCancelled": "Import canceled",
@@ -1426,6 +1461,11 @@ export const importExport = defineNamespace({
     "importExport.errors.pdfUnreadable": "This file could not be read as a PDF.",
     "importExport.errors.pdfReaderFailed": "Aquilla could not start its PDF reader. Reload the page and import the PDF again.",
     "importExport.errors.pdfReaderSlow": "Aquilla's PDF reader took too long to load. Check your connection, then import the PDF again.",
+    // AQU-2836: an upload (Knowledge Base) stalled, nothing moving for 30 s, or
+    // ran past 10 minutes. Kept here, beside the other upload errors, so it can
+    // ship in English before its translations.
+    "importExport.errors.uploadTooSlow":
+      "The connection is too slow for this file right now. Try again on a better connection.",
     // AQU-2551: the server no longer reads PDFs; the app reads them. Seen only
     // when a page from before that change sends a PDF to the server.
     "importExport.errors.pdfServerRefused": "Reload the page, then add this PDF again.",
@@ -1473,7 +1513,7 @@ export const importExport = defineNamespace({
       "that frame as hundredths of a second, 00:01:06.150, instead of the real time, 00:01:06.625 " +
       "at 24 frames a second. Every time in this file looks like that: always in steps of ten, " +
       "and never past .{max}0. Fixing reads each one back as the frame it is, at the linked " +
-      "film's frame rate when it fits, and otherwise at the rate the highest frame number points to.",
+      "film's frame rate when it fits, and otherwise at the usual rate for frame numbers this high.",
     "importExport.framesAsHundredths.fix": "Fix the times",
     "importExport.framesAsHundredths.fixFilm": "Converted at {rate} frames a second, the film's rate.",
     "importExport.framesAsHundredths.fixFrames": "Converted at {rate} frames a second, from the frame numbers.",
@@ -2088,6 +2128,35 @@ export const importExport = defineNamespace({
     "importExport.recordingChoice.transcribeAndImport": "Transcribe and import",
     "importExport.recordingChoice.findsLines": "It finds the lines from the words, at sentence ends and real pauses, and fills in each line's text.",
     "importExport.recordingChoice.later": "You can import the recording whole now and transcribe it later.",
+    // COMEANDSEE slice 2 (board 78): a dubbing episode's files dropped together.
+    // AQU-3025
+    "importExport.dialog.audioCharacterModeLabel": "By character",
+    "importExport.dialog.audioLineModeLabel": "By line",
+    "importExport.dialog.subtitleTargetSubtitleLabel": "Subtitle {format}",
+    "importExport.dialog.subtitleTargetSubtitleHint": "The translated lines, timed to the film — the file this project produces.",
+    "importExport.dialog.subtitleTargetAudioLabel": "Audio {format}",
+    "importExport.dialog.subtitleTargetAudioHint": "The audio cues, in their own timings — what was actually said, for checking the recordings against the picture.",
+    "importExport.status.audioNoEncoder": "This browser can't encode audio itself, so it can't make M4A files. Choose MP3 or WAV.",
+    "importExport.status.audioNoAacEncoder": "This browser has no AAC encoder, so it can't make M4A files. Choose MP3 or WAV.",
+    "importExport.status.audioNoWebAssembly": "This browser has WebAssembly switched off (Lockdown Mode does this), so it can't make MP3 files. Choose WAV.",
+    "importExport.status.audioWebAssemblyBlocked": "This copy of the app doesn't let the MP3 encoder run, so MP3 can't be made here. Choose WAV, or update the app.",
+    "importExport.status.audioEncoderUnavailable": "MP3 needs a file this app couldn't load. Check your connection and try again.",
+    "importExport.localFolder.linkedToast": "Linked folder \"{name}\"",
+    "importExport.localFolder.linkFailed": "Could not link folder",
+    "importExport.localFolder.syncErrors": "Sync finished with errors: {reason}",
+    "importExport.localFolder.syncUpToDate": "Folder is up to date",
+    "importExport.localFolder.synced": "Folder synced ({changes})",
+    "importExport.localFolder.syncedImported": plural({ one: "{count} imported", other: "{count} imported" }, "count"),
+    "importExport.localFolder.syncedRevised": plural({ one: "{count} revised", other: "{count} revised" }, "count"),
+    "importExport.localFolder.syncedExported": plural({ one: "{count} exported", other: "{count} exported" }, "count"),
+    "importExport.localFolder.invalidTemplate": "Invalid output path template: {reason}",
+    "importExport.localFolder.templateEmpty": "Output path template cannot be empty.",
+    "importExport.localFolder.templateInvalidCharacter": "Output path template contains an invalid character.",
+    "importExport.localFolder.templateAbsolute": "Output path must be relative to the linked folder.",
+    "importExport.localFolder.templateEscapes": "Output path cannot escape the linked folder using '..'.",
+    "importExport.localFolder.templateForbiddenCharacter": "Output path contains characters not allowed in filenames.",
+    "importExport.localFolder.templateNeedsSubfolder": "Include a subfolder (e.g. translations/...) or {langToken} so exports never overwrite source files.",
+    "importExport.localFolder.templateOverwritesSource": "This path would overwrite the source file {path}. Use a different subfolder or add {langToken}.",
   },
   context: {
     _context: {
@@ -2153,7 +2222,7 @@ export const importExport = defineNamespace({
       },
       "importExport.framesAsHundredths.fixFrames": {
         description:
-          "Line under 'Fix the times' when there is no linked video (or its rate does not fit), so the rate is the one the file's highest frame number implies: a file that never goes past frame 23 counts 24 frames a second.",
+          "Line under 'Fix the times' when there is no linked video (or its rate does not fit), so the rate is the one the file's highest frame number points to: a file that never goes past frame 23 is read at 23.976, the usual rate for TV and streaming.",
         placeholders: { rate: "A frame rate as written in film work: 23.976, 24, 25, 29.97 or 30." },
       },
       "importExport.framesAsHundredths.fixChosen": {
@@ -2276,8 +2345,7 @@ export const importExport = defineNamespace({
       },
       "importExport.captionTrack.addAsRows": {
         description:
-          "Confirm button of that dialog in the same case. Replaces " +
-          "importExport.captionTrack.add.",
+          "Confirm button of that dialog in the same case.",
         maxLength: 32,
       },
       "importExport.captionTrack.rowsExist": {
@@ -2292,13 +2360,36 @@ export const importExport = defineNamespace({
           "other reason (the connection, or the file changed). Pressing the button " +
           "again retries without adding anything twice.",
       },
-      "importExport.captionTrack.overwrite": {
+      "importExport.captionReference.menu": {
         description:
-          "Warning above the overwrite-consent checkbox, shown once the chosen destination is an existing caption track, stating how much content replacing it would discard. Count-governed.",
+          "Item in the open file's ⋯ menu: choose a caption file (VTT, SRT or SBV); it is imported as its own " +
+          "file in the project and linked to the open file as a reference (shown read-only beside its lines). " +
+          "The ellipsis means a dialog follows.",
+        maxLength: 40,
+      },
+      "importExport.captionReference.title": {
+        description:
+          "Heading of the dialog opened by that menu item, naming the open file the captions will be linked to.",
         placeholders: {
-          count:
-            "Number of segments already in the destination track; also governs the plural form.",
+          name: "The open file's name — literal data, not translated.",
         },
+      },
+      "importExport.captionReference.description": {
+        description:
+          "Subtitle of that dialog: what happens to the chosen caption file.",
+        placeholders: {
+          name: "The open file's name — literal data, not translated.",
+        },
+      },
+      "importExport.captionReference.add": {
+        description:
+          "Confirm button at the end of that dialog's review of the captions' wording and timing.",
+        maxLength: 32,
+      },
+      "importExport.captionReference.failed": {
+        description:
+          "Error in that dialog when the caption file could not be imported. The reviewed captions stay in the " +
+          "dialog so the person can press the button again.",
       },
       "importExport.scriptAlignment.title": {
         description:
@@ -2827,6 +2918,18 @@ export const importExport = defineNamespace({
       "importExport.upload.uploadingFile": {
         description: "Upload-phase progress label on the Upload files panel, naming the file currently uploading.",
         placeholders: { fileName: "Name of the file currently uploading — not translated." },
+      },
+      "importExport.upload.mediaSent": {
+        description: "Under a big recording's or film's upload bar: how much of the file has been sent.",
+        placeholders: { sent: "Amount sent, already formatted with its unit (e.g. 512.0 MB).", total: "The file's size, already formatted with its unit." },
+      },
+      "importExport.upload.mediaRate": {
+        description: "Under a big recording's or film's upload bar: how fast it is uploading, per second.",
+        placeholders: { rate: "Amount per second, already formatted with its unit (e.g. 0.6 MB)." },
+      },
+      "importExport.upload.mediaMinutesLeft": {
+        description: "Under a big recording's or film's upload bar: roughly how long the upload has left.",
+        placeholders: { count: "Whole minutes left." },
       },
       "importExport.upload.aligningIdmlStyles": {
         description:
@@ -3541,6 +3644,81 @@ export const importExport = defineNamespace({
       "importExport.errors.importCouldNotPublish": {
         description: "Thrown when every file in a batch failed to publish; {reason} is the first failure's raw reason, interpolated as data.",
         placeholders: { reason: "Raw failure reason for the first file — not translated." },
+      },
+      "importExport.errors.filesTooLarge": {
+        description: "Import error for a file, a ZIP or a folder that is over a size limit. For a ZIP the limit counts its contents once unpacked.",
+        placeholders: { limit: "The limit in megabytes, a plain number such as 95 or 512." },
+      },
+      "importExport.errors.oneFileTooLarge": {
+        description: "Import error for a ZIP or folder that holds one file over the size limit.",
+        placeholders: { limit: "The limit in megabytes, a plain number such as 128." },
+      },
+      "importExport.errors.tooManyFiles": {
+        description: "Import error for a ZIP or folder with more files in it than the app will open.",
+        placeholders: { limit: "The largest number of files allowed, e.g. 10000." },
+      },
+      "importExport.errors.archiveUnsafe": {
+        description: "Import error for a ZIP-based file (Word, PowerPoint, Excel, EPUB, Paratext ZIP) whose contents list is broken or suspicious. The person cannot repair it, only export it again from the program that made it.",
+      },
+      "importExport.errors.bibleLibraryUnavailable": {
+        description: "Import error when an online library of Bible translations (the eBible Corpus or Hello AO) does not answer or refuses the download for now.",
+      },
+      "importExport.errors.bibleNotInLibrary": {
+        description: "Import error when the chosen Bible translation has no file in the eBible Corpus, an online collection of Bible texts. \"eBible Corpus\" is a name; keep it.",
+      },
+      "importExport.errors.youTubeLinkNeeded": {
+        description: "Error under the form that imports a YouTube video's caption file, shown when the link box is empty or holds something else.",
+      },
+      "importExport.errors.linkedVideoNameNeeded": {
+        description: "Error under the form that imports a YouTube video's caption file, shown when the name box for the video is empty.",
+      },
+      "importExport.errors.captionFileNeeded": {
+        description: "Error under a caption import form when no file, or a file of another type, was chosen. VTT, SRT and SBV are file formats; keep them.",
+      },
+      "importExport.errors.captionsHaveNoText": {
+        description: "Error under the form that imports a YouTube video's caption file, shown when the caption file has no lines with times in it.",
+      },
+      "importExport.errors.captionFileNameNeeded": {
+        description: "Error under the form that imports a YouTube video's caption file, shown when the caption file has no name before its extension.",
+      },
+      "importExport.errors.trackNameNeeded": {
+        description: "Error in the dialog that imports captions as a timeline track, when the track name is empty or too long.",
+      },
+      "importExport.errors.trackNeeded": {
+        description: "Error in the dialog that imports captions as a timeline track, when \"overwrite\" is on but no existing track is chosen.",
+      },
+      "importExport.errors.driveDidNotOpen": {
+        description: "Shown in the Google Drive import panel when Google's sign-in or file picker fails to load. \"Google Drive\" is a product name.",
+      },
+      "importExport.errors.driveSignInFailed": {
+        description: "Shown in the Google Drive import panel when the person closes the Google sign-in window or Google refuses it.",
+      },
+      "importExport.errors.driveFolderFailed": {
+        description: "Shown in the Google Drive import panel when listing the files of the chosen folder fails.",
+      },
+      "importExport.errors.driveFileFailed": {
+        description: "Shown in the Google Drive import panel when one of the chosen files fails to download.",
+        placeholders: { fileName: "Name of the file, not translated." },
+      },
+      "importExport.errors.driveTooManyFiles": {
+        description: "Shown in the Google Drive import panel when the chosen folders hold too many files.",
+        placeholders: { limit: "The largest number of files allowed, e.g. 500." },
+      },
+      "importExport.errors.driveSheetsUnsupported": {
+        description: "Reason beside a file that was skipped in a Google Drive import. \"Google Sheets\" is a product name.",
+      },
+      "importExport.errors.driveSlidesUnsupported": {
+        description: "Reason beside a file that was skipped in a Google Drive import. \"Google Slides\" is a product name.",
+      },
+      "importExport.errors.driveTypeUnsupported": {
+        description: "Reason beside a file that was skipped in a Google Drive import, such as a Google Form or Drawing.",
+      },
+      "importExport.errors.fileTypeUnsupported": {
+        description: "Reason beside a file that was skipped in a Google Drive import.",
+        placeholders: { extension: "The file extension with its dot, e.g. .zip." },
+      },
+      "importExport.errors.fileTypeUnknown": {
+        description: "Reason beside a file with no extension that was skipped in a Google Drive import.",
       },
       "importExport.errors.emptyFile": {
         description: "Thrown when a selected file has zero bytes.",
@@ -6116,6 +6294,11 @@ export const importExport = defineNamespace({
       "importExport.recordingChoice.transcribeAndImport": { description: "Primary button of the cost step: import the recording(s) and transcribe them, finding their lines.", maxLength: 32 },
       "importExport.recordingChoice.findsLines": { description: "Note in the cost step: what transcribing does to the recording." },
       "importExport.recordingChoice.later": { description: "Added after the reason transcription isn't available, in the last import step." },
+      // COMEANDSEE slice 2 (board 78): the dubbing-episode import preview. An
+      // episode of a dubbed film arrives as a subtitle file, a dubbing cue file
+      // (what is actually SAID in the film, each cue naming its speaker), a
+      // subtitle character sheet and the film. One import makes two linked files
+      // from them: "<episode> · Subtitles" (text) and "<episode> · Dub" (audio).
       "importExport.landing.localFolder.title": { description: "Card title in the Import dialog for linking a local folder on the user's computer for live source sync and translation write-back.", maxLength: 32 },
       "importExport.landing.localFolder.hint": { description: "Short muted qualifier next to the Local folder sync card title in the Import dialog.", maxLength: 20 },
       "importExport.landing.localFolder.description": { description: "One-sentence description on the Local folder sync card in the Import dialog explaining live source watching and translation write-back." },
@@ -6158,6 +6341,34 @@ export const importExport = defineNamespace({
       "importExport.localFolder.thisComputerProject": { description: "Label showing which Aquilla project a folder is linked to.", placeholders: { name: "Project name or ID." } },
       "importExport.localFolder.thisComputerOpenProject": { description: "Button linking from a synced folder row directly to its Aquilla project.", maxLength: 24 },
       "importExport.localFolder.thisComputerUnlinkAria": { description: "Accessible label for unlinking a specific folder from the This computer list.", placeholders: { folder: "Folder name." } },
+      // AQU-3025
+      "importExport.dialog.audioCharacterModeLabel": { description: "Choice for how exported audio is divided: one file for each character.", maxLength: 28 },
+      "importExport.dialog.audioLineModeLabel": { description: "Choice for how exported audio is divided: one file for each line.", maxLength: 28 },
+      "importExport.dialog.subtitleTargetSubtitleLabel": { description: "Choice of which subtitle file to export: the translated lines.", placeholders: { format: "File format, e.g. VTT." } },
+      "importExport.dialog.subtitleTargetSubtitleHint": { description: "Explains the choice importExport.dialog.subtitleTargetSubtitleLabel." },
+      "importExport.dialog.subtitleTargetAudioLabel": { description: "Choice of which subtitle file to export: what was said on the recordings.", placeholders: { format: "File format, e.g. VTT." } },
+      "importExport.dialog.subtitleTargetAudioHint": { description: "Explains the choice importExport.dialog.subtitleTargetAudioLabel." },
+      "importExport.status.audioNoEncoder": { description: "Why an audio export was refused." },
+      "importExport.status.audioNoAacEncoder": { description: "Why an audio export was refused. AAC is the sound format inside M4A files." },
+      "importExport.status.audioNoWebAssembly": { description: "Why an audio export was refused. WebAssembly is a browser feature; Lockdown Mode is a setting on Apple devices." },
+      "importExport.status.audioWebAssemblyBlocked": { description: "Why an audio export was refused, mostly in an old desktop app." },
+      "importExport.status.audioEncoderUnavailable": { description: "Why an audio export was refused: part of the app itself did not download." },
+      "importExport.localFolder.linkedToast": { description: "Confirmation after a folder on this computer is linked to the project.", placeholders: { name: "The folder's name." } },
+      "importExport.localFolder.linkFailed": { description: "Error when linking a folder failed and gave no reason." },
+      "importExport.localFolder.syncErrors": { description: "Error after syncing a linked folder.", placeholders: { reason: "The first error, often naming a file." } },
+      "importExport.localFolder.syncUpToDate": { description: "Confirmation after syncing a linked folder found nothing to do." },
+      "importExport.localFolder.synced": { description: "Confirmation after syncing a linked folder.", placeholders: { changes: "What was done, a comma-separated list such as '2 imported, 1 exported'." } },
+      "importExport.localFolder.syncedImported": { description: "Status note in the project's local-folder card, inside importExport.localFolder.synced. New files brought into the project.", placeholders: { count: "How many files." } },
+      "importExport.localFolder.syncedRevised": { description: "Status note in the project's local-folder card, inside importExport.localFolder.synced. Files already in the project that were updated.", placeholders: { count: "How many files." } },
+      "importExport.localFolder.syncedExported": { description: "Status note in the project's local-folder card, inside importExport.localFolder.synced. Translations written to the folder.", placeholders: { count: "How many files." } },
+      "importExport.localFolder.invalidTemplate": { description: "Error after syncing a linked folder whose output path setting cannot be used.", placeholders: { reason: "What is wrong with it: one of the importExport.localFolder.template* sentences." } },
+      "importExport.localFolder.templateEmpty": { description: "Error under the box for the output path of a linked folder." },
+      "importExport.localFolder.templateInvalidCharacter": { description: "Error under the box for the output path of a linked folder." },
+      "importExport.localFolder.templateAbsolute": { description: "Error under the box for the output path of a linked folder: it starts at the top of the disk." },
+      "importExport.localFolder.templateEscapes": { description: "Error under the box for the output path of a linked folder. Keep the two dots as they are." },
+      "importExport.localFolder.templateForbiddenCharacter": { description: "Error under the box for the output path of a linked folder." },
+      "importExport.localFolder.templateNeedsSubfolder": { description: "Error under the box for the output path of a linked folder. Keep 'translations/...' as it is.", placeholders: { langToken: "The literal text {lang}, which people type into the box." } },
+      "importExport.localFolder.templateOverwritesSource": { description: "Error under the box for the output path of a linked folder.", placeholders: { path: "Path of the source file.", langToken: "The literal text {lang}, which people type into the box." } },
     },
   },
   surfaces: [],

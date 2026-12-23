@@ -1,5 +1,4 @@
 export {
-  PROJECT_STATUS_LABEL,
   portfolioActivityStatus,
   portfolioAttentionReasons,
   type PortfolioActivityStatus,

@@ -27,6 +27,7 @@
  */
 
 import { useEffect, useRef, useState } from "react"
+import { segmentGraphemes } from "@/lib/text/graphemes"
 
 /** Floor reveal speed, graphemes/sec (~2-4 words per 100ms reads as fast fluid typing). */
 const MIN_RATE = 160
@@ -34,29 +35,6 @@ const MIN_RATE = 160
 const CATCHUP_TAU_S = 0.3
 /** Clamp frame dt (ms) so tab-suspend gaps don't teleport the reveal. */
 const MAX_FRAME_DT_MS = 100
-
-let cachedSegmenter: Intl.Segmenter | null | undefined
-
-function getSegmenter(): Intl.Segmenter | null {
-  if (cachedSegmenter === undefined) {
-    cachedSegmenter =
-      typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
-        ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-        : null
-  }
-  return cachedSegmenter
-}
-
-/**
- * Split `text` into grapheme clusters. Falls back to code-point-safe slicing
- * (Array.from — never splits surrogate pairs, though combining marks may
- * separate) when Intl.Segmenter is unavailable.
- */
-export function segmentGraphemes(text: string): string[] {
-  const segmenter = getSegmenter()
-  if (segmenter) return Array.from(segmenter.segment(text), (s) => s.segment)
-  return Array.from(text)
-}
 
 /**
  * Returns the currently-revealed prefix of `targetText`, advanced smoothly

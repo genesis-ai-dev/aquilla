@@ -68,6 +68,7 @@ import { useT } from "@/lib/i18n/I18nProvider"
 import { MondayMappingRows } from "./MondayMappingEditor"
 import { MondayColumnChooser } from "./MondayColumnChooser"
 import { AirtableTokenForm } from "./AirtableTokenForm"
+import { errorText } from "@/lib/errors/user-error"
 
 type Stage = "intro" | "connect" | "scanning" | "table" | "columns" | "confirm" | "applying" | "done"
 
@@ -111,7 +112,7 @@ interface Props {
 }
 
 function errMsg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
+  return errorText(e)
 }
 
 /** One row of the scan checklist — pending, running, or done. */
@@ -535,7 +536,7 @@ export function AirtableSetupWizard({
         )}
 
         {stage === "columns" && (
-          <div className="max-h-[60vh] space-y-4 overflow-y-auto pr-1" data-testid="airtable-wizard-columns">
+          <div className="max-h-[60vh] space-y-4 overflow-y-auto pe-1" data-testid="airtable-wizard-columns">
             <MondayColumnChooser
               rows={rows}
               boardColumns={structure?.columns}

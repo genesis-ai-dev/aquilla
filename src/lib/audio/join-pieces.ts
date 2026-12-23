@@ -20,15 +20,18 @@
 
 import type { FrontierSession } from "@/lib/frontier/types"
 import type { CellData } from "@/hooks/useCells"
-import { buildAudioId, fetchCellAudio, parseFrontierAudioUrl, uploadCellAudio } from "@/lib/audio/upload"
-import { audioCacheGet } from "@/lib/audio/bytes-cache"
-import { attachUploadedTake, OFFLINE_MESSAGE } from "@/lib/audio/attach-file"
+import { buildAudioId, parseFrontierAudioUrl, uploadCellAudio } from "@/lib/audio/upload"
+import { getTakeBytes } from "@/lib/audio/take-bytes"
+import { fitsDecodeBudget, sniffAudioShape, typicalBitsPerSecond } from "@/lib/audio/decode-budget"
+import { t } from "@/lib/i18n/standalone"
+import { attachUploadedTake } from "@/lib/audio/attach-file"
 import { keptTakePlace, type TakePlace } from "@/lib/audio/new-take-place"
 import { targetChipGeom, targetOffsetMsFor } from "@/lib/timeline/lane-timing"
 import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import { notifyAudioAttachmentsChanged } from "@/lib/audio/audio-attachments-bus"
 import { recordTakeAdded, type TakeLevel } from "@/lib/history/take-steps"
 import { stitchLines, type GainPoint } from "@/lib/audio/volume-line"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 export interface JoinPiece {
   audioId: string
@@ -196,15 +199,14 @@ function recordJoined(args: JoinPiecesArgs, audioId: string): (ok: boolean) => v
 async function bytesOf(url: string, args: JoinPiecesArgs, getSyncToken: ReturnType<typeof audioSyncTokenFetcherForSession>): Promise<Uint8Array> {
   const parsed = parseFrontierAudioUrl(url)
   if (!parsed) throw new Error("this piece's audio can't be read")
-  const cached = await audioCacheGet(parsed.audioId, parsed.ext)
-  if (cached) return cached
-  return fetchCellAudio({ projectId: args.projectId, fileId: args.fileId, audioId: parsed.audioId, ext: parsed.ext, getSyncToken })
+  // AQU-2835: the one take reader (cache, network with a stall limit, cache).
+  return getTakeBytes({ projectId: args.projectId, fileId: args.fileId, audioId: parsed.audioId, ext: parsed.ext, getSyncToken })
 }
 
 /** Join the pieces into one new take. Returns the new take's id. */
 export async function joinTakePieces(args: JoinPiecesArgs): Promise<string> {
-  if (!navigator.onLine) throw new Error(OFFLINE_MESSAGE)
-  if (!args.session?.jwt) throw new Error("Sign in to join recordings")
+  if (!navigator.onLine) throw new Error(t("audio.recordingModal.offlineMessage"))
+  if (!args.session?.jwt) throw new Error(t("audio.attach.signInToJoin"))
   if (args.pieces.length < 2) throw new Error("there is nothing to join")
   const getSyncToken = audioSyncTokenFetcherForSession(args.session)
   const common = {
@@ -279,7 +281,15 @@ async function joinAs(
   for (const piece of args.pieces) {
     let pcm = decoded.get(piece.url)
     if (!pcm) {
-      pcm = await decodeToMono48k(await bytesOf(piece.url, args, getSyncToken))
+      const bytes = await bytesOf(piece.url, args, getSyncToken)
+      // AQU-2835: refused, plainly, when the decode won't fit this device's
+      // memory (decode-budget.ts); before, Join decoded with no limit.
+      const shape = sniffAudioShape(bytes)
+      const seconds = piece.durationMs != null && piece.durationMs > 0 ? piece.durationMs / 1000 : (shape?.seconds ?? null)
+      if (!fitsDecodeBudget({ seconds, rate: TARGET_RATE, channels: shape?.channels ?? null, compressedBytes: bytes.length, bitsPerSecond: typicalBitsPerSecond(bytes) })) {
+        throw new LocalizedError(t("editor.join.tooLong"))
+      }
+      pcm = await decodeToMono48k(bytes)
       decoded.set(piece.url, pcm)
     }
     const from = Math.max(0, Math.round(((piece.trimStartMs ?? 0) / 1000) * TARGET_RATE))

@@ -15,7 +15,7 @@
 // `originals` (DOCX/PPTX blob storage in IDB) is dropped — AD-4 puts imported
 // source blobs in R2; the future re-parse path fetches from R2.
 
-import { v7 as uuidv7 } from "uuid"
+import { v5 as uuidv5, v7 as uuidv7 } from "uuid"
 import type { IdmlProgress } from "@aquilla/idml-roundtrip"
 import { proxyOrigin } from "./net/resource-proxy"
 // This module runs outside React (plain import-pipeline code, no hooks), so it
@@ -29,6 +29,12 @@ import { mediaFileTooLargeMessage } from "./audio/media-limit"
 import { buildAudioId, MAX_AUDIO_OBJECT_BYTES, uploadCellAudio } from "./audio/upload"
 import { analyseSpeechInFile } from "./audio/speech-analysis"
 import { tileSegments } from "./timeline/tile-segments"
+import { keepForTranscription } from "./audio/transcribe-on-import"
+import type { MultipartUploadProgress } from "./audio/multipart-upload"
+import { findUploadResume, forgetUploadResume, pickedFileIdentity } from "./audio/upload-resume"
+import { importCellFingerprint } from "./sync/import-session"
+import { isNetworkFailure } from "./sync/fetch-timeout"
+import { weakNetworkPartRequest } from "./audio/part-request"
 import { recordMediaImportSeed, buildMediaSeedCells } from "./audio/auto-transcribe"
 import { createMediaCueSpecs } from "./import/media-cues"
 import { youTubeVideoId } from "./video/youtube"
@@ -131,6 +137,9 @@ import { parseUnknownFileInSandbox } from "./import/sandbox-parser"
 import { assertImportCellsWithinSizeLimit } from "./import/cell-size"
 import { resolveTargetCommitParent } from "@/lib/sync/target-commit-parent"
 import { hasPdfHeader } from "../../shared/pdf-header"
+import { formatCount } from "@/lib/i18n/format"
+import { activeLocale } from "@/lib/i18n/standalone"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 export type EBibleImportPhase = "download" | "parse" | "save"
 export interface EBibleProgress {
@@ -297,7 +306,7 @@ export async function prepareEBibleTargetImport(
   onProgress?.({ phase: "parse" })
   const strings = parseEBibleCorpus(corpusText)
   if (strings.length === 0) {
-    throw new Error(t("importExport.errors.ebibleEmptyCorpus", { title: translation.title }))
+    throw new LocalizedError(t("importExport.errors.ebibleEmptyCorpus", { title: translation.title }))
   }
 
   const verses = strings.map((s) => ({
@@ -359,7 +368,7 @@ export async function applyEBibleTargetImport(
   // the whole apply loudly instead and let handleApply roll the patch back.
   const unchainable = toCommit.filter((cell) => !cell.parentId)
   if (unchainable.length > 0) {
-    throw new Error(
+    throw new LocalizedError(
       t("importExport.errors.unchainableTargetCells", {
         count: unchainable.length,
         total: toCommit.length,
@@ -619,6 +628,9 @@ export interface ImportContext {
    * (the workspace consumes the seed this leaves). Default "whole".
    */
   mediaMode?: "whole" | "transcribe"
+  /** AQU-2837: a big recording's or film's upload, part by part: bytes sent,
+   *  speed, time left, and whether it is waiting for the connection. */
+  onMediaUpload?: (progress: MultipartUploadProgress) => void
 }
 
 type PrepareImportContext = Pick<
@@ -651,7 +663,7 @@ function preparedParsedFile(
   results: ImportResult[],
 ): PreparedImportFile {
   if (results.length === 0 || results.every((result) => result.strings.length === 0)) {
-    throw new Error(t("importExport.errors.noImportableContent", { fileName: file.name, fileType }))
+    throw new LocalizedError(t("importExport.errors.noImportableContent", { fileName: file.name, fileType }))
   }
   return { fileType, results: results.map(withSubtitleCueNotices) }
 }
@@ -704,7 +716,7 @@ async function prepareSandboxImport(
     // `first`/`second` are raw upstream messages (already possibly server
     // text) — interpolated as data inside the translated frame, not
     // themselves translated.
-    throw new Error(t("importExport.errors.sandboxFallbackFailed", { primary: first, fallback: second }))
+    throw new LocalizedError(t("importExport.errors.sandboxFallbackFailed", { primary: first, fallback: second }))
   })
   return {
     fileType: "custom",
@@ -782,7 +794,7 @@ export async function importFile(
   })
   const ready = prepared ?? await prepareImportFile(file, ctx)
   if (ctx.sidebarReimport && ready.results.length !== 1) {
-    throw new Error(t("importExport.reimport.oneDocument"))
+    throw new LocalizedError(t("importExport.reimport.oneDocument"))
   }
   const sharedArtifact = ready.results.find((result) => result.sharedSourceArtifact)?.sharedSourceArtifact
   const multiResult = ready.results.length > 1
@@ -850,7 +862,7 @@ export async function importFile(
     }
   }
   if (refs.length === 0 && skipped.length > 0) {
-    throw new Error(t("importExport.errors.importCouldNotPublish", { reason: skipped[0].reason }))
+    throw new LocalizedError(t("importExport.errors.importCouldNotPublish", { reason: skipped[0].reason }))
   }
   return { refs, speakerPairs: imported.speakerPairs, ...(skipped.length ? { skipped } : {}) }
 }
@@ -870,7 +882,7 @@ export async function prepareImportFile(
   file: File,
   ctx: PrepareImportContext,
 ): Promise<PreparedImportFile> {
-  if (file.size === 0) throw new Error(t("importExport.errors.emptyFile", { fileName: file.name }))
+  if (file.size === 0) throw new LocalizedError(t("importExport.errors.emptyFile", { fileName: file.name }))
   const typeByName = detectFileType(file.name)
   // A film or recording is checked against its own 2 GB ceiling where it is
   // uploaded, in parts (emitMediaFile, AQU-1853). The 95 MB ceiling below is
@@ -977,7 +989,7 @@ export async function prepareImportFile(
       }))
     }
     if (!ctx.identityToken) {
-      throw new Error(t("importExport.errors.unsupportedFileTypeSignIn", { fileName: file.name }))
+      throw new LocalizedError(t("importExport.errors.unsupportedFileTypeSignIn", { fileName: file.name }))
     }
     const assisted = await classifyAndParseUnknownText(file, {
       identityToken: ctx.identityToken,
@@ -1033,7 +1045,7 @@ export async function importEBible(
   if (strings.length === 0) {
     // Many eBible translations marked "downloadable" have empty corpus files —
     // the text is omitted for copyright reasons (only newlines are present).
-    throw new Error(t("importExport.errors.ebibleEmptyCorpus", { title: translation.title }))
+    throw new LocalizedError(t("importExport.errors.ebibleEmptyCorpus", { title: translation.title }))
   }
 
   onProgress?.({ phase: "save", cellsEnqueued: 0, cellsTotal: strings.length })
@@ -1197,7 +1209,7 @@ async function downloadObsStoryFiles(
   const listRes = await fetch(apiUrl, { signal })
   if (!listRes.ok) {
     // HTTP diagnostic — keyed frame; raw status kept on `.cause` for DevTools.
-    throw new Error(t("importExport.errors.obsListFailed"), { cause: `HTTP ${listRes.status} ${listRes.statusText}` })
+    throw new LocalizedError(t("importExport.errors.obsListFailed"), { cause: `HTTP ${listRes.status} ${listRes.statusText}` })
   }
   const contents = (await listRes.json()) as Array<{ type: string; name: string; path: string }>
   const mdFiles = contents
@@ -1207,7 +1219,7 @@ async function downloadObsStoryFiles(
   const out: ObsStoryFile[] = []
   const failed: string[] = []
   for (let i = 0; i < mdFiles.length; i++) {
-    if (signal?.aborted) throw new Error(t("importExport.errors.importCancelled"))
+    if (signal?.aborted) throw new LocalizedError(t("importExport.errors.importCancelled"))
     const item = mdFiles[i]
     const rawUrl = `${OBS_REPO.baseUrl}/${OBS_REPO.owner}/${OBS_REPO.repo}/raw/branch/${OBS_REPO.branch}/${item.path}`
     const fileRes = await fetch(rawUrl, { signal })
@@ -1220,9 +1232,9 @@ async function downloadObsStoryFiles(
   }
   if (failed.length > 0) {
     // `failed` entries are "<file> (<status>)" data pairs, interpolated as-is.
-    throw new Error(t("importExport.errors.obsDownloadIncomplete", { files: failed.join(", ") }))
+    throw new LocalizedError(t("importExport.errors.obsDownloadIncomplete", { files: failed.join(", ") }))
   }
-  if (out.length === 0) throw new Error(t("importExport.errors.obsNoFilesDownloaded"))
+  if (out.length === 0) throw new LocalizedError(t("importExport.errors.obsNoFilesDownloaded"))
   return out
 }
 
@@ -1269,7 +1281,7 @@ export async function importObs(
     strings.push(...parseObsStories(story.content, story.name))
   }
   if (strings.length === 0) {
-    throw new Error(t("importExport.errors.obsNoFrames"))
+    throw new LocalizedError(t("importExport.errors.obsNoFrames"))
   }
 
   onProgress?.({ phase: "save", cellsEnqueued: 0, cellsTotal: strings.length })
@@ -1324,7 +1336,7 @@ export async function importHelloao(
   onProgress?.({ phase: "parse" })
   const strings = parseHelloaoComplete(complete, selectedBooks)
   if (strings.length === 0) {
-    throw new Error(t("importExport.errors.helloaoNoVerses", { title: translation.englishName || translation.name }))
+    throw new LocalizedError(t("importExport.errors.helloaoNoVerses", { title: translation.englishName || translation.name }))
   }
 
   onProgress?.({ phase: "save", cellsEnqueued: 0, cellsTotal: strings.length })
@@ -1381,7 +1393,7 @@ export async function importMacula(
   const { strings, morphRows, bookCode, sourceLanguage } = parseMaculaTsv(text)
 
   if (strings.length === 0) {
-    throw new Error(t("importExport.errors.maculaNoVerses"))
+    throw new LocalizedError(t("importExport.errors.maculaNoVerses"))
   }
 
   // Build bulk cells (no speaker pairs needed for Macula).
@@ -1510,7 +1522,7 @@ export async function importTranslationNotes(
   if (strings.length === 0) {
     // AQU-2487 (browser pass, Nov 12): when the file name is why the rows have
     // no book, say so; the columns sentence sent people to the wrong place.
-    throw new Error(
+    throw new LocalizedError(
       fileNameBooks
         ? fileNameBooks.length > 1
           ? t("importExport.errors.tnFileNameHoldsBooks", {
@@ -1714,7 +1726,7 @@ export async function importPartnerNotes(
 function assertIdmlPackageBytes(bytes: ArrayBuffer, fileName: string): void {
   const header = new Uint8Array(bytes.slice(0, 4))
   if (header[0] !== 0x50 || header[1] !== 0x4b || header[2] !== 0x03 || header[3] !== 0x04) {
-    throw new Error(t("importExport.errors.invalidIdmlPackage", { fileName }))
+    throw new LocalizedError(t("importExport.errors.invalidIdmlPackage", { fileName }))
   }
 }
 
@@ -2062,8 +2074,8 @@ export async function emitParsedFile(
         onProgress: (done, total) => {
           ctx.onPhase?.(t("importExport.upload.aligningIdmlStyles", {
             fileName: result.name,
-            count: done.toLocaleString(),
-            total: total.toLocaleString(),
+            count: formatCount(done, activeLocale()),
+            total: formatCount(total, activeLocale()),
           }))
           ctx.onAlignProgress?.(done, total)
         },
@@ -2118,6 +2130,17 @@ export interface MediaSegmentSpec {
   trimEndMs?: number
   transcription?: string
   metadata?: Record<string, unknown>
+}
+
+/**
+ * AQU-2837: what an import's upload is part of, kept with its resume record:
+ * the lines it makes (their times and words). A pick of the same file that
+ * would make different lines (another subtitle file) doesn't carry on into the
+ * earlier project file, whose staged lines are those of the earlier pick.
+ */
+export function mediaResumeTag(specs: readonly MediaSegmentSpec[], withText: boolean): string {
+  return `media:${withText ? "text" : "whole"}:` + importCellFingerprint(specs.map((s) =>
+    [s.startMs, s.endMs, s.trimStartMs, s.trimEndMs, s.transcription ?? ""].join(",")))
 }
 
 /**
@@ -2209,12 +2232,27 @@ export function createMediaFileCommit(
   const videoId = ctx.mediaPictureUrl ? youTubeVideoId(ctx.mediaPictureUrl) : null
   const pictureUrl = videoId ? `https://www.youtube.com/watch?v=${videoId}` : undefined
   let storedType: FileType = fileType
+  // AQU-2837: picking a file whose upload stopped (the tab closed, the
+  // laptop slept) carries on into the project file that upload was going
+  // into, sending only the parts still missing. `resumedFrom` is that file;
+  // `mayResume` turns false once carrying on has failed for a reason other
+  // than the connection (its file is gone), so the import starts over.
+  const picked = pickedFileIdentity(file)
+  let mayResume = true
+  let resumedFrom: string | null = null
+  const startOverIfStale = async (error: unknown) => {
+    if (!resumedFrom || ctx.signal?.aborted || isNetworkFailure(error)) return false
+    mayResume = false
+    resumedFrom = null
+    if (picked) await forgetUploadResume(ctx.projectId, picked).catch(() => {})
+    return true
+  }
   const prepare = async () => {
-    if (ctx.mediaPictureUrl && !videoId) throw new Error("Enter a YouTube video link.")
-    if (file.size === 0) throw new Error(t("importExport.errors.emptyFile", { fileName: file.name }))
+    if (ctx.mediaPictureUrl && !videoId) throw new LocalizedError(t("importExport.errors.youTubeLinkNeeded"))
+    if (file.size === 0) throw new LocalizedError(t("importExport.errors.emptyFile", { fileName: file.name }))
     // AQU-1853: large media rides the multipart upload path, so the gate is
     // the whole-object ceiling, not the single-request one.
-    if (file.size > MAX_AUDIO_OBJECT_BYTES) throw new Error(mediaFileTooLargeMessage(file.name))
+    if (file.size > MAX_AUDIO_OBJECT_BYTES) throw new LocalizedError(mediaFileTooLargeMessage(file.name))
     // A file named like a video but holding no picture (a browser recording
     // is a sound-only .webm) comes in as audio, with no film (import map D#2).
     storedType = await importedMediaType(file, fileType)
@@ -2223,12 +2261,28 @@ export function createMediaFileCommit(
       ? await probeMediaDurationMs(file).catch(() => undefined) : undefined
     // AQU-2426: with no wording the recording comes in whole, one line over
     // its full length; nothing decodes it to look for pauses.
-    const { durationMs, specs } = ctx.mediaTextSource
+    const { durationMs, specs: timedSpecs } = ctx.mediaTextSource
       ? { durationMs: suppliedDuration, specs: createMediaCueSpecs(ctx.mediaTextSource.cues, suppliedDuration) }
       : await wholeRecordingSpecs(file)
+    const ext = (file.name.split(".").pop() || "bin").toLowerCase()
+
+    // AQU-2837: an earlier pick of this file that stopped mid-upload, with
+    // the same lines: carry on into its project file.
+    const resumeTag = mediaResumeTag(timedSpecs, Boolean(ctx.mediaTextSource))
+    if (mayResume && picked) {
+      const earlier = await findUploadResume(ctx.projectId, picked, ext, { tag: resumeTag }).catch(() => null)
+      if (earlier) {
+        fileId = earlier.fileId
+        resumedFrom = earlier.fileId
+      }
+    }
+    // Every id is made from the project file's id, so carrying on sends the
+    // very same import again (the server keeps one of each) instead of a
+    // second set of lines.
+    const specs = timedSpecs.map((s, i) => ({ ...s, cellId: uuidv5(`media-line:${i}`, fileId) }))
 
     const cells: BulkImportCell[] = specs.map((s, i) => ({
-      id: uuidv7(),
+      id: importCellEventId(fileId, i, s.cellId),
       cellId: s.cellId,
       anchorCellId: i === 0 ? null : specs[i - 1].cellId,
       value: file.name,
@@ -2243,7 +2297,7 @@ export function createMediaFileCommit(
       projectId: ctx.projectId,
       fileId,
       file: {
-        id: uuidv7(),
+        id: uuidv5("media-file.create", fileId),
         name: file.name,
         fileType: storedType,
         role: "source",
@@ -2272,11 +2326,10 @@ export function createMediaFileCommit(
     // Upload the media bytes ONCE, then attach the shared clip to each segment
     // cell with its trim window. Slot 'recording' is reused for the source clip;
     // a dedicated source-media slot is a later refinement.
-    const ext = (file.name.split(".").pop() || "bin").toLowerCase()
     const textArtifact = ctx.mediaTextSource?.artifact
     if (textArtifact) {
       await uploadSourceOriginal({
-        projectId: ctx.projectId, fileId, artifactId: uuidv7(),
+        projectId: ctx.projectId, fileId, artifactId: uuidv5("media-text-original", fileId),
         bytes: textArtifact.bytes, format: textArtifact.format,
         artifactName: textArtifact.name, memberPath: textArtifact.name,
         bindingRole: "source", profileId: `builtin:media-cues-${textArtifact.format}`,
@@ -2296,22 +2349,30 @@ export function createMediaFileCommit(
       artifactName: file.name,
       getSyncToken: (_p, f) => ctx.getToken(f),
       signal: ctx.signal,
+      ...(ctx.onMediaUpload ? { onProgress: ctx.onMediaUpload } : {}),
+      request: weakNetworkPartRequest,
+      resumeTag,
     })
+    // AQU-2837: Import and transcribe… reads the recording straight back to
+    // find its lines. It is on this device already: kept in the audio cache
+    // under its stored name, so it is never downloaded again (a film's
+    // gigabyte on a hotspot). Only what this device can decode is kept.
+    if (!ctx.mediaTextSource && ctx.mediaMode === "transcribe") await keepForTranscription(file, upload, durationMs)
     return { durationMs, specs, cells, upload }
   }
   let staged: ReturnType<typeof prepare> | null = null
   let inFlight: Promise<FileReference> | null = null
   let result: FileReference | null = null
-  return () => {
-    if (result) return Promise.resolve(result)
-    if (inFlight) return inFlight
-    inFlight = (async () => {
-      ctx.signal?.throwIfAborted()
-      if (!staged) staged = prepare().catch(error => {
-        staged = null
-        fileId = uuidv7()
-        throw error
-      })
+  /** A failed run: the next one stages afresh under a new project file. */
+  const reset = () => {
+    staged = null
+    fileId = uuidv7()
+    resumedFrom = null
+  }
+  const run = async (): Promise<FileReference> => {
+    ctx.signal?.throwIfAborted()
+    if (!staged) staged = prepare()
+    try {
       const { durationMs, specs, cells, upload } = await staged
       // Persist every attachment and reveal the staged file in one worker
       // transaction. If the response is lost after commit, publishStagedImport
@@ -2370,7 +2431,24 @@ export function createMediaFileCommit(
           ? { coreMediaUrl: pictureUrl ?? upload.url } : {}),
       }
       return result
-    })().finally(() => { inFlight = null })
+    } catch (error) {
+      // AQU-2837: carrying on into an earlier pick's project file failed for
+      // a reason other than the connection: that file is gone (the server
+      // refuses its lines). Start over cleanly, once, as a new file.
+      if (await startOverIfStale(error)) {
+        reset()
+        return run()
+      }
+      // A failed stage starts afresh next time; a failed publish keeps its
+      // staging and ids, and is sent again as it was.
+      if (!(await staged!.then(() => true, () => false))) reset()
+      throw error
+    }
+  }
+  return () => {
+    if (result) return Promise.resolve(result)
+    if (inFlight) return inFlight
+    inFlight = run().finally(() => { inFlight = null })
     return inFlight
   }
 }
@@ -2511,7 +2589,7 @@ export async function prepareParatextProject(
 ): Promise<ParatextPlan> {
   const project = await assembleParatextProject(entries)
   if (!project) {
-    throw new Error(t("importExport.errors.notAParatextProject"))
+    throw new LocalizedError(t("importExport.errors.notAParatextProject"))
   }
   const books: ParatextBookPlan[] = project.books.map((book) => {
     const { strings, duplicateRefs, structureFindings } = usfmSectionToStrings(book.rawSource, {

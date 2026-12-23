@@ -16,6 +16,8 @@ import { peekOutboxShared, subscribeToOutbox } from "@/lib/sync/outbox"
 import { isStructuralCell } from "@/lib/cells/structural"
 import { isHiddenCell } from "@/lib/cells/hidden"
 import { extractUsfmFootnotes, type ExtractedFootnote } from "@/lib/footnotes/extract"
+import { countLetteredFootnotes, countNumericFootnotes } from "@/lib/footnotes/marker-style-pref"
+import type { FootnoteMarkerStyle } from "@/lib/footnotes/types"
 import { sortByLens } from "@/lib/timeline/derive"
 import { splitLineOrigin } from "@/lib/timeline/user-line-origin"
 import type { OrderedBy, RuleWaiver } from "@/lib/parsers/types"
@@ -584,7 +586,8 @@ export class CellStore {
   }>()
   private fileProgressSnapshot: FileProgressResponse | null = null
   private sectionLabelById = new Map<string, string>()
-  private footnoteOffsets = new Map<string, { source: number; target: number }>()
+  private footnoteOffsets = new Map<string, { source: number; target: number; sourceLetter: number; targetLetter: number }>()
+  private fileTargetFootnoteStyle: FootnoteMarkerStyle | null = null
   private footnoteCache = new Map<string, {
     sourceText: string
     targetText: string
@@ -1117,9 +1120,14 @@ export class CellStore {
     return this.pendingProgressEventIds
   }
 
-  getFootnoteOffsets(cellId: string): { source: number; target: number } {
+  getFootnoteOffsets(cellId: string): { source: number; target: number; sourceLetter: number; targetLetter: number } {
     this.ensureDerivedIndexes()
-    return this.footnoteOffsets.get(cellId) ?? { source: 0, target: 0 }
+    return this.footnoteOffsets.get(cellId) ?? { source: 0, target: 0, sourceLetter: 0, targetLetter: 0 }
+  }
+
+  getFileTargetFootnoteStyle(): FootnoteMarkerStyle | null {
+    this.ensureDerivedIndexes()
+    return this.fileTargetFootnoteStyle
   }
 
   getCellFootnotes(cellId: string): CellFootnoteDetails {
@@ -1697,6 +1705,11 @@ export class CellStore {
     return this.removedCellIds.has(cellId)
   }
 
+  /** AQU-2503: the cells `wasRemoved` answers for, as they are now. */
+  getRemovedCellIds(): readonly string[] {
+    return [...this.removedCellIds]
+  }
+
   /**
    * AQU-1767 phase 2: a removal was undone (`source.cell.restore`), so the
    * cell is back in the file. Forget that it left — or writes made to it from
@@ -1938,13 +1951,15 @@ export class CellStore {
       ?? (pending?.targetLang === lane ? pending.value : undefined)
       ?? existing?.value ?? ""
     // Existing paired rows retain structure/validation. Their indexes depend
-    // only on filled status and numbered-footnote counts, not draft wording.
+    // only on filled status and numbered/lettered-footnote counts, not draft wording.
     const indexesUnchanged = existing && this.sourceById.has(cellId)
       && Boolean(previousValue.trim()) === Boolean(patch.value.trim())
       && countNumericFootnotes(existing.value) === countNumericFootnotes(patch.value)
+      && countLetteredFootnotes(existing.value) === countLetteredFootnotes(patch.value)
     const canUpdateProgress = !this.derivedIndexesDirty && this.indexById.has(cellId)
       && this.sourceById.has(cellId)
       && countNumericFootnotes(existing?.value ?? "") === countNumericFootnotes(patch.value)
+      && countLetteredFootnotes(existing?.value ?? "") === countLetteredFootnotes(patch.value)
     const seq = ++this.writeSeq
     const targetLang = this.ctx.lane ?? ""
     const authorship = this.optimisticAuthorship(cellId, targetLang, patch.value, existing)
@@ -2562,6 +2577,7 @@ export class CellStore {
       && navigationStartMs(previousSource, previousTarget) === navigationStartMs(source, target)
       && sameJsonData(previousSource.metadata ?? previousTarget.metadata ?? null, source.metadata ?? target.metadata ?? null)
       && countNumericFootnotes(previousTarget.value) === countNumericFootnotes(target.value)
+      && countLetteredFootnotes(previousTarget.value) === countLetteredFootnotes(target.value)
       && (() => {
         const pending = this.pendingOverlay.get(cellId)
         const overlay = this.optimisticEdits.get(targetOverlayKey(cellId, lane))?.value
@@ -2910,8 +2926,10 @@ export class CellStore {
     this.work.derivedIndexRebuilds++
     this.work.cellsWalked += this.order.length
     const navigation = this.buildNavigationIndex(this.order)
-    const footnoteOffsets = new Map<string, { source: number; target: number }>()
-    const countsByScope = new Map<string, { source: number; target: number }>()
+    const footnoteOffsets = new Map<string, { source: number; target: number; sourceLetter: number; targetLetter: number }>()
+    const countsByScope = new Map<string, { source: number; target: number; sourceLetter: number; targetLetter: number }>()
+    let fileTargetNumericNotes = 0
+    let fileTargetLetterNotes = 0
     const progressThreshold = Math.min(15, Math.max(1, this.ctx.requiredValidations))
     const emptyProgressCounts = (): ProgressCounts => ({
       totalCount: 0,
@@ -2987,10 +3005,16 @@ export class CellStore {
       if (counts) footnoteOffsets.set(id, { ...counts })
       const sourceNotes = countNumericFootnotes(source?.value ?? "")
       const targetNotes = countNumericFootnotes(target?.value ?? "")
-      if (sourceNotes || targetNotes) {
+      const sourceLetterNotes = countLetteredFootnotes(source?.value ?? "")
+      const targetLetterNotes = countLetteredFootnotes(target?.value ?? "")
+      fileTargetNumericNotes += targetNotes
+      fileTargetLetterNotes += targetLetterNotes
+      if (sourceNotes || targetNotes || sourceLetterNotes || targetLetterNotes) {
         countsByScope.set(scopeKey, {
           source: (counts?.source ?? 0) + sourceNotes,
           target: (counts?.target ?? 0) + targetNotes,
+          sourceLetter: (counts?.sourceLetter ?? 0) + sourceLetterNotes,
+          targetLetter: (counts?.targetLetter ?? 0) + targetLetterNotes,
         })
       }
     }
@@ -3009,6 +3033,11 @@ export class CellStore {
       [...navigation.milestoneByCellId].map(([cellId, milestone]) => [cellId, milestone.key]),
     )
     this.footnoteOffsets = footnoteOffsets
+    this.fileTargetFootnoteStyle = fileTargetLetterNotes > 0 && fileTargetLetterNotes >= fileTargetNumericNotes
+      ? "lettered"
+      : fileTargetNumericNotes > 0
+        ? "numbered"
+        : null
   }
 
   /** Health and target-text edits change progress, not milestone assignments.
@@ -4240,14 +4269,6 @@ function parseFootnoteChapterScope(value: string): string | null {
   const chapterOnly = value.match(/\b(\d+):\d+\b/)
   if (chapterOnly) return `chapter:${chapterOnly[1]}`
   return null
-}
-
-function countNumericFootnotes(text: string): number {
-  if (!text.includes("\\f")) return 0
-  return extractUsfmFootnotes(text).filter((footnote) => {
-    const caller = footnote.caller.trim()
-    return caller === "" || caller === "+" || caller === "-" || /^\d+$/.test(caller)
-  }).length
 }
 
 function roughBytes(value: string | null | undefined): number {

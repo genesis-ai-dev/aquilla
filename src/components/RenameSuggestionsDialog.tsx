@@ -7,6 +7,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import type { RenameSuggestion } from "@/lib/file-labeling/detect"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { ChangeArrow } from "@/components/ui/change-arrow"
 
 interface Props {
   open: boolean
@@ -50,9 +51,9 @@ export function RenameSuggestionsDialog({ open, onOpenChange, suggestions, onApp
                 />
                 <div className="flex-1 text-sm">
                   <div className="flex items-baseline gap-2">
-                    <span className="line-through text-muted-foreground">{s.currentName}</span>
-                    <span className="text-muted-foreground">→</span>
-                    <span className="font-medium">{s.suggestedName}</span>
+                    <span dir="auto" className="line-through text-muted-foreground">{s.currentName}</span>
+                    <ChangeArrow className="text-muted-foreground" />
+                    <span dir="auto" className="font-medium">{s.suggestedName}</span>
                   </div>
                   {s.suggestedCorpus && s.suggestedCorpus !== s.currentCorpus && (
                     <div className="text-xs text-muted-foreground">

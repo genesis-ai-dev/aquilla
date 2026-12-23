@@ -19,6 +19,7 @@ import { resolveCueCharacter, formatCueCharacter } from "@/lib/timeline/cue-char
 import { chipOverlaps } from "@/lib/timeline/lane-timing"
 import type { TimelineLayout } from "@/lib/timeline/layout"
 import type { TargetAudioItem } from "./TargetAudioLane"
+import type { PairingReadout } from "@/lib/dub/reference-lane"
 import { MediaTextHeader, TimelineTimingRow } from "./TimelineChipStrip"
 import { resolveEntryAudio, useClipAudioMissing } from "./useClipAudioMissing"
 
@@ -43,11 +44,14 @@ export interface TimelineCurrentChipProps {
   chipStripSlot: HTMLElement | null
   /** Everything the header shows that is not about the current chip. */
   header: Omit<MediaTextHeaderProps, "cell" | "castName" | "cameraState">
+  /** COMEANDSEE batch 1 (D2): on a Dub, "Heard 19" and its subtitles. */
+  pairingReadout?: (cellId: string) => PairingReadout | null
 }
 
 export function TimelineCurrentChip({
   cellIds, selectedId, setSelectedId, cells, audioCues, independentTextCells, links,
   audioFirst, targetItems, layout, audioByCellId, projectId, fileId, session, chipStripSlot, header,
+  pairingReadout,
 }: TimelineCurrentChipProps) {
   // 2026-08-07: the chip strip describes the CURRENT chip — an explicit
   // selection wins; with nothing selected it follows the cell the queue is
@@ -193,6 +197,11 @@ export function TimelineCurrentChip({
     session,
   })
 
+  const currentPairing = useMemo(
+    () => (currentCell && pairingReadout ? pairingReadout(currentCell.id) : null),
+    [currentCell, pairingReadout],
+  )
+
   const headerProps: MediaTextHeaderProps = {
     ...header,
     cell: currentCell,
@@ -206,7 +215,12 @@ export function TimelineCurrentChip({
           at its bottom edge. The wrapper is the row's `shrink-0`: it is chrome,
           and the panel's height belongs to the tracks. */}
       <div className="shrink-0">
-        <TimelineTimingRow cell={currentCell} chipStats={currentChipStats} audioMissing={audioMissing} />
+        <TimelineTimingRow
+          cell={currentCell}
+          chipStats={currentChipStats}
+          audioMissing={audioMissing}
+          pairing={currentPairing}
+        />
       </div>
       {/* The section label, the line's own context and the segment navigator
           head the TEXT column of the band below, opposite the Video header.

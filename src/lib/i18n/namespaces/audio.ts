@@ -8,6 +8,7 @@ export const audio = defineNamespace({
     // NewVoiceModal — create/edit a voice (TTS engine config, a ready-made
     // character, or a voice trained from a real person's recordings).
     "audio.newVoice.createLabel": "New voice",
+    "audio.voices.importCharacterSheet": "Import character sheet",
     "audio.newVoice.titleEdit": "Edit voice",
     "audio.newVoice.tabTts": "TTS voice",
     "audio.newVoice.tabClone": "Clone voice",
@@ -209,6 +210,15 @@ export const audio = defineNamespace({
     "audio.playbackBar.playbackSpeed": "Playback speed",
     "audio.playbackBar.unmute": "Unmute",
     "audio.playbackBar.mute": "Mute",
+    // Sam, Dec 7: the play bar's settings button (speed and "Play through").
+    "audio.playbackBar.playSettings": "Play settings",
+    "audio.playbackBar.speedBackToNormal": "Back to 1×",
+    "audio.playbackBar.playThroughChapters": "Play through chapters",
+    "audio.playbackBar.playThroughChaptersOn": "When a chapter ends, Play carries on into the next one.",
+    "audio.playbackBar.playThroughChaptersOff": "Play stops at the end of each chapter.",
+    "audio.playbackBar.playThroughMilestones": "Play through milestones",
+    "audio.playbackBar.playThroughMilestonesOn": "When a milestone ends, Play carries on into the next one.",
+    "audio.playbackBar.playThroughMilestonesOff": "Play stops at the end of each milestone.",
     // AQU-2434 (review, Nov 9): the speaker's tooltip, one whole sentence for
     // each thing it can silence. It was the verb above with English words
     // glued on after it, which no translation could reach. The two bare verbs
@@ -256,6 +266,10 @@ export const audio = defineNamespace({
     "audio.recordingModal.readAloudLabel": "Read aloud",
     "audio.recordingModal.editTextTooltip": "Edit this text",
     "audio.recordingModal.notTranslated": "not translated",
+    // COMEANDSEE slice 2 (board 81 C): a line with no text and none paired.
+    "audio.recordingModal.generateWith": "Generate with {voice}",
+    "audio.recordingModal.originPulled": "pulled from a reference",
+    "audio.recordingModal.originTrimmed": "pulled from a reference, then trimmed",
     "audio.recordingModal.countingHint": "Recording starts in…",
     "audio.recordingModal.countingGo": "GO",
     "audio.recordingModal.recordingStatus": "Recording",
@@ -305,20 +319,20 @@ export const audio = defineNamespace({
     "audio.recordingModal.lineCounterVeryShort":
       "{index} / {total} · window {seconds}s · very short",
     "audio.tts.voicedSeveral": plural({
-      one: "Voiced {count} heard line",
-      other: "Voiced {count} heard lines",
+      one: "Voiced {count} paired line",
+      other: "Voiced {count} paired lines",
     }),
     "audio.tts.voicedSeveralDetail":
-      "This subtitle is performed by several heard lines, so each one was given the whole subtitle. Trim them to fit.",
+      "This line is paired with several lines, so each one was given its whole text. Trim them to fit.",
     "audio.tts.mixedCharacters": plural({
-      one: "{count} heard line had more than one character",
-      other: "{count} heard lines had more than one character",
+      one: "{count} paired line had more than one character",
+      other: "{count} paired lines had more than one character",
     }),
     "audio.tts.mixedCharactersDetail":
       "Each was voiced as the character on its first line. Check them if the wrong voice would matter.",
     "audio.tts.siblingFailed": plural({
-      one: "{count} heard line could not be voiced",
-      other: "{count} heard lines could not be voiced",
+      one: "{count} paired line could not be voiced",
+      other: "{count} paired lines could not be voiced",
     }),
     "audio.tts.siblingFailedDetail":
       "The clip you played was saved. Delete it and press the button again to retry the rest.",
@@ -432,6 +446,8 @@ export const audio = defineNamespace({
     "audio.library.customEngineLabel": "Custom",
     "audio.library.trainingEngineLabel": "Training",
     "audio.library.trainingFailedLabel": "Training failed",
+    // AQU-3007: export a voice's settings to a .txt file.
+    "audio.library.exportSettings": "Export settings…",
 
     // A plain "Replace" button (GenerateOverwriteDialog, onboarding's saved
     // key, the Clone voice tab's clip).
@@ -478,6 +494,8 @@ export const audio = defineNamespace({
     // AQU-1681: hosted transcription allows 60 requests per 15 minutes; a
     // batch that reaches it waits and carries on by itself.
     "audio.bulkProgress.waitingForLimit": "Transcription limit reached, continuing at {time}",
+    // AQU-2836: the connection went; the batch goes on by itself when it is back.
+    "audio.bulkProgress.waitingForConnection": "Waiting for connection…",
     // AQU-2375: the end of a transcription run says how many rows landed and
     // how many did not, and a run a page reload stopped is carried on.
     "audio.transcribeRun.progressSections": plural({
@@ -539,6 +557,12 @@ export const audio = defineNamespace({
     }),
     "audio.lineWords.staysWhole": "It stays one line, with the words it has, until every minute is transcribed.",
     "audio.lineWords.stopping": "Stopping \"{name}\" after this minute…",
+    // AQU-2837: before the first minute is sent, the recording (often a
+    // film) is read: downloaded when it is not on this device, then decoded.
+    "audio.lineWords.reading": "Reading \"{name}\"…",
+    "audio.lineWords.readingBytes": "{received} of {total}",
+    "audio.lineWords.preparing": "Getting the sound ready…",
+    "audio.lineWords.readStopped": "Stopped. \"{name}\" is still one line.",
     "audio.lineWords.stopped": plural({
       one: "Stopped transcribing \"{name}\" — {done} of {count} minute done.",
       other: "Stopped transcribing \"{name}\" — {done} of {count} minutes done.",
@@ -906,6 +930,11 @@ export const audio = defineNamespace({
 
     // play-queue — multi-cell playback queue error, shown in VoicePlaybackBar.
     "audio.error.queueLoadFailed": "Audio failed to load",
+    // play-queue — AQU-2501: playback waited for part of a line that never
+    // arrived (or will not play), and carried on without it.
+    "audio.hold.skipped": "Part of {line} didn't load in time, so playback went on without it.",
+    "audio.hold.lineNumber": "line {n}",
+    "audio.hold.tapToHear": "Your device paused the sound. Press Play to carry on.",
 
     // transcribe.ts — guard-clause errors before a per-cell transcription
     // attempt starts, categorized and shown via CellTranscribeBadge.
@@ -1036,6 +1065,39 @@ export const audio = defineNamespace({
     "audio.transcribeBlock.creditsToday": "Your organization has reached today's AI limit, so transcription is off until it resets at midnight.",
     "audio.transcribeBlock.creditsWeek": "Your organization has reached this week's AI limit, so transcription is off until it resets next week.",
     "audio.transcribeBlock.splitFree": "Split at pauses is free and works now.",
+    // AQU-3025
+    "audio.tts.playGenerated": "Play generated voice ({voice})",
+    "audio.tts.generateAndPlay": "Generate & play ({voice} — {engine})",
+    "audio.tts.translateFirst": "Translate this line first to generate voice",
+    "audio.tts.downloadingModel": "Downloading voice model ({percent}%)…",
+    "audio.tts.loadingModel": "Loading voice model…",
+    "audio.tts.synthesizing": "Synthesizing speech…",
+    "audio.error.clipMissing": "This clip's audio is missing.",
+    "audio.attach.unplayable": "A {extension} file can't be played in a browser — convert it to .wav, .mp3, .m4a, .aac, .ogg, .opus, .flac or .webm first.",
+    "audio.attach.notAudio": "That doesn't look like an audio file — pick a .wav, .mp3, .m4a, .aac, .ogg, .opus, .flac or .webm.",
+    "audio.attach.tooLarge": "That file is {size} MB — the limit is {limit} MB. Pick a clip of just this line, or trim it first.",
+    "audio.attach.signIn": "Sign in to upload recordings",
+    "audio.attach.signInToJoin": "Sign in to join recordings",
+    "audio.recordingModal.takeTooLarge": "This take is {size} MB, over the {limit} MB upload limit. Record a shorter take, or switch the format to compressed.",
+    "audio.recordingModal.takeSaved": "{take} saved",
+    "audio.recordingModal.takeAdded": "{take} added",
+    "audio.takesStrip.numberedTake": "Take {number}",
+    "audio.takesStrip.numberedTakePiece": "Take {number} · {piece}",
+    "audio.provider.yourKeyBadge": "Your key",
+    "audio.provider.inworldBlurb": "Hosted Inworld TTS 2 and Flash — multilingual, with Voice Design.",
+    "audio.provider.geminiBlurb": "Highest quality, promptable; many languages.",
+    "audio.provider.geminiCaveat": "Needs your own Google AI key.",
+    "audio.provider.elevenLabsBlurb": "Expressive multilingual voices, cloning and speech-to-speech.",
+    "audio.provider.elevenLabsCaveat": "Needs your own ElevenLabs API key.",
+    "audio.provider.mmsBlurb": "Free, on-device; many languages.",
+    "audio.provider.mmsCaveat": "One model per language; may affect performance.",
+    "audio.aiError.openRouterKeyRequiredBody": "This server has no OpenRouter key for hosted AI. In Project settings → AI → AI model (advanced), switch the provider to Custom, choose OpenRouter, and paste your key. Your key is sent from this browser to OpenRouter and is not billed as Aquilla usage.",
+    "audio.aiError.inworldNotConfiguredBody": "This line uses Inworld TTS, not Gemini. Hosted TTS isn't wired on this server, so a Gemini API key will not fix it.",
+    "audio.aiError.inworldFailedBody": "Inworld TTS couldn't generate this line. This is not a Gemini key problem.",
+    "audio.aiError.voiceConvertNotConfiguredBody": "Voice conversion isn't set up on this server, so character and trained voices can't re-voice this line. This is not a Gemini key problem.",
+    "audio.aiError.voiceConvertFailedBody": "Voice conversion couldn't re-voice this line. This is not a Gemini key problem.",
+    "audio.aiError.signInGenerateBody": "Not signed in — sign in again to generate voice.",
+    "audio.aiError.signInChangeVoiceBody": "Not signed in — sign in again to change the voice.",
   },
   context: {
     _context: {
@@ -1062,6 +1124,7 @@ export const audio = defineNamespace({
           "the filled-star button in the voice editor's footer (no visible label). " +
           "Noun, not a verb.",
       },
+      "audio.voices.importCharacterSheet": { description: "Link-style button under 'New voice' in the Voices panel: imports a spreadsheet that says which character speaks each line (and whether the camera is on them), matched to the file's lines by time.", maxLength: 32 },
       "audio.newVoice.createLabel": {
         description:
           "Label meaning 'start creating a new voice'. Used twice with the same " +
@@ -1857,8 +1920,8 @@ export const audio = defineNamespace({
       },
       "audio.playbackBar.playbackSpeed": {
         description:
-          "Tooltip for the speed control button (labelled e.g. '1x', '1.5x') that " +
-          "opens a menu of playback speeds.",
+          "Label of the playback speed slider in the play bar's settings panel " +
+          "(and its accessible name).",
       },
       "audio.playbackBar.unmute": {
         description:
@@ -1869,6 +1932,38 @@ export const audio = defineNamespace({
         description:
           "Tooltip and accessible name for the volume button when audio is " +
           "currently audible (pressing it mutes).",
+      },
+      "audio.playbackBar.playSettings": {
+        description:
+          "Tooltip and accessible name of the play bar's settings button (a sliders " +
+          "icon). It opens a small panel with the playback speed and the 'Play through' switch.",
+      },
+      "audio.playbackBar.speedBackToNormal": {
+        description:
+          "Small link in the play settings panel, beside the speed, shown when the speed " +
+          "is not normal. It sets the playback speed back to normal (1×). Keep the '×'.",
+      },
+      "audio.playbackBar.playThroughChapters": {
+        description:
+          "Label of a switch in the play settings panel, on a book of the Bible: when on, " +
+          "playback continues from the end of one chapter into the next.",
+      },
+      "audio.playbackBar.playThroughChaptersOn": {
+        description: "Explanation under the 'Play through chapters' switch while it is on.",
+      },
+      "audio.playbackBar.playThroughChaptersOff": {
+        description: "Explanation under the 'Play through chapters' switch while it is off.",
+      },
+      "audio.playbackBar.playThroughMilestones": {
+        description:
+          "Label of a switch in the play settings panel, on a file divided into milestones " +
+          "(sections a person marks in the file): when on, playback continues from one milestone into the next.",
+      },
+      "audio.playbackBar.playThroughMilestonesOn": {
+        description: "Explanation under the 'Play through milestones' switch while it is on.",
+      },
+      "audio.playbackBar.playThroughMilestonesOff": {
+        description: "Explanation under the 'Play through milestones' switch while it is off.",
       },
       "audio.playbackBar.mutePlayback": {
         description:
@@ -2127,6 +2222,22 @@ export const audio = defineNamespace({
           "caption. Clicking it closes the recorder and puts the cursor in this line's " +
           "translation in the editor, so a mistake in the script can be fixed right away.",
       },
+      "audio.recordingModal.generateWith": {
+        description:
+          "Button beside Upload in the recording window: make this line's take with a synthetic voice instead " +
+          "of recording it, reading the text shown above.",
+        placeholders: { voice: "The voice's name, e.g. Hadi" },
+      },
+      "audio.recordingModal.originPulled": {
+        description:
+          "Small note under the text to read in the recording window: the line's own words were pulled (copied) " +
+          "from the paired lines of a reference file (another file shown beside this one) and not changed since.",
+      },
+      "audio.recordingModal.originTrimmed": {
+        description:
+          "Small note under the text to read in the recording window: the line's own words were pulled (copied) " +
+          "from the paired lines of a reference file and then edited, usually shortened to fit the line.",
+      },
       "audio.recordingModal.notTranslated": {
         description:
           "Italic placeholder shown instead of the read-aloud script when the line " +
@@ -2259,8 +2370,8 @@ export const audio = defineNamespace({
       "audio.tts.voicedSeveral": {
         description:
           "Toast title after one press of a line's voice button generated more " +
-          "than one clip, which happens when the subtitle is performed by " +
-          "several heard lines (about 8% of lines). Only one clip can be played " +
+          "than one clip, which happens when the line is paired with " +
+          "several lines of another file. Only one clip can be played " +
           "back, so without this the rest are invisible work. The count is how " +
           "many were actually written, not how many were attempted.",
         placeholders: { count: "How many clips were generated. Always 2 or more." },
@@ -2268,18 +2379,18 @@ export const audio = defineNamespace({
       "audio.tts.voicedSeveralDetail": {
         description:
           "Toast body for the above: why there is more than one clip, and what " +
-          "to do about it — each clip says the whole subtitle rather than just " +
+          "to do about it — each clip says the whole line rather than just " +
           "its own line's share, so they need trimming.",
       },
       "audio.tts.mixedCharacters": {
         description:
-          "Toast title after a bulk voice generation, when a heard line was " +
-          "performed by subtitle lines with DIFFERENT characters assigned. " +
-          "Measured on the client's own episode: 96 heard lines cover two or " +
-          "more subtitles, of which 5 disagree about the character. The run " +
+          "Toast title after a bulk voice generation, when a paired line was " +
+          "paired with lines of another file that have DIFFERENT characters assigned. " +
+          "Measured on a real episode: 96 such lines cover two or " +
+          "more lines, of which 5 disagree about the character. The run " +
           "generates in the first line's character (Sam's ruling) and reports " +
           "the rest here rather than silently choosing.",
-        placeholders: { count: "How many heard lines had disagreeing characters." },
+        placeholders: { count: "How many paired lines had disagreeing characters." },
       },
       "audio.tts.mixedCharactersDetail": {
         description:
@@ -2289,11 +2400,11 @@ export const audio = defineNamespace({
       "audio.tts.siblingFailed": {
         description:
           "Error toast after one press of a line's voice button, when the " +
-          "subtitle is performed by several heard lines and some of the extra " +
+          "line is paired with several lines of another file and some of the extra " +
           "clips failed to generate. The primary clip succeeded (the user just " +
           "heard it), so without this the failure is invisible and those lines " +
-          "stay silent in the dub.",
-        placeholders: { count: "How many heard lines failed." },
+          "stay silent.",
+        placeholders: { count: "How many paired lines failed." },
       },
       "audio.tts.siblingFailedDetail": {
         description:
@@ -3059,6 +3170,18 @@ export const audio = defineNamespace({
         description:
           "Progress toast title right after someone pressed Cancel on a recording that is " +
           "being transcribed a minute at a time. The minute already sent finishes, then it stops.",
+        placeholders: { name: "The recording's file name." },
+      },
+      "audio.lineWords.reading": {
+        description: "Progress toast title while a recording (often a film) is downloaded and prepared, before it is transcribed.",
+        placeholders: { name: "The recording's file name." },
+      },
+      "audio.lineWords.readingBytes": {
+        description: "Under that toast title: how much of the recording has been downloaded.",
+        placeholders: { received: "Amount downloaded, already formatted with its unit (e.g. 12.0 MB).", total: "The recording's size, already formatted with its unit." },
+      },
+      "audio.lineWords.readStopped": {
+        description: "Toast after someone pressed Cancel while the recording was still being read: nothing was transcribed and it was not split.",
         placeholders: { name: "The recording's file name." },
       },
       "audio.lineWords.stopped": {
@@ -4008,6 +4131,27 @@ export const audio = defineNamespace({
           "Internal error message on a thrown AudioError when both the streamed " +
           "playback URL and the full-bytes fallback fail to play.",
       },
+      "audio.hold.skipped": {
+        description:
+          "Toast after timeline playback waited about six seconds for part of a line " +
+          "(its take, a take on another track, or the original recording under it) " +
+          "that did not arrive, and then carried on without it. {line} is the line's " +
+          "own label (for example a verse reference) or audio.hold.lineNumber.",
+        placeholders: { line: "The line's own label, e.g. 'Ruth 1:8', or 'line 12' (audio.hold.lineNumber)." },
+      },
+      "audio.hold.lineNumber": {
+        description:
+          "How a line is named inside audio.hold.skipped when it has no label of its " +
+          "own: the number the editor's table shows for it (or its position in the " +
+          "file, counting from 1). Lowercase, mid-sentence.",
+        placeholders: { n: "The number the table shows for the line, e.g. '12' (or its position, counting from 1)." },
+      },
+      "audio.hold.tapToHear": {
+        description:
+          "Toast when the device stopped the app's sound (a phone call, the tab " +
+          "sent to the background) and timeline playback is waiting: pressing Play " +
+          "lets the browser start the sound again.",
+      },
       "audio.error.queueLoadFailed": {
         description:
           "Error status message for the multi-cell playback queue (play-queue.ts) " +
@@ -4392,6 +4536,39 @@ export const audio = defineNamespace({
       "audio.transcribeBlock.creditsToday": { description: "Why no one can transcribe right now: the organization used its AI credits for today." },
       "audio.transcribeBlock.creditsWeek": { description: "Why no one can transcribe right now: the organization used its AI credits for this week." },
       "audio.transcribeBlock.splitFree": { description: "Added after the reason transcription isn't available, where 'Split at pauses' is offered beside it." },
+      // AQU-3025
+      "audio.tts.playGenerated": { description: "Tooltip and screen-reader name of the speaker button on a line that already has generated audio. Imperative.", placeholders: { voice: "Name of the voice." } },
+      "audio.tts.generateAndPlay": { description: "Tooltip and screen-reader name of the speaker button on a line with no generated audio yet: it makes the audio, then plays it. Imperative.", placeholders: { voice: "Name of the voice.", engine: "Name of the voice engine, e.g. Inworld. Not translated." } },
+      "audio.tts.translateFirst": { description: "Why the speaker button is greyed out: the line has no translation to read aloud." },
+      "audio.tts.downloadingModel": { description: "The speaker button's tooltip while an on-device voice model downloads.", placeholders: { percent: "Whole-number percentage downloaded so far." } },
+      "audio.tts.loadingModel": { description: "The speaker button's tooltip while the voice model loads and no percentage is known." },
+      "audio.tts.synthesizing": { description: "The speaker button's tooltip while the audio is being generated." },
+      "audio.error.clipMissing": { description: "Shown on a take or its timeline chip when the sound file cannot be found on the server, so nothing plays." },
+      "audio.attach.unplayable": { description: "Error after picking an audio file no browser can play. Keep the list of file extensions as it is.", placeholders: { extension: "The picked file's extension with its dot, e.g. .wma." } },
+      "audio.attach.notAudio": { description: "Error after picking a file that is not audio. Keep the list of file extensions as it is." },
+      "audio.attach.tooLarge": { description: "Error after picking an audio file that is too large for one line.", placeholders: { size: "Size of the picked file in megabytes.", limit: "Largest size allowed in megabytes." } },
+      "audio.attach.signIn": { description: "Error when a signed-out person uploads an audio file to a line." },
+      "audio.attach.signInToJoin": { description: "Error when a signed-out person joins the pieces of a split take back into one." },
+      "audio.recordingModal.takeTooLarge": { description: "Error in the recording window when a finished take is too large to save. The format is the recording-quality setting in the same window.", placeholders: { size: "Size of the take in megabytes.", limit: "Largest size allowed in megabytes." } },
+      "audio.recordingModal.takeSaved": { description: "Short confirmation in the recording window after a recorded take is saved, e.g. 'Take 3 saved'.", placeholders: { take: "The take's name, e.g. 'Take 3'." } },
+      "audio.recordingModal.takeAdded": { description: "Short confirmation in the recording window after an uploaded audio file becomes a take, e.g. 'Take 3 added'.", placeholders: { take: "The take's name, e.g. 'Take 3'." } },
+      "audio.takesStrip.numberedTake": { description: "Name the app gives a take that nobody has renamed. A take is one recorded or generated audio attempt for a line.", placeholders: { number: "The take's number on its line." } },
+      "audio.takesStrip.numberedTakePiece": { description: "Name the app gives one piece of a take that was split, e.g. 'Take 3 · 2'.", placeholders: { number: "The take's number on its line.", piece: "The piece's place in the take, counted from 1." } },
+      "audio.provider.yourKeyBadge": { description: "Badge on a voice engine's card: it runs on the person's own API key.", maxLength: 16 },
+      "audio.provider.inworldBlurb": { description: "One-line description on the Inworld voice engine's card. Inworld TTS 2, Flash and Voice Design are product names." },
+      "audio.provider.geminiBlurb": { description: "One-line description on the Gemini voice engine's card. 'Promptable' means the delivery can be directed with written instructions." },
+      "audio.provider.geminiCaveat": { description: "Small print under that description." },
+      "audio.provider.elevenLabsBlurb": { description: "One-line description on the ElevenLabs voice engine's card. Speech-to-speech means changing the voice of an existing recording." },
+      "audio.provider.elevenLabsCaveat": { description: "Small print under that description." },
+      "audio.provider.mmsBlurb": { description: "One-line description on the MMS voice engine's card. It runs on the person's own computer." },
+      "audio.provider.mmsCaveat": { description: "Small print under that description: each language is a separate download, and running it can slow the computer." },
+      "audio.aiError.openRouterKeyRequiredBody": { description: "What to do when AI drafting has no key, under the title audio.aiError.openRouterKeyRequiredTitle. Use the same words for the settings names as the settings screens do." },
+      "audio.aiError.inworldNotConfiguredBody": { description: "Explains why voice generation cannot run, under the title audio.aiError.inworldNotConfiguredTitle. TTS is text-to-speech." },
+      "audio.aiError.inworldFailedBody": { description: "Explains a failed voice generation, under the title audio.aiError.inworldFailedTitle." },
+      "audio.aiError.voiceConvertNotConfiguredBody": { description: "Explains why a recording cannot be changed to another voice, under the title audio.aiError.voiceConvertNotConfiguredTitle." },
+      "audio.aiError.voiceConvertFailedBody": { description: "Explains a failed change of voice, under the title audio.aiError.voiceConvertFailedTitle." },
+      "audio.aiError.signInGenerateBody": { description: "What to do when generating a voice failed because the session ended." },
+      "audio.aiError.signInChangeVoiceBody": { description: "What to do when changing a take's voice failed because the session ended." },
     },
   },
   surfaces: [

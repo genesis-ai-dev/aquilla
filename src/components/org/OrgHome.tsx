@@ -4,8 +4,7 @@ import { ATTENTION_PROJECT_SORT } from "@/lib/org/project-list-sort"
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom"
 import { type ColumnDef } from "@tanstack/react-table"
 import { AppShell } from "@/components/AppShell"
-import { LoadingOverlay } from "@/components/ui/loading-overlay"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
+import { LoadingTemplate } from "@/components/ui/loading-overlay"
 import { OrgSidebar } from "./OrgSidebar"
 import { OrgBreadcrumb } from "./OrgBreadcrumb"
 import { useActiveOrg } from "@/context/OrgContext"
@@ -19,7 +18,7 @@ import { portfolioActivityStatus, portfolioAttentionReasons } from "@/lib/projec
 import { listMyPendingInvites, type MyPendingInvite } from "@/lib/sync/invites"
 import { roleDisplayText } from "@/lib/frontier/roles"
 import { RoleLabel } from "@/components/RoleLabel"
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { OrgCreateDialog } from "./OrgCreateDialog"
 import { ProjectStatusFilter } from "./ProjectStatusFilter"
@@ -37,6 +36,7 @@ import { ADMIN_TABLE_CLASS, ADMIN_TABLE_SECTION_CONTENT, ADMIN_TABLE_SECTION_HEA
 import { cn } from "@/lib/utils"
 import { Search, Building2, AlertTriangle } from "lucide-react"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import { SignedOutWorkspace } from "./SignedOutWorkspace"
 import { progressPercentOfFraction } from "@/lib/progress/progress-percent"
@@ -45,25 +45,10 @@ import { progressPercentOfFraction } from "@/lib/progress/progress-percent"
 const PANEL_MAX_H =
   "h-[clamp(14rem,calc(100dvh-22rem),28rem)]"
 
-/**
- * The real chrome with one cursor per region: the sidebar prints its entries
- * as each permission lands, the breadcrumb holds the org's place, and the
- * body shows one cursor where the dashboard will start.
- */
 // The sidebar and breadcrumb (which hold the org picker) stay live while the
 // dashboard data loads: only the page body is the inert loading template, so
 // the user can jump straight into one org without waiting on the all-orgs
 // rollup.
-function OrgHomeLoadingTemplate() {
-  return (
-    <div data-testid="org-home-loading-template" className="h-full">
-      <Page size="wide">
-        <LoadingCursor className="text-xl" />
-      </Page>
-    </div>
-  )
-}
-
 function OrgHomeLoadingShell({ label }: { label: string }) {
   return (
     <AppShell
@@ -71,9 +56,7 @@ function OrgHomeLoadingShell({ label }: { label: string }) {
       header={<OrgBreadcrumb section="Overview" isProjectsLanding />}
       statusBar={null}
       main={
-        <LoadingOverlay label={label} data-testid="org-home-loading">
-          <OrgHomeLoadingTemplate />
-        </LoadingOverlay>
+        <LoadingTemplate label={label} className="h-full" data-testid="org-home-loading" />
       }
     />
   )
@@ -136,7 +119,7 @@ function useOrgSummaryColumns(): ColumnDef<OrgPortfolioSummary>[] {
         ),
         meta: { className: "min-w-[12rem]" },
         cell: ({ row }) => (
-          <OrgWithAvatar name={orgDisplayName(row.original.org)} size="xs" className="max-w-full" />
+          <OrgWithAvatar name={orgDisplayName(row.original.org)} imageUrl={row.original.org.imageUrl} size="xs" className="max-w-full" />
         ),
       },
       {
@@ -162,7 +145,7 @@ function useOrgSummaryColumns(): ColumnDef<OrgPortfolioSummary>[] {
         ),
         meta: { align: "right", className: "w-[5.5rem]" },
         cell: ({ row }) => (
-          <div className="text-right tabular-nums">{row.original.projectCount}</div>
+          <div className="text-end tabular-nums">{row.original.projectCount}</div>
         ),
       },
     ],
@@ -185,6 +168,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
   sessionState: ReturnType<typeof useFrontierSession>
 }) {
   const { t } = useI18n()
+  const format = useFormat()
   const { isAdmin, loading: adminLoading } = usePlatformAdmin()
   const orgSummaryColumns = useOrgSummaryColumns()
   const {
@@ -288,7 +272,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
           if (err instanceof UserError && err.category === "session-expired") {
             void notifySessionExpiredIfCurrent(jwt)
           }
-          setError(err instanceof Error ? err.message : String(err))
+          setError(errorText(err))
         }
       })
       .finally(() => {
@@ -323,7 +307,6 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
     )
   }
 
-  const workspaceLabel = "All organizations"
   const orgShellLoading = sessionLoading || orgLoading || accessibleProjectsLoading
 
   // Keep cold-start data atomic while preserving the destination's geometry.
@@ -471,7 +454,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
         overdueCount: row?.overdueCount ?? 0,
       }
     })
-    .sort((a, b) => orgDisplayName(a.org).localeCompare(orgDisplayName(b.org)))
+    .sort((a, b) => format.compare(orgDisplayName(a.org), orgDisplayName(b.org)))
 
   function openOrg(orgId: number) {
     setActiveOrg(orgId)
@@ -504,7 +487,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
       statusBar={null}
       main={
         <Page size="wide">
-          <PageHeader title={workspaceLabel} inset={false} />
+          <PageHeader title={t("org.breadcrumb.allOrganizations")} inset={false} />
           <div className="space-y-6">
               {/* AQU-326: received invites — the user has been invited but
                   hasn't accepted yet. Without this, an invite whose email/link
@@ -527,7 +510,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
                           <p className="text-xs text-muted-foreground">
                             {t("org.orgHome.pendingInvitations.invitedByAs", { username: inv.createdBy })}{" "}
                             <RoleLabel name={inv.role.name} />
-                            {inv.expiresAt ? ` · expires ${new Date(inv.expiresAt).toLocaleDateString()}` : ""}
+                            {inv.expiresAt ? ` · ${t("common.expiresOn", { date: format.date(inv.expiresAt) })}` : ""}
                           </p>
                         </div>
                         <Link
@@ -555,8 +538,8 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
               <div className={STAT_TILE_GRID} aria-busy={!summaryReady}>
                 <StatTile label={t("org.orgHome.organizations")} value={orgs.length} />
                 <StatTile label={t("nav.projects")} value={showSummary ? rollup.projectCount : "—"} />
-                <StatTile label={t("org.orgHome.avgTranslated")} value={showSummary ? `${progressPercentOfFraction(avgTranslatedPct)}%` : "—"} />
-                <StatTile label={t("org.orgHome.avgValidated")} value={showSummary ? `${progressPercentOfFraction(avgValidatedPct)}%` : "—"} />
+                <StatTile label={t("org.orgHome.avgTranslated")} value={showSummary ? format.percent(progressPercentOfFraction(avgTranslatedPct) / 100) : "—"} />
+                <StatTile label={t("org.orgHome.avgValidated")} value={showSummary ? format.percent(progressPercentOfFraction(avgValidatedPct) / 100) : "—"} />
                 <StatTile label={t("org.orgHome.stalled")} value={showSummary ? stalledCount : "—"} />
                 <StatTile
                   label={t("org.orgHome.overdue")}

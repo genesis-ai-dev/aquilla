@@ -22,6 +22,7 @@ export const onboarding = defineNamespace({
     "onboarding.connect.approved": "Access approved. Return to your agent to finish connecting. You can revoke access at any time.",
     "onboarding.connect.handoff": "Agent still waiting? Paste this message into its chat. It contains no secrets.",
     "onboarding.connect.handoffCopy": "Copy message",
+    "onboarding.connect.handoffFailed": "Could not copy. Select and copy the message above.",
     "onboarding.connect.handoffCopied": "Copied",
     "onboarding.connect.denied": "Access denied. Your agent receives no credential.",
     "onboarding.connect.manage": "Manage agent access",
@@ -65,6 +66,7 @@ export const onboarding = defineNamespace({
     "onboarding.oauth.organizations": "Organizations",
     "onboarding.oauth.allOrganizations": "All current organizations",
     "onboarding.oauth.scopeHint": "Only organizations where you have maintainer access or higher appear here. Access includes their current and future projects. Organizations you join later require a new connection.",
+    "onboarding.oauth.expiry": "Access expires in 90 days. Reconnect from the app to continue using it. You can revoke the token in Preferences → API tokens.",
     "onboarding.oauth.validation": "Saving a change does not mark it as human-validated. Reviewers validate each translation version on its own.",
     "onboarding.oauth.approve": "Allow access",
     "onboarding.oauth.redirecting": "Returning you to {host}…",
@@ -80,7 +82,7 @@ export const onboarding = defineNamespace({
     // (expiry, audit, attribution) and the fact that it includes WRITES.
     "onboarding.oauth.supportAccessLegend": "Support access",
     "onboarding.oauth.supportAccessLabel": "Connect for support work",
-    "onboarding.oauth.supportAccessHint": "Read and change any organization and project, including ones you are not a member of, so you can look at what a customer is asking about and fix it. It expires with your current admin session, every organization and project you open is recorded in the admin audit log, and anything you change is shown to that organization's own members as done by a platform admin.",
+    "onboarding.oauth.supportAccessHint": "Read and change any organization and project, including ones you are not a member of, so you can look at what a customer is asking about and fix it. Support access has a separate, shorter time limit that starts when the app collects the token. When it ends, the token retains only your ordinary access. Every organization and project you open is recorded in the admin audit log, and anything you change is shown to that organization's own members as done by a platform admin.",
     "onboarding.oauth.supportAccessReplacesOrgs": "Support access covers every organization, so there is nothing to select here.",
 
     // — Shared small words reused across this namespace's own surfaces ———————
@@ -141,6 +143,14 @@ export const onboarding = defineNamespace({
 
     // — WelcomeStep —
     "onboarding.step.welcome.getStarted": "Get started",
+    "onboarding.step.welcome.headline": "Welcome to {brand}",
+    "onboarding.step.welcome.subheadAquilla":
+      "Translators, lifted — the steering system your team can live in.",
+    "onboarding.step.welcome.subheadCodex": "The translation steering system your team can live in.",
+    "onboarding.step.welcome.subheadHoneycomb":
+      "Translation is human work. This is where that work happens.",
+    "onboarding.step.welcome.subheadContext":
+      "Every translation decision is a context decision. We make that explicit.",
 
     // — PrivacyStep —
     "onboarding.step.privacy.heading": "Help us improve",
@@ -543,6 +553,7 @@ export const onboarding = defineNamespace({
       "Connecting an agent? \"Connect an AI agent\" above is safer: the agent gets its own credential directly and the token never passes through you.",
     "onboarding.apiTokens.agentHandoffHint":
       "Handing this to an agent? Copy the token wrapped in a ready-to-paste prompt that sends the agent to the API's self-describing endpoint to learn what it can do, and spells out this token's {mode} mode.",
+    "onboarding.apiTokens.copyFailed": "Could not copy. Select and copy the token above before closing this window.",
     "onboarding.apiTokens.copyAgentInstructions": "Copy agent instructions",
     "onboarding.apiTokens.agentInstructionsDialogTitle": "Instructions for your agent",
     "onboarding.apiTokens.agentInstructionsBody":
@@ -563,6 +574,9 @@ export const onboarding = defineNamespace({
     "onboarding.apiTokens.accessWriteDescription":
       "the agent can also propose and apply changes, subject to the mode below.",
     "onboarding.apiTokens.accessReadBadge": "Read-only",
+    "onboarding.apiTokens.identityBadge": "Translator names visible",
+    "onboarding.apiTokens.creationBadge": "Can create projects automatically",
+    "onboarding.apiTokens.mintUnconfirmed": "Token creation could not be confirmed. Check your token list before trying again. Revoke any new token you couldn't copy.",
     "onboarding.apiTokens.connectedAppBadge": "Connected app",
     "onboarding.apiTokens.modeNotApplicable":
       "Mode only applies to a token that can write. A read-only token has nothing to approve.",
@@ -576,6 +590,19 @@ export const onboarding = defineNamespace({
     "onboarding.apiTokens.orgPlaceholder": "No organization (personal)",
     "onboarding.apiTokens.orgHint": "Only orgs where you're at least a contributor are listed.",
     "onboarding.apiTokens.projectPlaceholder": "No project (org-wide)",
+    "onboarding.apiTokens.retryFailed": "An app tried to use expired API token {prefix}… and the request failed.",
+    "onboarding.apiTokens.justExpired": "API token {prefix}… has expired.",
+    "onboarding.apiTokens.multipleUpcoming": "{count} API tokens are expiring soon. The next expires on {date}.",
+    "onboarding.apiTokens.multipleExpired": "You have expired API tokens.",
+    "onboarding.apiTokens.replace": "Choose New token and replace any expired tokens still in use.",
+    "onboarding.apiTokens.reconnect": "Reconnect affected agents from their apps.",
+    "onboarding.apiTokens.acknowledge": "Hide reminder until expiry",
+    "onboarding.apiTokens.resume": "Show reminder again",
+    "onboarding.apiTokens.noticeFailed": "Could not save your reminder preference. Please try again.",
+    "onboarding.apiTokens.personalReminder": "API token {prefix}… expires on {date}. Replace it in your integrations before then.",
+    "onboarding.apiTokens.oauthReminder": "Agent token {prefix}… expires on {date}. Reconnect your agent to keep using it.",
+    "onboarding.apiTokens.manage": "Manage API tokens",
+    "onboarding.apiTokens.noExpiryWarning": "This token never expires. Anyone who gets it can use its permissions until you revoke it or reset your password. Choose an expiry date to limit this risk.",
     "onboarding.apiTokens.expiryLabel": "Expiry",
     // AQU-1180 — the mint screen has to say in plain words what turning this on
     // exposes, because the people exposed are not the person clicking.
@@ -654,6 +681,25 @@ export const onboarding = defineNamespace({
       "onboarding.step.ready.description": {
         description: "Confirmation sentence on the final onboarding step, naming the project just created.",
         placeholders: { projectName: "The new project's name, as entered by the user. Not translated." },
+      },
+      "onboarding.step.welcome.headline": {
+        description: "Heading of the first sign-up step.",
+        placeholders: {
+          brand: "The product's name, not translated.",
+        },
+      },
+      "onboarding.step.welcome.subheadAquilla": {
+        description:
+          "Tagline under 'Welcome to Aquilla' on the first sign-up step. Aquilla means eagle, hence 'lifted'.",
+      },
+      "onboarding.step.welcome.subheadCodex": {
+        description: "Tagline under 'Welcome to Codex' on the first sign-up step.",
+      },
+      "onboarding.step.welcome.subheadHoneycomb": {
+        description: "Tagline under 'Welcome to Honeycomb Studio' on the first sign-up step.",
+      },
+      "onboarding.step.welcome.subheadContext": {
+        description: "Tagline under 'Welcome to Context Studio' on the first sign-up step.",
       },
       "onboarding.checklist.drawer.progress": {
         description:
@@ -805,6 +851,51 @@ export const onboarding = defineNamespace({
         description:
           "Error when the user revokes a waiting agent connection that was already picked up or has expired. 'Your tokens' is the heading of the token list on the same page.",
       },
+      "onboarding.apiTokens.retryFailed": {
+        description: "Shown after a failed request reopens a dismissed expiry notice.",
+        placeholders: { prefix: "First characters of the token. Do not translate." },
+      },
+      "onboarding.apiTokens.justExpired": {
+        description: "Banner shown once a token has expired.",
+        placeholders: { prefix: "First characters of the token. Do not translate." },
+      },
+      "onboarding.apiTokens.multipleUpcoming": {
+        description: "One banner for two or more API tokens nearing expiry.",
+        placeholders: { count: "Number of tokens.", date: "Localized date and time of the first expiry." },
+      },
+      "onboarding.apiTokens.multipleExpired": {
+        description: "Single notice covering several expired tokens.",
+      },
+      "onboarding.apiTokens.replace": {
+        description: "Instructions for replacing personal API tokens in settings.",
+      },
+      "onboarding.apiTokens.reconnect": {
+        description: "OAuth recovery instructions for the token owner.",
+      },
+      "onboarding.apiTokens.acknowledge": {
+        description: "Button to hide an advance warning across devices.",
+      },
+      "onboarding.apiTokens.resume": {
+        description: "Button to restore an advance warning.",
+      },
+      "onboarding.apiTokens.copyFailed": { description: "Manual fallback if copying a new, one-time API token fails." },
+      "onboarding.apiTokens.noticeFailed": {
+        description: "Error saving a token reminder dismissal.",
+      },
+      "onboarding.apiTokens.personalReminder": {
+        description: "Banner for the owner of an expiring personal API token.",
+        placeholders: { prefix: "First characters of the token. Do not translate.", date: "Localized expiry date and time." },
+      },
+      "onboarding.apiTokens.oauthReminder": {
+        description: "Banner telling the user to reconnect an agent with an expiring OAuth token.",
+        placeholders: { prefix: "First characters of the token. Do not translate.", date: "Localized expiry date and time." },
+      },
+      "onboarding.apiTokens.manage": {
+        description: "Link from an expiry reminder to API token preferences.",
+      },
+      "onboarding.apiTokens.noExpiryWarning": {
+        description: "Security warning shown only when creating a personal API token without an expiry date.",
+      },
       "onboarding.apiTokens.revokeWarning": {
         description:
           "Confirmation-dialog warning when revoking an API token. Rendered immediately after the bold token name, so it starts with the parenthesised prefix.",
@@ -866,6 +957,9 @@ export const onboarding = defineNamespace({
       },
       "onboarding.oauth.scopeHint": {
         description: "Consent note explaining the maintainer permission floor, access to future projects in selected organizations, and a new grant for later organizations.",
+      },
+      "onboarding.oauth.expiry": {
+        description: "Shown before approving a regular OAuth connection. Support access has a separate, shorter limit.",
       },
       "onboarding.oauth.validation": {
         description: "Consent note distinguishing saving a change from human linguistic validation of a specific translation version.",

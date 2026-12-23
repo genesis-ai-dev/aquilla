@@ -74,7 +74,8 @@ CREATE TABLE organizations (
     created_at    TIMESTAMPTZ DEFAULT now(),
     updated_at    TIMESTAMPTZ DEFAULT now(),
     legacy_uuid   TEXT,
-    billing_scope TEXT CHECK (billing_scope IN ('personal', 'team'))
+    billing_scope TEXT CHECK (billing_scope IN ('personal', 'team')),
+    image_key     TEXT
 );
 
 CREATE TABLE org_members (
@@ -969,6 +970,11 @@ CREATE TABLE cells (
     -- and survives both. Nothing is deleted — text, translations, recordings,
     -- comments and validations all come back untouched on show.
     hidden_at         BIGINT,
+    -- COMEANDSEE slice 2 (migration 0221): on a Dub line, the exact text the
+    -- last Pull linked text put there (`pulled_from.text` on the commit).
+    -- Cleared when the line is emptied; kept across a person's edits, so the
+    -- app can tell "the subtitle changed" from "you edited it". NULL elsewhere.
+    pulled_text       TEXT,
     -- Replaces SQLite FTS5. Maintained automatically; no triggers needed.
     value_tsv         tsvector GENERATED ALWAYS AS (to_tsvector('simple', value)) STORED,
     -- Identity is lane_id (AQU-1420). The projection target_lang column was
@@ -1990,6 +1996,11 @@ CREATE TABLE IF NOT EXISTS api_credentials (
     project_id   TEXT,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at   TIMESTAMPTZ,
+    acknowledged_at TIMESTAMPTZ,
+    advance_dismissed_days SMALLINT,
+    expiry_dismissed_at TIMESTAMPTZ,
+    expiry_failed_at TIMESTAMPTZ,
+    reminder_days SMALLINT,
     last_used_at TIMESTAMPTZ,
     revoked_at   TIMESTAMPTZ,
     -- AQU-1180 (0091): opt-IN human identity. Default false — an agent token
@@ -2016,6 +2027,17 @@ CREATE TABLE IF NOT EXISTS api_credentials (
     CONSTRAINT api_credentials_org_ids_array CHECK (org_ids IS NULL OR
       (jsonb_typeof(org_ids) = 'array' AND org_id IS NULL AND project_id IS NULL))
 );
+-- One delivery lease and daily dismissal per token owner, independent of
+-- how many tokens are due. Calendar dates use UTC.
+CREATE TABLE IF NOT EXISTS token_reminder_state (
+    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    sent_on DATE,
+    retry_at TIMESTAMPTZ,
+    dismissed_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_credentials_reminders ON api_credentials(expires_at)
+  WHERE revoked_at IS NULL AND expires_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_api_credentials_user ON api_credentials(user_id);
 CREATE INDEX IF NOT EXISTS idx_api_credentials_token_hash ON api_credentials(token_hash);
 

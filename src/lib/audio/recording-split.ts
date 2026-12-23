@@ -34,6 +34,9 @@ export interface LineAudio {
   /** Its stretch, ms on the recording's clock. */
   lo: number
   hi: number
+  /** The whole recording's length, ms, when known (AQU-2835: the decode's
+   *  memory check needs it for an m4a, mp4 or webm). */
+  clipDurationMs?: number
 }
 
 function clipKey(url: string): { key: string; audioId: string; ext: string } | null {
@@ -46,15 +49,31 @@ export function canReadLineAudio(url: string | undefined | null): boolean {
   return Boolean(url && clipKey(url))
 }
 
+/** AQU-2837: how reading a recording is going, for a long one's toast. */
+export interface LinePcmLoading {
+  /** Cancel: the download stops. */
+  signal?: AbortSignal
+  /** "download": bytes so far (only when it is not on this device);
+   *  "decode": the bytes are here and being made ready. */
+  onStage?: (stage: "download" | "decode", received?: number, total?: number | null) => void
+}
+
 /** The line's stretch as 16 kHz mono PCM. */
-export async function loadLinePcm(line: LineAudio, session: FrontierSession | null): Promise<Float32Array> {
+export async function loadLinePcm(line: LineAudio, session: FrontierSession | null, loading: LinePcmLoading = {}): Promise<Float32Array> {
   const clip = clipKey(line.url)
   if (!clip) throw new Error("This recording can't be read here.")
   return sharedClipWindow(
     clip.key,
     { trimStartMs: line.lo, trimEndMs: line.hi },
-    () => readClipBytes({ projectId: line.projectId, fileId: line.fileId, audioId: clip.audioId, ext: clip.ext, session }),
-    (whole) => decodeSharedClipPcm(whole, (bytes) => audioBytesToWhisperPcm(bytes)),
+    () => readClipBytes({
+      projectId: line.projectId, fileId: line.fileId, audioId: clip.audioId, ext: clip.ext, session,
+      ...(loading.signal ? { signal: loading.signal } : {}),
+      ...(loading.onStage ? { onProgress: (received: number, total: number | null) => loading.onStage!("download", received, total) } : {}),
+    }),
+    (whole) => {
+      loading.onStage?.("decode")
+      return decodeSharedClipPcm(whole, (bytes) => audioBytesToWhisperPcm(bytes), { clipDurationMs: line.clipDurationMs })
+    },
   )
 }
 
@@ -112,6 +131,7 @@ export async function transcribeLineWords(args: {
     ...(args.languageTag ? { languageTag: args.languageTag } : {}),
     trim: { trimStartMs: line.lo, trimEndMs: line.hi },
     sharedClipKey: clip.key,
+    clipDurationMs: line.clipDurationMs,
     loadClipBytes: () => readClipBytes({ projectId: line.projectId, fileId: line.fileId, audioId: clip.audioId, ext: clip.ext, session }),
     ...(args.onRateLimited ? { onRateLimited: args.onRateLimited } : {}),
   })

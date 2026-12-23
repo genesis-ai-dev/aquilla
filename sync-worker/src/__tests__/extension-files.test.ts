@@ -56,6 +56,8 @@ beforeAll(async () => {
     files: [
       { id: 'data-file', project_id: P, role: 'extension-data' },
       { id: 'normal-file', project_id: P, role: 'source' },
+      // COMEANDSEE slice 2: an episode's Dub (an audio cue file).
+      { id: 'cue-file', project_id: P, role: 'audio-cues' },
     ],
   })
 })
@@ -210,6 +212,27 @@ describe('files listing and data files', () => {
     }
     expect(await list('')).not.toContain('data-file')
     expect(await list('?extensionData=1')).toContain('data-file')
+  })
+
+  it('lists the Dub files only with ?dubs=1, and returns a Dub\'s own Delivers (COMEANDSEE slice 2)', async () => {
+    const read = async (qs: string) => {
+      const res = await handleFilesReadRequest(
+        new Request(`https://worker/api/v1/projects/${P}/files${qs}`, { headers: { Authorization: `Bearer ${await token('any', 100)}` } }),
+        { AQUILLA_PG: t.db, SYNC_SECRET_KEY: SECRET },
+      )
+      return (await res?.json()) as { files?: { fileId: string; delivers?: string | null }[]; file?: { delivers?: string | null } }
+    }
+    expect((await read('')).files?.map((f) => f.fileId)).not.toContain('cue-file')
+    expect((await read('?dubs=1')).files?.map((f) => f.fileId)).toContain('cue-file')
+    expect((await read('?dubs=1&extensionData=1')).files?.map((f) => f.fileId)).toEqual(expect.arrayContaining(['cue-file', 'data-file']))
+    expect((await read('/cue-file')).file?.delivers).toBeNull()
+    const stmts: AquillaStatement[] = []
+    buildEventProjectionStmts(t.db, {
+      id: 'fd-1', schemaVersion: 1, projectId: P, fileId: 'cue-file', cellId: null, parentId: null,
+      kind: 'file.delivers.set', author: 'alice', payload: { delivers: 'text_and_audio' }, clientTs: 1, serverTs: 1,
+    } as PersistedEvent, stmts)
+    for (const st of stmts) await st.run()
+    expect((await read('/cue-file')).file?.delivers).toBe('text_and_audio')
   })
 })
 

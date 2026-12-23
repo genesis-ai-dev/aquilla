@@ -22,6 +22,7 @@ import { getProject, updateProject } from "@/lib/store/project-index"
 import type { CompletionSettings, TranslationRule } from "@/lib/parsers/types"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { v4 as uuid } from "uuid"
+import { errorText } from "@/lib/errors/user-error"
 
 const FALLBACK_SETTINGS: CompletionSettings = {
   provider: "frontier",
@@ -160,7 +161,7 @@ export function useRuleSuggestions({
         })
       }
     } catch (err) {
-      setMessage({ kind: "error", text: err instanceof Error ? err.message : t("rules.suggestFromEdits.analysisFailed") })
+      setMessage({ kind: "error", text: errorText(err, t("rules.suggestFromEdits.analysisFailed")) })
     } finally {
       setLoading(false)
     }

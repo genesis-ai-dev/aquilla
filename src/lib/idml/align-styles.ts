@@ -23,6 +23,7 @@ import {
   distributeTranslationLikeSource,
   targetDistributionCollapsesSource,
 } from "./segment-distribution"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 export interface AlignStylesCell extends IdmlCompletionCell {
   readonly translated?: string
@@ -144,7 +145,7 @@ async function placementFromReply(
   reply: string,
 ): Promise<AlignedIdmlStyles & { slotTexts: Map<number, string> }> {
   if (!reply.trim()) {
-    throw new Error(t("editor.idml.alignStylesEmpty"))
+    throw new LocalizedError(t("editor.idml.alignStylesEmpty"))
   }
 
   let slotTexts: Map<number, string>
@@ -152,7 +153,7 @@ async function placementFromReply(
     slotTexts = parseIdmlSlotRepairReply(reply, prepared.metadata.editableSlotIndexes)
   } catch (error) {
     console.warn("[align-styles] unusable placement", error)
-    throw new Error(t("editor.idml.alignStylesEmpty"))
+    throw new LocalizedError(t("editor.idml.alignStylesEmpty"))
   }
 
   let placed = joined(prepared.metadata.editableSlotIndexes, slotTexts)
@@ -167,7 +168,7 @@ async function placementFromReply(
     )
     const snappedJoin = snapped ? joined(prepared.metadata.editableSlotIndexes, snapped) : ""
     if (!snapped || idmlWordingKey(snappedJoin) !== prepared.wording) {
-      throw new Error(t("editor.idml.alignStylesChangedWording"))
+      throw new LocalizedError(t("editor.idml.alignStylesChangedWording"))
     }
     slotTexts = snapped
     placed = snappedJoin
@@ -196,7 +197,7 @@ async function placementFromReply(
     })
   } catch (error) {
     console.warn("[align-styles] stitch failed", error)
-    throw new Error(t("editor.idml.alignStylesFailed"))
+    throw new LocalizedError(t("editor.idml.alignStylesFailed"))
   }
 
   const changed = prepared.current.kind === "plain"
@@ -278,11 +279,11 @@ interface PreparedAlignStyles {
 function prepareAlignStyles(cell: AlignStylesCell): PreparedAlignStyles {
   const metadata = readIdmlMetadata(cell)
   if (!metadata || !cell.originalHtml || metadata.editableSlotIndexes.length < 2) {
-    throw new Error(t("editor.idml.alignStylesUnavailable"))
+    throw new LocalizedError(t("editor.idml.alignStylesUnavailable"))
   }
   const sourceProof = validateIdmlTranslation(cell.originalHtml, cell.originalHtml, metadata)
   if (!sourceProof.valid) {
-    throw new Error(t("editor.idml.alignStylesFailed"))
+    throw new LocalizedError(t("editor.idml.alignStylesFailed"))
   }
 
   const catalog = idmlStyleCatalogFromMetadata(cell.metadata)
@@ -307,7 +308,7 @@ function prepareAlignStyles(cell: AlignStylesCell): PreparedAlignStyles {
     : joined(metadata.editableSlotIndexes, current.texts)
   const wording = idmlWordingKey(exact)
   if (!wording) {
-    throw new Error(t("editor.ai.alignStylesNeedsText"))
+    throw new LocalizedError(t("editor.ai.alignStylesNeedsText"))
   }
   return { metadata, runs, wording, exact, current }
 }

@@ -194,6 +194,26 @@ describe("GET /api/v1/projects/:projectId/files/:fileId/cells", () => {
     expect(body.cells.find((cell) => cell.cellId === "human")?.aiDraft).toBeNull()
   })
 
+  it("COMEANDSEE 80 I: returns pulledText on a pulled target row and omits it elsewhere", async () => {
+    const { db } = await makeTestDb({
+      cells: [
+        makeCell({ cell_id: "s1", side: "source", anchor_cell_id: null, event_id: "es1", pulled_text: "ignored on source" }),
+        makeCell({ cell_id: "pulled", event_id: "ev-p", anchor_cell_id: null, value: "edited", pulled_text: "متّى." }),
+        makeCell({ cell_id: "typed", event_id: "ev-t", anchor_cell_id: "pulled" }),
+      ],
+    })
+    const token = await makeTestToken(SECRET, { projectId: "proj-a", fileId: "file-x" })
+    const req = new Request(
+      "https://w/api/v1/projects/proj-a/files/file-x/cells",
+      { headers: { Authorization: `Bearer ${token}` } },
+    )
+    const res = (await handleCellsReadRequest(req, envWith(db)))!
+    const body = (await res.json()) as { cells: Array<{ cellId: string; side: string; pulledText?: string }> }
+    expect(body.cells.find((c) => c.cellId === "pulled")?.pulledText).toBe("متّى.")
+    expect("pulledText" in body.cells.find((c) => c.cellId === "typed")!).toBe(false)
+    expect("pulledText" in body.cells.find((c) => c.cellId === "s1")!).toBe(false)
+  })
+
   it("AQU-538: lane filters target rows to the requested lane; source rows are always included", async () => {
     const { db } = await makeTestDb({
       cells: [

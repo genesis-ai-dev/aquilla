@@ -14,6 +14,7 @@ import type { FileReference } from "@/lib/parsers/types"
 import { fetchHelloaoTranslations, fetchHelloaoBooks, type HelloaoTranslation, type HelloaoBook } from "@/lib/parsers/helloao"
 import { getTestament } from "@/lib/codex-editor/bible-books"
 import { ImportDialogBackButton } from "./ImportDialogBackButton"
+import { errorText } from "@/lib/errors/user-error"
 
 interface HelloaoPanelProps {
   projectId: string
@@ -51,7 +52,7 @@ export function HelloaoPanel({ projectId, username, sourceLanguage, targetLangua
         if (!cancelled) setTranslations(list)
       })
       .catch((err) => {
-        if (!cancelled) setLoadErr(err instanceof Error ? err.message : String(err))
+        if (!cancelled) setLoadErr(errorText(err))
       })
     return () => {
       cancelled = true
@@ -93,7 +94,7 @@ export function HelloaoPanel({ projectId, username, sourceLanguage, targetLangua
         setBookPreset("all")
       })
       .catch((err) => {
-        setBooksErr(err instanceof Error ? err.message : String(err))
+        setBooksErr(errorText(err))
       })
   }
 
@@ -141,7 +142,7 @@ export function HelloaoPanel({ projectId, username, sourceLanguage, targetLangua
       )
       await onImported(refs, { sourceLanguage: selected.language || undefined })
     } catch (err) {
-      setImportErr(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setImportErr(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       abortRef.current = null

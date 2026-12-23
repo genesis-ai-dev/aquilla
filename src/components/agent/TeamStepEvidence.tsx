@@ -14,6 +14,7 @@ import { ChevronRight } from "lucide-react"
 import { useState, type ReactNode } from "react"
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { fetchContextualRunTraces, type ContextualRunTrace } from "@/lib/contextual/transport"
 import type { StepEvidence } from "@/lib/agent/step-evidence"
 
@@ -38,7 +39,7 @@ function Disclosure({
         aria-expanded={open}
         className="flex items-center gap-1 rounded-md px-1 py-1 text-start text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
       >
-        <ChevronRight className={cn("h-3 w-3 shrink-0", open && "rotate-90")} />
+        <ChevronRight className={cn("h-3 w-3 shrink-0", open ? "rotate-90" : "rtl:rotate-180")} />
         {title}
       </button>
       {open && <div className="ps-4 pt-0.5">{children}</div>}
@@ -133,8 +134,9 @@ export function StepModelCalls({
 
 function TraceCall({ trace }: { trace: ContextualRunTrace }) {
   const { t } = useI18n()
+  const format = useFormat()
   const tokens = `${trace.promptTokens}→${trace.completionTokens} tok`
-  const latency = `${(trace.latencyMs / 1000).toFixed(1)}s`
+  const latency = format.duration(trace.latencyMs / 1000, "second", { minimumFractionDigits: 1, maximumFractionDigits: 1 })
   return (
     <Disclosure
       title={

@@ -14,7 +14,7 @@
 import { useEffect, useId, useRef, useState } from "react"
 import { useTimelineOriginPx } from "./timeline-origin"
 import type { ReactNode } from "react"
-import { AudioLines, AudioWaveform, Check, CheckCheck, ChevronDown, ChevronsLeft, ChevronsRight, CloudAlert, CloudUpload, Ellipsis, EqualApproximately, GraduationCap, Mic, Pencil, Play, Scissors, Sparkles, Square, Trash2, TriangleAlert, VolumeX, X } from "lucide-react"
+import { AudioLines, AudioWaveform, Check, CheckCheck, ChevronDown, ChevronsLeft, ChevronsRight, CloudAlert, CloudUpload, Ellipsis, EqualApproximately, GraduationCap, Mic, Pencil, Play, Scissors, Sparkles, Square, Trash2, VolumeX, X } from "lucide-react"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -28,7 +28,7 @@ import { toast } from "@/components/ui/toast"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { Spinner } from "@/components/ui/spinner"
 import { useVoicingAs } from "@/lib/audio/voicing-as"
-import { MISSING_AUDIO_MESSAGE, useQueueStateValue } from "@/lib/audio/play-queue"
+import { useQueueStateValue } from "@/lib/audio/play-queue"
 import { SlotTooltipScope, TimelineSlotButton } from "./TimelineSlotButton"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { emptySlotFit } from "@/lib/timeline/empty-slot-fit"
@@ -59,12 +59,13 @@ import {
 } from "@/lib/timeline/lane-timing"
 import { clampMoveStart, movedTakePlace, pieceLeadInTakeSec, placeAfterRoomMove, type TakePlace } from "@/lib/timeline/take-place"
 import type { LineRoomChange } from "@/lib/timeline/line-room"
-import { emptyLineMarkers } from "@/lib/timeline/line-markers"
-import { EmptyLineMarker } from "./EmptyLineMarker"
+import { emptyLineMarkers, LINE_MARKER_TAB_PX, type EmptyLineMarkerSpec } from "@/lib/timeline/line-markers"
+import { EmptyLineMarker, markerLineName } from "./EmptyLineMarker"
+import { useEditorActions } from "@/context/EditorActionsContext"
 import { missingTakeKey, sourceClipAudioForCell } from "@/lib/audio/track-audio"
 import { canCutAt } from "@/lib/audio/cut-take"
 import { pieceTrimLimitsMs } from "@/lib/sync/cell-audio-read-types"
-import { pieceNameIn, takeBaseLabel } from "@/lib/audio/take-groups"
+import { pieceNameIn, takeBaseLabel, takeDisplayName } from "@/lib/audio/take-groups"
 import { snapSpan, SNAP_THRESHOLD_PX } from "@/lib/timeline/snap"
 import { TRACK_BAR_CLASS, TRACK_CHIP_CLASS, TRACK_CHIP_PLAYING_CLASS, WAVE_LOOK, trackHueVars } from "@/lib/timeline/track-colors"
 import { isDenoisedAudioId } from "@/lib/audio/upload"
@@ -84,13 +85,16 @@ import type { TimelineLayout } from "@/lib/timeline/layout"
 import type { ProgrammeSlot } from "@/lib/timeline/programme"
 import type { CellData } from "@/hooks/useCells"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { takeBadgeState } from "@/components/cell/audio-validation-state"
-import { isHiddenCell } from "@/lib/cells/hidden"
 import { chipPlaylineClass } from "@/components/audio/chip-classes"
 import type { TakeVoiceNote } from "@/lib/audio/take-voice"
 import type { TakeMenuRefusals } from "./take-menu-refusals"
 import { MenuItemBody } from "@/components/ui/menu-item-body"
 import { dragSlopPx } from "@/lib/timeline/drag-slop"
+import { useStationSaving } from "@/lib/station/saving"
+
+const ONE_DECIMAL = { minimumFractionDigits: 1, maximumFractionDigits: 1 }
 
 /** AQU-2235: a glyph in the name bar's right end — record, ⋯, play. No
  *  button is drawn around it (board 54); the bar's height is its target. */
@@ -242,6 +246,10 @@ export interface TargetAudioLaneProps {
    *  default; off on a track made a layer, whose takes are not laid end to
    *  end, so it has no seam to mark. */
   lineMarkers?: boolean
+  /** AQU-2503 (drawing 6): where hidden lines live, for a lead with "Show
+   *  hidden cells" on — drawn here as the dashed line only; the tab is the
+   *  Lines row's. */
+  hiddenMarkers?: readonly EmptyLineMarkerSpec[]
   /** AQU-646: stretches of film with no cell at all. The mic here creates the
    *  blank line first and then opens the recorder. */
   emptySpans?: readonly { startSec: number; endSec: number }[]
@@ -359,7 +367,7 @@ export interface TakeMenuActions {
    */
   lineVoice?(cellId: string): { action: "change" | "generate"; voiceName: string } | null
   applyLineVoice?(cellId: string): void
-  /** Ask for a new name; `current` is the take's own name, if it has one. */
+  /** Ask for a new name; `current` is the take's name as shown, if it has one. */
   rename?(cellId: string, audioId: string, current: string | null): void
   /** Delete this take, or this piece of a cut take. */
   remove?(cellId: string, audioId: string): void
@@ -431,10 +439,14 @@ function TargetAudioChip({
   muted = false,
   getOtherLayout,
   track,
+  lineName,
 }: {
   chip: ChipGeometry
   /** AQU-2235: the take's track is muted — drawn at half strength. */
   muted?: boolean
+  /** AQU-2503 (browser pass, Nov 10, 2a): its line's name, as the line's
+   *  marker names it ("Line 4", a verse's reference, or its label). */
+  lineName?: string
   /** AQU-2215: the lane's layout, for the one question only it can answer —
    *  what a MOVE on this chip means, and what to store for it. Absent outside
    *  a timeline (this lane's own tests), which is dubbing's own behaviour. */
@@ -513,6 +525,7 @@ function TargetAudioChip({
   currentUsername?: string
 }) {
   const t = useT()
+  const format = useFormat()
   const originPx = useTimelineOriginPx()
   const { cell } = chip.item
   // Read here rather than handed down: the line being waited on changes as
@@ -527,11 +540,11 @@ function TargetAudioChip({
   // This chip's own take: its length, its trims and its placement. The geometry
   // and the drag both read it, so it is resolved once here.
   const chipAtt = cell.attachments?.[chip.item.audioId]
-  // AQU-2664 (board 72): an evened take wears ≈ on its name bar, or the amber
-  // mark when it couldn't go all the way; its waveform is drawn at the level
-  // it plays.
+  // AQU-2664 (board 72): an evened take wears ≈ on its name bar; its waveform
+  // is drawn at the level it plays. Question 129: a take the +12 dB cap held
+  // back wears the same ≈ (the cap is normal; the Station says so quietly).
   const chipGain = takeGain(chipAtt)
-  const evenMark = chipGain.evened && chipGain.measured ? (chipGain.held ? "held" : "evened") : null
+  const evened = chipGain.evened && chipGain.measured
   const waveScale = waveLevelScale(chipAtt)
   // AQU-1767: the first (or only) piece keeps the chip's historical test id;
   // later pieces add "-p2", "-p3"… so every piece is addressable.
@@ -579,7 +592,9 @@ function TargetAudioChip({
   // height gate below reads exactly as it did before it existed.
   const { chipH } = useRowMetrics()
   // SUB-48: this clip is saved on this device but its event is still queued.
-  const pendingSync = Boolean(chipAtt?.pendingSync)
+  // Sam (Nov 30): …or a Station save is replacing it and is still uploading.
+  const stationSaving = useStationSaving(cell.id, chip.item.audioId)
+  const pendingSync = Boolean(chipAtt?.pendingSync) || stationSaving
   // AQU-924: saved on this device, and its attach event will NOT reach the
   // server without user action (quarantined / out of retries).
   const syncFailed = Boolean(chipAtt?.syncFailed)
@@ -816,8 +831,16 @@ function TargetAudioChip({
     ? (freeOverlaps ? (prevReach?.end ?? section.start) : (prevMeetSec ?? prevChip?.end ?? section.start))
     : null
   const tailCutSec = tailTrespass ? (nextMeetSec ?? nextChipStartSec ?? section.end) : null
-  const paintedStart = !engaged && headCutSec != null ? headCutSec : span.start
   const paintedEnd = !engaged && tailCutSec != null ? tailCutSec : span.end
+  // AQU-2503 (Sam, Nov 9; DECISIONS 8a): following the recordings, a line's
+  // take is never narrower than the marker's tab — one pulled back over the
+  // WHOLE of the take before it (a line brought back without room) is still
+  // drawn, red, at the end of it, rather than nothing at all. (A later piece
+  // of a cut take keeps the cut it had.)
+  const minPaintSec = freeOverlaps && !chip.item.pieceIndex ? LINE_MARKER_TAB_PX / pxPerSec : 0
+  const paintedStart = !engaged && headCutSec != null
+    ? (minPaintSec > 0 ? Math.max(span.start, Math.min(headCutSec, paintedEnd - minPaintSec)) : headCutSec)
+    : span.start
   const truncatedHead = paintedStart > span.start + 0.0005
   const truncatedTail = paintedEnd < span.end - 0.0005
   const truncated = truncatedHead || truncatedTail
@@ -1085,10 +1108,9 @@ function TargetAudioChip({
   const fitsBadges = chipH >= MIN_CHIP_META_H_PX
   // AQU-646 stage 5. Withheld while a state glyph holds the corner — see the
   // button's own comment — and needing the same room the record mic does.
-  // Sam's decision: a hidden line's takes are drawn faded, and neither play
-  // nor take a new recording from here.
-  const hiddenLine = isHiddenCell(cell)
-  const canPlayHere = !hiddenLine && Boolean(preview) && leftGlyph == null && fitsBadges
+  // (AQU-2503: a hidden line never reaches the timeline, so there is no
+  // hidden case here.)
+  const canPlayHere = Boolean(preview) && leftGlyph == null && fitsBadges
   // AQU-1758 (Sam, decision 4): the take's menu from a ⋯ in its top-right
   // corner, on hover — the same menu a right-click opens. Like the other
   // corner buttons it is one fixed size whatever the take's width, so a
@@ -1097,7 +1119,7 @@ function TargetAudioChip({
   // AQU-2235: where it fits is the name bar's call now (`barRecord` below).
   // AQU-2585: left off, as on a timeline you cannot edit, for a role the take
   // menu refuses Re-record (the bar draws no greyed glyphs).
-  const canRecordHere = !hiddenLine && editable && Boolean(onOpenRecording) && fitsBadges
+  const canRecordHere = editable && Boolean(onOpenRecording) && fitsBadges
     && takeMenu?.refusals?.reRecord == null
 
   // ── AQU-2235 (Sam, Oct 28, board 54): THE NAME BAR ─────────────────────────
@@ -1121,9 +1143,10 @@ function TargetAudioChip({
   const barH = nameBarPx(chipH)
   const hasBar = barH > 0
   const isPiece = (chip.item.pieceCount ?? 1) > 1
-  // A stored name is user data, never translated; the placeholder is.
+  // A name somebody typed is user data, never translated; the app's own
+  // "Take N" and the placeholder are.
   const takeName =
-    (isPiece ? takeBaseLabel(chipTake?.label) : chipTake?.label) ??
+    takeDisplayName(isPiece ? takeBaseLabel(chipTake?.label) : chipTake?.label, t) ??
     (isDenoisedAudioId(chip.item.audioId) ? t("audio.takesStrip.cleanedLabel") : t("audio.takesStrip.takeFallback"))
   const barName = isPiece
     ? t("editor.timeline.takePieceName", {
@@ -1175,7 +1198,7 @@ function TargetAudioChip({
           e.stopPropagation()
           // A piece is renamed on its own, from the name it is shown by
           // (decision 7) — the menu's call.
-          takeMenu.rename?.(cell.id, chip.item.audioId, (isPiece ? pieceNameIn(cell.attachments, chip.item.audioId) : chipTake?.label) ?? null)
+          takeMenu.rename?.(cell.id, chip.item.audioId, takeDisplayName(isPiece ? pieceNameIn(cell.attachments, chip.item.audioId) : chipTake?.label, t))
         }
       : undefined
   // The name's node, because a real double-click on it does NOT arrive there:
@@ -1256,12 +1279,14 @@ function TargetAudioChip({
       setPreviewing(true)
     }
   }
-  const kindTitle = chip.item.kind === "take" ? "Recorded take" : "Generated voice"
+  const kindTitle = chip.item.kind === "take" ? t("editor.timeline.takeRecorded") : t("editor.audioValidation.generatedTake")
   // SUB-53: audio-first says how the two compare instead of warning. Longer is
   // normal here; shorter is equally unremarkable.
   const lengthNote =
     freeRules && !geom.usingFallback
-      ? `${(span.end - span.start).toFixed(1)}s${chip.ratio != null ? ` — ${chip.ratio.toFixed(1)}× the original` : ""}`
+      ? chip.ratio != null
+        ? t("editor.timeline.takeLengthRatio", { seconds: format.number(span.end - span.start, ONE_DECIMAL), ratio: format.number(chip.ratio, ONE_DECIMAL) })
+        : t("editor.timeline.takeLength", { seconds: format.number(span.end - span.start, ONE_DECIMAL) })
       : null
   // Meeting note (2026-08-05): an overlap warns with the NUMBER, in red — how
   // much of this chip double-sounds — not just prose. Secondary notes keep
@@ -1276,7 +1301,7 @@ function TargetAudioChip({
               data-testid={`tl-target-${testKey}-tip-overlap`}
               className="font-semibold tabular-nums"
             >
-              −{tailOverlapSec.toFixed(1)}s{" "}
+              −{format.duration(tailOverlapSec, "second", ONE_DECIMAL)}{" "}
             </span>
           )}
           <span className="opacity-90">{t("workspace.targetAudioLane.overlapsNext")}</span>
@@ -1291,7 +1316,7 @@ function TargetAudioChip({
               data-testid={`tl-target-${testKey}-tip-overlap-head`}
               className="font-semibold tabular-nums"
             >
-              −{headOverlapSec.toFixed(1)}s{" "}
+              −{format.duration(headOverlapSec, "second", ONE_DECIMAL)}{" "}
             </span>
           )}
           <span className="opacity-90">{t("workspace.targetAudioLane.overlapsPrevious")}</span>
@@ -1299,7 +1324,7 @@ function TargetAudioChip({
       )
     }
   } else if (overflow === "soft") {
-    tipLines.push(<div key="soft">{t("workspace.targetAudioLane.runsPastSectionTooltip", { sec: overflowSec.toFixed(1) })}</div>)
+    tipLines.push(<div key="soft">{t("workspace.targetAudioLane.runsPastSectionTooltip", { sec: format.number(overflowSec, ONE_DECIMAL) })}</div>)
   } else {
     tipLines.push(<div key="kind">{lengthNote ? `${kindTitle} · ${lengthNote}` : kindTitle}</div>)
   }
@@ -1314,7 +1339,7 @@ function TargetAudioChip({
     )
   }
   // Decision 2026-08-05: a definitively 404'd clip says so, in red.
-  if (missing) tipLines.push(<div key="missing" className="font-semibold text-red-600 dark:text-red-400">{MISSING_AUDIO_MESSAGE}</div>)
+  if (missing) tipLines.push(<div key="missing" className="font-semibold text-red-600 dark:text-red-400">{t("audio.error.clipMissing")}</div>)
   // SUB-48: never let a guessed width read as a measured one.
   if (geom.usingFallback) tipLines.push(<div key="fallback" className="text-muted-foreground">{t("audio.takesStrip.unknownLengthTooltip")}</div>)
   if (pendingSync) tipLines.push(<div key="saving" className="text-muted-foreground">{t("audio.takesStrip.pendingSyncTooltip")}</div>)
@@ -1358,12 +1383,16 @@ function TargetAudioChip({
       data-spacebar-transport=""
       data-kind={chip.item.kind}
       data-overflow={overflow}
+      // AQU-2503 (browser pass, Nov 10, 2a): which take, of which line, on a
+      // hover. A take brought back without room sits under the next line's
+      // box, and the next line's take, drawn red from where it ends, can be
+      // too narrow for its name.
+      {...(lineName ? { title: t("editor.timeline.takeOfLine", { take: barName, line: lineName }) } : {})}
       {...(geom.usingFallback ? { "data-unknown-length": "true" } : {})}
       {...(pendingSync ? { "data-pending-sync": "true" } : {})}
       {...(syncFailed ? { "data-sync-failed": "true" } : {})}
       {...(missing ? { "data-missing": "true" } : {})}
       {...(loading ? { "data-loading": "true" } : {})}
-      {...(hiddenLine ? { "data-hidden-line": "" } : {})}
       // AQU-646 stage 6F: the flag the LANE lifts itself by, so the drag
       // readout above this chip is not painted over by a neighbouring row. Set
       // here rather than reported upward because the drag already lives in this
@@ -1498,8 +1527,6 @@ function TargetAudioChip({
         "hover:brightness-105",
         selected === "take" && "ring-2 ring-sky-500",
         selected === "line" && "ring-1 ring-sky-500/50",
-        // Sam's decision: faded like the table's revealed hidden row.
-        hiddenLine && "opacity-60",
       )}
     >
       {drag && (
@@ -1659,7 +1686,7 @@ function TargetAudioChip({
               </span>
             )}
             {/* AQU-2664 (board 72): after the name, in the bar's own ink. */}
-            {evenMark === "evened" && (
+            {evened && (
               <span
                 data-testid={`tl-target-${testKey}-evened`}
                 role="img"
@@ -1668,17 +1695,6 @@ function TargetAudioChip({
                 className="flex flex-none"
               >
                 <EqualApproximately className={barH >= 14 ? "h-2.5 w-2.5" : "h-[9px] w-[9px]"} strokeWidth={2.6} aria-hidden />
-              </span>
-            )}
-            {evenMark === "held" && (
-              <span
-                data-testid={`tl-target-${testKey}-even-held`}
-                role="img"
-                aria-label={t("editor.evenOut.clipHeld")}
-                title={t("editor.evenOut.clipHeld")}
-                className="flex flex-none text-amber-900 dark:text-amber-300"
-              >
-                <TriangleAlert className={barH >= 14 ? "h-2.5 w-2.5" : "h-[9px] w-[9px]"} strokeWidth={2.4} aria-hidden />
               </span>
             )}
             {/* SUB-48: an unmeasurable clip says so instead of quietly
@@ -1725,7 +1741,7 @@ function TargetAudioChip({
               role="img"
               aria-label={
                 leftGlyph === "missing"
-                  ? MISSING_AUDIO_MESSAGE
+                  ? t("audio.error.clipMissing")
                   : leftGlyph === "syncFailed"
                     ? t("audio.takesStrip.syncFailedTooltip")
                     : leftGlyph === "loading"
@@ -2077,7 +2093,7 @@ function TargetAudioChip({
             {itemBody("split", "tl-take-menu-split", <Scissors className="h-3.5 w-3.5" />, splitLabel)}
           </ContextMenuItem>
         )}
-        {takeMenu?.reRecord && !hiddenLine && (
+        {takeMenu?.reRecord && (
           <ContextMenuItem
             data-testid="tl-take-menu-rerecord"
             disabled={refused.reRecord != null}
@@ -2129,7 +2145,7 @@ function TargetAudioChip({
         {/* AQU-1758 put "Make a character from this voice" here; AQU-2291
             made cloning mean training: a person's take opens New voice on the
             Train voice tab with this take as the first recording. */}
-        {takeMenu?.trainFromTake && !hiddenLine && isHumanTake && (
+        {takeMenu?.trainFromTake && isHumanTake && (
           <ContextMenuItem
             data-testid="tl-take-menu-train-voice"
             onClick={() => takeMenu.trainFromTake?.(cell.id, audioId)}
@@ -2159,7 +2175,7 @@ function TargetAudioChip({
             // A piece is renamed on its own, from the name it is shown by
             // (decision 7).
             onClick={() => {
-              if (refused.rename == null) takeMenu.rename?.(cell.id, audioId, (isPiece ? pieceNameIn(cell.attachments, audioId) : chipTake?.label) ?? null)
+              if (refused.rename == null) takeMenu.rename?.(cell.id, audioId, takeDisplayName(isPiece ? pieceNameIn(cell.attachments, audioId) : chipTake?.label, t))
             }}
             {...refusedAria("rename", renameLabel)}
           >
@@ -2232,6 +2248,7 @@ export function TargetAudioLane({
   pickedGhostIds,
   makingSpeechCellIds,
   lineMarkers: showLineMarkers = true,
+  hiddenMarkers,
   emptySpans,
   onAddLineAndRecord,
   projectId,
@@ -2244,6 +2261,7 @@ export function TargetAudioLane({
   muted = false,
 }: TargetAudioLaneProps) {
   const t = useT()
+  const { lineNumberFor } = useEditorActions()
   const originPx = useTimelineOriginPx()
   const audioFirst = layout?.mode === "audioFirst"
   // Resolve every chip first — overflow needs the NEXT chip's start, and
@@ -2388,6 +2406,13 @@ export function TargetAudioLane({
   // draw — down to none — is drawn as a marker at the seam instead, so it is
   // always possible to see that a line sits there (lib/timeline/line-markers).
   // It shows to everyone, whether or not they can record.
+  // AQU-2503: each line's place, for a line the Text table has no number for
+  // (`lineNumberFor`), as its marker names it: in the laid-out run, else in
+  // the order its takes come.
+  const linePositions = new Map<string, number>()
+  for (const id of layout?.programme ? layout.programme.slots.map((slot) => slot.cellId) : items.map((item) => item.cell.id)) {
+    if (!linePositions.has(id)) linePositions.set(id, linePositions.size + 1)
+  }
   const lineMarkers = emptyLineMarkers({
     cells: showLineMarkers ? (emptyCells ?? []) : [],
     programme: layout?.programme,
@@ -2403,8 +2428,6 @@ export function TargetAudioLane({
   const emptySlots =
     editable && (canRecordHere || onPickGhost)
       ? (emptyCells ?? []).flatMap((cell) => {
-          // A hidden line is not recorded onto from the timeline.
-          if (isHiddenCell(cell)) return []
           // Its marker stands for it: selecting it there is how it is recorded.
           if (markedCellIds.has(cell.id)) return []
           // SUB-53: an un-dubbed verse's slot is just its original's length,
@@ -2814,6 +2837,7 @@ export function TargetAudioLane({
             peaks={peaksFor.get(chip.item.audioId)}
             preview={makePreview(chip.item.cell, chip.item.audioId, chip.geom.durationSec)}
             muted={muted}
+            lineName={markerLineName(chip.item.cell, linePositions.get(chip.item.cell.id) ?? 0, t, lineNumberFor?.(chip.item.cell.id))}
           />
         ) : null,
       )}
@@ -2829,6 +2853,16 @@ export function TargetAudioLane({
           onSelect={onSelect}
           // Over every take at rest (their paint order counts down from the
           // number of takes); a hovered, selected or dragged take is 1000 up.
+          zIndex={chips.length + 1}
+        />
+      ))}
+      {showLineMarkers && hiddenMarkers?.map((marker) => (
+        <EmptyLineMarker
+          key={`hidden-${marker.cell.id}`}
+          marker={marker}
+          selected={false}
+          onSelect={onSelect}
+          lineOnly
           zIndex={chips.length + 1}
         />
       ))}

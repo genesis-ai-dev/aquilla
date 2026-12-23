@@ -3,6 +3,7 @@ import type { GrantOrigin } from "@/lib/access/types"
 import { useT } from "@/lib/i18n/I18nProvider"
 
 import { roleLabel } from "./labels"
+import { ChangeArrow } from "@/components/ui/change-arrow"
 
 /**
  * AQU-1352 §3.7 rule 3: when the direct grant and the effective role differ,
@@ -50,7 +51,7 @@ export function EffectiveRoleCell({
   }
   return (
     <span className={className}>
-      {direct} {"→"} {via}
+      {direct} <ChangeArrow /> {via}
     </span>
   )
 }

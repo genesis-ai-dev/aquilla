@@ -5,11 +5,10 @@ import {
 } from "../../../shared/import-contract"
 // This module runs outside React (plain fetch-helper code, no hooks), so it
 // uses the standalone t() rather than useT() — see src/lib/i18n/standalone.ts.
-import { t } from "../i18n/standalone"
+import { activeLocale, t } from "../i18n/standalone"
 import { formatMB } from "../i18n/format"
-import { normalizeLocale } from "../i18n/locales"
-import { readStoredLocale } from "../i18n/store"
 import { messageForStatus } from "../errors/user-error"
+import { LocalizedError } from "../errors/localized-error"
 
 export interface UploadSourceArgs {
   projectId: string
@@ -47,7 +46,7 @@ export interface UploadSourceResult {
 
 /** An HTTP refusal from the source-artifact routes, with its status, so a
  *  caller can tell "your role can't do this" (403) from a failure. */
-export class SourceUploadHttpError extends Error {
+export class SourceUploadHttpError extends LocalizedError {
   readonly status: number
   constructor(message: string, status: number, options?: ErrorOptions) {
     super(message, options)
@@ -67,13 +66,13 @@ const IMPORT_ATTEMPTS = 3
 const IMPORT_RETRY_DELAYS_MS = [200, 800] as const
 
 function sourceUploadTooLargeMessage(): string {
-  const locale = normalizeLocale(readStoredLocale())
+  const locale = activeLocale()
   return t("importExport.errors.sourceUploadTooLarge", { maxSize: formatMB(MAX_SOURCE_ARTIFACT_BYTES, locale) })
 }
 
 export function assertSourceUploadByteLength(byteLength: number): void {
-  if (byteLength === 0) throw new Error(t("importExport.errors.sourceUploadEmpty"))
-  if (byteLength > MAX_SOURCE_ARTIFACT_BYTES) throw new Error(sourceUploadTooLargeMessage())
+  if (byteLength === 0) throw new LocalizedError(t("importExport.errors.sourceUploadEmpty"))
+  if (byteLength > MAX_SOURCE_ARTIFACT_BYTES) throw new LocalizedError(sourceUploadTooLargeMessage())
 }
 
 /**
@@ -117,7 +116,7 @@ function isRetryableImportStatus(status: number): boolean {
 }
 
 function throwIfSourceUploadAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new Error(t("importExport.errors.importCancelled"))
+  if (signal?.aborted) throw new LocalizedError(t("importExport.errors.importCancelled"))
 }
 
 async function waitForSourceRetry(ms: number, signal?: AbortSignal): Promise<void> {
@@ -129,7 +128,7 @@ async function waitForSourceRetry(ms: number, signal?: AbortSignal): Promise<voi
     }, ms)
     const onAbort = () => {
       clearTimeout(timeout)
-      reject(new Error(t("importExport.errors.importCancelled")))
+      reject(new LocalizedError(t("importExport.errors.importCancelled")))
     }
     signal?.addEventListener("abort", onAbort, { once: true })
   })
@@ -143,7 +142,7 @@ export async function uploadSourceOriginal(args: UploadSourceArgs): Promise<Uplo
   // Paratext package inside the worker isolate.
   const sha256 = await sha256Hex(args.bytes)
   let token = await args.getToken(args.fileId)
-  if (!token) throw new Error(t("importExport.errors.couldNotGetUploadToken"))
+  if (!token) throw new LocalizedError(t("importExport.errors.couldNotGetUploadToken"))
   const origin = args.baseUrl ?? syncWorkerHttpOrigin()
   const url = `${origin}/api/v1/projects/${encodeURIComponent(args.projectId)}/files/${encodeURIComponent(args.fileId)}/source`
   const fetchFn = args.fetchFn ?? fetch
@@ -180,7 +179,7 @@ export async function uploadSourceOriginal(args: UploadSourceArgs): Promise<Uplo
       throwIfSourceUploadAborted(args.signal)
       // Network-level failure (offline, DNS, etc.) — the raw message is
       // interpolated as data inside the translated frame, not itself translated.
-      lastError = new Error(
+      lastError = new LocalizedError(
         t("importExport.errors.sourceUploadNetworkFailed", { detail: err instanceof Error ? err.message : String(err) }),
       )
     }
@@ -211,7 +210,7 @@ export async function uploadSourceOriginal(args: UploadSourceArgs): Promise<Uplo
     }
   }
 
-  throw lastError ?? new Error(t("importExport.errors.sourceUploadFailed"))
+  throw lastError ?? new LocalizedError(t("importExport.errors.sourceUploadFailed"))
 }
 
 export interface BindSourceArtifactArgs {
@@ -238,7 +237,7 @@ export interface BindSourceArtifactArgs {
 export async function bindSourceArtifact(args: BindSourceArtifactArgs): Promise<void> {
   throwIfSourceUploadAborted(args.signal)
   let token = await args.getToken(args.fileId)
-  if (!token) throw new Error(t("importExport.errors.couldNotGetUploadToken"))
+  if (!token) throw new LocalizedError(t("importExport.errors.couldNotGetUploadToken"))
   const origin = args.baseUrl ?? syncWorkerHttpOrigin()
   const url = `${origin}/api/v1/projects/${encodeURIComponent(args.projectId)}/files/${encodeURIComponent(args.fileId)}/source-bindings`
   const fetchFn = args.fetchFn ?? fetch
@@ -267,7 +266,7 @@ export async function bindSourceArtifact(args: BindSourceArtifactArgs): Promise<
     } catch (error) {
       throwIfSourceUploadAborted(args.signal)
       // Network-level failure — raw message interpolated as data, not translated.
-      lastError = new Error(
+      lastError = new LocalizedError(
         t("importExport.errors.artifactBindingNetworkFailed", { detail: error instanceof Error ? error.message : String(error) }),
       )
     }
@@ -294,7 +293,7 @@ export async function bindSourceArtifact(args: BindSourceArtifactArgs): Promise<
       await waitForSourceRetry(delays[attempt], args.signal)
     }
   }
-  throw lastError ?? new Error(t("importExport.errors.artifactBindingFailed"))
+  throw lastError ?? new LocalizedError(t("importExport.errors.artifactBindingFailed"))
 }
 
 export interface BindSourceArtifactBatchArgs {
@@ -340,7 +339,7 @@ export async function bindSourceArtifactBatch(args: BindSourceArtifactBatchArgs)
   }
   throwIfSourceUploadAborted(args.signal)
   let token = await args.getToken(args.bindings[0].fileId)
-  if (!token) throw new Error(t("importExport.errors.couldNotGetUploadToken"))
+  if (!token) throw new LocalizedError(t("importExport.errors.couldNotGetUploadToken"))
   const origin = args.baseUrl ?? syncWorkerHttpOrigin()
   const url = `${origin}/api/v1/projects/${encodeURIComponent(args.projectId)}/source-bindings/batch`
   const fetchFn = args.fetchFn ?? fetch
@@ -371,7 +370,7 @@ export async function bindSourceArtifactBatch(args: BindSourceArtifactBatchArgs)
       })
     } catch (error) {
       throwIfSourceUploadAborted(args.signal)
-      lastError = new Error(
+      lastError = new LocalizedError(
         t("importExport.errors.artifactBindingNetworkFailed", { detail: error instanceof Error ? error.message : String(error) }),
       )
     }
@@ -396,5 +395,5 @@ export async function bindSourceArtifactBatch(args: BindSourceArtifactBatchArgs)
       await waitForSourceRetry(delays[attempt], args.signal)
     }
   }
-  throw lastError ?? new Error(t("importExport.errors.artifactBindingFailed"))
+  throw lastError ?? new LocalizedError(t("importExport.errors.artifactBindingFailed"))
 }

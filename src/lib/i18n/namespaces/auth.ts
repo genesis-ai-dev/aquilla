@@ -237,9 +237,16 @@ export const auth = defineNamespace({
     "auth.resetPassword.setupTitle": "Choose your password",
     "auth.resetPassword.accountPrefix": "Account:",
     "auth.resetPassword.verifyingLink": "Verifying link…",
+    "auth.resetPassword.saved": "Your new password is saved",
+    "auth.resetPassword.loginAgain": "We couldn’t log you in automatically. Log in with your new password.",
+    "auth.resetPassword.tokenWarning": "Resetting your password revokes all your API tokens. You’ll need to reconnect agents and replace personal tokens in Preferences → API tokens.",
+    "auth.resetPassword.tokensRevoked": "API tokens revoked. Reconnect agents and replace personal tokens in Preferences → API tokens.",
     "auth.resetPassword.newPasswordLabel": "New password",
     "auth.resetPassword.checklistMinLength": "At least 8 characters",
     "auth.resetPassword.checklistStrengthPrefix": "Strength: {strength}",
+    "auth.resetPassword.strengthWeak": "Weak",
+    "auth.resetPassword.strengthMedium": "Medium",
+    "auth.resetPassword.strengthStrong": "Strong",
     "auth.resetPassword.submitSetting": "Setting password…",
     "auth.resetPassword.submitDefault": "Set new password",
     "auth.resetPassword.emailRequired": "Email is required",
@@ -742,6 +749,18 @@ export const auth = defineNamespace({
           "reset link in the URL is still valid, before either the new-password form " +
           "or the expired-link recovery view appears.",
       },
+      "auth.resetPassword.saved": {
+        description: "Heading when the password change succeeded but automatic login failed.",
+      },
+      "auth.resetPassword.loginAgain": {
+        description: "Next step after automatic login failed following a successful password change.",
+      },
+      "auth.resetPassword.tokenWarning": {
+        description: "Warning above the password field on the reset page.",
+      },
+      "auth.resetPassword.tokensRevoked": {
+        description: "Confirmation after a successful password reset.",
+      },
       "auth.resetPassword.newPasswordLabel": {
         description: "Form label above the new-password field on a valid reset link.",
       },
@@ -752,13 +771,31 @@ export const auth = defineNamespace({
       },
       "auth.resetPassword.checklistStrengthPrefix": {
         description:
-          "Label before the live password-strength word, e.g. 'Strength: strong'. The " +
-          "{strength} value itself is produced by shared password-scoring code as an " +
-          "English word (weak/medium/strong) and is not translated by this key — only " +
-          "translate the 'Strength:' label text.",
+          "Label before the live password-strength word, e.g. 'Strength: Strong'. The " +
+          "{strength} value is one of auth.resetPassword.strengthWeak, .strengthMedium " +
+          "or .strengthStrong, already translated.",
         placeholders: {
-          strength: "English strength word from shared scoring code — do not translate.",
+          strength: "The strength word, already translated: Weak, Medium or Strong.",
         },
+      },
+      "auth.resetPassword.strengthWeak": {
+        description:
+          "How strong the password being typed is, shown after 'Strength:' under the new-password " +
+          "field and on the sign-up form. The lowest of three: Weak, Medium, Strong. Agree with " +
+          "the word used for 'Strength' or 'password' as your language needs.",
+        maxLength: 16,
+      },
+      "auth.resetPassword.strengthMedium": {
+        description:
+          "How strong the password being typed is, shown after 'Strength:'. The middle of three: " +
+          "Weak, Medium, Strong.",
+        maxLength: 16,
+      },
+      "auth.resetPassword.strengthStrong": {
+        description:
+          "How strong the password being typed is, shown after 'Strength:'. The highest of three: " +
+          "Weak, Medium, Strong.",
+        maxLength: 16,
       },
       "auth.resetPassword.submitSetting": {
         description:

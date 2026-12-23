@@ -232,7 +232,7 @@ export function OrgAccessPage() {
             }
           />
           {state.status === "loading" ? (
-            <LoadingPanel label={t("common.loading")} />
+            <LoadingPanel label={t("common.loading")} lineClassName="p-0" />
           ) : state.status === "error" ? (
             <p role="alert" className="text-sm text-muted-foreground">{t("org.access.page.loadError")}</p>
           ) : (

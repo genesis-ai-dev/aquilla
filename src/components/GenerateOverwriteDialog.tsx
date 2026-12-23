@@ -54,12 +54,12 @@ export function GenerateOverwriteDialog({
   }, [open])
 
   const title = isValidated
-    ? "Replace validated translation?"
-    : "Replace existing translation?"
+    ? t("workspace.generateOverwrite.validatedTitle")
+    : t("workspace.generateOverwrite.title")
 
   const description = isValidated
-    ? "This cell is validated — replacing it clears the validation. The current text is preserved in cell history and can be recovered."
-    : "Replace the existing translation? The current text is preserved in cell history and can be recovered."
+    ? t("workspace.generateOverwrite.validatedBody")
+    : t("workspace.generateOverwrite.body")
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onCancel() }}>

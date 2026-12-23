@@ -191,7 +191,6 @@ describe("portfolioAttentionReasons: units late inside a healthy deadline (AQU-1
     const r = portfolioAttentionReasons(base({ unitsOverdue: 2, deadlineAt: "2027-01-01" }), NOW)
     expect(r.map((x) => x.kind)).toContain("behind-plan")
     expect(r.map((x) => x.kind)).not.toContain("overdue")
-    expect(r.find((x) => x.kind === "behind-plan")?.label).toBe("Behind plan")
   })
 
   it("says nothing extra when the project's own deadline has already blown", () => {

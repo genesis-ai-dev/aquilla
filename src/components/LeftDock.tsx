@@ -17,6 +17,8 @@
 import {
   useEffect,
   useCallback,
+  useLayoutEffect,
+  useState,
   type ReactNode,
 } from "react"
 import {
@@ -34,6 +36,7 @@ import { useDockTabs } from "@/hooks/useDockTabs"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { Button } from "@/components/ui/button"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useDockStrip } from "./dock-strip-context"
 import type { DockTab } from "@/lib/dock-tab"
 
 export type { DockTab }
@@ -82,6 +85,9 @@ export interface LeftDockProps {
   /** Controlled owners retain this across responsive dock unmounts. */
   restoreTab?: DockTab
   onActiveTabChange?: (tab: DockTab | null) => void
+  /** The tab shown while a collapsed dock is slid out over the page (`null`
+   *  when it shows none); `picked` when the person clicked it. */
+  onPeekTab?: (tab: DockTab | null, picked: boolean) => void
 }
 
 // ---------------------------------------------------------------------------
@@ -200,6 +206,7 @@ export function LeftDock({
   activeTab: controlledTab,
   restoreTab,
   onActiveTabChange,
+  onPeekTab,
 }: LeftDockProps) {
   const t = useT()
   const { position: railPosition } = useDockRailPosition()
@@ -225,24 +232,6 @@ export function LeftDock({
     [controlledTab, onActiveTabChange, setInternalTab],
   )
 
-  const isOpen = activeTab !== null
-
-  // ---- toggle collapsed ↔ expanded -----------------------------------------
-  function handleRailIconClick(tab: DockTab) {
-    if (activeTab === tab) {
-      // Clicking the active tab collapses the dock
-      setActiveTab(null)
-    } else if (surfaceTab === tab && onSurfaceTabToggle) {
-      // AQU-1079: this tab's surface is showing outside the dock (the Agent
-      // workbench in the center pane). Same toggle as above — hand it to the
-      // owner to close, rather than re-opening a surface that is already up
-      // and leaving the click with nothing to show for itself.
-      onSurfaceTabToggle(tab)
-    } else {
-      setActiveTab(tab)
-    }
-  }
-
   // ---- content map ---------------------------------------------------------
   const panels: Record<DockTab, ReactNode> = {
     files: filesPanel,
@@ -256,9 +245,58 @@ export function LeftDock({
   const rememberedTab = restoreTab ?? lastOpenTab
   const tabToRestore = panels[rememberedTab] != null ? rememberedTab : visibleTabs[0]?.id
 
-  // Collapse (when open) lives next to the logo at the top of the rail — see
-  // AppShell's logoAccessory slot. The dock only renders the EXPAND affordance
-  // on the collapsed 40px icon strip.
+  // ---- slid out while closed (q262 / q284) ----------------------------------
+  // A closed dock is only AppShell's button in the top bar, and this dock is
+  // only seen in the overlay that slides out over the page, so it renders open
+  // there on the last-used tab. A tab picked in the overlay is shown without
+  // pinning (for the rest of this collapse); Keep open pins the tab on show.
+  // The panel stays mounted once it has been seen.
+  const dockStrip = useDockStrip()
+  const stripMode = Boolean(dockStrip?.strip) && activeTab === null
+  const [peekTab, setPeekTab] = useState<DockTab | null>(null)
+  if (!stripMode && peekTab !== null) setPeekTab(null)
+  const peekShownTab = peekTab != null && panels[peekTab] != null ? peekTab : tabToRestore ?? null
+  const shownTab: DockTab | null = activeTab ?? (stripMode && dockStrip?.contentShown ? peekShownTab : null)
+  const pinTab = activeTab ?? peekShownTab
+  const setStripPin = dockStrip?.setPin
+  useLayoutEffect(() => {
+    if (!setStripPin) return
+    // While the project loads there is no tab yet: AppShell opens the dock itself.
+    setStripPin(pinTab ? () => setActiveTab(pinTab) : null)
+    return () => setStripPin(null)
+  }, [setStripPin, pinTab, setActiveTab])
+
+  // The workspace prepares what a tab needs (Voices' lines) for the overlay too.
+  const peekedTab = stripMode ? shownTab : null
+  useEffect(() => { onPeekTab?.(peekedTab, false) }, [onPeekTab, peekedTab])
+
+  const isOpen = shownTab !== null
+
+  // ---- toggle collapsed ↔ expanded -----------------------------------------
+  function handleRailIconClick(tab: DockTab) {
+    if (stripMode) {
+      // In the overlay: show that tab there; nothing pins until Keep open.
+      if (surfaceTab === tab && onSurfaceTabToggle) onSurfaceTabToggle(tab)
+      else {
+        setPeekTab(tab)
+        onPeekTab?.(tab, true)
+      }
+    } else if (activeTab === tab) {
+      // Clicking the active tab collapses the dock
+      setActiveTab(null)
+    } else if (surfaceTab === tab && onSurfaceTabToggle) {
+      // AQU-1079: this tab's surface is showing outside the dock (the Agent
+      // workbench in the center pane). Same toggle as above — hand it to the
+      // owner to close, rather than re-opening a surface that is already up
+      // and leaving the click with nothing to show for itself.
+      onSurfaceTabToggle(tab)
+    } else {
+      setActiveTab(tab)
+    }
+  }
+
+  // AppShell renders the sidebar's own open/close button. This EXPAND
+  // affordance is only for a dock used without it, on its 40px icon rail.
   const expandButton = (
     <AppTooltip content={t("nav.dock.expandSidebar")} side="right">
       <Button
@@ -270,7 +308,7 @@ export function LeftDock({
         onClick={() => { if (tabToRestore) setActiveTab(tabToRestore) }}
         className="mt-3"
       >
-        <PanelLeftOpen className="h-3.5 w-3.5" />
+        <PanelLeftOpen className="h-3.5 w-3.5 rtl:-scale-x-100" />
       </Button>
     </AppTooltip>
   )
@@ -288,24 +326,25 @@ export function LeftDock({
           <>
             <TabRail
               tabs={visibleTabs}
-              activeTab={activeTab}
+              activeTab={shownTab}
               surfaceTab={surfaceTab}
               agentBadge={agentBadge}
               onTabClick={handleRailIconClick}
               orientation="top"
             />
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-              {activeTab && panels[activeTab]}
+              {shownTab && panels[shownTab]}
             </div>
           </>
         ) : (
           // Left-rail (always), or top-rail collapsed: vertical 40px icon strip + optional panel
           <>
             <div className="flex h-full w-10 shrink-0 flex-col items-center">
-              {!isOpen && expandButton}
+              {/* In strip mode AppShell's strip owns Expand. */}
+              {!isOpen && !stripMode && expandButton}
               <TabRail
                 tabs={visibleTabs}
-                activeTab={activeTab}
+                activeTab={shownTab}
                 surfaceTab={surfaceTab}
                 agentBadge={agentBadge}
                 onTabClick={handleRailIconClick}
@@ -314,7 +353,7 @@ export function LeftDock({
             </div>
             {isOpen && (
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-                {activeTab && panels[activeTab]}
+                {shownTab && panels[shownTab]}
               </div>
             )}
           </>

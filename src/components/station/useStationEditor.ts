@@ -25,7 +25,7 @@ import { audioCacheGet } from "@/lib/audio/bytes-cache"
 import { minHeadTrimSec } from "@/lib/timeline/lane-timing"
 import { decodeToMono48k } from "@/lib/audio/decode-mono"
 import { draftKey, EMPTY_DRAFT, pushDraft, readDraft, startShiftAfter, undoDraft, writeDraft, type DraftSource, type StationDraft } from "@/lib/station/drafts"
-import { loadStationPcm, putStationPcm, type StationPcm } from "@/lib/station/load"
+import { loadStationPcm, putStationPcm, STATION_MAX_SEC, StationTooLongError, type StationPcm } from "@/lib/station/load"
 import { previewCanMix, StationPreview } from "@/lib/station/preview"
 import { mixWhole, renderSegments, type PcmSource } from "@/lib/station/render"
 import { stationClipLevel, stationLevelOf } from "@/lib/station/station-level"
@@ -42,7 +42,7 @@ export const LIVE_SRC = "live"
 export const STATION_LONG_SEC = 120
 /** Slice 12: past this, deleting and inserting wait for block-by-block
  *  rendering; trims, approval, volume and fades work at any length. */
-export const STATION_EDIT_MAX_SEC = 600
+export const STATION_EDIT_MAX_SEC = STATION_MAX_SEC
 export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const
 
 export interface Selection {
@@ -68,20 +68,23 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
   const { project, getSyncToken } = host
   const url = take.att.url
   const [pcm, setPcm] = useState<StationPcm | null>(null)
-  const [error, setError] = useState(false)
+  // AQU-2835: why it didn't load — "tooLong" is refused on purpose
+  // (over 10 minutes, or over this device's memory for one decode).
+  const [error, setError] = useState<"failed" | "tooLong" | null>(null)
+  const durationMs = take.att.durationMs ?? null
   useEffect(() => {
     let live = true
-    loadStationPcm({ url, projectId: project.id, fileId: take.fileId, getSyncToken })
+    loadStationPcm({ url, projectId: project.id, fileId: take.fileId, getSyncToken, durationMs })
       .then((p) => {
         if (live) setPcm(p)
       })
-      .catch(() => {
-        if (live) setError(true)
+      .catch((e: unknown) => {
+        if (live) setError(e instanceof StationTooLongError ? "tooLong" : "failed")
       })
     return () => {
       live = false
     }
-  }, [url, project.id, take.fileId, getSyncToken])
+  }, [url, project.id, take.fileId, getSyncToken, durationMs])
 
   // ——— Unsaved sound edits (deletes and inserts), kept per recording in
   // this browser until saved or undone (Q5, lib/station/drafts.ts).
@@ -647,6 +650,7 @@ export function useStationEditor(host: StationHost, take: StationTake, target: S
     setScope,
     clearDraft,
     status: error ? ("error" as const) : pcm ? ("ready" as const) : ("loading" as const),
+    loadError: error,
     pcm,
     lookup,
     ops,

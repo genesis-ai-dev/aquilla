@@ -3,6 +3,7 @@
 // panel, so both always show the same versions.
 
 import { useEffect, useMemo, useState } from "react"
+import { errorText } from "@/lib/errors/user-error"
 import { fetchHelloaoTranslations, type HelloaoTranslation } from "@/lib/parsers/helloao"
 import {
   clearPersonalPins,
@@ -83,7 +84,7 @@ export function useHelloaoCatalogue(needed: boolean): HelloaoCatalogue {
         if (!cancelled) setTranslations(list)
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
+        if (!cancelled) setError(errorText(err))
       })
     return () => {
       cancelled = true

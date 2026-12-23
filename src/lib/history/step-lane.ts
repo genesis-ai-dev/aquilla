@@ -29,6 +29,8 @@ const LANE_FREE_KINDS: ReadonlySet<string> = new Set([
   "file.timing",
   "cue.link",
   "cue.links",
+  // Sam, Dec 11: a file's line times corrected to its reference's timebase.
+  "lines.timebase",
   "cast.assign",
   "lines.fromRecording",
   "lines.split",

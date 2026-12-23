@@ -119,6 +119,8 @@ export interface CellRow {
   endorsement_count?: number
   start_ms?: number | null
   end_ms?: number | null
+  /** COMEANDSEE slice 2 (migration 0221). */
+  pulled_text?: string | null
 }
 
 export interface ValidatorRow {

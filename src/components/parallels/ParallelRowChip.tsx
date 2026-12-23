@@ -8,6 +8,7 @@ import { useT } from "@/lib/i18n/I18nProvider"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import { cn } from "@/lib/utils"
 import {
+  listedParallel,
   parallelRefLabel,
   parallelState,
   primaryParallel,
@@ -22,7 +23,7 @@ import {
   useIsActiveParallelCell,
 } from "@/lib/parallels/parallels-store"
 
-const CHIP: Record<ParallelState, { label: MessageKey; className: string; icon: typeof Check }> = {
+const CHIP: Record<ParallelState | "listed", { label: MessageKey; className: string; icon: typeof Check }> = {
   same: {
     label: "parallels.chip.same",
     className: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
@@ -37,6 +38,11 @@ const CHIP: Record<ParallelState, { label: MessageKey; className: string; icon: 
     label: "parallels.chip.differs",
     className: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
     icon: TriangleAlert,
+  },
+  listed: {
+    label: "parallels.chip.listed",
+    className: "bg-muted text-muted-foreground",
+    icon: ArrowLeftRight,
   },
   pending: {
     label: "parallels.chip.pending",
@@ -81,9 +87,10 @@ export function ParallelRowChip({
     return registerParallelInsert(cellId, onInsert)
   }, [cellId, onInsert])
 
-  const match = primaryParallel(matches)
+  const copy = primaryParallel(matches)
+  const match = copy ?? listedParallel(matches)
   if (!match) return null
-  const state = parallelState(target, match)
+  const state = copy ? parallelState(target, copy) : "listed"
   const { label: labelKey, className, icon: Icon } = CHIP[state]
   const ref = parallelRefLabel(match, fileNameFor, t("parallels.elsewhere"))
   const canUse = state === "reuse" && !!onInsert

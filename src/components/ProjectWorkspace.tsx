@@ -1644,6 +1644,8 @@ export function ProjectWorkspace() {
   // page). `pendingNavRef` remembers the target we last issued and suppresses
   // a repeat until the router actually commits it.
   const pendingNavRef = useRef<string | null>(null)
+  /** The last file from the address this project really had (or was said not to have). */
+  const openedFileIdRef = useRef<string | null>(null)
   const redirectTo = useCallback(
     (target: string) => {
       if (location.pathname === target) {
@@ -1708,8 +1710,16 @@ export function ProjectWorkspace() {
         fileIds.includes(routeFileId) ||
         optimisticFileIdsRef.current.has(routeFileId)
       if (known) {
+        openedFileIdRef.current = routeFileId
         pendingNavRef.current = null
         return
+      }
+      // An address naming a file this project does not have lands on another
+      // file below: say so, or the person takes that one for the file they
+      // asked for. Not for the file that was open here until it was deleted.
+      if (openedFileIdRef.current !== routeFileId) {
+        openedFileIdRef.current = routeFileId
+        toast.add({ type: "warning", title: t("workspace.fileNotFound") })
       }
       redirectTo(`/project/${projectId}/editor`)
       return
@@ -1781,6 +1791,7 @@ export function ProjectWorkspace() {
     // AQU-1496: the overlay re-seed reads the `?return=` file off the URL.
     // `location.pathname` already arrives through `redirectTo`.
     location.search,
+    t,
   ])
   const [importOpen, setImportOpen] = useState(false)
   // AQU-981: a file's ⋯ menu → "Upload recordings…" opens Import on that file.
@@ -21106,16 +21117,24 @@ export function ProjectWorkspace() {
   // active file. Export never hard-blocks on these — the count only drives a
   // calm, non-blocking advisory in ExportDialog so users stop believing these
   // "HTML/validation health errors" prevent a download.
-  const activeFileInfractionCount = useMemo(() => {
-    if (infractions.size === 0) return 0
-    let total = 0
+  // Lines with no translation at all are counted on their own: they are most
+  // of the total in a file under way, and the note named only the other checks.
+  const activeFileInfractions = useMemo(() => {
+    const none = { flags: 0, untranslated: 0 }
+    if (infractions.size === 0) return none
+    const emptyRuleIds = new Set(rules.flatMap((r) => (r.check.type === "builtin" && r.check.checkId === "empty-target" ? [r.id] : [])))
+    let flags = 0
+    let untranslated = 0
     for (const cell of legacyCells) {
       const cellInfractions = infractions.get(cell.id)
       if (!cellInfractions || cellInfractions.length === 0) continue
-      total += partitionInfractions(cellInfractions, cell.waivers).active.length
+      for (const found of partitionInfractions(cellInfractions, cell.waivers).active) {
+        if (emptyRuleIds.has(found.ruleId)) untranslated++
+        else flags++
+      }
     }
-    return total
-  }, [infractions, legacyCells])
+    return { flags, untranslated }
+  }, [infractions, legacyCells, rules])
 
   // AQU-1578: the editor already reserved `committedEventId` as the pending
   // head before enqueueing (reservePendingTargetCommit). Re-recording it here,
@@ -22512,6 +22531,7 @@ export function ProjectWorkspace() {
         records={outboxInspectorRecords}
         onRetryNow={outboxFlushNow}
         projectId={project?.id}
+        offline={fileSyncStatus === "offline"}
       />
     </div>
   )
@@ -23900,6 +23920,7 @@ export function ProjectWorkspace() {
                     onCommitted={handleCellCommitted}
                     // AQU-2146: "no audio yet" only once the read has answered.
                     audioLoaded={workspaceAudioLoaded}
+                    onOpenRecordings={cuesHoldTakes ? handleOpenMediaView : undefined}
                   />
                   </Suspense>
                 </div>
@@ -25094,7 +25115,8 @@ export function ProjectWorkspace() {
               manual: outcome.manual.length,
             }
           }}
-          outstandingInfractionCount={activeFileInfractionCount}
+          outstandingInfractionCount={activeFileInfractions.flags}
+          untranslatedLineCount={activeFileInfractions.untranslated}
         />
       </Suspense>
       {/* AQU-1463: the archive interrupts the member who was working in the

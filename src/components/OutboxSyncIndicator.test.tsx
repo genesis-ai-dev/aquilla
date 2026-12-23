@@ -78,6 +78,13 @@ describe("OutboxSyncIndicator", () => {
     expect(screen.getByRole("button", { name: /all changes synced/i })).toHaveTextContent("Synced")
   })
 
+  it("says All saved, not Synced, with an empty queue while the connection is down", () => {
+    const { rerender } = render(<OutboxSyncIndicator pendingCount={0} failureStreak={0} offline />)
+    expect(screen.getByRole("button")).toHaveTextContent("All saved")
+    rerender(<OutboxSyncIndicator pendingCount={2} failureStreak={0} offline />)
+    expect(screen.getByRole("button")).toHaveTextContent("Queued 2")
+  })
+
   it("shows the queued count while writes are pending", () => {
     render(<OutboxSyncIndicator pendingCount={3} failureStreak={0} />)
     expect(screen.getByRole("button")).toHaveTextContent("Queued 3")

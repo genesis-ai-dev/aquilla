@@ -125,6 +125,9 @@ interface Props {
    *  hook's `hasLoaded`). Until then an empty row list means "not read yet",
    *  not "no audio", so the empty state waits for it. Omitted reads as read. */
   audioLoaded?: boolean
+  /** Opens the Media view, when this file's recordings are on its heard lines
+   *  there and not on the lines listed here. Absent when there are none. */
+  onOpenRecordings?: () => void
   /**
    * AQU-2153: the line to put back at the top of the list, remembered when
    * this view was last left for Text or Media. Anchored by CELL, not by pixel
@@ -143,7 +146,7 @@ export interface TranscribeEditorHandle {
 }
 
 export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(function TranscribeEditor(
-  { project, cells, session, targetLang, concepts, editable, onCommitted, audioLoaded = true, initialTopCellId = null, lineNumberFor },
+  { project, cells, session, targetLang, concepts, editable, onCommitted, audioLoaded = true, onOpenRecordings, initialTopCellId = null, lineNumberFor },
   ref,
 ) {
   const t = useT()
@@ -564,7 +567,14 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
     // Nothing until the read answers: a file whose takes are still on their
     // way is not a file with no audio (AQU-2146).
     if (!audioLoaded) return null
-    return <p className="px-4 py-10 text-center text-sm text-muted-foreground" data-testid="transcribe-empty">{t("transcribe.empty")}</p>
+    return (
+      <div className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm text-muted-foreground" data-testid="transcribe-empty">
+        <p>{t(onOpenRecordings ? "transcribe.emptyRecordingsInMedia" : "transcribe.empty")}</p>
+        {onOpenRecordings && (
+          <Button type="button" variant="outline" size="sm" onClick={onOpenRecordings}>{t("editor.media.openMediaView")}</Button>
+        )}
+      </div>
+    )
   }
 
   const canRun = editable && session !== null

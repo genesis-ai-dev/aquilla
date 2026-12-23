@@ -1092,6 +1092,10 @@ export const importExport = defineNamespace({
       one: "This file has {count} outstanding validation flag (terminology, HTML/markup, punctuation, etc.). This {wontBlock} — download now and resolve it anytime.",
       other: "This file has {count} outstanding validation flags (terminology, HTML/markup, punctuation, etc.). These {wontBlock} — download now and resolve them anytime.",
     }),
+    "importExport.dialog.untranslatedNote": plural({
+      one: "{count} line in this file has no translation yet. This {wontBlock}.",
+      other: "{count} lines in this file have no translation yet. This {wontBlock}.",
+    }),
     "importExport.dialog.wontBlockExport": "won't block your export",
     "importExport.dialog.exportToAnotherFormat": "Export to another format",
     "importExport.dialog.formatLegend": "Format",
@@ -3089,6 +3093,14 @@ export const importExport = defineNamespace({
       },
       "importExport.dialog.validationDoesNotBlockAriaLabel": {
         description: "Accessible name for the note reassuring users that outstanding validation flags do not block export.",
+      },
+      "importExport.dialog.untranslatedNote": {
+        description:
+          "First line of the note at the top of the Export dialog, when some lines of the open file have no translation. {wontBlock} is a bold-styled phrase rendered by RichMessage.",
+        placeholders: {
+          count: "Number of lines with no translation in the open file.",
+          wontBlock: "Bold-styled phrase reading 'won't block your export'.",
+        },
       },
       "importExport.dialog.outstandingFlagsNote": {
         description:

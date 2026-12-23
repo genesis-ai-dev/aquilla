@@ -45,6 +45,7 @@ import {
 import {
   checkPasswordRequirements,
   passwordStrength,
+  PASSWORD_STRENGTH_LABEL,
 } from "@/components/git-import/FrontierSignupForm"
 import { isFieldInvalid } from "@/lib/forms/field-state"
 import { useSubmitError } from "@/lib/forms/submit-error"
@@ -57,9 +58,6 @@ import { useT } from "@/lib/i18n/I18nProvider"
 function PasswordChecklist({ password }: { password: string }) {
   const t = useT()
   const checks = checkPasswordRequirements(password, "")
-  // `strength` is an English word (weak/medium/strong) from shared scoring
-  // code — it is data, not UI copy, so only the "Strength:" label around it
-  // is translated (see auth.resetPassword.checklistStrengthPrefix context).
   const strength = passwordStrength(password)
   const hasTyped = password.length > 0
 
@@ -92,8 +90,8 @@ function PasswordChecklist({ password }: { password: string }) {
           <div className="h-1 w-full rounded bg-muted overflow-hidden">
             <div className={`h-full rounded transition-all ${strengthColor} ${strengthWidth}`} />
           </div>
-          <p className="text-[10px] text-muted-foreground capitalize">
-            {t("auth.resetPassword.checklistStrengthPrefix", { strength })}
+          <p className="text-[10px] text-muted-foreground">
+            {t("auth.resetPassword.checklistStrengthPrefix", { strength: t(PASSWORD_STRENGTH_LABEL[strength]) })}
           </p>
         </div>
       )}

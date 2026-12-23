@@ -327,6 +327,7 @@ export const workspace = defineNamespace({
     // terminology.candidates.ngramLength "{count} word(s)" plural form) —
     // not re-pluralized here.
     "workspace.transcribeBadge.doneTooltip": "Transcribed {words} in {secs}s",
+    "workspace.transcribeBadge.wordCountShort": "{count}w",
 
     // -- CellTranscriptPreview --
     "workspace.transcriptPreview.transcribeAgain": "Transcribe again",
@@ -1652,6 +1653,14 @@ export const workspace = defineNamespace({
       "workspace.transcribeBadge.failed": {
         description: "Gutter-pill button text when transcription errored; clicking it opens the error popover.",
         maxLength: 24,
+      },
+      "workspace.transcribeBadge.wordCountShort": {
+        description:
+          "Very small green badge beside a cell's audio, shown for a few seconds after a " +
+          "transcription finishes, next to a check mark. 'w' is short for 'words'. Use the " +
+          "shortest usual abbreviation for words, or only the number if there is none.",
+        placeholders: { count: "How many words were transcribed, as digits." },
+        maxLength: 8,
       },
       "workspace.transcribeBadge.doneTooltip": {
         description:

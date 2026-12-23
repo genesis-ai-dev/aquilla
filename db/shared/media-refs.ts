@@ -148,7 +148,7 @@ export async function loadAudioRefs(
   // has passed its bytes ARE collectable — that is the point of sweeping
   // regenerated and removed takes. Inside the window they are kept, because
   // Undo un-deletes the row and would otherwise hand back a take with no
-  // sound. A row removed before migration 0239 has no `deleted_ts` and is
+  // sound. A row removed before migration 0243 has no `deleted_ts` and is
   // collected as before.
   //
   // A live take keeps three names alive, not one: its own id, the object its

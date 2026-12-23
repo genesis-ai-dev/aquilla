@@ -1,0 +1,976 @@
+{
+  "locale": "sw",
+  "rules": [
+    "Write plain Kiswahili sanifu, not Congolese Swahili or Sheng. Address one person (akaunti yako, huna ruhusa), never the plural -ni. Prefer a common loanword to a rare coinage.",
+    "Buttons and menu commands take the bare imperative (Hifadhi, Futa). A second verb in a chain takes the subjunctive (Jibu na utatue). Titles, tabs and column heads are nouns.",
+    "In progress is -na- with … (Inahifadhi…). Done is -me- agreeing with its noun (Faili imehifadhiwa, Mradi umehifadhiwa, Mabadiliko yamehifadhiwa); people take a- and wa-. With no noun use i-, and never a bare stem such as \"thibitishwa\".",
+    "A failure is \"Imeshindwa ku…\". Empty is \"Hakuna …\" and empty for now is \"Bado hakuna …\". Use \"Tafadhali\" only where the English says \"please\", and never on a button.",
+    "Use sentence case. Follow the English for the final full stop; labels and buttons have none. Quotes are “ ”, never « ». Use the single character … with no space before it.",
+    "Digits are 1,234.5 and 50%. Write clock times in digits only.",
+    "The number follows the noun, and units too: faili {count}, dakika 5, never \"3 faili\". \"one\" is exactly 1; \"other\" includes 0. Even when the noun does not change, what agrees with it does (faili 1 imeingizwa, faili 3 zimeingizwa). \"X of Y\" is X kati ya Y.",
+    "Keep these acts apart: validate a cell thibitisha, approve a term or change idhinisha, review or check kagua, preview hakiki.",
+    "Keep these apart: upload pakia and download pakua; cell seli and line mstari; word alignment uoanishaji and harmonizing upatanishaji."
+  ],
+  "terms": [
+    {
+      "en": "project",
+      "tr": "Mradi",
+      "avoid": [],
+      "note": "Plural Miradi. mradi umehifadhiwa, miradi imehifadhiwa.",
+      "evidence": "ODK, Nextcloud, Bible Society of Tanzania",
+      "status": "attested"
+    },
+    {
+      "en": "file",
+      "tr": "Faili",
+      "avoid": [
+        "mafaili"
+      ],
+      "note": "Class 9/10: faili hii, faili zako. Plural is also faili.",
+      "evidence": "Android, Chrome, Kolibri, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "line",
+      "tr": "Mstari",
+      "avoid": [],
+      "note": "Plural mistari. A line on screen, never a verse or a cell.",
+      "evidence": "en.wiktionary mstari",
+      "status": "attested"
+    },
+    {
+      "en": "record (verb)",
+      "tr": "Rekodi",
+      "avoid": [],
+      "note": "In a sentence: kurekodi. State: Inarekodi.",
+      "evidence": "Nextcloud Talk, Android, ODK",
+      "status": "attested"
+    },
+    {
+      "en": "translation (the text)",
+      "tr": "Tafsiri",
+      "avoid": [],
+      "note": "Class 9/10: tafsiri hii, tafsiri zote.",
+      "evidence": "Virtaal, Bible Society of Tanzania",
+      "status": "attested"
+    },
+    {
+      "en": "cell",
+      "tr": "Seli",
+      "avoid": [
+        "chumba"
+      ],
+      "note": "The unit in the editor. Class 9/10: seli hii, seli zote. Never swap with mstari (line).",
+      "evidence": "LibreOffice sw-TZ (table cell)",
+      "status": "attested"
+    },
+    {
+      "en": "source (label)",
+      "tr": "Chanzo",
+      "avoid": [],
+      "note": "Column label. Plural Vyanzo.",
+      "evidence": "Virtaal, ODK, WordPress sw",
+      "status": "attested"
+    },
+    {
+      "en": "recording (noun)",
+      "tr": "Rekodi",
+      "avoid": [],
+      "note": "Same in the plural: rekodi zako.",
+      "evidence": "Nextcloud Talk, Android",
+      "status": "attested"
+    },
+    {
+      "en": "text",
+      "tr": "Maandishi",
+      "avoid": [],
+      "note": "Plural class 6: maandishi yote. Replaces the academic \"matini\" (35 strings).",
+      "evidence": "Android, Chrome; matini only in journals",
+      "status": "attested"
+    },
+    {
+      "en": "validate (verb)",
+      "tr": "Thibitisha",
+      "avoid": [],
+      "note": "A person marks a cell as good. Same word as Confirm; add the object when both show.",
+      "evidence": "Android, ODK (confirm, verify)",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "check (verb)",
+      "tr": "Kagua",
+      "avoid": [],
+      "note": "Same word as review. \"Angalia\" is fine for a quick look.",
+      "evidence": "en.wiktionary kagua; shipped",
+      "status": "attested"
+    },
+    {
+      "en": "import",
+      "tr": "Ingiza",
+      "avoid": [],
+      "note": "Noun Uingizaji. Google writes Leta.",
+      "evidence": "WordPress, ODK, Kolibri",
+      "status": "attested"
+    },
+    {
+      "en": "verse",
+      "tr": "Aya",
+      "avoid": [
+        "shairi"
+      ],
+      "note": "Same in the plural. Keep, because mstari is our word for line. Never for paragraph.",
+      "evidence": "YouVersion sw (Picha za Aya); en.wiktionary",
+      "status": "attested"
+    },
+    {
+      "en": "draft (verb)",
+      "tr": "Andika rasimu",
+      "avoid": [],
+      "note": "Button for one act. \"Draft all\" may be Andika rasimu zote.",
+      "evidence": "rasimu: WordPress, ODK, Discourse; verb shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "draft (noun)",
+      "tr": "Rasimu",
+      "avoid": [
+        "jaribio"
+      ],
+      "note": "Class 9/10: rasimu hii.",
+      "evidence": "WordPress, ODK, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "save",
+      "tr": "Hifadhi",
+      "avoid": [],
+      "note": "State: Imehifadhiwa.",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "organization",
+      "tr": "Shirika",
+      "avoid": [],
+      "note": "Plural Mashirika. shirika hili.",
+      "evidence": "Android, Chrome",
+      "status": "attested"
+    },
+    {
+      "en": "take",
+      "tr": "Toleo",
+      "avoid": [
+        "agizo"
+      ],
+      "note": "Plural Matoleo. Say \"toleo la rekodi\" where a file version is also shown.",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "role",
+      "tr": "Jukumu",
+      "avoid": [],
+      "note": "Plural Majukumu. A task or job of work is Kazi.",
+      "evidence": "Signal, WordPress, Microsoft terms",
+      "status": "attested"
+    },
+    {
+      "en": "validated",
+      "tr": "Imethibitishwa",
+      "avoid": [
+        "thibitishwa"
+      ],
+      "note": "Agrees with its noun: seli zimethibitishwa, maandishi yamethibitishwa. Never the bare \"thibitishwa\".",
+      "evidence": "shipped; concord rule",
+      "status": "shipped"
+    },
+    {
+      "en": "review (verb)",
+      "tr": "Kagua",
+      "avoid": [],
+      "note": "Button. Never Hakiki, which means Preview here.",
+      "evidence": "Signal, WordPress, Android",
+      "status": "attested"
+    },
+    {
+      "en": "remove, dismiss",
+      "tr": "Ondoa",
+      "avoid": [],
+      "note": "Takes something out without destroying it. To ignore a suggestion: Puuza.",
+      "evidence": "Android, Chrome",
+      "status": "attested"
+    },
+    {
+      "en": "language lane",
+      "tr": "Njia ya lugha",
+      "avoid": [],
+      "note": "Plural Njia za lugha. Product idea with no outside term.",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "book (of the Bible)",
+      "tr": "Kitabu",
+      "avoid": [],
+      "note": "Plural Vitabu.",
+      "evidence": "Bible Society of Tanzania",
+      "status": "attested"
+    },
+    {
+      "en": "row (table)",
+      "tr": "Safu mlalo",
+      "avoid": [],
+      "note": "Table row. Plural is the same. \"Safu\" alone is unclear beside column.",
+      "evidence": "LibreOffice sw-TZ (safu-mlalo)",
+      "status": "attested"
+    },
+    {
+      "en": "translate (verb)",
+      "tr": "Tafsiri",
+      "avoid": [],
+      "note": "Button. In a sentence: kutafsiri.",
+      "evidence": "Chrome, Nextcloud",
+      "status": "attested"
+    },
+    {
+      "en": "term",
+      "tr": "Istilahi",
+      "avoid": [],
+      "note": "For term-base entries. An ordinary word is neno.",
+      "evidence": "en.wiktionary; journals",
+      "status": "attested"
+    },
+    {
+      "en": "member",
+      "tr": "Mwanachama",
+      "avoid": [],
+      "note": "Plural Wanachama. Takes a-/wa- agreement.",
+      "evidence": "Signal, Nextcloud",
+      "status": "attested"
+    },
+    {
+      "en": "export",
+      "tr": "Hamisha",
+      "avoid": [],
+      "note": "Noun Uhamishaji. For \"move\" write Sogeza.",
+      "evidence": "Chrome, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "passage",
+      "tr": "Kifungu",
+      "avoid": [
+        "kifungo"
+      ],
+      "note": "Plural Vifungu.",
+      "evidence": "YouVersion, AndBible",
+      "status": "attested"
+    },
+    {
+      "en": "chapter (Bible)",
+      "tr": "Sura",
+      "avoid": [],
+      "note": "Same in the plural: sura 3.",
+      "evidence": "Bible Society of Tanzania, jw.org",
+      "status": "attested"
+    },
+    {
+      "en": "Bible",
+      "tr": "Biblia",
+      "avoid": [
+        "Bibilia"
+      ],
+      "note": "Capital B. Same in the plural.",
+      "evidence": "Bible Society of Tanzania, jw.org, Vatican",
+      "status": "attested"
+    },
+    {
+      "en": "target (label)",
+      "tr": "Lengo",
+      "avoid": [],
+      "note": "Bare column label only. In phrases use lengwa.",
+      "evidence": "Virtaal, WordPress, LibreOffice sw",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "track",
+      "tr": "Njia",
+      "avoid": [
+        "wimbo",
+        "nyimbo"
+      ],
+      "note": "Plural Njia. Audio track: njia ya sauti. Wimbo is a song.",
+      "evidence": "Microsoft term njia (researcher A); shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "model (AI)",
+      "tr": "Modeli",
+      "avoid": [
+        "mfano"
+      ],
+      "note": "Class 9/10. Never mfano, which means example.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "sync (verb)",
+      "tr": "Sawazisha",
+      "avoid": [],
+      "note": "Noun Usawazishaji; state Imesawazishwa. Replaces the landanisha family (114 strings).",
+      "evidence": "Chrome, Kolibri, Signal, WordPress, Android",
+      "status": "attested"
+    },
+    {
+      "en": "rule",
+      "tr": "Kanuni",
+      "avoid": [],
+      "note": "Same in the plural: kanuni hizi.",
+      "evidence": "en.wiktionary",
+      "status": "attested"
+    },
+    {
+      "en": "character (in a film or script)",
+      "tr": "Mhusika",
+      "avoid": [],
+      "note": "Plural Wahusika. A letter of the alphabet is herufi.",
+      "evidence": "en.wiktionary",
+      "status": "attested"
+    },
+    {
+      "en": "upload",
+      "tr": "Pakia",
+      "avoid": [
+        "pakua"
+      ],
+      "note": "In progress Inapakia. Noun Upakiaji is not for buttons.",
+      "evidence": "Chrome, WordPress, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "comment",
+      "tr": "Maoni",
+      "avoid": [],
+      "note": "Class 6, singular and plural. Verb: Toa maoni.",
+      "evidence": "WordPress, Nextcloud",
+      "status": "attested"
+    },
+    {
+      "en": "cue",
+      "tr": "Kauli",
+      "avoid": [
+        "ishara",
+        "kidokezo"
+      ],
+      "note": "A timed spoken line. Same in the plural.",
+      "evidence": "shipped; en.wiktionary (statement)",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "invite (verb)",
+      "tr": "Alika",
+      "avoid": [],
+      "note": "Button.",
+      "evidence": "Signal, Oppia",
+      "status": "attested"
+    },
+    {
+      "en": "delete",
+      "tr": "Futa",
+      "avoid": [],
+      "note": "State: Imefutwa.",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "approve",
+      "tr": "Idhinisha",
+      "avoid": [],
+      "note": "Key terms, changes, access. Keep apart from Thibitisha.",
+      "evidence": "Signal, Android, Chrome; en.wiktionary",
+      "status": "attested"
+    },
+    {
+      "en": "agent",
+      "tr": "Wakala wa AI",
+      "avoid": [],
+      "note": "Add \"wa AI\" at first mention. Alone, wakala is also a business agent.",
+      "evidence": "OpenAI sw-KE (researcher B)",
+      "status": "attested"
+    },
+    {
+      "en": "replace",
+      "tr": "Badilisha",
+      "avoid": [],
+      "note": "Same word as change. Name the object.",
+      "evidence": "Android, Signal, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "maintainer",
+      "tr": "Mtunzaji",
+      "avoid": [],
+      "note": "Plural Watunzaji. Everyday sense is caretaker.",
+      "evidence": "shipped; en.wiktionary",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "autopilot",
+      "tr": "Autopilot",
+      "avoid": [],
+      "note": "Product feature name. Keep in English.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "download",
+      "tr": "Pakua",
+      "avoid": [
+        "pakia"
+      ],
+      "note": "In progress Inapakua. Noun Upakuaji is not for buttons.",
+      "evidence": "Chrome, WordPress, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "assign (work)",
+      "tr": "Kabidhi",
+      "avoid": [
+        "gawa"
+      ],
+      "note": "Person after kwa: Kabidhi kwa Asha. State of a person: Amekabidhiwa.",
+      "evidence": "Nextcloud Deck and Talk",
+      "status": "attested"
+    },
+    {
+      "en": "preview",
+      "tr": "Hakiki",
+      "avoid": [],
+      "note": "Button. As a noun: Onyesho la kukagua.",
+      "evidence": "WordPress, LibreOffice, Bloom; Chrome for the noun",
+      "status": "attested"
+    },
+    {
+      "en": "plan (billing)",
+      "tr": "Mpango",
+      "avoid": [],
+      "note": "Plural Mipango.",
+      "evidence": "Android, Signal, OpenAI sw-KE",
+      "status": "attested"
+    },
+    {
+      "en": "password",
+      "tr": "Nenosiri",
+      "avoid": [],
+      "note": "One word. Class 5: nenosiri jipya.",
+      "evidence": "Android, Chrome, ODK",
+      "status": "attested"
+    },
+    {
+      "en": "progress",
+      "tr": "Maendeleo",
+      "avoid": [],
+      "note": "Label. \"In progress\" is Inaendelea.",
+      "evidence": "Chrome, Kolibri",
+      "status": "attested"
+    },
+    {
+      "en": "transcribe (verb)",
+      "tr": "Nukuu",
+      "avoid": [
+        "andikisha"
+      ],
+      "note": "In a sentence: kunukuu. Pairs with Unukuzi. Andikisha means register.",
+      "evidence": "en.wiktionary nukuu, andikisha",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "undo",
+      "tr": "Tendua",
+      "avoid": [],
+      "note": "Not possible: hakiwezi kutenduliwa.",
+      "evidence": "Android, Chrome, Kolibri",
+      "status": "attested"
+    },
+    {
+      "en": "confirm",
+      "tr": "Thibitisha",
+      "avoid": [],
+      "note": "Dialogs, and a person confirming a word link.",
+      "evidence": "Android, Chrome, Signal, Kolibri",
+      "status": "attested"
+    },
+    {
+      "en": "paragraph",
+      "tr": "Kifungu",
+      "avoid": [
+        "aya",
+        "ibara"
+      ],
+      "note": "Plural Vifungu. Not aya, which is verse here.",
+      "evidence": "WordPress; en.wiktionary",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "speaker (person)",
+      "tr": "Msemaji",
+      "avoid": [
+        "spika",
+        "kipaza sauti"
+      ],
+      "note": "Plural Wasemaji. A loudspeaker is Spika.",
+      "evidence": "Signal; en.wiktionary",
+      "status": "attested"
+    },
+    {
+      "en": "workspace",
+      "tr": "Eneo la kazi",
+      "avoid": [],
+      "note": "Plural Maeneo ya kazi. OpenAI and Microsoft write eneokazi.",
+      "evidence": "shipped; OpenAI sw-KE (eneokazi)",
+      "status": "shipped"
+    },
+    {
+      "en": "rendering",
+      "tr": "Tafsiri",
+      "avoid": [],
+      "note": "Say \"tafsiri ya istilahi\" if it could mean the cell translation.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "segment",
+      "tr": "Sehemu",
+      "avoid": [],
+      "note": "Same form in the plural. Used in counts.",
+      "evidence": "shipped; sense in en.wiktionary",
+      "status": "shipped"
+    },
+    {
+      "en": "checks (noun)",
+      "tr": "Ukaguzi",
+      "avoid": [
+        "hakiki"
+      ],
+      "note": "Tab or heading. \"Hakiki\" is a verb and also our Preview.",
+      "evidence": "WordPress (Inasubiri ukaguzi), Chrome",
+      "status": "attested"
+    },
+    {
+      "en": "project lead",
+      "tr": "Kiongozi wa mradi",
+      "avoid": [],
+      "note": "Sentence case: small m in mradi. Plural Viongozi wa mradi.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "offline",
+      "tr": "Nje ya mtandao",
+      "avoid": [],
+      "note": "Use this for the state and for \"works offline\".",
+      "evidence": "Chrome, Nextcloud, Kolibri",
+      "status": "attested"
+    },
+    {
+      "en": "archive (verb)",
+      "tr": "Weka kwenye kumbukumbu",
+      "avoid": [
+        "hifadhi"
+      ],
+      "note": "State: Imewekwa kwenye kumbukumbu. Never bare Hifadhi (save).",
+      "evidence": "Chrome, Android (kwenye kumbukumbu)",
+      "status": "attested"
+    },
+    {
+      "en": "sign in",
+      "tr": "Ingia",
+      "avoid": [],
+      "note": "Sign out is Toka.",
+      "evidence": "Android, Chrome, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "timeline",
+      "tr": "Mstari wa muda",
+      "avoid": [
+        "ratiba"
+      ],
+      "note": "Ratiba is a timetable, and clashes with plans and deadlines.",
+      "evidence": "shipped in part",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "back-translation",
+      "tr": "Tafsiri ya nyuma",
+      "avoid": [],
+      "note": "Use one form. Replaces \"tafsiri-rejea\" (10 strings).",
+      "evidence": "Payton lecture 5 (looks machine-translated); shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "footnote",
+      "tr": "Tanbihi",
+      "avoid": [
+        "dokezo"
+      ],
+      "note": "Same in the plural. Dokezo means a hint. \"Maelezo ya chini\" is a clear gloss.",
+      "evidence": "WordPress sw; en.wiktionary",
+      "status": "attested"
+    },
+    {
+      "en": "transcription",
+      "tr": "Unukuzi",
+      "avoid": [],
+      "note": "Class 11: unukuzi huu.",
+      "evidence": "Chrome, Nextcloud Talk sw",
+      "status": "attested"
+    },
+    {
+      "en": "cancel",
+      "tr": "Ghairi",
+      "avoid": [],
+      "note": "To stop a running job, Simamisha. To revoke access, Batilisha.",
+      "evidence": "Android, Chrome, WordPress, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "invitation",
+      "tr": "Mwaliko",
+      "avoid": [],
+      "note": "Plural Mialiko. \"Send invite\" is Tuma mwaliko.",
+      "evidence": "Android, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "restore",
+      "tr": "Rejesha",
+      "avoid": [],
+      "note": "State: Imerejeshwa.",
+      "evidence": "Android, Chrome",
+      "status": "attested"
+    },
+    {
+      "en": "billing",
+      "tr": "Malipo",
+      "avoid": [],
+      "note": "Class 6.",
+      "evidence": "OpenAI sw-KE (Mipangilio > Malipo)",
+      "status": "attested"
+    },
+    {
+      "en": "contributor",
+      "tr": "Mchangiaji",
+      "avoid": [],
+      "note": "Plural Wachangiaji.",
+      "evidence": "WordPress sw",
+      "status": "attested"
+    },
+    {
+      "en": "admin",
+      "tr": "Msimamizi",
+      "avoid": [],
+      "note": "Plural Wasimamizi. Keep apart from Mtunzaji.",
+      "evidence": "Signal, WordPress, ODK, YouTube",
+      "status": "attested"
+    },
+    {
+      "en": "credits",
+      "tr": "Salio",
+      "avoid": [
+        "mikopo",
+        "krediti"
+      ],
+      "note": "What is left to spend: salio la AI. Mikopo reads as loans.",
+      "evidence": "OpenAI Help sw-KE (salio); its legal page says mikopo",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "reject",
+      "tr": "Kataa",
+      "avoid": [],
+      "note": "State: Imekataliwa.",
+      "evidence": "Nextcloud, Android",
+      "status": "attested"
+    },
+    {
+      "en": "target language",
+      "tr": "Lugha lengwa",
+      "avoid": [
+        "lugha lengo",
+        "lugha ya lengo"
+      ],
+      "note": "Not \"lugha ya lengo\" or \"lugha lengo\", which read as \"language of the goal\".",
+      "evidence": "Jilala in Kiswahili 79; Stephano in Mulika (researcher B)",
+      "status": "attested"
+    },
+    {
+      "en": "reviewer",
+      "tr": "Mhakiki",
+      "avoid": [
+        "mkaguzi",
+        "wakaguzi"
+      ],
+      "note": "Plural Wahakiki. Mkaguzi means inspector or auditor.",
+      "evidence": "biblesociety-tanzania.org (wahakiki wa tafsiri); en.wiktionary",
+      "status": "attested"
+    },
+    {
+      "en": "instructions",
+      "tr": "Maelekezo",
+      "avoid": [],
+      "note": "Class 6: maelekezo yako. Replaces \"maagizo\" (orders), 14 strings.",
+      "evidence": "shipped majority",
+      "status": "shipped"
+    },
+    {
+      "en": "translator",
+      "tr": "Mtafsiri",
+      "avoid": [],
+      "note": "Plural Watafsiri.",
+      "evidence": "Bible Society of Tanzania, Virtaal",
+      "status": "attested"
+    },
+    {
+      "en": "term base",
+      "tr": "Hazina ya istilahi",
+      "avoid": [],
+      "note": "Plural Hazina za istilahi. Pairs with Hazina ya maarifa.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "error",
+      "tr": "Hitilafu",
+      "avoid": [],
+      "note": "General: Hitilafu imetokea.",
+      "evidence": "Android, Chrome, Kolibri",
+      "status": "attested"
+    },
+    {
+      "en": "Scripture",
+      "tr": "Maandiko",
+      "avoid": [],
+      "note": "Capital M. Full form Maandiko Matakatifu.",
+      "evidence": "Vatican, Bible Society of Tanzania (researcher B)",
+      "status": "attested"
+    },
+    {
+      "en": "resolve (a comment)",
+      "tr": "Tatua",
+      "avoid": [],
+      "note": "State: Yametatuliwa.",
+      "evidence": "WordPress (yametatuliwa)",
+      "status": "attested"
+    },
+    {
+      "en": "subtitles, captions",
+      "tr": "Manukuu",
+      "avoid": [
+        "nukuu"
+      ],
+      "note": "Class 6 plural: manukuu haya. One line: mstari wa manukuu. Nukuu is a quotation.",
+      "evidence": "YouTube Help, VLC, WordPress sw",
+      "status": "attested"
+    },
+    {
+      "en": "concept",
+      "tr": "Dhana",
+      "avoid": [],
+      "note": "Class 9/10: dhana hii.",
+      "evidence": "en.wiktionary; Vatican sw text (researcher B)",
+      "status": "attested"
+    },
+    {
+      "en": "health",
+      "tr": "Afya",
+      "avoid": [],
+      "note": "A quality signal. Never call it a score of a person.",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "key term",
+      "tr": "Istilahi kuu",
+      "avoid": [],
+      "note": "Same form in the plural: istilahi kuu 5.",
+      "evidence": "shipped; istilahi in en.wiktionary",
+      "status": "shipped"
+    },
+    {
+      "en": "issue",
+      "tr": "Tatizo",
+      "avoid": [],
+      "note": "Plural Matatizo. A system error is Hitilafu.",
+      "evidence": "Signal, Bloom",
+      "status": "attested"
+    },
+    {
+      "en": "deadline",
+      "tr": "Tarehe ya mwisho",
+      "avoid": [],
+      "note": "Target date stays Tarehe lengwa. Avoid the rare \"makataa\".",
+      "evidence": "Nextcloud Deck",
+      "status": "attested"
+    },
+    {
+      "en": "changeset",
+      "tr": "Seti ya mabadiliko",
+      "avoid": [],
+      "note": "Class 9: seti hii ya mabadiliko.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "redo",
+      "tr": "Rudia",
+      "avoid": [
+        "rejesha"
+      ],
+      "note": "Keep apart from Rejesha (restore).",
+      "evidence": "Chrome, Firefox",
+      "status": "attested"
+    },
+    {
+      "en": "AI allowance",
+      "tr": "Mgao wa AI",
+      "avoid": [
+        "posho"
+      ],
+      "note": "Posho is a cash or food allowance.",
+      "evidence": "OpenAI Help sw-KE (mgao)",
+      "status": "attested"
+    },
+    {
+      "en": "dub, dubbing",
+      "tr": "Kuingiza sauti",
+      "avoid": [
+        "toleo"
+      ],
+      "note": "One dubbed line: sauti iliyoingizwa. YouTube says \"kuweka sauti za lugha nyingine\".",
+      "evidence": "Stephano in Mulika (researcher B); YouTube Help",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "bold",
+      "tr": "Herufi nzito",
+      "avoid": [
+        "nene"
+      ],
+      "note": "Nene means fat. WordPress and Signal say Koza.",
+      "evidence": "Bloom (SIL)",
+      "status": "attested"
+    },
+    {
+      "en": "commenter (role)",
+      "tr": "Mtoa maoni",
+      "avoid": [],
+      "note": "Plural Watoa maoni.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "viewer (role)",
+      "tr": "Mtazamaji",
+      "avoid": [],
+      "note": "Plural Watazamaji.",
+      "evidence": "YouTube channel roles, support.google.com hl=sw",
+      "status": "attested"
+    },
+    {
+      "en": "word alignment",
+      "tr": "Uoanishaji wa maneno",
+      "avoid": [
+        "upangiliaji",
+        "ulinganifu"
+      ],
+      "note": "Alignment alone: Uoanishaji. Verb: Oanisha.",
+      "evidence": "en.wiktionary oanisha (relate two things); shipped in part",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "cross-reference",
+      "tr": "Marejeo",
+      "avoid": [
+        "rejea mtambuka",
+        "marejeo mtambuka",
+        "marejeleo ya msalaba"
+      ],
+      "note": "Class 6: marejeo haya. \"Mtambuka\" is a calque.",
+      "evidence": "STEPBible sw",
+      "status": "attested"
+    },
+    {
+      "en": "waive",
+      "tr": "Achilia",
+      "avoid": [
+        "samehe"
+      ],
+      "note": "State: Imeachiliwa. Samehe is \"forgive\".",
+      "evidence": "shipped; en.wiktionary (exempt)",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "community checking",
+      "tr": "Ukaguzi wa jamii",
+      "avoid": [],
+      "note": "The jamii reads and gives feedback.",
+      "evidence": "biblesociety-tanzania.org (wahakiki wa jamii wanakikagua)",
+      "status": "attested"
+    },
+    {
+      "en": "harmonize",
+      "tr": "Patanisha",
+      "avoid": [
+        "uoanishaji"
+      ],
+      "note": "Noun: Upatanishaji. Never Uoanishaji, which is alignment.",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "pending changes",
+      "tr": "Mabadiliko yanayosubiri",
+      "avoid": [],
+      "note": "Class 6 agreement.",
+      "evidence": "Signal (Inasubiri); shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "knowledge base",
+      "tr": "Hazina ya maarifa",
+      "avoid": [
+        "msingi wa maarifa"
+      ],
+      "note": "One form everywhere.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "translation brief",
+      "tr": "Mwongozo wa tafsiri",
+      "avoid": [
+        "muhtasari"
+      ],
+      "note": "The guide written before the work. Not a summary.",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "Old Testament",
+      "tr": "Agano la Kale",
+      "avoid": [],
+      "note": "Capitals on Agano and Kale.",
+      "evidence": "Bible Society of Tanzania, STEPBible",
+      "status": "attested"
+    },
+    {
+      "en": "New Testament",
+      "tr": "Agano Jipya",
+      "avoid": [],
+      "note": "Capitals on both words.",
+      "evidence": "Bible Society of Tanzania, STEPBible",
+      "status": "attested"
+    }
+  ]
+}

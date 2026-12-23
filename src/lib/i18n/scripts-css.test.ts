@@ -15,3 +15,12 @@ it.each(needsFaces.map((l) => l.code))("names system faces for %s", (code) => {
   )
   expect(block).toBeDefined()
 })
+
+// Headings use font-medium. A first face with no medium weight draws them as
+// plain text, so these languages map medium to semibold.
+it.each(["ar", "ur", "th", "am"])("keeps headings heavier than body text in %s", (code) => {
+  const block = [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)].find(
+    ([, selector, body]) => selector.includes(`:root:lang(${code})`) && body.includes("--font-weight-medium"),
+  )
+  expect(block?.[2]).toContain("--font-weight-medium: 600")
+})

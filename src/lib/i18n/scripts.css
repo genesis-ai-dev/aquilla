@@ -43,6 +43,14 @@
 :root:lang(zh-Hant) {
   --app-font-sans: "Geist Variable", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC", sans-serif;
 }
+/* These faces have no medium weight (Geeza Pro, Thonburi, Kefa), so a
+   font-medium heading would be drawn as plain text. Semibold gives it bold. */
+:root:lang(ar),
+:root:lang(ur),
+:root:lang(th),
+:root:lang(am) {
+  --font-weight-medium: 600;
+}
 /* Geist has no ɓ ɗ ƙ ƴ, so Hausa words would mix two faces. The system face
    has them. */
 :root:lang(ha) {

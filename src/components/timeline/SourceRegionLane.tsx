@@ -35,6 +35,7 @@ import { fmtClock } from "./format"
 import { MIN_CARD_TEXT_PX, TimelineCard } from "./TimelineCard"
 import type { CellData } from "@/hooks/useCells"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { useTimelineOriginPx } from "./timeline-origin"
 import type { SourceRegionMap } from "@/lib/timeline/source-regions"
 
@@ -113,6 +114,7 @@ function SourceRegionLaneImpl({
   scrollLeftPx = 0,
 }: SourceRegionLaneProps) {
   const t = useT()
+  const format = useFormat()
   const originPx = useTimelineOriginPx()
   // The editor publishes horizontal scroll as `--tl-scroll-left` on the
   // scrollport. Subscribing here re-rendered every cue on the wheel tick.
@@ -183,7 +185,7 @@ function SourceRegionLaneImpl({
           // "No speech", not "no subtitle": these gaps come from a transcript of
           // the soundtrack, so a gap says nobody was talking — a subtitle may
           // well exist over it, and often does.
-          title={gapLabel ?? t("editor.timeline.noSpeechHere", { seconds: (g.endSec - g.startSec).toFixed(1) })}
+          title={gapLabel ?? t("editor.timeline.noSpeechHere", { seconds: format.number(g.endSec - g.startSec, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}
           onClick={() => onSeekSec(g.startSec)}
           // TimelineCard's geometry and radius, dashed and unfilled — the
           // established "slot with nothing in it yet" treatment (the untimed

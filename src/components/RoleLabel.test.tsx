@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it } from "vitest"
 import { RoleLabel } from "./RoleLabel"
 import { ROLE } from "@/lib/frontier/roles"
 import { I18nProvider } from "@/lib/i18n/I18nProvider"
+import { fr } from "@/lib/i18n/messages/fr"
 import { LOCALE_STORAGE_KEY } from "@/lib/i18n/store"
+import { translate } from "@/lib/i18n/translate"
 import { shownCase } from "@/test-utils/shown-case"
 
 describe("RoleLabel", () => {
@@ -51,7 +53,10 @@ describe("RoleLabel", () => {
           <RoleLabel name={ROLE.PROJECT_LEAD} />
         </I18nProvider>,
       )
-      expect(shownCase(screen.getByText("Chef de Projet"))).toBe("as written")
+      // Read from the catalog, so a better translation does not break this test.
+      const lead = translate(fr, "common.role.projectLead", { count: 1 }, "fr")
+      expect(lead).not.toBe("Project Lead")
+      expect(shownCase(screen.getByText(lead))).toBe("as written")
     })
   })
 })

@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { isApplePlatform } from "@/lib/platform"
 import { STATION_PICKS } from "@/lib/station/picks"
 import type { EditOp } from "@/lib/station/edit-list"
@@ -48,6 +49,7 @@ export function StationInsertMenu({
   recordNote?: string
 }) {
   const t = useT()
+  const format = useFormat()
   const [libOpen, setLibOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const row = "flex h-7 w-full items-center gap-2 rounded-sm px-2 text-start text-[12.5px] text-foreground hover:bg-accent disabled:cursor-default disabled:text-muted-foreground disabled:hover:bg-transparent"
@@ -76,7 +78,7 @@ export function StationInsertMenu({
             >
               <span className="min-w-0 truncate">{c.label}</span>
               {c.durationSec != null ? (
-                <span className="ms-auto shrink-0 font-mono text-[10.5px] text-muted-foreground/70">{c.durationSec.toFixed(1)} s</span>
+                <span className="ms-auto shrink-0 font-mono text-[10.5px] text-muted-foreground/70">{t("editor.timeline.timingLengthSeconds", { seconds: format.number(c.durationSec, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}</span>
               ) : null}
             </button>
           ))}

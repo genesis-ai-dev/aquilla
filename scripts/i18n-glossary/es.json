@@ -1,0 +1,962 @@
+{
+  "locale": "es",
+  "rules": [
+    "Write neutral Latin American Spanish with tú and ustedes, never usted, vos or vosotros. Leave the pronoun out and drop \"por favor\".",
+    "Avoid marking the user's gender (¿Seguro que quieres…?). Otherwise use the generic masculine, never \"usuario/a\", @ or x.",
+    "Buttons and menu items take the infinitive (Guardar cambios). Help text and empty states take the tú imperative (Elige un archivo). Section titles are nouns (Importación).",
+    "In progress is a gerund (Guardando…). Done is the past with \"se\" or a participle (Se guardaron los cambios). A failure is \"No se pudo\" + infinitive, not \"Falló al\". Not possible is \"No se puede\" + infinitive.",
+    "Use sentence case everywhere. Full sentences end with a period; labels and buttons do not. Open questions and exclamations with ¿ and ¡.",
+    "Quotes are “ ” with ‘ ’ inside. Use the single character … with no space before it. Replace an English dash with a colon, a comma or a new sentence, and never type number separators.",
+    "The plural form \"other\" also covers 0. \"many\" is for exact millions: the counted noun takes \"de\" ({count} de celdas). Verb, article and adjective agree with the count (Se agregó 1 archivo, Se agregaron 2 archivos).",
+    "Keep these acts apart: validar (a person confirms a cell or take), aprobar (terms, suggestions and proposed changes), comprobación (an automatic check), revisar (a person reads).",
+    "Keep these apart: quitar (the thing still exists elsewhere) and eliminar (it is destroyed); obsoleto (a retired concept) and desactualizado (behind its source); fecha límite (deadline) and fecha objetivo (a plan item's target date)."
+  ],
+  "terms": [
+    {
+      "en": "cell",
+      "tr": "celda",
+      "avoid": [],
+      "note": "Feminine: celda validada. Never \"fila\" for the same thing in history or menus.",
+      "evidence": "shipped; standard spreadsheet word",
+      "status": "shipped"
+    },
+    {
+      "en": "project",
+      "tr": "proyecto",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "Weblate, GitLab, Penpot es",
+      "status": "attested"
+    },
+    {
+      "en": "file",
+      "tr": "archivo",
+      "avoid": [
+        "fichero"
+      ],
+      "note": "As is; inflect normally.",
+      "evidence": "Android es-US, Firefox es-MX",
+      "status": "attested"
+    },
+    {
+      "en": "language lane",
+      "tr": "carril de idioma",
+      "avoid": [
+        "línea de idioma",
+        "vía de idioma"
+      ],
+      "note": "Plural \"carriles de idioma\". Not plain \"idioma\", which means the language itself.",
+      "evidence": "Swimlane sense: GitLab es, Microsoft Azure Boards es (\"carriles\"); no source for a language track",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "source (text, column)",
+      "tr": "origen",
+      "avoid": [
+        "fuente"
+      ],
+      "note": "\"texto de origen\", \"idioma de origen\". \"Fuente\" also means font.",
+      "evidence": "Poedit es, Weblate es",
+      "status": "attested"
+    },
+    {
+      "en": "target (text, column)",
+      "tr": "destino",
+      "avoid": [
+        "objetivo"
+      ],
+      "note": "Not for dates: a target date is \"fecha objetivo\".",
+      "evidence": "Weblate es, Scripture Forge es",
+      "status": "attested"
+    },
+    {
+      "en": "translation",
+      "tr": "traducción",
+      "avoid": [],
+      "note": "For the text itself. A key term's rendering is \"equivalente\".",
+      "evidence": "Weblate es",
+      "status": "attested"
+    },
+    {
+      "en": "draft (noun)",
+      "tr": "borrador",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "Scripture Forge es, Signal es, WordPress es-MX",
+      "status": "attested"
+    },
+    {
+      "en": "draft (verb, by AI)",
+      "tr": "generar borrador",
+      "avoid": [],
+      "note": "Plural \"generar borradores\". Progress: \"Generando borradores…\". On a button never the bare noun.",
+      "evidence": "Scripture Forge es",
+      "status": "attested"
+    },
+    {
+      "en": "draft (verb, by a person)",
+      "tr": "redactar",
+      "avoid": [],
+      "note": "Only when a person writes. Progress \"Redactando…\" is not for AI.",
+      "evidence": "Paratext manual es, Scripture Forge es",
+      "status": "attested"
+    },
+    {
+      "en": "translate with AI",
+      "tr": "traducir con IA",
+      "avoid": [
+        "traducir con AI"
+      ],
+      "note": "As is; inflect normally.",
+      "evidence": "shipped; \"IA\" in Weblate es",
+      "status": "shipped"
+    },
+    {
+      "en": "validate (a cell)",
+      "tr": "validar",
+      "avoid": [
+        "aprobar",
+        "verificar",
+        "comprobar"
+      ],
+      "note": "A person confirms a cell or take. Never for automatic checks.",
+      "evidence": "shipped; no outside tool uses it for this act",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "validation",
+      "tr": "validación",
+      "avoid": [],
+      "note": "Noun. Not on a button: use \"Validar\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "validated",
+      "tr": "validado",
+      "avoid": [
+        "aprobado"
+      ],
+      "note": "Agrees with the noun: celda validada, archivo validado. Counting cells: \"validadas\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "unvalidated",
+      "tr": "sin validar",
+      "avoid": [
+        "no válido",
+        "inválido"
+      ],
+      "note": "Invariable, so it fits any noun.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "approve",
+      "tr": "aprobar",
+      "avoid": [
+        "validar"
+      ],
+      "note": "For terms, suggestions and proposed changes. State: aprobado / aprobada.",
+      "evidence": "Weblate es, GitLab es, WordPress es-MX",
+      "status": "attested"
+    },
+    {
+      "en": "reject",
+      "tr": "rechazar",
+      "avoid": [],
+      "note": "State: rechazado / rechazada.",
+      "evidence": "Weblate es, GitLab es, Signal es",
+      "status": "attested"
+    },
+    {
+      "en": "confirm (word alignment)",
+      "tr": "confirmar",
+      "avoid": [
+        "validar"
+      ],
+      "note": "State: confirmada.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "deprecated (concept)",
+      "tr": "obsoleto",
+      "avoid": [],
+      "note": "Only for a retired concept. Out-of-date content is \"desactualizado\".",
+      "evidence": "GitLab es",
+      "status": "attested"
+    },
+    {
+      "en": "stale, out of date",
+      "tr": "desactualizado",
+      "avoid": [
+        "rancio"
+      ],
+      "note": "Agrees with the noun: transcripción desactualizada. Keep \"obsoleto\" for retired concepts.",
+      "evidence": "GitLab es (\"desactualizados\"); GitLab and Weblate also use \"obsoleto\"",
+      "status": "attested"
+    },
+    {
+      "en": "forbidden (rendering)",
+      "tr": "prohibido",
+      "avoid": [],
+      "note": "Agrees with the noun.",
+      "evidence": "Weblate es (\"Traducción prohibida\")",
+      "status": "attested"
+    },
+    {
+      "en": "commit (apply changes)",
+      "tr": "aplicar los cambios",
+      "avoid": [
+        "cometer",
+        "comprometer"
+      ],
+      "note": "As is; inflect normally.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "sync (verb)",
+      "tr": "sincronizar",
+      "avoid": [],
+      "note": "Noun: sincronización. State: sincronizado.",
+      "evidence": "Firefox es-MX, Weblate es",
+      "status": "attested"
+    },
+    {
+      "en": "pending changes",
+      "tr": "cambios pendientes",
+      "avoid": [
+        "cambios sin guardar"
+      ],
+      "note": "The work is safe on the device, so never \"sin guardar\".",
+      "evidence": "Microsoft Azure es",
+      "status": "attested"
+    },
+    {
+      "en": "offline",
+      "tr": "sin conexión",
+      "avoid": [],
+      "note": "A person's status is also \"sin conexión\". Not \"fuera de línea\": correct, but not the house choice.",
+      "evidence": "Google es-419 help, GitLab es, Firefox es-MX",
+      "status": "attested"
+    },
+    {
+      "en": "import (verb)",
+      "tr": "importar",
+      "avoid": [],
+      "note": "Noun: importación.",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "export (verb)",
+      "tr": "exportar",
+      "avoid": [],
+      "note": "Noun: exportación.",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "upload (verb)",
+      "tr": "subir",
+      "avoid": [
+        "cargar"
+      ],
+      "note": "Noun: subida. \"Cargar\" is loading.",
+      "evidence": "Signal es, WordPress es-MX, Nextcloud es",
+      "status": "attested"
+    },
+    {
+      "en": "download (verb)",
+      "tr": "descargar",
+      "avoid": [],
+      "note": "Noun: descarga.",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "save",
+      "tr": "guardar",
+      "avoid": [
+        "salvar",
+        "ahorrar"
+      ],
+      "note": "Progress: Guardando…",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "delete",
+      "tr": "eliminar",
+      "avoid": [],
+      "note": "Destroys the item. State: eliminado / eliminada.",
+      "evidence": "GitLab es, Weblate es, Firefox es-MX",
+      "status": "attested"
+    },
+    {
+      "en": "remove",
+      "tr": "quitar",
+      "avoid": [
+        "remover"
+      ],
+      "note": "The item still exists elsewhere.",
+      "evidence": "WordPress es-MX, Weblate es, GNOME es",
+      "status": "attested"
+    },
+    {
+      "en": "archive (verb)",
+      "tr": "archivar",
+      "avoid": [
+        "archivo"
+      ],
+      "note": "State: archivado. Undo: desarchivar.",
+      "evidence": "Android es-US, Signal es",
+      "status": "attested"
+    },
+    {
+      "en": "restore",
+      "tr": "restaurar",
+      "avoid": [],
+      "note": "\"Restablecer\" is for reset.",
+      "evidence": "WordPress es-MX, GitLab es, Firefox es-MX",
+      "status": "attested"
+    },
+    {
+      "en": "reset",
+      "tr": "restablecer",
+      "avoid": [
+        "resetear"
+      ],
+      "note": "\"Restablecer al valor predeterminado\".",
+      "evidence": "Android es-US",
+      "status": "attested"
+    },
+    {
+      "en": "settings",
+      "tr": "configuración",
+      "avoid": [],
+      "note": "One name for every settings page: Configuración del proyecto, del editor, de la organización. A single value may be \"un ajuste\".",
+      "evidence": "Android es-US, Google es-419, Apple es-LAMR",
+      "status": "attested"
+    },
+    {
+      "en": "add",
+      "tr": "agregar",
+      "avoid": [],
+      "note": "Both are correct Spanish; \"agregar\" ships almost everywhere here, so do not mix.",
+      "evidence": "Firefox es-MX, GitLab es, Android es-US",
+      "status": "attested"
+    },
+    {
+      "en": "search (verb)",
+      "tr": "buscar",
+      "avoid": [],
+      "note": "Noun: búsqueda.",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "replace",
+      "tr": "reemplazar",
+      "avoid": [],
+      "note": "\"Reemplazar todo\".",
+      "evidence": "Android es-US, GitLab es, Signal es",
+      "status": "attested"
+    },
+    {
+      "en": "comment (noun)",
+      "tr": "comentario",
+      "avoid": [],
+      "note": "Verb: comentar.",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "resolve",
+      "tr": "resolver",
+      "avoid": [],
+      "note": "Undo: reabrir. State: resuelto.",
+      "evidence": "GitLab es, Weblate es, Google es-419 help",
+      "status": "attested"
+    },
+    {
+      "en": "assign",
+      "tr": "asignar",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "GitLab es, Google es-419 help",
+      "status": "attested"
+    },
+    {
+      "en": "member",
+      "tr": "miembro",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "GitLab es, Weblate es, Slack es-LA",
+      "status": "attested"
+    },
+    {
+      "en": "role",
+      "tr": "rol",
+      "avoid": [],
+      "note": "Not \"papel\".",
+      "evidence": "GitLab es, Zulip es, Google es-419 help",
+      "status": "attested"
+    },
+    {
+      "en": "owner",
+      "tr": "propietario",
+      "avoid": [],
+      "note": "Role name, capital only at the start of a label.",
+      "evidence": "GitLab es, Google es-419 help",
+      "status": "attested"
+    },
+    {
+      "en": "maintainer",
+      "tr": "mantenedor",
+      "avoid": [],
+      "note": "Role name. \"Mantenedores\" in the plural.",
+      "evidence": "GitHub Docs es (\"mantenedores\"); GitLab es says \"encargado de mantenimiento\"",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "project lead",
+      "tr": "líder de proyecto",
+      "avoid": [],
+      "note": "Sentence case. Fits any gender with a changed article.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "project manager",
+      "tr": "gerente de proyecto",
+      "avoid": [],
+      "note": "A named duty, not the Project lead role.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "contributor",
+      "tr": "colaborador",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "reviewer",
+      "tr": "revisor",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "Weblate es, GitLab es, MediaWiki es",
+      "status": "attested"
+    },
+    {
+      "en": "commenter",
+      "tr": "comentador",
+      "avoid": [],
+      "note": "Google Drive says \"comentarista\"; the shipped word is clear.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "viewer",
+      "tr": "lector",
+      "avoid": [
+        "visor"
+      ],
+      "note": "A person, not a program.",
+      "evidence": "Penpot es, Google es-419 help",
+      "status": "attested"
+    },
+    {
+      "en": "invite (verb)",
+      "tr": "invitar",
+      "avoid": [],
+      "note": "Noun: invitación. \"Enlace de invitación\".",
+      "evidence": "Weblate es, Signal es, Zulip es",
+      "status": "attested"
+    },
+    {
+      "en": "organization",
+      "tr": "organización",
+      "avoid": [],
+      "note": "Write it in full, not \"org\" in sentences.",
+      "evidence": "GitLab es, Weblate es",
+      "status": "attested"
+    },
+    {
+      "en": "workspace",
+      "tr": "espacio de trabajo",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "Weblate es, Slack es-LA",
+      "status": "attested"
+    },
+    {
+      "en": "team",
+      "tr": "equipo",
+      "avoid": [],
+      "note": "Do not use \"equipo\" for a computer in this app.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "computer",
+      "tr": "computadora",
+      "avoid": [
+        "ordenador"
+      ],
+      "note": "This device: \"este dispositivo\".",
+      "evidence": "Google es-419 help",
+      "status": "attested"
+    },
+    {
+      "en": "segment",
+      "tr": "segmento",
+      "avoid": [],
+      "note": "A counting or styling unit. The editor unit is \"celda\".",
+      "evidence": "Virtaal es, Audio Project Manager es",
+      "status": "attested"
+    },
+    {
+      "en": "verse",
+      "tr": "versículo",
+      "avoid": [
+        "verso"
+      ],
+      "note": "As is; inflect normally.",
+      "evidence": "Paratext 10 es, Scripture Forge es",
+      "status": "attested"
+    },
+    {
+      "en": "passage",
+      "tr": "pasaje",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "AndBible es, VAMOS magazine",
+      "status": "attested"
+    },
+    {
+      "en": "term base",
+      "tr": "base terminológica",
+      "avoid": [],
+      "note": "Adjective follows: \"bases terminológicas suscritas\". Not \"glosario\", which can be a printed Bible glossary.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "key term",
+      "tr": "término clave",
+      "avoid": [
+        "palabra clave"
+      ],
+      "note": "As is; inflect normally.",
+      "evidence": "Audio Project Manager es, Paratext manual es",
+      "status": "attested"
+    },
+    {
+      "en": "concept",
+      "tr": "concepto",
+      "avoid": [],
+      "note": "The entry that groups a term and its renderings.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "rendering (of a term)",
+      "tr": "equivalente",
+      "avoid": [
+        "renderizado",
+        "representación"
+      ],
+      "note": "Masculine: \"equivalente aprobado\". \"Traducción\" is the whole cell's text.",
+      "evidence": "terminology usage in Mutatis Mutandis (UdeA); Paratext es says \"traducciones\"",
+      "status": "attested"
+    },
+    {
+      "en": "back-translation",
+      "tr": "retrotraducción",
+      "avoid": [
+        "traducción posterior"
+      ],
+      "note": "Not \"traducción inversa\", which can mean translating out of your own language (unverified).",
+      "evidence": "Paratext manual es, Scripture Forge es, VAMOS magazine",
+      "status": "attested"
+    },
+    {
+      "en": "alignment (word)",
+      "tr": "alineación",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "translationCore es",
+      "status": "attested"
+    },
+    {
+      "en": "translation brief",
+      "tr": "encargo de traducción",
+      "avoid": [
+        "resumen",
+        "instrucciones de traducción",
+        "brief"
+      ],
+      "note": "Gloss once: para quién es la traducción y con qué propósito. \"Instrucciones\" is the AI instructions field beside it.",
+      "evidence": "Christiane Nord article, Spanish Wikipedia; Mutatis Mutandis (UdeA)",
+      "status": "attested"
+    },
+    {
+      "en": "instructions (for the AI)",
+      "tr": "instrucciones",
+      "avoid": [],
+      "note": "\"Instrucciones para la IA\" when it stands beside the brief.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "knowledge base",
+      "tr": "base de conocimientos",
+      "avoid": [],
+      "note": "Plural \"conocimientos\", always.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "transcribe",
+      "tr": "transcribir",
+      "avoid": [],
+      "note": "Noun: transcripción.",
+      "evidence": "Audio Project Manager es, Subtitle Edit es",
+      "status": "attested"
+    },
+    {
+      "en": "recording (noun)",
+      "tr": "grabación",
+      "avoid": [
+        "grabando"
+      ],
+      "note": "State while recording: \"Grabando…\".",
+      "evidence": "Audacity es, HearThis es",
+      "status": "attested"
+    },
+    {
+      "en": "record (verb)",
+      "tr": "grabar",
+      "avoid": [
+        "registrar"
+      ],
+      "note": "Again: \"volver a grabar\".",
+      "evidence": "Audacity es, HearThis es",
+      "status": "attested"
+    },
+    {
+      "en": "take (noun)",
+      "tr": "toma",
+      "avoid": [
+        "tomar"
+      ],
+      "note": "Feminine: toma validada.",
+      "evidence": "Apple Logic Pro es-LAMR, Ardour es",
+      "status": "attested"
+    },
+    {
+      "en": "track",
+      "tr": "pista",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "Audacity es, Apple es-LAMR",
+      "status": "attested"
+    },
+    {
+      "en": "timeline",
+      "tr": "línea de tiempo",
+      "avoid": [
+        "cronología"
+      ],
+      "note": "As is; inflect normally.",
+      "evidence": "Audacity es, Apple Final Cut Pro es-LAMR",
+      "status": "attested"
+    },
+    {
+      "en": "caption",
+      "tr": "subtítulo",
+      "avoid": [
+        "leyenda",
+        "pie de foto"
+      ],
+      "note": "Same word as subtitle.",
+      "evidence": "YouTube es-419 help",
+      "status": "attested"
+    },
+    {
+      "en": "subtitle",
+      "tr": "subtítulo",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "YouTube es-419 help",
+      "status": "attested"
+    },
+    {
+      "en": "cue",
+      "tr": "entrada",
+      "avoid": [
+        "señal",
+        "taco"
+      ],
+      "note": "Say \"entrada de subtítulo\" or \"entrada de audio\" where it could mean a history entry or a fade-in.",
+      "evidence": "shipped; no source found",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "film",
+      "tr": "película",
+      "avoid": [],
+      "note": "The video linked to a file.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "video",
+      "tr": "video",
+      "avoid": [
+        "vídeo"
+      ],
+      "note": "No accent in Latin America.",
+      "evidence": "Google es-419 help, Apple es-LAMR",
+      "status": "attested"
+    },
+    {
+      "en": "voice",
+      "tr": "voz",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "Subtitle Edit es",
+      "status": "attested"
+    },
+    {
+      "en": "speaker (person)",
+      "tr": "hablante",
+      "avoid": [
+        "altavoz",
+        "orador"
+      ],
+      "note": "As is; inflect normally.",
+      "evidence": "Subtitle Edit es",
+      "status": "attested"
+    },
+    {
+      "en": "character (in the film)",
+      "tr": "personaje",
+      "avoid": [
+        "carácter"
+      ],
+      "note": "A letter is \"carácter\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "cast",
+      "tr": "elenco",
+      "avoid": [],
+      "note": "Shipped as \"elenco\" and \"reparto\"; use one.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "dub (noun)",
+      "tr": "doblaje",
+      "avoid": [],
+      "note": "Verb: doblar.",
+      "evidence": "Subtitle Edit es, YouTube es-419 help",
+      "status": "attested"
+    },
+    {
+      "en": "AI",
+      "tr": "IA",
+      "avoid": [
+        "AI"
+      ],
+      "note": "As is; inflect normally.",
+      "evidence": "Weblate es, GitLab es",
+      "status": "attested"
+    },
+    {
+      "en": "agent",
+      "tr": "agente",
+      "avoid": [],
+      "note": "Lower case mid-sentence. First mention: \"agente de IA\".",
+      "evidence": "GitHub Docs es, Microsoft es",
+      "status": "attested"
+    },
+    {
+      "en": "Autopilot",
+      "tr": "Autopilot",
+      "avoid": [
+        "piloto automático"
+      ],
+      "note": "Named feature, kept in English, no article. \"Autopilot se pausó\", not \"Autopilot pausó\".",
+      "evidence": "UiPath es docs keep Autopilot",
+      "status": "attested"
+    },
+    {
+      "en": "changeset",
+      "tr": "conjunto de cambios",
+      "avoid": [],
+      "note": "In help text \"cambios propuestos\" is plainer.",
+      "evidence": "Microsoft Azure Repos es",
+      "status": "attested"
+    },
+    {
+      "en": "credits",
+      "tr": "créditos",
+      "avoid": [
+        "reconocimientos",
+        "méritos"
+      ],
+      "note": "As is; inflect normally.",
+      "evidence": "GitLab es",
+      "status": "attested"
+    },
+    {
+      "en": "billing",
+      "tr": "facturación",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "GitLab es, Weblate es",
+      "status": "attested"
+    },
+    {
+      "en": "deadline",
+      "tr": "fecha límite",
+      "avoid": [],
+      "note": "The date on a project or assignment.",
+      "evidence": "Weblate es",
+      "status": "attested"
+    },
+    {
+      "en": "target date",
+      "tr": "fecha objetivo",
+      "avoid": [
+        "fecha de destino"
+      ],
+      "note": "A plan item only. Never swap with \"fecha límite\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "progress",
+      "tr": "progreso",
+      "avoid": [],
+      "note": "State \"In progress\": \"En progreso\".",
+      "evidence": "GitLab es, Weblate es",
+      "status": "attested"
+    },
+    {
+      "en": "health",
+      "tr": "salud",
+      "avoid": [],
+      "note": "A score of confidence in a cell or project.",
+      "evidence": "GitLab es (\"estado de salud\")",
+      "status": "attested"
+    },
+    {
+      "en": "check (noun, automatic)",
+      "tr": "comprobación",
+      "avoid": [],
+      "note": "Plural \"Comprobaciones\". Security codes stay \"verificación\". Not \"verificaciones\" for the same thing.",
+      "evidence": "Weblate es (\"Comprobaciones\")",
+      "status": "attested"
+    },
+    {
+      "en": "review (verb)",
+      "tr": "revisar",
+      "avoid": [],
+      "note": "Noun: revisión. For people reading the work.",
+      "evidence": "Weblate es, Scripture Forge es",
+      "status": "attested"
+    },
+    {
+      "en": "issue",
+      "tr": "problema",
+      "avoid": [
+        "edición",
+        "asunto"
+      ],
+      "note": "As is; inflect normally.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "waive (a flagged issue)",
+      "tr": "ignorar",
+      "avoid": [],
+      "note": "State: ignorado, \"Ignorado por {user}\". Undo: \"Dejar de ignorar\". Replaces both \"dispensar\" and \"eximir\".",
+      "evidence": "Weblate docs es, GitLab es (\"ignorada\")",
+      "status": "attested"
+    },
+    {
+      "en": "dismiss",
+      "tr": "descartar",
+      "avoid": [],
+      "note": "For a suggestion. For a notice or panel: \"Cerrar\".",
+      "evidence": "Android es-US, WordPress es-MX, Firefox es-MX",
+      "status": "attested"
+    },
+    {
+      "en": "community checking",
+      "tr": "revisión comunitaria",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "VAMOS magazine",
+      "status": "attested"
+    },
+    {
+      "en": "link (noun)",
+      "tr": "enlace",
+      "avoid": [],
+      "note": "\"Vínculo\" is correct Spanish but mixes with the shipped word. Verb: vincular.",
+      "evidence": "WordPress es-MX, Weblate es, Signal es",
+      "status": "attested"
+    },
+    {
+      "en": "upstream project",
+      "tr": "proyecto de origen",
+      "avoid": [
+        "upstream"
+      ],
+      "note": "\"Ascendente\" is developer language.",
+      "evidence": "shipped; GitHub Docs es uses \"ascendente\" for code",
+      "status": "shipped"
+    },
+    {
+      "en": "sign in",
+      "tr": "iniciar sesión",
+      "avoid": [
+        "loguearse"
+      ],
+      "note": "Noun: inicio de sesión. Out: cerrar sesión.",
+      "evidence": "GitLab es, Firefox es-MX",
+      "status": "attested"
+    },
+    {
+      "en": "Bible",
+      "tr": "Biblia",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "Diccionario panhispánico (search extract)",
+      "status": "attested"
+    },
+    {
+      "en": "Scripture",
+      "tr": "las Escrituras",
+      "avoid": [
+        "escritura"
+      ],
+      "note": "As an adjective: \"bíblico\". Lower-case \"escritura\" means writing.",
+      "evidence": "United Bible Societies es, VAMOS magazine",
+      "status": "attested"
+    }
+  ]
+}

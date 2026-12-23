@@ -6,6 +6,7 @@
 import type { CellHistoryEvent } from "@/lib/sync/history-read-types"
 import type { EditOp } from "./edit-list"
 import { formatStationLength, formatStationTime } from "./time"
+import { formatDate, formatTime } from "@/lib/i18n/format"
 
 export interface HistoryRow {
   /** An `editor.station.*` key, and its values. */
@@ -177,7 +178,7 @@ export function draftRows(ops: readonly EditOp[]): HistoryRow[] {
 export function historyWhen(at: number, locale: string, now = Date.now()): string {
   const d = new Date(at)
   const same = new Date(now).toDateString() === d.toDateString()
-  const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(d)
+  const time = formatTime(d, locale, { hour: "numeric", minute: "2-digit" })
   if (same) return time
-  return `${new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(d)}, ${time}`
+  return `${formatDate(d, locale, { month: "short", day: "numeric" })}, ${time}`
 }

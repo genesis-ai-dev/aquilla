@@ -207,8 +207,8 @@ describe("AdminBillingSection", () => {
     const period = await screen.findByTestId("admin-period-2")
     // Format through the same helper the cell uses, so this asserts "both ends
     // of the period are rendered" rather than pinning a locale/timezone string.
-    expect(period.textContent).toContain(fmtShortCalendarDate(ENTERPRISE_ORG.periodStart))
-    expect(period.textContent).toContain(fmtShortCalendarDate(ENTERPRISE_ORG.periodEnd))
+    expect(period.textContent).toContain(fmtShortCalendarDate(ENTERPRISE_ORG.periodStart, undefined, "en"))
+    expect(period.textContent).toContain(fmtShortCalendarDate(ENTERPRISE_ORG.periodEnd, undefined, "en"))
     expect(period.textContent).not.toMatch(/No period set/)
   })
 

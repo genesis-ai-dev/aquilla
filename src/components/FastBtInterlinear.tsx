@@ -7,7 +7,8 @@ import type {
   FastBtOption, FastBtReading, FastBtWord,
 } from "@/lib/completion/fastbt"
 import { tokenSpans } from "@/lib/completion/tokenize"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useI18n } from "@/lib/i18n/I18nProvider"
+import { formatPercent } from "@/lib/i18n/format"
 import { cn } from "@/lib/utils"
 
 const evidenceLabels = {
@@ -18,14 +19,10 @@ const evidenceLabels = {
   overlap: "editor.bt.sharedEvidence",
 } as const
 
-const percent = new Intl.NumberFormat(undefined, {
-  style: "percent", maximumFractionDigits: 0,
-})
-
-function supportLabel(value: number) {
-  if (value > 0 && value < 0.01) return "<" + percent.format(0.01)
-  if (value > 0.99 && value < 1) return ">" + percent.format(0.99)
-  return percent.format(value)
+function supportLabel(value: number, locale: string) {
+  if (value > 0 && value < 0.01) return "<" + formatPercent(0.01, locale)
+  if (value > 0.99 && value < 1) return ">" + formatPercent(0.99, locale)
+  return formatPercent(value, locale)
 }
 
 // Use the actual draft's spelling and punctuation. Fall back to the decoder's
@@ -46,7 +43,7 @@ function draftTokens(draft: string, words: FastBtWord[]) {
 type Props = { draft: string; reading: FastBtReading }
 
 export function FastBtInterlinear({ draft, reading }: Props) {
-  const t = useT()
+  const { t, locale } = useI18n()
   const line = useRef<HTMLDivElement>(null)
   const popup = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState<FastBtWord | null>(null)
@@ -111,7 +108,7 @@ export function FastBtInterlinear({ draft, reading }: Props) {
                 </span>
                 <span dir="auto" className="sr-only">
                   {support === null ? t("editor.bt.unscored")
-                    : t("editor.bt.support", { amount: supportLabel(support) })}
+                    : t("editor.bt.support", { amount: supportLabel(support, locale) })}
                 </span>
               </PopoverTrigger>
               {open === word && (
@@ -144,7 +141,7 @@ type OptionsProps = {
 }
 
 function ReadingOptions({ word, reading, onPreview }: OptionsProps) {
-  const t = useT()
+  const { t } = useI18n()
   const inputs = reading.words.flatMap(w => w.input.split(" "))
   const phrases = reading.phrases.filter(p =>
     p.positions.some(i => word.positions.includes(i)),
@@ -220,7 +217,7 @@ function ReadingOptions({ word, reading, onPreview }: OptionsProps) {
 function Support({ output, value, current }: {
   output: string; value: number | null; current?: boolean
 }) {
-  const t = useT()
+  const { t, locale } = useI18n()
   return (
     <span className="flex items-center gap-2">
       <bdi className="min-w-0 font-medium">{output || "—"}</bdi>
@@ -233,7 +230,7 @@ function Support({ output, value, current }: {
             <span className="block h-full rounded-full bg-foreground/55"
               style={{ width: `${value * 100}%` }} />
           </span>
-          <span className="min-w-8 text-end">{supportLabel(value)}</span>
+          <span className="min-w-8 text-end">{supportLabel(value, locale)}</span>
         </span>
       )}
     </span>

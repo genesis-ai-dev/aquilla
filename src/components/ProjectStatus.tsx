@@ -14,6 +14,7 @@ import {
   type ProjectAttentionReason,
 } from "@/lib/project-status"
 import { fmtLabeledDeadlineDate } from "@/lib/format-date"
+import { useI18n, type TFunction } from "@/lib/i18n/I18nProvider"
 
 type StatusIcon = LucideIcon | ComponentType<{ className?: string }>
 type StatusTone = "success" | "danger" | "warning" | "muted"
@@ -89,9 +90,11 @@ const KIND_CONFIG: Record<
 export function deadlineStatusTooltip(
   _status: "overdue" | "soon",
   deadlineAt: string | null | undefined,
+  t: TFunction,
+  locale: string,
 ): ReactNode {
   if (!deadlineAt) return null
-  return fmtLabeledDeadlineDate(deadlineAt, "Due")
+  return t("org.orgHome.dueDate", { date: fmtLabeledDeadlineDate(deadlineAt, "", locale) })
 }
 
 /** Linear-style status: tinted icon orb + label (no pill). */
@@ -152,6 +155,7 @@ export function ProjectAttentionStatuses({
   deadlineAt?: string | null
   className?: string
 }) {
+  const { t, locale } = useI18n()
   if (reasons.length === 0) return null
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
@@ -162,7 +166,7 @@ export function ProjectAttentionStatuses({
           // opens the project on click.
           return (
             <span key={r.kind} className="w-fit" onClick={(e) => e.stopPropagation()}>
-              <NoteOnClick note={deadlineStatusTooltip(r.kind, deadlineAt)} className="w-fit rounded-md">
+              <NoteOnClick note={deadlineStatusTooltip(r.kind, deadlineAt, t, locale)} className="w-fit rounded-md">
                 <ProjectStatusChip kind={r.kind} />
               </NoteOnClick>
             </span>

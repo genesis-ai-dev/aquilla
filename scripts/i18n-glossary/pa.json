@@ -1,0 +1,966 @@
+{
+  "locale": "pa",
+  "rules": [
+    "Write Punjabi in Gurmukhi with everyday words and known loans (ਫ਼ਾਈਲ, ਅੱਪਲੋਡ, ਸਿੰਕ). Address the user as ਤੁਸੀਂ, never ਤੂੰ. Use ਆਪਣਾ, not ਤੁਹਾਡਾ, when the owner is the subject. Leave out \"please\".",
+    "Buttons and menu actions take the polite command (ਸੰਭਾਲੋ, ਰੱਦ ਕਰੋ), never the infinitive or a bare noun. Headings, tabs and columns are nouns.",
+    "In progress is ਜਾ ਰਿਹਾ ਹੈ… or ਹੋ ਰਿਹਾ ਹੈ… (ਸੰਭਾਲਿਆ ਜਾ ਰਿਹਾ ਹੈ…), never \"we are saving\". Failed is … ਨਹੀਂ ਜਾ ਸਕੀ।, agreeing with the object. A short confirmation is infinitive + ਹੈ? (ਮਿਟਾਉਣਾ ਹੈ?).",
+    "End a full sentence with । and no space before it, even where shipped strings have a Latin full stop. Buttons and labels take no end mark. Question mark, comma and colon are as in English.",
+    "Quotes are “ ” with ‘ ’ inside, and … is one character. Digits are 0-9, never ੦-੯. Write ਉੱਤੇ in full, not 'ਤੇ.",
+    "The plural form \"one\" covers 0 and 1, so keep the number in it. Feminine nouns change (2 ਫ਼ਾਈਲਾਂ), masculine nouns in -ਾ change (2 ਖਰੜੇ), others do not (2 ਸੈੱਲ). Before a postposition the plural changes again (2 ਸੈੱਲਾਂ ਵਿੱਚ). The verb agrees too.",
+    "\"By\" a person is ਵੱਲੋਂ and \"by means of\" is ਰਾਹੀਂ; avoid ਦੁਆਰਾ. For a placeholder of unknown gender write {name} ਨੂੰ ਹਟਾਇਆ ਗਿਆ.",
+    "Keep three acts apart: validate a cell ਤਸਦੀਕ ਕਰੋ, approve a term ਮਨਜ਼ੂਰ ਕਰੋ, confirm ਪੁਸ਼ਟੀ ਕਰੋ.",
+    "Keep these apart: cancel ਰੱਦ ਕਰੋ and reject ਨਾਮਨਜ਼ੂਰ ਕਰੋ; delete ਮਿਟਾਓ and remove ਹਟਾਓ; source text ਸਰੋਤ and the original Hebrew or Greek ਮੂਲ; a subscription plan ਪਲਾਨ and a work plan ਯੋਜਨਾ."
+  ],
+  "terms": [
+    {
+      "en": "cell",
+      "tr": "ਸੈੱਲ",
+      "avoid": [
+        "ਕਤਾਰ"
+      ],
+      "note": "Masculine, same in the plural; oblique plural ਸੈੱਲਾਂ. ਕਤਾਰ is a table row, not a cell",
+      "evidence": "shipped; the word itself is attested for table cells in LibreOffice and WordPress",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "project",
+      "tr": "ਪ੍ਰੋਜੈਕਟ",
+      "avoid": [],
+      "note": "Masculine, same in the plural. Do not mix in: ਪਰੋਜੈਕਟ",
+      "evidence": "LibreOffice, WordPress pa.po",
+      "status": "attested"
+    },
+    {
+      "en": "file",
+      "tr": "ਫ਼ਾਈਲ",
+      "avoid": [],
+      "note": "Feminine: ਨਵੀਂ ਫ਼ਾਈਲ, ਫ਼ਾਈਲਾਂ. One spelling, with the dot. Do not mix in: ਫਾਇਲ, ਫਾਈਲ",
+      "evidence": "Android, Signal, MediaWiki",
+      "status": "attested"
+    },
+    {
+      "en": "source",
+      "tr": "ਸਰੋਤ",
+      "avoid": [
+        "ਮੂਲ",
+        "ਸ੍ਰੋਤ"
+      ],
+      "note": "Masculine, same in the plural. ਮੂਲ is kept for the original Hebrew or Greek",
+      "evidence": "Poedit, Lokalize, unfoldingWord Translation Academy",
+      "status": "attested"
+    },
+    {
+      "en": "source language",
+      "tr": "ਸਰੋਤ ਭਾਸ਼ਾ",
+      "avoid": [
+        "ਮੂਲ ਭਾਸ਼ਾ"
+      ],
+      "note": "Feminine. The language the team translates from",
+      "evidence": "Lokalize, WordPress, Translation Academy",
+      "status": "attested"
+    },
+    {
+      "en": "original language (Hebrew, Greek)",
+      "tr": "ਮੂਲ ਭਾਸ਼ਾ",
+      "avoid": [
+        "ਸਰੋਤ ਭਾਸ਼ਾ"
+      ],
+      "note": "Only for the biblical languages",
+      "evidence": "unfoldingWord Translation Academy",
+      "status": "attested"
+    },
+    {
+      "en": "target (side, column)",
+      "tr": "ਟੀਚਾ",
+      "avoid": [],
+      "note": "Oblique ਟੀਚੇ. In running text ਅਨੁਵਾਦ is often clearer",
+      "evidence": "MediaWiki, MediaWiki Translate",
+      "status": "attested"
+    },
+    {
+      "en": "target language",
+      "tr": "ਟੀਚਾ ਭਾਸ਼ਾ",
+      "avoid": [
+        "ਦੱਸੀ ਗਈ ਭਾਸ਼ਾ"
+      ],
+      "note": "Feminine",
+      "evidence": "MediaWiki Translate, Translation Academy",
+      "status": "attested"
+    },
+    {
+      "en": "translation",
+      "tr": "ਅਨੁਵਾਦ",
+      "avoid": [],
+      "note": "Masculine, same in the plural. Do not mix in: ਤਰਜਮਾ, ਉਲੱਥਾ",
+      "evidence": "Poedit, Lokalize, Firefox",
+      "status": "attested"
+    },
+    {
+      "en": "translator",
+      "tr": "ਅਨੁਵਾਦਕ",
+      "avoid": [],
+      "note": "Same in the plural; oblique ਅਨੁਵਾਦਕਾਂ. Do not mix in: ਉਲਥਾਕਾਰ",
+      "evidence": "Lokalize, Poedit",
+      "status": "attested"
+    },
+    {
+      "en": "draft (noun)",
+      "tr": "ਖਰੜਾ",
+      "avoid": [],
+      "note": "Masculine: ਖਰੜੇ in the plural. Do not mix in: ਡਰਾਫਟ",
+      "evidence": "WordPress, Wikipedia Content Translation, Mastodon",
+      "status": "attested"
+    },
+    {
+      "en": "draft (verb)",
+      "tr": "ਖਰੜਾ ਬਣਾਓ",
+      "avoid": [],
+      "note": "A button needs the verb. Bare ਖਰੜਾ is the noun",
+      "evidence": "shipped; Translation Academy has ਖਰੜਾ ਤਿਆਰ ਕਰਨਾ",
+      "status": "shipped"
+    },
+    {
+      "en": "validate (verb)",
+      "tr": "ਤਸਦੀਕ ਕਰੋ",
+      "avoid": [
+        "ਪ੍ਰਮਾਣਿਤ ਕਰੋ",
+        "ਪੁਸ਼ਟੀ ਕਰੋ"
+      ],
+      "note": "A person signs off a cell. Takes ਦੀ: ਸੈੱਲ ਦੀ ਤਸਦੀਕ ਕਰੋ",
+      "evidence": "Poedit pa.po \"Validate\"; Wikipedia Translate \"confirm translation\"",
+      "status": "attested"
+    },
+    {
+      "en": "validated",
+      "tr": "ਤਸਦੀਕਸ਼ੁਦਾ",
+      "avoid": [
+        "ਪ੍ਰਮਾਣਿਤ"
+      ],
+      "note": "State or badge; does not inflect. Bare ਤਸਦੀਕ is the noun",
+      "evidence": "Signal Android (no longer verified = ਹੁਣ ਤਸਦੀਕਸ਼ੁਦਾ ਨਹੀਂ)",
+      "status": "attested"
+    },
+    {
+      "en": "unvalidated",
+      "tr": "ਬਿਨਾਂ ਤਸਦੀਕ",
+      "avoid": [
+        "ਅਣ-ਤਸਦੀਕ"
+      ],
+      "note": "Before a noun: ਬਿਨਾਂ ਤਸਦੀਕ ਵਾਲੇ ਸੈੱਲ. ਅਣ- does not join well to a noun",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "approve",
+      "tr": "ਮਨਜ਼ੂਰ ਕਰੋ",
+      "avoid": [
+        "ਤਸਦੀਕ ਕਰੋ"
+      ],
+      "note": "For terms, memory and AI changes, never for cells",
+      "evidence": "Lokalize, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "approved",
+      "tr": "ਮਨਜ਼ੂਰ",
+      "avoid": [],
+      "note": "Badge. In a history line: ਮਨਜ਼ੂਰ ਕੀਤਾ. Do not mix in: ਆਗਿਆ",
+      "evidence": "Lokalize",
+      "status": "attested"
+    },
+    {
+      "en": "reject",
+      "tr": "ਨਾਮਨਜ਼ੂਰ ਕਰੋ",
+      "avoid": [
+        "ਰੱਦ ਕਰੋ"
+      ],
+      "note": "ਰੱਦ ਕਰੋ is the Cancel button. Badge: ਨਾਮਨਜ਼ੂਰ",
+      "evidence": "Signal Android",
+      "status": "attested"
+    },
+    {
+      "en": "confirm",
+      "tr": "ਪੁਸ਼ਟੀ ਕਰੋ",
+      "avoid": [
+        "ਤਸਦੀਕ ਕਰੋ"
+      ],
+      "note": "Dialog button and word pairs. Kept apart from cell validation",
+      "evidence": "Signal Android, Android",
+      "status": "attested"
+    },
+    {
+      "en": "cancel",
+      "tr": "ਰੱਦ ਕਰੋ",
+      "avoid": [],
+      "note": "Only for Cancel",
+      "evidence": "all apps checked",
+      "status": "attested"
+    },
+    {
+      "en": "save",
+      "tr": "ਸੰਭਾਲੋ",
+      "avoid": [],
+      "note": "In progress: ਸੰਭਾਲਿਆ ਜਾ ਰਿਹਾ ਹੈ…. Do not mix in: ਰੱਖਿਅਤ ਕਰੋ, ਸਾਂਭੋ",
+      "evidence": "GNOME, LibreOffice, Firefox",
+      "status": "attested"
+    },
+    {
+      "en": "manage",
+      "tr": "ਪ੍ਰਬੰਧ ਕਰੋ",
+      "avoid": [
+        "ਸੰਭਾਲੋ"
+      ],
+      "note": "Takes ਦਾ: ਬਿਲਿੰਗ ਦਾ ਪ੍ਰਬੰਧ ਕਰੋ. ਸੰਭਾਲੋ is the Save button",
+      "evidence": "WordPress pa.po \"Manage your themes\"",
+      "status": "attested"
+    },
+    {
+      "en": "delete",
+      "tr": "ਮਿਟਾਓ",
+      "avoid": [
+        "ਹਟਾਓ"
+      ],
+      "note": "Destroys the thing",
+      "evidence": "WordPress, Signal, Android",
+      "status": "attested"
+    },
+    {
+      "en": "remove",
+      "tr": "ਹਟਾਓ",
+      "avoid": [
+        "ਮਿਟਾਓ"
+      ],
+      "note": "Takes it out of a list or place; the thing still exists",
+      "evidence": "WordPress, Signal, Android",
+      "status": "attested"
+    },
+    {
+      "en": "discard",
+      "tr": "ਤਿਆਗੋ",
+      "avoid": [
+        "ਰੱਦ ਕਰੋ"
+      ],
+      "note": "Throw away unsaved work. Bookish; other apps use ਰੱਦ ਕਰੋ, which is Cancel here",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "dismiss",
+      "tr": "ਖਾਰਜ ਕਰੋ",
+      "avoid": [
+        "ਨਾਮਨਜ਼ੂਰ ਕਰੋ"
+      ],
+      "note": "Hide a notice or suggestion",
+      "evidence": "Signal, Android",
+      "status": "attested"
+    },
+    {
+      "en": "edit (verb)",
+      "tr": "ਸੋਧੋ",
+      "avoid": [],
+      "note": "Button. The noun is ਸੋਧ (feminine, ਸੋਧਾਂ). Do not mix in: ਸੰਪਾਦਨ ਕਰੋ",
+      "evidence": "WordPress, Signal, Firefox",
+      "status": "attested"
+    },
+    {
+      "en": "change (noun)",
+      "tr": "ਬਦਲਾਅ",
+      "avoid": [],
+      "note": "Masculine, same in the plural. ਤਬਦੀਲੀ is good Punjabi but the app uses ਬਦਲਾਅ throughout. Do not mix in: ਤਬਦੀਲੀ",
+      "evidence": "Lokalize",
+      "status": "attested"
+    },
+    {
+      "en": "pending changes",
+      "tr": "ਬਕਾਇਆ ਬਦਲਾਅ",
+      "avoid": [],
+      "note": "Work not yet sent to the server. Do not use ਬਕਾਇਆ for \"due\" or \"overdue\"",
+      "evidence": "Signal (ਬਕਾਇਆ)",
+      "status": "attested"
+    },
+    {
+      "en": "undo",
+      "tr": "ਅਣਕੀਤਾ ਕਰੋ",
+      "avoid": [
+        "ਵਾਪਸ ਕਰੋ"
+      ],
+      "note": "Button needs ਕਰੋ. Bare ਅਣਕੀਤਾ describes a state",
+      "evidence": "WordPress, Android, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "retry",
+      "tr": "ਮੁੜ ਕੋਸ਼ਿਸ਼ ਕਰੋ",
+      "avoid": [],
+      "note": "Also for \"Try again\". Do not mix in: ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ",
+      "evidence": "Signal, GNOME Text Editor, MediaWiki",
+      "status": "attested"
+    },
+    {
+      "en": "import",
+      "tr": "ਇੰਪੋਰਟ ਕਰੋ",
+      "avoid": [],
+      "note": "Noun: ਇੰਪੋਰਟ. Do not mix in: ਆਯਾਤ ਕਰੋ",
+      "evidence": "GIMP, LibreOffice, VLC",
+      "status": "attested"
+    },
+    {
+      "en": "export",
+      "tr": "ਐਕਸਪੋਰਟ ਕਰੋ",
+      "avoid": [],
+      "note": "Noun: ਐਕਸਪੋਰਟ. Do not mix in: ਨਿਰਯਾਤ ਕਰੋ",
+      "evidence": "LibreOffice, Signal Desktop, VLC",
+      "status": "attested"
+    },
+    {
+      "en": "download",
+      "tr": "ਡਾਊਨਲੋਡ ਕਰੋ",
+      "avoid": [],
+      "note": "Noun: ਡਾਊਨਲੋਡ. Do not mix in: ਡਾਉਨਲੋਡ",
+      "evidence": "Signal, Firefox",
+      "status": "attested"
+    },
+    {
+      "en": "sync",
+      "tr": "ਸਿੰਕ ਕਰੋ",
+      "avoid": [],
+      "note": "In progress: ਸਿੰਕ ਹੋ ਰਿਹਾ ਹੈ…. Do not mix in: ਸਮਕਾਲੀਕਰਨ",
+      "evidence": "Android, Firefox, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "offline",
+      "tr": "ਆਫ਼ਲਾਈਨ",
+      "avoid": [],
+      "note": "One spelling, with the dot. Do not mix in: ਆਫਲਾਈਨ",
+      "evidence": "Chromium, GNOME Web",
+      "status": "attested"
+    },
+    {
+      "en": "archive (verb)",
+      "tr": "ਆਰਕਾਈਵ ਕਰੋ",
+      "avoid": [
+        "ਪੁਰਾਲੇਖ",
+        "ਪੁਰਾਲੇਖ ਕਰੋ"
+      ],
+      "note": "ਪੁਰਾਲੇਖ is a noun for historical records, not an action",
+      "evidence": "Signal Android \"Archive\"",
+      "status": "attested"
+    },
+    {
+      "en": "archived",
+      "tr": "ਆਰਕਾਈਵ ਕੀਤਾ",
+      "avoid": [
+        "ਪੁਰਾਲੇਖਿਤ"
+      ],
+      "note": "Agrees: ਕੀਤਾ, ਕੀਤੀ, ਕੀਤੇ",
+      "evidence": "Signal Android",
+      "status": "attested"
+    },
+    {
+      "en": "restore",
+      "tr": "ਬਹਾਲ ਕਰੋ",
+      "avoid": [],
+      "note": "Takes a plain object",
+      "evidence": "GTK, WordPress, Firefox",
+      "status": "attested"
+    },
+    {
+      "en": "search (verb)",
+      "tr": "ਖੋਜੋ",
+      "avoid": [],
+      "note": "Noun and tab name: ਖੋਜ (feminine)",
+      "evidence": "GNOME, WordPress, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "replace",
+      "tr": "ਬਦਲੋ",
+      "avoid": [],
+      "note": "Name the object, since it also means \"change\"",
+      "evidence": "LibreOffice, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "filter",
+      "tr": "ਫ਼ਿਲਟਰ",
+      "avoid": [
+        "ਛਾਣਨੀ"
+      ],
+      "note": "Noun. Verb: ਫ਼ਿਲਟਰ ਕਰੋ. ਛਾਣਨੀ is a sieve",
+      "evidence": "LibreOffice, Signal, Mastodon",
+      "status": "attested"
+    },
+    {
+      "en": "comment",
+      "tr": "ਟਿੱਪਣੀ",
+      "avoid": [],
+      "note": "Feminine: ਟਿੱਪਣੀਆਂ",
+      "evidence": "every app checked",
+      "status": "attested"
+    },
+    {
+      "en": "resolve (a comment)",
+      "tr": "ਹੱਲ ਕਰੋ",
+      "avoid": [
+        "ਨਿਪਟਾਓ"
+      ],
+      "note": "Resolved: ਹੱਲ ਹੋਈ, feminine with ਟਿੱਪਣੀ or ਗੱਲਬਾਤ",
+      "evidence": "LibreOffice, MediaWiki Translate",
+      "status": "attested"
+    },
+    {
+      "en": "assign (work)",
+      "tr": "ਸੌਂਪੋ",
+      "avoid": [
+        "ਨਿਰਧਾਰਤ ਕਰੋ"
+      ],
+      "note": "ਕੰਮ ਸੌਂਪੋ; assigned to: {name} ਨੂੰ ਸੌਂਪਿਆ. ਨਿਰਧਾਰਤ means \"specified\". Do not mix in: ਅਸਾਈਨ ਕਰੋ",
+      "evidence": "WordPress pa.po (things assigned to a user)",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "member",
+      "tr": "ਮੈਂਬਰ",
+      "avoid": [
+        "ਸਦੱਸ"
+      ],
+      "note": "Same in the plural; oblique ਮੈਂਬਰਾਂ. ਸਦੱਸ is Hindi-leaning",
+      "evidence": "Signal (142 against 2), MediaWiki, Mastodon",
+      "status": "attested"
+    },
+    {
+      "en": "role",
+      "tr": "ਭੂਮਿਕਾ",
+      "avoid": [
+        "ਹੱਕ"
+      ],
+      "note": "Feminine: ਭੂਮਿਕਾਵਾਂ",
+      "evidence": "Signal, WordPress invitation email",
+      "status": "attested"
+    },
+    {
+      "en": "maintainer",
+      "tr": "ਸੰਭਾਲਕ",
+      "avoid": [
+        "ਪ੍ਰਬੰਧਕ"
+      ],
+      "note": "Role name. ਪ੍ਰਬੰਧਕ is the admin",
+      "evidence": "shipped; not found in any app checked",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "project lead",
+      "tr": "ਪ੍ਰੋਜੈਕਟ ਲੀਡ",
+      "avoid": [],
+      "note": "Role name, never with a number",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "reviewer",
+      "tr": "ਸਮੀਖਿਅਕ",
+      "avoid": [],
+      "note": "Role name. Also the usual word for a film or book critic; Lokalize has ਪੜਤਾਲਕਰਤਾ",
+      "evidence": "shipped; Lokalize differs",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "review",
+      "tr": "ਸਮੀਖਿਆ ਕਰੋ",
+      "avoid": [
+        "ਤਸਦੀਕ ਕਰੋ"
+      ],
+      "note": "Noun: ਸਮੀਖਿਆ. Not the same step as validating",
+      "evidence": "YouTube Help, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "invite (verb)",
+      "tr": "ਸੱਦਾ ਦਿਓ",
+      "avoid": [],
+      "note": "Noun: ਸੱਦਾ (plural ਸੱਦੇ). Shipped ਸੱਦੋ is also correct",
+      "evidence": "Signal Desktop, Chromium",
+      "status": "attested"
+    },
+    {
+      "en": "organization",
+      "tr": "ਸੰਸਥਾ",
+      "avoid": [],
+      "note": "Feminine: ਸੰਸਥਾਵਾਂ. Do not mix in: ਸੰਗਠਨ",
+      "evidence": "Chromium, Firefox",
+      "status": "attested"
+    },
+    {
+      "en": "workspace",
+      "tr": "ਵਰਕਸਪੇਸ",
+      "avoid": [],
+      "note": "Billing screens. Do not mix in: ਕਾਰਜਸਥਾਨ",
+      "evidence": "GNOME Settings, Chromium",
+      "status": "attested"
+    },
+    {
+      "en": "editor (the tool)",
+      "tr": "ਐਡੀਟਰ",
+      "avoid": [
+        "ਸੰਪਾਦਕ"
+      ],
+      "note": "ਸੰਪਾਦਕ is a person who edits",
+      "evidence": "Okular, Lokalize",
+      "status": "attested"
+    },
+    {
+      "en": "home (start page)",
+      "tr": "ਮੁੱਖ ਪੰਨਾ",
+      "avoid": [
+        "ਘਰ"
+      ],
+      "note": "ਘਰ is a house",
+      "evidence": "WordPress pa.po \"Home\"",
+      "status": "attested"
+    },
+    {
+      "en": "language lane",
+      "tr": "ਭਾਸ਼ਾ ਲੇਨ",
+      "avoid": [],
+      "note": "Feminine: ਭਾਸ਼ਾ ਲੇਨਾਂ. Always both words",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "verse",
+      "tr": "ਆਇਤ",
+      "avoid": [
+        "ਬਾਣੀ",
+        "ਤੁਕ",
+        "ਕਵਿਤਾ",
+        "ਪੰਗਤੀ"
+      ],
+      "note": "Feminine: ਆਇਤਾਂ",
+      "evidence": "Translation Academy, YouVersion, JW Library",
+      "status": "attested"
+    },
+    {
+      "en": "chapter",
+      "tr": "ਅਧਿਆਇ",
+      "avoid": [
+        "ਕਾਂਡ",
+        "ਚੈਪਟਰ"
+      ],
+      "note": "Masculine; oblique plural ਅਧਿਆਵਾਂ",
+      "evidence": "Translation Academy",
+      "status": "attested"
+    },
+    {
+      "en": "book (of the Bible)",
+      "tr": "ਕਿਤਾਬ",
+      "avoid": [],
+      "note": "Feminine: ਕਿਤਾਬਾਂ. Leave ਪੋਥੀ where it is part of a book's name",
+      "evidence": "Translation Academy, Punjabipedia",
+      "status": "attested"
+    },
+    {
+      "en": "passage",
+      "tr": "ਅੰਸ਼",
+      "avoid": [
+        "ਹਵਾਲਾ"
+      ],
+      "note": "A stretch of text. Masculine, same in the plural",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "segment",
+      "tr": "ਖੰਡ",
+      "avoid": [],
+      "note": "Analysis and segmentation screens. Same in the plural",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "reference (John 3:16)",
+      "tr": "ਹਵਾਲਾ",
+      "avoid": [],
+      "note": "Masculine: ਹਵਾਲੇ. A quotation is ਉਕਤੀ (WordPress \"Quote\")",
+      "evidence": "Translation Academy, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "Bible",
+      "tr": "ਬਾਈਬਲ",
+      "avoid": [],
+      "note": "Feminine",
+      "evidence": "every source checked",
+      "status": "attested"
+    },
+    {
+      "en": "Scripture",
+      "tr": "ਧਰਮ-ਗ੍ਰੰਥ",
+      "avoid": [
+        "ਸ਼ਾਸਤਰ",
+        "ਗੁਰਬਾਣੀ",
+        "ਬਾਣੀ"
+      ],
+      "note": "Any religion's scripture. Write ਬਾਈਬਲ where only the Bible is meant",
+      "evidence": "Punjabipedia",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "Old Testament",
+      "tr": "ਪੁਰਾਣਾ ਨੇਮ",
+      "avoid": [],
+      "note": "New Testament: ਨਵਾਂ ਨੇਮ. Do not mix in: ਪੁਰਾਣਾ ਨਿਯਮ",
+      "evidence": "Indian Revised Version, Translation Academy",
+      "status": "attested"
+    },
+    {
+      "en": "footnote",
+      "tr": "ਫੁਟਨੋਟ",
+      "avoid": [],
+      "note": "Same in the plural. Do not mix in: ਫੁੱਟਨੋਟ",
+      "evidence": "Translation Academy, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "cross-reference",
+      "tr": "ਕਰਾਸ-ਰੈਫਰੈਂਸ",
+      "avoid": [
+        "ਪਾਰ-ਹਵਾਲਾ"
+      ],
+      "note": "ਪਾਰ-ਹਵਾਲਾ is a word-for-word invention, not found in any app",
+      "evidence": "LibreOffice pa-IN (spelled ਕਰਾਂਸ-ਰੈਫਰੈਂਸ)",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "key term",
+      "tr": "ਮੁੱਖ ਸ਼ਬਦ",
+      "avoid": [
+        "ਕੁੰਜੀ ਸ਼ਬਦ"
+      ],
+      "note": "Same in the plural",
+      "evidence": "Translation Academy",
+      "status": "attested"
+    },
+    {
+      "en": "term base",
+      "tr": "ਸ਼ਬਦਾਵਲੀ",
+      "avoid": [
+        "ਸ਼ਬਦ-ਅਧਾਰ"
+      ],
+      "note": "Feminine. The avoided form is a calque",
+      "evidence": "Lokalize \"Glossary\", Virtaal, Weblate",
+      "status": "attested"
+    },
+    {
+      "en": "rendering",
+      "tr": "ਰੂਪ",
+      "avoid": [],
+      "note": "The chosen wording for a term. If space allows: ਸ਼ਬਦ ਦਾ ਅਨੁਵਾਦ",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "back-translation",
+      "tr": "ਉਲਟਾ-ਅਨੁਵਾਦ",
+      "avoid": [
+        "ਪਿਛਲਾ-ਅਨੁਵਾਦ",
+        "ਉਲਟ-ਅਨੁਵਾਦ"
+      ],
+      "note": "ਪਿਛਲਾ means \"previous\". Verb: ਉਲਟਾ-ਅਨੁਵਾਦ ਕਰੋ",
+      "evidence": "Punjabi Wikipedia word list; Translation Academy differs (ਵਾਪਸ ਅਨੁਵਾਦ)",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "word alignment",
+      "tr": "ਸ਼ਬਦ-ਮਿਲਾਪ",
+      "avoid": [
+        "ਇਕਸਾਰਤਾ"
+      ],
+      "note": "Verb: ਮਿਲਾਓ. ਇਕਸਾਰਤਾ is layout alignment and, in this app, consistency",
+      "evidence": "shipped (ਮਿਲਾਪ)",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "transcript",
+      "tr": "ਪ੍ਰਤੀਲਿਪੀ",
+      "avoid": [
+        "ਲਿਪੀਅੰਤਰ"
+      ],
+      "note": "Feminine. ਲਿਪੀਅੰਤਰ(ਨ) is transliteration, changing script",
+      "evidence": "YouTube Help; Punjabi Wikipedia ਲਿਪੀਅੰਤਰਨ",
+      "status": "attested"
+    },
+    {
+      "en": "transcribe (verb)",
+      "tr": "ਪ੍ਰਤੀਲਿਪੀ ਬਣਾਓ",
+      "avoid": [
+        "ਲਿਪੀਅੰਤਰ ਕਰੋ"
+      ],
+      "note": "Takes ਦੀ. In progress: ਪ੍ਰਤੀਲਿਪੀ ਬਣ ਰਹੀ ਹੈ…",
+      "evidence": "noun from YouTube Help; the phrase is unverified",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "transcription (the feature)",
+      "tr": "ਪ੍ਰਤੀਲਿਪੀਕਰਨ",
+      "avoid": [
+        "ਲਿਪੀਅੰਤਰ"
+      ],
+      "note": "Headings and settings only; masculine",
+      "evidence": "Google Live Transcribe listing",
+      "status": "attested"
+    },
+    {
+      "en": "recording",
+      "tr": "ਰਿਕਾਰਡਿੰਗ",
+      "avoid": [],
+      "note": "Feminine: ਰਿਕਾਰਡਿੰਗਾਂ",
+      "evidence": "VLC, WordPress, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "take",
+      "tr": "ਟੇਕ",
+      "avoid": [],
+      "note": "Masculine, same in the plural",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "track",
+      "tr": "ਟ੍ਰੈਕ",
+      "avoid": [],
+      "note": "Masculine, same in the plural. Other apps spell it ਟਰੈਕ; the app must use one. Do not mix in: ਟਰੈਕ",
+      "evidence": "shipped; Signal",
+      "status": "shipped"
+    },
+    {
+      "en": "subtitle, caption",
+      "tr": "ਉਪਸਿਰਲੇਖ",
+      "avoid": [
+        "ਬੰਦ ਸੁਰਖੀਆਂ"
+      ],
+      "note": "One word for both; same in the plural. Never for a section heading. Do not mix in: ਕੈਪਸ਼ਨ",
+      "evidence": "YouTube Help (treats them as one)",
+      "status": "attested"
+    },
+    {
+      "en": "cue",
+      "tr": "ਕਿਊ",
+      "avoid": [],
+      "note": "Masculine, same in the plural",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "voice",
+      "tr": "ਆਵਾਜ਼",
+      "avoid": [],
+      "note": "Feminine: ਆਵਾਜ਼ਾਂ. For loudness write ਵਾਲੀਅਮ. Do not mix in: ਅਵਾਜ਼",
+      "evidence": "Firefox, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "speaker (person)",
+      "tr": "ਬੋਲਣ ਵਾਲਾ",
+      "avoid": [
+        "ਬੁਲਾਰਾ",
+        "ਸਪੀਕਰ"
+      ],
+      "note": "Agrees: ਵਾਲੇ, ਵਾਲੀ. ਬੁਲਾਰਾ is an orator or spokesman",
+      "evidence": "YouTube Help; Punjabi Wikipedia for ਬੁਲਾਰਾ",
+      "status": "attested"
+    },
+    {
+      "en": "play",
+      "tr": "ਚਲਾਓ",
+      "avoid": [
+        "ਖੇਡੋ"
+      ],
+      "note": "Button",
+      "evidence": "VLC, WordPress, Totem",
+      "status": "attested"
+    },
+    {
+      "en": "pause",
+      "tr": "ਵਿਰਾਮ",
+      "avoid": [
+        "ਰੋਕੋ"
+      ],
+      "note": "Noun and state; the button is ਵਿਰਾਮ ਕਰੋ. ਰੋਕੋ is Stop",
+      "evidence": "VLC, LibreOffice, Firefox",
+      "status": "attested"
+    },
+    {
+      "en": "agent",
+      "tr": "ਏਜੰਟ",
+      "avoid": [],
+      "note": "AI ਏਜੰਟ on first mention, so it is not read as a travel agent",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "run (one AI job, noun)",
+      "tr": "ਗੇੜ",
+      "avoid": [
+        "ਦੌੜ"
+      ],
+      "note": "Masculine, same in the plural. ਦੌੜ is a race and ਦੌੜਾਂ are cricket runs. Verb: ਚਲਾਓ",
+      "evidence": "Punjabi Wikipedia (both senses); use for software is unverified",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "changeset",
+      "tr": "ਬਦਲਾਅ-ਸਮੂਹ",
+      "avoid": [],
+      "note": "In sentences \"these changes\", ਇਹ ਬਦਲਾਅ, is clearer",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "AI credits",
+      "tr": "AI ਕ੍ਰੈਡਿਟ",
+      "avoid": [
+        "ਸਿਹਰਾ",
+        "ਮਾਣ"
+      ],
+      "note": "Paid units; same in the plural",
+      "evidence": "shipped; Signal and Android have the word for credit cards",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "plan (subscription)",
+      "tr": "ਪਲਾਨ",
+      "avoid": [
+        "ਯੋਜਨਾ"
+      ],
+      "note": "Billing screens only",
+      "evidence": "Signal (current plan, free plan)",
+      "status": "attested"
+    },
+    {
+      "en": "plan (work schedule)",
+      "tr": "ਯੋਜਨਾ",
+      "avoid": [
+        "ਪਲਾਨ"
+      ],
+      "note": "Project screens only; feminine",
+      "evidence": "Chromium",
+      "status": "attested"
+    },
+    {
+      "en": "deadline",
+      "tr": "ਆਖ਼ਰੀ ਤਾਰੀਖ",
+      "avoid": [
+        "ਮਿਆਦ"
+      ],
+      "note": "ਮਿਆਦ is for expiry; \"no deadline\" and \"no expiry\" read the same today",
+      "evidence": "Punjabi Wikipedia election pages (ਆਖਰੀ ਤਾਰੀਖ)",
+      "status": "attested"
+    },
+    {
+      "en": "expired",
+      "tr": "ਮਿਆਦ ਪੁੱਗ ਗਈ",
+      "avoid": [],
+      "note": "The thing takes ਦੀ: ਲਿੰਕ ਦੀ ਮਿਆਦ ਪੁੱਗ ਗਈ ਹੈ",
+      "evidence": "Signal, Mastodon, Content Translation",
+      "status": "attested"
+    },
+    {
+      "en": "health",
+      "tr": "ਸਿਹਤ",
+      "avoid": [],
+      "note": "Use ਦੀ: ਪ੍ਰੋਜੈਕਟ ਦੀ ਸਿਹਤ",
+      "evidence": "WordPress \"Site Health\"",
+      "status": "attested"
+    },
+    {
+      "en": "translation brief",
+      "tr": "ਅਨੁਵਾਦ ਦਿਸ਼ਾ-ਨਿਰਦੇਸ਼",
+      "avoid": [
+        "ਅਨੁਵਾਦ ਸੰਖੇਪ",
+        "ਸੰਖੇਪ",
+        "ਬ੍ਰੀਫ਼"
+      ],
+      "note": "Masculine plural. ਸੰਖੇਪ means summary or overview",
+      "evidence": "Translation Academy (translation guidelines); Lokalize for ਸੰਖੇਪ",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "instructions",
+      "tr": "ਹਦਾਇਤਾਂ",
+      "avoid": [],
+      "note": "Feminine plural. Kept apart from the brief. Do not mix in: ਦਿਸ਼ਾ-ਨਿਰਦੇਸ਼",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "check (noun)",
+      "tr": "ਜਾਂਚ",
+      "avoid": [
+        "ਤਸਦੀਕ"
+      ],
+      "note": "Feminine: ਜਾਂਚਾਂ. Verb: ਜਾਂਚੋ",
+      "evidence": "Translation Academy",
+      "status": "attested"
+    },
+    {
+      "en": "version",
+      "tr": "ਵਰਜ਼ਨ",
+      "avoid": [],
+      "note": "Masculine, same in the plural. Do not mix in: ਵਰਜਨ",
+      "evidence": "Signal, LibreOffice",
+      "status": "attested"
+    },
+    {
+      "en": "preview",
+      "tr": "ਝਲਕ",
+      "avoid": [],
+      "note": "Feminine. For audio, ਸੁਣੋ",
+      "evidence": "nearly all apps checked",
+      "status": "attested"
+    },
+    {
+      "en": "publish",
+      "tr": "ਪ੍ਰਕਾਸ਼ਿਤ ਕਰੋ",
+      "avoid": [
+        "ਛਾਪੋ"
+      ],
+      "note": "ਛਾਪੋ means print",
+      "evidence": "WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "notification",
+      "tr": "ਸੂਚਨਾ",
+      "avoid": [],
+      "note": "Feminine: ਸੂਚਨਾਵਾਂ. Do not mix in: ਨੋਟੀਫਿਕੇਸ਼ਨ",
+      "evidence": "WordPress, Signal, Android",
+      "status": "attested"
+    },
+    {
+      "en": "sign in",
+      "tr": "ਦਾਖਲ ਹੋਵੋ",
+      "avoid": [],
+      "note": "Noun or method: ਲਾਗਇਨ. Do not mix in: ਸਾਈਨ ਇਨ ਕਰੋ",
+      "evidence": "WordPress, MediaWiki",
+      "status": "attested"
+    },
+    {
+      "en": "sign out",
+      "tr": "ਬਾਹਰ ਨਿਕਲੋ",
+      "avoid": [],
+      "note": "WordPress uses ਬਾਹਰ ਹੋਵੋ on the button and ਬਾਹਰ ਨਿਕਲੋ elsewhere",
+      "evidence": "WordPress pa.po",
+      "status": "attested"
+    },
+    {
+      "en": "username",
+      "tr": "ਵਰਤੋਂਕਾਰ ਨਾਮ",
+      "avoid": [],
+      "note": "User is ਵਰਤੋਂਕਾਰ. \"Name\" is ਨਾਮ everywhere in the app. Do not mix in: ਯੂਜ਼ਰਨੇਮ, ਉਪਭੋਗਤਾ ਨਾਮ",
+      "evidence": "Android",
+      "status": "attested"
+    }
+  ]
+}

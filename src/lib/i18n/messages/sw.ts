@@ -9797,7 +9797,7 @@ export const sw: Catalog = {
   "workspace.status.noAccess": "Ama mradi huu haupo, au huna ufikiaji. Mwombe msimamizi wa mradi akualike au akualike tena ikiwa hili si la kutarajiwa. {backLink}.",
   "workspace.backToDashboard": "Rudi kwenye dashibodi",
   "workspace.projectSettingsHook.noSessionError": "Hakuna kipindi wala mradi — ingia na ujaribu tena.",
-  "workspace.forms.requiredField": "{label} inahitajika",
+  "workspace.forms.requiredField": "Jaza sehemu ya “{label}”",
   "workspace.sidebar.collapse": "Kunja upau wa kando",
   "workspace.readOnlyGitBanner": "Kusoma pekee — umeingizwa kutoka Git. Kusukuma mabadiliko bado hakupatikani.",
   "workspace.loadingLanguagesBanner": "Inapakia njia za lugha… uhariri unaanza hivi punde.",

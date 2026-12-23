@@ -18,10 +18,32 @@ describe("createFastBtModel", () => {
         expect(reading?.text).toMatch(/\bgod\b/)
         const name = reading?.words.find(word => word.input === "Dieu")
         expect(name?.selected).toBe("god")
-        expect(name?.alternatives).not.toContain("god")
+        expect(name?.alternatives.map(o => o.output)).not.toContain("god")
         expect((await model.predict("Dieu", row.id))?.text).toBe("god")
         expect((await model.predict(row.target, row.id, false))?.text).toBe(reading?.text)
       }
+    } finally {
+      model.dispose()
+    }
+  })
+
+  it("preserves crossing alternatives and repeated anchors from FastBT", async () => {
+    const model = createFastBtModel({ pairs, seeds: [] })
+    try {
+      const reading = await model.predict("Et Dieu dit, Dieu dit ! xyzzy", "new")
+      const first = reading!.words[0]
+      expect(first.positions).toEqual([0, 1])
+      expect(first.support).toBeGreaterThan(0)
+      expect(first.support).toBeLessThan(1)
+      expect(first.alternatives).toContainEqual(expect.objectContaining({
+        positions: [0], output: "and", support: expect.any(Number),
+      }))
+      const matches = reading!.phrases.filter(p => p.input === "dieu dit")
+      expect(matches.map(p => p.positions)).toEqual(
+        expect.arrayContaining([[1, 2], [3, 4]]),
+      )
+      expect(matches.every(p => p.support > 0 && p.support <= 1)).toBe(true)
+      expect(reading!.words.at(-1)?.support).toBeNull()
     } finally {
       model.dispose()
     }

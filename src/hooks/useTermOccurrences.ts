@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { CellData } from "@/hooks/useCells"
 import { fetchConceptOccurrences, occurrenceToCell } from "@/lib/sync/concept-occurrences-read"
 import type { TermFormTally } from "@/lib/terminology/occurrence-page"
+import { errorText } from "@/lib/errors/user-error"
 
 const PAGE_SIZE = 100
 
@@ -120,7 +121,7 @@ export function useTermOccurrences(opts: UseTermOccurrencesOpts): UseTermOccurre
         setError(null)
       } catch (err) {
         if (!current() || (err instanceof DOMException && err.name === "AbortError")) return
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorText(err))
       } finally {
         if (current()) setLoading(false)
       }

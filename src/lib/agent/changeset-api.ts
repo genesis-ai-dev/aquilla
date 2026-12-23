@@ -308,7 +308,8 @@ async function mintProjectSyncToken(jwt: string, projectId: string): Promise<str
     // OPS-44: a refresh cannot clear this one; the step-up prompt fetchSyncToken
     // raised can. Say so instead of sending the admin round a reload.
     if (err instanceof SyncTokenError && err.elevationRequired) {
-      throw new ChangesetApiError(t("error.network.elevationRequired"), 403, "elevation_required")
+      const messageKey = "error.network.elevationRequired"
+      throw Object.assign(new ChangesetApiError(t(messageKey), 403, "elevation_required"), { messageKey })
     }
     if (err instanceof SyncTokenError) {
       throw new ChangesetApiError(

@@ -53,6 +53,7 @@ import type { CreditsDialProps } from "./CreditsDial"
 import { lintCellFor } from "./ProposalCard"
 import { ProposalReceipt } from "./ProposalReceipt"
 import { WorkingSetPanel, type WorkingSetPanelHandle } from "./WorkingSetPanel"
+import { errorText } from "@/lib/errors/user-error"
 
 // Memory tab (AQU-AGENT §5): owned by W1E, may not exist in this worktree —
 // lazy import so a missing module only fails when the tab is opened, not at
@@ -272,7 +273,7 @@ export function AgentWorkbench({ agent, credits, fileNames, editorHref, onCollap
           ? t("agent.workingSet.applyFailedLanesLoading")
           : t("agent.workingSet.applyFailedNoLane")
       }
-      return err instanceof Error && err.message ? err.message : t("agent.workingSet.applyFailedUnknown")
+      return errorText(err, t("agent.workingSet.applyFailedUnknown"))
     },
     [t],
   )

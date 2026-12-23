@@ -857,6 +857,8 @@ import {
   useVisibleCellIds as useEditorViewportVisibleCellIds,
   useTrackedCellRef as useEditorViewportTrackedCellRef,
 } from "@/hooks/useEditorViewportStore"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 // Import runs inline in the workspace (upload + eBible corpus tabs). An
 // earlier AD-11 plan carved import out into a standalone import Worker; that
@@ -3844,7 +3846,7 @@ export function ProjectWorkspace() {
         toast.update(toastId, {
           type: "error",
           title: t("editor.timeline.subtitleSourceFailed", {
-            reason: e instanceof Error ? e.message : String(e),
+            reason: errorText(e),
           }),
         })
         return
@@ -3904,7 +3906,7 @@ export function ProjectWorkspace() {
       setDiarizePhase("done")
     } catch (e) {
       setDiarizePhase("failed")
-      setDiarizeError(e instanceof Error ? e.message : String(e))
+      setDiarizeError(errorText(e))
     }
   }, [project?.id, activeFileId, currentUsername, cellStore, getTokenForFile, getTokenForProjectFile, tts.settings, tts.saveTts, revalidateCells])
 
@@ -4340,7 +4342,7 @@ export function ProjectWorkspace() {
       })
     } catch (e) {
       console.warn("[transcribe] batch failed:", e)
-      const reason = e instanceof Error ? e.message : String(e)
+      const reason = errorText(e)
       const failedTitle = t("audio.transcribeRun.failedAll", { reason })
       toast.add({ type: "error", title: failedTitle })
       return
@@ -5971,7 +5973,7 @@ export function ProjectWorkspace() {
         })
         await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       } catch (e) {
-        toast.add({ type: "error", title: e instanceof Error ? e.message : "Couldn't move that cue." })
+        toast.add({ type: "error", title: errorText(e) })
       } finally {
         // Converge on the projection either way — on failure this is also what
         // snaps the optimistic patch back to the truth.
@@ -6582,7 +6584,7 @@ export function ProjectWorkspace() {
         revalidateCells()
         recordCastStep(step, 1)
       } catch (e) {
-        toast.add({ type: "error", title: e instanceof Error ? e.message : "Couldn't clear the character." })
+        toast.add({ type: "error", title: errorText(e) })
       }
     },
     [tts, project, activeFileId, currentUsername, getTokenForProjectFile, revalidateCells, t, getActiveCells, characterAgreement, reportCharacterWrite, recordCastStep],
@@ -8657,7 +8659,7 @@ export function ProjectWorkspace() {
         const normalized = normalizeProtectedCompletion(cell, entry.valueHtml ?? entry.value)
         promoted = { value: normalized.value, valueHtml: normalized.valueHtml }
       } catch (error) {
-        alert(error instanceof Error ? error.message : t("workspace.idml.historyRestoreBlocked"))
+        alert(errorText(error, t("workspace.idml.historyRestoreBlocked")))
         return
       }
     }
@@ -8792,7 +8794,7 @@ export function ProjectWorkspace() {
   // marked for a manual Align styles pass instead.
   const idmlAlignFallbackHost = useMemo<IdmlReimportAlignHost>(() => ({
     ask: async () => {
-      throw new Error(t("editor.idml.alignStylesUnavailable"))
+      throw new LocalizedError(t("editor.idml.alignStylesUnavailable"))
     },
     author: currentUsername,
     model: "unavailable",
@@ -9294,7 +9296,7 @@ export function ProjectWorkspace() {
       }
       persistBt(cell, btText, true, committedEventId)
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = errorText(err)
       setBacktranslationErrorsState((prev) => new Map(prev).set(cellId, msg))
     } finally {
       setBacktranslatingState((prev) => { const n = new Set(prev); n.delete(cellId); return n })
@@ -9482,7 +9484,7 @@ export function ProjectWorkspace() {
     } catch (err) {
       toast.update(toastId, {
         type: "error",
-        title: err instanceof Error ? err.message : t("terminology.addConcept.saveFailed"),
+        title: errorText(err, t("terminology.addConcept.saveFailed")),
       })
     }
   }, [project, currentUsername, refreshConcepts, t, navigate])
@@ -9509,7 +9511,7 @@ export function ProjectWorkspace() {
     } catch (err) {
       toast.add({
         type: "error",
-        title: err instanceof Error ? err.message : t("terminology.addConcept.saveFailed"),
+        title: errorText(err, t("terminology.addConcept.saveFailed")),
       })
     }
   }, [project, currentUsername, refreshConcepts, t])
@@ -12340,7 +12342,7 @@ export function ProjectWorkspace() {
       })
       return true
     } catch (err) {
-      toast.add({ type: "error", title: t("editor.splitLines.failed", { name: line.name, reason: err instanceof Error ? err.message : String(err) }) })
+      toast.add({ type: "error", title: t("editor.splitLines.failed", { name: line.name, reason: errorText(err) }) })
       return false
     }
   }, [currentUsername, getTokenForProjectFile, revalidateCells, canSplitLines, cannotSplitReason, cellWithAudio, getActiveCell, reportHistory, t])
@@ -12391,7 +12393,7 @@ export function ProjectWorkspace() {
       toast.close(id)
       await applyLineSplit(line, pieces)
     } catch (err) {
-      toast.update(id, { type: "error", title: t("editor.splitLines.readFailed", { reason: err instanceof Error ? err.message : String(err) }) })
+      toast.update(id, { type: "error", title: t("editor.splitLines.readFailed", { reason: errorText(err) }) })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- lineAudioOf is pure
   }, [recordingLineFor, frontierSession, applyLineSplit, t])
@@ -12538,7 +12540,7 @@ export function ProjectWorkspace() {
         }
         say({
           type: "error",
-          title: t("editor.splitLines.importFailed", { name, reason: err instanceof Error ? err.message : String(err) }),
+          title: t("editor.splitLines.importFailed", { name, reason: errorText(err) }),
         })
       }
     })()
@@ -13669,7 +13671,7 @@ export function ProjectWorkspace() {
       toast.add({
         type: "error",
         priority: "high",
-        title: e instanceof Error ? e.message : "Rename failed",
+        title: errorText(e),
       })
       return
     }
@@ -17103,7 +17105,7 @@ export function ProjectWorkspace() {
     hasText: (cellId) => Boolean(resolveTakeCellRef.current(cellId)?.cell.translated?.trim()),
     textOf: (cellId) => resolveTakeCellRef.current(cellId)?.cell.translated?.trim() ?? "",
     saveText: async (cellId, text) => {
-      if (!saveLineTextRef.current) throw new Error(t("audio.makeSpeech.saveUnavailable"))
+      if (!saveLineTextRef.current) throw new LocalizedError(t("audio.makeSpeech.saveUnavailable"))
       await saveLineTextRef.current(cellId, text)
     },
     translate: async (cellId) => {
@@ -17118,7 +17120,7 @@ export function ProjectWorkspace() {
       }),
     revoice: async (cellId, characterVoiceId) => {
       const voice = findVoice(tts.laneSettings, characterVoiceId)
-      if (!voice) throw new Error(t("audio.makeSpeech.cloneVoiceGone"))
+      if (!voice) throw new LocalizedError(t("audio.makeSpeech.cloneVoiceGone"))
       // The take just spoken reaches the line on the next read of its takes,
       // not at once: wait for it, or the clone finds no take (or the old one).
       const deadline = Date.now() + 15_000
@@ -17126,13 +17128,13 @@ export function ProjectWorkspace() {
         const cell = resolveTakeCellRef.current(cellId)?.cell
         const take = cell ? changeVoiceSourceTake(cell) : null
         if (take && take.attachment.voiceId !== characterVoiceId) break
-        if (Date.now() > deadline) throw new Error(t("audio.makeSpeech.cloneNoTake"))
+        if (Date.now() > deadline) throw new LocalizedError(t("audio.makeSpeech.cloneNoTake"))
         await new Promise((r) => setTimeout(r, 250))
       }
       const cell = resolveTakeCellRef.current(cellId)?.cell
       const blocker = cell ? changeVoiceBlocker(cell, voice) : "no-take"
-      if (blocker === "not-trained") throw new Error(t("audio.makeSpeech.cloneNotCloneable", { name: voice.name }))
-      if (blocker === "no-take") throw new Error(t("audio.makeSpeech.cloneNoTake"))
+      if (blocker === "not-trained") throw new LocalizedError(t("audio.makeSpeech.cloneNotCloneable", { name: voice.name }))
+      if (blocker === "no-take") throw new LocalizedError(t("audio.makeSpeech.cloneNoTake"))
       return handleChangeTimelineVoice(cellId, { voice, quiet: true })
     },
     failureReason: (cellId, step) => {
@@ -17689,9 +17691,9 @@ export function ProjectWorkspace() {
           // Someone else gave the file rows meanwhile: show them, and say so.
           if (isRowsAlreadyThereRefusal(cause)) {
             void refreshAfterCaptionRows()
-            throw new Error(t("importExport.captionTrack.rowsExist"), { cause })
+            throw new LocalizedError(t("importExport.captionTrack.rowsExist"), { cause })
           }
-          throw new Error(t("editor.timeline.useAsRowsFailed"), { cause })
+          throw new LocalizedError(t("editor.timeline.useAsRowsFailed"), { cause })
         }
         await refreshAfterCaptionRows()
       },
@@ -17743,7 +17745,7 @@ export function ProjectWorkspace() {
         throw new Error(refusal ?? "Couldn't save caption timing.")
       }
     } catch (cause) {
-      toast.add({ type: "error", title: cause instanceof Error ? cause.message : "Couldn't move that caption." })
+      toast.add({ type: "error", title: errorText(cause) })
     } finally {
       timelineText.refresh(contentFileId)
     }
@@ -21392,7 +21394,7 @@ export function ProjectWorkspace() {
       // AQU-2491 (review, Nov 9): its own place, the line's start.
       place: bornTakePlace(cell),
     }).catch((e: unknown) => {
-      throw new Error(categorizeAiError(e instanceof Error ? e.message : String(e)).body, { cause: e })
+      throw new LocalizedError(categorizeAiError(e instanceof Error ? e.message : String(e)).body, { cause: e })
     })
     await handleCellCommitted(cell.id)
     return true
@@ -21404,7 +21406,7 @@ export function ProjectWorkspace() {
     try {
       return await handleGenerateCellVoice(cellId, text)
     } catch (e) {
-      toast.add({ title: e instanceof Error ? e.message : String(e), type: "error" })
+      toast.add({ title: errorText(e), type: "error" })
       return false
     }
   }, [handleGenerateCellVoice])
@@ -25537,7 +25539,7 @@ export function ProjectWorkspace() {
             filmUrl={activeFile.coreMediaUrl}
             onCancel={() => setCaptionDialog(null)}
             onConfirm={async input => {
-              if (!canManageSources) throw new Error(t("importExport.captionTrack.rowsFailed"))
+              if (!canManageSources) throw new LocalizedError(t("importExport.captionTrack.rowsFailed"))
               // Keyed on the reviewed captions themselves: pressing again
               // with the same review reuses the staged file and receipt, while
               // an edit after a failure is new content and a new import.
@@ -25554,13 +25556,13 @@ export function ProjectWorkspace() {
               } catch (cause) {
                 if (isRowsAlreadyThereRefusal(cause)) {
                   void refreshAfterCaptionRows()
-                  throw new Error(t("importExport.captionTrack.rowsExist"), { cause })
+                  throw new LocalizedError(t("importExport.captionTrack.rowsExist"), { cause })
                 }
                 // Any other refusal reads as an HTTP status and a server
                 // sentence; say it plainly, as Use as rows does, and keep the
                 // raw reason for whoever debugs it.
                 console.warn("[caption-rows] adding captions as rows failed:", cause)
-                throw new Error(t("importExport.captionTrack.rowsFailed"), { cause })
+                throw new LocalizedError(t("importExport.captionTrack.rowsFailed"), { cause })
               }
               await refreshAfterCaptionRows()
             }}
@@ -25595,10 +25597,10 @@ export function ProjectWorkspace() {
               } catch (cause) {
                 if (signal.aborted) throw cause
                 console.warn("[caption-reference] import failed:", cause)
-                throw new Error(t("importExport.captionReference.failed"), { cause })
+                throw new LocalizedError(t("importExport.captionReference.failed"), { cause })
               }
               const ref = refs[0]
-              if (!ref) throw new Error(t("importExport.captionReference.failed"))
+              if (!ref) throw new LocalizedError(t("importExport.captionReference.failed"))
               // A Cancel that came after the file was in keeps the file (no
               // data disappears) but adds no reference: the person said stop.
               const cancelled = signal.aborted

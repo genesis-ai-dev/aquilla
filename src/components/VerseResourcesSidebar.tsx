@@ -46,6 +46,7 @@ import {
   type AquiferEntityRef,
 } from "@/lib/aquifer/passage-resources"
 import { referencePrefetchAllowed } from "@/lib/net/prefetch-policy"
+import { errorText } from "@/lib/errors/user-error"
 
 const OPEN_STORAGE_KEY_PREFIX = "aquilla:verse-resources:"
 
@@ -265,7 +266,7 @@ function VerseResourcesSidebarBody({
       .catch((err: unknown) => {
         if (cancelled) return
         setEntities([])
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorText(err))
       })
       // AQU-843: with the visible verse resolved, warm the verses either side
       // so a scroll step renders from memory instead of a cold round-trip.

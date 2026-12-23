@@ -11,6 +11,7 @@ import { detectFileType } from "@/lib/parsers/types"
 import type { MediaTextSource } from "@/lib/import/media-cues"
 import { MediaImportPreviewDialog } from "./MediaImportPreviewDialog"
 import { FramesAsHundredthsNotice, useFramesAsHundredths } from "./FramesAsHundredthsNotice"
+import { errorText } from "@/lib/errors/user-error"
 
 /** AQU-1566: what "Add captions as rows" hands back. The captions become the
  *  file's own rows. */
@@ -91,7 +92,7 @@ export function ImportTimelineTextDialog(props: Props) {
       setPicked({ file, prepared, source: { cues: prepared.results.flatMap(result => result.strings),
         artifact: { name: file.name, format, bytes } } })
     } catch (cause) {
-      if (!pending.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
+      if (!pending.signal.aborted) setError(errorText(cause))
     } finally {
       if (!pending.signal.aborted) setBusy(false)
     }
@@ -115,8 +116,9 @@ export function ImportTimelineTextDialog(props: Props) {
       })
       if (!pending.signal.aborted) onCancel()
     } catch (cause) {
-      if (!pending.signal.aborted) setError(cause instanceof Error ? cause.message
-        : t(rows ? "importExport.captionTrack.rowsFailed" : "importExport.captionReference.failed"))
+      if (!pending.signal.aborted) {
+        setError(errorText(cause, t(rows ? "importExport.captionTrack.rowsFailed" : "importExport.captionReference.failed")))
+      }
     } finally {
       if (!pending.signal.aborted) setBusy(false)
     }

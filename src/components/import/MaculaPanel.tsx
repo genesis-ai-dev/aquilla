@@ -5,6 +5,7 @@ import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { formatNumber } from "@/lib/i18n/format"
 import { RichMessage } from "@/lib/i18n/RichMessage"
 import type { FileReference } from "@/lib/parsers/types"
+import { errorText } from "@/lib/errors/user-error"
 
 interface MaculaPanelProps {
   projectId: string
@@ -30,7 +31,7 @@ export function MaculaPanel({ projectId, username, getToken, onImported }: Macul
       const refs = await importMacula(file, { projectId, author: username, getToken }, setProgress)
       await onImported(refs)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setError(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       setProgress(null)

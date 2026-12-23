@@ -33,6 +33,7 @@ import { splitWav } from "@/lib/audio/wav-split"
 import { VoiceConsentBox } from "@/components/voice/VoiceConsentBox"
 import type { Voice } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
+import { errorText } from "@/lib/errors/user-error"
 
 interface Recording {
   file: File
@@ -125,7 +126,7 @@ function TrainVoiceForm({
     seededRef.current = true
     seedRecording()
       .then((file) => addFiles([file]))
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => setError(errorText(e)))
       .finally(() => setSeeding(false))
   }, [seedRecording, addFiles])
 
@@ -160,7 +161,7 @@ function TrainVoiceForm({
         id: draft.id, name, color: draft.color, attestedByUsername: session.username ?? "",
       }))
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
       setProgress(null)
     }
   }, [canStart, projectId, fileId, session, uploads, name, consent, onStarted, draft.id, draft.color])

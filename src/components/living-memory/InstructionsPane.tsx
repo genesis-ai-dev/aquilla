@@ -46,6 +46,7 @@ import type { TranslationBrief } from "@/lib/brief/types"
 import type { CompletionSettings } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { RoleLockTooltip } from "./RoleLockTooltip"
+import { errorText } from "@/lib/errors/user-error"
 
 // Where the user configures an LLM. Only fires for a custom provider left
 // incomplete — the Aquilla default always resolves (AQU-1671). The hint names
@@ -64,7 +65,7 @@ const ANSWERS_SAVED_NO_PROVIDER_TITLE = "Answers saved — no AI provider config
 const GENERATE_FAILED_TITLE = "Couldn't write the instructions"
 
 function errMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  return errorText(err)
 }
 
 type SaveStatus = "idle" | "saving" | "saved" | "error"

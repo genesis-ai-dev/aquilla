@@ -36,6 +36,7 @@ import { createCloudProject } from "@/lib/sync/cloud-projects"
 import { createProjectLane, fetchProjectSettings, fetchProjectSettingsResult, renameProjectLane } from "@/lib/sync/project-settings"
 import { createProject } from "@/lib/store/project-index"
 import { buildFileScopedTokenFetcher } from "@/lib/sync/cqrs-bridge"
+import { errorText } from "@/lib/errors/user-error"
 
 function editorPathForLink(projectId: string, fileId: string | undefined): string {
   return fileId ? `/project/${projectId}/editor/file/${fileId}` : `/project/${projectId}/editor`
@@ -117,7 +118,7 @@ export function ParatextOpenPage() {
       }
       if (alive.current) setPhase({ kind: "destination", entries })
     }
-    run().catch((e: unknown) => { if (alive.current) setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) }) })
+    run().catch((e: unknown) => { if (alive.current) setPhase({ kind: "error", message: errorText(e) }) })
   }, [project, raw, session, navigate, d.projects])
 
   const confirmDestination = async () => {
@@ -144,7 +145,7 @@ export function ParatextOpenPage() {
       if (!alive.current) return
       setPhase({ kind: "import", projectId, targetLang, entries, jwt })
     } catch (e) {
-      if (alive.current) setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) })
+      if (alive.current) setPhase({ kind: "error", message: errorText(e) })
     }
   }
 

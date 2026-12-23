@@ -58,6 +58,8 @@ import { emitTargetCellRepin } from "@/lib/sync/events-emit"
 import { contentHashOf } from "../../../db/shared/file-revision"
 import { ROLE } from "@/lib/sync/role-policy"
 import type { FileReference } from "@/lib/parsers/types"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 const REPIN_MIN_ROLE = ROLE.REVIEWER // 300
 const BULK_MIN_ROLE = ROLE.PROJECT_LEAD // 500
@@ -146,7 +148,7 @@ export function UpstreamChangesPanel({
   async function repinOne(item: ReviewItem): Promise<boolean> {
     if (!item.target || !item.newSourceEventId) return false
     const jwt = await getToken(item.fileId)
-    if (!jwt) throw new Error(t("importExport.linked.syncTokenError"))
+    if (!jwt) throw new LocalizedError(t("importExport.linked.syncTokenError"))
     const newSourceEventId = item.newSourceEventId
     await emitTargetCellRepin({
       projectId,
@@ -179,7 +181,7 @@ export function UpstreamChangesPanel({
       }
       revalidate()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     } finally {
       setBusyKeys((prev) => {
         const next = new Set(prev)

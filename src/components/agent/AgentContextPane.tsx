@@ -36,6 +36,7 @@ import { HealthRibbon } from "@/components/HealthRibbon"
 import { TranslatedEditor, type TranslatedEditorCommit } from "../TranslatedEditor"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { lockHolderForCell } from "@/hooks/useFocusLock"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface AgentWorkbenchCell {
   cellId: string
@@ -454,7 +455,7 @@ export function AgentContextRows({
                             }).catch((error) => {
                               setWriteError({
                                 cellId: cell.cellId,
-                                message: error instanceof Error ? error.message : t("editor.write.saveFailed"),
+                                message: errorText(error, t("editor.write.saveFailed")),
                               })
                             })
                           }}

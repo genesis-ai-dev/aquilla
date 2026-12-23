@@ -186,6 +186,8 @@ import {
 import { LANGUAGES, type LanguageEntry } from "@/lib/languages/catalog"
 import { resolveImportDirection, type ImportDirectionLane } from "@/components/import/import-direction"
 import { loadFullLanguageCatalog, peekFullLanguageCatalog } from "@/lib/languages/full-catalog"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 type Screen = "landing" | "upload" | "preview" | "ebible" | "helloao" | "obs" | "macula" | "tn" | "partner" | "direction" | "result" | "collision" | "spreadsheet" | "jsonKeys" | "paired" | "sdbh" | "dcs" | "gdrive" | "localFolder" | "youtube" | "linkProject"
   // AQU-1937: an extension's import contribution (Smart Extensions on).
@@ -775,7 +777,7 @@ export function ImportDialog({
       setPendingImport(null)
       onOpenChange(false)
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = errorText(err)
       setPendingImport(captured)
       setConfirmError(t("importExport.dialog.finishSaveFailed", { message }))
     } finally {
@@ -926,7 +928,7 @@ export function ImportDialog({
       await handleChildImported(refs, inferredLanguages)
       setImportResult(null)
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
+      const message = errorText(error)
       setImportResultError(t("importExport.dialog.finishSaveFailed", { message }))
     }
   }, [importResult, handleChildImported, t])
@@ -962,7 +964,7 @@ export function ImportDialog({
       // AQU-249 fix: on failure restore the direction screen so the user can
       // retry or skip. The rejection MUST NOT escape as an unhandled rejection.
       setPendingImport(captured)
-      const message = err instanceof Error ? err.message : String(err)
+      const message = errorText(err)
       setConfirmError(t("importExport.dialog.saveFailed", { message }))
     } finally {
       flushingRef.current = false
@@ -2740,7 +2742,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
       try {
         entries = await filesToProjectEntries(list)
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : t("importExport.upload.parseFailed"))
+        setError(errorText(failure, t("importExport.upload.parseFailed")))
         return
       }
       const detected = detectParatextProject(entries)
@@ -2905,7 +2907,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             file_exts: fileExts(list),
             error_message: err instanceof Error ? err.message : String(err),
           })
-          setError(err instanceof Error ? err.message : t("importExport.upload.parseFailed"))
+          setError(errorText(err, t("importExport.upload.parseFailed")))
           setImporting(false)
           setPhase("")
           return
@@ -2919,7 +2921,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
           const prepared = preparedByFile.get(file)
           const format = detectFileType(file.name)
           if (!prepared || (format !== "vtt" && format !== "srt" && format !== "sbv")) {
-            throw new Error(t("importExport.upload.parseFailed"))
+            throw new LocalizedError(t("importExport.upload.parseFailed"))
           }
           return {
             cues: prepared.results.flatMap(result => result.strings),
@@ -2953,7 +2955,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
         })
         } catch (failure) {
           if (!parseController.signal.aborted) {
-            setError(failure instanceof Error ? failure.message : t("importExport.upload.parseFailed"))
+            setError(errorText(failure, t("importExport.upload.parseFailed")))
             setImporting(false)
           }
           return
@@ -3090,7 +3092,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
           await onImported(checkpoint.refs, undefined, checkpoint.skipped)
           finalizationCheckpointRef.current = null
         } catch (err) {
-          const message = err instanceof Error ? err.message : t("importExport.upload.finalizationFailed")
+          const message = errorText(err, t("importExport.upload.finalizationFailed"))
           setError(message)
           onCommitError?.(message)
         } finally {
@@ -3202,13 +3204,13 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
         await onImported(allRefs, undefined, skipped)
         finalizationCheckpointRef.current = null
       } catch (err) {
-        const message = err instanceof Error ? err.message : t("importExport.errors.importFailed")
+        const message = errorText(err, t("importExport.errors.importFailed"))
         analytics.captureException(err, { import_stage: "upload", project_id: projectId, file_exts: fileExts(list) })
         analytics.capture(IMPORT_FAILED, {
           import_stage: "upload",
           project_id: projectId,
           file_exts: fileExts(list),
-          error_message: message,
+          error_message: err instanceof Error ? err.message : String(err),
         })
         if (allRefs.length > 0 && !handoffAttempted) {
           const failedAndUnattempted = [
@@ -3227,7 +3229,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             } catch (castError) {
               failedAndUnattempted.push({
                 book: t("importExport.upload.castAssignmentsLabel"),
-                reason: castError instanceof Error ? castError.message : String(castError),
+                reason: errorText(castError),
               })
             }
           }
@@ -3244,7 +3246,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             await onImported(allRefs, undefined, failedAndUnattempted)
             finalizationCheckpointRef.current = null
           } catch (handoffError) {
-            const handoffMessage = handoffError instanceof Error ? handoffError.message : t("importExport.upload.finalizationFailed")
+            const handoffMessage = errorText(handoffError, t("importExport.upload.finalizationFailed"))
             setError(handoffMessage)
             onCommitError?.(handoffMessage)
           }
@@ -3540,7 +3542,7 @@ function ParatextChoice({
           project_id: projectId,
           error_message: err instanceof Error ? err.message : String(err),
         })
-        setError(err instanceof Error ? err.message : t("importExport.paratext.couldNotReadProject"))
+        setError(errorText(err, t("importExport.paratext.couldNotReadProject")))
       })
     return () => { cancelled = true }
   }, [entries, projectId, excludeFrontMatter, t, analytics])
@@ -3594,7 +3596,7 @@ function ParatextChoice({
         project_id: projectId,
         error_message: err instanceof Error ? err.message : String(err),
       })
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed")); setMode("choose")
+      setError(errorText(err, t("importExport.errors.importFailed"))); setMode("choose")
     }
   }
 
@@ -3617,7 +3619,7 @@ function ParatextChoice({
       try {
         setTranslations(await fetchTranslationsList())
       } catch (err) {
-        setError(err instanceof Error ? err.message : t("importExport.paratext.couldNotLoadSourceList"))
+        setError(errorText(err, t("importExport.paratext.couldNotLoadSourceList")))
       }
     }
   }
@@ -3645,7 +3647,7 @@ function ParatextChoice({
         skipped.length ? skipped : undefined,
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed")); setMode("pickSource")
+      setError(errorText(err, t("importExport.errors.importFailed"))); setMode("pickSource")
     }
   }
 
@@ -3924,7 +3926,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
         if (!cancelled) setTranslations(list)
       })
       .catch((err) => {
-        if (!cancelled) setLoadErr(err instanceof Error ? err.message : String(err))
+        if (!cancelled) setLoadErr(errorText(err))
       })
     return () => {
       cancelled = true
@@ -3970,7 +3972,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
       // sourceLanguage so the project can seed it when unset (AQU-249).
       await onImported(refs, { sourceLanguage: selected.languageCode || selected.id })
     } catch (err) {
-      setImportErr(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setImportErr(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       abortRef.current = null
@@ -4002,7 +4004,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
       setMatchResult(result)
       setTargetStep("review")
     } catch (err) {
-      setTargetErr(err instanceof Error ? err.message : t("importExport.ebible.preparationFailed"))
+      setTargetErr(errorText(err, t("importExport.ebible.preparationFailed")))
     } finally {
       setImporting(false)
       abortRef.current = null
@@ -4023,7 +4025,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
       setImportedTargetIds([...new Set(matchResult.matched.filter(cell => selectedCellIds.has(cell.cellId)).map(cell => cell.fileId))])
       setTargetStep("done")
     } catch (err) {
-      setTargetErr(err instanceof Error ? err.message : t("importExport.ebible.applyFailed"))
+      setTargetErr(errorText(err, t("importExport.ebible.applyFailed")))
       setTargetStep("review")
     }
   }
@@ -4287,7 +4289,7 @@ function HelloaoPanel({ projectId, username, sourceLanguage, targetLanguage, get
         if (!cancelled) setTranslations(list)
       })
       .catch((err) => {
-        if (!cancelled) setLoadErr(err instanceof Error ? err.message : String(err))
+        if (!cancelled) setLoadErr(errorText(err))
       })
     return () => {
       cancelled = true
@@ -4327,7 +4329,7 @@ function HelloaoPanel({ projectId, username, sourceLanguage, targetLanguage, get
         setBooks(list)
       })
       .catch((err) => {
-        setBooksErr(err instanceof Error ? err.message : String(err))
+        setBooksErr(errorText(err))
       })
   }
 
@@ -4377,7 +4379,7 @@ function HelloaoPanel({ projectId, username, sourceLanguage, targetLanguage, get
       )
       await onImported(refs, { sourceLanguage: selected.language || undefined })
     } catch (err) {
-      setImportErr(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setImportErr(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       abortRef.current = null
@@ -5010,7 +5012,7 @@ function ObsPanel({ projectId, username, sourceLanguage, targetLanguage, getToke
       // English OBS — seed the project source language when unset.
       await onImported(ref, { sourceLanguage: "en" })
     } catch (err) {
-      setImportErr(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setImportErr(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       abortRef.current = null
@@ -5153,7 +5155,7 @@ function DcsPanel({ projectId, getToken, defaultLang, patchDcsCursor, onImported
         result.skipped,
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setError(errorText(err, t("importExport.errors.importFailed")))
       setStage("browse")
     } finally {
       abortRef.current = null
@@ -5264,7 +5266,7 @@ function MaculaPanel({ projectId, username, getToken, onImported }: MaculaPanelP
       const refs = await importMacula(file, { projectId, author: username, getToken }, setProgress)
       await onImported(refs)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setError(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       setProgress(null)
@@ -5372,7 +5374,7 @@ function TnPanel({ projectId, username, getToken, onImported }: TnPanelProps) {
       )
       await onImported(ref)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setError(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       setProgress(null)

@@ -1,4 +1,5 @@
 import { useT } from "@/lib/i18n/I18nProvider"
+import { PageLanguageSwitcher } from "@/lib/i18n/PageLanguageSwitcher"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useParams } from "react-router-dom"
 import { Headphones, Pause, Play, SkipBack, SkipForward } from "lucide-react"
@@ -12,6 +13,8 @@ import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { flushCheckingFeedback, queueCheckingFeedback } from "@/lib/checking/feedback"
 import { cn } from "@/lib/utils"
 import { CheckingDocument } from "./CheckingDocument"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 export function CheckingPage() {
   const { token = "" } = useParams()
@@ -68,7 +71,7 @@ function CheckingVisit({ token }: { token: string }) {
       if (count) setNotice(t("projectSettings.checking.saved"))
     } catch (error) {
       setPending(true)
-      setNotice(t("projectSettings.checking.pendingFeedback", { reason: error instanceof Error ? error.message : "" }))
+      setNotice(t("projectSettings.checking.pendingFeedback", { reason: errorText(error) }))
     }
   }, [token, guest, t])
   useEffect(() => {
@@ -76,11 +79,11 @@ function CheckingVisit({ token }: { token: string }) {
     let current = true
     void checkingRequest<CheckingContent>(`/${token}/content`, guest.session).then(data => {
       if (current) { setContent(data); setError("") }
-    }).catch(error => { if (current) setError(String(error.message ?? error)) })
+    }).catch(error => { if (current) setError(errorText(error, t("projectSettings.checking.openFailed"))) })
     void retry()
     window.addEventListener("online", retry)
     return () => { current = false; window.removeEventListener("online", retry) }
-  }, [guest, token, retry])
+  }, [guest, token, retry, t])
   // Clips are fetched once and shared, so the next passage's recording can
   // download while this one plays and continuous listening has no fetch gap.
   const clips = useRef(new Map<string, Promise<Blob>>())
@@ -91,7 +94,7 @@ function CheckingVisit({ token }: { token: string }) {
       clip = fetch(`${syncWorkerHttpOrigin()}/checking/${token}/audio?${params}`, {
         headers: { Authorization: `Bearer ${guest?.session ?? ""}` },
       }).then(response => {
-        if (!response.ok) throw new Error(t("projectSettings.checking.recordingUnavailable"))
+        if (!response.ok) throw new LocalizedError(t("projectSettings.checking.recordingUnavailable"))
         return response.blob()
       })
       // A failed fetch is retried the next time the passage is opened.
@@ -131,7 +134,7 @@ function CheckingVisit({ token }: { token: string }) {
         if (playIntent.current) void element.play().catch(() => { setPlaying(false); setError(t("projectSettings.checking.pressPlay")) })
       }
       if (upcoming) void loadClip(upcoming).catch(() => undefined)
-    }).catch(error => { if (!cancelled) { playIntent.current = false; setError(String(error.message ?? error)) } })
+    }).catch(error => { if (!cancelled) { playIntent.current = false; setError(errorText(error, t("projectSettings.checking.recordingUnavailable"))) } })
     return () => { cancelled = true; element.pause(); element.onloadedmetadata = null; element.removeAttribute("src"); element.load(); if (objectUrl) URL.revokeObjectURL(objectUrl) }
   }, [guest, current, attachment, upcoming, loadClip, t])
   /** Opens a passage, like jumping to a chapter of a video: playback carries on
@@ -161,7 +164,7 @@ function CheckingVisit({ token }: { token: string }) {
     try {
       const result = await checkingRequest<CheckingSession>(`/${token}/join`, undefined, { name: name.trim(), ...(pin ? { pin } : {}) })
       localStorage.setItem(storageKey, JSON.stringify(result)); setGuest(result); setPin("")
-    } catch (error) { setError(error instanceof Error ? error.message : t("projectSettings.checking.openFailed")) }
+    } catch (error) { setError(errorText(error, t("projectSettings.checking.openFailed"))) }
     finally { setBusy(false) }
   }
   async function submitFeedback() {
@@ -174,12 +177,13 @@ function CheckingVisit({ token }: { token: string }) {
       try { localStorage.setItem(sentKey, JSON.stringify(next)) } catch { /* display-only copy */ }
       setFeedback(""); setNotice(t("projectSettings.checking.syncing"))
       await retry()
-    } catch (error) { setError(error instanceof Error ? error.message : t("projectSettings.checking.saveFailed")) }
+    } catch (error) { setError(errorText(error, t("projectSettings.checking.saveFailed"))) }
     finally { setSending(false) }
   }
   const label = current ? checkingLabel(current.label, active) : ""
-  return <main className="mx-auto flex min-h-dvh max-w-3xl flex-col px-5">
-    <header className="flex items-center gap-3 py-6"><Headphones className="size-6 text-muted-foreground" /><div className="min-w-0 flex-1"><p className="text-xs text-muted-foreground">{t("projectSettings.checking.brand")}</p><h1 className="truncate text-xl font-semibold">{guest?.title ?? t("projectSettings.checking.welcome")}</h1></div>
+  return <main className="mx-auto flex min-h-dvh max-w-3xl flex-col px-5 pt-4">
+    <PageLanguageSwitcher />
+    <header className="flex items-center gap-3 pt-2 pb-6"><Headphones className="size-6 text-muted-foreground" /><div className="min-w-0 flex-1"><p className="text-xs text-muted-foreground">{t("projectSettings.checking.brand")}</p><h1 className="truncate text-xl font-semibold">{guest?.title ?? t("projectSettings.checking.welcome")}</h1></div>
       {guest && <p className="text-sm text-muted-foreground">{guest.name} · {guest.role === "viewer" ? t("projectSettings.checking.listenOnly") : guest.role === "reviewer" ? t("projectSettings.checking.reviewFeedback") : t("projectSettings.checking.listenComment")}</p>}</header>
     {error && <p role="alert" className="pb-4 text-sm text-destructive">{error}</p>}
     {!guest ? <form className="flex flex-col gap-5 rounded-xl border p-6" onSubmit={event => { event.preventDefault(); void join() }}>

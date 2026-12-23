@@ -38,6 +38,7 @@ import { MAX_DOCX_BYTES } from "../../shared/docx-limit"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { formatFileSize } from "@/lib/i18n/format"
 import { RichMessage } from "@/lib/i18n/RichMessage"
+import { errorText } from "@/lib/errors/user-error"
 
 const ACCEPTED_TEXT_TYPES = [".txt", ".md"]
 const ACCEPTED_MIME = ["text/plain", "text/markdown"]
@@ -152,7 +153,7 @@ export function RuleImportDialog({ completionSettings, onAdd, projectId, open: c
       setDrafts(rules)
       setStage("review")
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("rules.importDialog.extractionFailed"))
+      setError(errorText(err, t("rules.importDialog.extractionFailed")))
       setStage("idle")
     }
   }
@@ -211,7 +212,7 @@ export function RuleImportDialog({ completionSettings, onAdd, projectId, open: c
         })
         .catch((err) => {
           setPdfPage(null)
-          setError(err instanceof Error ? err.message : t("rules.importDialog.couldNotParseFile"))
+          setError(errorText(err, t("rules.importDialog.couldNotParseFile")))
           setStage("idle")
         })
       return

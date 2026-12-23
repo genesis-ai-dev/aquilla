@@ -789,7 +789,7 @@ it("recovers both the token list and replacement scopes when connectivity return
   mockListCredentials.mockRejectedValueOnce(new Error("offline"))
   mockListMyOrgs.mockRejectedValueOnce(new TypeError("Failed to fetch"))
   render(<ApiTokensSection />)
-  await screen.findByText("offline")
+  await screen.findByText(/couldn't reach the server/i)
   fireEvent(window, new Event("online"))
   await screen.findByText(ASK_CREDENTIAL.name)
   await waitFor(() => expect(screen.getByRole("button", { name: "New token" })).toBeEnabled())

@@ -34,6 +34,7 @@ import { requestPanelOnArrival } from "@/lib/tools/panel-handoff"
 import { grantableAtInstall } from "@/lib/tools/permissions"
 import { installTool, listTools, removeTool, setToolGrant, type ToolSummary } from "@/lib/tools/tools-api"
 import type { ToolScope } from "../../../shared/tools/manifest"
+import { errorText } from "@/lib/errors/user-error"
 
 type Sheet = { kind: "permissions" | "activity" | "copy" | "review"; toolId: string } | null
 
@@ -72,7 +73,7 @@ export function ToolsPage() {
       setError(null)
       mounts?.refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mounts.refresh is stable per project
   }, [jwt, projectId])
@@ -116,7 +117,7 @@ export function ToolsPage() {
       }
       navigate(postInstallTarget(projectId, tool.id, tool.manifest, { where, fileId: returnFileId }))
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     } finally {
       setAdding(false)
     }

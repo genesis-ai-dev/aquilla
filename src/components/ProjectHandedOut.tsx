@@ -20,6 +20,7 @@ import { getAssignmentsGivenByMe, unassignAssignment, type GivenAssignment } fro
 import { RichMessage } from "@/lib/i18n/RichMessage"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { UserChip } from "@/components/UserChip"
+import { errorText } from "@/lib/errors/user-error"
 
 interface ProjectHandedOutProps {
   projectId: string
@@ -59,7 +60,7 @@ export function ProjectHandedOut({ projectId, jwt, author, refreshKey = 0, onRem
       setAssignments((prev) => prev.filter((r) => r.assignmentId !== a.assignmentId))
       onRemoved?.()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setRemovingId(null)
     }

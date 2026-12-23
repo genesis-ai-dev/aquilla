@@ -12,7 +12,7 @@ import {
 } from "@/lib/frontier/portfolio"
 import { readOrgPortfolioSeed } from "@/lib/frontier/portfolio-seed"
 import { portfolioActivityStatus, portfolioAttentionReasons } from "@/lib/project-status"
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { withOptimisticLane } from "@/components/org/project-lanes"
 import { useRereadWhenSettingsMayHaveMoved } from "@/hooks/useRereadWhenSettingsMayHaveMoved"
@@ -122,7 +122,7 @@ export function useOrgPortfolio(
             // not re-raise the banner (see lib/frontier/session-expiry.ts).
             void notifySessionExpiredIfCurrent(jwt)
           }
-          setError(err instanceof Error ? err.message : String(err))
+          setError(errorText(err))
         }
       })
       .finally(() => {

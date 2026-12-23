@@ -1,6 +1,7 @@
 import { v7 as uuidv7 } from "uuid"
 import { proxyOrigin } from "@/lib/net/resource-proxy"
 import type { TranslatableString } from "./types"
+import { KeyedError } from "@/lib/errors/localized-error"
 
 // Client for the Free Use Bible API (bible.helloao.org) — AO Lab's free,
 // keyless, CORS-open JSON API. Two consumers:
@@ -86,7 +87,7 @@ export async function fetchHelloaoTranslations(): Promise<HelloaoTranslation[]> 
   if (translationsCache) return translationsCache
   const res = await fetch(`${API_BASE}/available_translations.json`)
   if (!res.ok) {
-    throw new Error(`Failed to fetch Hello AO translations list (${res.status})`)
+    throw new KeyedError(`Failed to fetch Hello AO translations list (${res.status})`, "importExport.errors.bibleLibraryUnavailable")
   }
   const data = (await res.json()) as { translations: HelloaoTranslation[] }
   translationsCache = data.translations
@@ -99,7 +100,7 @@ export async function fetchHelloaoBooks(
 ): Promise<HelloaoBook[]> {
   const res = await fetch(`${API_BASE}/${seg(translationId)}/books.json`, { signal })
   if (!res.ok) {
-    throw new Error(`Failed to fetch book list for '${translationId}' (${res.status})`)
+    throw new KeyedError(`Failed to fetch book list for '${translationId}' (${res.status})`, "importExport.errors.bibleLibraryUnavailable")
   }
   const data = (await res.json()) as { books: HelloaoBook[] }
   return data.books
@@ -115,7 +116,7 @@ export async function fetchHelloaoComplete(
 ): Promise<HelloaoComplete> {
   const res = await fetch(`${API_BASE}/${seg(translationId)}/complete.json`, { signal })
   if (!res.ok) {
-    throw new Error(`Failed to download translation '${translationId}' (${res.status})`)
+    throw new KeyedError(`Failed to download translation '${translationId}' (${res.status})`, "importExport.errors.bibleLibraryUnavailable")
   }
 
   if (!res.body || !onProgress) {
@@ -182,7 +183,7 @@ export function fetchHelloaoChapter(
       throw new HelloaoChapterNotFoundError(key)
     }
     if (!res.ok) {
-      throw new Error(`Failed to fetch ${key} (${res.status})`)
+      throw new KeyedError(`Failed to fetch ${key} (${res.status})`, "importExport.errors.bibleLibraryUnavailable")
     }
     return (await res.json()) as HelloaoChapterResponse
   })()

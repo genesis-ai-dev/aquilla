@@ -17,6 +17,7 @@ import { analysisCsvFilename, analysisReportToCsv, bandLabel } from "@/lib/analy
 import type { AnalysisReport } from "@/lib/analysis/report"
 import { runAnalysis, type AnalyzableFile, type RunAnalysisProgress } from "@/lib/analysis/run-analysis"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface AnalysisReportDialogProps {
   open: boolean
@@ -90,7 +91,7 @@ export function AnalysisReportDialog({
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorText(err))
       })
       .finally(() => {
         if (!controller.signal.aborted) setRunning(false)

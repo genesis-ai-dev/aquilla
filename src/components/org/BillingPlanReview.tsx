@@ -3,6 +3,7 @@ import { openExternal } from '@/lib/open-external'
 import { startWorkspaceBillingCheckout, expireWorkspaceBillingCheckout, WorkspaceCheckoutConflict } from '@/lib/sync/billing-checkout'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { errorText } from "@/lib/errors/user-error"
 import { getBillingPlanReview, type BillingPlanReview as Review,
   type BillingPlanSelection } from '@/lib/sync/billing-review'
 
@@ -41,7 +42,7 @@ export function BillingPlanReview({ jwt, orgId, selection, onDismiss }: {
     } catch (error) {
       if (alive.current) {
         setCheckoutConflict(error instanceof WorkspaceCheckoutConflict)
-        setCheckoutError(error instanceof Error ? error.message : t('billing.review.checkoutUnavailable'))
+        setCheckoutError(errorText(error, t('billing.review.checkoutUnavailable')))
       }
     } finally { inFlight.current = false; if (alive.current) setCheckingOut(false) }
   }
@@ -57,7 +58,7 @@ export function BillingPlanReview({ jwt, orgId, selection, onDismiss }: {
         setAttempt(value => value + 1)
       }
     } catch (error) {
-      if (alive.current) setCheckoutError(error instanceof Error ? error.message : t('billing.review.checkoutUnavailable'))
+      if (alive.current) setCheckoutError(errorText(error, t('billing.review.checkoutUnavailable')))
     } finally { inFlight.current = false; if (alive.current) setCheckingOut(false) }
   }
   const [failed, setFailed] = useState(false)

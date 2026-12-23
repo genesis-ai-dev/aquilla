@@ -38,6 +38,7 @@ import {
   type PairedMatchResult,
 } from "@/lib/parsers/spreadsheet"
 import { ColumnMappingPanel } from "./ColumnMappingPanel"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface PairedImportPanelProps {
   projectId: string
@@ -103,7 +104,7 @@ export function PairedImportPanel({
         setStep("mapping")
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.failedToParseFile"))
+      setError(errorText(err, t("importExport.errors.failedToParseFile")))
     }
   }, [t])
 
@@ -147,7 +148,7 @@ export function PairedImportPanel({
       )
       onImported(committedCount, [...new Set(matchResult.matched.filter(cell => selectedCellIds.has(cell.cellId)).map(cell => cell.fileId))])
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setError(errorText(err, t("importExport.errors.importFailed")))
       setStep("review")
     }
   }

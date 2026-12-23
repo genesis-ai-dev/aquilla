@@ -25,6 +25,7 @@ import {
   fetchVoiceReference,
 } from "@/lib/audio/voice-clone"
 import { VOICE_PROJECT_SCOPE_FILE_ID } from "@/lib/audio/voice-project-scope"
+import { errorText } from "@/lib/errors/user-error"
 
 const AUDIO_EXTS = new Set(["wav", "webm", "mp3", "m4a", "ogg", "oga", "opus", "flac", "aac"])
 
@@ -119,7 +120,7 @@ export function VoiceCloneSection({ voice, projectId, fileId, session, onChange,
         onChange({ referenceAudioId, referenceTakeKey: undefined })
         setStatus({ kind: "idle" })
       } catch (e) {
-        setStatus({ kind: "error", message: e instanceof Error ? e.message : String(e) })
+        setStatus({ kind: "error", message: errorText(e) })
       }
     },
     [projectId, tokenFileId, session, onChange, t],

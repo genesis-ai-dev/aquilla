@@ -47,6 +47,7 @@ import {
   useLocalFolderSync,
   type UseLocalFolderSyncOptions,
 } from "@/lib/local-folder-sync/useLocalFolderSync"
+import { errorText as caughtErrorText } from "@/lib/errors/user-error"
 
 export interface LocalFolderSyncCardProps
   extends Omit<UseLocalFolderSyncOptions, "runWatcher"> {
@@ -158,7 +159,7 @@ export function LocalFolderSyncCard({
     } catch (err) {
       toast.add({
         type: "error",
-        title: err instanceof Error ? err.message : "Could not link folder",
+        title: caughtErrorText(err),
       })
     } finally {
       setPicking(false)

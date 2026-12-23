@@ -5,6 +5,7 @@
 // guards still send until T5–T8 move every path onto the one check.
 
 import { t } from "@/lib/i18n/standalone"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 export type AiRefusalReason = "ai_allowance_exhausted" | "ai_spend_ceiling_reached"
 export type AiPlanTier = "free" | "team" | "enterprise"
@@ -48,7 +49,7 @@ export function parseAiRefusal(status: number, body: unknown): AiRefusal | null 
   }
 }
 
-export class AiRefusalError extends Error {
+export class AiRefusalError extends LocalizedError {
   readonly refusal: AiRefusal
   constructor(refusal: AiRefusal) {
     super(aiRefusalMessage(refusal))

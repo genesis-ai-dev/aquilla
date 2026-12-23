@@ -11,7 +11,7 @@ import { deadlineStatus } from "@/lib/frontier/portfolio-metrics"
 import { fmtDeadlineDate, fmtShortCalendarDate } from "@/lib/format-date"
 import { progressPercent } from "@/lib/progress/progress-percent"
 import { PROGRESS_BG } from "@/lib/progress/progress-palette"
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import {
   compareValidationBehind,
   isValidationRow,
@@ -131,7 +131,7 @@ export function WorkloadRollup({
       // so a refetch would exclude it anyway; drop it locally for instant feedback.
       setRows((prev) => (prev ? prev.filter((r) => r.assignmentId !== a.assignmentId) : prev))
     } catch (e) {
-      setRemoveError(e instanceof Error ? e.message : String(e))
+      setRemoveError(errorText(e))
     } finally {
       setRemovingId(null)
     }

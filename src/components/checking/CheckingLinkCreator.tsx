@@ -9,6 +9,7 @@ import { fetchSyncToken } from "@/lib/sync/sync-token"
 import { checkingRequest, checkingUrl, createCheckingLink, loadCheckingFiles, type CheckingLink } from "@/lib/checking/api"
 import { selectedUnits, type CheckingFile, type CheckingRole } from "@/lib/checking/scope"
 import { CheckingScopePicker } from "./CheckingScopePicker"
+import { errorText } from "@/lib/errors/user-error"
 
 export function CheckingLinkCreator({ projectId }: { projectId: string }) {
   const t = useT()
@@ -32,7 +33,7 @@ export function CheckingLinkCreator({ projectId }: { projectId: string }) {
       const { token } = await fetchSyncToken(jwt, projectId, "any")
       const result = await checkingRequest<{ links: CheckingLink[] }>(`?projectId=${encodeURIComponent(projectId)}`, token)
       if (current) { setFiles(data); setLinks(result.links) }
-    })().catch(error => { if (current) setError(String(error.message ?? error)) })
+    })().catch(error => { if (current) setError(errorText(error, t("projectSettings.checking.openFailed"))) })
     return () => { current = false }
   }, [jwt, projectId, t])
   const units = selectedUnits(files ?? [], selected)
@@ -43,7 +44,7 @@ export function CheckingLinkCreator({ projectId }: { projectId: string }) {
       const result = await createCheckingLink(jwt, { projectId, title, role, units, ...(pin ? { pin } : {}) })
       setLinks(previous => [{ ...result, title, role, revokedAt: null }, ...previous])
       setPin("")
-    } catch (error) { setError(error instanceof Error ? error.message : t("projectSettings.checking.createFailed")) }
+    } catch (error) { setError(errorText(error, t("projectSettings.checking.createFailed"))) }
     finally { setBusy(false) }
   }
   async function revoke(token: string) {
@@ -53,7 +54,7 @@ export function CheckingLinkCreator({ projectId }: { projectId: string }) {
       const auth = await fetchSyncToken(jwt, projectId, "any")
       await checkingRequest(`/${token}/revoke`, auth.token, {})
       setLinks(previous => previous.map(link => link.token === token ? { ...link, revokedAt: Date.now() } : link))
-    } catch (error) { setError(error instanceof Error ? error.message : t("projectSettings.checking.revokeFailed")) }
+    } catch (error) { setError(errorText(error, t("projectSettings.checking.revokeFailed"))) }
     finally { setBusy(false) }
   }
   return <div className="flex flex-col gap-4 rounded-lg border p-4">

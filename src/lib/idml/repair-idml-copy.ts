@@ -21,6 +21,7 @@ import {
   type IdmlReimportAlignHost,
 } from "./align-reimported-targets"
 import { parseInertHtml } from "@/lib/richtext/inert-html"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 const GENERIC_IDML_PROFILE = "builtin:idml-roundtrip"
 const GENERIC_IDML_PROFILE_VERSION = "2"
@@ -120,7 +121,7 @@ export function chooseIdmlRepairParse(
   candidates: readonly IdmlRepairParseCandidate[],
 ): IdmlRepairParseCandidate {
   const first = candidates[0]
-  if (!first) throw new Error(t("importExport.dialog.repairIdmlCopyNeedsOriginal"))
+  if (!first) throw new LocalizedError(t("importExport.dialog.repairIdmlCopyNeedsOriginal"))
   const ordered = orderSourceCellsByAnchor(existing)
   const existingCells = ordered.map((cell) => ({
     cellId: cell.cellId,
@@ -168,7 +169,7 @@ export async function repairIdmlFileAsCopy(args: {
   // byte-exact upload. A USFM response is not an IDML package and will fail
   // the parse below.
   const jwt = await args.getToken(args.fileId)
-  if (!jwt) throw new Error(t("importExport.dialog.repairIdmlCopyNeedsOriginal"))
+  if (!jwt) throw new LocalizedError(t("importExport.dialog.repairIdmlCopyNeedsOriginal"))
   const rows = await loadRows(args.projectId, args.fileId, args.lane ?? "", jwt, args.signal)
   const sources = repairSources(rows, args.lane ?? "")
   const chosen = chooseIdmlRepairParse(sources, await repairParseCandidates(original.bytes, args.signal))
@@ -470,7 +471,7 @@ async function repairParseCandidates(
     }
   }
   if (candidates.length === 0) {
-    throw new Error(t("importExport.dialog.repairIdmlCopyNeedsOriginal"))
+    throw new LocalizedError(t("importExport.dialog.repairIdmlCopyNeedsOriginal"))
   }
   return candidates
 }

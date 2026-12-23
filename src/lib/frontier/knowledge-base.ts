@@ -4,6 +4,7 @@ import { formatFileSize } from "@/lib/i18n/format"
 import { fetchWithTimeout, RequestTimeoutError, type FetchTimeoutOptions } from "@/lib/sync/fetch-timeout"
 import { MAX_KB_TEXT_CHARS } from "../../../db/shared/knowledge"
 import { MAX_DOCX_BYTES } from "../../../shared/docx-limit"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 export type KnowledgeIndexStatus = "pending" | "ready" | "failed"
 
@@ -113,7 +114,7 @@ export class KnowledgeBaseApiError extends Error {
 
 /** A file the app could not read before uploading it (AQU-2551: a PDF is read
  *  here, not on the server). Its message is the import's own, meant to be shown. */
-export class KnowledgeBaseReadError extends Error {
+export class KnowledgeBaseReadError extends LocalizedError {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options)
     this.name = "KnowledgeBaseReadError"

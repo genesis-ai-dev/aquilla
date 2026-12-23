@@ -30,6 +30,7 @@ import type {
   BibleSwapSelection,
   BibleSwapSettings,
 } from "./settings"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface BibleSwapPanelProps {
   settings: BibleSwapSettings
@@ -80,7 +81,7 @@ export function BibleSwapPanel({
         setReport(result)
       } catch (err) {
         if (analysisSequence.current !== sequence) return
-        setAnalyzeError(err instanceof Error ? err.message : String(err))
+        setAnalyzeError(errorText(err))
       } finally {
         if (analysisSequence.current === sequence) setAnalyzing(false)
       }

@@ -50,6 +50,7 @@ import { RichMessage } from "@/lib/i18n/RichMessage"
 import type { LinkedVideoCaptionTrack } from "@/lib/editor/linked-video-empty-state"
 import type { LinkedVideoSoundActions } from "@/lib/timeline/video-sound"
 import { LinkedVideoSoundStep } from "./LinkedVideoSoundStep"
+import { errorText } from "@/lib/errors/user-error"
 
 /** Same audio/video extensions TimelineAddMedia and the Import dialog take. */
 const MEDIA_FILE_ACCEPT = ".mp3,.wav,.m4a,.aac,.flac,.ogg,.oga,.opus,.mp4,.m4v,.mov,.webm,.mkv"
@@ -118,7 +119,7 @@ export function TimelineLinkedVideoEmpty({
     try {
       await onAttachFile(file)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }

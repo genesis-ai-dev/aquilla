@@ -58,6 +58,7 @@ import {
 } from "@/lib/agent/memory-api"
 import { ApprovedMemoryList } from "./ApprovedMemoryList"
 import { ProposedMemoryList } from "./ProposedMemoryList"
+import { errorText } from "@/lib/errors/user-error"
 
 interface SupersedePrompt {
   memory: AgentMemory
@@ -109,7 +110,7 @@ export default function AgentMemoryTab({ projectId, roleLevel }: AgentMemoryTabP
       setMemories(withPendingVerdicts(await listAgentMemories(jwt, projectId)))
       setState("loaded")
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load agent memory.")
+      setError(errorText(err))
       setState("error")
     }
   }, [jwt, projectId, withPendingVerdicts])
@@ -183,7 +184,7 @@ export default function AgentMemoryTab({ projectId, roleLevel }: AgentMemoryTabP
             setSupersedePrompt({ memory: original, path: err.path ?? original.path, existingId: err.existingId })
             return
           }
-          setError(err instanceof Error ? err.message : "Failed to review memory.")
+          setError(errorText(err))
         }
       })
     },

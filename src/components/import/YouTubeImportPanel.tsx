@@ -19,6 +19,8 @@ import { prepareYouTubeCaptionImport,
   type PreparedYouTubeCaptionImport, type PreparedYouTubePictureImport } from "@/lib/import/youtube-captions"
 import { assertSourceUploadByteLength } from "@/lib/sync/source-upload"
 import { detectFileType, isMediaFileType, type FileReference } from "@/lib/parsers/types"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 export function YouTubeImportPanel({ ctx, onImported, mediaDisabledReason = null }: {
   ctx: ImportContext
@@ -88,7 +90,7 @@ export function YouTubeImportPanel({ ctx, onImported, mediaDisabledReason = null
           throw new Error("Choose a supported audio or video file.")
         }
         // AQU-1853: multipart upload handles anything over the single-request cap.
-        if (media.size === 0) throw new Error(t("importExport.errors.emptyFile", { fileName: media.name }))
+        if (media.size === 0) throw new LocalizedError(t("importExport.errors.emptyFile", { fileName: media.name }))
         if (media.size > MAX_AUDIO_OBJECT_BYTES) throw new Error(mediaFileTooLargeMessage(media.name))
         const prepared = prepareYouTubePictureImport({ url, name: media.name })
         // AQU-2344 (review, Nov 9): Upload files' own guard. Looking for
@@ -134,7 +136,7 @@ export function YouTubeImportPanel({ ctx, onImported, mediaDisabledReason = null
       setPreview(prepared)
     } catch (cause) {
       if (!active.signal.aborted) {
-        setError(cause instanceof Error ? cause.message : String(cause))
+        setError(errorText(cause))
       }
     } finally {
       if (!active.signal.aborted) setBusy(false)
@@ -157,7 +159,7 @@ export function YouTubeImportPanel({ ctx, onImported, mediaDisabledReason = null
       await onImported([result.ref])
     } catch (cause) {
       if (!active.signal.aborted) {
-        setError(cause instanceof Error ? cause.message : String(cause))
+        setError(errorText(cause))
       }
     } finally {
       if (!active.signal.aborted) setBusy(false)

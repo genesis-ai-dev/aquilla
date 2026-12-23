@@ -79,6 +79,7 @@ import {
 import { MondayMappingRows } from "./MondayMappingEditor"
 import { MondayColumnChooser } from "./MondayColumnChooser"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 type Stage = "intro" | "connect" | "scanning" | "board" | "columns" | "confirm" | "applying" | "done"
 
@@ -104,7 +105,7 @@ interface Props {
 }
 
 function errMsg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
+  return errorText(e)
 }
 
 /** One row of the scan checklist — pending, running, or done. */

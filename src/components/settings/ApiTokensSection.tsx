@@ -51,7 +51,7 @@ import {
   type CloudProjectSummary,
 } from "@/lib/sync/cloud-projects"
 import { ROLE } from "@/lib/frontier/roles"
-import { toUserFacingError, UserError } from "@/lib/errors/user-error"
+import { toUserFacingError, UserError, errorText } from "@/lib/errors/user-error"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import {
   MintRejectedError,
@@ -291,7 +291,7 @@ function OwnerTokens({ jwt }: { jwt: string }) {
         if (!cancelled) setCredentials(list)
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : t("onboarding.apiTokens.loadFailed"))
+        if (!cancelled) setError(errorText(err, t("onboarding.apiTokens.loadFailed")))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -439,7 +439,7 @@ function RevokeCredentialDialog({
       onRevoked()
     } catch (err) {
       onUncertain()
-      setError(err instanceof Error ? err.message : t("onboarding.apiTokens.revokeFailed"))
+      setError(errorText(err, t("onboarding.apiTokens.revokeFailed")))
       setBusy(false)
     }
   }

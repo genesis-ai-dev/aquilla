@@ -147,13 +147,13 @@ describe("the role claim the bots walk (PR 2382)", () => {
   })
 
   it("quotes what tells the walker which role it holds", () => {
-    const permissions = source("src/hooks/useProjectPermissions.ts")
+    const banners = source("src/lib/i18n/namespaces/editor.ts")
     for (const banner of [
       "Viewing as viewer — read only",
       "Viewing as commenter — you can comment",
       "Viewing as reviewer — you can validate and comment",
     ]) {
-      expect(permissions).toContain(`"${banner}"`)
+      expect(banners).toContain(`: "${banner}"`)
       expect(recipe).toContain(`\`${banner}\``)
     }
     // Contributor and Project Lead have no banner; a disabled control's note names them.

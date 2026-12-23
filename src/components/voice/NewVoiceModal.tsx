@@ -423,7 +423,7 @@ function NewVoiceModalBody({
               }}
               className="w-full gap-0"
             >
-              <TabsList size="lg" className="grid w-full grid-cols-4" aria-label={t("audio.newVoice.kindGroupLabel")}>
+              <TabsList size="lg" className="flex w-full flex-wrap" aria-label={t("audio.newVoice.kindGroupLabel")}>
                 <TabsTrigger value="tts">
                   <Sparkles /> {t("audio.newVoice.tabTts")}
                 </TabsTrigger>

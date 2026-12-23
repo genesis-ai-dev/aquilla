@@ -20,7 +20,7 @@ import {
 // size={1} on the input kills the native default size=20 (~20ch) that was
 // forcing the popover wider than checkbox+avatar+name rows.
 const POPUP_SEARCH_CLASS =
-  "w-full min-w-0 rounded-none border-0 shadow-none outline-none ring-0 *:data-[slot=input-group-control]:min-w-0 *:data-[slot=input-group-control]:w-full *:data-[slot=input-group-control]:text-sm *:data-[slot=input-group-addon]:pl-3 hover:border-0! focus-within:border-0! has-[[data-slot=input-group-control]:focus-visible]:border-0! has-[[data-slot=input-group-control]:focus-visible]:ring-0!"
+  "w-full min-w-0 rounded-none border-0 shadow-none outline-none ring-0 *:data-[slot=input-group-control]:min-w-0 *:data-[slot=input-group-control]:w-full *:data-[slot=input-group-control]:text-sm *:data-[slot=input-group-addon]:ps-3 hover:border-0! focus-within:border-0! has-[[data-slot=input-group-control]:focus-visible]:border-0! has-[[data-slot=input-group-control]:focus-visible]:ring-0!"
 
 const POPUP_CONTENT_CLASS =
   // Hug list content (not trigger / not input size=20). Search stretches to match.
@@ -229,7 +229,7 @@ function MultiSelectComboboxValue({
         }
         return (
           children?.(values) ?? (
-            <span className="truncate text-left">{values.join(", ")}</span>
+            <span className="truncate text-start">{values.join(", ")}</span>
           )
         )
       }}

@@ -281,6 +281,7 @@ import { usePericopeSuggestions } from "@/hooks/usePericopeSuggestions"
 import { resolvePericopeResumeBy } from "@/lib/pericope/resume"
 import { compareAddresses, parseRef } from "@/lib/pericope/sections"
 import { cellIdsForMilestonePage } from "@/lib/milestone-navigation"
+import { milestoneDisplayLabel } from "@/lib/milestone-display-label"
 import { getMilestoneSplit, useMilestoneSplit } from "@/lib/store/milestone-split-pref"
 import { useUnresolvedCommentHighlight } from "@/lib/store/unresolved-comment-highlight-pref"
 import {
@@ -401,6 +402,7 @@ import {
   type UsfmNoteSegment,
 } from "@/lib/parsers/usfm-display"
 import { extractUsfmFootnotes, type ExtractedFootnote } from "@/lib/footnotes/extract"
+import { lastVisibleWordBeforeFootnote } from "@/lib/footnotes/anchor-word"
 import {
   countLetteredFootnotes,
   countNumericFootnotes,
@@ -2805,20 +2807,19 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     readAtVersion(cellStoreVersion, () => {
       return milestoneNavigation.map((entry) => {
         const range = verseRangeLabel(entry.cellIds, (cellId) => cellStore.getCellView(cellId)?.group)
-        const unitName = entry.kind === "time-range" ? "segment" : "cell"
         const description = entry.kind === "story" && range
-          ? `Frames ${range}`
+          ? t("editor.milestone.frameRange", { range: bidiIsolate(range) })
           : (
             entry.kind === "chapter"
             || entry.kind === "chapter-range"
             || entry.kind === "preface"
           ) && range
-            ? `Verses ${range}`
-            : `${entry.total} ${unitName}${entry.total === 1 ? "" : "s"}`
+            ? t("bibleHelps.verseRange", { range: bidiIsolate(range) })
+            : t(entry.kind === "time-range" ? "editor.milestone.segmentCount" : "common.cellCount", { count: entry.total })
         return {
           key: entry.key,
           kind: entry.kind,
-          label: entry.label,
+          label: milestoneDisplayLabel(entry, t),
           shortLabel: entry.shortLabel,
           description,
           translated: entry.translated,
@@ -2847,7 +2848,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         }
       })
     }),
-  [cellStore, cellStoreVersion, idmlMilestoneNavigation, milestoneNavigation])
+  [cellStore, cellStoreVersion, idmlMilestoneNavigation, milestoneNavigation, t])
   // A file of chapters numbers its lines by verse; anything else counts them.
   const scriptureNumbering = useMemo(() => scriptureNumberingOf(milestoneNavigationItems), [milestoneNavigationItems])
 
@@ -4730,7 +4731,7 @@ function CellSourceMenu({
             <>
               <RowInsertItem
                 testId="cell-menu-pull-linked"
-                icon={<ArrowDownToLine className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                icon={<ArrowDownToLine className="me-2 h-3.5 w-3.5 shrink-0" />}
                 label={t("editor.dub.pullLinked")}
                 onSelect={onPullLinked}
               />
@@ -4740,7 +4741,7 @@ function CellSourceMenu({
           {copyText ? (
             <RowInsertItem
               testId="cell-menu-copy-source"
-              icon={<Copy className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Copy className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={t("editor.cellMenu.copySource")}
               onSelect={onCopySource}
             />
@@ -4754,7 +4755,7 @@ function CellSourceMenu({
                 disabled
                 className="w-full"
               >
-                <Copy className="mr-2 h-3.5 w-3.5 shrink-0" />
+                <Copy className="me-2 h-3.5 w-3.5 shrink-0" />
                 <span>{t("editor.cellMenu.copySource")}</span>
               </ContextMenuItem>
             </AppTooltip>
@@ -4762,7 +4763,7 @@ function CellSourceMenu({
           {(onToggleSourceEdit || sourceEditDisabledReason) && (
             <RowInsertItem
               testId="cell-menu-edit-source"
-              icon={<Pencil className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Pencil className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={sourceEditing ? t("editor.source.doneEditing") : t("editor.source.editText")}
               reason={sourceEditDisabledReason}
               onSelect={onToggleSourceEdit}
@@ -4771,7 +4772,7 @@ function CellSourceMenu({
           {timestamps && (
             <RowInsertItem
               testId="cell-menu-edit-timestamps"
-              icon={<Clock className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Clock className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={t("editor.cellMenu.editTimestamps")}
               // A maintainer may OPEN it while the project is locked — the
               // form is what points them at the setting, so the entry must not
@@ -4788,7 +4789,7 @@ function CellSourceMenu({
           {onSetMilestone && (
             <RowInsertItem
               testId="cell-menu-set-milestone"
-              icon={<Flag className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Flag className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={t("editor.cellMenu.setMilestone")}
               onSelect={onSetMilestone}
             />
@@ -4797,8 +4798,8 @@ function CellSourceMenu({
             <RowInsertItem
               testId="cell-menu-toggle-hidden"
               icon={hidden
-                ? <Eye className="mr-2 h-3.5 w-3.5 shrink-0" />
-                : <EyeOff className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                ? <Eye className="me-2 h-3.5 w-3.5 shrink-0" />
+                : <EyeOff className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={hidden ? t("editor.row.showCell") : t("editor.row.hideCell")}
               reason={hiddenDisabledReason}
               onSelect={toggleHidden}
@@ -4807,7 +4808,7 @@ function CellSourceMenu({
           {!structural && (onSplitIntoLines || splitIntoLinesDisabledReason) && (
             <RowInsertItem
               testId="cell-menu-split-lines"
-              icon={<Rows3 className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Rows3 className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={t("editor.splitLines.menuItem")}
               reason={splitIntoLinesDisabledReason}
               onSelect={onSplitIntoLines}
@@ -4817,14 +4818,14 @@ function CellSourceMenu({
             <>
               <RowInsertItem
                 testId="cell-menu-insert-above"
-                icon={<ArrowUp className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                icon={<ArrowUp className="me-2 h-3.5 w-3.5 shrink-0" />}
                 label={t("editor.row.insertAbove")}
                 reason={aboveDisabledReason}
                 onSelect={onInsertAbove}
               />
               <RowInsertItem
                 testId="cell-menu-insert-below"
-                icon={<ArrowDown className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                icon={<ArrowDown className="me-2 h-3.5 w-3.5 shrink-0" />}
                 label={t("editor.row.insertBelow")}
                 reason={belowDisabledReason}
                 onSelect={onInsertBelow}
@@ -4832,7 +4833,7 @@ function CellSourceMenu({
               {(onSplitAtQuotes || splitDisabledReason) && (
                 <RowInsertItem
                   testId="cell-menu-split-quotes"
-                  icon={<Quote className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                  icon={<Quote className="me-2 h-3.5 w-3.5 shrink-0" />}
                   label={t("editor.row.splitAtQuotes")}
                   reason={splitDisabledReason}
                   onSelect={onSplitAtQuotes}
@@ -4842,7 +4843,7 @@ function CellSourceMenu({
               {(onSplitIntoLines || splitIntoLinesDisabledReason) && (
                 <RowInsertItem
                   testId="cell-menu-split-lines"
-                  icon={<Rows3 className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                  icon={<Rows3 className="me-2 h-3.5 w-3.5 shrink-0" />}
                   label={t("editor.splitLines.menuItem")}
                   reason={splitIntoLinesDisabledReason}
                   onSelect={onSplitIntoLines}
@@ -4850,7 +4851,7 @@ function CellSourceMenu({
               )}
               <RowInsertItem
                 testId="cell-menu-remove"
-                icon={<X className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                icon={<X className="me-2 h-3.5 w-3.5 shrink-0" />}
                 label={t("editor.row.removeLine")}
                 reason={removeDisabledReason}
                 onSelect={onRemove}
@@ -5992,17 +5993,6 @@ function footnoteAnchorText(anchor: FootnoteInsertionAnchor | null): string {
     return anchor.previewText ?? ""
   }
   return lastVisibleWordBeforeFootnote(anchor.previewBefore ?? "")
-}
-
-const FOOTNOTE_ANCHOR_RE = /\\f\s+[^\s\\]+[\s\S]*?\\f\*/g
-
-function lastVisibleWordBeforeFootnote(value: string): string {
-  const visible = value
-    .replace(FOOTNOTE_ANCHOR_RE, "")
-    .replace(/\\[a-z0-9*]+/gi, " ")
-    .trim()
-  const match = visible.match(/([\p{L}\p{N}][\p{L}\p{N}'’-]*)[^\p{L}\p{N}]*$/u)
-  return match?.[1] ?? ""
 }
 
 function UsfmSourceText(props: SourceWithTermLookupProps) {
@@ -7395,9 +7385,9 @@ function EditorRow({
       console.warn("[waive] emit failed:", err)
       // FRO-274: surface enqueue failure to the user so they know the waive
       // didn't persist locally — silent failure is the worst failure mode.
-      setWriteError("Couldn't save this change locally — copy your text and reload.")
+      setWriteError(t("editor.cell.saveFailed"))
     })
-  }, [project.id, cell.fileId, cell.id, username, onCellCommitted, activeLane])
+  }, [project.id, cell.fileId, cell.id, username, onCellCommitted, activeLane, t])
 
   const handleUnwaive = useCallback((ruleId: string, matchHash?: string) => {
     closeRuleCard(cell.id)
@@ -7415,9 +7405,9 @@ function EditorRow({
     }).catch((err) => {
       console.warn("[unwaive] emit failed:", err)
       // FRO-274: surface enqueue failure inline.
-      setWriteError("Couldn't save this change locally — copy your text and reload.")
+      setWriteError(t("editor.cell.saveFailed"))
     })
-  }, [project.id, cell.fileId, cell.id, username, onCellCommitted, activeLane])
+  }, [project.id, cell.fileId, cell.id, username, onCellCommitted, activeLane, t])
 
   const sourceRanges = useMemo<RangeHighlight[]>(() => {
     const out: RangeHighlight[] = []
@@ -7722,7 +7712,7 @@ function EditorRow({
       if (pendingTargetEventIdRef.current === reservedEventId) {
         pendingTargetEventIdRef.current = previousRowHead
       }
-      const msg = err instanceof Error ? err.message : t("editor.write.saveFailed")
+      const msg = errorText(err, t("editor.write.saveFailed"))
       setWriteError(msg)
       setLocalTargetDraft(null)
       if (idmlConfiguration) {
@@ -7869,7 +7859,7 @@ function EditorRow({
     if (attempted.ok) return attempted.value
     {
       const err = attempted.error
-      setWriteError(err instanceof Error ? err.message : t("editor.idml.alignStylesFailed"))
+      setWriteError(errorText(err, t("editor.idml.alignStylesFailed")))
     }
   }, [alignStylesAndReturn, cell, handleEditorCommit, noteSaved, t])
 
@@ -7925,7 +7915,7 @@ function EditorRow({
       return true
     }).catch((err) => {
       console.error("[source-edit] enqueue failed:", err)
-      const msg = err instanceof Error ? err.message : t("editor.write.saveSourceFailed")
+      const msg = errorText(err, t("editor.write.saveSourceFailed"))
       setWriteError(msg)
       setSourceDraft(null)
       return false
@@ -8240,10 +8230,10 @@ function EditorRow({
       const err = attempted.error
       console.warn(`[${validated ? "validate" : "unvalidate"}] emit failed:`, err)
       // FRO-274: surface enqueue failure inline.
-      setWriteError("Couldn't save this change locally — copy your text and reload.")
+      setWriteError(t("editor.cell.saveFailed"))
       return false
     }
-  }, [cell.fileId, cell.id, cell.targetEventId, project.id, project.syncRole?.level, username, activeLane, myScopes, textBlock, onCellCommitted, onValidated, getPendingTargetEventId])
+  }, [cell.fileId, cell.id, cell.targetEventId, project.id, project.syncRole?.level, username, activeLane, myScopes, textBlock, onCellCommitted, onValidated, getPendingTargetEventId, t])
 
   // AQU-1333: close the activation window — always through here, so the row can
   // never be left as a stray editing host competing with the real editor.
@@ -11372,6 +11362,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog"
+import { errorText } from "@/lib/errors/user-error"
 
 // ---------------------------------------------------------------------------
 // p1-paragraph-ui-wiring (Task 3) — ParagraphDraftConfirmDialog

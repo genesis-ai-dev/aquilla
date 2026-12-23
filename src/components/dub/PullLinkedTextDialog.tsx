@@ -46,7 +46,7 @@ export interface PullLinkedTextDialogProps {
 function CountRow({ count, text, strong, testId }: { count: number; text: string; strong?: boolean; testId: string }) {
   return (
     <>
-      <b className="text-right tabular-nums" data-testid={testId}>{count}</b>
+      <b className="text-end tabular-nums" data-testid={testId}>{count}</b>
       <span className={strong ? undefined : "text-muted-foreground"}>{text}</span>
     </>
   )

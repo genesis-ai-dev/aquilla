@@ -23,10 +23,11 @@
  *
  * Chinese ships as two script-subtag locales: `zh-Hans` (AQU-978) and `zh-Hant`
  * (AQU-976). `normalizeLocale()` prefers an exact match, so each script gets its
- * own catalog (`zh-TW`/`zh-CN` region codes are not exact matches — they fall
- * through with bare `zh` to the primary-subtag branch, which resolves to
- * whichever `zh-*` entry is listed FIRST). Keep `zh-Hans` first: the script the
- * larger population reads and the one the partner asked for.
+ * own catalog. Region codes carry a script too: `zh-TW`, `zh-HK` and `zh-MO`
+ * read Traditional (AQU-3025). Every other Chinese code falls through with bare
+ * `zh` to the primary-subtag branch, which resolves to whichever `zh-*` entry is
+ * listed FIRST. Keep `zh-Hans` first: the script the larger population reads and
+ * the one the partner asked for.
  */
 
 export type Direction = "ltr" | "rtl"
@@ -135,6 +136,10 @@ export const LOCALE_ALIASES: Readonly<Record<string, string>> = {
   in: "id",
 }
 
+/** Subtags of a Chinese code that mean Traditional script: the script itself, or
+ *  Taiwan, Hong Kong and Macau, whose readers use it (AQU-3025). */
+const TRADITIONAL_CHINESE_SUBTAGS = new Set(["hant", "tw", "hk", "mo"])
+
 export function isSupportedLocale(code: string): boolean {
   return LOCALES.some((l) => l.code === code)
 }
@@ -152,11 +157,19 @@ export function directionFor(code: string): Direction {
  * statements about one code, where the subtag branch is a guess.
  */
 export function normalizeLocale(code: string | null | undefined): string {
-  if (!code) return DEFAULT_LOCALE
+  return matchLocale(code) ?? DEFAULT_LOCALE
+}
+
+/** `normalizeLocale`, but `null` when no supported locale fits the code. */
+export function matchLocale(code: string | null | undefined): string | null {
+  if (!code) return null
   if (isSupportedLocale(code)) return code
   const alias = LOCALE_ALIASES[code] ?? LOCALE_ALIASES[code.toLowerCase()]
   if (alias && isSupportedLocale(alias)) return alias
-  const primary = code.split("-")[0].toLowerCase()
+  const [primary, ...subtags] = code.toLowerCase().split("-")
+  if (primary === "zh" && !subtags.includes("hans") && subtags.some((s) => TRADITIONAL_CHINESE_SUBTAGS.has(s))) {
+    return "zh-Hant"
+  }
   const match = LOCALES.find((l) => l.code.split("-")[0].toLowerCase() === primary)
-  return match?.code ?? DEFAULT_LOCALE
+  return match?.code ?? null
 }

@@ -30,6 +30,7 @@ import type {
   BibleSwapSelection,
   BibleSwapSettings,
 } from "./settings"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface BibleSwapPanelProps {
   settings: BibleSwapSettings
@@ -81,7 +82,7 @@ export function BibleSwapPanel({
         setReport(result)
       } catch (err) {
         if (analysisSequence.current !== sequence) return
-        setAnalyzeError(err instanceof Error ? err.message : String(err))
+        setAnalyzeError(errorText(err))
       } finally {
         if (analysisSequence.current === sequence) setAnalyzing(false)
       }
@@ -261,7 +262,7 @@ export function BibleSwapPanel({
             <summary className="text-xs text-muted-foreground cursor-pointer">
               {t("importExport.bibleSwap.whatGetsSwapped")}
             </summary>
-            <ul className="mt-1 flex flex-col gap-0.5 text-[10px] text-muted-foreground leading-relaxed list-disc pl-4">
+            <ul className="mt-1 flex flex-col gap-0.5 text-[10px] text-muted-foreground leading-relaxed list-disc ps-4">
               <li>{t("importExport.bibleSwap.swappedItem")}</li>
               <li>{t("importExport.bibleSwap.notSwappedItem")}</li>
               <li>{t("importExport.bibleSwap.psalmsItem")}</li>

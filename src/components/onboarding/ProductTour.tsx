@@ -17,7 +17,7 @@ import { X, ChevronRight, ChevronLeft } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { markProductTourDone, shouldAutoStartTour } from "@/hooks/useProductTour"
 import { ROLE, type RoleLevel } from "@/lib/frontier/roles"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 
 // ---------------------------------------------------------------------------
 // Step definitions
@@ -425,6 +425,7 @@ interface ProductTourProps {
 }
 
 export function ProductTour({ open, onClose, roleLevel = null }: ProductTourProps) {
+  const { dir } = useI18n()
   const [stepIndex, setStepIndex] = useState(0)
   const [vw, setVw] = useState(() => window.innerWidth)
   const [vh, setVh] = useState(() => window.innerHeight)
@@ -502,17 +503,20 @@ export function ProductTour({ open, onClose, roleLevel = null }: ProductTourProp
     onClose()
   }, [onClose])
 
-  // Keyboard: Escape = skip, ArrowRight/Enter = next, ArrowLeft = prev.
+  // Keyboard: Escape = skip, Enter = next. The arrows follow the buttons: Next
+  // is on the right, or on the left in a right-to-left interface.
   useEffect(() => {
     if (!open) return
+    const nextKey = dir === "rtl" ? "ArrowLeft" : "ArrowRight"
+    const prevKey = dir === "rtl" ? "ArrowRight" : "ArrowLeft"
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.stopPropagation(); handleSkip() }
-      else if (e.key === "ArrowRight" || e.key === "Enter") { e.stopPropagation(); handleNext() }
-      else if (e.key === "ArrowLeft") { e.stopPropagation(); handlePrev() }
+      else if (e.key === nextKey || e.key === "Enter") { e.stopPropagation(); handleNext() }
+      else if (e.key === prevKey) { e.stopPropagation(); handlePrev() }
     }
     window.addEventListener("keydown", onKey, { capture: true })
     return () => window.removeEventListener("keydown", onKey, { capture: true })
-  }, [open, handleNext, handlePrev, handleSkip])
+  }, [open, dir, handleNext, handlePrev, handleSkip])
 
   if (!open || visibleSteps.length === 0) return null
 

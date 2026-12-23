@@ -36,6 +36,8 @@ import { DcsClient } from "@/lib/dcs/catalog"
 import { readCursor, buildCursor, DCS_UPSTREAM_KEY } from "@/lib/dcs/cursor"
 import { reviseDcsFiles, type DcsRevisionCounts, type DcsScan } from "@/lib/dcs/revision"
 import type { DcsCatalogEntry, DcsCursor } from "@/lib/dcs/types"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 // A Door43 update writes source revisions (the route's floor is
 // PROJECT_LEAD 500); spec §11 puts the adapter's importer at MAINTAINER (600).
@@ -210,7 +212,7 @@ export function DcsUpstreamPanel({ projectId, roleLevel, client }: DcsUpstreamPa
         changedFiles: compare.changedFiles.length,
       })
     } catch (err) {
-      setCheck({ kind: "error", message: err instanceof Error ? err.message : String(err) })
+      setCheck({ kind: "error", message: errorText(err) })
     } finally {
       busyRef.current = false
     }
@@ -220,7 +222,7 @@ export function DcsUpstreamPanel({ projectId, roleLevel, client }: DcsUpstreamPa
   // project that imported one book ignores the rest of a whole-repo release.
   const heldFileIds = useCallback(async (): Promise<Set<string>> => {
     const token = await getToken("__dcs_list__")
-    if (!token) throw new Error(t("importExport.dcs.syncTokenError"))
+    if (!token) throw new LocalizedError(t("importExport.dcs.syncTokenError"))
     const files = await fetchProjectFiles(projectId, token)
     return new Set(files.filter((f) => !f.deletedAt).map((f) => f.fileId))
   }, [projectId, getToken, t])
@@ -266,7 +268,7 @@ export function DcsUpstreamPanel({ projectId, roleLevel, client }: DcsUpstreamPa
       // Reflect the advanced pin: nothing more to import.
       setCheck({ kind: "up-to-date", latest: newEntry })
     } catch (err) {
-      setImportState({ kind: "error", message: err instanceof Error ? err.message : String(err) })
+      setImportState({ kind: "error", message: errorText(err) })
     } finally {
       busyRef.current = false
     }
@@ -318,7 +320,7 @@ export function DcsUpstreamPanel({ projectId, roleLevel, client }: DcsUpstreamPa
       })
       setRepairConfirmOpen(true)
     } catch (err) {
-      setRepairState({ kind: "error", message: err instanceof Error ? err.message : String(err) })
+      setRepairState({ kind: "error", message: errorText(err) })
     } finally {
       busyRef.current = false
     }
@@ -361,7 +363,7 @@ export function DcsUpstreamPanel({ projectId, roleLevel, client }: DcsUpstreamPa
         scan: applied.scan,
       })
     } catch (err) {
-      setRepairState({ kind: "error", message: err instanceof Error ? err.message : String(err) })
+      setRepairState({ kind: "error", message: errorText(err) })
     } finally {
       busyRef.current = false
     }
@@ -398,7 +400,7 @@ export function DcsUpstreamPanel({ projectId, roleLevel, client }: DcsUpstreamPa
         })
       }
     } catch (err) {
-      setDetachState({ kind: "error", message: err instanceof Error ? err.message : String(err) })
+      setDetachState({ kind: "error", message: errorText(err) })
     } finally {
       busyRef.current = false
     }

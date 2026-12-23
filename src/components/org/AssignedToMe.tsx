@@ -28,6 +28,7 @@ import { getFileSectionProgress } from "@/lib/progress/file-progress-resource"
 import { fetchSyncToken } from "@/lib/sync/sync-token"
 import { editorCellHref } from "@/components/project-workspace-lane-deeplink"
 import { assignmentScopeText, assignmentSectionKeys, resolveAssignmentLandingCell } from "./assignment-landing"
+import { errorText } from "@/lib/errors/user-error"
 
 /**
  * The lane is always emitted, as an empty `?lane=` for a default-lane
@@ -148,7 +149,7 @@ export function AssignedToMe() {
           orgId: activeOrgId,
           rows: NO_ROWS,
           laneLabels: NO_LANE_LABELS,
-          error: e instanceof Error ? e.message : String(e),
+          error: errorText(e),
         })
       }
     })()

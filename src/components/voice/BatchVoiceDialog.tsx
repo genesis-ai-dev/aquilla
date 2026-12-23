@@ -40,6 +40,7 @@ import { useOnline } from "@/hooks/useOnline"
 import { useConnectivity } from "@/lib/offline/connectivity"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
+import { errorText } from "@/lib/errors/user-error"
 
 /** How many line names a summary spells out before it counts the rest. */
 const REFS_SHOWN = 6
@@ -165,7 +166,7 @@ export function BatchVoiceDialog({
       toast.add({
         type: "error",
         title: t("audio.batchVoice.failedTitle"),
-        description: e instanceof Error ? e.message : String(e),
+        description: errorText(e),
       })
       return
     }
@@ -244,7 +245,7 @@ export function BatchVoiceDialog({
             <p className="text-sm font-medium">
               {t("audio.batchVoice.estimate", {
                 count: plan.targets.length,
-                words: formatWordCount(plan.words, format.locale),
+                words: formatWordCount(plan.displayWords, format.locale),
                 credits: formatCredits(plan.credits, locale),
               })}
             </p>

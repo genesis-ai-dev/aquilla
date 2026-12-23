@@ -13,6 +13,7 @@ import {
   type PlanUnit,
   type PlanUnitPatch,
 } from "@/lib/sync/plan"
+import { errorText } from "@/lib/errors/user-error"
 
 export type PlanStatus = "idle" | "loading" | "ready" | "error"
 
@@ -87,7 +88,7 @@ export function useProjectPlan(opts: {
         setStatus("ready")
       } catch (err) {
         if (cancelled || generation.current !== gen) return
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorText(err))
         setStatus("error")
       }
     })()
@@ -135,7 +136,7 @@ export function useProjectPlan(opts: {
             current.map((u) => (unitKey(u.fileId, u.sectionKey) === key ? restore : u)),
           )
         }
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorText(err))
         return false
       }
     },

@@ -803,7 +803,7 @@ export function PlanBoard({
                       className="flex w-full items-center gap-2.5 border-y bg-muted px-[17px] py-[11px] text-start text-[12.5px] font-semibold text-foreground/80 transition-colors first:border-t-0 hover:bg-muted/70"
                     >
                       {folded
-                        ? <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
+                        ? <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground rtl:-scale-x-100" aria-hidden />
                         : <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />}
                       <Folder className="h-[13px] w-[13px] shrink-0 text-muted-foreground" aria-hidden />
                       {folder.labelKey ? t(folder.labelKey as never) : folder.label}
@@ -848,7 +848,7 @@ export function PlanBoard({
                       className={`flex w-full items-center gap-2.5 border-y bg-muted px-[17px] py-[11px] text-start text-[12.5px] font-semibold transition-colors first:border-t-0 hover:bg-muted/70 ${tone.text}`}
                     >
                       {folded
-                        ? <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
+                        ? <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground rtl:-scale-x-100" aria-hidden />
                         : <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />}
                       {/* A dot, or for In progress / Nearly complete a ring the
                           same size (AQU-1764) — `tone.dot` carries the border. */}

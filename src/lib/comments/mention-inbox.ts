@@ -1,6 +1,7 @@
 import type { CommentRecord } from "@/lib/sync/comments-read-types"
 import { looksLikeUuid } from "@/lib/uuid"
 import { extractMentions, mentionDisplayText } from "./comment-helpers"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 /**
  * One row in the in-app notifications inbox.
@@ -43,7 +44,7 @@ export function cellTextSnippet(value: string | null | undefined): string | null
   const flat = value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()
   if (!flat) return null
   if (flat.length <= CELL_TEXT_LENGTH) return flat
-  return `${flat.slice(0, CELL_TEXT_LENGTH - 1)}…`
+  return `${sliceGraphemes(flat, CELL_TEXT_LENGTH - 1)}…`
 }
 
 /** The address a person would say; an id stored in its place counts as none. */
@@ -68,7 +69,7 @@ function cellTextOf(comment: CommentRecord, byId: ReadonlyMap<string, CommentRec
 function excerptOf(body: string): string {
   const flat = mentionDisplayText(body).replace(/\s+/g, " ").trim()
   if (flat.length <= EXCERPT_LENGTH) return flat
-  return `${flat.slice(0, EXCERPT_LENGTH - 1)}…`
+  return `${sliceGraphemes(flat, EXCERPT_LENGTH - 1)}…`
 }
 
 /**

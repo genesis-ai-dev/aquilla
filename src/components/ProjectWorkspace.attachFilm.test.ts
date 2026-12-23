@@ -82,7 +82,7 @@ describe("a recording over the media limit on a file's card", () => {
     const body = source.slice(start, source.indexOf("\n  const handleAttachMediaUrl", start))
     const refusal = body.indexOf("const tooLarge = mediaOverLimitMessage([file])")
     expect(refusal).toBeGreaterThan(-1)
-    expect(body).toContain("if (tooLarge) throw new Error(tooLarge)")
+    expect(body).toContain("if (tooLarge) throw new LocalizedError(tooLarge)")
     expect(refusal).toBeLessThan(body.indexOf("askAttachChoiceRef.current"))
   })
 })

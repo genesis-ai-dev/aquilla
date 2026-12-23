@@ -12,6 +12,7 @@ import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { denialMessage } from "@/lib/permissions/denial"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 /**
  * AD-12 effective-access panel for one org member. Expands to show, per project,
@@ -53,7 +54,7 @@ export function MemberAccessRow({
         {open ? (
           <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
         ) : (
-          <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+          <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground rtl:-scale-x-100" />
         )}
         <UsernameWithAvatar userId={userId} username={username} size="xs" nameClassName="text-xs" />
       </button>
@@ -134,7 +135,7 @@ export function MemberAccessDetails({
     try {
       setData(await getMemberAccess(jwt, orgId, userId))
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setLoading(false)
     }
@@ -153,7 +154,7 @@ export function MemberAccessDetails({
       setData(null)
       await fetchAccess()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setRevoking(null)
     }

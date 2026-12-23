@@ -14,8 +14,10 @@ function InputOTP({
   return (
     <OTPInput
       data-slot="input-otp"
+      // A code is digits: read left to right in every interface language, and
+      // kept at the start of the line in a right-to-left one.
       containerClassName={cn(
-        "cn-input-otp flex items-center has-disabled:opacity-50",
+        "cn-input-otp flex items-center [direction:ltr] rtl:justify-end has-disabled:opacity-50",
         containerClassName
       )}
       spellCheck={false}

@@ -6,11 +6,12 @@
 // files list opens the same dropdown, anchored at the mark.
 
 /* eslint-disable react-refresh/only-export-components -- the button and the context the files list opens it through belong together */
-import { createContext, useContext } from "react"
+import { createContext, useContext, type ReactNode } from "react"
 import { Link2 } from "lucide-react"
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { AppTooltip } from "@/components/ui/tooltip"
+import { useStableCallback } from "@/hooks/useStableCallback"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { cn } from "@/lib/utils"
 import { ReferencesPanel, type ReferencesPanelProps } from "./ReferencesPanel"
@@ -42,9 +43,22 @@ export function referencesMenuFor(
   return menu.open && (menu.fileId !== activeFileId || !joined) ? CLOSED_FILE_REFERENCES_MENU : menu
 }
 
-/** The files list opens the dropdown through this: for `fileId` (opening that
- *  file first when it is not the open one), anchored at the mark clicked. */
-export const ReferencesMenuContext = createContext<((fileId: string, anchor: Element) => void) | null>(null)
+type OpenReferencesMenu = (fileId: string, anchor: Element) => void
+
+const ReferencesMenuContext = createContext<OpenReferencesMenu | null>(null)
+
+/**
+ * The files list opens the dropdown through this: for `fileId` (opening that
+ * file first when it is not the open one), anchored at the mark clicked.
+ *
+ * Every file row reads the context, and a changed context value re-renders its
+ * readers whatever `FileRowSlot`'s memo says. The workspace builds `onOpen` in
+ * its render, so it is held stable here (AQU-2655).
+ */
+export function ReferencesMenuProvider({ onOpen, children }: { onOpen: OpenReferencesMenu; children: ReactNode }) {
+  const open = useStableCallback(onOpen)
+  return <ReferencesMenuContext.Provider value={open}>{children}</ReferencesMenuContext.Provider>
+}
 
 export function useOpenReferencesMenu() {
   return useContext(ReferencesMenuContext)

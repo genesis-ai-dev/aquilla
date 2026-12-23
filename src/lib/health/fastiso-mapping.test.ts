@@ -22,6 +22,7 @@ import {
   spanReportToHealthSpans,
   utf8ByteOffsetToUtf16,
 } from "./fastiso-mapping"
+import { t } from "@/lib/i18n/standalone"
 import { selectSpreadFiles } from "./fastiso-corpus"
 import type { FileSummary } from "@/lib/sync/cells-read-types"
 
@@ -84,7 +85,7 @@ describe("fastiso-mapping (FastIso v2.1 + FastNat v1.0)", () => {
 
       const isoSpan = isoScorer.localizeSpans(src, brokenTgt, 2)
       const natSpan = natScorer.localizeSpans(brokenTgt)
-      const mergedSpans = mergeDualSpanReports(brokenTgt, isoSpan, natSpan)
+      const mergedSpans = mergeDualSpanReports(t, brokenTgt, isoSpan, natSpan)
       expect(mergedSpans.length).toBeGreaterThan(0)
       for (const span of mergedSpans) {
         expect(span.start).toBeGreaterThanOrEqual(0)
@@ -92,7 +93,7 @@ describe("fastiso-mapping (FastIso v2.1 + FastNat v1.0)", () => {
         expect(span.end).toBeLessThanOrEqual(brokenTgt.length)
       }
 
-      const lines = formatDualHealthIssueLines({
+      const lines = formatDualHealthIssueLines(t, {
         isoBreakdown: isoBad,
         isoSpanReport: isoSpan,
         natBreakdown: natBad,
@@ -137,7 +138,7 @@ describe("fastiso-mapping (FastIso v2.1 + FastNat v1.0)", () => {
         },
       ],
     }
-    const spans = natSpanReportToHealthSpans(text, report)
+    const spans = natSpanReportToHealthSpans(t, text, report)
     expect(spans).toHaveLength(1)
     expect(text.slice(spans[0].start, spans[0].end)).toBe(targetWord)
     expect(spans[0].kind).toBe("anomaly")
@@ -182,7 +183,7 @@ describe("fastiso-mapping (FastIso v2.1 + FastNat v1.0)", () => {
       ],
     }
 
-    const spans = mergeDualSpanReports(text, isoReport, natReport)
+    const spans = mergeDualSpanReports(t, text, isoReport, natReport)
     expect(spans).toHaveLength(1)
     expect(text.slice(spans[0].start, spans[0].end)).toBe("pircnipio")
     expect(spans[0].title).toContain("principio")
@@ -243,7 +244,7 @@ describe("fastiso-mapping (FastIso v2.1 + FastNat v1.0)", () => {
     }))
     expect(selectSpreadFiles(files, 3).map((f) => f.fileId)).toEqual(["f-0", "f-2", "f-6"])
 
-    const fallbackSpans = spanReportToHealthSpans("En el principio banana", {
+    const fallbackSpans = spanReportToHealthSpans(t, "En el principio banana", {
       engineVersion: "2.1.0",
       baseScore: -1.5,
       worstSpanIdx: [3, 4],

@@ -66,7 +66,7 @@ export function ParallelsSidebar({
       className={cn("hidden sm:flex", className)}
       resizeLabel={t("parallels.resize")}
     >
-      <div className="flex h-full w-full flex-col border-l bg-card text-sm" data-testid="parallels-panel">
+      <div className="flex h-full w-full flex-col border-s bg-card text-sm" data-testid="parallels-panel">
         <div className="flex items-center justify-between border-b p-2">
           <div className="flex min-w-0 items-center gap-1.5 font-medium">
             <ArrowLeftRight className="h-4 w-4 shrink-0 text-muted-foreground" />

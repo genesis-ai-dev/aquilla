@@ -207,6 +207,15 @@ describe("requestBatchFix", () => {
     expect(vi.mocked(complete)).toHaveBeenCalledTimes(2)
   })
 
+  it("sends a terminology rule's name without the screen's bidi isolates (AQU-3025)", async () => {
+    vi.mocked(complete).mockResolvedValue(`{"kind":"none","reason":"nope"}`)
+    const rule = { ...sampleRule, name: "المصطلح \u2068grace\u2069", description: "\u2068grace\u2069" }
+    await requestBatchFix({ rule, violatingCells: [cell("c1", "foo")], passingCells: [], settings, session: null })
+    const sent = JSON.stringify(vi.mocked(complete).mock.calls.map(([call]) => call.messages))
+    expect(sent).toContain("المصطلح grace")
+    expect(sent).not.toMatch(/[\u2068\u2069]/)
+  })
+
   it("does not attempt semantic when violations >= 10 and attempt 1 fails", async () => {
     vi.mocked(complete).mockResolvedValueOnce(`{"kind":"none","reason":"nope"}`)
     const cells = Array.from({ length: 10 }, (_, i) => cell(`c${i}`, `foo ${i}`))

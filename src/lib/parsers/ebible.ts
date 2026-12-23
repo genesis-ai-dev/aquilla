@@ -2,6 +2,7 @@ import { v4 as uuid } from "uuid"
 import { proxyOrigin } from "@/lib/net/resource-proxy"
 import type { TranslatableString } from "./types"
 import vrefRaw from "./ebible/vref.txt?raw"
+import { KeyedError } from "@/lib/errors/localized-error"
 
 export interface EBibleTranslation {
   id: string // "<languageCode>-<translationId>"
@@ -108,12 +109,12 @@ export async function fetchTranslationsList(): Promise<EBibleTranslation[]> {
 
   const res = await fetch(`${CORPUS_BASE}/metadata/translations.csv`)
   if (!res.ok) {
-    throw new Error(`Failed to fetch eBible translations list (${res.status})`)
+    throw new KeyedError(`Failed to fetch eBible translations list (${res.status})`, "importExport.errors.bibleLibraryUnavailable")
   }
   const text = await res.text()
   const rows = parseCsv(text)
   if (rows.length < 2) {
-    throw new Error("eBible translations.csv was empty or malformed")
+    throw new KeyedError("eBible translations.csv was empty or malformed", "importExport.errors.bibleLibraryUnavailable")
   }
 
   const header = rows[0]
@@ -242,12 +243,12 @@ export async function fetchTranslationText(
   let lastError: Error | null = null
 
   for (let attempt = 1; attempt <= MAX_DOWNLOAD_ATTEMPTS; attempt++) {
-    if (signal?.aborted) throw new Error("Import cancelled")
+    if (signal?.aborted) throw new KeyedError("Import cancelled", "importExport.errors.importCancelled")
 
     try {
       return await attemptDownload(url, id, onProgress, signal)
     } catch (err) {
-      if (signal?.aborted) throw new Error("Import cancelled")
+      if (signal?.aborted) throw new KeyedError("Import cancelled", "importExport.errors.importCancelled")
 
       const retryable = err instanceof RetryableDownloadError
       lastError = err instanceof Error ? err : new Error(String(err))
@@ -256,9 +257,10 @@ export async function fetchTranslationText(
         if (retryable) {
           // Exhausted retries on a recoverable condition — say so explicitly
           // rather than surfacing the last raw attempt's message alone.
-          throw new Error(
+          throw new KeyedError(
             `${lastError.message} Retried ${MAX_DOWNLOAD_ATTEMPTS} times without success — ` +
-            `please check your connection and try again.`
+            `please check your connection and try again.`,
+            "importExport.errors.bibleLibraryUnavailable",
           )
         }
         throw lastError
@@ -286,7 +288,9 @@ async function attemptDownload(
   if (!res.ok) {
     const message = describeUpstreamFailure(id, res.status, res.statusText)
     if (isRetryableStatus(res.status)) throw new RetryableDownloadError(message)
-    throw new Error(message)
+    throw new KeyedError(message, res.status === 404
+      ? "importExport.errors.bibleNotInLibrary"
+      : "importExport.errors.bibleLibraryUnavailable")
   }
 
   const total = Number(res.headers.get("Content-Length") ?? 0)

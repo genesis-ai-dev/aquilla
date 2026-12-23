@@ -6,6 +6,7 @@ import type {
   ImportSourceLocator,
   ImportUnitKind,
 } from "../../../shared/import-contract"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 export const FALLBACK_MILESTONE_SIZE = 50
 export const TIMELINE_MILESTONE_MS = 5 * 60 * 1000
@@ -503,7 +504,7 @@ function friendlyMemberLabel(member: string, ordinal: number): string {
 
 function compactLabel(value: string): string {
   const normalized = value.replace(/\s+/g, " ").trim()
-  return normalized.length > 80 ? `${normalized.slice(0, 77).trimEnd()}…` : normalized
+  return normalized.length > 80 ? `${sliceGraphemes(normalized, 77).trimEnd()}…` : normalized
 }
 
 function formatClock(valueMs: number): string {

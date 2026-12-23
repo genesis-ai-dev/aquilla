@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Spinner } from "@/components/ui/spinner"
 import { AgentAccessFields, useAgentAccess } from "@/components/agent-access/AgentAccessFields"
+import { PageLanguageSwitcher } from "@/lib/i18n/PageLanguageSwitcher"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { listMyOrgs, type OrgSummary } from "@/lib/frontier/orgs"
 import { fetchAccessibleProjectsResult, type CloudProjectSummary } from "@/lib/sync/cloud-projects"
@@ -94,8 +95,9 @@ function ConnectAgentContent() {
     } catch { setError(true) }
     finally { setBusy(false); inFlight.current = false }
   }
-  return <main data-ph-mask className="flex min-h-screen items-center justify-center p-4">
-    <Card className="w-full max-w-lg">
+  return <main data-ph-mask className="flex min-h-screen flex-col items-center p-4 sm:p-6">
+    <PageLanguageSwitcher />
+    <Card className="my-auto w-full max-w-lg">
       <CardHeader><CardTitle>{t("onboarding.connect.title")}</CardTitle>
         <CardDescription>{t("onboarding.connect.description")}</CardDescription></CardHeader>
       <CardContent className="flex flex-col gap-4">

@@ -6,6 +6,7 @@ import {
   type TeamDirectoryVisibility,
   type TeamSummary,
 } from "@/lib/frontier/teams"
+import { errorText } from "@/lib/errors/user-error"
 
 export const TEAM_DIRECTORY_SEARCH_DEBOUNCE_MS = 200
 
@@ -80,7 +81,7 @@ export function useTeamDirectory(opts: {
         if (requestIdRef.current !== requestId) return
         setTeams([])
         setNextCursor(null)
-        setError(e instanceof Error ? e.message : String(e))
+        setError(errorText(e))
         setSettledKey(fetchKey)
       }
     })()
@@ -110,7 +111,7 @@ export function useTeamDirectory(opts: {
         setNextCursor(page.nextCursor)
       } catch (e) {
         if (requestIdRef.current !== requestId) return
-        setError(e instanceof Error ? e.message : String(e))
+        setError(errorText(e))
       } finally {
         if (requestIdRef.current === requestId) {
           loadingMoreRef.current = false

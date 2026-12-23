@@ -154,7 +154,7 @@ describe("AttachmentsDrawer", () => {
     const onRemove = vi.fn().mockRejectedValue(new Error("offline"))
     renderDrawer({ onRemove })
     await userEvent.click(screen.getByRole("button", { name: /remove attachment/i }))
-    expect(await screen.findByRole("alert")).toHaveTextContent("offline")
+    expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't reach the server/i)
   })
 
   it("highlights nothing when the focused id is not in the list", () => {

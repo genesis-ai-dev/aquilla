@@ -38,6 +38,7 @@ import {
 } from "@/components/import/FramesAsHundredthsNotice"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { fmtClock } from "./format"
+import { errorText } from "@/lib/errors/user-error"
 
 interface Props {
   open: boolean
@@ -94,7 +95,7 @@ export function ImportSubtitlesDialog({ open, textFileName, filmUrl, onConfirm, 
       )
       setPicked({ parsed, fileName: file.name })
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(errorText(cause))
     }
   }
 

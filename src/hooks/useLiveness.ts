@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
 
 export type LivenessState = "live" | "updating" | "indexing" | "offline"
 
@@ -20,13 +21,13 @@ export function deriveLivenessState(input: {
 export function formatSyncedAgo(input: {
   lastUpdate: number | null
   now: number
-}): string {
+}, t: TFunction): string {
   if (input.lastUpdate == null) return ""
   const delta = input.now - input.lastUpdate
-  if (delta < 5_000) return "just now"
-  if (delta < 60_000) return `${Math.floor(delta / 1000)}s ago`
-  if (delta < 3600_000) return `${Math.floor(delta / 60_000)}m ago`
-  return `${Math.floor(delta / 3600_000)}h ago`
+  if (delta < 5_000) return t("nav.outbox.timeJustNow")
+  if (delta < 60_000) return t("nav.outbox.timeSecondsAgo", { sec: Math.floor(delta / 1000) })
+  if (delta < 3600_000) return t("nav.outbox.timeMinutesAgo", { min: Math.floor(delta / 60_000) })
+  return t("nav.outbox.timeHoursAgo", { hr: Math.floor(delta / 3600_000) })
 }
 
 /**
@@ -44,6 +45,7 @@ export function useLiveness(bumpedAt: number): {
   state: LivenessState
   label: string
 } {
+  const t = useT()
   const [online, setOnline] = useState(() =>
     typeof navigator !== "undefined" ? navigator.onLine : true,
   )
@@ -83,21 +85,21 @@ export function useLiveness(bumpedAt: number): {
     now,
   })
 
-  const agoLabel = formatSyncedAgo({ lastUpdate: lastUpdateRef.current, now })
+  const agoLabel = formatSyncedAgo({ lastUpdate: lastUpdateRef.current, now }, t)
 
   let label: string
   switch (state) {
     case "offline":
-      label = "Offline"
+      label = t("editor.sync.offline")
       break
     case "updating":
-      label = "Updating…"
+      label = t("documentPreview.updating")
       break
     case "indexing":
-      label = "Indexing…"
+      label = t("knowledgeBase.status.pending")
       break
     case "live":
-      label = agoLabel ? `Live · synced ${agoLabel}` : "Live"
+      label = agoLabel ? t("editor.sync.liveSynced", { ago: agoLabel }) : t("editor.sync.live")
       break
   }
 

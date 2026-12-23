@@ -8,6 +8,7 @@ import { PROGRESS_COLOR, progressColorAt } from "@/lib/progress/progress-palette
 import type { MilestoneProgressView } from "@/lib/progress/milestone-progress-view"
 import { cn } from "@/lib/utils"
 import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
+import type { MessageKey } from "@/lib/i18n/messages/en"
 
 export interface BookHealthCell {
   id: string
@@ -282,43 +283,39 @@ function cellBucketVisual(cells: BookHealthCell[]): CellBucketVisual {
   return { color: "rgb(148 163 184 / 0.2)", stripes: false, issue }
 }
 
-/** Both halves of a line, the part that is there first. */
-function linePartsLabel(parts: NonNullable<BookHealthCell["lineParts"]>, aiDrafted: boolean): string {
-  const text = parts.text === "validated"
-    ? "text validated"
-    : parts.text === "typed"
-      ? (aiDrafted ? "AI draft, not validated yet" : "translated, not validated yet")
-      : "no text yet"
-  const audio = parts.audio === "approved"
-    ? "recording approved"
-    : parts.audio === "recorded" ? "recorded, not validated yet" : "not recorded yet"
-  return parts.text === "none" ? `${audio}; ${text}` : `${text}; ${audio}`
-}
+const LINE_PARTS_KEY = {
+  validated: { approved: "editor.bookHealth.cellTextValidatedRecordingApproved", recorded: "editor.bookHealth.cellTextValidatedRecorded", none: "editor.bookHealth.cellTextValidatedNotRecorded" },
+  aiDraft: { approved: "editor.bookHealth.cellAiDraftRecordingApproved", recorded: "editor.bookHealth.cellAiDraftRecorded", none: "editor.bookHealth.cellAiDraftNotRecorded" },
+  typed: { approved: "editor.bookHealth.cellTranslatedRecordingApproved", recorded: "editor.bookHealth.cellTranslatedRecorded", none: "editor.bookHealth.cellTranslatedNotRecorded" },
+  none: { approved: "editor.bookHealth.cellNoTextRecordingApproved", recorded: "editor.bookHealth.cellNoTextRecorded", none: "editor.bookHealth.cellNoTextNotRecorded" },
+} as const satisfies Record<string, Record<NonNullable<BookHealthCell["lineParts"]>["audio"], MessageKey>>
 
-function cellDescription(cell: BookHealthCell, index: number): string {
-  const prefix = `Cell ${index + 1}`
-  // AQU-2159: announced in exactly the places the amber ring is drawn, so
-  // the label and the square cannot disagree.
-  const warning = showsIssue(cell) ? " · automatic warning" : ""
+function cellStateKey(cell: BookHealthCell): MessageKey {
   // Says WHY it is grey. Without this the square is indistinguishable from a
   // faint untranslated one to anyone reading it with a screen reader.
-  if (cell.stage === "excluded") return `${prefix}: heading — not counted toward progress${warning}`
+  if (cell.stage === "excluded") return "editor.bookHealth.cellExcluded"
   // AQU-2112: an audio square announces the TAKE. Without this a signed-off
   // recording was read out as "untranslated", which is the bug in words.
-  if (cell.stage === "audioValidated") return `${prefix}: audio validated${warning}`
-  if (cell.stage === "recorded") return `${prefix}: recorded, awaiting audio validation${warning}`
+  if (cell.stage === "audioValidated") return "editor.bookHealth.cellAudioValidated"
+  if (cell.stage === "recorded") return "editor.bookHealth.cellRecorded"
   if (cell.lineParts && (cell.stage === "validated" || cell.stage === "automatic")) {
-    return `${prefix}: ${linePartsLabel(cell.lineParts, cell.aiDrafted === true)}${warning}`
+    const { text, audio } = cell.lineParts
+    return LINE_PARTS_KEY[text === "typed" && cell.aiDrafted === true ? "aiDraft" : text][audio]
   }
-  if (cell.stage === "validated") return `${prefix}: human validated${warning}`
+  if (cell.stage === "validated") return "editor.bookHealth.cellValidated"
   // AQU-2159: says what the square shows. It read out a health score the
   // square no longer draws, and never said the line was an AI draft.
   if (cell.stage === "automatic") {
-    return cell.aiDrafted
-      ? `${prefix}: AI draft, not validated yet${warning}`
-      : `${prefix}: translated, not validated yet${warning}`
+    return cell.aiDrafted ? "editor.bookHealth.cellAiDraft" : "editor.bookHealth.cellTranslated"
   }
-  return `${prefix}: untranslated${warning}`
+  return "editor.bookHealth.cellUntranslated"
+}
+
+function cellDescription(cell: BookHealthCell, index: number, t: TFunction): string {
+  const description = t(cellStateKey(cell), { number: index + 1 })
+  // AQU-2159: announced in exactly the places the amber ring is drawn, so
+  // the label and the square cannot disagree.
+  return showsIssue(cell) ? t("editor.bookHealth.cellWithWarning", { cell: description }) : description
 }
 
 /**
@@ -495,7 +492,7 @@ export function BookHealthSpine({
                           data-excluded={excluded || undefined}
                           data-ai-draft={aiDraft || undefined}
                           role="img"
-                          aria-label={cellDescription(cell, cellIndex)}
+                          aria-label={cellDescription(cell, cellIndex, t)}
                           className={cn(
                             "size-[7px] rounded-[1px]",
                             aiDraft && "bg-progress-ai",

@@ -657,6 +657,9 @@ export const settings = defineNamespace({
     "settings.locked.control": "Only {role} can change this.",
     "settings.locked.page": "Only {role} can change {section}.",
     "settings.locked.viewOnly": "View only",
+    // AQU-3025: durations and model download buttons.
+    "settings.usage.audioMinutes": "{minutes} min",
+    "settings.models.redownload": "Re-download",
   },
   context: {
     _context: {
@@ -1196,6 +1199,13 @@ export const settings = defineNamespace({
           username: "The connected account's display username, or for Airtable its email. Not translated.",
           date: "A locale-formatted date string (already localized by the caller before interpolation).",
         },
+      },
+      "settings.usage.audioMinutes": {
+        description: "A length of audio in whole minutes, in the usage section.",
+        placeholders: { minutes: "A whole number." },
+      },
+      "settings.models.redownload": {
+        description: "Button beside an AI model that is already on this device: download it again.",
       },
     },
   },

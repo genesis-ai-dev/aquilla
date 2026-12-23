@@ -168,7 +168,7 @@ function ModelRow({ meta }: { meta: ModelMeta }) {
         ) : onDisk ? (
           <>
             <Button variant="ghost" onClick={download} disabled={isDownloading}>
-              <Download /> Re-download
+              <Download /> {t("settings.models.redownload")}
             </Button>
             <Button
               variant="ghost"
@@ -182,7 +182,7 @@ function ModelRow({ meta }: { meta: ModelMeta }) {
         ) : (
           <Button variant="outline" onClick={download} disabled={isDownloading}>
             {isDownloading ? <Spinner /> : <Download />}
-            {isDownloading ? "Downloading…" : "Download"}
+            {isDownloading ? t("onboarding.checklist.aiModels.downloadingButton") : t("onboarding.checklist.aiModels.downloadButton")}
           </Button>
         )}
       </div>

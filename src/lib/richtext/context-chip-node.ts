@@ -2,6 +2,7 @@
 // footnote-node.ts): renders a compact Badge-styled pill showing the opening
 // words of the selection, with the full selection as a native hover tooltip and an × to delete.
 // renderText emits ⟦chip:<chipId>⟧ so the serializer can map it to a ctx token.
+import { t } from "@/lib/i18n/standalone"
 import { Node, mergeAttributes } from "@tiptap/core"
 import { chipLabel } from "@/lib/agent/context-chip"
 
@@ -63,7 +64,7 @@ export const ContextChipNode = Node.create({
 
       const close = document.createElement("button")
       close.type = "button"
-      close.setAttribute("aria-label", `Remove ${label}`)
+      close.setAttribute("aria-label", t("common.removeNamed", { label }))
       close.className = "ml-0.5 rounded-sm text-muted-foreground/60 hover:text-foreground"
       close.textContent = "×"
       close.addEventListener("mousedown", (e) => e.preventDefault())

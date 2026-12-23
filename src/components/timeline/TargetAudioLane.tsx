@@ -1274,12 +1274,14 @@ function TargetAudioChip({
       setPreviewing(true)
     }
   }
-  const kindTitle = chip.item.kind === "take" ? "Recorded take" : "Generated voice"
+  const kindTitle = chip.item.kind === "take" ? t("editor.timeline.takeRecorded") : t("editor.audioValidation.generatedTake")
   // SUB-53: audio-first says how the two compare instead of warning. Longer is
   // normal here; shorter is equally unremarkable.
   const lengthNote =
     freeRules && !geom.usingFallback
-      ? `${(span.end - span.start).toFixed(1)}s${chip.ratio != null ? ` — ${chip.ratio.toFixed(1)}× the original` : ""}`
+      ? chip.ratio != null
+        ? t("editor.timeline.takeLengthRatio", { seconds: (span.end - span.start).toFixed(1), ratio: chip.ratio.toFixed(1) })
+        : t("editor.timeline.takeLength", { seconds: (span.end - span.start).toFixed(1) })
       : null
   // Meeting note (2026-08-05): an overlap warns with the NUMBER, in red — how
   // much of this chip double-sounds — not just prose. Secondary notes keep

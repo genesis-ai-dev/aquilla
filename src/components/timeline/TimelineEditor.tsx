@@ -101,7 +101,6 @@ import { gutterWidthPx, loadGutterCollapsed, saveGutterCollapsed } from "@/lib/t
 import { CORNER_ICON_BTN, PanelControlButtons, TimelineMenu, dockKeys, type RegionLayoutControls } from "./MediaPanelChrome"
 import {
   deriveTracksForFile,
-  SOURCE_CUES_TRACK_NAME,
   type TimelineTrack,
   type TrackKind,
 } from "@/lib/timeline/tracks"
@@ -202,6 +201,7 @@ import { spacebarShouldToggle } from "@/lib/audio/playback-keys"
 import { resolveTargetAudio, resolveTargetPieces, type TargetAudioRef } from "@/lib/audio/track-audio"
 import { programmeTrackSlots, RECORDING_SLOT, slotForTrack, slotsForTrack, trackIdForSlot } from "@/lib/timeline/track-slots"
 import { nextFolderName, nextTrackName } from "@/lib/timeline/track-names"
+import { trackDisplayName } from "@/lib/timeline/track-display-name"
 import { usePersonPref } from "@/lib/prefs/person-prefs"
 import { timelineFollowPlayheadPref, timelineSnapPref } from "@/lib/prefs/person-pref-list"
 import { setMediaCursorCell, setMediaSyncActive } from "@/lib/timeline/media-cursor"
@@ -241,6 +241,7 @@ import type { FrontierSession } from "@/lib/frontier/types"
 import type { CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { useT } from "@/lib/i18n/I18nProvider"
+import type { MessageKey } from "@/lib/i18n/messages/en"
 import { Button } from "@/components/ui/button"
 import { readValidationCountAudio } from "@/lib/progress/read-validation-count"
 
@@ -1294,29 +1295,28 @@ function LaneLabel({
 const TRACK_RENDER: Record<
   TrackKind,
   {
-    sub: string
+    subKey: MessageKey
     dot: string
     /** AQU-646 stage 3: a SLOT, not one of two fixed names — every audio track
      *  can be muted now, and an added track's key is its own id, which only the
      *  track knows. Null here means "this kind has nothing to mute"; the gutter
      *  fills in the per-track answer. */
     audibilityKey: string | null
-    speakerName: string
   }
 > = {
   // No speaker button: the Subtitles row makes no sound to mute.
-  "source-subtitles": { sub: "text · reading", dot: TRACK_DOT_CLASS, audibilityKey: null, speakerName: "" },
+  "source-subtitles": { subKey: "editor.timeline.laneSubtitleSub", dot: TRACK_DOT_CLASS, audibilityKey: null },
   // The speaker button publishes into the play queue, which can only reach the
   // queue's OWN elements — so it belongs to this row only while the row is an
   // imported recording's dialogue. Stage 2: on a subtitle file this row draws
   // the audio VTT's cues, which are text and make no sound at all, and the
   // film's soundtrack is silenced from the video pane's own header instead
   // (see the gutter below, which withholds the button in that arrangement).
-  "source-audio": { sub: "original speech", dot: TRACK_DOT_CLASS, audibilityKey: "source", speakerName: "source audio" },
+  "source-audio": { subKey: "editor.timeline.laneSourceAudioSub", dot: TRACK_DOT_CLASS, audibilityKey: "source" },
   // Emerald like the dub row beneath it — same side of the file — but pale, so
   // the two subtitle-shaped rows are never mistaken for each other at a glance.
-  "target-subtitles": { sub: "text · translated", dot: TRACK_DOT_CLASS, audibilityKey: null, speakerName: "" },
-  "target-audio": { sub: "takes · generated", dot: TRACK_DOT_CLASS, audibilityKey: "target", speakerName: "target audio" },
+  "target-subtitles": { subKey: "editor.timeline.laneTargetTextSub", dot: TRACK_DOT_CLASS, audibilityKey: null },
+  "target-audio": { subKey: "editor.timeline.laneTargetAudioSub", dot: TRACK_DOT_CLASS, audibilityKey: "target" },
   // ── The two kinds a USER makes (stage 2) ──────────────────────────────────
   // Neither carries a speaker button. A folder makes no sound of its own — the
   // tracks inside it do, and each has its own — and an added audio track holds
@@ -1326,8 +1326,8 @@ const TRACK_RENDER: Record<
   // through the palette (track-colors.ts), which is why the derived rows'
   // entries above stay literal: source subtitles' grey and source audio's
   // aquilla blue are deliberate and not up for recolouring (Sam, 2026-08-22).
-  folder: { sub: "group", dot: TRACK_DOT_CLASS, audibilityKey: null, speakerName: "" },
-  audio: { sub: "takes · generated", dot: TRACK_DOT_CLASS, audibilityKey: null, speakerName: "" },
+  folder: { subKey: "editor.timeline.laneFolderSub", dot: TRACK_DOT_CLASS, audibilityKey: null },
+  audio: { subKey: "editor.timeline.laneTargetAudioSub", dot: TRACK_DOT_CLASS, audibilityKey: null },
 }
 
 const NO_SUMMARY_SPANS: SummarySpan[] = []
@@ -4605,7 +4605,7 @@ export function TimelineEditor({
     const sourceRender = TRACK_RENDER["source-audio"]
     const sourceSpeaker =
       sourceAudio && (laneHasSound(sourceAudio) || !trackAudible(audibility, "source") || trackSoloed(audibility, "source"))
-        ? sourceMuteSolo(sourceRender.speakerName)
+        ? sourceMuteSolo(t("editor.timeline.laneSourceAudio"))
         : null
     const memberCount = 1 + (sourceAudio ? 1 : 0) + (filmFolder.showCues ? 1 : 0)
     return (
@@ -4644,8 +4644,8 @@ export function TimelineEditor({
             {sourceAudio && (
               <LaneLabel
                 data-testid="tl-film-folder-source-audio-label"
-                name={sourceAudio.name}
-                sub={sourceRender.sub}
+                name={trackDisplayName(sourceAudio, t)}
+                sub={t(sourceRender.subKey)}
                 dot={sourceRender.dot}
                 hueVars={trackHueVarsFor(sourceAudio.kind, sourceAudio.color)}
                 collapsed={gutterCollapsed}
@@ -4666,7 +4666,7 @@ export function TimelineEditor({
             {filmFolder.showCues && (
               <LaneLabel
                 data-testid="tl-film-folder-cues-label"
-                name={SOURCE_CUES_TRACK_NAME}
+                name={t("editor.timeline.trackSourceCues")}
                 sub={t("editor.timeline.filmFolderCuesSub")}
                 dot={sourceRender.dot}
                 hueVars={trackHueVarsFor("source-audio", null)}
@@ -5467,7 +5467,7 @@ export function TimelineEditor({
             { id: "hidden-note", type: "label", label: t("editor.timeline.hiddenTracksNote") },
             ...hiddenTracks.map((track) => ({
               id: `show-${track.id}`,
-              label: t("editor.timeline.showTrack", { name: track.name }),
+              label: t("editor.timeline.showTrack", { name: trackDisplayName(track, t) }),
               icon: Eye,
               testId: `tl-show-track-${track.id}`,
               onClick: () => showTracks([track.id]),
@@ -6053,7 +6053,7 @@ export function TimelineEditor({
                   dot={TRACK_DOT_CLASS}
                   hueVars={filmTrackHueVars()}
                   collapsed={gutterCollapsed}
-                  trailing={dialogue.length > 0 ? undefined : sourceMuteSolo("the film's own sound")}
+                  trailing={dialogue.length > 0 ? undefined : sourceMuteSolo(t("editor.timeline.filmOwnSound"))}
                 />
               )}
               {filmFolderGutter()}
@@ -6093,7 +6093,7 @@ export function TimelineEditor({
                 const label = (
                   <LaneLabel
                     key={track.id}
-                    name={track.name}
+                    name={trackDisplayName(track, t)}
                     // AQU-646 stage 4b: a folder used to say "N tracks" here.
                     // A slim 28px heading is below MIN_LABEL_SUB_H_PX, so no
                     // folder row can ever render a sublabel again — what is
@@ -6111,7 +6111,7 @@ export function TimelineEditor({
                         // lines", as inside an imported film's folder.
                         : track.kind === "source-audio" && dialogue.length === 0 && (audioCues?.length ?? 0) > 0
                           ? t("editor.timeline.filmFolderCuesSub")
-                          : render.sub
+                          : t(render.subKey)
                     }
                     dot={render.dot}
                     // Every row but a FOLDER, which is a heading rather than a
@@ -6166,10 +6166,8 @@ export function TimelineEditor({
                             // FILM's soundtrack, and its name says so.
                             name={
                               speaker === "source" && subtitleFileWithFootage
-                                ? "the film's own sound"
-                                : track.kind === "audio" || track.kind === "target-audio"
-                                  ? track.name
-                                  : render.speakerName
+                                ? t("editor.timeline.filmOwnSound")
+                                : trackDisplayName(track, t)
                             }
                             muted={!trackAudible(audibility, speaker)}
                             soloed={trackSoloed(audibility, speaker)}
@@ -6181,7 +6179,7 @@ export function TimelineEditor({
                         {mixRow && !gutterCollapsed ? (
                           <TrackFader
                             testKey={track.id}
-                            name={track.name}
+                            name={trackDisplayName(track, t)}
                             db={track.volumeDb ?? 0}
                             disabled={!onSetTrackVolume}
                             // Live: the mixer's track node, on every slot the
@@ -6220,7 +6218,7 @@ export function TimelineEditor({
                           <DropdownMenuTrigger
                             handle={menuHandleFor(track.id)}
                             data-testid={`tl-track-menu-${track.id}`}
-                            aria-label={t("editor.timeline.trackMenuAria", { name: track.name })}
+                            aria-label={t("editor.timeline.trackMenuAria", { name: trackDisplayName(track, t) })}
                             className="rounded-md p-1 text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 aria-expanded:opacity-100"
                           >
                             <MoreHorizontal className="h-3.5 w-3.5" />
@@ -6239,7 +6237,9 @@ export function TimelineEditor({
                               // tell it from a bug; the escape hatch for "I
                               // did not mean this" is Escape, and it is one
                               // key away.
-                              if (trimmed && trimmed !== track.name) onRenameTrack(track.id, trimmed)
+                              // Compared with the name on screen: an untouched default
+                              // must not be stored in the UI language.
+                              if (trimmed && trimmed !== trackDisplayName(track, t)) onRenameTrack(track.id, trimmed)
                             },
                             onCancel: () => setRenamingTrackId(null),
                           }

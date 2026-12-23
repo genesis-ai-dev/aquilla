@@ -14,9 +14,10 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { analysisCsvFilename, analysisReportToCsv, bandLabel } from "@/lib/analysis/analysis-csv"
+import { bidiIsolate } from "@/lib/i18n/format"
 import type { AnalysisReport } from "@/lib/analysis/report"
 import { runAnalysis, type AnalyzableFile, type RunAnalysisProgress } from "@/lib/analysis/run-analysis"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
 
 export interface AnalysisReportDialogProps {
   open: boolean
@@ -39,6 +40,20 @@ function downloadCsv(csv: string, filename: string): void {
   a.download = filename
   a.click()
   URL.revokeObjectURL(url)
+}
+
+/** The band's name on screen. The CSV keeps the English names (`bandLabel`). */
+function bandDisplayLabel(band: string, t: TFunction): string {
+  switch (band) {
+    case "new": return t("workspace.analysis.band.new")
+    case "repetition": return t("workspace.analysis.band.repetition")
+    case "internal_75_99": return t("workspace.analysis.band.internalFuzzy", { range: bidiIsolate("75–99%") })
+    case "tm_75_99": return t("workspace.analysis.band.tmFuzzy", { range: bidiIsolate("75–99%") })
+    case "tm_100": return t("workspace.analysis.band.tmExact", { percent: bidiIsolate("100%") })
+    case "ice": return t("workspace.analysis.band.inContext", { percent: bidiIsolate("101%") })
+    case "mt": return t("workspace.analysis.band.mt")
+    default: return bandLabel(band)
+  }
 }
 
 const nf = (n: number): string => new Intl.NumberFormat().format(n)
@@ -141,7 +156,7 @@ export function AnalysisReportDialog({
                 <TableBody>
                   {report.bands.map((b) => (
                     <TableRow key={b.band} data-testid={`analysis-band-${b.band}`} className={b.unpopulated ? "text-muted-foreground" : undefined}>
-                      <TableCell>{bandLabel(b.band)}</TableCell>
+                      <TableCell>{bandDisplayLabel(b.band, t)}</TableCell>
                       <TableCell className="text-right tabular-nums">{nf(b.segments)}</TableCell>
                       <TableCell className="text-right tabular-nums">{nf(b.words)}</TableCell>
                       <TableCell className="text-right tabular-nums">{b.pctOfWords}%</TableCell>

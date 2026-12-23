@@ -114,6 +114,8 @@ test("BT Edit is locked with Contributor+ tooltip for reviewer", async ({ alice,
   await aliceRow.hover()
   const aliceExpandBtn = aliceRow.getByRole("button", { name: /Open cell details/i })
   await expect(aliceExpandBtn).toBeVisible({ timeout: 8_000 })
+  // Loading the FastBT worker for the first time must not reload the editor.
+  const editorTimeOrigin = await alice.evaluate(() => performance.timeOrigin)
   await aliceExpandBtn.click()
   const aliceBtTab = alice.getByRole("button", { name: /back-translation/i })
     .or(alice.getByRole("tab", { name: /back-translation/i }))
@@ -134,6 +136,7 @@ test("BT Edit is locked with Contributor+ tooltip for reviewer", async ({ alice,
     () => hasPersistedBacktranslation(aliceSession.jwt, projectId!, fileId!, firstCellId!, "fr"),
     { timeout: 30_000 },
   ).toBe(true)
+  expect(await alice.evaluate(() => performance.timeOrigin)).toBe(editorTimeOrigin)
 
   // Add bob to this project directly with Reviewer role.
   await addProjectMember(aliceSession.jwt, projectId!, "bob", ROLE.REVIEWER)

@@ -248,6 +248,18 @@ export interface FileSourceLine extends MatchLine {
   anchorCellId: string | null
 }
 
+interface SourceLineRow {
+  cell_id: string
+  value: string | null
+  anchor_cell_id: string | null
+}
+
+const sourceLineOf = (row: SourceLineRow): FileSourceLine => ({
+  cellId: row.cell_id,
+  value: row.value ?? "",
+  anchorCellId: row.anchor_cell_id,
+})
+
 /**
  * A file's live source lines in document order.
  *
@@ -255,12 +267,19 @@ export interface FileSourceLine extends MatchLine {
  * of the file any more, and pairing a live line with it would bring it back.
  * Rows are read in `event_id` order so that a forked anchor chain resolves the
  * same way on every read (see {@link orderCellsByAnchor}).
+ *
+ * AQU-2459: a file whose source is in an R2 manifest has rows for its edited
+ * lines only, so its caller loads the whole file (`loadVirtualSourceFile`) and
+ * passes it as `virtualFile`. It is loaded there because the SPA imports this
+ * module too.
  */
 export async function loadFileSourceLines(
   db: LinesDb,
   projectId: string,
   fileId: string,
+  virtualFile?: { rows: readonly SourceLineRow[] } | null,
 ): Promise<FileSourceLine[]> {
+  if (virtualFile) return orderCellsByAnchor(virtualFile.rows.map(sourceLineOf))
   const { results } = await db
     .prepare(
       `SELECT cell_id, value, anchor_cell_id
@@ -269,12 +288,6 @@ export async function loadFileSourceLines(
         ORDER BY event_id`,
     )
     .bind(projectId, fileId)
-    .all<{ cell_id: string; value: string | null; anchor_cell_id: string | null }>()
-  return orderCellsByAnchor(
-    (results ?? []).map((row) => ({
-      cellId: row.cell_id,
-      value: row.value ?? "",
-      anchorCellId: row.anchor_cell_id,
-    })),
-  )
+    .all<SourceLineRow>()
+  return orderCellsByAnchor((results ?? []).map(sourceLineOf))
 }

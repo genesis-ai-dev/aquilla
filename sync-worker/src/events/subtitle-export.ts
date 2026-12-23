@@ -47,6 +47,7 @@
 
 import { walkAnchorChain } from "./cells-read-route"
 import { targetLaneDualReadBinds, targetLaneDualReadSql } from "./lane-id-sql"
+import { loadVirtualSourceFile, type ManifestR2Bucket } from "../../../db/shared/virtual-source-store"
 import { decodeHtmlEntities } from "../../../src/lib/html-entities"
 import { semanticSourceText } from "../../../src/lib/semantic-source-text"
 import { isUserAddedLine } from "../../../src/lib/timeline/user-line-origin"
@@ -126,14 +127,20 @@ export async function buildSrtExport(
   fileId: string,
   lane: string,
   options: SubtitleExportOptions = {},
+  r2?: ManifestR2Bucket,
 ): Promise<SubtitleExportResult> {
-  const sources = await db
-    .prepare(
-      `SELECT ${COLUMNS} FROM cells
-        WHERE project_id = ? AND file_id = ? AND side = 'source'`,
-    )
-    .bind(projectId, fileId)
-    .all<CellRow>()
+  // AQU-2459: a virtual file keeps its cues in the revision manifest, not in
+  // `cells`, so the SQL read below would find none and export an empty file.
+  const virtualFile = r2 ? await loadVirtualSourceFile(db, r2, projectId, fileId) : null
+  const sources: { results?: CellRow[] } = virtualFile
+    ? { results: virtualFile.rows }
+    : await db
+        .prepare(
+          `SELECT ${COLUMNS} FROM cells
+            WHERE project_id = ? AND file_id = ? AND side = 'source'`,
+        )
+        .bind(projectId, fileId)
+        .all<CellRow>()
   const targets = await db
     .prepare(
       `SELECT ${COLUMNS} FROM cells

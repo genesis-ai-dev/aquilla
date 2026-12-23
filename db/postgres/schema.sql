@@ -3673,7 +3673,7 @@ CREATE TABLE IF NOT EXISTS published_approved_book_index (
   PRIMARY KEY (project_id, lane_id, file_id)
 );
 
--- 0243_org_fonts.sql: the organization font library for the paged InDesign preview.
+-- 0244_org_fonts.sql: the organization font library for the paged InDesign preview.
 CREATE TABLE IF NOT EXISTS org_fonts (
     id              TEXT PRIMARY KEY,
     org_id          BIGINT NOT NULL,

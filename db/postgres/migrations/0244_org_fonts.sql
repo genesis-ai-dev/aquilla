@@ -1,4 +1,4 @@
--- Migration 0243: the organization font library.
+-- Migration 0244: the organization font library.
 --
 -- A publisher uploads its licensed font files once; the paged InDesign preview
 -- sets text in them (docs/decisions/0024-idml-pages-are-composed-in-the-browser.md).

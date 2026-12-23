@@ -170,7 +170,7 @@ function EditMemoryDialog({
           </Button>
           <Button onClick={() => void handleSave()} disabled={busy || content === memory.content}>
             {busy && <Spinner data-icon="inline-start" />}
-            {busy ? "Saving…" : "Save"}
+            {t(busy ? "common.saving" : "common.save")}
           </Button>
         </DialogFooter>
       </DialogContent>

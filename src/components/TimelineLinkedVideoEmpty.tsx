@@ -111,7 +111,7 @@ export function TimelineLinkedVideoEmpty({
     if (!onAttachFile) return
     const type = detectFileType(file.name)
     if (!type || !isMediaFileType(type)) {
-      setError(`"${file.name}" isn't a supported audio/video format.`)
+      setError(t("workspace.timelineAddMedia.unsupportedFormat", { name: file.name }))
       return
     }
     setBusy(true)

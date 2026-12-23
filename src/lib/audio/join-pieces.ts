@@ -24,7 +24,7 @@ import { buildAudioId, parseFrontierAudioUrl, uploadCellAudio } from "@/lib/audi
 import { getTakeBytes } from "@/lib/audio/take-bytes"
 import { fitsDecodeBudget, sniffAudioShape, typicalBitsPerSecond } from "@/lib/audio/decode-budget"
 import { t } from "@/lib/i18n/standalone"
-import { attachUploadedTake, OFFLINE_MESSAGE } from "@/lib/audio/attach-file"
+import { attachUploadedTake } from "@/lib/audio/attach-file"
 import { keptTakePlace, type TakePlace } from "@/lib/audio/new-take-place"
 import { targetChipGeom, targetOffsetMsFor } from "@/lib/timeline/lane-timing"
 import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
@@ -205,8 +205,8 @@ async function bytesOf(url: string, args: JoinPiecesArgs, getSyncToken: ReturnTy
 
 /** Join the pieces into one new take. Returns the new take's id. */
 export async function joinTakePieces(args: JoinPiecesArgs): Promise<string> {
-  if (!navigator.onLine) throw new Error(OFFLINE_MESSAGE)
-  if (!args.session?.jwt) throw new Error("Sign in to join recordings")
+  if (!navigator.onLine) throw new Error(t("audio.recordingModal.offlineMessage"))
+  if (!args.session?.jwt) throw new Error(t("audio.attach.signInToJoin"))
   if (args.pieces.length < 2) throw new Error("there is nothing to join")
   const getSyncToken = audioSyncTokenFetcherForSession(args.session)
   const common = {

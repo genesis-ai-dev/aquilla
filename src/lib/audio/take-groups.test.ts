@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { AudioAttachmentOut } from "@/lib/sync/cell-audio-read-types"
-import { groupSelection, groupTakesByTrack, listedTakeCount, originalRecordingId, pieceNameIn, pieceNames, piecesOf, playingTakeId, splitTakeName, takeBaseLabel, takeRows, wholeTakeRenames } from "./take-groups"
+import { groupSelection, groupTakesByTrack, listedTakeCount, originalRecordingId, pieceNameIn, pieceNames, piecesOf, playingTakeId, splitTakeName, takeBaseLabel, takeDisplayName, takeRows, wholeTakeRenames } from "./take-groups"
 
 const att = (audioId: string, slot: string, over: Partial<AudioAttachmentOut> = {}): AudioAttachmentOut => ({
   audioId, url: `frontier-audio://${audioId}`, slot, mimeType: null, voiceId: null, referenceAudioId: null,
@@ -207,5 +207,18 @@ describe("listedTakeCount", () => {
       "audio-c1-5.wav": att("audio-c1-5.wav", "trk-2", { label: "Take 1" }),
     }, "f1", tracks)
     expect(listedTakeCount(groups)).toBe(4)
+  })
+})
+
+// AQU-3025: "Take 3" is stored in English because the next number is read back
+// from it, so it has to be translated where it is shown.
+describe("takeDisplayName", () => {
+  const t = (key: string, vars?: Record<string, unknown>) => `${key}:${Object.values(vars ?? {}).join("/")}`
+
+  it("translates the app's own numbered names and leaves a person's name alone", () => {
+    expect(takeDisplayName("Take 3", t)).toBe("audio.takesStrip.numberedTake:3")
+    expect(takeDisplayName("Take 3 · 2", t)).toBe("audio.takesStrip.numberedTakePiece:3/2")
+    expect(takeDisplayName("Take 3 whispered", t)).toBe("Take 3 whispered")
+    expect(takeDisplayName(null, t)).toBeNull()
   })
 })

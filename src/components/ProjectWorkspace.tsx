@@ -404,7 +404,7 @@ import { applyLineRoomMove, lineRoomStepHandlers, type LineRoomStepData } from "
 import { lineRoomKey, stampLineRooms, writeLineRooms, type LineRoomChange } from "@/lib/timeline/line-room"
 import type { TakeRoomsMove } from "@/components/timeline/TargetAudioLane"
 import { enqueueTakeRemovals, hasOwnRecordingLeft, removeTake, renameTake } from "@/lib/audio/take-actions"
-import { pieceNameIn } from "@/lib/audio/take-groups"
+import { pieceNameIn, takeDisplayName } from "@/lib/audio/take-groups"
 import { regenerateVoiceTake } from "./AudioRecorder/regenerate-voice"
 import { commitAudioValidation } from "@/lib/audio/audio-validation-commit"
 import { useOutbox } from "@/context/OutboxContext"
@@ -16513,8 +16513,9 @@ export function ProjectWorkspace() {
       if (!cur || !next) return
       // Decision 7 (replacing Sam's 2026-10-15 ruling): a piece of a cut take
       // is renamed on its own; its siblings keep their names. Unchanged means
-      // the name the box opened with, which for a piece is its numbered one.
-      if (next === pieceNameIn(cur.owner.cell.attachments, audioId)) return
+      // the name the box opened with, which for a piece is its numbered one, as
+      // it reads in the app's language.
+      if (next === takeDisplayName(pieceNameIn(cur.owner.cell.attachments, audioId), t)) return
       const rename = {
         projectId: project.id, fileId: cur.owner.fileId, cellId, audioId, label: next,
         ...(activeLane ? { targetLang: activeLane } : {}),
@@ -17072,7 +17073,7 @@ export function ProjectWorkspace() {
               id: att.url,
               url: att.url,
               fileId: fileOf(cell.id, fileId),
-              label: `${att.label ?? t("audio.takesStrip.takeFallback")} · ${lineName(cell.id)}`,
+              label: `${takeDisplayName(att.label, t) ?? t("audio.takesStrip.takeFallback")} · ${lineName(cell.id)}`,
               durationSec: att.durationMs != null ? att.durationMs / 1000 : null,
               own: cell.id === cellId,
               at: att.createdAt ?? 0,
@@ -17166,7 +17167,7 @@ export function ProjectWorkspace() {
       }
       // Speaking and cloning both write their failure to the line's voice status.
       const status = getTtsStatus(ttsStatusKey(cellId))
-      return status.kind === "error" && status.message ? status.message : undefined
+      return status.kind === "error" && status.message ? categorizeAiError(status.message).body : undefined
     },
   }), [handleCompleteSingle, handleRegenerateTimelineVoice, handleChangeTimelineVoice, tts.laneSettings, t])
   const loadInspectedTake = useCallback(async (att: CodexCellAttachment): Promise<Blob> => {

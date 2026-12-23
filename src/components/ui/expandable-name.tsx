@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react"
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { useT } from "@/lib/i18n/I18nProvider"
 import { cn } from "@/lib/utils"
 
 // AQU-491: hover-only affordances aren't discoverable ("At first, I was trying
@@ -23,6 +24,7 @@ import { cn } from "@/lib/utils"
 // <Link>, where nesting an interactive trigger is invalid HTML and would
 // fight row navigation) — spot-check that they remain hover-only, unchanged.
 export function ExpandableName({ name, className }: { name: string; className?: string }) {
+  const t = useT()
   const spanRef = useRef<HTMLSpanElement>(null)
   const [truncated, setTruncated] = useState(false)
   const [open, setOpen] = useState(false)
@@ -45,7 +47,7 @@ export function ExpandableName({ name, className }: { name: string; className?: 
           <button
             type="button"
             disabled={!truncated}
-            aria-label={truncated ? `Show full name: ${name}` : undefined}
+            aria-label={truncated ? t("common.showFullName", { name }) : undefined}
             className={cn(
               "block w-full min-w-0 max-w-full appearance-none border-0 bg-transparent p-0 text-start",
               truncated && "disabled:cursor-default",

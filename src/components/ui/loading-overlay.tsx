@@ -39,12 +39,14 @@ type LoadingTemplateProps = Omit<React.ComponentProps<"div">, "children"> & {
  * technology. No pill, no scrim.
  */
 function LoadingTemplate({
-  label = "Loading",
+  label: labelProp,
   className,
   statusDetail,
   lineClassName,
   ...props
 }: LoadingTemplateProps) {
+  const t = useT()
+  const label = labelProp ?? t("common.loadingSpinner")
   return (
     <div
       role="status"
@@ -82,12 +84,14 @@ function mainCardRect(): { top: number; left: number; width: number; height: num
  * the emptied card fades in a moment later, so a fast open does not flash it.
  */
 function BlockingLoadingOverlay({
-  label = "Loading",
+  label: labelProp,
   className,
   ...props
 }: Omit<React.ComponentProps<"div">, "children"> & {
   label?: string
 }) {
+  const t = useT()
+  const label = labelProp ?? t("common.loadingSpinner")
   const ref = useRef<HTMLDivElement>(null)
   const [card, setCard] = useState(mainCardRect)
   useEffect(() => {

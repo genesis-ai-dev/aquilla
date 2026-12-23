@@ -165,6 +165,10 @@ export const org = defineNamespace({
       other: "{count} people added to {place}. Show who has access",
     }),
     "org.access.tree.nobodyHere": "No one added",
+    "org.access.tree.onlyAbove": plural({
+      one: "{count} from above",
+      other: "{count} from above",
+    }),
     "org.access.tree.addedHere": plural({
       one: "{count} person added here",
       other: "{count} people added here",
@@ -498,6 +502,7 @@ export const org = defineNamespace({
     "org.orgHome.avgAudio": "Avg audio",
     "org.orgHome.stalled": "Stalled",
     "org.orgHome.overdue": "Overdue",
+    "org.orgHome.overdueProjects": "Overdue projects",
     "org.orgHome.dueSoon": "Due soon",
     "org.orgHome.dueDate": "Due {date}",
     "org.projectStatus.onTrack": "On track",
@@ -860,6 +865,8 @@ export const org = defineNamespace({
     "org.projectOverview.hasAudioTooltip":
       "Percentage of cells that have at least one audio recording attached. This is coverage, not " +
       "validation — see 'Audio validated' for review status.",
+    "org.projectOverview.validatedBothTooltip":
+      "In a language that delivers text and audio, a line counts here only when both its text and its recording are validated.",
     "org.projectOverview.audioValidated": "Audio validated",
     "org.projectOverview.audioValidatedTooltip":
       "Share of all cells whose selected recording has been validated. Counted against every cell, the same way as Validated, so it agrees with the Plan below.",
@@ -2408,6 +2415,13 @@ export const org = defineNamespace({
       "org.access.tree.addedHere": {
         description: "Heading of the first list in the folder-tree people popover: the {count} people added directly at this place.",
         placeholders: { count: "How many people were added at this place." },
+      },
+      "org.access.tree.onlyAbove": {
+        description:
+          "Beside a folder in the People & access tree where nobody was added at the folder itself, but people " +
+          "reach it from a folder above. Follows org.access.tree.nobodyHere after a dot. Short form of org.access.tree.fromAbove.",
+        placeholders: { count: "How many people and teams reach this folder from the folders above it." },
+        maxLength: 20,
       },
       "org.access.tree.fromAbove": {
         description: "Heading of the second list in the folder-tree people popover: the {count} people (or teams) who can open this place because they were added to a folder that contains it.",

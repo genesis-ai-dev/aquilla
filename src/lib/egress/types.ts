@@ -90,6 +90,9 @@ export interface EgressProjectSelection {
   projectName: string
   sourceLanguage: string
   targetLanguage: string
+  /** The languages the project has. A ticked language it lacks is not written
+   *  for it; absent (unknown) writes every ticked one. */
+  lanes?: readonly string[]
   files: EgressFileRef[]
 }
 

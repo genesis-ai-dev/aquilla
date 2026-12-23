@@ -100061,7 +100061,12 @@
     "editor.bt.support": "1e2150211f5590e8",
     "editor.bt.supportNote": "eb241204550512df",
     "editor.bt.noOtherReadings": "747d5f5d227e83b2",
-    "editor.bt.unscored": "97fa618e9415c384"
+    "editor.bt.unscored": "97fa618e9415c384",
+    "knowledgeBase.indexRunAt": "a25446f477d0e7c4",
+    "knowledgeBase.indexLastHeard": "8d2b77835e0697c5",
+    "editor.bibles.versPsalmTitle": "e945033deecea3e9",
+    "editor.bibles.versCountDiffers": "07fc81d206386093",
+    "knowledgeBase.indexSections": "36d88ab1b62cf96a"
   },
   "es": {
     "common.save": "1509f561f2416598",

@@ -2993,11 +2993,11 @@ export function ExportDialog({
                   <details className="group/unrec" data-testid="export-unrecorded">
                     <summary className="cursor-pointer list-none text-muted-foreground hover:text-foreground transition-colors">
                       <span className="inline-flex items-center gap-1">
-                        <ChevronRight className="h-3 w-3 group-open/unrec:rotate-90" aria-hidden="true" />
+                        <ChevronRight className="h-3 w-3 rtl:-scale-x-100 group-open/unrec:rotate-90 rtl:group-open/unrec:scale-x-100" aria-hidden="true" />
                         {t("importExport.dialog.unrecordedCharacterCount", { count: unrecorded.length })}
                       </span>
                     </summary>
-                    <div className="flex flex-wrap gap-x-2 gap-y-0.5 pl-4 pt-1 text-muted-foreground">
+                    <div className="flex flex-wrap gap-x-2 gap-y-0.5 ps-4 pt-1 text-muted-foreground">
                       {unrecorded.map((p) => (
                         <span key={p.key}>
                           {p.name}
@@ -3162,13 +3162,13 @@ export function ExportDialog({
             >
               <summary className="flex cursor-pointer list-none items-baseline gap-2 select-none">
                 <span
-                  className="inline-block text-muted-foreground group-open/sec:rotate-90"
+                  className="inline-block text-muted-foreground group-open/sec:rotate-90 rtl:group-open/sec:-rotate-90"
                   aria-hidden="true"
                 >
                   ›
                 </span>
                 <span className="text-sm font-medium">{t("importExport.dialog.audioSectionTitle")}</span>
-                <span className="ml-auto font-mono text-xs text-muted-foreground">.zip</span>
+                <span className="ms-auto font-mono text-xs text-muted-foreground">.zip</span>
               </summary>
               <div className="mt-2.5 flex flex-col gap-2.5">
               <RadioGroup
@@ -3258,7 +3258,7 @@ export function ExportDialog({
                     2026-08-20). */}
                 <summary className="flex cursor-pointer list-none items-baseline gap-2 select-none">
                   <span
-                    className="inline-block text-muted-foreground group-open/sec:rotate-90"
+                    className="inline-block text-muted-foreground group-open/sec:rotate-90 rtl:group-open/sec:-rotate-90"
                     aria-hidden="true"
                   >
                     ›
@@ -3268,7 +3268,7 @@ export function ExportDialog({
                       ? t("importExport.dialog.srtExportSectionTitle")
                       : t("importExport.dialog.vttExportSectionTitle")}
                   </span>
-                  <span className="ml-auto font-mono text-xs text-muted-foreground">
+                  <span className="ms-auto font-mono text-xs text-muted-foreground">
                     {nativeOption.ext}
                   </span>
                 </summary>
@@ -3360,11 +3360,11 @@ export function ExportDialog({
                 className="group/sec rounded-xl border border-border/60 bg-accent/30 px-3 py-2.5"
               >
                 <summary className="flex cursor-pointer list-none items-baseline gap-2 select-none">
-                  <span className="inline-block text-muted-foreground group-open/sec:rotate-90" aria-hidden="true">›</span>
+                  <span className="inline-block text-muted-foreground group-open/sec:rotate-90 rtl:group-open/sec:-rotate-90" aria-hidden="true">›</span>
                   <span className="text-sm font-medium">
                     {t(siblingSubtitleFormat === "srt" ? "importExport.dialog.srtExportSectionTitle" : "importExport.dialog.vttExportSectionTitle")}
                   </span>
-                  <span className="ml-auto font-mono text-xs text-muted-foreground">.{siblingSubtitleFormat}</span>
+                  <span className="ms-auto font-mono text-xs text-muted-foreground">.{siblingSubtitleFormat}</span>
                 </summary>
                 <div className="mt-2.5 flex flex-col gap-2.5">
                   <Button
@@ -3465,7 +3465,7 @@ export function ExportDialog({
             <span
               className={
                 "inline-block " +
-                ((isDubbingFile ? openSection === "fold" : formatsOpen) ? "rotate-90" : "rotate-0")
+                ((isDubbingFile ? openSection === "fold" : formatsOpen) ? "rotate-90 rtl:-rotate-90" : "rotate-0")
               }
               aria-hidden="true"
             >
@@ -3783,7 +3783,7 @@ export function ExportDialog({
             <span
               className={
                 "inline-block " +
-                (advancedOpen ? "rotate-90" : "rotate-0")
+                (advancedOpen ? "rotate-90 rtl:-rotate-90" : "rotate-0")
               }
               aria-hidden="true"
             >

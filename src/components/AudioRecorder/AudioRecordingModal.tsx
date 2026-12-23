@@ -1905,7 +1905,7 @@ export function AudioRecordingModal({
             survives a collapse that the picture does not, and one nav
             treatment is better than two (Sam, 2026-08-13). */}
         {showFilm && filmUrl && (
-          <div className="relative hidden w-[60%] shrink-0 overflow-hidden rounded-l-3xl bg-black sm:block">
+          <div className="relative hidden w-[60%] shrink-0 overflow-hidden rounded-s-3xl bg-black sm:block">
             <RecordingVideoSurface
               src={filmUrl}
               startSec={filmStartForLine(activeCell.startTime, filmWindowStartSec)}
@@ -1975,8 +1975,11 @@ export function AudioRecordingModal({
             </div>
             {/* The arrows FLANK the counter rather than sitting at the row's
                 edges: together they read as one navigation control, and they
-                stay put when the counter's width changes between lines. */}
-            <div className="mt-1.5 flex items-center gap-0.5">
+                stay put when the counter's width changes between lines.
+                `dir="ltr"`: Next stays on the right in every language, where
+                its ⌥→ shortcut and its tooltip say it is. The counter between
+                them is words and keeps its own direction. */}
+            <div dir="ltr" className="mt-1.5 flex w-fit max-w-full items-center gap-0.5">
               <AppTooltip content={t("audio.recordingModal.prevLineTooltip")}>
                 <Button
                   type="button"
@@ -2002,6 +2005,7 @@ export function AudioRecordingModal({
               >
               <span
                 data-testid="recorder-window"
+                dir="auto"
                 className={cn(
                   "min-w-0 truncate px-1 font-mono text-[10px] tabular-nums",
                   // AQU-646: a window this short is very likely a mistake — say
@@ -2156,7 +2160,7 @@ export function AudioRecordingModal({
               {readAloudCast && (
                 <div
                   data-testid="rec-read-aloud-cast"
-                  className="ml-auto flex min-w-0 items-baseline gap-1.5 text-right"
+                  className="ms-auto flex min-w-0 items-baseline gap-1.5 text-end"
                 >
                   <span className="truncate text-xs font-semibold">{readAloudCast}</span>
                   {readAloudCamera && (
@@ -2274,7 +2278,7 @@ export function AudioRecordingModal({
                     <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" />
                     <span className="text-xs font-semibold text-red-500">REC</span>
                     <span className="font-mono text-lg tabular-nums">{formatClock(elapsedMs)}</span>
-                    <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">
+                    <span className="ms-auto shrink-0 font-mono text-[10px] text-muted-foreground">
                       {t("audio.recordingModal.maxDuration", { minutes: minutesOf(formatLimits.hardStopMs) })}
                     </span>
                   </div>
@@ -2499,7 +2503,7 @@ export function AudioRecordingModal({
                   onClick={retake}
                   className="h-[52px] flex-1 text-sm font-semibold"
                 >
-                  <RefreshCw className="mr-1.5 h-4 w-4" /> {t("audio.recordingModal.retakeButton")}
+                  <RefreshCw className="me-1.5 h-4 w-4" /> {t("audio.recordingModal.retakeButton")}
                 </Button>
                 {/* Its words and its key are on it: no hover. Offline, why it
                     is greyed out opens on a click (AQU-2260). */}
@@ -2510,7 +2514,7 @@ export function AudioRecordingModal({
                     onClick={save}
                     className="h-[52px] w-full flex-1 text-sm font-semibold"
                   >
-                    {t("common.save")} <span className="ml-1.5 opacity-60">· ENTER</span>
+                    {t("common.save")} <span className="ms-1.5 opacity-60">· ENTER</span>
                   </Button>
                 </AppTooltip>
               </div>
@@ -2521,7 +2525,7 @@ export function AudioRecordingModal({
                 onClick={stopRecording}
                 className="h-[52px] w-full text-sm font-semibold"
               >
-                <Square className="mr-2 h-4 w-4" /> {t("common.stop")} <span className="ml-1.5 opacity-60">· SPACE</span>
+                <Square className="me-2 h-4 w-4" /> {t("common.stop")} <span className="ms-1.5 opacity-60">· SPACE</span>
               </Button>
             ) : displayPhase === "counting" ? (
               <Button
@@ -2529,7 +2533,7 @@ export function AudioRecordingModal({
                 onClick={() => { countdown.cancel(); setLeadIn(null); setPhase("idle") }}
                 className="h-[52px] w-full text-sm font-semibold"
               >
-                {t("common.cancel")} <span className="ml-1.5 opacity-60">· ESC</span>
+                {t("common.cancel")} <span className="ms-1.5 opacity-60">· ESC</span>
               </Button>
             ) : (
               <AppTooltip content={online ? null : offlineMessage} disabledTriggerClassName="w-full">
@@ -2539,7 +2543,7 @@ export function AudioRecordingModal({
                   onClick={startFlow}
                   className="h-[52px] w-full text-sm font-semibold"
                 >
-                  <Mic className="mr-2 h-4 w-4" /> {t("editor.audio.recordShort")} <span className="ml-1.5 opacity-60">· SPACE</span>
+                  <Mic className="me-2 h-4 w-4" /> {t("editor.audio.recordShort")} <span className="ms-1.5 opacity-60">· SPACE</span>
                 </Button>
               </AppTooltip>
             )}
@@ -2575,8 +2579,8 @@ export function AudioRecordingModal({
                       className="h-9 w-full min-w-0 flex-1 bg-muted/30 text-xs font-normal text-muted-foreground"
                     >
                       {generating === activeCell.id
-                        ? <RefreshCw className="mr-1.5 h-3.5 w-3.5 shrink-0 animate-spin" />
-                        : <Sparkles className="mr-1.5 h-3.5 w-3.5 shrink-0" />}
+                        ? <RefreshCw className="me-1.5 h-3.5 w-3.5 shrink-0 animate-spin" />
+                        : <Sparkles className="me-1.5 h-3.5 w-3.5 shrink-0" />}
                       <span className="truncate">{t("audio.recordingModal.generateWith", { voice: generateVoice })}</span>
                     </Button>
                   </AppTooltip>
@@ -2603,7 +2607,7 @@ export function AudioRecordingModal({
                     onClick={() => { stayOnThisLine(); uploadInputRef.current?.click() }}
                     className="h-9 w-full min-w-0 flex-1 bg-muted/30 text-xs font-normal text-muted-foreground"
                   >
-                    <Upload className="mr-1.5 h-3.5 w-3.5 shrink-0" />
+                    <Upload className="me-1.5 h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">{t("audio.recordingModal.uploadButton")}</span>
                   </Button>
                 </AppTooltip>
@@ -2669,7 +2673,7 @@ export function AudioRecordingModal({
               {/* What each format costs is behind the (i) beside it; with a
                   take in hand, why it is locked opens on a click on it
                   (AQU-2260 — never a hover). */}
-              <span className="ml-auto inline-flex shrink-0 items-center">
+              <span className="ms-auto inline-flex shrink-0 items-center">
               <AppTooltip content={takeInHand ? t("audio.recordingModal.formatLockedTooltip") : null}>
                   <Button
                     type="button"

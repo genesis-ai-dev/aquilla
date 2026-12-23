@@ -53,8 +53,12 @@ export function ExpandableName({ name, className }: { name: string; className?: 
           >
             <span
               ref={spanRef}
+              // "auto" cuts a long name at its own end; it still lines up with
+              // the interface. Not `rtl:`, which also matches the name's own
+              // direction.
+              dir="auto"
               className={cn(
-                "block truncate",
+                "block truncate text-left [[dir=rtl]_&]:text-right",
                 truncated &&
                   "underline decoration-dotted decoration-muted-foreground/60 underline-offset-2",
                 className,

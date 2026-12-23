@@ -390,9 +390,9 @@ export function AgentContextRows({
                 tabIndex={paired ? 0 : undefined}
                 aria-label={paired ? cell.ref || t("common.cellLabel", { id: cell.cellId }) : undefined}
                 className={cn(
-                  "group min-w-0 border-l-2 border-l-transparent px-2 py-2",
+                  "group min-w-0 border-s-2 border-s-transparent px-2 py-2",
                   paired && "grid grid-cols-1 items-stretch gap-2 outline-none @min-[36rem]:grid-cols-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  cell.cellId === focusedCellId && "border-l-primary bg-accent/35",
+                  cell.cellId === focusedCellId && "border-s-primary bg-accent/35",
                 )}
                 onMouseEnter={() => { if (!isSource) setActionCellId(cell.cellId) }}
                 onMouseLeave={(event) => {
@@ -440,8 +440,8 @@ export function AgentContextRows({
                         {paired && <span className="@min-[36rem]:sr-only">{t("editor.column.target")}</span>}
                         {paired && validation}
                         <span className="truncate font-mono text-[10px]">{cell.ref || "·"}</span>
-                        {cell.status && <span className="ml-auto text-[10px]">{statusText(cell.status, t)}</span>}
-                        {paired && <div className="ml-auto [&_button]:min-h-6 [&_button]:min-w-6">{actions}</div>}
+                        {cell.status && <span className="ms-auto text-[10px]">{statusText(cell.status, t)}</span>}
+                        {paired && <div className="ms-auto [&_button]:min-h-6 [&_button]:min-w-6">{actions}</div>}
                       </>
                     )}
                   >
@@ -571,7 +571,7 @@ export function AgentContextPane(props: AgentContextPaneProps) {
     <section aria-label={t(isSource ? "agentWorkspace.sourcePane" : "agentWorkspace.targetPane")} className="flex h-full min-h-0 flex-col bg-background">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border/70 px-3">
         <span className="text-[11px] font-semibold tracking-tight text-foreground/90">{title}</span>
-        <span className="ml-auto max-w-40 truncate text-[10px] tabular-nums text-muted-foreground">{paneMeta}</span>
+        <span className="ms-auto max-w-40 truncate text-[10px] tabular-nums text-muted-foreground">{paneMeta}</span>
       </div>
       {cells.length > 0 ? (
         <div

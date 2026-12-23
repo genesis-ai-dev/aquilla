@@ -59,7 +59,7 @@ export function ResourcePaneCrash({
     <ResourcePaneError
       message={t("editor.resourcePane.crashed")}
       onRetry={onRetry}
-      className={cn("border-l bg-card p-4 text-sm", className)}
+      className={cn("border-s bg-card p-4 text-sm", className)}
     />
   )
 }

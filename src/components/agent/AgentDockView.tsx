@@ -469,7 +469,7 @@ function CopyChatButton({ text }: { text: () => string }) {
         size="icon-xs"
         aria-label={label}
         data-testid="agent-copy-chat"
-        className="absolute right-2 top-2 z-10 bg-background/80 shadow-sm [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/message-scroller:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:focus-visible:opacity-100"
+        className="absolute end-2 top-2 z-10 bg-background/80 shadow-sm [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/message-scroller:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:focus-visible:opacity-100"
         onClick={() => {
           void navigator.clipboard?.writeText(text()).then(() => setCopied(true), () => {})
         }}

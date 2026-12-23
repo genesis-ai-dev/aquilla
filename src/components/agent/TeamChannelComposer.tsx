@@ -23,6 +23,7 @@ import { composerDraftKey, composerDraftStore, type ComposerDraftScope } from "@
 import { AGENT_PERSONAS, type AgentPersonaId } from "@/lib/agent/personas"
 import { sendContextualSteering, startFileContextualRun } from "@/lib/contextual/transport"
 import { PersonaAvatar } from "./PersonaAvatar"
+import { ChangeArrow } from "@/components/ui/change-arrow"
 
 export interface TeamComposerThread {
   runId: string
@@ -122,7 +123,7 @@ function ScopedTeamChannelComposer({
           data-testid="team-composer-scope"
           className="flex items-center gap-1.5 border-t px-3 pt-2 text-[11px] text-muted-foreground"
         >
-          <span aria-hidden>→</span>
+          <ChangeArrow />
           <PersonaAvatar personaId={thread.personaId} size="sm" />
           <span className="min-w-0 truncate">
             {t("agent.team.composer.scope", {

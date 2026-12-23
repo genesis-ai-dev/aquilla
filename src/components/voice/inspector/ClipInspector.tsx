@@ -395,7 +395,7 @@ function BackRow({ onBack, label }: { onBack: () => void; label: string }) {
   return (
     <div className="flex items-center gap-2">
       <Button type="button" variant="outline" size="icon-sm" aria-label={t("audio.inspector.backToVoices")} onClick={onBack}>
-        <ArrowLeft />
+        <ArrowLeft className="rtl:-scale-x-100" />
       </Button>
       <span className="text-xs text-muted-foreground">{label}</span>
     </div>

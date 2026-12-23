@@ -308,7 +308,7 @@ export function LeftDock({
         onClick={() => { if (tabToRestore) setActiveTab(tabToRestore) }}
         className="mt-3"
       >
-        <PanelLeftOpen className="h-3.5 w-3.5" />
+        <PanelLeftOpen className="h-3.5 w-3.5 rtl:-scale-x-100" />
       </Button>
     </AppTooltip>
   )

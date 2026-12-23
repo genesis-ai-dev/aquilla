@@ -181,7 +181,7 @@ export function TeamSettingsIndex() {
           </SettingsGroup>
 
           <div className="flex flex-col gap-3">
-            <div className="min-w-0 space-y-1 pl-4">
+            <div className="min-w-0 space-y-1 ps-4">
               <p className="font-heading text-base font-medium tracking-tight text-foreground">
                 {t("nav.report.descriptionFieldLabel")}
               </p>

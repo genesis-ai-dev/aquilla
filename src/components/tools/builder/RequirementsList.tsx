@@ -30,7 +30,7 @@ export function RequirementsList({ requirements }: { requirements: ToolRequireme
         aria-expanded={open}
         className="flex w-full items-center gap-2 px-3.5 py-2.5 text-start text-sm"
       >
-        <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")} aria-hidden />
+        <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", open ? "rotate-90" : "rtl:rotate-180")} aria-hidden />
         <span className="font-medium">{t("extensions.reqs.title")}</span>
         <span className="text-muted-foreground tabular-nums">{t("extensions.reqs.summary", { covered, total: requirements.length })}</span>
         <span className="ms-auto flex items-center gap-1.5">

@@ -111,11 +111,11 @@ export function GoogleDrivePanel({
           <Button onClick={pick} disabled={stage.kind === "picking"}>
             {stage.kind === "picking" ? (
               <>
-                <Loader2 className="mr-2 size-4 animate-spin" /> {t("importExport.googleDrive.waiting")}
+                <Loader2 className="me-2 size-4 animate-spin" /> {t("importExport.googleDrive.waiting")}
               </>
             ) : (
               <>
-                <CloudDownload className="mr-2 size-4" /> {t("importExport.googleDrive.chooseButton")}
+                <CloudDownload className="me-2 size-4" /> {t("importExport.googleDrive.chooseButton")}
               </>
             )}
           </Button>

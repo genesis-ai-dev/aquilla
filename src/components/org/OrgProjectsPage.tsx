@@ -348,7 +348,7 @@ export function OrgProjectsPage() {
                 }
                 toolbarTrailing={
                   !isGuestOrg && activeOrgId != null ? (
-                    <div className="ml-auto shrink-0">
+                    <div className="ms-auto shrink-0">
                       <ProjectCreateDialog
                         orgId={activeOrgId}
                         onCreated={handleCreated}

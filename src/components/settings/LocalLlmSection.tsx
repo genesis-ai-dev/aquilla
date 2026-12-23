@@ -102,6 +102,7 @@ export function LocalLlmSection() {
             {/* An empty field is never saved: the last endpoint stays. */}
             <CommitTextInput
               id="local-llm-endpoint"
+              dir="ltr"
               value={settings.endpoint}
               required
               onCommit={(next) => save("endpoint", next)}

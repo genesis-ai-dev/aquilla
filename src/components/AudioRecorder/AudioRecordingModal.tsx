@@ -586,6 +586,14 @@ export function AudioRecordingModal({
   // a blurry baseline.
   const readAloudRef = useRef<HTMLParagraphElement | null>(null)
   const readAloudBoxRef = useRef<HTMLDivElement | null>(null)
+  // Also held as state: the dialog's content mounts a commit after `open`
+  // turns true, so the width effect below ran before the box existed, never
+  // measured, and the first line opened kept its full size, cut at five lines.
+  const [readAloudBoxEl, setReadAloudBoxEl] = useState<HTMLDivElement | null>(null)
+  const attachReadAloudBox = useCallback((el: HTMLDivElement | null) => {
+    readAloudBoxRef.current = el
+    setReadAloudBoxEl(el)
+  }, [])
   // ONE size, ONE leading, ONE budget, ONE floor — deliberately NOT branched on
   // `showFilm` (2026-08-14, Sam). They used to be: 26px/33px/165px beside the
   // picture and 23px/30px/150px collapsed, which made the same line land at a
@@ -628,9 +636,8 @@ export function AudioRecordingModal({
   // rewraps and can need a smaller size. Width only: the box's height is what
   // the fit itself moves, and observing that would chase its own tail.
   const [readAloudWidth, setReadAloudWidth] = useState(0)
-  const hasActiveCell = activeCell != null
   useEffect(() => {
-    const box = readAloudBoxRef.current
+    const box = readAloudBoxEl
     if (!box || typeof ResizeObserver === "undefined") return
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width ?? 0
@@ -641,11 +648,9 @@ export function AudioRecordingModal({
     })
     ro.observe(box)
     return () => ro.disconnect()
-    // `showFilm` is in here because collapsing the picture is the one moment the
-    // column can be rebuilt around a different element; observing the old,
-    // detached box would freeze the width at its pre-collapse value and leave
-    // the type sized for a column that no longer exists.
-  }, [open, hasActiveCell, showFilm])
+    // Keyed on the element itself, so opening the dialog and collapsing the
+    // picture (which can rebuild the column) both observe the box on screen.
+  }, [readAloudBoxEl])
   useLayoutEffect(() => {
     const el = readAloudRef.current
     if (!el) return
@@ -676,7 +681,7 @@ export function AudioRecordingModal({
       fits(best)
     }
     setReadAloudPx(best)
-  }, [readAloudText, readAloudBase, readAloudRatio, readAloudBudget, readAloudWidth])
+  }, [readAloudText, readAloudBase, readAloudRatio, readAloudBudget, readAloudWidth, readAloudBoxEl])
 
   // Recording-slot takes for the active cell — drives the takes strip. The bus
   // refetch (poked on save below) keeps this fresh as new takes land.
@@ -2184,7 +2189,7 @@ export function AudioRecordingModal({
               )}
             </div>
             <div
-              ref={readAloudBoxRef}
+              ref={attachReadAloudBox}
               className="mt-1 overflow-y-auto"
               style={{
                 maxHeight: readAloudBudget,

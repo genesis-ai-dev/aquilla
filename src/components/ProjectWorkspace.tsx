@@ -794,7 +794,7 @@ import { useStableCallback, useChangeSignal } from "@/hooks/useStableCallback"
 import { memoWhileClosed } from "@/components/memoWhileClosed"
 import { useStableValue, mapsEqual, shallowEqualObjects } from "@/hooks/useStableValue"
 import { ChapterNavTrailingContext, CHAPTER_NAV_TRAILING_OUTLET, ChapterNavLeadingContext, CHAPTER_NAV_LEADING_OUTLET } from "@/components/ChapterNavTrailingSlot"
-import { ReferencesButton, ReferencesMenuContext, CLOSED_FILE_REFERENCES_MENU } from "@/components/timeline/ReferencesMenu"
+import { ReferencesButton, ReferencesMenuProvider, CLOSED_FILE_REFERENCES_MENU } from "@/components/timeline/ReferencesMenu"
 import type { ReferencesPanelProps } from "@/components/timeline/ReferencesPanel"
 import { RemoveReferenceDialog } from "@/components/timeline/RemoveReferenceDialog"
 import { showBulkValidateToast, useRepetitionValidation, type BulkRepetitionOutcome, type UseRepetitionValidation } from "@/hooks/useRepetitionValidation"
@@ -22783,7 +22783,7 @@ export function ProjectWorkspace() {
                     onDismiss={handleDismissBanner}
                   />
                 )}
-                <ReferencesMenuContext.Provider value={openReferencesFor}>
+                <ReferencesMenuProvider onOpen={openReferencesFor}>
                 <ExpandableFileList
                   projectId={projectId!}
                   files={project.files}
@@ -22824,7 +22824,7 @@ export function ProjectWorkspace() {
                   onReorderFiles={handleFileListReorder}
                   onMoveFileToGroup={handleFileListMoveToGroup}
                 />
-                </ReferencesMenuContext.Provider>
+                </ReferencesMenuProvider>
                 <SidebarProjectSection items={projectNavItems}>
                   {/* FRO-192: member's per-project assignment pickup — a sidebar button that opens a popover. */}
                   {project?.id && jwt && (

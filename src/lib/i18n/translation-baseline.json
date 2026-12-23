@@ -9,7 +9,7 @@
   "agent.team.composer.scope": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans"],
   "agent.workbench.sessionsTab": ["fr"],
   "agentWorkspace.agent": ["fr"],
-  "agentWorkspace.cellAria": ["ar","ha","hi","id","ms","ru","sw"],
+  "agentWorkspace.cellAria": ["ar","bn","ha","hi","id","ms","ru","sw"],
   "agentWorkspace.chat": ["es","pt"],
   "agentWorkspace.conversation": ["fr"],
   "agentWorkspace.conversations": ["fr"],

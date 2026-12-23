@@ -23,6 +23,7 @@ import { useI18n } from "@/lib/i18n/I18nProvider"
 import { formatDate } from "@/lib/i18n/format"
 import { ROLE } from "@/lib/sync/role-policy"
 import { LangQuestLinkError, linkLangQuest, publishLangQuestReleases, unlinkLangQuest } from "@/lib/langquest/api"
+import { errorText } from "@/lib/errors/user-error"
 
 export function LangQuestLinkBadge({
   projectId,
@@ -78,7 +79,7 @@ export function LangQuestLinkBadge({
       setMessage(t("langquest.panel.published", { released: r.released, unchanged: r.unchanged, failed: r.failed.length }))
       analytics.capture("langquest releases published", { project_id: projectId, live, released: r.released, failed: r.failed.length })
     } catch (err) {
-      setMessage(t("langquest.panel.syncFailed", { reason: err instanceof Error ? err.message : String(err) }))
+      setMessage(t("langquest.panel.syncFailed", { reason: errorText(err) }))
     } finally {
       setAction(null)
     }

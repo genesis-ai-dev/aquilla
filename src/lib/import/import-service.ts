@@ -12,6 +12,7 @@ import type {
   RoundTripFidelity,
   SourceArtifactFormat,
 } from "../../../shared/import-contract"
+import { KeyedError } from "@/lib/errors/localized-error"
 
 export interface ImportPreviewNotice {
   code:
@@ -130,7 +131,7 @@ export class ImportService<Context extends ImportServiceContext, Reference> {
   ): Promise<ImportServiceResult<Reference>> {
     const fileType = prepared?.fileType ?? this.dependencies.detectFileType(file.name)
     if (!fileType) {
-      throw new Error(`Unsupported file type: ${file.name}`)
+      throw new KeyedError(`Unsupported file type: ${file.name}`, "importExport.fileTarget.unsupportedFileType")
     }
 
     if (this.dependencies.isMediaFileType(fileType)) {
@@ -145,7 +146,11 @@ export class ImportService<Context extends ImportServiceContext, Reference> {
 
     const results = prepared?.results ?? await this.dependencies.parseFile(file, fileType)
     if (results.length === 0) {
-      throw new Error(`${file.name} did not contain any importable content.`)
+      throw new KeyedError(
+        `${file.name} did not contain any importable content.`,
+        "importExport.errors.noImportableContent",
+        { fileName: file.name, fileType },
+      )
     }
     const refs: Reference[] = []
     const speakerPairs: SpeakerAssignment[] = []
@@ -164,7 +169,11 @@ export class ImportService<Context extends ImportServiceContext, Reference> {
     })
     for (const result of selectedResults) {
       if (result.strings.length === 0) {
-        throw new Error(`${result.name} did not contain any importable content.`)
+        throw new KeyedError(
+          `${result.name} did not contain any importable content.`,
+          "importExport.errors.noImportableContent",
+          { fileName: result.name, fileType },
+        )
       }
     }
 

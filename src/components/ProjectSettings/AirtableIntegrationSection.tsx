@@ -55,6 +55,7 @@ import { MondayLinkedView } from "./MondayLinkedView"
 import { useMondayBoardChanges, type MondayNewColumn } from "./useMondayBoardChanges"
 import { MondayAddColumnsDialog } from "./MondayAddColumnsDialog"
 import { AirtableSetupWizard } from "./AirtableSetupWizard"
+import { errorText } from "@/lib/errors/user-error"
 
 const MAINTAINER = 600
 
@@ -74,7 +75,7 @@ interface Props {
 }
 
 function errMsg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
+  return errorText(e)
 }
 
 export function AirtableIntegrationSection({ projectId, orgId, roleLevel }: Props) {

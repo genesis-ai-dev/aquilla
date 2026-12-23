@@ -26,6 +26,7 @@ import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import type { FrontierSession } from "@/lib/frontier/types"
 import type { CellAttachmentRecord } from "@/lib/sync/cell-attachments-read-types"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 interface Props {
   projectId: string
@@ -144,7 +145,7 @@ export function AttachmentsDrawer({
       try {
         await onRemove(attachment)
       } catch (e) {
-        setRemoveError(e instanceof Error ? e.message : t("editor.attachments.removeFailed"))
+        setRemoveError(errorText(e, t("editor.attachments.removeFailed")))
       } finally {
         setRemovingId(null)
       }

@@ -138,6 +138,7 @@ import {
 } from "@/lib/idml/release-gate"
 import { idmlTelemetryProperties } from "@/lib/idml/telemetry"
 import { hasPackageLocators } from "@/lib/export/import-locators"
+import { errorText } from "@/lib/errors/user-error"
 
 export type ExportFormat = "usfm" | "txt" | "md" | "html" | "json" | "tsv" | "csv" | "xlf" | "tmx" | "vtt" | "srt" | "audio-by-character" | "audio-episode" | "audio-by-line" | "audio-chapter" | "character-sheets" | "project-report" | "docx" | "docx-lines" | "pdf" | "pptx" | "idml" | "plain-text-dump" | "metadata-csv" | "sdbh-xml"
 export type ExportScope = "file" | "project"
@@ -1436,7 +1437,7 @@ export function ExportDialog({
         kind: "error",
         msg: t("importExport.dialog.placeIdmlTranslationsFailed", {
           fileName,
-          message: error instanceof Error ? error.message : String(error),
+          message: errorText(error),
         }),
       })
     } finally {
@@ -1469,7 +1470,7 @@ export function ExportDialog({
     } catch (error) {
       setStatus({
         kind: "error",
-        msg: error instanceof Error ? error.message : t("importExport.dialog.repairIdmlCopyNeedsOriginal"),
+        msg: errorText(error, t("importExport.dialog.repairIdmlCopyNeedsOriginal")),
       })
     } finally {
       setRepairingCopy(false)

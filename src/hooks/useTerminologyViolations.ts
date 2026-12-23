@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react"
 import { fetchTerminologyViolations } from "@/lib/sync/terminology-scan-read"
 import type { TerminologyViolationRow } from "@/lib/terminology/project-scan"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface UseTerminologyViolationsOpts {
   projectId: string | null
@@ -71,7 +72,7 @@ export function useTerminologyViolations(opts: UseTerminologyViolationsOpts): Us
         setError(null)
       } catch (err) {
         if (!current() || (err instanceof DOMException && err.name === "AbortError")) return
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorText(err))
       } finally {
         if (current()) setLoading(false)
       }

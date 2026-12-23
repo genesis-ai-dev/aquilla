@@ -5,6 +5,7 @@ import {
 } from "@/lib/frontier/orgs";
 import type { MemberGrantResult } from "@/lib/frontier/members";
 import { useFrontierSession } from "./useFrontierSession";
+import { errorText } from "@/lib/errors/user-error";
 
 /**
  * Async resource state. Distinguishes the five cases callers actually care
@@ -70,7 +71,7 @@ export function useOrg(): UseOrg {
       if (aliveRef.current) setState({ kind: "success", org });
     } catch (e) {
       if (aliveRef.current) {
-        setState({ kind: "error", error: e instanceof Error ? e.message : String(e) });
+        setState({ kind: "error", error: errorText(e) });
       }
     }
   }, [jwt, sessionLoading]);
@@ -179,7 +180,7 @@ export function useOrgMembers(orgId: number | null): UseOrgMembers {
     } catch (e) {
       if (aliveRef.current && id === requestId.current) {
         setReadScope(null);
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorText(e));
         // A thrown failure is its own state — don't leave a previous attempt's
         // hidden/no-access flag standing, or a caller that ranks those above
         // `error` would report the stale reason for a fresh failure.

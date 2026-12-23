@@ -6,6 +6,8 @@
 
 import type { DriveListPage, DrivePickedItem } from "./google-drive"
 import { GOOGLE_FOLDER_MIME, googleAppIdFromClientId } from "./google-drive"
+import { LocalizedError } from "../errors/localized-error"
+import { t } from "../i18n/standalone"
 
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 
@@ -86,7 +88,7 @@ function loadScript(src: string): Promise<void> {
     el.onload = () => resolve()
     el.onerror = () => {
       loadedScripts.delete(src)
-      reject(new Error(`Failed to load ${src} — check your network and try again.`))
+      reject(new LocalizedError(t("importExport.errors.driveDidNotOpen")))
     }
     document.head.appendChild(el)
   })
@@ -97,7 +99,7 @@ function loadScript(src: string): Promise<void> {
 async function ensureGis(): Promise<NonNullable<GoogleGlobal["accounts"]>> {
   await loadScript("https://accounts.google.com/gsi/client")
   const accounts = window.google?.accounts
-  if (!accounts) throw new Error("Google sign-in failed to initialize.")
+  if (!accounts) throw new LocalizedError(t("importExport.errors.driveDidNotOpen"))
   return accounts
 }
 
@@ -106,10 +108,10 @@ async function ensurePicker(): Promise<NonNullable<GoogleGlobal["picker"]>> {
   if (loaded) return loaded
   await loadScript("https://apis.google.com/js/api.js")
   const gapi = window.gapi
-  if (!gapi) throw new Error("Google Picker failed to initialize.")
+  if (!gapi) throw new LocalizedError(t("importExport.errors.driveDidNotOpen"))
   await new Promise<void>((resolve) => gapi.load("picker", resolve))
   const picker = window.google?.picker
-  if (!picker) throw new Error("Google Picker failed to initialize.")
+  if (!picker) throw new LocalizedError(t("importExport.errors.driveDidNotOpen"))
   return picker
 }
 
@@ -121,9 +123,9 @@ export async function requestDriveAccessToken(clientId: string): Promise<string>
       scope: DRIVE_SCOPE,
       callback: (response) => {
         if (response.access_token) resolve(response.access_token)
-        else reject(new Error(response.error ?? "Google sign-in was cancelled."))
+        else reject(new LocalizedError(t("importExport.errors.driveSignInFailed"), { cause: response.error }))
       },
-      error_callback: (error) => reject(new Error(`Google sign-in failed (${error.type}).`)),
+      error_callback: (error) => reject(new LocalizedError(t("importExport.errors.driveSignInFailed"), { cause: error.type })),
     })
     client.requestAccessToken()
   })
@@ -180,7 +182,7 @@ export function listDriveChildren(
     const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     })
-    if (!res.ok) throw new Error(`Listing the Drive folder failed (HTTP ${res.status}).`)
+    if (!res.ok) throw new LocalizedError(t("importExport.errors.driveFolderFailed"), { cause: `HTTP ${res.status}` })
     const body = (await res.json()) as {
       files?: { id: string; name: string; mimeType: string }[]
       nextPageToken?: string

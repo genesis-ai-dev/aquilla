@@ -30,6 +30,7 @@ import type { FileTargetMatchedCell } from "@/lib/import-file-target"
 import { resolveTargetLaneRef } from "@/lib/lanes/target-lane-ref"
 import { TargetLaneUnresolvedError } from "@/lib/sync/events-emit"
 import { getProjectLaneHint, getProjectTargetLanes } from "@/lib/sync/project-target-lanes"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 /** Longest `fileName` the worker accepts on import provenance — mirrors
  *  sync-worker's `IMPORTED_ORIGIN_FILENAME_MAX`. Over-long upload names are
@@ -105,7 +106,7 @@ export async function stageTargetImportAsProposals(
   // accepted, then truncated on the approval page, and the reviewer would
   // approve rows they never saw.
   if (toStage.length > MAX_PROPOSALS_PER_IMPORT) {
-    throw new Error(
+    throw new LocalizedError(
       t("importExport.proposals.tooMany", {
         count: toStage.length,
         max: MAX_PROPOSALS_PER_IMPORT,
@@ -149,7 +150,7 @@ export async function stageTargetImportAsProposals(
     // Prepare answered, but not with a reviewable plan (e.g. it came back
     // already stale). Nothing is written either way; say so rather than
     // reporting a staging the reviewer will never find in their queue.
-    throw new Error(t("importExport.proposals.notStaged", { status: changeset.status }))
+    throw new LocalizedError(t("importExport.proposals.notStaged", { status: changeset.status }))
   }
   return {
     stagedCount: toStage.length,

@@ -98,6 +98,7 @@ import { transcribeCell } from "@/lib/audio/transcribe"
 import { laneLanguageForTag } from "@/lib/lanes/lane-language"
 import { probeMicPermission } from "./probeMicPermission"
 import { isHiddenCell } from "@/lib/cells/hidden"
+import { errorText } from "@/lib/errors/user-error"
 
 interface Props {
   open: boolean
@@ -1548,7 +1549,7 @@ export function AudioRecordingModal({
     } catch (e) {
       // A network failure that raced the online flag reads as the same
       // offline story, not a raw fetch error.
-      setErrorMessage(!navigator.onLine ? offlineMessage : e instanceof Error ? e.message : String(e))
+      setErrorMessage(!navigator.onLine ? offlineMessage : errorText(e))
       // The take is still in hand (the recorder holds the stopped blob), so
       // go back to the PREVIEW, not the error phase: error's footer has no
       // Save or Retake, and the preview effect can't re-fire for this blob
@@ -1618,7 +1619,7 @@ export function AudioRecordingModal({
       // Resting closed there is nothing showing it, so the list rises.
       if (!takesDrawerOpen) setTakesOpen(true)
     } catch (e) {
-      setErrorMessage(e instanceof Error ? e.message : String(e))
+      setErrorMessage(errorText(e))
       setPhase("error")
     }
     // `targetSlot` is read above, so it is listed — the mic-save callback next
@@ -2573,7 +2574,7 @@ export function AudioRecordingModal({
                         setGenerating(cellId)
                         setGenerateError(null)
                         void onGenerate!(cellId, readAloudText.trim())
-                          .catch((e: unknown) => setGenerateError(e instanceof Error ? e.message : String(e)))
+                          .catch((e: unknown) => setGenerateError(errorText(e)))
                           .finally(() => setGenerating(null))
                       }}
                       className="h-9 w-full min-w-0 flex-1 bg-muted/30 text-xs font-normal text-muted-foreground"

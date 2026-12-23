@@ -39,6 +39,7 @@ import {
 } from "@/lib/terminology/subscriptions-api"
 import { FRONTIER_BASE } from "@/lib/frontier/auth"
 import type { Concept } from "@/lib/terminology/types"
+import { errorText } from "@/lib/errors/user-error"
 
 const ACTIVE = (c: Concept) => c.status === "active"
 
@@ -136,7 +137,7 @@ export function useSubscribedConcepts(projectId: string | null): SubscribedConce
         setError(null)
       })
     } catch (e) {
-      settle(() => setError(e instanceof Error ? e.message : String(e)))
+      settle(() => setError(errorText(e)))
     } finally {
       settle(() => setLoading(false))
     }

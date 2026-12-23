@@ -139,6 +139,7 @@ import { resolveTargetCommitParent } from "@/lib/sync/target-commit-parent"
 import { hasPdfHeader } from "../../shared/pdf-header"
 import { formatCount } from "@/lib/i18n/format"
 import { activeLocale } from "@/lib/i18n/standalone"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 export type EBibleImportPhase = "download" | "parse" | "save"
 export interface EBibleProgress {
@@ -305,7 +306,7 @@ export async function prepareEBibleTargetImport(
   onProgress?.({ phase: "parse" })
   const strings = parseEBibleCorpus(corpusText)
   if (strings.length === 0) {
-    throw new Error(t("importExport.errors.ebibleEmptyCorpus", { title: translation.title }))
+    throw new LocalizedError(t("importExport.errors.ebibleEmptyCorpus", { title: translation.title }))
   }
 
   const verses = strings.map((s) => ({
@@ -367,7 +368,7 @@ export async function applyEBibleTargetImport(
   // the whole apply loudly instead and let handleApply roll the patch back.
   const unchainable = toCommit.filter((cell) => !cell.parentId)
   if (unchainable.length > 0) {
-    throw new Error(
+    throw new LocalizedError(
       t("importExport.errors.unchainableTargetCells", {
         count: unchainable.length,
         total: toCommit.length,
@@ -662,7 +663,7 @@ function preparedParsedFile(
   results: ImportResult[],
 ): PreparedImportFile {
   if (results.length === 0 || results.every((result) => result.strings.length === 0)) {
-    throw new Error(t("importExport.errors.noImportableContent", { fileName: file.name, fileType }))
+    throw new LocalizedError(t("importExport.errors.noImportableContent", { fileName: file.name, fileType }))
   }
   return { fileType, results: results.map(withSubtitleCueNotices) }
 }
@@ -715,7 +716,7 @@ async function prepareSandboxImport(
     // `first`/`second` are raw upstream messages (already possibly server
     // text) — interpolated as data inside the translated frame, not
     // themselves translated.
-    throw new Error(t("importExport.errors.sandboxFallbackFailed", { primary: first, fallback: second }))
+    throw new LocalizedError(t("importExport.errors.sandboxFallbackFailed", { primary: first, fallback: second }))
   })
   return {
     fileType: "custom",
@@ -793,7 +794,7 @@ export async function importFile(
   })
   const ready = prepared ?? await prepareImportFile(file, ctx)
   if (ctx.sidebarReimport && ready.results.length !== 1) {
-    throw new Error(t("importExport.reimport.oneDocument"))
+    throw new LocalizedError(t("importExport.reimport.oneDocument"))
   }
   const sharedArtifact = ready.results.find((result) => result.sharedSourceArtifact)?.sharedSourceArtifact
   const multiResult = ready.results.length > 1
@@ -861,7 +862,7 @@ export async function importFile(
     }
   }
   if (refs.length === 0 && skipped.length > 0) {
-    throw new Error(t("importExport.errors.importCouldNotPublish", { reason: skipped[0].reason }))
+    throw new LocalizedError(t("importExport.errors.importCouldNotPublish", { reason: skipped[0].reason }))
   }
   return { refs, speakerPairs: imported.speakerPairs, ...(skipped.length ? { skipped } : {}) }
 }
@@ -881,7 +882,7 @@ export async function prepareImportFile(
   file: File,
   ctx: PrepareImportContext,
 ): Promise<PreparedImportFile> {
-  if (file.size === 0) throw new Error(t("importExport.errors.emptyFile", { fileName: file.name }))
+  if (file.size === 0) throw new LocalizedError(t("importExport.errors.emptyFile", { fileName: file.name }))
   const typeByName = detectFileType(file.name)
   // A film or recording is checked against its own 2 GB ceiling where it is
   // uploaded, in parts (emitMediaFile, AQU-1853). The 95 MB ceiling below is
@@ -988,7 +989,7 @@ export async function prepareImportFile(
       }))
     }
     if (!ctx.identityToken) {
-      throw new Error(t("importExport.errors.unsupportedFileTypeSignIn", { fileName: file.name }))
+      throw new LocalizedError(t("importExport.errors.unsupportedFileTypeSignIn", { fileName: file.name }))
     }
     const assisted = await classifyAndParseUnknownText(file, {
       identityToken: ctx.identityToken,
@@ -1044,7 +1045,7 @@ export async function importEBible(
   if (strings.length === 0) {
     // Many eBible translations marked "downloadable" have empty corpus files —
     // the text is omitted for copyright reasons (only newlines are present).
-    throw new Error(t("importExport.errors.ebibleEmptyCorpus", { title: translation.title }))
+    throw new LocalizedError(t("importExport.errors.ebibleEmptyCorpus", { title: translation.title }))
   }
 
   onProgress?.({ phase: "save", cellsEnqueued: 0, cellsTotal: strings.length })
@@ -1208,7 +1209,7 @@ async function downloadObsStoryFiles(
   const listRes = await fetch(apiUrl, { signal })
   if (!listRes.ok) {
     // HTTP diagnostic — keyed frame; raw status kept on `.cause` for DevTools.
-    throw new Error(t("importExport.errors.obsListFailed"), { cause: `HTTP ${listRes.status} ${listRes.statusText}` })
+    throw new LocalizedError(t("importExport.errors.obsListFailed"), { cause: `HTTP ${listRes.status} ${listRes.statusText}` })
   }
   const contents = (await listRes.json()) as Array<{ type: string; name: string; path: string }>
   const mdFiles = contents
@@ -1218,7 +1219,7 @@ async function downloadObsStoryFiles(
   const out: ObsStoryFile[] = []
   const failed: string[] = []
   for (let i = 0; i < mdFiles.length; i++) {
-    if (signal?.aborted) throw new Error(t("importExport.errors.importCancelled"))
+    if (signal?.aborted) throw new LocalizedError(t("importExport.errors.importCancelled"))
     const item = mdFiles[i]
     const rawUrl = `${OBS_REPO.baseUrl}/${OBS_REPO.owner}/${OBS_REPO.repo}/raw/branch/${OBS_REPO.branch}/${item.path}`
     const fileRes = await fetch(rawUrl, { signal })
@@ -1231,9 +1232,9 @@ async function downloadObsStoryFiles(
   }
   if (failed.length > 0) {
     // `failed` entries are "<file> (<status>)" data pairs, interpolated as-is.
-    throw new Error(t("importExport.errors.obsDownloadIncomplete", { files: failed.join(", ") }))
+    throw new LocalizedError(t("importExport.errors.obsDownloadIncomplete", { files: failed.join(", ") }))
   }
-  if (out.length === 0) throw new Error(t("importExport.errors.obsNoFilesDownloaded"))
+  if (out.length === 0) throw new LocalizedError(t("importExport.errors.obsNoFilesDownloaded"))
   return out
 }
 
@@ -1280,7 +1281,7 @@ export async function importObs(
     strings.push(...parseObsStories(story.content, story.name))
   }
   if (strings.length === 0) {
-    throw new Error(t("importExport.errors.obsNoFrames"))
+    throw new LocalizedError(t("importExport.errors.obsNoFrames"))
   }
 
   onProgress?.({ phase: "save", cellsEnqueued: 0, cellsTotal: strings.length })
@@ -1335,7 +1336,7 @@ export async function importHelloao(
   onProgress?.({ phase: "parse" })
   const strings = parseHelloaoComplete(complete, selectedBooks)
   if (strings.length === 0) {
-    throw new Error(t("importExport.errors.helloaoNoVerses", { title: translation.englishName || translation.name }))
+    throw new LocalizedError(t("importExport.errors.helloaoNoVerses", { title: translation.englishName || translation.name }))
   }
 
   onProgress?.({ phase: "save", cellsEnqueued: 0, cellsTotal: strings.length })
@@ -1392,7 +1393,7 @@ export async function importMacula(
   const { strings, morphRows, bookCode, sourceLanguage } = parseMaculaTsv(text)
 
   if (strings.length === 0) {
-    throw new Error(t("importExport.errors.maculaNoVerses"))
+    throw new LocalizedError(t("importExport.errors.maculaNoVerses"))
   }
 
   // Build bulk cells (no speaker pairs needed for Macula).
@@ -1521,7 +1522,7 @@ export async function importTranslationNotes(
   if (strings.length === 0) {
     // AQU-2487 (browser pass, Nov 12): when the file name is why the rows have
     // no book, say so; the columns sentence sent people to the wrong place.
-    throw new Error(
+    throw new LocalizedError(
       fileNameBooks
         ? fileNameBooks.length > 1
           ? t("importExport.errors.tnFileNameHoldsBooks", {
@@ -1725,7 +1726,7 @@ export async function importPartnerNotes(
 function assertIdmlPackageBytes(bytes: ArrayBuffer, fileName: string): void {
   const header = new Uint8Array(bytes.slice(0, 4))
   if (header[0] !== 0x50 || header[1] !== 0x4b || header[2] !== 0x03 || header[3] !== 0x04) {
-    throw new Error(t("importExport.errors.invalidIdmlPackage", { fileName }))
+    throw new LocalizedError(t("importExport.errors.invalidIdmlPackage", { fileName }))
   }
 }
 
@@ -2247,11 +2248,11 @@ export function createMediaFileCommit(
     return true
   }
   const prepare = async () => {
-    if (ctx.mediaPictureUrl && !videoId) throw new Error("Enter a YouTube video link.")
-    if (file.size === 0) throw new Error(t("importExport.errors.emptyFile", { fileName: file.name }))
+    if (ctx.mediaPictureUrl && !videoId) throw new LocalizedError(t("importExport.errors.youTubeLinkNeeded"))
+    if (file.size === 0) throw new LocalizedError(t("importExport.errors.emptyFile", { fileName: file.name }))
     // AQU-1853: large media rides the multipart upload path, so the gate is
     // the whole-object ceiling, not the single-request one.
-    if (file.size > MAX_AUDIO_OBJECT_BYTES) throw new Error(mediaFileTooLargeMessage(file.name))
+    if (file.size > MAX_AUDIO_OBJECT_BYTES) throw new LocalizedError(mediaFileTooLargeMessage(file.name))
     // A file named like a video but holding no picture (a browser recording
     // is a sound-only .webm) comes in as audio, with no film (import map D#2).
     storedType = await importedMediaType(file, fileType)
@@ -2588,7 +2589,7 @@ export async function prepareParatextProject(
 ): Promise<ParatextPlan> {
   const project = await assembleParatextProject(entries)
   if (!project) {
-    throw new Error(t("importExport.errors.notAParatextProject"))
+    throw new LocalizedError(t("importExport.errors.notAParatextProject"))
   }
   const books: ParatextBookPlan[] = project.books.map((book) => {
     const { strings, duplicateRefs, structureFindings } = usfmSectionToStrings(book.rawSource, {

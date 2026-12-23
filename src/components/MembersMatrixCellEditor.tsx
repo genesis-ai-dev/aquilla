@@ -23,6 +23,7 @@ import {
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import type { MatrixCell } from "@/hooks/useProjectsMembersMatrix"
 import type { MessageKey } from "@/lib/i18n/messages/en"
+import { errorText } from "@/lib/errors/user-error"
 
 interface CellEditorProps {
   /** Sparse — undefined when the user has no access to the project. */
@@ -246,7 +247,7 @@ function CellEditorCell({
           : cell ? t("org.roleDialog.projectChangeSummary") : undefined
       }
       onSave={grant}
-      errorMessage={(e) => (e instanceof Error ? e.message : String(e))}
+      errorMessage={(e) => errorText(e)}
     />
   )
 
@@ -376,7 +377,7 @@ function CellPopoverPanel({
       await onMutated()
       onClose()
     } catch (e) {
-      setRemoveError(e instanceof Error ? e.message : String(e))
+      setRemoveError(errorText(e))
     } finally {
       setRemoving(false)
     }

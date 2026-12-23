@@ -29,7 +29,7 @@ import {
   type Direction,
   type LocaleMeta,
 } from "./locales"
-import { detectInitialLocale, readStoredLocale, writeStoredLocale } from "./store"
+import { browserLanguages, detectInitialLocale, readStoredLocale, writeStoredLocale } from "./store"
 
 export type TFunction = (key: MessageKey, vars?: TVars) => string
 
@@ -57,10 +57,7 @@ function catalogReady(locale: string): boolean {
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<string>(() =>
-    detectInitialLocale(
-      readStoredLocale(),
-      typeof navigator !== "undefined" ? navigator.language : null,
-    ),
+    detectInitialLocale(readStoredLocale(), browserLanguages()),
   )
 
   // AQU-2090: only English ships with the app. Another locale's catalog is

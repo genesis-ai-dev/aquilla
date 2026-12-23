@@ -37,6 +37,7 @@ import { TranslatedEditor, type TranslatedEditorCommit } from "../TranslatedEdit
 import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import { lockHolderForCell } from "@/hooks/useFocusLock"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface AgentWorkbenchCell {
   cellId: string
@@ -472,7 +473,7 @@ export function AgentContextRows({
                             }).catch((error) => {
                               setWriteError({
                                 cellId: cell.cellId,
-                                message: error instanceof Error ? error.message : t("editor.write.saveFailed"),
+                                message: errorText(error, t("editor.write.saveFailed")),
                               })
                             })
                           }}

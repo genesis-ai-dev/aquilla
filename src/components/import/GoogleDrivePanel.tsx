@@ -21,6 +21,7 @@ import {
   openDrivePicker,
   listDriveChildren,
 } from "@/lib/import/google-drive-picker"
+import { errorText } from "@/lib/errors/user-error"
 
 type Stage =
   | { kind: "idle" }
@@ -58,7 +59,7 @@ export function GoogleDrivePanel({
       const expanded = await expandDriveFolders(picked, listDriveChildren(accessToken))
       setStage({ kind: "summary", plan: planDriveImport(expanded), accessToken })
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
       setStage({ kind: "idle" })
     }
   }, [config])
@@ -79,7 +80,7 @@ export function GoogleDrivePanel({
       }
       await onFiles(files, origins)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
       setStage({ kind: "summary", plan, accessToken })
     }
   }, [stage, onFiles])

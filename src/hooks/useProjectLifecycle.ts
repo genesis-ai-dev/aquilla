@@ -9,6 +9,7 @@ import { useState, useCallback } from "react"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import { toggleProjectLifecycle } from "@/lib/sync/cloud-projects"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface UseProjectLifecycleResult {
   /**
@@ -63,7 +64,7 @@ export function useProjectLifecycle(
         setOptimistic(null)
         return {
           ok: false,
-          message: err instanceof Error ? err.message : String(err),
+          message: errorText(err),
         }
       } finally {
         setBusy(false)

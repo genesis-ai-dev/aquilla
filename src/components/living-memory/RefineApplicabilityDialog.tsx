@@ -52,6 +52,7 @@ import type {
   StyleRule,
   UpsertApplicabilityInput,
 } from "@/lib/rules/style-rule-types"
+import { errorText } from "@/lib/errors/user-error"
 
 /** Same keys the manual editor uses — one vocabulary for both surfaces. */
 const TARGET_LABEL_KEY: Record<ApplicabilityTargetType, MessageKey> = {
@@ -183,7 +184,7 @@ export function RefineApplicabilityDialog({
       setProposals(proposed)
       setSelected(new Set(proposed.map(proposalKey)))
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : String(err))
+      setError(errorText(err))
     } finally {
       abortRef.current = null
       setPhase("review")

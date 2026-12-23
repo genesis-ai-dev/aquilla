@@ -146288,7 +146288,16 @@
     "settings.orgIdentity.imageWrongType": "076f167fe60cf229",
     "settings.orgIdentity.imageTooLarge": "6216507eb848020f",
     "settings.orgIdentity.imageFailed": "16bf4e26acc3692a",
-    "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f"
+    "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f",
+    "editor.bibles.versNumberingDiffers": "d086725367933ccf",
+    "editor.bibles.versPsalmTitle": "e945033deecea3e9",
+    "editor.bibles.versPsalmUnsure": "3c686bf2ba02626d",
+    "editor.bibles.versCountDiffers": "07fc81d206386093",
+    "editor.bibles.makeProjectDefaults": "4f98dfe94ec9f4be",
+    "editor.bibles.useProjectDefaults": "69376e58378174f3",
+    "editor.bibles.usingProjectDefaults": "c5b6e75ad4084f40",
+    "editor.bibles.projectDefaultsSaved": "bb91c93164d4402e",
+    "editor.bibles.projectDefaultsFailed": "ce82149c997a48df"
   },
   "ha": {
     "common.save": "1509f561f2416598",

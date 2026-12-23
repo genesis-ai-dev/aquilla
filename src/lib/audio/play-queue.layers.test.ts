@@ -128,6 +128,10 @@ const zeroFrom = (id: string, lineSec: number) => {
   const s = heardQueueSources(id)[0]!.started!
   return s.when - (lineSec + s.offset)
 }
+/** Decimal places for two places on the clock to agree: within 5 ms. The
+ *  stand-in clock also runs in real time, so two reads of it a moment apart
+ *  differ by however long the machine took between them. */
+const SAME_PLACE = 2
 /** Is the buffer `s` sounding on the audio clock now? */
 const soundingNow = (s: (typeof queueSources)[number]) => {
   const now = queueAudioNow()
@@ -167,7 +171,7 @@ describe("following the recordings, a take on an added track plays (AQU-2252)", 
     // 2.5 + (offset − 0.5) — from its trim start, on its own place.
     const { when, offset } = layer[0].started!
     expect(offset).toBeGreaterThanOrEqual(0.5)
-    expect(when - zero).toBeCloseTo(2.5 + (offset - 0.5), 3)
+    expect(when - zero).toBeCloseTo(2.5 + (offset - 0.5), SAME_PLACE)
     // And the line's own take plays on beside it.
     expect(soundingNow(heardQueueSources("b2")[0])).toBe(true)
   })
@@ -183,7 +187,7 @@ describe("following the recordings, a take on an added track plays (AQU-2252)", 
     expect(soundingNow(layer[0])).toBe(true)
     // It ends where its trim ends, programme 5.0 s, and is not started again.
     const end = Math.min(layer[0].started!.when + layer[0].started!.duration, layer[0].stopsAt ?? Infinity)
-    expect(end - zero).toBeCloseTo(5, 3)
+    expect(end - zero).toBeCloseTo(5, SAME_PLACE)
     await run(1.2)
     expect(layerEntries()).toHaveLength(0)
     expect(heardQueueSources("b2x")).toHaveLength(1)
@@ -247,7 +251,7 @@ describe("following the recordings, a take on an added track plays (AQU-2252)", 
     await opened("b3")
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
     // Both start together, on the one clock (within the stand-in's own drift).
-    expect(heardQueueSources("b2x")[0].started!.when).toBeCloseTo(heardQueueSources("b3")[0].started!.when, 3)
+    expect(heardQueueSources("b2x")[0].started!.when).toBeCloseTo(heardQueueSources("b3")[0].started!.when, SAME_PLACE)
   })
 
   it("a hidden line's layer never sounds", async () => {

@@ -22,6 +22,9 @@ import {
 import { runR2GcSweep, readGcCursors, writeGcCursors, R2_GC_CRON } from "../r2-gc-cron"
 import { handleAdminRequest } from "../admin"
 import { makeTestDb, type TestDb } from "./helpers/pg-test-db"
+import { REMOVED_AUDIO_KEEP_MS, REMOVED_BEFORE_STAMPS_TS } from "../../../db/shared/media-refs"
+import { buildEventProjectionStmts, type PersistedEvent } from "../events/event-projection"
+import type { EventKind } from "../events/types"
 
 const NOW = 1_760_000_000_000
 /** Comfortably older than the 24h grace period. */
@@ -116,6 +119,8 @@ function take(over: Record<string, unknown> = {}) {
     deleted: 0,
     event_id: "e1",
     created_ts: 1000,
+    // Removed long ago, unless a test says when.
+    deleted_ts: over.deleted ? 2000 : null,
     ...over,
   }
 }
@@ -742,6 +747,116 @@ describe("sweepOrphanedR2Objects", () => {
 
     expect(report.projectsFailed).toBe(0)
     expect(report.orphaned).toBe(1)
+  })
+})
+
+// Library step 2, slice 0. Undo brings a removed take back by choosing it
+// (cell.audio.select un-deletes the row). The sweep used to keep only live
+// rows' bytes, with its grace counted from the UPLOAD, so a take removed more
+// than a day after it was made lost its audio the next night while Undo still
+// offered it back. A removed take now keeps its audio for
+// REMOVED_AUDIO_KEEP_MS after its removal (`deleted_ts`).
+describe("a removed take keeps its audio while Undo can bring it back", () => {
+  const DAY = 24 * 60 * 60 * 1000
+  const KEY = "projects/p1/files/f1/audio/take-old.webm"
+  let seq = 0
+
+  async function project<K extends EventKind>(kind: K, payload: unknown, serverTs: number) {
+    seq += 1
+    const event = {
+      id: `gc-evt-${seq}`,
+      schemaVersion: 1,
+      projectId: "p1",
+      fileId: "f1",
+      cellId: "GEN 1:1",
+      parentId: null,
+      kind,
+      author: "sam",
+      payload,
+      clientTs: serverTs,
+      serverTs,
+      serverSeq: seq,
+    } as PersistedEvent<K>
+    const stmts: AquillaStatement[] = []
+    buildEventProjectionStmts(tdb.db, event, stmts)
+    await tdb.db.batch(stmts)
+  }
+
+  const row = async () =>
+    (await tdb.pg.query<{ deleted: number; selected: number; deleted_ts: string | null }>(
+      `SELECT deleted, selected, deleted_ts FROM cell_audio WHERE audio_id = 'take-old.webm'`,
+    )).rows[0]
+
+  it("survives the sweep the night after it is removed, and Undo brings back a take that still plays", async () => {
+    // Recorded ten days ago, removed two days ago: past the upload grace,
+    // well inside the keep window.
+    const madeAt = NOW - 10 * DAY
+    const removedAt = NOW - 2 * DAY
+    await project("cell.audio.attach", { audioId: "take-old.webm", url: "frontier-audio://take-old.webm", slot: "recording", durationMs: 6_000 }, madeAt)
+    await project("cell.audio.remove", { audioId: "take-old.webm" }, removedAt)
+    expect(await row()).toMatchObject({ deleted: 1, selected: 0 })
+    expect(Number((await row())!.deleted_ts)).toBe(removedAt)
+
+    const bucket = makeStubBucket([{ key: KEY, uploaded: madeAt }])
+    const report = await sweepOrphanedR2Objects(envFor(bucket), { now: NOW })
+    expect(report.errors).toEqual([])
+    expect(bucket._has(KEY)).toBe(true)
+
+    // The Undo: choosing the removed take brings its row back, over bytes
+    // that are still there.
+    await project("cell.audio.select", { audioId: "take-old.webm", slot: "recording" }, NOW)
+    expect(await row()).toMatchObject({ deleted: 0, selected: 1 })
+    expect(bucket._has(KEY)).toBe(true)
+  })
+
+  it("is swept once the keep window has passed", async () => {
+    const removedAt = NOW - REMOVED_AUDIO_KEEP_MS - DAY
+    await project("cell.audio.attach", { audioId: "take-old.webm", url: "frontier-audio://take-old.webm", slot: "recording", durationMs: 6_000 }, removedAt - DAY)
+    await project("cell.audio.remove", { audioId: "take-old.webm" }, removedAt)
+    const bucket = makeStubBucket([{ key: KEY, uploaded: removedAt - DAY }])
+    await sweepOrphanedR2Objects(envFor(bucket), { now: NOW })
+    expect(bucket._has(KEY)).toBe(false)
+  })
+
+  it("keeps the audio of every take on a line deleted inside the window", async () => {
+    const removedAt = NOW - 3 * DAY
+    await project("cell.audio.attach", { audioId: "take-old.webm", url: "frontier-audio://take-old.webm", slot: "recording", durationMs: 6_000 }, NOW - 10 * DAY)
+    await project("source.cell.delete", {}, removedAt)
+    expect(await row()).toMatchObject({ deleted: 1 })
+    expect(Number((await row())!.deleted_ts)).toBe(removedAt)
+    const bucket = makeStubBucket([{ key: KEY }])
+    await sweepOrphanedR2Objects(envFor(bucket), { now: NOW })
+    expect(bucket._has(KEY)).toBe(true)
+  })
+
+  it("removing a take again keeps the first removal's time", async () => {
+    const first = NOW - REMOVED_AUDIO_KEEP_MS - DAY
+    await project("cell.audio.attach", { audioId: "take-old.webm", url: "frontier-audio://take-old.webm", slot: "recording", durationMs: 6_000 }, first - DAY)
+    await project("cell.audio.remove", { audioId: "take-old.webm" }, first)
+    await project("cell.audio.remove", { audioId: "take-old.webm" }, NOW - DAY)
+    expect(Number((await row())!.deleted_ts)).toBe(first)
+  })
+
+  it("keeps a cut piece's shared bytes and a voice clip while a removed take that names them is restorable", async () => {
+    await seed("cell_audio", [
+      take({ audio_id: "take-orig-p2.webm", url: "frontier-audio://take-orig.webm", piece_of: "take-orig.webm", reference_audio_id: "ref-source.webm", deleted: 1, deleted_ts: NOW - 5 * DAY }),
+    ])
+    const bucket = makeStubBucket([
+      { key: "projects/p1/files/f1/audio/take-orig.webm" },
+      { key: "projects/p1/voices/ref-source.webm" },
+    ])
+    await sweepOrphanedR2Objects(envFor(bucket), { now: NOW })
+    expect(bucket._has("projects/p1/files/f1/audio/take-orig.webm")).toBe(true)
+    expect(bucket._has("projects/p1/voices/ref-source.webm")).toBe(true)
+  })
+
+  it("gives a take removed before the removal time was recorded its window from one fixed day, then collects it", async () => {
+    await seed("cell_audio", [take({ audio_id: "take-old.webm", url: "frontier-audio://take-old.webm", deleted: 1, deleted_ts: null })])
+    const bucket = makeStubBucket([{ key: KEY }])
+    await sweepOrphanedR2Objects(envFor(bucket), { now: REMOVED_BEFORE_STAMPS_TS + REMOVED_AUDIO_KEEP_MS - DAY })
+    expect(bucket._has(KEY)).toBe(true)
+    await sweepOrphanedR2Objects(envFor(bucket), { now: REMOVED_BEFORE_STAMPS_TS + REMOVED_AUDIO_KEEP_MS + DAY })
+    expect(bucket._has(KEY)).toBe(false)
   })
 })
 

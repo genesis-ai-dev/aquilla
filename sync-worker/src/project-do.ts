@@ -421,6 +421,7 @@ export class ProjectSync extends DurableObject<DOEnv> {
       return await mirrorSync(db as AquillaDb, projectId, {
         budgetMs: LINK_SYNC_INVOCATION_BUDGET_MS,
         readRevisionManifest: r2RevisionManifestReader(this.env.SNAPSHOTS),
+        snapshots: this.env.SNAPSHOTS,
       })
     } finally {
       if (!this.env.AQUILLA_PG) void (db as { close(): Promise<void> }).close?.()

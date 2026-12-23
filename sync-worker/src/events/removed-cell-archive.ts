@@ -184,9 +184,23 @@ export function buildRemovedCellRestoreStmts(
                  ORDER BY (restored_by IS NOT NULL) DESC, deleted_ts DESC, delete_event_id DESC
                  LIMIT 1)
             AND NOT EXISTS (SELECT 1 FROM cells s
-                             WHERE s.project_id = ? AND s.file_id = ? AND s.cell_id = ? AND s.side = 'source')`,
+                             WHERE s.project_id = ? AND s.file_id = ? AND s.cell_id = ? AND s.side = 'source'
+                               AND NOT ${removalMarkSql('removed_cell_archive.delete_event_id')})`,
       )
       .bind(event.id, event.serverTs, ...cell, deleteEventId, event.id, ...cell),
+  )
+
+  // The removal's own mark goes, so the archived row can take its place.
+  stmts.push(
+    db
+      .prepare(
+        `DELETE FROM cells s
+          USING removed_cell_archive a
+          WHERE ${mine}
+            AND s.project_id = a.project_id AND s.file_id = a.file_id AND s.cell_id = a.cell_id
+            AND s.side = 'source' AND ${removalMarkSql('a.delete_event_id')}`,
+      )
+      .bind(...mineBinds),
   )
 
   // 2. The rows: source + every lane, exactly as archived.
@@ -281,6 +295,18 @@ export function buildRemovedCellRestoreStmts(
   return stmts
 }
 
+/**
+ * AQU-2459: whether source row `s` is the mark its own removal left behind.
+ *
+ * A file whose source lives in an R2 manifest cannot lose a line by losing the
+ * row, because the manifest would bring the line back. Its removal keeps the
+ * row, tombstoned and stamped with the delete event, and an undo must not take
+ * that row for the live line. A tombstone from any other event (a mirror's, for
+ * a line the upstream removed) still blocks the undo.
+ */
+const removalMarkSql = (deleteEventId: string) =>
+  `(s.tombstoned_at IS NOT NULL AND s.event_id = ${deleteEventId})`
+
 /** What the perimeter needs to decide whether a restore may go ahead. */
 export interface RestorableRemoval {
   deleteEventId: string
@@ -299,17 +325,16 @@ export async function findRestorableRemoval(
   cellId: string,
   deleteEventId: string | null,
 ): Promise<RestorableRemoval | null> {
-  const live = await db
-    .prepare(`SELECT 1 AS one FROM cells WHERE project_id = ? AND file_id = ? AND cell_id = ? AND side = 'source' LIMIT 1`)
-    .bind(projectId, fileId, cellId)
-    .first<{ one: number }>()
-  if (live) return null
   const row = await db
     .prepare(
-      `SELECT delete_event_id, deleted_by FROM removed_cell_archive
+      `SELECT delete_event_id, deleted_by FROM removed_cell_archive a
         WHERE project_id = ? AND file_id = ? AND cell_id = ?
           AND delete_event_id = COALESCE(?::text, delete_event_id)
           AND restored_by IS NULL
+          AND NOT EXISTS (SELECT 1 FROM cells s
+                           WHERE s.project_id = a.project_id AND s.file_id = a.file_id
+                             AND s.cell_id = a.cell_id AND s.side = 'source'
+                             AND NOT ${removalMarkSql('a.delete_event_id')})
         ORDER BY deleted_ts DESC, delete_event_id DESC
         LIMIT 1`,
     )

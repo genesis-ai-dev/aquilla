@@ -31357,7 +31357,13 @@
     "settings.orgIdentity.imageWrongType": "076f167fe60cf229",
     "settings.orgIdentity.imageTooLarge": "6216507eb848020f",
     "settings.orgIdentity.imageFailed": "16bf4e26acc3692a",
-    "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f"
+    "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f",
+    "editor.bt.heatKey": "945aac3a804d3b00",
+    "editor.bt.inspect": "312ae9185e035368",
+    "editor.bt.support": "1e2150211f5590e8",
+    "editor.bt.supportNote": "eb241204550512df",
+    "editor.bt.noOtherReadings": "747d5f5d227e83b2",
+    "editor.bt.unscored": "97fa618e9415c384"
   },
   "ar": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -41964,7 +41970,13 @@
     "autopilot.readiness.examples.some": "2b1f428638c8bcc5",
     "autopilot.readiness.rules.some": "2f04634549a4e2bf",
     "knowledgeBase.indexLastHeard": "8d2b77835e0697c5",
-    "fileDetails.moveToCorpus": "a4aaf3984662d091"
+    "fileDetails.moveToCorpus": "a4aaf3984662d091",
+    "editor.bt.heatKey": "945aac3a804d3b00",
+    "editor.bt.inspect": "312ae9185e035368",
+    "editor.bt.support": "1e2150211f5590e8",
+    "editor.bt.supportNote": "eb241204550512df",
+    "editor.bt.noOtherReadings": "747d5f5d227e83b2",
+    "editor.bt.unscored": "97fa618e9415c384"
   },
   "zh-Hans": {
     "common.save": "1509f561f2416598",
@@ -53636,7 +53648,13 @@
     "settings.orgIdentity.imageWrongType": "076f167fe60cf229",
     "settings.orgIdentity.imageTooLarge": "6216507eb848020f",
     "settings.orgIdentity.imageFailed": "16bf4e26acc3692a",
-    "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f"
+    "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f",
+    "editor.bt.heatKey": "945aac3a804d3b00",
+    "editor.bt.inspect": "312ae9185e035368",
+    "editor.bt.support": "1e2150211f5590e8",
+    "editor.bt.supportNote": "eb241204550512df",
+    "editor.bt.noOtherReadings": "747d5f5d227e83b2",
+    "editor.bt.unscored": "97fa618e9415c384"
   },
   "zh-Hant": {
     "common.save": "1509f561f2416598",
@@ -88520,7 +88538,13 @@
     "editor.bibles.useProjectDefaults": "69376e58378174f3",
     "editor.bibles.usingProjectDefaults": "c5b6e75ad4084f40",
     "editor.bibles.projectDefaultsSaved": "bb91c93164d4402e",
-    "editor.bibles.projectDefaultsFailed": "ce82149c997a48df"
+    "editor.bibles.projectDefaultsFailed": "ce82149c997a48df",
+    "editor.bt.heatKey": "945aac3a804d3b00",
+    "editor.bt.inspect": "312ae9185e035368",
+    "editor.bt.support": "1e2150211f5590e8",
+    "editor.bt.supportNote": "eb241204550512df",
+    "editor.bt.noOtherReadings": "747d5f5d227e83b2",
+    "editor.bt.unscored": "97fa618e9415c384"
   },
   "fr": {
     "common.save": "1509f561f2416598",
@@ -100029,7 +100053,13 @@
     "settings.orgIdentity.imageWrongType": "076f167fe60cf229",
     "settings.orgIdentity.imageTooLarge": "6216507eb848020f",
     "settings.orgIdentity.imageFailed": "16bf4e26acc3692a",
-    "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f"
+    "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f",
+    "editor.bt.heatKey": "945aac3a804d3b00",
+    "editor.bt.inspect": "312ae9185e035368",
+    "editor.bt.support": "1e2150211f5590e8",
+    "editor.bt.supportNote": "eb241204550512df",
+    "editor.bt.noOtherReadings": "747d5f5d227e83b2",
+    "editor.bt.unscored": "97fa618e9415c384"
   },
   "es": {
     "common.save": "1509f561f2416598",
@@ -111596,7 +111626,13 @@
     "editor.bibles.versPsalmUnsure": "3c686bf2ba02626d",
     "editor.bibles.projectDefaultsFailed": "ce82149c997a48df",
     "knowledgeBase.indexRunAt": "a25446f477d0e7c4",
-    "knowledgeBase.indexLastHeard": "8d2b77835e0697c5"
+    "knowledgeBase.indexLastHeard": "8d2b77835e0697c5",
+    "editor.bt.heatKey": "945aac3a804d3b00",
+    "editor.bt.inspect": "312ae9185e035368",
+    "editor.bt.support": "1e2150211f5590e8",
+    "editor.bt.supportNote": "eb241204550512df",
+    "editor.bt.noOtherReadings": "747d5f5d227e83b2",
+    "editor.bt.unscored": "97fa618e9415c384"
   },
   "pt": {
     "common.save": "1509f561f2416598",
@@ -123164,7 +123200,13 @@
     "editor.bibles.makeProjectDefaults": "4f98dfe94ec9f4be",
     "editor.bibles.useProjectDefaults": "69376e58378174f3",
     "knowledgeBase.indexRunAt": "a25446f477d0e7c4",
-    "knowledgeBase.indexLastHeard": "8d2b77835e0697c5"
+    "knowledgeBase.indexLastHeard": "8d2b77835e0697c5",
+    "editor.bt.heatKey": "945aac3a804d3b00",
+    "editor.bt.inspect": "312ae9185e035368",
+    "editor.bt.support": "1e2150211f5590e8",
+    "editor.bt.supportNote": "eb241204550512df",
+    "editor.bt.noOtherReadings": "747d5f5d227e83b2",
+    "editor.bt.unscored": "97fa618e9415c384"
   },
   "sw": {
     "common.save": "1509f561f2416598",

@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useState } from "react"
+import { errorText } from "@/lib/errors/user-error"
 import { runBuildFlow, type BuildPhase } from "@/lib/tools/build-flow"
 import { runToolSmoke } from "@/lib/tools/smoke"
 import { buildToolAttempt, saveToolVersion, type ToolDetail } from "@/lib/tools/tools-api"
@@ -54,7 +55,7 @@ export function useEditTool(projectId: string, jwt: string | null): EditToolStat
           buildMeta: { request, model: result.model, attempts: result.attempts, cost: result.cost, fromVersion: tool.currentVersion },
         })
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorText(err))
         return null
       } finally {
         setBusy(false)

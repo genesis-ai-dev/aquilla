@@ -35,6 +35,7 @@ import { isHeaderRow, parseCsvRows } from "@/lib/parsers/csv-bilingual"
 import type { CellUnit, FileType } from "@/lib/parsers/types"
 import { isTranslationType, translationTypeByName } from "@/lib/import/translation-destination"
 import type { SourceArtifactFormat } from "../../../shared/import-contract"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 /** The formats the review reads with a reader of its own: USFM by verse,
  *  subtitles by timing, spreadsheets through the column mapping. */
@@ -91,7 +92,7 @@ export async function readTranslationFile(
   const prepared = await prepareImportFile(file, { projectId: ctx.projectId, cellUnit: ctx.cellUnit })
   const rows = parsedLinesToTargetRows(prepared.results.flatMap((result) => result.strings))
   if (!rows.some((row) => row.text.trim())) {
-    throw new Error(t("importExport.errors.noImportableContent", { fileName: file.name, fileType: prepared.fileType }))
+    throw new LocalizedError(t("importExport.errors.noImportableContent", { fileName: file.name, fileType: prepared.fileType }))
   }
   return { rows, format: prepared.results[0]?.rawSourceFormat ?? "custom-original" }
 }

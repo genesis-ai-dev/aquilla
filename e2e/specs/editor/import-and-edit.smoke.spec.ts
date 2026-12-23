@@ -1,7 +1,6 @@
 import { test, expect } from "../../helpers/multi-user"
 import { Dashboard } from "../../helpers/page-objects/Dashboard"
 import { Workspace } from "../../helpers/page-objects/Workspace"
-import { ProjectSettings } from "../../helpers/page-objects/ProjectSettings"
 import { readFile } from "node:fs/promises"
 import { jwtFor, readSeededFileEvents } from "../../helpers/seed-project"
 import { playYouTubeFromFixture } from "../../helpers/youtube-player"
@@ -14,7 +13,7 @@ const SAMPLE_MD = path.resolve(__dirname, "../../fixtures/sample.md")
 // AQU-1566 (Sam's option b): a "Link the film only" import has a video and no
 // rows; the first captions attached become its OWN rows (no track-editing
 // switch needed), the same as a caption export imported with the video. A
-// second caption file, once the file has rows, stays a timeline-only track.
+// second caption file, once the file has rows, comes in as a reference.
 test("YouTube picture imports without captions; its first captions become its rows", async ({ alice }) => {
   await playYouTubeFromFixture(alice)
   const dash = new Dashboard(alice)
@@ -66,20 +65,13 @@ test("YouTube picture imports without captions; its first captions become its ro
   expect(downloadedPath).not.toBeNull()
   expect(await readFile(downloadedPath!)).toEqual(srt)
 
-  // A second caption file on a file with rows is a timeline-only track, and
-  // the file's rows do not change.
-  const settings = new ProjectSettings(alice)
-  await settings.enableTimelineTracks(projectId)
-  await settings.backToEditor()
-  await ws.openFileBySubstring("Linked picture")
-  await ws.openMediaView()
-  await ws.previewCaptionTrack({ name: "track.srt", mimeType: "text/plain",
+  // A second caption file, once the file has rows, comes in as its own file
+  // linked as a reference; the file's rows do not change.
+  await ws.addCaptionsAsReference({ name: "track.srt", mimeType: "text/plain",
     buffer: Buffer.from("1\n00:00:04,000 --> 00:00:05,000\nTrack caption\n") })
-  await ws.confirmCaptionTrack()
   await alice.reload()
-  await ws.openMediaView()
-  await ws.zoomTimelineIn()
-  await expect(alice.getByText("Track caption", { exact: true }).first()).toBeVisible({ timeout: 30_000 })
+  await ws.waitForFileInSidebar("track.srt")
+  await ws.openFileBySubstring("Linked picture")
   await ws.openTextView()
   await expect(ws.cellRow(0)).toContainText("Earlier caption", { timeout: 30_000 })
   await expect(alice.locator("[data-cell-id]")).toHaveCount(2)

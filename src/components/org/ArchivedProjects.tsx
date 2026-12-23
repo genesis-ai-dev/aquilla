@@ -33,6 +33,7 @@ import { NAV_PAGE_ICONS } from "@/lib/navigation/page-icons"
 import { ArchiveRestore, Building2 } from "lucide-react"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
+import { errorText } from "@/lib/errors/user-error"
 
 type ArchivedTab = "projects" | "files"
 
@@ -83,7 +84,7 @@ export function ArchivedProjects() {
       .catch((caught) => {
         if (projectsRequestRef.current !== request || loadScopeRef.current !== loadScopeKey) return
         setProjects([])
-        setProjectsLoadError(caught instanceof Error ? caught.message : String(caught))
+        setProjectsLoadError(errorText(caught))
       })
       .finally(() => {
         if (projectsRequestRef.current === request && loadScopeRef.current === loadScopeKey) setProjectsLoading(false)
@@ -112,7 +113,7 @@ export function ArchivedProjects() {
       .catch((caught) => {
         if (filesRequestRef.current !== request || loadScopeRef.current !== loadScopeKey) return
         setFiles([])
-        setFilesLoadError(caught instanceof Error ? caught.message : String(caught))
+        setFilesLoadError(errorText(caught))
       })
       .finally(() => {
         if (filesRequestRef.current !== request || loadScopeRef.current !== loadScopeKey) return
@@ -151,7 +152,7 @@ export function ArchivedProjects() {
         if (res.kind === "restored" || res.kind === "local-only") {
           loadProjects()
         } else if (res.kind === "forbidden") {
-          setActionError(res.message ?? "Only owners can restore a project.")
+          setActionError(res.message ?? t("org.projectOverview.restoreForbidden"))
         } else if (res.kind === "error") {
           setActionError(res.message)
         }
@@ -159,7 +160,7 @@ export function ArchivedProjects() {
         setRestoringId(null)
       }
     },
-    [jwt, loadProjects, restoringId],
+    [jwt, loadProjects, restoringId, t],
   )
 
   const handleRestoreFile = useCallback(
@@ -176,15 +177,15 @@ export function ArchivedProjects() {
         setFiles((current) => current.filter((f) => f.fileId !== file.fileId))
       } catch (e) {
         if (e instanceof InsufficientRoleError) {
-          setActionError("Only project leads and above can restore a file.")
+          setActionError(t("org.archivedProjects.restoreFileForbidden"))
         } else {
-          setActionError(e instanceof Error ? e.message : "Couldn't restore that file.")
+          setActionError(errorText(e))
         }
       } finally {
         setRestoringId(null)
       }
     },
-    [restoringId, username],
+    [restoringId, username, t],
   )
 
   const projectColumns = useMemo<ColumnDef<CloudProjectSummary>[]>(
@@ -222,7 +223,7 @@ export function ArchivedProjects() {
         ),
         meta: { className: "w-[5.5rem]" },
         cell: ({ row }) => (
-          <div className="text-right tabular-nums text-muted-foreground">
+          <div className="text-end tabular-nums text-muted-foreground">
             {row.original.files?.length ?? 0}
           </div>
         ),
@@ -318,8 +319,8 @@ export function ArchivedProjects() {
             title={t("editor.navTitle.archivedProjects")}
             description={
               tab === "files"
-                ? "Files deleted from projects in this organization. Restore one to put it back in its project."
-                : "Projects you've archived. Restore one to bring it back to the active list."
+                ? t("org.archivedProjects.filesDescription")
+                : t("org.archivedProjects.projectsDescription")
             }
             inset={false}
           />

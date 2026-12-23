@@ -139,7 +139,7 @@ export function LanguageProfileSection({ value, targetLanguage, sampleTexts, can
     <SettingsGroup
       label={
         // AQU-2262: the card is one setting; its quiet "Saved" sits by its name.
-        <span className="flex items-center justify-between gap-4 pr-4">
+        <span className="flex items-center justify-between gap-4 pe-4">
           {t("bibleData.profile.title")}
           <SaveStatus id="languageProfile" className="font-normal" />
         </span>

@@ -56,6 +56,7 @@ import type { CellData } from "@/hooks/useCells"
 import { effectiveSourceText } from "@/lib/cell-text"
 import { isStructuralCell } from "@/lib/cells/structural"
 import { chapterLabelForCell } from "@/lib/export/chapter-scope"
+import { bibleStyleCss, type BibleStyle } from "@/lib/bible-style/style"
 import { blockClass, cellLines, escapeHtml, isTableRow, lineInlineHtml, createNoteCollector, type CellLine, type NoteCollector } from "@/lib/export/exporters/html-blocks"
 import { parseScriptureReference } from "@/lib/scripture-reference"
 import {
@@ -97,6 +98,11 @@ export interface HtmlExportOptions {
   embedded?: boolean
   /** Reading direction of the page; unset leaves it to the browser. */
   dir?: "rtl"
+  /** AQU-1138: the Bible stylesheet in force for this project — the
+   *  organization's house style with the project's own overrides already laid
+   *  over it (`resolveBibleStyle`). Absent, or carrying nothing but the page's
+   *  own typography, leaves the page exactly as it was. */
+  style?: BibleStyle | null
 }
 
 /** The "back to the index" link a zip's book page carries (AQU-2183). */
@@ -219,7 +225,7 @@ export function buildHtmlPage(cells: readonly HtmlExportCell[], opts: HtmlExport
   }
   if (!opts.embedded) parts.push(htmlExportFooter(opts, untranslated))
 
-  return htmlPageShell({ title, lang: opts.lang, dir: opts.dir, embedded: opts.embedded, body: parts.join("\n") })
+  return htmlPageShell({ title, lang: opts.lang, dir: opts.dir, embedded: opts.embedded, style: opts.style, body: parts.join("\n") })
 }
 
 /**
@@ -227,12 +233,23 @@ export function buildHtmlPage(cells: readonly HtmlExportCell[], opts: HtmlExport
  * Shared so a zip's index.html is the same page as the books beside it
  * (AQU-2183) — same stylesheet, same shell — rather than a second lookalike.
  */
-export function htmlPageShell(opts: { title: string; lang?: string | null; dir?: "rtl"; embedded?: boolean; body: string }): string {
+export function htmlPageShell(opts: {
+  title: string
+  lang?: string | null
+  dir?: "rtl"
+  embedded?: boolean
+  /** AQU-1138: the project's Bible stylesheet. Its rules are appended AFTER
+   *  the page's own, so they override what they name and nothing else; a style
+   *  with nothing to say appends nothing and the page is unchanged. */
+  style?: BibleStyle | null
+  body: string
+}): string {
   const lang = isLanguageTag(opts.lang) ? ` lang="${escapeHtml(opts.lang)}"` : ""
+  const house = bibleStyleCss(opts.style)
   return (
     `<!DOCTYPE html>\n<html${lang}${opts.dir ? ` dir="${opts.dir}"` : ""}>\n<head>\n<meta charset="utf-8">\n${opts.embedded ? `<base href="about:srcdoc">\n` : ""}` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">\n` +
-    `<title>${escapeHtml(opts.title)}</title>\n<style>\n${CSS}\n</style>\n</head>\n<body>\n<main>\n` +
+    `<title>${escapeHtml(opts.title)}</title>\n<style>\n${CSS}${house ? `\n${house}` : ""}\n</style>\n</head>\n<body>\n<main>\n` +
     opts.body +
     `\n</main>\n</body>\n</html>\n`
   )

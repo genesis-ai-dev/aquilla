@@ -28,6 +28,7 @@ import {
   type FastIsoFitResult,
   type FastNatFitResult,
 } from "@/lib/health/fastiso-worker-client"
+import { useT } from "@/lib/i18n/I18nProvider"
 import { fetchProjectValidatedCorpus } from "@/lib/health/fastiso-corpus"
 
 const SCORE_CHUNK_SIZE = 400
@@ -98,6 +99,10 @@ export function useFastIsoHealth(args: {
       workerRef.current = null
     }
   }, [])
+
+  // A ref, so that a language change does not run the checks again.
+  const t = useT()
+  const tRef = useRef(t)
 
   const getTokenRef = useRef(getToken)
   useEffect(() => {
@@ -216,6 +221,21 @@ export function useFastIsoHealth(args: {
     Map<string, { isoReport?: SpanAnomalyReport; natReport?: NatSpanReport; spans: HealthDisplaySpan[] }>
   >(new Map())
   const runGenRef = useRef(0)
+
+  // After a language change, write the titles on screen again from the reports.
+  useEffect(() => {
+    if (tRef.current === t) return
+    tRef.current = t
+    localizedCacheRef.current.clear()
+    setSpansByCellId((prev) => {
+      const next = new Map(prev)
+      for (const id of prev.keys()) {
+        const cell = cellById.get(id)
+        if (cell) next.set(id, mergeDualSpanReports(t, cell.translated, spanReports.get(id), natSpanReports.get(id)))
+      }
+      return next
+    })
+  }, [t, cellById, spanReports, natSpanReports])
 
   const canIso = isoPairs.length >= FASTISO_MIN_CORPUS_PAIRS
   const canNat = natTexts.length >= FASTNAT_MIN_CORPUS_LINES
@@ -350,7 +370,7 @@ export function useFastIsoHealth(args: {
           for (const item of locRes.reports) {
             const c = cellById.get(item.id)
             if (!c) continue
-            const spans = mergeDualSpanReports(c.translated, item.isoReport, item.natReport)
+            const spans = mergeDualSpanReports(tRef.current, c.translated, item.isoReport, item.natReport)
             const key = `${fitSig}|${c.id}|${textHash(c.original)}:${textHash(c.translated)}`
             localizedCacheRef.current.set(key, {
               isoReport: item.isoReport,
@@ -435,7 +455,7 @@ export function useFastIsoHealth(args: {
         .then((res) => {
           if (cancelled || res.reports.length === 0) return
           const rep = res.reports[0]
-          const spans = mergeDualSpanReports(cell.translated, rep.isoReport, rep.natReport)
+          const spans = mergeDualSpanReports(tRef.current, cell.translated, rep.isoReport, rep.natReport)
           localizedCacheRef.current.set(cacheKey, {
             isoReport: rep.isoReport,
             natReport: rep.natReport,

@@ -87,11 +87,11 @@ export function ImportOptionCard({
           <div className="flex items-center gap-1.5">
             <span className="text-sm font-medium leading-tight">{title}</span>
             {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
-            {badge && <span className="ml-auto shrink-0">{badge}</span>}
+            {badge && <span className="ms-auto shrink-0">{badge}</span>}
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{description}</p>
         </div>
-        {chevron && <ChevronRight className="mt-2 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+        {chevron && <ChevronRight className="mt-2 size-4 shrink-0 text-muted-foreground rtl:-scale-x-100" aria-hidden="true" />}
       </div>
       {/* Why it is greyed out, said once in the card where it is seen. */}
       {disabled && disabledTooltip && (

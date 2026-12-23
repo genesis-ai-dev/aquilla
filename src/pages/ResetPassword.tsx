@@ -1,3 +1,4 @@
+import { toast } from "@/components/ui/toast"
 import { SecurityCode } from "@/components/settings/AccountSecurity"
 import { passwordResetReturnTo } from "../../shared/password-reset-return-to"
 /**
@@ -17,10 +18,10 @@ import { passwordResetReturnTo } from "../../shared/password-reset-return-to"
  * Route roots use min-h-screen + document scroll (per scroll-model rule).
  */
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { useForm } from "@tanstack/react-form"
 import { z } from "zod"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { Check, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { AuthPage, AuthPanel } from "@/components/auth/AuthPage"
@@ -44,6 +45,7 @@ import {
 import {
   checkPasswordRequirements,
   passwordStrength,
+  PASSWORD_STRENGTH_LABEL,
 } from "@/components/git-import/FrontierSignupForm"
 import { isFieldInvalid } from "@/lib/forms/field-state"
 import { useSubmitError } from "@/lib/forms/submit-error"
@@ -56,9 +58,6 @@ import { useT } from "@/lib/i18n/I18nProvider"
 function PasswordChecklist({ password }: { password: string }) {
   const t = useT()
   const checks = checkPasswordRequirements(password, "")
-  // `strength` is an English word (weak/medium/strong) from shared scoring
-  // code — it is data, not UI copy, so only the "Strength:" label around it
-  // is translated (see auth.resetPassword.checklistStrengthPrefix context).
   const strength = passwordStrength(password)
   const hasTyped = password.length > 0
 
@@ -91,8 +90,8 @@ function PasswordChecklist({ password }: { password: string }) {
           <div className="h-1 w-full rounded bg-muted overflow-hidden">
             <div className={`h-full rounded transition-all ${strengthColor} ${strengthWidth}`} />
           </div>
-          <p className="text-[10px] text-muted-foreground capitalize">
-            {t("auth.resetPassword.checklistStrengthPrefix", { strength })}
+          <p className="text-[10px] text-muted-foreground">
+            {t("auth.resetPassword.checklistStrengthPrefix", { strength: t(PASSWORD_STRENGTH_LABEL[strength]) })}
           </p>
         </div>
       )}
@@ -215,9 +214,15 @@ function TokenExpiredView({ username, returnTo }: { username: string; returnTo?:
 // ---------------------------------------------------------------------------
 // Main reset form — shown when token is valid.
 // ---------------------------------------------------------------------------
-type VerifyState = "loading" | "valid" | "invalid" | "unavailable"
+type VerifyState = "completed" | "loading" | "valid" | "invalid" | "unavailable"
 
 export function ResetPassword() {
+  // A second reset link must start with an empty password and factor form.
+  const location = useLocation()
+  return <ResetForm key={location.key} />
+}
+
+function ResetForm() {
   const t = useT()
   const navigate = useNavigate()
   const { login } = useFrontierSession()
@@ -226,10 +231,16 @@ export function ResetPassword() {
   const token = searchParams.get("token") ?? ""
   const username = searchParams.get("username") ?? ""
   const returnTo = passwordResetReturnTo(searchParams.get("returnTo"))
-  // The first link of an account an organization created for this person
-  // (auth-worker routes/org-accounts.ts): there is no password to reset yet.
-  const firstPassword = searchParams.get("setup") === "1"
+  // Only a verified account setup link can skip the revocation warning.
+  const [firstPassword, setFirstPassword] = useState(false)
 
+  const [warn, setWarn] = useState(true)
+  const submitting = useRef(false)
+  const active = useRef(true)
+  useEffect(() => {
+    active.current = true
+    return () => { active.current = false }
+  }, [])
   const [factorCode,setFactorCode]=useState("")
   const [recovery,setRecovery]=useState(false)
   const [factorRequired,setFactorRequired]=useState(false)
@@ -245,17 +256,37 @@ export function ResetPassword() {
     defaultValues: { password: "" },
     validators: { onSubmit: passwordSchema },
     onSubmit: async ({ value }) => {
+      if (submitting.current) return
+      submitting.current = true
       clearSubmitError()
+      let result
       try {
-        if(factorRequired) await resetPassword(token, username, value.password, factorCode,recovery)
-        else await resetPassword(token, username, value.password)
-        await login(username, value.password)
-        navigate(returnTo ?? "/", { replace: true })
+        result = factorRequired
+          ? await resetPassword(token, username, value.password, factorCode, recovery)
+          : await resetPassword(token, username, value.password)
       } catch (err) {
-        if(err instanceof FrontierAuthError && err.status===403) setFactorRequired(true)
+        submitting.current = false
+        if (err instanceof FrontierAuthError && err.status === 400 && value.password.length <= 1024 && factorCode.length <= 64) {
+          setVerifyState("invalid")
+        }
+        if (err instanceof FrontierAuthError && err.status === 403) setFactorRequired(true)
         setSubmitError(
           err instanceof FrontierAuthError ? err.message : t("auth.resetPassword.failedToReset"),
         )
+        return
+      }
+      if (!active.current) return
+      const announce = !firstPassword || (result?.tokensRevoked ?? warn)
+      setWarn(announce)
+      if (announce) {
+        toast.add({ type: "success", title: t("auth.resetPassword.tokensRevoked") })
+      }
+      // The reset link is spent even if starting a new session fails.
+      try {
+        await login(username, value.password)
+        if (active.current) navigate(returnTo ?? "/", { replace: true })
+      } catch {
+        setVerifyState("completed")
       }
     },
   })
@@ -269,8 +300,11 @@ export function ResetPassword() {
     let cancelled = false
     setVerifyState("loading")
     void verifyResetToken(token, username).then(
-      () => {
-        if (!cancelled) setVerifyState("valid")
+      result => {
+        if (cancelled) return
+        setFirstPassword(result?.setup === true)
+        setWarn(!result?.setup || !!result.hasActiveTokens)
+        setVerifyState("valid")
       },
       (error: unknown) => {
         if (!cancelled) setVerifyState(error instanceof FrontierAuthError && error.status === 400 ? "invalid" : "unavailable")
@@ -285,7 +319,8 @@ export function ResetPassword() {
     <AuthPage>
       <AuthPanel>
         <CardHeader>
-          <CardTitle role="heading" aria-level={1}>{t(firstPassword ? "auth.resetPassword.setupTitle" : "auth.resetPassword.title")}</CardTitle>
+          <CardTitle role="heading" aria-level={1}>{verifyState === "completed" ? t("auth.resetPassword.saved") :
+            t(firstPassword ? "auth.resetPassword.setupTitle" : "auth.resetPassword.title")}</CardTitle>
           {username && (
             <p className="text-sm text-muted-foreground">
               {t("auth.resetPassword.accountPrefix")}{" "}
@@ -295,6 +330,15 @@ export function ResetPassword() {
         </CardHeader>
         <CardContent className="flex flex-col gap-6">
 
+          {verifyState === "completed" && (
+            <div role="status" className="flex flex-col gap-3">
+              {warn && <p>{t("auth.resetPassword.tokensRevoked")}</p>}
+              <p>{t("auth.resetPassword.loginAgain")}</p>
+              <Button render={<Link replace to={returnTo ? `/login?reauth=1&next=${encodeURIComponent(returnTo)}` : "/login?reauth=1"} />}>
+                {t("auth.login.submitDefault")}
+              </Button>
+            </div>
+          )}
           {verifyState === "loading" && (
             <p className="text-center text-sm text-muted-foreground">
               {t("auth.resetPassword.verifyingLink")}
@@ -305,7 +349,10 @@ export function ResetPassword() {
             <p role="alert">{t("auth.resetPassword.networkRetry")}</p>
             <Button onClick={() => setVerifyRevision(n => n + 1)}>{t("common.retry")}</Button>
           </div>}
-        {verifyState === "invalid" && <TokenExpiredView username={username} returnTo={returnTo} />}
+          {verifyState === "invalid" && <>
+            {submitError && <FieldError>{submitError}</FieldError>}
+            <TokenExpiredView username={username} returnTo={returnTo} />
+          </>}
 
           {verifyState === "valid" && (
             <form
@@ -316,6 +363,9 @@ export function ResetPassword() {
               }}
               className="flex flex-col gap-4"
             >
+              {warn && (
+                <p className="text-sm text-muted-foreground">{t("auth.resetPassword.tokenWarning")}</p>
+              )}
               <FieldGroup>
                 <form.Field
                   name="password"

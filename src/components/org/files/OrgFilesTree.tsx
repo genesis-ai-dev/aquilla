@@ -315,12 +315,12 @@ export function OrgFilesTree({
                     onClick={() => {
                       if (!wasDragged()) onToggleFolder(node.id)
                     }}
-                    className="flex min-h-10 min-w-0 items-center gap-2 rounded px-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-h-10 min-w-0 items-center gap-2 rounded px-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <ChevronRight
                       className={cn(
                         "size-3.5 shrink-0 text-muted-foreground transition-transform",
-                        isOpen && "rotate-90",
+                        isOpen ? "rotate-90" : "rtl:rotate-180",
                       )}
                       aria-hidden
                     />
@@ -336,12 +336,12 @@ export function OrgFilesTree({
                     onClick={() => {
                       if (!wasDragged()) onToggleFile(node.id)
                     }}
-                    className="flex min-h-10 min-w-0 items-center gap-2 rounded px-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-h-10 min-w-0 items-center gap-2 rounded px-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <ChevronRight
                       className={cn(
                         "size-3.5 shrink-0 text-muted-foreground transition-transform",
-                        isFileExpanded && "rotate-90",
+                        isFileExpanded ? "rotate-90" : "rtl:rotate-180",
                       )}
                       aria-hidden
                     />
@@ -429,7 +429,7 @@ export function OrgFilesTree({
                 />
 
                 {node.kind === "file" && (
-                  <span className="hidden min-w-20 shrink-0 text-right text-[13px] text-muted-foreground sm:inline">
+                  <span className="hidden min-w-20 shrink-0 text-end text-[13px] text-muted-foreground sm:inline">
                     {formatRelativeTime(node.updatedAt, locale)}
                   </span>
                 )}

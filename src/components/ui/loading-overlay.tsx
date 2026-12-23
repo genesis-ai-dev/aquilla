@@ -1,74 +1,112 @@
-import { useEffect, useRef, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 
 import { cn } from "@/lib/utils"
-import { LoadingCursor, LoadingCursorLabel } from "@/components/ui/loading-cursor"
+import { LoadingCursor } from "@/components/ui/loading-cursor"
+import { useT } from "@/lib/i18n/I18nProvider"
+
+/** A label that already ends in dots ("Loading…") must not get them twice. */
+const withoutDots = (label: string) => label.replace(/\s*(…|\.{3})\s*$/, "")
+
+/**
+ * The loading line: "Loading project… ▌". Every loading state draws this one,
+ * at one size, and a page draws it 24px in from the top-left of the main card.
+ * Opening a project goes through several of them (the route's code, the
+ * project, the file): same corner, same size, only the words change. The
+ * corner itself moves once, when the file's tabs and wider sidebar arrive.
+ */
+function LoadingLine({ label, detail, className }: { label: string; detail?: ReactNode; className?: string }) {
+  return (
+    <div data-slot="loading-line" className={cn("p-6 text-sm text-muted-foreground", className)}>
+      <span className="inline-flex items-center gap-1.5">
+        <span>{withoutDots(label)}…{detail}</span>
+        <LoadingCursor />
+      </span>
+    </div>
+  )
+}
 
 type LoadingTemplateProps = Omit<React.ComponentProps<"div">, "children"> & {
   label?: string
-  children: ReactNode
-  templateClassName?: string
   statusDetail?: ReactNode
+  /** Only for a region whose container already insets its content: "p-0". */
+  lineClassName?: string
 }
 
 /**
- * Container-safe loading boundary for first-data transitions.
- *
- * The child is a non-interactive template of the destination: one cursor
- * where its content will start, which prints this boundary's label
- * ("Loading project… ▌"). No pill, no scrim. Assistive technology receives
- * one concise live status instead of every decorative element.
+ * Container-safe loading boundary for first-data transitions: the loading line
+ * at the top of the region, and one concise live status for assistive
+ * technology. No pill, no scrim.
  */
 function LoadingTemplate({
-  label = "Loading",
-  children,
+  label: labelProp,
   className,
-  templateClassName,
   statusDetail,
+  lineClassName,
   ...props
 }: LoadingTemplateProps) {
+  const t = useT()
+  const label = labelProp ?? t("common.loadingSpinner")
   return (
     <div
       role="status"
       aria-busy="true"
-      aria-label={label}
+      aria-label={withoutDots(label)}
       aria-live="polite"
-      className={cn("relative w-full overflow-hidden", className)}
+      className={cn("w-full overflow-hidden", className)}
       {...props}
     >
-      <div
-        inert
-        aria-hidden="true"
-        className={cn(
-          "pointer-events-none h-full select-none",
-          templateClassName,
-        )}
-      >
-        <LoadingCursorLabel label={label} detail={statusDetail} fallbackClassName="absolute left-6 top-5">
-          {children}
-        </LoadingCursorLabel>
+      <div inert aria-hidden="true" className="pointer-events-none select-none">
+        <LoadingLine label={label} detail={statusDetail} className={lineClassName} />
       </div>
     </div>
   )
 }
 
+/** Where the main card is, for a layer that has to sit exactly over it. */
+function mainCardRect(): { top: number; left: number; width: number; height: number } | null {
+  const rect = document.querySelector("[data-slot='app-shell-main']")?.getBoundingClientRect()
+  if (!rect || rect.width === 0) return null
+  return { top: rect.top, left: rect.left, width: rect.width, height: rect.height }
+}
+
 /**
  * Viewport-blocking overlay for in-flight route transitions (AQU-737).
  *
- * Unlike LoadingTemplate — whose scrim is pointer-transparent because the
- * template beneath it is already inert — this overlay portals to <body> and
- * swallows pointer input for the whole display area, so no other control can
- * be activated while the destination chunk/data loads. Render it only while
- * the transition is actually pending; it carries no timer of its own.
+ * This overlay portals to <body> and swallows pointer input for the whole
+ * display area, so no other control can be activated while the destination
+ * chunk/data loads. Render it only while the transition is actually pending;
+ * it carries no timer of its own.
+ *
+ * What it shows: the main card emptied, with the loading line where the next
+ * screen will draw its own. The sidebar and header stay as they are. The line
+ * is never printed over the page being left. The input block starts at once;
+ * the emptied card fades in a moment later, so a fast open does not flash it.
  */
 function BlockingLoadingOverlay({
-  label = "Loading",
+  label: labelProp,
   className,
   ...props
 }: Omit<React.ComponentProps<"div">, "children"> & {
   label?: string
 }) {
+  const t = useT()
+  const label = labelProp ?? t("common.loadingSpinner")
   const ref = useRef<HTMLDivElement>(null)
+  const [card, setCard] = useState(mainCardRect)
+  useEffect(() => {
+    // The card itself is watched too: a window resize that hides the sidebar
+    // reaches here before the shell has moved the card.
+    const measure = () => setCard(mainCardRect())
+    window.addEventListener("resize", measure)
+    const main = document.querySelector("[data-slot='app-shell-main']")
+    const observer = main && typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null
+    if (main) observer?.observe(main)
+    return () => {
+      window.removeEventListener("resize", measure)
+      observer?.disconnect()
+    }
+  }, [])
   // AQU-1332: pointer input is already swallowed by the scrim, but keyboard
   // focus, screen readers, and DOM-driven agents could still reach every
   // control on the source screen React keeps mounted during the transition —
@@ -94,16 +132,14 @@ function BlockingLoadingOverlay({
       aria-busy="true"
       aria-label={label}
       aria-live="polite"
-      className={cn(
-        "fixed inset-0 z-50 flex items-center justify-center bg-background/20",
-        className,
-      )}
+      className={cn("fixed inset-0 z-50", className)}
       {...props}
     >
-      <div className="absolute left-6 top-5 text-sm">
-        <LoadingCursorLabel label={label}>
-          <LoadingCursor />
-        </LoadingCursorLabel>
+      <div
+        className={cn("absolute overflow-hidden bg-background animate-loading-cover", card ? "rounded-xl" : "inset-0")}
+        style={card ?? undefined}
+      >
+        <LoadingLine label={label} />
       </div>
     </div>,
     document.body,
@@ -117,23 +153,25 @@ function BlockingLoadingOverlay({
  * a blank screen without guessing at labels or values.
  */
 function LoadingOverlay({
-  label = "Loading",
-  children,
+  label,
   className,
   ...props
 }: Omit<React.ComponentProps<"div">, "children"> & {
   label?: string
-  children?: ReactNode
 }) {
+  const t = useT()
+  const text = label ?? t("common.loading")
   return (
-    <LoadingTemplate
-      label={label}
-      className={cn("h-full min-h-screen", className)}
-      templateClassName="min-h-screen"
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label={withoutDots(text)}
+      aria-live="polite"
+      className={cn("h-full min-h-screen w-full overflow-hidden", className)}
       {...props}
     >
-      {children ?? <NeutralLoadingTemplate />}
-    </LoadingTemplate>
+      <NeutralLoadingTemplate label={text} />
+    </div>
   )
 }
 
@@ -142,56 +180,34 @@ function LoadingOverlay({
  * communicates shape and activity without fabricating route-specific data.
  */
 function LoadingPanel({
-  label = "Loading",
+  label,
   className,
   ...props
-}: Omit<React.ComponentProps<"div">, "children"> & {
-  label?: string
-}) {
-  return (
-    <LoadingTemplate
-      label={label}
-      className={cn("h-full min-h-64", className)}
-      templateClassName="min-h-64"
-      {...props}
-    >
-      <div
-        data-testid="loading-panel-template"
-        className="flex min-h-64 flex-col gap-5 p-6"
-      >
-        <LoadingCursor className="text-xl" />
-      </div>
-    </LoadingTemplate>
-  )
+}: LoadingTemplateProps) {
+  const t = useT()
+  return <LoadingTemplate label={label ?? t("common.loading")} className={cn("h-full min-h-64", className)} {...props} />
 }
 
 /**
- * Route-agnostic fallback for lazy chunks. It deliberately contains no labels
- * or values: those belong to the route and must not be invented while its
- * module or data is unresolved.
+ * Route-agnostic fallback for lazy chunks: the app's empty frame, with the
+ * loading line in its card. The sidebar and header are left blank, because what
+ * belongs there is the route's and must not be invented while its module or
+ * data is unresolved.
  */
-function NeutralLoadingTemplate() {
+function NeutralLoadingTemplate({ label }: { label: string }) {
   return (
-    <div data-testid="loading-neutral-template" className="flex min-h-screen bg-sidebar">
-      <aside className="hidden w-56 shrink-0 flex-col p-3 sm:flex">
-        <div className="flex h-8 items-center px-2">
-          <LoadingCursor plain />
-        </div>
-      </aside>
+    <div data-testid="loading-neutral-template" inert aria-hidden="true" className="flex min-h-screen select-none bg-sidebar">
+      <aside className="hidden w-56 shrink-0 sm:block" />
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-[52px] shrink-0 items-center px-4">
-          <LoadingCursor plain />
-        </div>
+        <div className="h-[52px] shrink-0" />
         {/* Same insets as AppShell's main card (no top margin), so the card
             does not drop 8px when the real shell replaces this one. */}
-        <div className="mx-2 mb-2 flex min-h-0 flex-1 flex-col rounded-xl border bg-background">
-          <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
-            <LoadingCursor className="text-xl" />
-          </div>
+        <div className="mx-2 mb-2 min-h-0 flex-1 rounded-xl border bg-background">
+          <LoadingLine label={label} />
         </div>
       </div>
     </div>
   )
 }
 
-export { BlockingLoadingOverlay, LoadingOverlay, LoadingPanel, LoadingTemplate }
+export { BlockingLoadingOverlay, LoadingLine, LoadingOverlay, LoadingPanel, LoadingTemplate }

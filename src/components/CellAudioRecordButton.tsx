@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { Popover, PopoverContent, PopoverDescription, PopoverTitle } from "@/components/ui/popover"
 import { useT } from "@/lib/i18n/I18nProvider"
+import type { MessageKey } from "@/lib/i18n/messages/en"
 
 interface Props {
   onOpenRecording: () => void
@@ -18,14 +19,15 @@ interface Props {
   micDenied?: boolean
 }
 
-export function getUnsupportedReason(): string | null {
-  if (typeof navigator === "undefined" || typeof window === "undefined") return "Browser API unavailable"
-  if (typeof MediaRecorder === "undefined") return "MediaRecorder not supported in this browser"
+/** The message saying why this browser cannot record, or null when it can. */
+export function getUnsupportedReason(): MessageKey | null {
+  if (typeof navigator === "undefined" || typeof window === "undefined") return "editor.audio.unavailableNoBrowser"
+  if (typeof MediaRecorder === "undefined") return "editor.audio.unavailableNoRecorder"
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     // On Tauri/WKWebView this usually means NSMicrophoneUsageDescription is
     // missing from Info.plist, or the webview is running in an insecure
     // context. We render the button anyway so the state is discoverable.
-    return "Microphone API not exposed — this can happen in Tauri without mic entitlement, or in non-HTTPS contexts"
+    return "editor.audio.unavailableNoMicrophone"
   }
   return null
 }
@@ -36,12 +38,10 @@ export function CellAudioRecordButton({ onOpenRecording, disabled, micDenied }: 
   const helpAnchorRef = useRef<HTMLSpanElement>(null)
   const unsupportedReason = getUnsupportedReason()
   const blocked = disabled || unsupportedReason !== null || micDenied
-  // `unsupportedReason` is a browser-capability diagnostic produced outside any
-  // component, so it stays English (AQU-510) — only the frame around it is keyed.
   const tooltip = micDenied
     ? t("editor.audio.micBlockedTooltip")
     : unsupportedReason
-      ? `Recording unavailable — ${unsupportedReason}`
+      ? t(unsupportedReason)
       : disabled
         ? t("editor.audio.recordingDisabled")
         : t("editor.audio.record")

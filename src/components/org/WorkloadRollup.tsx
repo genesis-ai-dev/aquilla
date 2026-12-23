@@ -4,6 +4,7 @@ import { Section } from "@/components/ui/page"
 import { Badge } from "@/components/ui/badge"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { UserChip } from "@/components/UserChip"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 import { ProjectDeadlineStatuses } from "@/components/ProjectStatus"
@@ -11,7 +12,7 @@ import { deadlineStatus } from "@/lib/frontier/portfolio-metrics"
 import { fmtDeadlineDate, fmtShortCalendarDate } from "@/lib/format-date"
 import { progressPercent } from "@/lib/progress/progress-percent"
 import { PROGRESS_BG } from "@/lib/progress/progress-palette"
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import {
   compareValidationBehind,
   isValidationRow,
@@ -78,6 +79,7 @@ export function WorkloadRollup({
 }) {
   const t = useT()
   const { locale } = useI18n()
+  const format = useFormat()
   const progressLines = useValidationProgressLines()
   const [rows, setRows] = useState<OrgWorkloadAssignment[] | null>(null)
   /**
@@ -131,7 +133,7 @@ export function WorkloadRollup({
       // so a refetch would exclude it anyway; drop it locally for instant feedback.
       setRows((prev) => (prev ? prev.filter((r) => r.assignmentId !== a.assignmentId) : prev))
     } catch (e) {
-      setRemoveError(e instanceof Error ? e.message : String(e))
+      setRemoveError(errorText(e))
     } finally {
       setRemovingId(null)
     }
@@ -244,7 +246,7 @@ export function WorkloadRollup({
                 <p className="text-sm font-semibold tabular-nums">
                   {a.cellsDone}/{a.cellsTotal}
                 </p>
-                <p className="text-xs text-muted-foreground tabular-nums">{pct}%</p>
+                <p className="text-xs text-muted-foreground tabular-nums">{format.percent(pct / 100)}</p>
               </div>
               {removeButton(a)}
             </div>

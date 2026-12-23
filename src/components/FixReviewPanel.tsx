@@ -58,7 +58,7 @@ export function FixReviewPanel({ open, rule, proposal, onClose, onApply, onAmend
 
   return (
     <Sheet open={open} onOpenChange={(v) => { if (!v) handleClose() }}>
-      <SheetContent side="right" className="w-[520px] max-w-[90vw] sm:max-w-[520px]">
+      <SheetContent side="end" className="w-[520px] max-w-[90vw] sm:max-w-[520px]">
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2">
             <span>{rule.name}</span>

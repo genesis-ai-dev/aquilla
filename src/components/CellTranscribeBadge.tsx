@@ -18,6 +18,7 @@ import {
 import { categorizeAiError } from "@/lib/audio/ai-error"
 import { CellAiStatusPopover, type AiStatusAction } from "./CellAiStatusPopover"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 
 interface Props {
   audioId: string | undefined
@@ -38,6 +39,7 @@ const PILL = "h-5 gap-1 px-1.5 py-0 text-[10px]"
 
 export function CellTranscribeBadge({ audioId, hasTimings: _hasTimings, onJumpToTranscript, onRetry, onChangeModel }: Props) {
   const t = useT()
+  const format = useFormat()
   const status = useTranscribeStatus(audioId)
   const [flashedDone, setFlashedDone] = useState<TranscribeStatus & { kind: "done" } | null>(null)
   const lastSeenKindRef = useRef<TranscribeStatus["kind"]>("idle")
@@ -61,13 +63,13 @@ export function CellTranscribeBadge({ audioId, hasTimings: _hasTimings, onJumpTo
   if (!audioId) return null
 
   if (flashedDone) {
-    const secs = (flashedDone.durationMs / 1000).toFixed(1)
+    const secs = format.number(flashedDone.durationMs / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
     const words = t("terminology.candidates.ngramLength", { count: flashedDone.wordCount })
     const said = t("workspace.transcribeBadge.doneTooltip", { words, secs })
     const pill = (
       <>
         <CheckCircle2 className="h-2.5 w-2.5" />
-        <span className="tabular-nums">{flashedDone.wordCount}w</span>
+        <span className="tabular-nums">{t("workspace.transcribeBadge.wordCountShort", { count: flashedDone.wordCount })}</span>
       </>
     )
     const pillClass = cn(badgeVariants({ variant: "secondary" }), PILL, "text-emerald-700 dark:text-emerald-400")
@@ -98,7 +100,7 @@ export function CellTranscribeBadge({ audioId, hasTimings: _hasTimings, onJumpTo
           className={cn(PILL, "text-amber-700 dark:text-amber-300")}
         >
           {pct != null ? <Download className="h-2.5 w-2.5" /> : <Spinner className="size-2.5" />}
-          {pct != null ? <span className="tabular-nums">{pct}%</span> : <span>{t("workspace.transcribeBadge.loadShort")}</span>}
+          {pct != null ? <span className="tabular-nums">{format.percent(pct / 100)}</span> : <span>{t("workspace.transcribeBadge.loadShort")}</span>}
         </Badge>
       </NoteOnClick>
     )
@@ -141,7 +143,7 @@ export function CellTranscribeBadge({ audioId, hasTimings: _hasTimings, onJumpTo
     const dismiss = () => { if (audioId) clearTranscribeStatus(audioId) }
     const actions: AiStatusAction[] = []
     if (onRetry) {
-      actions.push({ label: "Retry", primary: true, onClick: () => { dismiss(); onRetry() } })
+      actions.push({ label: t("common.retry"), primary: true, onClick: () => { dismiss(); onRetry() } })
     }
     if (onChangeModel && error.category === "transcription-model-unavailable") {
       actions.push({ label: t("workspace.transcribeBadge.changeModel"), onClick: () => { dismiss(); onChangeModel() } })

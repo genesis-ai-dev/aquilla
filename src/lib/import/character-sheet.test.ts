@@ -21,6 +21,7 @@ import {
   planCharacterAssignments,
   MATCH_TOLERANCE_MS,
   type CharacterSheetColumns,
+  type CharacterRow,
 } from "./character-sheet"
 import { parseXlsxToSheets } from "@/lib/parsers/spreadsheet"
 
@@ -501,5 +502,229 @@ describe("a sheet whose times are video timecode, read at its frame rate (AQU-21
     expect(p.timecode).toEqual({ rows: 7, frameRate: null })
     expect(p.assignments).toEqual([])
     expect(p.unmatchedRows).toHaveLength(7)
+  })
+})
+
+describe("two lines that start at the same moment", () => {
+  const both = [
+    { id: "c1", startTime: 10, original: "We're back." },
+    { id: "c2", startTime: 10, original: "Breathe." },
+  ]
+  const at10 = (over: Partial<CharacterRow>): CharacterRow =>
+    ({ rowNumber: 2, castName: "", startSec: 10, text: "", ...over }) as CharacterRow
+
+  it("gives the character to the line with the row's words when the other row has none", () => {
+    const p = planCharacterAssignments({
+      rows: [at10({ text: "We're back." }), at10({ rowNumber: 3, castName: "NATHANAEL", text: "Breathe." })],
+      cells: both,
+    })
+    expect(p.assignments.map((a) => [a.cellId, a.castName])).toEqual([["c2", "NATHANAEL"]])
+    expect(p.blankRows).toBe(1)
+  })
+
+  it("holds the first line for a row with no character when the next row's words were edited, or the sheet has none", () => {
+    for (const [first, second] of [["We're back.", "Breathe now."], ["", ""]]) {
+      const p = planCharacterAssignments({
+        rows: [at10({ text: first }), at10({ rowNumber: 3, castName: "NATHANAEL", text: second })],
+        cells: both,
+      })
+      expect(p.assignments.map((a) => a.cellId)).toEqual(["c2"])
+    }
+  })
+
+  it("never lets a row with no character take the only line another row fits", () => {
+    for (const text of ["SCREEN TEXT", ""]) {
+      const p = planCharacterAssignments({
+        rows: [at10({ text }), at10({ rowNumber: 3, castName: "NATHANAEL", text: text && "Breathe." })],
+        cells: [both[1]],
+      })
+      expect(p.assignments.map((a) => a.cellId)).toEqual(["c2"])
+      expect(p.unmatchedRows).toEqual([])
+    }
+  })
+
+  it("keeps its own line when a named row 84 ms later has a line of its own", () => {
+    const p = planCharacterAssignments({
+      rows: [
+        at10({}),
+        at10({ rowNumber: 3, castName: "ANNA" }),
+        at10({ rowNumber: 4, castName: "MARY", startSec: 10.084 }),
+      ],
+      cells: [...both, { id: "c3", startTime: 10.084 }],
+    })
+    expect(p.assignments.map((a) => [a.cellId, a.castName])).toEqual([["c2", "ANNA"], ["c3", "MARY"]])
+  })
+
+  it("never takes a line a named row at that moment needs", () => {
+    for (const words of [["Hello.", "We're back.", "Breathe."], ["", "We're back.", "Breathe."], ["", "", ""], ["We're back.", "We're back.", "Breathe."]]) {
+      const p = planCharacterAssignments({
+        rows: [
+          at10({ rowNumber: 2, text: words[0] }),
+          at10({ rowNumber: 3, castName: "ANNA", text: words[1] }),
+          at10({ rowNumber: 4, castName: "NATHANAEL", text: words[2] }),
+        ],
+        cells: both,
+      })
+      expect(p.assignments.map((a) => [a.cellId, a.castName])).toEqual([["c1", "ANNA"], ["c2", "NATHANAEL"]])
+      expect(p.unmatchedRows).toEqual([])
+    }
+  })
+
+  it("does not put a neighbour's character on the line of a row with none, by position", () => {
+    const row = (rowNumber: number, castName: string, startSec: number) => ({ rowNumber, castName, startSec, text: "" }) as CharacterRow
+    const p = planCharacterAssignments({
+      rows: [row(2, "PETER", 10), row(3, "", 20), row(4, "MARY", 30), row(5, "PETER", 40)],
+      cells: [{ id: "a", startTime: 10 }, { id: "b", startTime: 20 }, { id: "d", startTime: 40 }],
+    })
+    expect(p.assignments.map((a) => a.cellId)).toEqual(["a", "d"])
+    expect(p.unmatchedRows).toEqual([4])
+  })
+
+  it("does not put a neighbour's character on the line of a row with none, by the words", () => {
+    const row = (rowNumber: number, castName: string, text: string) => ({ rowNumber, castName, text }) as CharacterRow
+    const p = planCharacterAssignments({
+      rows: [row(2, "PETER", "Look."), row(3, "", "Yes."), row(4, "MARY", "Yes."), row(5, "PETER", "Come.")],
+      cells: [["a", "Look."], ["b", "Yes."], ["c", "Yes."], ["d", "Come."]].map(([id, original], i) => ({ id, original, startTime: 100 + i * 10 })),
+    })
+    expect(p.assignments.map((a) => [a.cellId, a.castName])).toEqual([["a", "PETER"], ["c", "MARY"], ["d", "PETER"]])
+  })
+
+  it("does not put a neighbour's character on that row's line when the line's words were edited", () => {
+    const row = (rowNumber: number, castName: string, startSec: number, text: string) => ({ rowNumber, castName, startSec, text }) as CharacterRow
+    const byPosition = planCharacterAssignments({
+      rows: [row(2, "PETER", 10, "Look."), row(3, "", 20, "Hi there."), row(4, "MARY", 30, "Where?"), row(5, "PETER", 40, "Come.")],
+      cells: [{ id: "a", startTime: 10, original: "Look." }, { id: "b", startTime: 20, original: "Hi." }, { id: "d", startTime: 40, original: "Come." }],
+    })
+    expect(byPosition.assignments.map((a) => a.cellId)).toEqual(["a", "d"])
+    const together = planCharacterAssignments({
+      rows: [at10({ text: "We are back." }), at10({ rowNumber: 3, castName: "NATHANAEL", text: "Breathe now." })],
+      cells: both,
+    })
+    expect(together.assignments.map((a) => a.cellId)).toEqual(["c2"])
+  })
+
+  it("lets a named row have the only line with its words, and a line a frame or two away", () => {
+    const row = (rowNumber: number, castName: string, startSec: number | undefined, text: string) => ({ rowNumber, castName, startSec, text }) as CharacterRow
+    expect(planCharacterAssignments({
+      rows: [row(2, "PETER", undefined, "Look."), row(3, "", undefined, "Yes."), row(4, "MARY", undefined, "Yes."), row(5, "PETER", undefined, "Come.")],
+      cells: ["Look.", "Yes.", "Come."].map((original, i) => ({ id: `c${i}`, startTime: 100 + i, original })),
+    }).assignments.map((a) => [a.cellId, a.castName])).toEqual([["c0", "PETER"], ["c1", "MARY"], ["c2", "PETER"]])
+    expect(planCharacterAssignments({
+      rows: [row(2, "PETER", 10, ""), row(3, "", 20.001, ""), row(4, "MARY", 20.085, ""), row(5, "PETER", 40, "")],
+      cells: [{ id: "a", startTime: 10 }, { id: "b", startTime: 20.001 }, { id: "d", startTime: 40 }],
+    }).assignments.map((a) => [a.cellId, a.castName])).toEqual([["a", "PETER"], ["b", "MARY"], ["d", "PETER"]])
+  })
+
+  it("places a row's own words first when the sheet's order differs from the file's", () => {
+    const p = planCharacterAssignments({
+      rows: [at10({ castName: "NATHANAEL", text: "Breathe now." }), at10({ rowNumber: 3, castName: "ANNA", text: "We're back." })],
+      cells: both,
+    })
+    expect(p.assignments.map((a) => [a.cellId, a.castName])).toEqual([["c2", "NATHANAEL"], ["c1", "ANNA"]])
+  })
+
+  it("still assigns by time when the sheet carries no words", () => {
+    const p = planCharacterAssignments({
+      rows: [at10({ castName: "ANNA" }), at10({ rowNumber: 3, castName: "NATHANAEL" })],
+      cells: both,
+    })
+    expect(p.assignments.map((a) => a.cellId)).toEqual(["c1", "c2"])
+  })
+})
+
+// ── A sheet whose clock times are frame numbers written as hundredths ─────
+// The Chosen 603-605 (2026-12-22): the subtitle file and its character sheet
+// carry the same mistake. The subtitle import corrects its half, and the sheet
+// must then still fit the corrected lines, by time and not only by words.
+describe("a sheet whose times are frames written as hundredths", () => {
+  const HEAD = ["ID", "startTime", "Character Label"]
+  const cols = guessCharacterColumns(HEAD)!
+  // Forty lines across most of an hour, so 24 and 23.976 come apart.
+  const times = Array.from({ length: 40 }, (_, i) => ({ whole: 51 + i * 88, frame: (i * 7 + 3) % 24 }))
+  const written = ({ whole, frame }: { whole: number; frame: number }) =>
+    `00:${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}.${String(frame * 10).padStart(3, "0")}`
+  const sheet = readCharacterRows([HEAD, ...times.map((t, i) => [String(i + 1), written(t), `PERSON ${i} (ON)`])], cols)
+  const cells = (at: (t: { whole: number; frame: number }) => number) =>
+    times.map((t, i) => ({ id: `c${i}`, startTime: at(t) }))
+  const inOrder = times.map((_, i) => `c${i}`)
+
+  it.each([["24", 24], ["23.976", 24000 / 1001]] as const)(
+    "fits the lines once they are corrected at %s",
+    (label, fps) => {
+      const p = planCharacterAssignments({ rows: sheet, cells: cells((t) => (t.whole * 24 + t.frame) / fps) })
+      expect(p.unmatchedRows).toEqual([])
+      expect(p.assignments.map((a) => a.cellId)).toEqual(inOrder)
+      expect(p.timecode).toEqual({ rows: 40, frameRate: label })
+    },
+  )
+
+  it("still fits lines whose times were kept as written", () => {
+    const p = planCharacterAssignments({ rows: sheet, cells: cells((t) => t.whole + t.frame / 100) })
+    expect(p.unmatchedRows).toEqual([])
+    expect(p.assignments.map((a) => a.cellId)).toEqual(inOrder)
+    expect(p.timecode).toBeUndefined()
+  })
+
+  it("keeps a row someone already corrected by hand", () => {
+    const at = (t: { whole: number; frame: number }) => (t.whole * 24 + t.frame) / 24
+    const mixed = sheet.map((row, i) => (i === 5 ? { ...row, startSec: at(times[5]) } : row))
+    expect(mixed[5].startSec! % 1).toBeGreaterThan(0.29)
+    const p = planCharacterAssignments({ rows: mixed, cells: cells(at) })
+    expect(p.unmatchedRows).toEqual([])
+    expect(p.assignments.map((a) => a.cellId)).toEqual(inOrder)
+  })
+
+  it("keeps a corrected row whose true time looks like a frame number itself", () => {
+    // Frame 6 at 24 is really .250, which reads as a frame 25 that 24 never has.
+    const at = (t: { whole: number; frame: number }) => (t.whole * 24 + t.frame) / 24
+    const i = times.findIndex((t) => t.frame === 6)
+    expect(i).toBeGreaterThan(-1)
+    const p = planCharacterAssignments({
+      rows: sheet.map((row, j) => (j === i ? { ...row, startSec: at(times[i]) } : row)),
+      cells: cells(at),
+    })
+    expect(p.unmatchedRows).toEqual([])
+    expect(p.assignments.map((a) => a.cellId)).toEqual(inOrder)
+    expect(p.timecode?.frameRate).toBe("24")
+  })
+
+  it("fits a short file too", () => {
+    const p = planCharacterAssignments({
+      rows: sheet.slice(0, 6),
+      cells: cells((t) => (t.whole * 24 + t.frame) / 24).slice(0, 6),
+    })
+    expect(p.unmatchedRows).toEqual([])
+    expect(p.timecode).toEqual({ rows: 6, frameRate: "24" })
+  })
+
+  it("keeps real times that only look like frames when they fit as written", () => {
+    // Every line really starts at .200. Two sit off the file by 84 ms, which
+    // no frame rate explains better.
+    const rows = times.map((t, i) => ({ ...sheet[i], startSec: t.whole + 0.2 }))
+    const p = planCharacterAssignments({
+      rows,
+      cells: times.map((t, i) => ({ id: `c${i}`, startTime: t.whole + 0.2 + (i === 9 || i === 20 ? 0.084 : 0) })),
+    })
+    expect(p.timecode).toBeUndefined()
+    expect(p.assignments.filter((a) => a.cellId !== "c9" && a.cellId !== "c20")).toHaveLength(38)
+  })
+
+  it("prefers the times as written when a rate would fit over half, but fewer", () => {
+    // Frame 0 and 1 read almost the same either way, so 24 fits these rows
+    // too; the two later frames only fit as written.
+    const near = times.map((t, i) => ({ whole: t.whole, frame: i < 4 ? 20 : i % 2 }))
+    const rows = near.map((t, i) => ({ ...sheet[i], startSec: t.whole + t.frame / 100 }))
+    const p = planCharacterAssignments({
+      rows,
+      cells: near.map((t, i) => ({ id: `c${i}`, startTime: t.whole + t.frame / 100 + (i === 30 ? 0.03 : 0) })),
+    })
+    expect(p.timecode).toBeUndefined()
+    expect(p.assignments.slice(0, 4).map((a) => a.cellId)).toEqual(["c0", "c1", "c2", "c3"])
+  })
+
+  it("is still refused by a file it does not belong to", () => {
+    const p = planCharacterAssignments({ rows: sheet, cells: cells((t) => t.whole + 40) })
+    expect(p.unmatchedRows).toHaveLength(40)
+    expect(p.timecode).toBeUndefined()
   })
 })

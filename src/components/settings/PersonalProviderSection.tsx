@@ -39,7 +39,7 @@ import {
 } from "@/lib/store/user-provider-override"
 
 const formSchema = z.object({
-  endpoint: requiredString("Endpoint URL"),
+  endpoint: requiredString("projectSettings.advancedLlm.endpointLabel"),
   model: optionalString,
   apiKey: optionalString,
 }).superRefine((value, ctx) => {
@@ -125,7 +125,7 @@ export function PersonalProviderSection() {
           {open ? (
             <ChevronDown className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           ) : (
-            <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground rtl:-scale-x-100" />
           )}
           <div className="min-w-0 flex flex-col gap-1">
             <p className="text-sm font-medium text-foreground">
@@ -191,6 +191,7 @@ export function PersonalProviderSection() {
                       </FieldLabel>
                       <Input
                         id="prov-endpoint"
+                        dir="ltr"
                         name={field.name}
                         value={field.state.value}
                         onBlur={field.handleBlur}
@@ -285,7 +286,7 @@ export function PersonalProviderSection() {
 
             <div className="flex items-center justify-between gap-2 pt-2">
               <Button type="submit" form="personal-provider-form">
-                {hasOverride ? "Update override" : "Save override"}
+                {t(hasOverride ? "settings.personalProvider.updateOverride" : "settings.personalProvider.saveOverride")}
               </Button>
               {hasOverride && (
                 <Button type="button" variant="ghost" onClick={handleClear}>

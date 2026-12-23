@@ -122,7 +122,7 @@ function DesignLanguageCombobox({
           showClear={query !== ""}
           placeholder={searchPlaceholder}
           aria-label={searchAriaLabel}
-          className="w-auto rounded-none border-0 bg-transparent shadow-none outline-none ring-0 hover:border-0! focus-within:border-0! has-[[data-slot=input-group-control]:focus-visible]:border-0! has-[[data-slot=input-group-control]:focus-visible]:ring-0! *:data-[slot=input-group-addon]:py-0 *:data-[slot=input-group-addon][data-align=inline-start]:pl-3 *:data-[slot=input-group-addon][data-align=inline-end]:pe-3 *:data-[slot=input-group-addon][data-align=inline-end]:has-[>button]:me-0"
+          className="w-auto rounded-none border-0 bg-transparent shadow-none outline-none ring-0 hover:border-0! focus-within:border-0! has-[[data-slot=input-group-control]:focus-visible]:border-0! has-[[data-slot=input-group-control]:focus-visible]:ring-0! *:data-[slot=input-group-addon]:py-0 *:data-[slot=input-group-addon][data-align=inline-start]:ps-3 *:data-[slot=input-group-addon][data-align=inline-end]:pe-3 *:data-[slot=input-group-addon][data-align=inline-end]:has-[>button]:me-0"
         />
         <ComboboxSeparator className="mx-0 my-0" />
         <ComboboxEmpty className="flex-col items-center px-3 py-4 text-xs text-balance">{emptyText}</ComboboxEmpty>

@@ -46,25 +46,25 @@ import type { TranslationBrief } from "@/lib/brief/types"
 import type { CompletionSettings } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { RoleLockTooltip } from "./RoleLockTooltip"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 // Where the user configures an LLM. Only fires for a custom provider left
 // incomplete — the Aquilla default always resolves (AQU-1671). The hint names
 // the screen that owns the provider that failed to resolve.
 const NO_PROVIDER_HINTS = {
   project: {
-    endpoint: "Add an endpoint under Project settings → AI → AI model (advanced), or switch back to the default Aquilla provider.",
-    apiKey: "Add the API key for your custom endpoint under Project settings → AI → AI model (advanced).",
+    endpoint: "terminology.livingMemory.instructions.projectNoEndpoint",
+    apiKey: "terminology.livingMemory.instructions.projectNoKey",
   },
   "personal-override": {
-    endpoint: "Your personal AI provider has no endpoint. Fix or clear it under Settings → Personal AI provider.",
-    apiKey: "Your personal AI provider needs an API key. Add or clear it under Settings → Personal AI provider.",
+    endpoint: "terminology.livingMemory.instructions.personalNoEndpoint",
+    apiKey: "terminology.livingMemory.instructions.personalNoKey",
   },
 } as const
-const ANSWERS_SAVED_NO_PROVIDER_TITLE = "Answers saved — no AI provider configured"
-const GENERATE_FAILED_TITLE = "Couldn't write the instructions"
 
 function errMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  return errorText(err)
 }
 
 type SaveStatus = "idle" | "saving" | "saved" | "error"
@@ -226,8 +226,8 @@ export function InstructionsPane({
     if (!aiConfigured) {
       toast.add({
         type: "warning",
-        title: ANSWERS_SAVED_NO_PROVIDER_TITLE,
-        description: NO_PROVIDER_HINTS[aiSource][aiGap ?? "endpoint"],
+        title: t("terminology.livingMemory.instructions.answersSavedNoProvider"),
+        description: t(NO_PROVIDER_HINTS[aiSource][aiGap ?? "endpoint"]),
       })
       return false
     }
@@ -241,7 +241,7 @@ export function InstructionsPane({
       }
       return true
     } catch (err) {
-      toast.add({ type: "error", title: GENERATE_FAILED_TITLE, description: errMessage(err) })
+      toast.add({ type: "error", title: t("terminology.livingMemory.instructions.writeFailed"), description: errMessage(err) })
       return false
     }
   }
@@ -343,7 +343,7 @@ export function InstructionsPane({
           onExtractDocument={aiConfigured
             ? async (text) => {
                 const chk = checkInputSize(text)
-                if (!chk.ok) throw new Error(chk.message)
+                if (!chk.ok) throw new LocalizedError(chk.message)
                 return extractBriefFromDocument(text, aiSettings, session)
               }
             : undefined

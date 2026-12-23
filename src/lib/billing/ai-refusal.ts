@@ -4,7 +4,9 @@
 // db/shared/ai-entitlement.ts, plus the legacy allowance codes the older
 // guards still send until T5–T8 move every path onto the one check.
 
-import { t } from "@/lib/i18n/standalone"
+import { activeLocale, t } from "@/lib/i18n/standalone"
+import { formatDate } from "@/lib/i18n/format"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 export type AiRefusalReason = "ai_allowance_exhausted" | "ai_spend_ceiling_reached"
 export type AiPlanTier = "free" | "team" | "enterprise"
@@ -48,7 +50,7 @@ export function parseAiRefusal(status: number, body: unknown): AiRefusal | null 
   }
 }
 
-export class AiRefusalError extends Error {
+export class AiRefusalError extends LocalizedError {
   readonly refusal: AiRefusal
   constructor(refusal: AiRefusal) {
     super(aiRefusalMessage(refusal))
@@ -65,7 +67,7 @@ export function aiRefusalMessage(refusal: AiRefusal): string {
   const used = t("billing.refusal.allowance")
   const date = refusal.resetsAt ? new Date(refusal.resetsAt) : null
   if (!date || Number.isNaN(date.getTime())) return used
-  return `${used} ${t("billing.refusal.resets", { day: date.toLocaleDateString(undefined, { weekday: "long" }) })}`
+  return `${used} ${t("billing.refusal.resets", { day: formatDate(date, activeLocale(), { weekday: "long" }) })}`
 }
 
 /** True for an allowance refusal seen only as text: our own message, or a

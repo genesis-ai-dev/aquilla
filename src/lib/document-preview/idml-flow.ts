@@ -14,6 +14,7 @@
 // left out; a story in an anchored frame is drawn where its anchor is.
 
 import JSZip from "jszip"
+import { assertSafeArchiveInputSize, assertSafeZipArchive } from "@/lib/parsers/zip-safety"
 
 const escapeHtml = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
@@ -405,7 +406,9 @@ export interface IdmlFlow {
 
 /** `pageLabel` names a page in the reader's language ("Page 4"). */
 export async function renderIdmlFlow(bytes: ArrayBuffer, pageLabel: (name: string) => string): Promise<IdmlFlow> {
+  assertSafeArchiveInputSize(bytes.byteLength, "IDML package")
   const zip = await JSZip.loadAsync(bytes)
+  assertSafeZipArchive(zip, "IDML package", { allowEmptyEntries: true })
   const read = async (path: string): Promise<Element | null> => {
     const text = await zip.file(path)?.async("string")
     return text ? parse(text) : null

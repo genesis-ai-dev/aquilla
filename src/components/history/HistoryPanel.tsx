@@ -116,10 +116,10 @@ export function HistoryPanel({ onResult, laneName, align = "end", match }: Histo
         align={align}
         side="bottom"
         sideOffset={6}
-        className="flex max-h-[min(560px,calc(100vh-6rem))] w-[420px] max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-hidden pt-2 pr-0 pb-0 pl-2"
+        className="flex max-h-[min(560px,calc(100vh-6rem))] w-[420px] max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-hidden pt-2 pe-0 pb-0 ps-2"
         data-testid="history-panel"
       >
-        <header className="flex shrink-0 items-center justify-between gap-2 pr-2">
+        <header className="flex shrink-0 items-center justify-between gap-2 pe-2">
           <h3 className="text-base font-semibold tracking-tight">{t("editor.history.panelTitle")}</h3>
           <div className="flex items-center gap-1">
             <HistoryIconButton
@@ -142,7 +142,7 @@ export function HistoryPanel({ onResult, laneName, align = "end", match }: Histo
             </HistoryIconButton>
           </div>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-thin pr-2 pb-2">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-thin pe-2 pb-2">
           {undoSteps.length === 0 && redoSteps.length === 0 && view.skipped.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 px-3 py-10 text-center">
               <span className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">

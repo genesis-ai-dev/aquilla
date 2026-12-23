@@ -199,7 +199,7 @@ export class Dashboard {
     }
   }
 
-  /** PanelLeft control that opens the sidebar sheet below the lg breakpoint (1024px). */
+  /** PanelLeft control that opens the sidebar sheet in a narrow window (below 700px). */
   openSidebarButton(): Locator {
     return this.page.getByRole("button", { name: "Open sidebar" })
   }

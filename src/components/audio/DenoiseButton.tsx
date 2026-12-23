@@ -205,7 +205,7 @@ export function DenoiseButton(props: Props) {
     <div className="flex flex-wrap items-center gap-1.5">
       {/* Its words name it; where this browser cannot run it, why opens on a
           click on it (AQU-2260). */}
-      <AppTooltip content={!supported ? "Noise removal isn't supported in this browser" : null}>
+      <AppTooltip content={!supported ? t("workspace.denoise.unsupported") : null}>
         <Button
           type="button"
           size="xs"
@@ -214,7 +214,7 @@ export function DenoiseButton(props: Props) {
           disabled={!canRun || processing}
         >
           <Bird className={processing ? "h-3 w-3 animate-pulse" : "h-3 w-3"} />
-          {processing ? "Removing noise…" : error ? "Retry noise removal" : "Remove noise"}
+          {t(processing ? "workspace.denoise.removing" : error ? "workspace.denoise.retry" : "workspace.denoise.remove")}
         </Button>
       </AppTooltip>
       {error && <span className="text-[11px] text-destructive">{error}</span>}

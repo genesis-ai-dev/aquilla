@@ -1088,6 +1088,179 @@ describe('AQU-2459 Phase B: pure virtual source cells', () => {
     expect(await staleCellIds()).toEqual(['seg-0'])
   })
 
+  it('a character (cast.assign) on a virtual source line is kept, not lost', async () => {
+    const { db, pg, rows } = await makeTestDb({
+      projects: [{ id: PROJECT, name: 'Virtual cast', created_by: 1 }],
+      files: [
+        {
+          id: FILE_GEN,
+          project_id: PROJECT,
+          name: 'Episode',
+          event_id: 'ev-file-cast',
+          meta: JSON.stringify({ parserVersion: 'builtin:helloao@1', fileType: 'helloao' }),
+        },
+      ],
+    })
+    await pg.query(`INSERT INTO users (id, username, email, password_hash) VALUES (1, 'ryder', 'ryder@x.com', 'h') ON CONFLICT (id) DO NOTHING`)
+    await db.prepare(`INSERT INTO project_members (project_id, user_id, role_level) VALUES (?, 1, 700)`).bind(PROJECT).run()
+    const bucket = makeStubBucket()
+    const token = await makeTestToken(SECRET, { projectId: PROJECT, fileId: FILE_GEN, userId: 1, role: 700, username: 'ryder' })
+    const env = { SNAPSHOTS: bucket, AQUILLA_PG: db, SYNC_SECRET_KEY: SECRET, ADMIN_SECRET: ADMIN, BASE_URL: 'https://aquilla.app' }
+    const auth = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+    const rev = await handleRevisionsRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/revisions`, {
+        method: 'POST',
+        headers: auth,
+        body: JSON.stringify({
+          artifactSha256: SHA_1,
+          stamp: 'helloao@1',
+          virtual: true,
+          finalizeFollows: true,
+          units: [verseUnit(0, 'GEN 1:1', 'The lamp went dark.'), verseUnit(1, 'GEN 1:2', 'Third time this week.')],
+        }),
+      }),
+      env,
+    )
+    expect(rev?.status).toBe(200)
+    const fin = await handleBulkImportRequest(
+      new Request('https://x/import', { method: 'POST', headers: auth, body: JSON.stringify({ projectId: PROJECT, fileId: FILE_GEN, cells: [], complete: true }) }),
+      env,
+    )
+    expect(fin?.status).toBe(200)
+    type Cell = { cellId: string; canonicalRef: string; cameraState?: string | null; metadata?: Record<string, unknown> | null }
+    const read = async () => {
+      const res = await handleCellsReadRequest(
+        new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/cells`, { headers: { Authorization: `Bearer ${token}` } }),
+        env,
+      )
+      return ((await res!.json()) as { cells: Cell[] }).cells
+    }
+    const [v1, v2] = await read()
+    const res = await handleEventsWriteRequest(
+      new Request('https://x/events', {
+        method: 'POST',
+        headers: auth,
+        body: JSON.stringify({
+          events: [
+            {
+              id: '018f6b2e-0000-7000-8000-0000000000c1',
+              schemaVersion: 1,
+              projectId: PROJECT,
+              fileId: FILE_GEN,
+              cellId: v1!.cellId,
+              parentId: null,
+              kind: 'cast.assign',
+              payload: { castName: 'MARGARET', cameraState: 'on' },
+              clientTs: Date.now(),
+            },
+          ],
+        }),
+      }),
+      env,
+    )
+    expect(res?.status).toBe(200)
+    const after = await read()
+    const c1 = after.find((c) => c.cellId === v1!.cellId)!
+    expect(c1.metadata?.cast_name).toBe('MARGARET')
+    expect(c1.cameraState).toBe('on')
+    // Only the touched line is materialized; the other stays virtual and unnamed.
+    expect((await rows<{ side: string }>('cells')).filter((r) => r.side === 'source')).toHaveLength(1)
+    expect(after.find((c) => c.cellId === v2!.cellId)!.metadata?.cast_name).toBeUndefined()
+  })
+
+  it('moving a virtual source line (cell.retime, cell.lane.retime) is kept, not lost', async () => {
+    const { db, pg, rows } = await makeTestDb({
+      projects: [{ id: PROJECT, name: 'Virtual retime', created_by: 1 }],
+      files: [
+        {
+          id: FILE_GEN,
+          project_id: PROJECT,
+          name: 'Episode',
+          event_id: 'ev-file-retime',
+          meta: JSON.stringify({ parserVersion: 'builtin:helloao@1', fileType: 'helloao' }),
+        },
+      ],
+    })
+    await pg.query(`INSERT INTO users (id, username, email, password_hash) VALUES (1, 'ryder', 'ryder@x.com', 'h') ON CONFLICT (id) DO NOTHING`)
+    await db.prepare(`INSERT INTO project_members (project_id, user_id, role_level) VALUES (?, 1, 700)`).bind(PROJECT).run()
+    const bucket = makeStubBucket()
+    const token = await makeTestToken(SECRET, { projectId: PROJECT, fileId: FILE_GEN, userId: 1, role: 700, username: 'ryder' })
+    const env = { SNAPSHOTS: bucket, AQUILLA_PG: db, SYNC_SECRET_KEY: SECRET, ADMIN_SECRET: ADMIN, BASE_URL: 'https://aquilla.app' }
+    const auth = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+    const rev = await handleRevisionsRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/revisions`, {
+        method: 'POST',
+        headers: auth,
+        body: JSON.stringify({
+          artifactSha256: SHA_1,
+          stamp: 'helloao@1',
+          virtual: true,
+          finalizeFollows: true,
+          units: [verseUnit(0, 'GEN 1:1', 'The lamp went dark.'), verseUnit(1, 'GEN 1:2', 'Third time this week.')],
+        }),
+      }),
+      env,
+    )
+    expect(rev?.status).toBe(200)
+    const fin = await handleBulkImportRequest(
+      new Request('https://x/import', { method: 'POST', headers: auth, body: JSON.stringify({ projectId: PROJECT, fileId: FILE_GEN, cells: [], complete: true }) }),
+      env,
+    )
+    expect(fin?.status).toBe(200)
+    type Cell = { cellId: string; canonicalRef: string; cameraState?: string | null; metadata?: Record<string, unknown> | null }
+    const read = async () => {
+      const res = await handleCellsReadRequest(
+        new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/cells`, { headers: { Authorization: `Bearer ${token}` } }),
+        env,
+      )
+      return ((await res!.json()) as { cells: Cell[] }).cells
+    }
+    const [v1, v2] = await read()
+    const res = await handleEventsWriteRequest(
+      new Request('https://x/events', {
+        method: 'POST',
+        headers: auth,
+        body: JSON.stringify({
+          events: [
+            {
+              id: '018f6b2e-0000-7000-8000-0000000000d1',
+              schemaVersion: 1,
+              projectId: PROJECT,
+              fileId: FILE_GEN,
+              cellId: v1!.cellId,
+              parentId: null,
+              kind: 'cell.retime',
+              payload: { startMs: 5000, endMs: 7000 },
+              clientTs: Date.now(),
+            },
+            {
+              id: '018f6b2e-0000-7000-8000-0000000000d2',
+              schemaVersion: 1,
+              projectId: PROJECT,
+              fileId: FILE_GEN,
+              cellId: v2!.cellId,
+              parentId: null,
+              kind: 'cell.lane.retime',
+              payload: { subtitleStartMs: 8000, subtitleEndMs: 9500 },
+              clientTs: Date.now(),
+            },
+          ],
+        }),
+      }),
+      env,
+    )
+    expect(res?.status).toBe(200)
+    expect(((await res!.json()) as { rejected: unknown[] }).rejected).toEqual([])
+    const srcRows = (await rows<{ side: string; cell_id: string; start_ms: number | null; end_ms: number | null; metadata: Record<string, unknown> | null }>('cells')).filter((r) => r.side === 'source')
+    expect(srcRows).toHaveLength(2)
+    const r1 = srcRows.find((r) => r.cell_id === v1!.cellId)!
+    expect(Number(r1.start_ms)).toBe(5000)
+    expect(Number(r1.end_ms)).toBe(7000)
+    const r2 = srcRows.find((r) => r.cell_id === v2!.cellId)!
+    expect(Number(r2.metadata?.subtitle_start_ms)).toBe(8000)
+    expect(Number(r2.metadata?.subtitle_end_ms)).toBe(9500)
+  })
+
   it('external changesets (SetTranslation, HideCell, drift gate) resolve virtual source cells and stamp sourceContentHash', async () => {
     const { db, pg, rows } = await makeTestDb({
       projects: [{ id: PROJECT, name: 'Virtual MCP', created_by: 1 }],

@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
+@import "./lib/i18n/scripts.css";
 
 @custom-variant dark (&:is(.dark *));
 /* Phones only: narrow (under md) AND a finger for a pointer AND a small
@@ -19,7 +20,8 @@
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: 'Geist Variable', sans-serif;
+    /* Geist, then the faces each interface language needs: lib/i18n/scripts.css. */
+    --font-sans: var(--app-font-sans);
     /* AQU-2464: lighter weight scale, matching help.aquilla.app. The help site sets
        nearly all text in the same Geist Variable at 400 with headings at 500-600,
        while the app leans on font-medium (~960 uses) and font-semibold (~200),
@@ -102,6 +104,14 @@
     --animate-caret-blink: caret-blink 1.2s ease-out infinite;
     /* Loading cursor (ui/loading-cursor.tsx): a hard terminal-style blink. */
     --animate-cursor-blink: cursor-blink 1s steps(1, end) infinite;
+    /* The emptied card while a project opens: only if the open takes a moment. */
+    --animate-loading-cover: loading-cover 100ms ease-out 120ms backwards;
+}
+
+@keyframes loading-cover {
+  from {
+    opacity: 0;
+  }
 }
 
 @keyframes cursor-blink {

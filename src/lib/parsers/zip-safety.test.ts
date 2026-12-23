@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import type JSZip from "jszip"
+import JSZip from "jszip"
+import { buildLyingZip } from "./__fixtures__/lying-zip"
 import { assertSafeZipArchive } from "./zip-safety"
 
 function fakeArchive(entries: Array<{
@@ -79,5 +80,52 @@ describe("assertSafeZipArchive", () => {
       { name: "word/document.xml", compressed: 100, uncompressed: 100_001 },
     ]), "DOCX file")).toThrow(/unsafe compression ratio/i)
   })
-})
 
+  // The declared size is the uploader's claim. JSZip checks it only once the
+  // whole member is in memory, so the guard has to stop the inflation itself.
+  it("stops a member that inflates past its declared size, before it is all in memory", async () => {
+    const bomb = await buildLyingZip({ "word/document.xml": new Uint8Array(64 * 1024 * 1024) }, 1_000)
+    const archive = await JSZip.loadAsync(bomb)
+    assertSafeZipArchive(archive, "DOCX file")
+
+    let inflated = 0
+    const entry = archive.file("word/document.xml")! as unknown as {
+      _data: { compression: { uncompressWorker(): { push(chunk: { data: Uint8Array }): void } } }
+    }
+    const { compression } = entry._data
+    entry._data.compression = {
+      ...compression,
+      uncompressWorker: () => {
+        const worker = compression.uncompressWorker()
+        const push = worker.push
+        worker.push = (chunk) => {
+          inflated += chunk.data.length
+          push.call(worker, chunk)
+        }
+        return worker
+      },
+    }
+
+    await expect(archive.file("word/document.xml")!.async("string")).rejects.toThrow(/past its declared size/i)
+    // One 16 KB compressed read expands to at most ~16 MB.
+    expect(inflated).toBeLessThan(20 * 1024 * 1024)
+  })
+
+  it("refuses a member that overruns by less than one read", async () => {
+    const archive = await JSZip.loadAsync(await buildLyingZip({ "a.xml": new Uint8Array(5_000) }, 100))
+    assertSafeZipArchive(archive, "archive")
+    await expect(archive.file("a.xml")!.async("string")).rejects.toThrow(/past its declared size/i)
+  })
+
+  it("leaves honest members readable, repeatedly and through a re-zip", async () => {
+    const text = "In the beginning. ".repeat(20_000)
+    const source = new JSZip().file("a.xml", text).file("empty.xml", "")
+    const archive = await JSZip.loadAsync(await source.generateAsync({ type: "arraybuffer", compression: "DEFLATE" }))
+    assertSafeZipArchive(archive, "archive", { allowEmptyEntries: true })
+    expect(await archive.file("a.xml")!.async("string")).toBe(text)
+    expect(await archive.file("a.xml")!.async("string")).toBe(text)
+    expect(await archive.file("empty.xml")!.async("string")).toBe("")
+    const again = await JSZip.loadAsync(await archive.generateAsync({ type: "arraybuffer", compression: "STORE" }))
+    expect(await again.file("a.xml")!.async("string")).toBe(text)
+  })
+})

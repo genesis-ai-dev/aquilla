@@ -1086,4 +1086,17 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "Status chip on a SET OF CHANGES the agent proposed that nobody decided in " +
     "time. onboarding.apiTokens.expiredBadge badges an API TOKEN. A participle that " +
     "agrees with its noun differs between the two.",
+  "documentPreview.mode.text":
+    "Second option of the Pages / Text switch in the InDesign preview panel: " +
+    "show the file's running text in reading order without page layout, beside " +
+    "documentPreview.mode.pages. editor.lens.text names the editor's Text lens " +
+    "(written text as opposed to audio/media) and sits on screen at the same time; " +
+    "reusing it would tie the preview's layout-vs-flow toggle to the editor's medium switch.",
+  "documentPreview.fonts.missing":
+    "Badge beside a font face an InDesign file uses that the organization has not " +
+    "uploaded yet, paired with documentPreview.fonts.installed ('Uploaded'). " +
+    "autopilot.readiness.level.missing is a checklist item's readiness state in the " +
+    "autopilot setup inspector, and terminology.violations.kindMissing tags an " +
+    "unrendered glossary term. A missing font file agrees with a different noun " +
+    "and takes a different word from checklist readiness in many languages.",
 }

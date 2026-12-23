@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
+import type { TFunction } from "@/lib/i18n/I18nProvider"
 
 export type LivenessState = "live" | "updating" | "indexing" | "offline"
 
@@ -43,9 +43,9 @@ export function formatSyncedAgo(input: {
  */
 export function useLiveness(bumpedAt: number): {
   state: LivenessState
-  label: string
+  lastUpdate: number | null
+  now: number
 } {
-  const t = useT()
   const [online, setOnline] = useState(() =>
     typeof navigator !== "undefined" ? navigator.onLine : true,
   )
@@ -85,23 +85,5 @@ export function useLiveness(bumpedAt: number): {
     now,
   })
 
-  const agoLabel = formatSyncedAgo({ lastUpdate: lastUpdateRef.current, now }, t)
-
-  let label: string
-  switch (state) {
-    case "offline":
-      label = t("editor.sync.offline")
-      break
-    case "updating":
-      label = t("documentPreview.updating")
-      break
-    case "indexing":
-      label = t("knowledgeBase.status.pending")
-      break
-    case "live":
-      label = agoLabel ? t("editor.sync.liveSynced", { ago: agoLabel }) : t("editor.sync.live")
-      break
-  }
-
-  return { state, label }
+  return { state, lastUpdate: lastUpdateRef.current, now }
 }

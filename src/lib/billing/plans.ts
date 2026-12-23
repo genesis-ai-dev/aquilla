@@ -5,6 +5,8 @@
 // "talk to us" (Enterprise). Enterprise pricing is out of scope; Enterprise
 // orgs only get a hard usage cap.
 
+import { formatCount } from "@/lib/i18n/format"
+
 export const WORDS_PER_CREDIT_DEFAULT = 100
 export const CYCLES_PER_YEAR = 13
 
@@ -189,8 +191,8 @@ export function checkWordAllowance(
   return { ok: false, reason: plan === "enterprise" ? "hard_cap" : "allowance" }
 }
 
-export function formatWordCount(n: number): string {
-  return new Intl.NumberFormat("en-US").format(n)
+export function formatWordCount(n: number, locale: string): string {
+  return formatCount(n, locale)
 }
 
 export function formatUsdFromCents(cents: number): string {

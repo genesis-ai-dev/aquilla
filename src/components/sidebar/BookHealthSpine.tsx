@@ -8,6 +8,7 @@ import { PROGRESS_COLOR, progressColorAt } from "@/lib/progress/progress-palette
 import type { MilestoneProgressView } from "@/lib/progress/milestone-progress-view"
 import { cn } from "@/lib/utils"
 import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
+import { useFormat, type LocaleFormatters } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 
 export interface BookHealthCell {
@@ -325,9 +326,9 @@ function cellDescription(cell: BookHealthCell, index: number, t: TFunction): str
  * never move on a language with no written form; a chapter with both reads
  * the text figure it always did, with the audio one beside it.
  */
-function chapterFigures(chapter: BookHealthChapter): { text: string | null; audio: string | null } {
+function chapterFigures(chapter: BookHealthChapter, format: LocaleFormatters): { text: string | null; audio: string | null } {
   const view = viewOf(chapter)
-  const figure = (part: number) => chapter.percentagesOnly ? `${part}%` : `${part}/${chapter.total}`
+  const figure = (part: number) => chapter.percentagesOnly ? format.percent(part / 100) : `${part}/${chapter.total}`
   return {
     text: view === "audio" ? null : figure(chapter.validated),
     audio: view === "text" ? null : figure(chapter.audioValidated ?? 0),
@@ -418,6 +419,7 @@ export function BookHealthSpine({
   bookCollapseStorageKey?: string
 }) {
   const t = useT()
+  const format = useFormat()
   const [expandedChapters, setExpandedChapters] = useState<Set<string>>(() => new Set())
   const { members: collapsedBooks, toggle: toggleBook } = usePersistedToggleSet(bookCollapseStorageKey)
 
@@ -428,7 +430,7 @@ export function BookHealthSpine({
 
   function renderChapter(chapter: BookHealthChapter) {
         const visual = chapterVisual(chapter)
-        const figures = chapterFigures(chapter)
+        const figures = chapterFigures(chapter, format)
         const chapterCells = chapter.cells ?? []
         const isLong = chapterCells.length > COLLAPSED_CELL_LIMIT
         const isExpanded = expandedChapters.has(chapter.key)

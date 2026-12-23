@@ -24,6 +24,13 @@ export const common = defineNamespace({
     "common.email": "Email",
     "common.selectDate": "Select date",
     "common.datePlaceholder": "June 01, 2025",
+    "common.dateNotRead": "This date was not read. Type it like {example}, or pick it from the calendar.",
+    "common.calendar.previousMonth": "Go to the Previous Month",
+    "common.calendar.nextMonth": "Go to the Next Month",
+    "common.calendar.chooseMonth": "Choose the Month",
+    "common.calendar.chooseYear": "Choose the Year",
+    "common.calendar.today": "Today, {date}",
+    "common.calendar.selected": "{date}, selected",
     "common.breadcrumbNav": "Breadcrumb",
     "common.moreBreadcrumbs": "More",
     "common.loadingSpinner": "Loading",
@@ -290,16 +297,28 @@ export const common = defineNamespace({
       },
       "common.datePlaceholder": {
         description:
-          "Placeholder text shown inside an empty date-input field, illustrating the " +
-          "expected format with an example date. Not a real date, and NOT a free " +
-          "translation: the field's parser (date-picker.tsx) is hard-locked to the " +
-          "en-US month-day-year shape ('June 01, 2025') plus a raw ISO date — it " +
-          "cannot understand a reordered or foreign-language date, and a misread date " +
-          "silently corrupts what gets saved. Translate the surrounding words if the " +
-          "target language has an equivalent illustrative convention, but keep the " +
-          "unit order month-day-year and keep the month written in English, so a user " +
-          "who types the example back gets a date that parses correctly.",
+          "No longer shown. The date field now builds its example date in code, in the " +
+          "app language (date-picker.tsx). Kept only until the locale catalogs drop it.",
         screenshot: "project-settings",
+      },
+      "common.dateNotRead": {
+        description:
+          "Error under a date input when the typed text is not a date the field can read, " +
+          "for example '03/04/2026', where the day and month are not clear. A calendar " +
+          "button sits at the end of the same field.",
+        placeholders: { example: "An example date in the reader's language, e.g. 'June 01, 2025'." },
+      },
+      "common.calendar.previousMonth": { description: "Accessible name of the arrow button that shows the month before, in the date picker's calendar." },
+      "common.calendar.nextMonth": { description: "Accessible name of the arrow button that shows the month after, in the date picker's calendar." },
+      "common.calendar.chooseMonth": { description: "Accessible name of the month dropdown at the top of the date picker's calendar." },
+      "common.calendar.chooseYear": { description: "Accessible name of the year dropdown at the top of the date picker's calendar." },
+      "common.calendar.today": {
+        description: "Accessible name of today's button in the date picker's calendar. Not visible.",
+        placeholders: { date: "Today's full date, already formatted, e.g. 'Friday, July 3, 2026'." },
+      },
+      "common.calendar.selected": {
+        description: "Accessible name of the chosen day's button in the date picker's calendar. Not visible.",
+        placeholders: { date: "The day's full date, already formatted; for today it already starts with common.calendar.today." },
       },
       "common.breadcrumbNav": {
         description:

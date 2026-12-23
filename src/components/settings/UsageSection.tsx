@@ -12,6 +12,7 @@ import { SettingsGroup, SettingsRow } from "@/components/ui/page"
 import { Spinner } from "@/components/ui/spinner"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useI18n, type TFunction } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { getMyUsage, type MyUsage } from "@/lib/sync/usage"
 import { OrgAiMeter } from "@/components/billing/AiMeter"
 import { useActiveOrgOptional } from "@/context/OrgContext"
@@ -56,6 +57,7 @@ function fmtAudioSeconds(seconds: number, t: TFunction): string {
  */
 function MiniBarChart({ history }: { history: MyUsage["history"] }) {
   const { t } = useI18n()
+  const fmt = useFormat()
   const maxSeconds = Math.max(...history.map((d) => d.audioSeconds), 1)
   return (
     <div className="mt-3">
@@ -63,7 +65,7 @@ function MiniBarChart({ history }: { history: MyUsage["history"] }) {
       <div className="flex items-end gap-1 h-10" aria-label={t("settings.usage.historyChartAriaLabel")}>
         {history.map((day) => {
           const pct = Math.max((day.audioSeconds / maxSeconds) * 100, day.audioSeconds > 0 ? 8 : 2)
-          const label = `${day.date}: ${fmtAudioSeconds(day.audioSeconds, t)}`
+          const label = `${fmt.date(`${day.date}T00:00:00`)}: ${fmtAudioSeconds(day.audioSeconds, t)}`
           return (
             <AppTooltip key={day.date} content={label}>
               <div

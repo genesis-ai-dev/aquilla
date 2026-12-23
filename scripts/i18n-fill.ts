@@ -68,6 +68,7 @@ import {
   type FillUsage,
   type Packet,
 } from "./lib/i18n-fill"
+import { loadGlossary } from "./lib/i18n-glossary"
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const DEFAULT_DIR = "i18n-todo"
@@ -278,6 +279,7 @@ async function main(): Promise<void> {
   const abort = new AbortController()
   const results = await inGroups(packets, LOCALES_AT_ONCE, async (packet) => {
     const result = await fillPacket(packet, CATALOGS[packet.locale] ?? {}, complete, {
+      glossary: loadGlossary(packet.locale),
       batchesAtOnce: backlog ? BACKLOG_BATCHES_AT_ONCE : 1,
       signal: abort.signal,
       onFatalError: (error) => {

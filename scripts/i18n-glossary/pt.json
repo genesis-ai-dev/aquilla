@@ -1,0 +1,977 @@
+{
+  "locale": "pt",
+  "rules": [
+    "Write Brazilian Portuguese (arquivo, salvar, excluir, tela) and address the user as você, never tu. Leave out the pronoun and seu/sua when the meaning is clear. Drop \"por favor\", and drop \"com sucesso\" when the past tense already says it.",
+    "Do not mark the user's gender or write \"(a)\"; reword instead. The product is masculine: o Aquilla, no Aquilla.",
+    "Buttons and menu items take the infinitive (Salvar alterações). Help text, empty states and placeholders take the você imperative (Escolha um arquivo). What a control does is the present tense (Abre um arquivo). Section titles are nouns.",
+    "In progress is a gerund (Salvando…) and done is a participle that agrees (Projeto arquivado). A failure is \"Não foi possível\" + infinitive, or in short \"Falha ao\" + infinitive.",
+    "Use sentence case everywhere. Full sentences end with a period; labels and buttons do not. Quotes are “ ” with ‘ ’ inside. Use the single character … with no space before it, and replace an English long dash with a comma, a colon or a new sentence.",
+    "Do not type number separators by hand. Percent has no space: 50%.",
+    "The plural form \"one\" also covers 0, so keep {count} in it and never write \"Um arquivo\". \"many\" is for exact millions and takes \"de\"; never put that \"de\" in \"other\". Verbs and participles agree.",
+    "Keep these acts apart: validar (a person confirms a cell or take), aprovar (terms, suggestions and proposed changes), verificação (an automatic check), revisar (a person reads).",
+    "Keep these apart: remover (the thing still exists elsewhere) and excluir (it is destroyed); gravar (sound) and salvar (data); dispensar (close a notice) and descartar (throw work away); obsoleto (a retired concept) and desatualizado (behind its source)."
+  ],
+  "terms": [
+    {
+      "en": "cell",
+      "tr": "célula",
+      "avoid": [],
+      "note": "Feminine: célula validada. The history steps wrongly say \"linha\" for Hide/Show cell.",
+      "evidence": "Google Sheets pt-BR; no translation tool uses it for a segment",
+      "status": "shipped"
+    },
+    {
+      "en": "project",
+      "tr": "projeto",
+      "avoid": [],
+      "note": "Masculine.",
+      "evidence": "GitLab, Weblate pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "file",
+      "tr": "arquivo",
+      "avoid": [
+        "ficheiro"
+      ],
+      "note": "Masculine.",
+      "evidence": "15+ pt-BR apps",
+      "status": "attested"
+    },
+    {
+      "en": "language lane",
+      "tr": "faixa de idioma",
+      "avoid": [],
+      "note": "Always the full phrase, so it is not read as an audio track. Plural \"faixas de idioma\".",
+      "evidence": "shipped; Microsoft Azure Boards pt-BR says \"raia\" and sometimes \"faixa\" for a swimlane",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "language",
+      "tr": "idioma",
+      "avoid": [
+        "linguagem"
+      ],
+      "note": "General label. \"Língua\" is fine in prose about minority languages and in \"língua materna\".",
+      "evidence": "13 pt-BR apps; Debian style manual",
+      "status": "attested"
+    },
+    {
+      "en": "source (text, column)",
+      "tr": "origem",
+      "avoid": [],
+      "note": "\"texto de origem\", \"idioma de origem\". \"Fonte\" also means font, so keep it for data sources only.",
+      "evidence": "Poedit, Scripture Forge pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "target (text, column)",
+      "tr": "destino",
+      "avoid": [
+        "alvo"
+      ],
+      "note": "Not for dates: a target date is \"data prevista\".",
+      "evidence": "Poedit, Orature, LibreOffice pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "translation",
+      "tr": "tradução",
+      "avoid": [],
+      "note": "The text itself. A key term's rendering is \"equivalente\".",
+      "evidence": "Weblate pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "draft (noun)",
+      "tr": "rascunho",
+      "avoid": [],
+      "note": "Masculine: rascunho rejeitado.",
+      "evidence": "Scripture Forge, GitLab, ALEM",
+      "status": "attested"
+    },
+    {
+      "en": "draft (verb, by AI)",
+      "tr": "gerar rascunho",
+      "avoid": [
+        "redigir"
+      ],
+      "note": "Plural \"gerar rascunhos\"; progress \"Gerando rascunho…\". \"Redigir livros\" reads as writing books.",
+      "evidence": "Scripture Forge pt-BR \"Gerar rascunho\"",
+      "status": "attested"
+    },
+    {
+      "en": "translate with AI",
+      "tr": "traduzir com IA",
+      "avoid": [],
+      "note": "Batch: \"Traduzir tudo\". In progress: \"Traduzindo…\".",
+      "evidence": "shipped; \"com IA\" in Mattermost pt-BR",
+      "status": "shipped"
+    },
+    {
+      "en": "validate (a cell)",
+      "tr": "validar",
+      "avoid": [
+        "aprovar"
+      ],
+      "note": "A person confirms a cell or take. Never for automatic checks.",
+      "evidence": "DOT Brasil Libras Bible project \"validação comunitária\"",
+      "status": "attested"
+    },
+    {
+      "en": "validation",
+      "tr": "validação",
+      "avoid": [],
+      "note": "Noun: heading or kind label. Button is \"Validar\".",
+      "evidence": "DOT Brasil Libras Bible project",
+      "status": "attested"
+    },
+    {
+      "en": "validated",
+      "tr": "validado",
+      "avoid": [],
+      "note": "Agrees with its noun: célula validada, áudio validado.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "unvalidated",
+      "tr": "não validado",
+      "avoid": [],
+      "note": "Agrees: célula não validada.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "approve",
+      "tr": "aprovar",
+      "avoid": [],
+      "note": "Terms, suggestions, proposed changes. Approved: aprovado / aprovada.",
+      "evidence": "Weblate, GitLab, Bitwarden pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "reject",
+      "tr": "rejeitar",
+      "avoid": [
+        "recusar"
+      ],
+      "note": "Suggestions and proposals. \"Recusar\" suits only an invitation.",
+      "evidence": "GitLab, LibreOffice, Google Docs pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "confirm (word alignment)",
+      "tr": "confirmar",
+      "avoid": [],
+      "note": "Only for word pairs and dialogs.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "deprecated (concept)",
+      "tr": "obsoleto",
+      "avoid": [],
+      "note": "A retired term. Not for content behind its source. GitLab says \"Descontinuado\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "stale, out of date",
+      "tr": "desatualizado",
+      "avoid": [
+        "obsoleto"
+      ],
+      "note": "Content behind its source. Agrees: transcrição desatualizada.",
+      "evidence": "shipped in the back-translation column",
+      "status": "shipped"
+    },
+    {
+      "en": "forbidden (rendering)",
+      "tr": "proibido",
+      "avoid": [],
+      "note": "Agrees with \"equivalente\": equivalente proibido.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "sync (verb)",
+      "tr": "sincronizar",
+      "avoid": [],
+      "note": "For data only. Audio timing is \"tempo\". State: Sincronizado, Sincronizando….",
+      "evidence": "Scripture Forge, Android pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "pending changes",
+      "tr": "alterações pendentes",
+      "avoid": [
+        "alterações não salvas"
+      ],
+      "note": "They are safe on the device, so never \"não salvas\".",
+      "evidence": "VS Code, Aegisub pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "offline",
+      "tr": "offline",
+      "avoid": [
+        "off-line"
+      ],
+      "note": "One spelling everywhere. In prose \"sem conexão\" is also fine.",
+      "evidence": "GitLab, Mattermost, Element, Scripture Forge pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "import (verb)",
+      "tr": "importar",
+      "avoid": [],
+      "note": "Noun: importação.",
+      "evidence": "9 pt-BR apps",
+      "status": "attested"
+    },
+    {
+      "en": "export (verb)",
+      "tr": "exportar",
+      "avoid": [],
+      "note": "Noun: exportação.",
+      "evidence": "8 pt-BR apps",
+      "status": "attested"
+    },
+    {
+      "en": "upload (verb)",
+      "tr": "enviar",
+      "avoid": [
+        "envio"
+      ],
+      "note": "Noun \"envio\". If \"send\" is on the same screen, use \"fazer upload\".",
+      "evidence": "Bitwarden, Weblate, WordPress pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "download (verb)",
+      "tr": "baixar",
+      "avoid": [
+        "baixa"
+      ],
+      "note": "Noun \"download\".",
+      "evidence": "WordPress pt-BR glossary; 9 apps",
+      "status": "attested"
+    },
+    {
+      "en": "save",
+      "tr": "salvar",
+      "avoid": [
+        "guardar",
+        "gravar"
+      ],
+      "note": "State: Salvo, Salvando…. \"Gravar\" is for audio.",
+      "evidence": "12+ pt-BR apps",
+      "status": "attested"
+    },
+    {
+      "en": "delete",
+      "tr": "excluir",
+      "avoid": [
+        "eliminar",
+        "deletar"
+      ],
+      "note": "The thing is destroyed. State: excluído.",
+      "evidence": "15 pt-BR apps; GNOME and WordPress guides",
+      "status": "attested"
+    },
+    {
+      "en": "remove",
+      "tr": "remover",
+      "avoid": [],
+      "note": "The thing still exists elsewhere.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "archive (verb)",
+      "tr": "arquivar",
+      "avoid": [
+        "arquivo"
+      ],
+      "note": "State: arquivado. Undo: desarquivar.",
+      "evidence": "GitLab, Signal, Android pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "settings",
+      "tr": "configurações",
+      "avoid": [
+        "definições"
+      ],
+      "note": "Always plural: \"Configurações do projeto\".",
+      "evidence": "15 pt-BR apps",
+      "status": "attested"
+    },
+    {
+      "en": "search (verb)",
+      "tr": "pesquisar",
+      "avoid": [],
+      "note": "Noun \"pesquisa\". Replace \"buscar\" on controls.",
+      "evidence": "Android, Firefox, WordPress pt-BR; GNOME guide",
+      "status": "attested"
+    },
+    {
+      "en": "replace",
+      "tr": "substituir",
+      "avoid": [],
+      "note": "\"Substituir tudo\", \"Substituir por\".",
+      "evidence": "GTK, GitLab, WordPress pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "comment (noun)",
+      "tr": "comentário",
+      "avoid": [],
+      "note": "Verb: comentar.",
+      "evidence": "9 pt-BR apps; Google Docs",
+      "status": "attested"
+    },
+    {
+      "en": "thread (of comments)",
+      "tr": "conversa",
+      "avoid": [],
+      "note": "Feminine: conversa resolvida. Others say \"tópico\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "resolve",
+      "tr": "resolver",
+      "avoid": [],
+      "note": "State: resolvida (conversa), resolvido (comentário).",
+      "evidence": "GitLab, Weblate, WordPress pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "assign",
+      "tr": "atribuir",
+      "avoid": [],
+      "note": "\"Atribuir a\"; \"Atribuído a\".",
+      "evidence": "GitLab, Bitwarden, Google Docs pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "member",
+      "tr": "membro",
+      "avoid": [],
+      "note": "Masculine for everyone.",
+      "evidence": "8 pt-BR apps",
+      "status": "attested"
+    },
+    {
+      "en": "role",
+      "tr": "função",
+      "avoid": [
+        "papel",
+        "cargo"
+      ],
+      "note": "\"papel\" still appears in two messages. Plural \"funções\".",
+      "evidence": "Scripture Forge, GitLab, Google Drive pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "owner",
+      "tr": "proprietário",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "Bitwarden, GitLab, Slack pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "maintainer",
+      "tr": "mantenedor",
+      "avoid": [],
+      "note": "Masculine for everyone.",
+      "evidence": "GitLab pt-BR \"Mantenedor\"",
+      "status": "attested"
+    },
+    {
+      "en": "project lead",
+      "tr": "líder de projeto",
+      "avoid": [
+        "Líder de Projeto"
+      ],
+      "note": "Sentence case: \"Líder de projeto\" at the start only. Different from \"gerente de projeto\".",
+      "evidence": "shipped, with capitals fixed",
+      "status": "shipped"
+    },
+    {
+      "en": "project manager",
+      "tr": "gerente de projeto",
+      "avoid": [],
+      "note": "The named person who runs the project, not a role level.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "contributor",
+      "tr": "colaborador",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "GitLab pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "reviewer",
+      "tr": "revisor",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "Weblate, GitLab, translatewiki pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "commenter",
+      "tr": "comentador",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "Google Drive pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "viewer",
+      "tr": "visualizador",
+      "avoid": [],
+      "note": "Google Drive says \"Leitor\", but \"leitor\" here also means a Bible reader.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "translator",
+      "tr": "tradutor",
+      "avoid": [],
+      "note": "\"equipe de tradução\" avoids marking gender.",
+      "evidence": "Weblate, Virtaal pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "invite (verb)",
+      "tr": "convidar",
+      "avoid": [],
+      "note": "Noun \"convite\". A person invited: \"convidado\".",
+      "evidence": "Bitwarden, Element, GitLab pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "guest",
+      "tr": "convidado",
+      "avoid": [],
+      "note": "Same word as the state \"Invited\". For the state write \"Convite enviado\".",
+      "evidence": "Mattermost, GitLab pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "organization",
+      "tr": "organização",
+      "avoid": [],
+      "note": "Feminine.",
+      "evidence": "Bitwarden, GitLab, Weblate pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "workspace",
+      "tr": "espaço de trabalho",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "Weblate, GitLab, Mattermost pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "team",
+      "tr": "equipe",
+      "avoid": [
+        "time",
+        "equipa"
+      ],
+      "note": "Feminine.",
+      "evidence": "Mattermost, Cal.com, Weblate pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "segment",
+      "tr": "segmento",
+      "avoid": [
+        "pedaço"
+      ],
+      "note": "Only where English says segment.",
+      "evidence": "SayMore, Audio Project Manager",
+      "status": "attested"
+    },
+    {
+      "en": "verse",
+      "tr": "versículo",
+      "avoid": [
+        "verso"
+      ],
+      "note": "\"Verso\" is a line of poetry or the back of a page.",
+      "evidence": "Scripture Forge, HearThis, AndBible pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "passage",
+      "tr": "passagem",
+      "avoid": [],
+      "note": "Feminine: próxima passagem.",
+      "evidence": "Audio Project Manager, AndBible pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "footnote",
+      "tr": "nota de rodapé",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "AndBible pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "term base",
+      "tr": "base terminológica",
+      "avoid": [],
+      "note": "The project's list of terms. Weblate says \"glossário\", but in a Bible that is the printed glossary.",
+      "evidence": "shipped; no interface found that uses it",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "key term",
+      "tr": "termo-chave",
+      "avoid": [
+        "palavra-chave"
+      ],
+      "note": "Plural \"termos-chave\".",
+      "evidence": "Audio Project Manager; Paratext manual pt",
+      "status": "attested"
+    },
+    {
+      "en": "concept",
+      "tr": "conceito",
+      "avoid": [],
+      "note": "One entry in the term base.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "rendering (of a term)",
+      "tr": "equivalente",
+      "avoid": [
+        "renderização",
+        "renderizações"
+      ],
+      "note": "Masculine. Also use it for \"Approved renderings\", now \"Traduções aprovadas\".",
+      "evidence": "shipped; Scripture Forge's \"renderização\" means drawing an image in other software",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "back-translation",
+      "tr": "retrotradução",
+      "avoid": [
+        "retro-tradução",
+        "tradução reversa"
+      ],
+      "note": "Feminine, one word.",
+      "evidence": "ALEM, A Fé Vem Pelo Ouvir, Paratext manual pt",
+      "status": "attested"
+    },
+    {
+      "en": "alignment (word)",
+      "tr": "alinhamento",
+      "avoid": [],
+      "note": "\"alinhamento de palavras\".",
+      "evidence": "translationCore pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "translation brief",
+      "tr": "briefing de tradução",
+      "avoid": [
+        "resumo",
+        "brief"
+      ],
+      "note": "Short form \"briefing\". Must differ from \"Instruções\", which sits in the same settings list.",
+      "evidence": "UFU (Brazil) thesis uses \"briefing de tradução\"; Anpoll article uses \"encargo de tradução\"",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "instructions (for the AI)",
+      "tr": "instruções",
+      "avoid": [],
+      "note": "Written guidance for AI drafting. Not the brief.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "knowledge base",
+      "tr": "base de conhecimento",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "Open WebUI pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "transcribe",
+      "tr": "transcrever",
+      "avoid": [],
+      "note": "Noun: transcrição.",
+      "evidence": "Audio Project Manager, SayMore",
+      "status": "attested"
+    },
+    {
+      "en": "recording (noun)",
+      "tr": "gravação",
+      "avoid": [
+        "gravando"
+      ],
+      "note": "The thing. \"Gravando\" is the state while the microphone is on.",
+      "evidence": "OBS, SayMore, Scripture Forge pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "record (verb)",
+      "tr": "gravar",
+      "avoid": [
+        "registrar"
+      ],
+      "note": "Again: regravar.",
+      "evidence": "Audacity, OBS, Scripture Forge pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "take (noun)",
+      "tr": "tomada",
+      "avoid": [
+        "take",
+        "leva"
+      ],
+      "note": "Feminine: nova tomada. The volume-levelling screens still say \"takes\".",
+      "evidence": "Apple GarageBand pt-BR \"tomadas\"; Orature",
+      "status": "attested"
+    },
+    {
+      "en": "track",
+      "tr": "trilha",
+      "avoid": [
+        "rastrear"
+      ],
+      "note": "Feminine. Not \"faixa\": that word is taken by \"faixa de idioma\".",
+      "evidence": "Apple GarageBand, VLC, Kdenlive pt-BR (Audacity and YouTube say \"faixa\")",
+      "status": "attested"
+    },
+    {
+      "en": "timeline",
+      "tr": "linha do tempo",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "Audacity, Kdenlive, Final Cut Pro pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "trim (audio)",
+      "tr": "aparar",
+      "avoid": [],
+      "note": "Cut in two is \"dividir\"; cut out is \"cortar\".",
+      "evidence": "Audacity pt-BR \"Aparar Áudio\"",
+      "status": "attested"
+    },
+    {
+      "en": "play",
+      "tr": "reproduzir",
+      "avoid": [
+        "jogar"
+      ],
+      "note": "Noun: reprodução.",
+      "evidence": "Audacity, Android, Firefox pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "subtitle, caption",
+      "tr": "legenda",
+      "avoid": [],
+      "note": "One word for both.",
+      "evidence": "Kdenlive, Aegisub, YouTube pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "cue",
+      "tr": "entrada",
+      "avoid": [
+        "deixa"
+      ],
+      "note": "One timed line in a subtitle file. Aegisub says \"linha\", which here means a row.",
+      "evidence": "shipped; no source found",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "film",
+      "tr": "filme",
+      "avoid": [],
+      "note": "The video linked to a file.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "voice",
+      "tr": "voz",
+      "avoid": [],
+      "note": "Plural: vozes.",
+      "evidence": "Open WebUI, Bloom",
+      "status": "attested"
+    },
+    {
+      "en": "speaker (person)",
+      "tr": "falante",
+      "avoid": [
+        "viva-voz",
+        "alto-falante"
+      ],
+      "note": "Both genders: o falante, a falante.",
+      "evidence": "Brazilian Bible Society; BTT Writer \"falante nativo\"",
+      "status": "attested"
+    },
+    {
+      "en": "character (in the film)",
+      "tr": "personagem",
+      "avoid": [],
+      "note": "The article may be o or a; stay with one.",
+      "evidence": "UFJF dubbing glossary",
+      "status": "attested"
+    },
+    {
+      "en": "dub (noun)",
+      "tr": "dublagem",
+      "avoid": [
+        "dobragem"
+      ],
+      "note": "Verb: dublar.",
+      "evidence": "YouTube pt-BR \"dublagem automática\"",
+      "status": "attested"
+    },
+    {
+      "en": "AI",
+      "tr": "IA",
+      "avoid": [
+        "AI"
+      ],
+      "note": "\"com IA\", \"Agente de IA\". Product names keep their form.",
+      "evidence": "GitLab, WordPress, Cal.com pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "agent",
+      "tr": "agente",
+      "avoid": [],
+      "note": "Lower case in a sentence. First mention \"agente de IA\".",
+      "evidence": "GitLab, GitHub pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "AI model",
+      "tr": "modelo de IA",
+      "avoid": [],
+      "note": "\"Modelo\" alone also means template.",
+      "evidence": "Open WebUI pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "Autopilot",
+      "tr": "Autopilot",
+      "avoid": [],
+      "note": "Feature name, not translated. With article: o Autopilot.",
+      "evidence": "GitHub pt docs \"modo Autopilot\" (partly machine-translated)",
+      "status": "attested"
+    },
+    {
+      "en": "changeset",
+      "tr": "conjunto de alterações",
+      "avoid": [],
+      "note": "In sentences \"alterações propostas\" is friendlier.",
+      "evidence": "VS Code pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "credits",
+      "tr": "créditos",
+      "avoid": [],
+      "note": "As is; inflect normally.",
+      "evidence": "GitLab, Cal.com pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "billing",
+      "tr": "faturamento",
+      "avoid": [
+        "faturação"
+      ],
+      "note": "As is; inflect normally.",
+      "evidence": "Bitwarden, Cal.com, GitLab pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "deadline",
+      "tr": "prazo",
+      "avoid": [
+        "data de vencimento"
+      ],
+      "note": "\"Vencimento\" suggests a bill.",
+      "evidence": "Nextcloud, GitLab pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "target date",
+      "tr": "data prevista",
+      "avoid": [
+        "data-alvo"
+      ],
+      "note": "A plan item's date. Two messages still say \"data-alvo\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "health",
+      "tr": "saúde",
+      "avoid": [],
+      "note": "The confidence signal for cells.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "check (noun, automatic)",
+      "tr": "verificação",
+      "avoid": [
+        "validação"
+      ],
+      "note": "Verb: verificar, never \"revisar\". Plural: verificações.",
+      "evidence": "Weblate, Virtaal pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "review (verb)",
+      "tr": "revisar",
+      "avoid": [],
+      "note": "A person reads and judges. Noun: revisão.",
+      "evidence": "Weblate, GitLab, Scripture Forge pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "waive (a flagged issue)",
+      "tr": "dispensar",
+      "avoid": [],
+      "note": "The issue stays recorded but is accepted.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "community checking",
+      "tr": "verificação comunitária",
+      "avoid": [],
+      "note": "Listeners check a passage. Others say \"verificação da comunidade\".",
+      "evidence": "DOT Brasil \"validação comunitária\"; A Fé Vem Pelo Ouvir \"verificação da comunidade\"",
+      "status": "attested"
+    },
+    {
+      "en": "dismiss",
+      "tr": "dispensar",
+      "avoid": [
+        "descartar"
+      ],
+      "note": "Close a notice or suggestion. \"Descartar\" means discard and lose.",
+      "evidence": "Android, Element, WordPress pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "retry, try again",
+      "tr": "tentar novamente",
+      "avoid": [],
+      "note": "Replace \"tentar de novo\" on buttons.",
+      "evidence": "10 pt-BR apps",
+      "status": "attested"
+    },
+    {
+      "en": "link (noun, URL)",
+      "tr": "link",
+      "avoid": [],
+      "note": "\"Copiar link\". A tie between projects or tables is \"vínculo\"; the verb is \"vincular\".",
+      "evidence": "9 pt-BR apps",
+      "status": "attested"
+    },
+    {
+      "en": "upstream project",
+      "tr": "projeto de origem",
+      "avoid": [
+        "projeto ascendente"
+      ],
+      "note": "The project this one follows.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "history",
+      "tr": "histórico",
+      "avoid": [
+        "história"
+      ],
+      "note": "As is; inflect normally.",
+      "evidence": "Audacity, Bitwarden, GitLab pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "undo",
+      "tr": "desfazer",
+      "avoid": [],
+      "note": "Redo: refazer.",
+      "evidence": "11 pt-BR apps",
+      "status": "attested"
+    },
+    {
+      "en": "preview (noun)",
+      "tr": "prévia",
+      "avoid": [],
+      "note": "Verb on a button: pré-visualizar.",
+      "evidence": "Android pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "done (status)",
+      "tr": "concluído",
+      "avoid": [],
+      "note": "Agrees: tarefa concluída. \"Pronto\" also means ready, so keep it only for a button that closes.",
+      "evidence": "Android, GitLab, WordPress pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "sign in",
+      "tr": "fazer login",
+      "avoid": [],
+      "note": "Use on buttons. \"Entrar\" also means join here.",
+      "evidence": "Android, GitLab, Weblate pt-BR",
+      "status": "attested"
+    },
+    {
+      "en": "sign out",
+      "tr": "sair",
+      "avoid": [],
+      "note": "To leave a project, name it: \"Sair do projeto\".",
+      "evidence": "9 pt-BR apps",
+      "status": "attested"
+    },
+    {
+      "en": "Bible",
+      "tr": "Bíblia",
+      "avoid": [],
+      "note": "Capital B. Adjective \"bíblico\" in lower case.",
+      "evidence": "Brazilian Bible Society",
+      "status": "attested"
+    },
+    {
+      "en": "Scripture",
+      "tr": "Escrituras",
+      "avoid": [],
+      "note": "In prose \"as Escrituras\". For labels prefer \"texto bíblico\". Never lower-case \"escritura\", a property deed.",
+      "evidence": "ALEM, A Fé Vem Pelo Ouvir; Scripture Forge \"texto bíblico\"",
+      "status": "attested"
+    }
+  ]
+}

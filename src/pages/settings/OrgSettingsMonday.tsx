@@ -202,9 +202,9 @@ export function OrgSettingsMonday() {
 
   return (
     <OrgSettingsDetailPage
-      title={ORG_SETTINGS_SECTION_TITLES.monday}
+      title={t(ORG_SETTINGS_SECTION_TITLES.monday)}
       page="monday"
-      description={ORG_SETTINGS_SECTION_DESCRIPTIONS.monday}
+      description={t(ORG_SETTINGS_SECTION_DESCRIPTIONS.monday)}
     >
       {returnNotice?.kind === "connected" && (
         <div
@@ -250,7 +250,7 @@ export function OrgSettingsMonday() {
             {t("settings.monday.connectionCardTitle")}
             {!loading && (
               <Badge variant={connected ? "default" : "secondary"}>
-                {connected ? "Connected" : "Not connected"}
+                {t(connected ? "settings.airtable.connectedBadge" : "settings.airtable.notConnectedBadge")}
               </Badge>
             )}
           </CardTitle>
@@ -421,7 +421,7 @@ export function OrgSettingsMonday() {
                   ) : (
                     <Copy data-icon="inline-start" />
                   )}
-                  {installLinkCopied ? "Copied" : "Copy install link"}
+                  {installLinkCopied ? t("common.copied") : t("settings.monday.copyInstallLink")}
                 </Button>
               </div>
             </div>

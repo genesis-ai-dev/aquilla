@@ -167,7 +167,7 @@ beforeEach(() => {
 describe("ProjectSettings — who can add and remove cells (AQU-1068)", () => {
   it("shows No one for a project that never set it — the default is refusal, not a rank", () => {
     renderSettings(PANE)
-    // "No one" is not a role, so it has no FLOOR_LABEL entry and the trigger
+    // "No one" is not a role, so it has no role name and the trigger
     // falls back to the full row text — which is where the "default" note is.
     expect(screen.getByTestId("settings-cell-editing-floor")).toHaveTextContent("No one — default")
   })
@@ -245,7 +245,7 @@ describe("ProjectSettings — who can add and remove cells (AQU-1068)", () => {
   })
 
   it("names roles without level numbers, closed and open (AQU-2261)", async () => {
-    // FLOOR_LABEL for the trigger, the message key for the row; neither
+    // The role name for the trigger, the message key for the row; neither
     // carries a level number since AQU-2261.
     const user = userEvent.setup()
     currentProject = makeProject({ cellEditingFloor: "contributor" } as Partial<ProjectRecord>)

@@ -114,8 +114,8 @@ export function OrgSettingsBilling() {
 
   return (
     <OrgSettingsDetailPage
-      title={ORG_SETTINGS_SECTION_TITLES.billing}
-      description={ORG_SETTINGS_SECTION_DESCRIPTIONS.billing}
+      title={t(ORG_SETTINGS_SECTION_TITLES.billing)}
+      description={t(ORG_SETTINGS_SECTION_DESCRIPTIONS.billing)}
     >
       {notice ? (
         <p className="text-sm text-muted-foreground" role="status">

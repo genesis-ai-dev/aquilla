@@ -41,7 +41,7 @@ import {
 import { ROLE } from "@/lib/frontier/roles"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import type { MessageKey } from "@/lib/i18n/messages/en"
-import { FLOOR_LABEL } from "@/pages/settings/constants"
+import { floorLabel } from "@/pages/settings/constants"
 import type { UseOrgSettings } from "@/hooks/useOrgSettings"
 import { useStricterProjectCounts } from "@/hooks/useStricterProjectCounts"
 import { projectImportSettingsPath } from "@/lib/navigation/org-paths"
@@ -55,7 +55,7 @@ interface ImportPermissionsSectionProps {
   orgId?: number | null
 }
 
-// The closed-trigger text comes from FLOOR_LABEL (short); labelKey is the
+// The closed-trigger text comes from floorLabel (short); labelKey is the
 // fuller sentence shown in the open dropdown list, below.
 //
 // Only two options, as with the language floor: the ask is "stop leads
@@ -82,7 +82,7 @@ export function ImportPermissionsSection({ orgSettings, canEdit, orgId }: Import
     setError(null)
     const result = await patch({ importMinRole: newLevel })
     if (result.kind === "error") {
-      setError(result.message ?? "Save failed")
+      setError(result.message ?? t("settings.structuralCells.saveFailed"))
     } else if (result.kind === "blocked") {
       setError(t("settings.importPermissions.ownerOnlyError"))
     }
@@ -116,7 +116,7 @@ export function ImportPermissionsSection({ orgSettings, canEdit, orgId }: Import
           <Select
             items={IMPORT_ROLE_OPTIONS.map((opt) => ({
               value: String(opt.level),
-              label: FLOOR_LABEL[opt.level] ?? t(opt.labelKey),
+              label: floorLabel(t, opt),
             }))}
             value={String(importMinRole)}
             onValueChange={(v) => { if (v) void handleChange(Number(v)) }}

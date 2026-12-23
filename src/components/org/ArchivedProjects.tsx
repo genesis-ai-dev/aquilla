@@ -151,7 +151,7 @@ export function ArchivedProjects() {
         if (res.kind === "restored" || res.kind === "local-only") {
           loadProjects()
         } else if (res.kind === "forbidden") {
-          setActionError(res.message ?? "Only owners can restore a project.")
+          setActionError(res.message ?? t("org.projectOverview.restoreForbidden"))
         } else if (res.kind === "error") {
           setActionError(res.message)
         }
@@ -159,7 +159,7 @@ export function ArchivedProjects() {
         setRestoringId(null)
       }
     },
-    [jwt, loadProjects, restoringId],
+    [jwt, loadProjects, restoringId, t],
   )
 
   const handleRestoreFile = useCallback(
@@ -176,15 +176,15 @@ export function ArchivedProjects() {
         setFiles((current) => current.filter((f) => f.fileId !== file.fileId))
       } catch (e) {
         if (e instanceof InsufficientRoleError) {
-          setActionError("Only project leads and above can restore a file.")
+          setActionError(t("org.archivedProjects.restoreFileForbidden"))
         } else {
-          setActionError(e instanceof Error ? e.message : "Couldn't restore that file.")
+          setActionError(t("org.archivedProjects.restoreFileFailed"))
         }
       } finally {
         setRestoringId(null)
       }
     },
-    [restoringId, username],
+    [restoringId, username, t],
   )
 
   const projectColumns = useMemo<ColumnDef<CloudProjectSummary>[]>(
@@ -318,8 +318,8 @@ export function ArchivedProjects() {
             title={t("editor.navTitle.archivedProjects")}
             description={
               tab === "files"
-                ? "Files deleted from projects in this organization. Restore one to put it back in its project."
-                : "Projects you've archived. Restore one to bring it back to the active list."
+                ? t("org.archivedProjects.filesDescription")
+                : t("org.archivedProjects.projectsDescription")
             }
             inset={false}
           />

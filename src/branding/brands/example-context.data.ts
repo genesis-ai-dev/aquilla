@@ -15,7 +15,7 @@ export const exampleContextData: BrandData = {
   },
   logo: { faviconHref: "/favicon-aquilla.svg" },
   marketing: {
-    onboardingHeadline: "Welcome to Example Context",
-    onboardingSubhead: "A sample custom-branded translation workspace.",
+    onboardingName: "Example Context",
+    onboardingSubhead: { text: "A sample custom-branded translation workspace." },
   },
 }

@@ -38,7 +38,7 @@ describe("brand registry", () => {
       expect(b.app.name).toBeTruthy()
       expect(b.app.tagline).toBeTruthy()
       expect(b.app.htmlTitle).toBeTruthy()
-      expect(b.marketing.onboardingHeadline).toBeTruthy()
+      expect(b.marketing.onboardingName).toBeTruthy()
       expect(b.marketing.onboardingSubhead).toBeTruthy()
       expect(b.logo.faviconHref).toBeTruthy()
       for (const k of TOKEN_KEYS) {

@@ -283,6 +283,8 @@ export const settings = defineNamespace({
     "settings.assignmentAuthority.info":
       "A contributor or above can claim a book, chapter or take for themselves. Leads and " +
       "maintainers can always assign work to anyone, whatever this is set to.",
+    "settings.assignmentAuthority.ownerOnlyError":
+      "Only org owners can change the assignment authority policy.",
     "settings.laneAssignmentAuthority.label": "Allow language lane coordinators to assign work",
     "settings.laneAssignmentAuthority.summary": "Members limited to specific language lanes can assign work inside them.",
     "settings.laneAssignmentAuthority.info":
@@ -298,6 +300,11 @@ export const settings = defineNamespace({
     // so it says what the key is for and the line under it says what is used.
     "settings.providerKeys.geminiTtsDescription":
       "A Gemini key for the whole organization, for voices when a project and the person have no key of their own.",
+    "settings.providerKeys.forbiddenError":
+      "Only org maintainers and owners can set org-level API keys.",
+    "settings.providerKeys.geminiPlaceholder": "Paste Gemini API key…",
+    "settings.providerKeys.setByAdminPlaceholder": "(set by org admin)",
+    "settings.providerKeys.notSetPlaceholder": "(not set)",
     // ── AQU-2263: the one description of "Share usage data", in Preferences
     // and onboarding alike (ShareUsageDataSetting) ──
     "settings.shareUsageData.description":
@@ -338,6 +345,8 @@ export const settings = defineNamespace({
     "settings.personalProvider.authHeaderHint":
       "Sent as {authHeader}. Leave blank for unauthenticated local endpoints.",
     "settings.personalProvider.removeOverride": "Remove override",
+    "settings.personalProvider.saveOverride": "Save override",
+    "settings.personalProvider.updateOverride": "Update override",
     // "Endpoint URL" → projectSettings.advancedLlm.endpointLabel (identical text)
     // "Model" → projectSettings.advancedLlm.modelLabel (identical text)
     // "API key" → projectSettings.field.apiKey (identical text)
@@ -374,7 +383,7 @@ export const settings = defineNamespace({
     "settings.rosterProgress.progressDescription":
       "Minimum role required to see per-member progress/productivity. Independent of who can see the " +
       "member list — a role can see who's on the team without seeing their progress, or vice versa.",
-    // Open-dropdown option text for the roster/progress floor selects. FLOOR_LABEL
+    // Open-dropdown option text for the roster/progress floor selects. floorLabel()
     // (src/pages/settings/constants.ts) supplies the short closed-trigger text; these
     // are the fuller sentences shown once the dropdown is open. The role name +
     // numeric level are fixed per option (not a runtime placeholder) — same
@@ -384,6 +393,10 @@ export const settings = defineNamespace({
     "settings.rosterProgress.optionProjectLead": "Project Lead",
     "settings.rosterProgress.optionMaintainer": "Maintainer — default",
     "settings.rosterProgress.optionOwner": "Owner — most restrictive",
+    "settings.rosterProgress.rosterOwnerOnlyError":
+      "Only org owners can change the member list visibility policy.",
+    "settings.rosterProgress.progressOwnerOnlyError":
+      "Only org owners can change the member-progress visibility policy.",
 
     // ── TermbaseEditSection (org settings → security) ──
     "settings.termbase.label": "Who can manage terminology",
@@ -396,6 +409,8 @@ export const settings = defineNamespace({
     "settings.termbase.optionContributor": "Contributor — translators manage terms",
     "settings.termbase.optionProjectLead": "Project Lead — default",
     "settings.termbase.optionMaintainer": "Maintainer — most restrictive",
+    "settings.termbase.ownerOnlyError":
+      "Only org owners can change the terminology permission policy.",
 
     // ── LanguageEditSection (org settings → security) — AQU-1086 ──
     "settings.languageEdit.label": "Who can change project languages",
@@ -451,6 +466,8 @@ export const settings = defineNamespace({
     "settings.commentPermissions.resolveOptionContributor": "Contributor — default",
     "settings.commentPermissions.resolveOptionProjectLead": "Project Lead — leads and above",
     "settings.commentPermissions.resolveOptionMaintainer": "Maintainer — most restrictive",
+    "settings.commentPermissions.ownerOnlyError":
+      "Only org owners can change the comment permission policy.",
 
     // ── UsageSection (Preferences → Usage) ──
     "settings.usage.historyLabel": "7-day audio history",
@@ -476,6 +493,8 @@ export const settings = defineNamespace({
 
     // ── OrgSettingsIdentity ──
     "settings.orgIdentity.nameDescription": "Shown across the organization.",
+    "settings.orgIdentity.nameUpdated": "Organization name updated",
+    "settings.orgIdentity.renameFailed": "Couldn't rename your organization.",
     // ── q307: the organization's own image ──
     "settings.orgIdentity.imageLabel": "Organization image",
     "settings.orgIdentity.imageDescription": "Shown beside the organization's name.",
@@ -538,6 +557,22 @@ export const settings = defineNamespace({
     "settings.orgSettingsIndex.hintTeams": "Groups of members",
     "settings.orgSettingsIndex.hintAccess": "Folders, roles & invites",
     "settings.orgSettingsIndex.hintProjectDefaults": "Inherited by every project",
+
+    // Headings and intro lines of the organization settings pages (src/pages/settings/constants.ts).
+    "settings.orgSection.projectDefaultsTitle": "Project defaults",
+    "settings.orgSection.identityDescription":
+      "The organization's display name, shown across the workspace.",
+    "settings.orgSection.securityDescription":
+      "Who can see members and who can export, assign, manage terms, import files, and change project languages.",
+    "settings.orgSection.projectDefaultsDescription":
+      "Settings every project in this organization follows unless it chooses its own.",
+    "settings.orgSection.billingDescription": "Your workspace’s plan, billing, and AI usage.",
+    "settings.orgSection.providersDescription":
+      "Org-level keys act as a baseline for everyone in this organization. Projects or individuals can override with their own.",
+    "settings.orgSection.mondayDescription":
+      "Connect this organization's Monday.com account. Projects can then link a board and push progress automatically.",
+    "settings.orgSection.airtableDescription":
+      "Connect this organization's Airtable with a personal access token. Projects can then link a table and push progress automatically.",
     // "Organization settings" page title → editor.navTitle.organizationSettings (identical text)
     // "Organization" nav-group label → onboarding.apiTokens.orgLabel (identical text;
     //   org.breadcrumb.organizationFallback already holds the documented exception
@@ -593,6 +628,7 @@ export const settings = defineNamespace({
       "Copy the install link and send it to your Monday admin. Once they've " +
       "installed the Aquilla app, come back here and connect.",
     "settings.monday.addToMondayAlt": "Add to Monday.com",
+    "settings.monday.copyInstallLink": "Copy install link",
     "settings.monday.disconnectConfirmTitle": "Disconnect Monday.com?",
     "settings.monday.disconnectConfirmBody":
       "This removes the connection for the whole organization. Every " +
@@ -638,6 +674,7 @@ export const settings = defineNamespace({
     "settings.teamSettings.title": "Team settings",
     "settings.teamSettings.description": "Manage this team's name, description, and membership grants.",
     "settings.teamSettings.nameRowDescription": "Shown on the team page and in organization lists.",
+    "settings.teamSettings.nameUpdated": "Team name updated",
     "settings.teamSettings.descriptionSummary": "A short summary shown on the team page.",
     "settings.teamSettings.descriptionPlaceholder": "Add a description…",
     "settings.teamSettings.dangerZoneLabel": "Danger zone",
@@ -703,6 +740,32 @@ export const settings = defineNamespace({
         description:
           "Short grey hint at the right of the 'Project defaults' row on the Organization settings index: settings made there apply to every project unless the project sets its own.",
         maxLength: 32,
+      },
+      "settings.orgSection.projectDefaultsTitle": {
+        description:
+          "Title of the organization settings page holding the defaults every project follows; also its row on the settings index and its breadcrumb.",
+      },
+      "settings.orgSection.identityDescription": {
+        description: "Line under the Identity page title in organization settings.",
+      },
+      "settings.orgSection.securityDescription": {
+        description: "Line under the Security page title in organization settings.",
+      },
+      "settings.orgSection.projectDefaultsDescription": {
+        description: "Line under the Project defaults page title in organization settings.",
+      },
+      "settings.orgSection.billingDescription": {
+        description: "Line under the Billing page title in organization settings.",
+      },
+      "settings.orgSection.providersDescription": {
+        description:
+          "Line under the AI provider keys page title in organization settings. 'Keys' are API keys.",
+      },
+      "settings.orgSection.mondayDescription": {
+        description: "Line under the Monday.com page title in organization settings.",
+      },
+      "settings.orgSection.airtableDescription": {
+        description: "Line under the Airtable page title in organization settings.",
       },
       "settings.locked.section": {
         description:
@@ -1021,6 +1084,12 @@ export const settings = defineNamespace({
           authHeader: "Literal, not-translated HTTP header example: 'Authorization: Bearer …'.",
         },
       },
+      "settings.personalProvider.saveOverride": {
+        description: "Button that saves the person's own AI provider, used instead of the project's.",
+      },
+      "settings.personalProvider.updateOverride": {
+        description: "The same button when a personal AI provider is already saved.",
+      },
       "settings.orgSettingsIndex.description": {
         description:
           "Subtitle under the 'Organization settings' page heading, rendered with " +
@@ -1061,6 +1130,12 @@ export const settings = defineNamespace({
         placeholders: {
           name: "The organization's name — not translated.",
         },
+      },
+      "settings.orgIdentity.nameUpdated": {
+        description: "Toast after renaming the organization.",
+      },
+      "settings.orgIdentity.renameFailed": {
+        description: "Error when renaming the organization failed.",
       },
       "settings.notifications.groupLabel": {
         description:
@@ -1196,6 +1271,46 @@ export const settings = defineNamespace({
           username: "The connected account's display username, or for Airtable its email. Not translated.",
           date: "A locale-formatted date string (already localized by the caller before interpolation).",
         },
+      },
+      "settings.monday.copyInstallLink": {
+        description: "Button that copies the Monday.com install link, to send to that workspace's admin.",
+      },
+      "settings.rosterProgress.rosterOwnerOnlyError": {
+        description:
+          "Error under the setting when someone who is not an organization owner changes it: who can see the member list.",
+      },
+      "settings.rosterProgress.progressOwnerOnlyError": {
+        description:
+          "Error under the setting when someone who is not an organization owner changes it: who can see member progress.",
+      },
+      "settings.assignmentAuthority.ownerOnlyError": {
+        description:
+          "Error under the setting when someone who is not an organization owner changes it: who can assign work.",
+      },
+      "settings.commentPermissions.ownerOnlyError": {
+        description:
+          "Error under the setting when someone who is not an organization owner changes it: who can comment, or who can resolve others' threads.",
+      },
+      "settings.termbase.ownerOnlyError": {
+        description:
+          "Error under the setting when someone who is not an organization owner changes it: who can manage terminology.",
+      },
+      "settings.providerKeys.forbiddenError": {
+        description:
+          "Error after saving an organization API key without the needed role. Maintainer and Owner are role names.",
+      },
+      "settings.providerKeys.geminiPlaceholder": {
+        description: "Placeholder in the empty Gemini API key field, for someone who may set it.",
+      },
+      "settings.providerKeys.setByAdminPlaceholder": {
+        description:
+          "Placeholder in the read-only key field when the organization has a key the person cannot see or change.",
+      },
+      "settings.providerKeys.notSetPlaceholder": {
+        description: "Placeholder in the read-only key field when the organization has no key.",
+      },
+      "settings.teamSettings.nameUpdated": {
+        description: "Toast after renaming the team.",
       },
     },
   },

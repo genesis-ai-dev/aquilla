@@ -1539,11 +1539,11 @@ export function ProjectWorkspace() {
         type: "error",
         priority: "high",
         title: entry.reason
-          ? `That file wasn't deleted — ${forbiddenReasonCopy(entry.reason)}.`
-          : "That file wasn't deleted, so it's back in the file list.",
+          ? t("workspace.refused.fileDelete", { reason: forbiddenReasonCopy(t, entry.reason) })
+          : t("workspace.refused.fileDeleteNoReason"),
       })
     }
-  }, [refusedFileDeletes, optimisticDeletes])
+  }, [refusedFileDeletes, optimisticDeletes, t])
 
   // Drop a pending reorder once the server read carries the same positions.
   useEffect(() => {
@@ -23194,7 +23194,7 @@ export function ProjectWorkspace() {
                 silent flip-then-revert behind the "N failed" pill. */}
             {showForbiddenBanner && (
               <div className="flex items-center justify-between gap-2 bg-rose-50 px-4 py-2 text-xs text-rose-800 dark:bg-rose-950 dark:text-rose-300">
-                <span>{forbiddenBannerMessage(forbiddenEntries)}</span>
+                <span>{forbiddenBannerMessage(t, forbiddenEntries)}</span>
                 <button
                   type="button"
                   onClick={dismissForbidden}

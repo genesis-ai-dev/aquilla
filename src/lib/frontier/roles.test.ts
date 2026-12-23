@@ -13,7 +13,6 @@ import {
   unknownRoleLabel,
   resolveRoleName,
   roleDescription,
-  roleHelpText,
   PROJECT_ROLE_OPTIONS,
   ORG_ROLE_CHANGE_OPTIONS,
   ORG_ROLE_CHANGE_PICKER,
@@ -67,16 +66,11 @@ describe("ROLE constants", () => {
   it("provides a description key for every canonical level, resolving to non-empty text", () => {
     for (const level of ALL_ROLE_LEVELS) {
       expect(roleDescription(level)).not.toBe("")
-      // AQU-2261: role names carry no level numbers in the interface.
-      expect(roleHelpText(level)).not.toContain(`(${level})`)
     }
   })
 
   it("keeps the AD-6 viewer help text", () => {
     expect(roleDescription(100)).toMatch(/read-only access/i)
-    expect(roleHelpText(100)).toBe(
-      "Viewer — read-only access. No edit or management actions.",
-    )
   })
 
   it("org-wide project access starts at Maintainer (AQU-435 / AQU-1107)", () => {

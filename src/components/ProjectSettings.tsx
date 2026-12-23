@@ -157,7 +157,7 @@ import { BackLink, NavList, NavRow } from "@/components/ui/nav-list"
 import { readValidationCount, readValidationCountAudio } from "@/lib/progress/read-validation-count"
 import { setUserApiKey, useUserApiKey } from "@/lib/store/user-api-keys"
 import type { CellEditingTier, CellLabelTier, MilestoneFloor, SourceTextTier } from "@/lib/sync/project-settings"
-import { FLOOR_LABEL } from "@/pages/settings/constants"
+import { floorLabel } from "@/pages/settings/constants"
 import { CELL_EDITING_FLOOR_OPTIONS, CELL_LABEL_FLOOR_OPTIONS, MILESTONE_FLOOR_OPTIONS, SOURCE_TEXT_FLOOR_OPTIONS, cellEditingTierLabel, sourceTextTierLabel } from "@/components/ProjectSettings/cell-editing-floor-options"
 import { OrgDefaultSource, orgBooleanOptionLabel } from "@/components/ProjectSettings/OrgDefaultSource"
 import { ProjectImportFloorSection } from "@/components/ProjectSettings/ProjectImportFloorSection"
@@ -1415,7 +1415,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       : null
   const breadcrumb = (
     <OrgBreadcrumb
-      section={project?.name ?? "Project"}
+      section={project?.name ?? t("common.project")}
       sectionTo={id ? `/projects/${id}` : undefined}
       orgId={project?.orgId}
       trail={[
@@ -1704,7 +1704,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <Select
                       items={CELL_EDITING_FLOOR_OPTIONS.map((o) => ({
                         value: o.value,
-                        label: (o.level != null ? FLOOR_LABEL[o.level] : undefined) ?? t(o.labelKey),
+                        label: floorLabel(t, o),
                       }))}
                       disabled={!canChangeShared}
                       value={effectiveCellEditingFloor}
@@ -1745,7 +1745,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <Select
                       items={MILESTONE_FLOOR_OPTIONS.map((o) => ({
                         value: o.value,
-                        label: FLOOR_LABEL[o.level] ?? t(o.labelKey),
+                        label: floorLabel(t, o),
                       }))}
                       disabled={!canChangeShared}
                       value={effectiveMilestoneFloor}
@@ -1836,7 +1836,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <Select
                       items={CELL_LABEL_FLOOR_OPTIONS.map((o) => ({
                         value: o.value,
-                        label: FLOOR_LABEL[o.level] ?? t(o.labelKey),
+                        label: floorLabel(t, o),
                       }))}
                       disabled={!canChangeShared}
                       value={effectiveCellLabelFloor}

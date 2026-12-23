@@ -6,6 +6,7 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group"
+import { useT } from "@/lib/i18n/I18nProvider"
 
 type RevealableInputProps = Omit<React.ComponentProps<typeof InputGroupInput>, "type"> & {
   /** "password" → Show/Hide password; "key" → Show/Hide key */
@@ -19,7 +20,10 @@ export function RevealableInput({
   ...props
 }: RevealableInputProps) {
   const [visible, setVisible] = useState(false)
-  const noun = revealKind === "key" ? "key" : "password"
+  const t = useT()
+  const toggleLabel = revealKind === "key"
+    ? t(visible ? "common.hideKeyAria" : "common.showKeyAria")
+    : t(visible ? "common.hidePasswordAria" : "common.showPasswordAria")
 
   return (
     <InputGroup className={className}>
@@ -34,7 +38,7 @@ export function RevealableInput({
           size="icon-sm"
           variant="ghost"
           onClick={() => setVisible((v) => !v)}
-          aria-label={visible ? `Hide ${noun}` : `Show ${noun}`}
+          aria-label={toggleLabel}
           disabled={disabled}
         >
           {visible ? <EyeOff /> : <Eye />}

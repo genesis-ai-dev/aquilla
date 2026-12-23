@@ -31,6 +31,45 @@ export const workspace = defineNamespace({
       one: "{count} change was rejected because it conflicted with a newer edit from another session.",
       other: "{count} changes were rejected because they conflicted with newer edits from another session.",
     }),
+
+    // Refused changes (AQU-633): what was not saved, then the reason as its own sentence.
+    "workspace.refused.banner": plural({
+      one: "{count} change wasn't saved. {reason}",
+      other: "{count} changes weren't saved. {reason}",
+    }),
+    "workspace.refused.fileDelete": "That file wasn't deleted. {reason}",
+    "workspace.refused.fileDeleteNoReason":
+      "That file wasn't deleted, so it's back in the file list.",
+    "workspace.refused.reason.fileScope": "The file was outside your assigned scope.",
+    "workspace.refused.reason.mainLane":
+      "You weren't allowed to work in the main language at the time.",
+    "workspace.refused.reason.lane": "You weren't allowed to work in {lane} at the time.",
+    "workspace.refused.reason.scope": "It was outside your assigned files or language lanes.",
+    "workspace.refused.reason.selfValidation":
+      "Validating your own translation wasn't allowed (self-validation was off for this project at the time).",
+    "workspace.refused.reason.editNotSaved":
+      "The translation hadn't been saved yet, so who wrote it couldn't be checked.",
+    "workspace.refused.reason.selfValidationAudio":
+      "Validating your own recording wasn't allowed (self-validation of recordings was off for this project at the time).",
+    "workspace.refused.reason.recordingNotSaved":
+      "The recording hadn't been saved yet, so who made it couldn't be checked.",
+    "workspace.refused.reason.removeOthersValidation":
+      "Only a maintainer could remove someone else's validation.",
+    "workspace.refused.reason.roleValidate": "Your role wasn't allowed to validate on this project.",
+    "workspace.refused.reason.roleEdit":
+      "Your role wasn't allowed to edit translations on this project.",
+    "workspace.refused.reason.roleComment": "Your role wasn't allowed to comment on this project.",
+    "workspace.refused.reason.roleChangeComments":
+      "Your role wasn't allowed to change comments on this project.",
+    "workspace.refused.reason.roleOther":
+      "Your role wasn't allowed to make this change on this project.",
+    "workspace.refused.reason.allowlist": "You weren't on this project's validator allowlist.",
+    "workspace.refused.reason.accessChanged":
+      "Your access level changed while you were working, so this change wasn't saved.",
+    "workspace.refused.reason.laneMissing": "That language lane does not exist.",
+    "workspace.refused.reason.laneArchived": "The {lane} language lane was archived.",
+    "workspace.refused.reason.laneArchivedNoName": "The language lane was archived.",
+    "workspace.refused.reason.other": "The server gave this reason: {reason}",
     // Tauri offline mode (Phase 3): a locally queued write lost the AD-2 head
     // CAS on reconnect (someone else committed to the same cell while this
     // device was offline). See src/lib/offline/conflicts.ts.
@@ -363,6 +402,8 @@ export const workspace = defineNamespace({
     // -- InactiveProjectBanner --
     "workspace.inactiveBanner.ariaLabel": "This project is inactive",
     "workspace.inactiveBanner.message": "{name} is inactive — it cannot be edited until reactivated.",
+    "workspace.inactiveBanner.reactivate": "Reactivate",
+    "workspace.inactiveBanner.reactivating": "Reactivating…",
 
     // -- InterlinearAlignmentPanel (heading reuses editor.bt.alignment) --
     "workspace.alignment.confirmedBadge": "✓ confirmed",
@@ -647,6 +688,111 @@ export const workspace = defineNamespace({
           "with a period. States the cause, not blame.",
         placeholders: {
           count: "How many queued changes were rejected.",
+        },
+      },
+      "workspace.refused.banner": {
+        description: "Red banner in the workspace after the server refused one or more changes.",
+        placeholders: {
+          count: "How many changes were refused.",
+          reason: "A complete translated sentence, one of workspace.refused.reason.*, with its own full stop.",
+        },
+      },
+      "workspace.refused.fileDelete": {
+        description: "Toast when the server refused to delete a file.",
+        placeholders: {
+          reason: "A complete translated sentence, one of workspace.refused.reason.*, with its own full stop.",
+        },
+      },
+      "workspace.refused.fileDeleteNoReason": {
+        description: "Toast when the server refused to delete a file and gave no reason.",
+      },
+      "workspace.refused.reason.fileScope": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person was not assigned to this file.",
+      },
+      "workspace.refused.reason.mainLane": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person was not assigned to the project's main target language.",
+      },
+      "workspace.refused.reason.lane": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person was not assigned to this target language.",
+        placeholders: {
+          lane: "The language's name as the project typed it, not translated.",
+        },
+      },
+      "workspace.refused.reason.scope": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). 'It' is the change; 'lanes' are the project's target languages.",
+      },
+      "workspace.refused.reason.selfValidation": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person tried to validate a translation they wrote.",
+      },
+      "workspace.refused.reason.editNotSaved": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person validated a translation before it reached the server.",
+      },
+      "workspace.refused.reason.selfValidationAudio": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person tried to validate a recording they made.",
+      },
+      "workspace.refused.reason.recordingNotSaved": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person validated a recording before it reached the server.",
+      },
+      "workspace.refused.reason.removeOthersValidation": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). Maintainer is the project role.",
+      },
+      "workspace.refused.reason.roleValidate": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person's role is too low to validate.",
+      },
+      "workspace.refused.reason.roleEdit": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person's role is too low to edit translations.",
+      },
+      "workspace.refused.reason.roleComment": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person's role is too low to comment.",
+      },
+      "workspace.refused.reason.roleChangeComments": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person's role is too low to edit, delete or resolve comments.",
+      },
+      "workspace.refused.reason.roleOther": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person's role is too low for some other change.",
+      },
+      "workspace.refused.reason.allowlist": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The project names the people who may validate, and this person is not one of them.",
+      },
+      "workspace.refused.reason.accessChanged": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person's role was lowered during the session.",
+      },
+      "workspace.refused.reason.laneMissing": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). A lane is one of the project's target languages. Its name is not given on purpose.",
+      },
+      "workspace.refused.reason.laneArchived": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). A lane is one of the project's target languages.",
+        placeholders: {
+          lane: "The language's name as the project typed it, not translated.",
+        },
+      },
+      "workspace.refused.reason.laneArchivedNoName": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). A lane is one of the project's target languages; this one has no name.",
+      },
+      "workspace.refused.reason.other": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). Fallback for a refusal the app has no sentence for.",
+        placeholders: {
+          reason: "The server's own text, in English, not translated.",
         },
       },
       "workspace.offline.conflictToast": {
@@ -1738,6 +1884,12 @@ export const workspace = defineNamespace({
           "Body sentence of the inactive-project banner. {name} is the " +
           "project's own name, rendered in bold ahead of this text.",
         placeholders: { name: "The inactive project's display name, rendered as bold markup." },
+      },
+      "workspace.inactiveBanner.reactivate": {
+        description: "Button on the inactive-project banner that makes the project editable again.",
+      },
+      "workspace.inactiveBanner.reactivating": {
+        description: "The same button while the request runs.",
       },
 
       "workspace.alignment.confirmedBadge": {

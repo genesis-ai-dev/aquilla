@@ -350,8 +350,8 @@ export function MembersSection({ projectId }: { projectId: string }) {
             emptyState={
               <p className="py-10 text-center text-sm text-muted-foreground">
                 {members.length === 0
-                  ? "No members yet. Add someone to grant project access."
-                  : "No members match this filter."}
+                  ? t("projectSettings.members.emptyTable")
+                  : t("projectSettings.members.emptyFilter")}
               </p>
             }
             testId="settings-members-table"

@@ -29,6 +29,8 @@ import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { cn } from "@/lib/utils"
 import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
 import { RichMessage } from "@/lib/i18n/RichMessage"
+// The schema's messages are built when it runs, outside React.
+import { t as tNow } from "@/lib/i18n/standalone"
 import { createProject } from "@/lib/store/project-index"
 import { createCloudProject } from "@/lib/sync/cloud-projects"
 import { ProjectDestinationPicker, type Destination } from "@/components/ProjectDestinationPicker"
@@ -136,16 +138,6 @@ const MAX_TARGET_LANES = 50
 const MAX_TARGET_LANE_BOXES = 10
 
 /**
- * AQU-1240 slice 1: the self-contained shape's target field is multi-entry —
- * first/primary stays the project's targetLanguage AND is the first entry in
- * settings.targetLanes (the complete lane registry), followed by extras.
- * That write is best-effort: the project itself is already created and
- * should not be rolled back if it fails.
- */
-const EXTRA_LANGUAGES_WARNING =
-  "Project created; adding extra languages failed — add them in Settings → Languages."
-
-/**
  * AQU-1519: how long the dialog waits before admitting a create is overrunning
  * and handing the user a way out. Deliberately generous — a linked-target
  * create seeds the whole upstream inside the same request, so linking a full
@@ -246,8 +238,8 @@ type LinkConsumes = "source" | "target" | ""
 
 const projectSchema = z
   .object({
-    name: requiredString("Project name"),
-    sourceLanguage: requiredString("Source language"),
+    name: requiredString("projectSettings.info.nameLabel"),
+    sourceLanguage: requiredString("projectSettings.info.sourceLanguageLabel"),
     targetLanguage: optionalString,
     // Self-contained shape only (spec §5 / AQU-1240): extras beyond the
     // primary; the PATCH writes targetLanes as [primary, ...extras].
@@ -266,7 +258,7 @@ const projectSchema = z
     if (!data.targetLanguage.trim()) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Target language is required",
+        message: tNow("projectSettings.create.validationTargetLanguageRequired"),
         path: ["targetLanguage"],
       })
     }
@@ -274,7 +266,7 @@ const projectSchema = z
     if (data.shape === "linked-target" && !upstream) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Choose an upstream project",
+        message: tNow("projectSettings.create.validationUpstreamProjectRequired"),
         path: ["upstreamProjectId"],
       })
     }
@@ -285,7 +277,7 @@ const projectSchema = z
     if (linking && data.linkConsumes !== "source" && data.linkConsumes !== "target") {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Choose what should become this project's source",
+        message: tNow("projectSettings.create.validationLinkConsumesRequired"),
         path: ["linkConsumes"],
       })
     }
@@ -295,7 +287,7 @@ const projectSchema = z
     if (linking && data.linkConsumes === "target" && !data.upstreamLaneId.trim()) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Choose which of the upstream project's translations to use",
+        message: tNow("projectSettings.create.validationUpstreamLaneRequired"),
         path: ["upstreamLaneId"],
       })
     }
@@ -425,7 +417,7 @@ export function ProjectCreateDialog({ onCreated, orgId, linkableProjects: suppli
       try {
         const jwt = session?.jwt
         if (!jwt) {
-          setSubmitError("You need to be signed in to create a project.")
+          setSubmitError(t("projectSettings.create.errorSignInRequired"))
           return
         }
 
@@ -556,7 +548,7 @@ export function ProjectCreateDialog({ onCreated, orgId, linkableProjects: suppli
           }
         } catch (err) {
           console.error("[project-create] failed:", err)
-          setSubmitError(err instanceof Error ? err.message : "Failed to create project. Please try again.")
+          setSubmitError(err instanceof Error ? err.message : t("projectSettings.create.errorGeneric"))
           return
         }
 
@@ -598,8 +590,10 @@ export function ProjectCreateDialog({ onCreated, orgId, linkableProjects: suppli
         // that exists, not a reason to hold the user in a form they are done
         // with — so it rides a toast on the page they land on, where it survives
         // the close instead of being wiped by it.
+        // AQU-1240: writing the extra languages is best-effort — the project is
+        // already created and is not rolled back if that write fails.
         if (extraLanguagesFailed) {
-          toast.add({ type: "warning", title: EXTRA_LANGUAGES_WARNING })
+          toast.add({ type: "warning", title: t("projectSettings.create.extraLanguagesWarning") })
         }
         setOpen(false)
       } finally {

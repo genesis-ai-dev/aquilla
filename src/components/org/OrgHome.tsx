@@ -305,7 +305,6 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
     )
   }
 
-  const workspaceLabel = "All organizations"
   const orgShellLoading = sessionLoading || orgLoading || accessibleProjectsLoading
 
   // Keep cold-start data atomic while preserving the destination's geometry.
@@ -486,7 +485,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
       statusBar={null}
       main={
         <Page size="wide">
-          <PageHeader title={workspaceLabel} inset={false} />
+          <PageHeader title={t("org.breadcrumb.allOrganizations")} inset={false} />
           <div className="space-y-6">
               {/* AQU-326: received invites — the user has been invited but
                   hasn't accepted yet. Without this, an invite whose email/link

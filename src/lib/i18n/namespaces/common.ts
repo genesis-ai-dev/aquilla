@@ -64,6 +64,11 @@ export const common = defineNamespace({
     "common.noMatches": "No matches",
     "common.searchPlaceholder": "Search…",
     "common.searchListAria": "Search the list",
+    "common.suggestionsAria": "Suggestions",
+    "common.showPasswordAria": "Show password",
+    "common.hidePasswordAria": "Hide password",
+    "common.showKeyAria": "Show key",
+    "common.hideKeyAria": "Hide key",
     "common.aboutAria": "About {name}",
     "common.readOnlyGit": "Read-only (imported from Git)",
     "common.refresh": "Refresh",
@@ -520,6 +525,21 @@ export const common = defineNamespace({
         description:
           "Accessible name (never visible) of that same search box at the top of a dropdown " +
           "list. Says what typing in it does: it narrows the list it sits in. No ellipsis.",
+      },
+      "common.suggestionsAria": {
+        description: "Accessible name (screen readers only) of the list of results under a search field.",
+      },
+      "common.showPasswordAria": {
+        description: "Accessible name of the eye button in a password field while the password is hidden.",
+      },
+      "common.hidePasswordAria": {
+        description: "Accessible name of the eye button in a password field while the password is visible.",
+      },
+      "common.showKeyAria": {
+        description: "Accessible name of the eye button in an API key field while the key is hidden.",
+      },
+      "common.hideKeyAria": {
+        description: "Accessible name of the eye button in an API key field while the key is visible.",
       },
       "common.readOnlyGit": {
         description:

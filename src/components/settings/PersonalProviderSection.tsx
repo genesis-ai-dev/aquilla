@@ -39,7 +39,7 @@ import {
 } from "@/lib/store/user-provider-override"
 
 const formSchema = z.object({
-  endpoint: requiredString("Endpoint URL"),
+  endpoint: requiredString("projectSettings.advancedLlm.endpointLabel"),
   model: optionalString,
   apiKey: optionalString,
 }).superRefine((value, ctx) => {
@@ -285,7 +285,7 @@ export function PersonalProviderSection() {
 
             <div className="flex items-center justify-between gap-2 pt-2">
               <Button type="submit" form="personal-provider-form">
-                {hasOverride ? "Update override" : "Save override"}
+                {t(hasOverride ? "settings.personalProvider.updateOverride" : "settings.personalProvider.saveOverride")}
               </Button>
               {hasOverride && (
                 <Button type="button" variant="ghost" onClick={handleClear}>

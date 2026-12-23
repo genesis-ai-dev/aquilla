@@ -112,9 +112,11 @@ function ToastPortal({ ...props }: ToastPrimitive.Portal.Props) {
 }
 
 function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
+  const t = useT()
   return (
     <ToastPrimitive.Viewport
       data-slot="toast-viewport"
+      aria-label={t("comments.inbox.title")}
       className={cn(
         "pointer-events-none fixed inset-x-4 bottom-4 z-[100] mx-auto w-auto max-w-sm outline-none sm:right-4 sm:left-auto sm:mx-0 sm:w-full",
         className

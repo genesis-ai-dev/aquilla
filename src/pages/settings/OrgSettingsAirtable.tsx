@@ -120,9 +120,9 @@ export function OrgSettingsAirtable() {
 
   return (
     <OrgSettingsDetailPage
-      title={ORG_SETTINGS_SECTION_TITLES.airtable}
+      title={t(ORG_SETTINGS_SECTION_TITLES.airtable)}
       page="airtable"
-      description={ORG_SETTINGS_SECTION_DESCRIPTIONS.airtable}
+      description={t(ORG_SETTINGS_SECTION_DESCRIPTIONS.airtable)}
     >
       {notice && (
         <div

@@ -161,14 +161,14 @@ export function CommentsDrawer({ project, cell, liveComments, onClose, onNewThre
       : t("common.readOnlyGit")
 
   // AQU-1957: one line for the refused comments, naming the dominant reason.
-  // `forbiddenReasonCopy` turns the server's reason into a past-tense clause
-  // (the refusal may predate a settings change), and falls back to the raw
-  // reason so an unmapped server message is still shown rather than swallowed.
+  // `forbiddenReasonCopy` turns the server's reason into a past-tense sentence
+  // (the refusal may predate a settings change), and quotes
+  // an unmapped server message rather than swallowing it.
   const refusalNotice = ((): string | null => {
     if (submitRefusals.length === 0) return null
     const counts = new Map<string, number>()
     for (const refusal of submitRefusals) {
-      const copy = forbiddenReasonCopy(refusal.reason ?? "forbidden")
+      const copy = forbiddenReasonCopy(t, refusal.reason ?? "forbidden")
       counts.set(copy, (counts.get(copy) ?? 0) + 1)
     }
     const [dominant] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]

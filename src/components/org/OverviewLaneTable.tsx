@@ -83,6 +83,7 @@ import type { FileReference } from "@/lib/parsers/types"
 import type { ProjectMember } from "@/lib/frontier/members"
 import type { AssignLaneOption, TeamLaneAttachment } from "@/lib/sync/assignment-lane"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { progressPercentOfFraction } from "@/lib/progress/progress-percent"
 import { audioProgressSegments, textProgressSegments } from "@/lib/progress/progress-palette"
 import { ProgressSplitBar } from "@/components/progress/ProgressSplitBar"
@@ -217,9 +218,10 @@ function LanePeople({
  * languages have none.
  */
 function LaneFigure({ pct, testId }: { pct: number | null; testId: string }) {
+  const format = useFormat()
   return (
     <span className="text-sm tabular-nums text-muted-foreground" data-testid={testId}>
-      {pct == null ? "—" : `${progressPercentOfFraction(pct)}%`}
+      {pct == null ? "—" : format.percent(progressPercentOfFraction(pct) / 100)}
     </span>
   )
 }
@@ -242,6 +244,7 @@ function LaneProgressBar({ lane, dimmed = false }: {
   // Media redesign slice 1: by what the language delivers — an Audio language's
   // bar is its approved lines, then its recorded ones.
   const t = useT()
+  const format = useFormat()
   const translated = progressPercentOfFraction(laneStartedPct(lane))
   const validated = progressPercentOfFraction(laneValidatedPct(lane))
   return (
@@ -261,7 +264,7 @@ function LaneProgressBar({ lane, dimmed = false }: {
             : t("org.orgHome.pctTranslated", { pct: translated })
         }
       >
-        {translated}%
+        {format.percent(translated / 100)}
       </span>
     </span>
   )

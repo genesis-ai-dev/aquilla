@@ -4,8 +4,16 @@
 // XML, so a file can put its own links and styles on screen. The frame they draw into is a
 // sandboxed iframe that runs no scripts (DocumentPreviewFrame); this module
 // also takes the links' targets away, so a click in the preview goes nowhere.
+//
+// An InDesign file has a second drawing: its pages, set by the app's own
+// composer (paged/). That one is not drawn from a file's bytes in one go: a
+// worker holds the package and hands over one page's drawing list at a time,
+// so it has its own renderer, exported from here beside the others.
 
 import type { DocumentPreviewKind } from "./build"
+
+export { createPagedRenderer } from "./paged/renderer"
+export type { PagedActive, PagedPageNote, PagedRenderer, PagedRendererOptions, PagedView } from "./paged/renderer"
 
 export interface DocumentPreviewRenderer {
   /** Draw this file. A later call replaces what the earlier one drew. */

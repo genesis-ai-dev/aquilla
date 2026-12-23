@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { recordStep, withGroup } from "@/lib/history/history"
 import { Bird, Check, CloudAlert, CloudUpload, FileClock, Pause, Pencil, Play, RotateCcw, Trash2 } from "lucide-react"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { fmtShortCalendarDate } from "@/lib/format-date"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 import { Button } from "@/components/ui/button"
@@ -224,6 +225,7 @@ export function TakesStrip({
   const tab = variant === "tab"
   const piecesList = variant === "pieces"
   const { t, locale } = useI18n()
+  const format = useFormat()
   const audioValidation = useAudioValidation({
     project, fileId, cellId, username: author, jwt: session?.jwt ?? null,
     ...(targetLang ? { targetLang } : {}),
@@ -1109,7 +1111,7 @@ export function TakesStrip({
                     {!isGenerated && provenance?.drifted && verdict?.kind !== "match" && (
                       <NoteOnClick
                         note={t("audio.takesStrip.textDriftTooltip", {
-                          date: new Date(provenance.recordedAt).toLocaleDateString(),
+                          date: format.date(provenance.recordedAt),
                           text: provenance.textAtRecording ?? "",
                         })}
                         className="shrink-0"

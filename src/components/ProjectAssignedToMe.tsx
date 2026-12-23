@@ -19,6 +19,7 @@ import { fmtDeadlineDate } from "@/lib/format-date"
 import { getMyAssignments, type MyAssignment } from "@/lib/sync/assignments"
 import { cn } from "@/lib/utils"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { progressPercent } from "@/lib/progress/progress-percent"
 import { PROGRESS_BG } from "@/lib/progress/progress-palette"
 import { errorText } from "@/lib/errors/user-error"
@@ -46,6 +47,7 @@ export function ProjectAssignedToMe({
   defaultLaneLabel = "",
 }: ProjectAssignedToMeProps) {
   const t = useT()
+  const format = useFormat()
   const [assignments, setAssignments] = useState<MyAssignment[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -140,7 +142,7 @@ export function ProjectAssignedToMe({
                         </Badge>
                       )}
                     </span>
-                    <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">{pct}%</span>
+                    <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">{format.percent(pct / 100)}</span>
                   </div>
                   {/* Progress bar. AQU-1764: done cells are VALIDATED
                       cells — the shared palette's text-validated blue. */}
@@ -160,7 +162,7 @@ export function ProjectAssignedToMe({
                           label={t("org.assignedToMe.dueColumnLabel")}
                           variant="deadline"
                         >
-                          {`${t("org.assignedToMe.dueColumnLabel")} ${fmtDeadlineDate(a.deadline)}`}
+                          {t("org.orgHome.dueDate", { date: fmtDeadlineDate(a.deadline, undefined, format.locale) })}
                         </DateTooltip>
                       </>
                     ) : null}

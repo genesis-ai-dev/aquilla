@@ -7,11 +7,13 @@ import { SettingsBlock, SettingsGroup, SettingsRow } from '@/components/ui/page'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { getBillingOffers, type BillingOffers as Offers } from '@/lib/sync/billing'
 import { useT } from '@/lib/i18n/I18nProvider'
+import { useFormat } from '@/lib/i18n/format'
 
 export function BillingOffers({ jwt, orgId, changingPlan = false, currentInterval }: {
   jwt: string; orgId: number; changingPlan?: boolean; currentInterval?: 'month' | 'year'
 }) {
   const t = useT()
+  const format = useFormat()
   const [result, setResult] = useState<{ orgId: number; jwt: string; data: Offers } | null>(null)
   const [unavailable, setUnavailable] = useState(false)
   const [selected, setSelected] = useState<{ orgId: number; jwt: string; selection: BillingPlanSelection } | null>(null)
@@ -30,9 +32,7 @@ export function BillingOffers({ jwt, orgId, changingPlan = false, currentInterva
     return () => { canceled = true }
   }, [jwt, orgId, changingPlan, currentInterval])
   const data = result?.orgId === orgId && result.jwt === jwt ? result.data : null
-  const money = (amount: number, currency: string) => new Intl.NumberFormat(undefined, {
-    style: 'currency', currency: currency.toUpperCase(), maximumFractionDigits: 2,
-  }).format(amount / 100)
+  const money = (amount: number, currency: string) => format.money(amount, currency, { maximumFractionDigits: 2 })
 
   const Review = changingPlan ? BillingChangeReview : BillingPlanReview
   return (

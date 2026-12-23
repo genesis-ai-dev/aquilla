@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, Play, RotateCcw, Square } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
@@ -112,6 +113,7 @@ export function MakeSpeechPanel({
   projectId, voices, lines, selectedCellIds, picked, actions, onSaveDelivery, onLineState, blockerOf, projectModelId, onBack,
 }: MakeSpeechPanelProps) {
   const t = useT()
+  const format = useFormat()
   const { locale } = useI18n()
   const [recipe, setRecipe] = useState<MakeSpeechRecipe>(() => loadMakeSpeechRecipe(projectId))
   const update = (patch: Partial<MakeSpeechRecipe>) => setRecipe((cur) => {
@@ -338,7 +340,7 @@ export function MakeSpeechPanel({
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-medium">{t("audio.elevenLabs.speed")}</span>
                   <span className="flex items-center gap-1 tabular-nums text-muted-foreground">
-                    {speed == null ? t("audio.makeSpeech.speedOwn") : `${speed.toFixed(2)}×`}
+                    {speed == null ? t("audio.makeSpeech.speedOwn") : `${format.number(speed, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}×`}
                     {speed != null && (
                       <button
                         type="button" disabled={running} aria-label={t("audio.makeSpeech.speedReset")}

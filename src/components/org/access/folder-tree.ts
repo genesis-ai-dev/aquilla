@@ -8,6 +8,8 @@ import { placeParam } from "@/lib/access/place-lens"
 import type { ScopeRef } from "@/lib/access/types"
 
 import type { AccessTreeNode, DirectGrantee, InheritedSource } from "./org-access-data"
+import { compareNames } from "@/lib/i18n/format"
+import { activeLocale } from "@/lib/i18n/standalone"
 
 export interface FolderNode {
   node: AccessTreeNode
@@ -36,7 +38,7 @@ export function accessFolders(tree: readonly AccessTreeNode[]): FolderNode[] {
     }
     return out
   }
-  const byName = (a: FolderNode, b: FolderNode) => a.node.scope.name.localeCompare(b.node.scope.name)
+  const byName = (a: FolderNode, b: FolderNode) => compareNames(a.node.scope.name, b.node.scope.name, activeLocale())
   const order = (folders: FolderNode[]): FolderNode[] => {
     const of = (type: ScopeRef["type"]) => folders.filter((f) => f.node.scope.type === type)
     return [...of("org"), ...of("team").sort(byName), ...of("project").sort(byName), ...of("lane")]
@@ -97,8 +99,8 @@ export function inheritedAccess(
   }
   const byRole = <T extends { roleLevel: number }>(a: T, b: T) => b.roleLevel - a.roleLevel
   return {
-    people: [...people.values()].sort((a, b) => byRole(a, b) || a.displayName.localeCompare(b.displayName)),
-    teams: [...teams.values()].sort((a, b) => byRole(a, b) || a.team.name.localeCompare(b.team.name)),
+    people: [...people.values()].sort((a, b) => byRole(a, b) || compareNames(a.displayName, b.displayName, activeLocale())),
+    teams: [...teams.values()].sort((a, b) => byRole(a, b) || compareNames(a.team.name, b.team.name, activeLocale())),
   }
 }
 

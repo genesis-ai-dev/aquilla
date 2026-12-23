@@ -137,6 +137,8 @@ import { parseUnknownFileInSandbox } from "./import/sandbox-parser"
 import { assertImportCellsWithinSizeLimit } from "./import/cell-size"
 import { resolveTargetCommitParent } from "@/lib/sync/target-commit-parent"
 import { hasPdfHeader } from "../../shared/pdf-header"
+import { formatCount } from "@/lib/i18n/format"
+import { activeLocale } from "@/lib/i18n/standalone"
 import { LocalizedError } from "@/lib/errors/localized-error"
 
 export type EBibleImportPhase = "download" | "parse" | "save"
@@ -2072,8 +2074,8 @@ export async function emitParsedFile(
         onProgress: (done, total) => {
           ctx.onPhase?.(t("importExport.upload.aligningIdmlStyles", {
             fileName: result.name,
-            count: done.toLocaleString(),
-            total: total.toLocaleString(),
+            count: formatCount(done, activeLocale()),
+            total: formatCount(total, activeLocale()),
           }))
           ctx.onAlignProgress?.(done, total)
         },

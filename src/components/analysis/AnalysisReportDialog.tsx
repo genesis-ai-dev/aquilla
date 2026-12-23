@@ -18,6 +18,7 @@ import type { AnalysisReport } from "@/lib/analysis/report"
 import { runAnalysis, type AnalyzableFile, type RunAnalysisProgress } from "@/lib/analysis/run-analysis"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { errorText } from "@/lib/errors/user-error"
+import { useFormat } from "@/lib/i18n/format"
 
 export interface AnalysisReportDialogProps {
   open: boolean
@@ -42,8 +43,6 @@ function downloadCsv(csv: string, filename: string): void {
   URL.revokeObjectURL(url)
 }
 
-const nf = (n: number): string => new Intl.NumberFormat().format(n)
-
 export function AnalysisReportDialog({
   open,
   onClose,
@@ -54,6 +53,7 @@ export function AnalysisReportDialog({
   onDownload = downloadCsv,
 }: AnalysisReportDialogProps) {
   const t = useT()
+  const format = useFormat()
   const [report, setReport] = useState<AnalysisReport | null>(null)
   const [progress, setProgress] = useState<RunAnalysisProgress | null>(null)
   const [skipped, setSkipped] = useState<{ fileId: string; name: string }[]>([])
@@ -143,11 +143,11 @@ export function AnalysisReportDialog({
                   {report.bands.map((b) => (
                     <TableRow key={b.band} data-testid={`analysis-band-${b.band}`} className={b.unpopulated ? "text-muted-foreground" : undefined}>
                       <TableCell>{bandLabel(b.band)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{nf(b.segments)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{nf(b.words)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{b.pctOfWords}%</TableCell>
-                      <TableCell className="text-right tabular-nums">{Math.round(b.rate * 100)}%</TableCell>
-                      <TableCell className="text-right tabular-nums">{nf(b.payableWords)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{format.number(b.segments)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{format.number(b.words)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{format.percent(b.pctOfWords / 100, { maximumFractionDigits: 1 })}</TableCell>
+                      <TableCell className="text-right tabular-nums">{format.percent(b.rate)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{format.number(b.payableWords)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -155,13 +155,13 @@ export function AnalysisReportDialog({
 
               <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
                 <dt className="text-muted-foreground">{t("workspace.analysis.totalSegments")}</dt>
-                <dd className="tabular-nums" data-testid="analysis-total-segments">{nf(report.totalSegments)}</dd>
+                <dd className="tabular-nums" data-testid="analysis-total-segments">{format.number(report.totalSegments)}</dd>
                 <dt className="text-muted-foreground">{t("workspace.analysis.totalWords")}</dt>
-                <dd className="tabular-nums" data-testid="analysis-total-words">{nf(report.totalWords)}</dd>
+                <dd className="tabular-nums" data-testid="analysis-total-words">{format.number(report.totalWords)}</dd>
                 <dt className="text-muted-foreground">{t("workspace.analysis.weightedWords")}</dt>
-                <dd className="font-medium tabular-nums" data-testid="analysis-weighted-words">{nf(report.payableWords)}</dd>
+                <dd className="font-medium tabular-nums" data-testid="analysis-weighted-words">{format.number(report.payableWords)}</dd>
                 <dt className="text-muted-foreground">{t("workspace.analysis.saving")}</dt>
-                <dd className="tabular-nums" data-testid="analysis-saving">{report.discountPct}%</dd>
+                <dd className="tabular-nums" data-testid="analysis-saving">{format.percent(report.discountPct / 100, { maximumFractionDigits: 1 })}</dd>
               </dl>
 
               <p className="mt-4 text-xs text-muted-foreground">{t("workspace.analysis.unpopulatedNote")}</p>

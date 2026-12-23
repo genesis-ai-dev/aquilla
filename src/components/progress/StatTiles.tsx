@@ -1,5 +1,6 @@
 import { InfoNote } from "@/components/ui/info-note"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { progressPercent, progressPercentOfFraction } from "@/lib/progress/progress-percent"
 import { PROGRESS_BG, type ProgressTone } from "@/lib/progress/progress-palette"
 import { cn } from "@/lib/utils"
@@ -25,10 +26,11 @@ export function StatTile({ label, pct, tone, muted = false, tooltip }: {
   tooltip?: string
 }) {
   const t = useT()
+  const format = useFormat()
   return (
     <div className="flex flex-col items-center rounded-lg bg-muted/40 px-5 py-3 text-center">
       <p className={`text-2xl font-bold tabular-nums ${muted ? "text-muted-foreground/60" : "text-foreground"}`}>
-        {`${progressPercentOfFraction(pct)}%`}
+        {format.percent(progressPercentOfFraction(pct) / 100)}
       </p>
       <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
         <span
@@ -61,6 +63,7 @@ export function StatBar({ label, value, total, tone, suffix }: {
   tone: ProgressTone
   suffix?: string
 }) {
+  const format = useFormat()
   const pct = progressPercent(value, total)
   return (
     <div className="flex items-center gap-3" data-testid={`stat-bar-${tone}`}>
@@ -75,7 +78,7 @@ export function StatBar({ label, value, total, tone, suffix }: {
           />
         </span>
         <span className="w-20 shrink-0 text-end text-xs tabular-nums text-muted-foreground">
-          {pct}%
+          {format.percent(pct / 100)}
         </span>
       </div>
       <span className="w-28 shrink-0 text-end text-[11px] tabular-nums text-muted-foreground/70">

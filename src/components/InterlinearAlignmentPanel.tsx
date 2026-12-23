@@ -32,6 +32,7 @@ import { Button } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { InfoNote, NoteOnClick } from "@/components/ui/info-note"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import {
   alignCell,
   confirmAlignment,
@@ -121,6 +122,7 @@ function AlignmentRow({
   onInvalidate: () => void
 }) {
   const t = useT()
+  const format = useFormat()
   const band = confirmed ? "high" : confidenceLabel(link.confidence)
   const pct = Math.round(link.confidence * 100)
 
@@ -176,7 +178,7 @@ function AlignmentRow({
                 : "bg-amber-500/15 text-amber-700 dark:text-amber-400",
             )}
           >
-            {pct}%
+            {format.percent(pct / 100)}
           </span>
         </NoteOnClick>
       )}
@@ -256,6 +258,7 @@ function AlignmentRow({
  */
 function OriginalWordRow({ word }: { word: OriginalWordAlignment }) {
   const t = useT()
+  const format = useFormat()
   const details = [word.lemma, word.strongs, word.morphCode].filter(Boolean).join(" · ")
   const pct = Math.round(word.confidence * 100)
 
@@ -304,7 +307,7 @@ function OriginalWordRow({ word }: { word: OriginalWordAlignment }) {
 
       {word.tgtToken && (
         <span className="shrink-0 rounded-md bg-muted px-1.5 py-px text-[9px] font-medium text-muted-foreground">
-          {pct}%
+          {format.percent(pct / 100)}
         </span>
       )}
     </div>

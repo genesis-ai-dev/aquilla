@@ -2,7 +2,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { importMacula, type MaculaProgress } from "@/lib/import"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
-import { formatNumber } from "@/lib/i18n/format"
+import { formatNumber, useFormat } from "@/lib/i18n/format"
 import { RichMessage } from "@/lib/i18n/RichMessage"
 import type { FileReference } from "@/lib/parsers/types"
 import { errorText } from "@/lib/errors/user-error"
@@ -17,6 +17,7 @@ interface MaculaPanelProps {
 export function MaculaPanel({ projectId, username, getToken, onImported }: MaculaPanelProps) {
   const { locale } = useI18n()
   const t = useT()
+  const format = useFormat()
   const [importing, setImporting] = useState(false)
   const [progress, setProgress] = useState<MaculaProgress | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -73,7 +74,7 @@ export function MaculaPanel({ projectId, username, getToken, onImported }: Macul
           />
         </Button>
         {file && !importing && (
-          <p className="text-xs text-muted-foreground">{file.name} — {(file.size / 1024).toFixed(0)} KB</p>
+          <p className="text-xs text-muted-foreground">{file.name} — {format.fileSize(file.size)}</p>
         )}
       </div>
       {progress && (

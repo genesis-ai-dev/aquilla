@@ -569,7 +569,7 @@ describe("ProjectOverview status chip placement", () => {
     getPortfolio.mockResolvedValue([portfolioWithDeadline("2033-12-31")])
     renderOverview()
 
-    await screen.findByText(fmtDeadlineDate("2033-12-31"))
+    await screen.findByText(fmtDeadlineDate("2033-12-31", undefined, "en"))
     expect(screen.getAllByText("On track")).toHaveLength(1)
     expect(
       within(screen.getByRole("heading", { name: "John" }).parentElement!).getByText("On track"),
@@ -585,7 +585,7 @@ describe("ProjectOverview status chip placement", () => {
     getPortfolio.mockResolvedValue([portfolioWithDeadline("2026-07-01")])
     renderOverview()
 
-    await screen.findByText(fmtDeadlineDate("2026-07-01"))
+    await screen.findByText(fmtDeadlineDate("2026-07-01", undefined, "en"))
     expect(screen.getAllByText(label)).toHaveLength(1)
     expect(
       within(screen.getByRole("heading", { name: "John" }).parentElement!).queryByText(label),
@@ -1398,7 +1398,7 @@ describe("ProjectOverview PM assignment", () => {
     }])
     renderOverview()
 
-    await screen.findByText(fmtDeadlineDate("2026-07-01"))
+    await screen.findByText(fmtDeadlineDate("2026-07-01", undefined, "en"))
     const meta = screen.getByTestId("overview-project-meta")
     expect(within(meta).queryByRole("button", { name: "Change" })).not.toBeInTheDocument()
     expect(within(meta).queryByRole("button", { name: "Clear" })).not.toBeInTheDocument()

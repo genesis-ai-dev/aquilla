@@ -4,6 +4,7 @@ import { Section } from "@/components/ui/page"
 import { Badge } from "@/components/ui/badge"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { UserChip } from "@/components/UserChip"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 import { ProjectDeadlineStatuses } from "@/components/ProjectStatus"
@@ -78,6 +79,7 @@ export function WorkloadRollup({
 }) {
   const t = useT()
   const { locale } = useI18n()
+  const format = useFormat()
   const progressLines = useValidationProgressLines()
   const [rows, setRows] = useState<OrgWorkloadAssignment[] | null>(null)
   /**
@@ -244,7 +246,7 @@ export function WorkloadRollup({
                 <p className="text-sm font-semibold tabular-nums">
                   {a.cellsDone}/{a.cellsTotal}
                 </p>
-                <p className="text-xs text-muted-foreground tabular-nums">{pct}%</p>
+                <p className="text-xs text-muted-foreground tabular-nums">{format.percent(pct / 100)}</p>
               </div>
               {removeButton(a)}
             </div>

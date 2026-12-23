@@ -35,7 +35,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SegmentTabs } from "@/components/ui/tabs"
 import { useI18n, type TFunction } from "@/lib/i18n/I18nProvider"
-import { formatCount, formatNumber } from "@/lib/i18n/format"
+import { formatCount, formatNumber, formatList } from "@/lib/i18n/format"
 import { applyEBibleTargetImport } from "@/lib/import"
 import {
   stageTargetImportAsProposals,
@@ -208,7 +208,7 @@ interface ReadAs {
 function formatChapterSpans(spans: ChapterSpan[], locale: string): string {
   const named = spans.slice(0, 3).map(({ bookCode, firstChapter, lastChapter }) =>
     `${getBookName(bookCode) ?? bookCode} ${firstChapter === lastChapter ? firstChapter : `${firstChapter}–${lastChapter}`}`)
-  const list = new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(named)
+  const list = formatList(named, locale, { type: "conjunction" })
   return spans.length > 3 ? `${list}…` : list
 }
 

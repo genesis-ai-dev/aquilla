@@ -11,7 +11,8 @@ import { AppTooltip } from "@/components/ui/tooltip"
 import { SettingsGroup, SettingsRow } from "@/components/ui/page"
 import { Spinner } from "@/components/ui/spinner"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
-import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useI18n, type TFunction } from "@/lib/i18n/I18nProvider"
+import { type LocaleFormatters, useFormat } from "@/lib/i18n/format"
 import { getMyUsage, type MyUsage } from "@/lib/sync/usage"
 import { OrgAiMeter } from "@/components/billing/AiMeter"
 import { useActiveOrgOptional } from "@/context/OrgContext"
@@ -40,11 +41,13 @@ function useUserUsage(jwt: string | null): {
 }
 
 /** Convert raw audio seconds to a display string like "1 min 23 s" or "45 s". */
-function fmtAudioSeconds(seconds: number): string {
-  if (seconds < 60) return `${Math.round(seconds)} s`
+function fmtAudioSeconds(t: TFunction, format: LocaleFormatters, seconds: number): string {
+  if (seconds < 60) return t("editor.timeline.timingLengthSeconds", { seconds: Math.round(seconds) })
   const mins = Math.floor(seconds / 60)
   const secs = Math.round(seconds % 60)
-  return secs > 0 ? `${mins} min ${secs} s` : `${mins} min`
+  return secs > 0
+    ? t("editor.timeline.timingLengthMinutes", { minutes: mins, seconds: secs })
+    : format.duration(mins, "minute", { unitDisplay: "short" })
 }
 
 /**
@@ -54,6 +57,7 @@ function fmtAudioSeconds(seconds: number): string {
  */
 function MiniBarChart({ history }: { history: MyUsage["history"] }) {
   const { t } = useI18n()
+  const fmt = useFormat()
   const maxSeconds = Math.max(...history.map((d) => d.audioSeconds), 1)
   return (
     <div className="mt-3">
@@ -61,7 +65,7 @@ function MiniBarChart({ history }: { history: MyUsage["history"] }) {
       <div className="flex items-end gap-1 h-10" aria-label={t("settings.usage.historyChartAriaLabel")}>
         {history.map((day) => {
           const pct = Math.max((day.audioSeconds / maxSeconds) * 100, day.audioSeconds > 0 ? 8 : 2)
-          const label = `${day.date}: ${fmtAudioSeconds(day.audioSeconds)}`
+          const label = `${fmt.date(`${day.date}T00:00:00`)}: ${fmtAudioSeconds(t, fmt, day.audioSeconds)}`
           return (
             <AppTooltip key={day.date} content={label}>
               <div
@@ -92,6 +96,7 @@ function MiniBarChart({ history }: { history: MyUsage["history"] }) {
  */
 export function UsageSection() {
   const { t } = useI18n()
+  const fmt = useFormat()
   const { session } = useFrontierSession()
   const jwt = session?.jwt ?? null
   const { data, loading } = useUserUsage(jwt)
@@ -128,7 +133,7 @@ export function UsageSection() {
               <div>
                 <p className="text-xs text-muted-foreground">{t("settings.usage.audioGeneratedToday")}</p>
                 <p className="text-sm font-medium tabular-nums">
-                  {fmtAudioSeconds(today?.audioSeconds ?? 0)}
+                  {fmtAudioSeconds(t, fmt, today?.audioSeconds ?? 0)}
                 </p>
               </div>
               <div>

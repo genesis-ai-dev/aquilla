@@ -4,6 +4,8 @@ import { useAccessibleProjects } from "./useAccessibleProjects";
 import { useOrg, useOrgMembers } from "./useOrg";
 import { fetchOrgMembersMatrix, type ProjectMember } from "@/lib/frontier/members";
 import type { CloudProjectSummary } from "@/lib/sync/cloud-projects";
+import { compareNames } from "@/lib/i18n/format";
+import { activeLocale } from "@/lib/i18n/standalone";
 import { errorText } from "@/lib/errors/user-error";
 
 export interface MatrixMember {
@@ -124,7 +126,7 @@ export function buildMembersMatrix(
   }
 
   const members = [...memberByUserId.values()].sort((a, b) =>
-    a.username.localeCompare(b.username)
+    compareNames(a.username, b.username, activeLocale())
   );
 
   return { projects, members, cells, ownerCountByProject };

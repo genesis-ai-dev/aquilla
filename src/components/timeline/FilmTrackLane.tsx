@@ -26,6 +26,7 @@ import { readAtVersion } from "@/hooks/useActiveCellStore"
 import { Pause, Scissors } from "lucide-react"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat, type LocaleFormatters } from "@/lib/i18n/format"
 import { TL_CHIP_BOX_CLASS, TL_ROW_H_CLASS } from "@/lib/timeline/row-metrics"
 import { filmTrackHueVars } from "@/lib/timeline/track-colors"
 import {
@@ -88,7 +89,8 @@ const HELD_FRAME_OPACITY = 0.45
 const MARK_CLASS = "absolute top-[3px] inline-flex items-center gap-[3px] whitespace-nowrap text-[10px] font-semibold leading-none text-white"
 const MARK_SHADOW = "0 1px 2px rgba(0,0,0,0.75)"
 const MARK_MIN_PX = 56
-const oneDecimal = (sec: number) => (Math.round(sec * 10) / 10).toFixed(1)
+const oneDecimal = (format: LocaleFormatters, sec: number) =>
+  format.number(Math.round(sec * 10) / 10, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
 export function FilmTrackLane({
   src,
@@ -106,6 +108,7 @@ export function FilmTrackLane({
   summary = false,
 }: FilmTrackLaneProps) {
   const t = useT()
+  const format = useFormat()
   const { chipH } = useRowMetrics()
   // Drawn inside one column of the horizontal list, the lane's left edge is
   // that column's start, not 0:00. The strip and the pieces' box are placed
@@ -293,7 +296,7 @@ export function FilmTrackLane({
                   {widthPx - heldFromPx >= MARK_MIN_PX && (
                     <span className={MARK_CLASS} style={{ left: "5px", textShadow: MARK_SHADOW }}>
                       <Pause className="h-2.5 w-2.5" aria-hidden />
-                      {t("editor.timeline.filmHeld", { sec: oneDecimal(pieceHeldSec(piece)) })}
+                      {t("editor.timeline.filmHeld", { sec: oneDecimal(format, pieceHeldSec(piece)) })}
                     </span>
                   )}
                 </span>
@@ -304,7 +307,7 @@ export function FilmTrackLane({
                   {widthPx >= MARK_MIN_PX && (
                     <span className={MARK_CLASS} style={{ right: "6px", textShadow: MARK_SHADOW }}>
                       <Scissors className="h-2.5 w-2.5" aria-hidden />
-                      {t("editor.timeline.filmCut", { sec: oneDecimal(piece.cutSec) })}
+                      {t("editor.timeline.filmCut", { sec: oneDecimal(format, piece.cutSec) })}
                     </span>
                   )}
                 </span>

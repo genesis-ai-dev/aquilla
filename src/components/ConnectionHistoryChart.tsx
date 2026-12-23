@@ -1,5 +1,6 @@
 import type { ConnectionHistoryPoint } from "@/lib/sync/connection-activity"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { formatNumber } from "@/lib/i18n/format"
 
 const WIDTH = 288
 const TOP = 4
@@ -29,7 +30,7 @@ export function ConnectionHistoryChart({ history }: { history: ConnectionHistory
   const replyMax = Math.max(1, ...history.map(point => point.latency ?? 0))
   const hasTraffic = history.some(point => (point.upload ?? 0) > 0 || (point.download ?? 0) > 0)
   const hasReplies = history.some(point => point.latency != null)
-  const format = (value: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value)
+  const format = (value: number) => formatNumber(value, locale, { maximumFractionDigits: 1 })
   const rateScale = trafficMax >= 1_000_000 ? `${format(trafficMax / 1_000_000)} MB/s`
     : trafficMax >= 1_000 ? `${format(trafficMax / 1_000)} kB/s` : `${format(trafficMax)} B/s`
 

@@ -9,8 +9,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { SegmentTabs } from "@/components/ui/tabs"
 import { InfoNote } from "@/components/ui/info-note"
 import { useOutbox } from "@/context/OutboxContext"
-import { useT } from "@/lib/i18n/I18nProvider"
-import { fmtShortCalendarDate } from "@/lib/format-date"
+import { useI18n } from "@/lib/i18n/I18nProvider"
+import { fmtShortCalendarDateTime } from "@/lib/format-date"
 import { executeToolRevert, planFromActivity, type RevertOutcome } from "@/lib/tools/revert-run"
 import type { RevertPlan } from "../../../shared/tools/revert"
 import { fetchToolActivity, type ToolActivity, type ToolSummary } from "@/lib/tools/tools-api"
@@ -37,7 +37,7 @@ export function ToolActivityPanel({
   jwt: string
   author: string
 }) {
-  const t = useT()
+  const { t, locale } = useI18n()
   const { flushNow } = useOutbox()
   const [range, setRange] = useState<Range>("day")
   const [sinceMs, setSinceMs] = useState(() => Date.now() - RANGE_MS.day)
@@ -143,7 +143,7 @@ export function ToolActivityPanel({
                 </span>
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">{e.value ?? ""}</span>
                 <span className="text-xs text-muted-foreground">{e.author}</span>
-                <span className="text-xs text-muted-foreground">{fmtShortCalendarDate(e.serverTs)} {new Date(e.serverTs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                <span className="text-xs text-muted-foreground">{fmtShortCalendarDateTime(e.serverTs, undefined, locale)}</span>
                 {e.verified ? (
                   <span className="inline-flex items-center gap-1 text-xs text-emerald-600">
                     <BadgeCheck className="size-3.5" aria-hidden />

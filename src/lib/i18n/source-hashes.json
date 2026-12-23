@@ -10501,7 +10501,8 @@
     "autopilot.readiness.examples.label": "437c9018ec9f5359",
     "autopilot.readiness.examples.none": "4c1aeeecee96eca9",
     "autopilot.readiness.examples.some": "2b1f428638c8bcc5",
-    "autopilot.readiness.languages.unset": "c07180e9cc1d3e3b"
+    "autopilot.readiness.languages.unset": "c07180e9cc1d3e3b",
+    "billing.plan.free": "f411a1fb62758b4c"
   },
   "my": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -42167,7 +42168,8 @@
     "editor.bt.support": "1e2150211f5590e8",
     "editor.bt.supportNote": "eb241204550512df",
     "editor.bt.noOtherReadings": "747d5f5d227e83b2",
-    "editor.bt.unscored": "97fa618e9415c384"
+    "editor.bt.unscored": "97fa618e9415c384",
+    "billing.plan.free": "f411a1fb62758b4c"
   },
   "zh-Hans": {
     "common.save": "1509f561f2416598",
@@ -53847,7 +53849,8 @@
     "editor.bt.noOtherReadings": "747d5f5d227e83b2",
     "editor.bt.unscored": "97fa618e9415c384",
     "editor.view.targetKeyTerms": "a1390242f2e38b1f",
-    "autopilot.settings.autopilotDescription": "deef25a3c4f2f0b0"
+    "autopilot.settings.autopilotDescription": "deef25a3c4f2f0b0",
+    "billing.plan.free": "f411a1fb62758b4c"
   },
   "zh-Hant": {
     "common.save": "1509f561f2416598",
@@ -65520,7 +65523,8 @@
     "settings.orgIdentity.imageFailed": "16bf4e26acc3692a",
     "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f",
     "editor.view.targetKeyTerms": "a1390242f2e38b1f",
-    "editor.view.targetKeyTermsFocused": "c9cb86e73568b79f"
+    "editor.view.targetKeyTermsFocused": "c9cb86e73568b79f",
+    "billing.plan.free": "f411a1fb62758b4c"
   },
   "id": {
     "common.save": "1509f561f2416598",
@@ -88739,7 +88743,8 @@
     "editor.bt.support": "1e2150211f5590e8",
     "editor.bt.supportNote": "eb241204550512df",
     "editor.bt.noOtherReadings": "747d5f5d227e83b2",
-    "editor.bt.unscored": "97fa618e9415c384"
+    "editor.bt.unscored": "97fa618e9415c384",
+    "billing.plan.free": "f411a1fb62758b4c"
   },
   "fr": {
     "common.save": "1509f561f2416598",

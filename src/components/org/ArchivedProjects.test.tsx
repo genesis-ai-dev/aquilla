@@ -202,7 +202,7 @@ describe("ArchivedProjects", () => {
 
     expect(await screen.findByText("No recently deleted files.")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("tab", { name: "Projects" }))
-    expect(await screen.findByRole("alert")).toHaveTextContent("offline")
+    expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't reach the server/i)
   })
 
   it("does not fetch deleted files until the recently deleted tab is opened", async () => {

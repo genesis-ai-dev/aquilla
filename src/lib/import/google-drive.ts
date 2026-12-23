@@ -4,6 +4,9 @@
 // module stays unit-testable. Loud-drop invariant: planDriveImport places
 // every input in either `accepted` or `skipped` — nothing vanishes.
 
+import { LocalizedError } from "@/lib/errors/localized-error"
+import type { MessageKey } from "@/lib/i18n/messages/en"
+import { t } from "@/lib/i18n/standalone"
 import { detectFileType } from "@/lib/parsers/types"
 
 export interface DrivePickedItem {
@@ -56,11 +59,9 @@ const DOCX_EXPORT_MIME =
  *  never truncate silently. */
 export const MAX_DRIVE_IMPORT_FILES = 500
 
-const NATIVE_SKIP_REASONS: Record<string, string> = {
-  "application/vnd.google-apps.spreadsheet":
-    "Google Sheets aren't supported yet — download as .xlsx and upload it instead.",
-  "application/vnd.google-apps.presentation":
-    "Google Slides aren't supported yet — download as .pptx and upload it instead.",
+const NATIVE_SKIP_REASONS: Record<string, MessageKey> = {
+  "application/vnd.google-apps.spreadsheet": "importExport.errors.driveSheetsUnsupported",
+  "application/vnd.google-apps.presentation": "importExport.errors.driveSlidesUnsupported",
 }
 
 export function planDriveImport(items: DrivePickedItem[]): DriveImportPlan {
@@ -75,7 +76,7 @@ export function planDriveImport(items: DrivePickedItem[]): DriveImportPlan {
     if (it.mimeType.startsWith(GOOGLE_NATIVE_PREFIX)) {
       skipped.push({
         name: it.name,
-        reason: NATIVE_SKIP_REASONS[it.mimeType] ?? "This Google file type can't be imported.",
+        reason: t(NATIVE_SKIP_REASONS[it.mimeType] ?? "importExport.errors.driveTypeUnsupported"),
       })
       continue
     }
@@ -83,7 +84,9 @@ export function planDriveImport(items: DrivePickedItem[]): DriveImportPlan {
       const ext = /\.[^.]+$/.exec(it.name)?.[0]?.toLowerCase()
       skipped.push({
         name: it.name,
-        reason: ext ? `Unsupported file type (${ext}).` : "Unsupported file type.",
+        reason: ext
+          ? t("importExport.errors.fileTypeUnsupported", { extension: ext })
+          : t("importExport.errors.fileTypeUnknown"),
       })
       continue
     }
@@ -116,10 +119,7 @@ export async function expandDriveFolders(
         else files.push(child)
       }
       if (files.length > MAX_DRIVE_IMPORT_FILES) {
-        throw new Error(
-          `That selection contains more than ${MAX_DRIVE_IMPORT_FILES} files. ` +
-            "Pick a smaller folder or select files directly.",
-        )
+        throw new LocalizedError(t("importExport.errors.driveTooManyFiles", { limit: MAX_DRIVE_IMPORT_FILES }))
       }
       pageToken = page.nextPageToken
     } while (pageToken)
@@ -138,10 +138,9 @@ export async function fetchDriveFile(
       : `https://www.googleapis.com/drive/v3/files/${task.id}?alt=media`
   const res = await fetchImpl(url, { headers: { Authorization: `Bearer ${accessToken}` } })
   if (!res.ok) {
-    throw new Error(
-      `Google Drive ${task.action === "export-docx" ? "export" : "download"} failed for ` +
-        `${task.name} (HTTP ${res.status}).`,
-    )
+    throw new LocalizedError(t("importExport.errors.driveFileFailed", { fileName: task.name }), {
+      cause: `HTTP ${res.status}`,
+    })
   }
   const blob = await res.blob()
   return new File([blob], task.name)

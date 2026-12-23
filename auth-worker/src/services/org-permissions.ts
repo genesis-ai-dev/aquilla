@@ -35,6 +35,7 @@ import {
 import {
   emptyPortfolioAggregate,
   laneCountedByFile,
+  portfolioMeasure,
   summarizePortfoliosByOrg,
   type LaneFileCounted,
   type OrgPortfolioAggregate,
@@ -48,6 +49,7 @@ import {
   laneCountsAudio,
   parseLaneDelivers,
   type LaneDelivers,
+  type LaneMeasure,
   type LaneTallies,
 } from "../../../src/lib/lanes/lane-delivers"
 import {
@@ -1461,6 +1463,29 @@ function audioAcrossLanes(lanes: readonly PortfolioLane[]) {
   }
 }
 
+/**
+ * Lines owed, started and done per project, exactly as the org dashboard shows
+ * them: each language by what it delivers, over every language's lines. For
+ * the admin console, whose own rollup counted validated text alone and so read
+ * 67% where the dashboard read 0%. A project missing from the result (archived,
+ * or in no org) has no dashboard figure, and its caller keeps its own.
+ */
+export async function portfolioMeasures(
+  db: Env["AQUILLA_PG"],
+  projects: readonly { id: string; orgId: number | null; totalCells: number; filledCells: number; validatedCells: number }[],
+): Promise<Map<string, LaneMeasure>> {
+  const orgIds = [...new Set(projects.map((p) => p.orgId).filter((id): id is number => id != null))]
+  const { lanes: lanesByProject } = await fetchPortfolioLanes({ AQUILLA_PG: db }, orgIds, projects.map((p) => p.id))
+  const out = new Map<string, LaneMeasure>()
+  for (const p of projects) {
+    const lanes = lanesByProject.get(p.id)
+    if (!lanes) continue
+    const { totalCells, filledCells, validatedCells } = textAcrossLanes(lanes) ?? p
+    out.set(p.id, portfolioMeasure({ totalCells, filledCells, validatedCells, lanes }))
+  }
+  return out
+}
+
 function mapPortfolioRow(
   r: PortfolioDbRow,
   lanesByProject: Map<string, PortfolioLane[]>,
@@ -1584,7 +1609,7 @@ function validatedFromHistogram(raw: LaneDbRow["validator_histogram"], threshold
  * above it.
  */
 async function fetchPortfolioLanes(
-  env: Env,
+  env: Pick<Env, "AQUILLA_PG">,
   orgIds: number[],
   projectIds: readonly string[],
 ): Promise<{ lanes: Map<string, PortfolioLane[]>; sourceActivity: Map<string, number> }> {

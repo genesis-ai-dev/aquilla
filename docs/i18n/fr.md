@@ -42,7 +42,7 @@ Terms are in `scripts/i18n-glossary/fr.json`. This page covers style.
 ## Plurals
 
 - `fr` has **one**, **many** and **other**. Zero takes **one**: "0 fichier". Never test for `count === 1`.
-- `many` is for exact millions. With digits, use the same text as `other`. Only compact or spelled forms need "de": "1 million de cellules" (unverified).
+- `many` is for exact millions. Spelled forms take "de": "1 million de cellules". Whether digits alone do is not settled, so leave the shipped form.
 - Participles and adjectives agree too: "2 cellules validées".
 - Avoid "ligne(s)". Use plural forms, or "Non lus : 3".
 - A status word agrees with its noun: cellule validée, fichier validé, prise validée.

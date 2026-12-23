@@ -42,8 +42,7 @@ Terms are in `scripts/i18n-glossary/es.json`. This page covers style.
 ## Plurals
 
 - `es` has **one**, **many** and **other**. Zero takes the plural: "0 archivos".
-- `many` is for exact millions. With digits, use the same text as `other`: "1,000,000 celdas".
-- Only compact or spelled forms need "de": "1 millón de celdas".
+- `many` is for exact millions, and the counted noun takes "de": "1,000,000 de celdas". RAE's Ortografía asks for "de" after millones (https://www.rae.es/ortograf%C3%ADa/uso-combinado-de-cifras-y-palabras); no source was found for the case written only in digits.
 - Verb, article and adjective must agree too: "Se agregó 1 archivo", "Se agregaron 2 archivos".
 - Status words agree with their noun: celda validada, archivo validado, toma aprobada. "Sin validar" fits all.
 

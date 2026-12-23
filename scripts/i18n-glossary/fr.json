@@ -7,7 +7,7 @@
     "Put a no-break space (U+00A0) before : ; ! ? % and inside « », even where shipped strings have an ordinary space.",
     "Quotes are « », with “ ” only inside them. Use the straight apostrophe and the single character … with no space before it. Replace a long dash with a colon, a comma or a new sentence.",
     "Use sentence case everywhere and keep accents on capitals (Équipe, État). Full sentences end with a full stop; labels and buttons do not.",
-    "The plural form \"one\" also covers 0, so keep the number in it. \"many\" with digits uses the same text as \"other\". Participles and adjectives agree (2 cellules validées). Never write \"(s)\".",
+    "The plural form \"one\" also covers 0, so keep the number in it. \"many\" is for exact millions: leave a shipped \"de\" after the number as it is. Participles and adjectives agree (2 cellules validées). Never write \"(s)\".",
     "Keep these acts apart: valider (a person confirms a cell or take), approuver (terms and proposed changes), appliquer (writes the changes), vérification (an automatic check).",
     "Keep these apart: importer (brings content into cells), téléverser (sends a file) and télécharger (gets one); supprimer (destroys) and retirer (takes off a list); restaurer (restore), rétablir (redo) and réinitialiser (reset).",
     "Enregistrer means both save and record, and annuler means both cancel and undo. Name the object where the two could be confused (Enregistrer une prise, Annuler l'importation)."

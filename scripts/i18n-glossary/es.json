@@ -7,7 +7,7 @@
     "In progress is a gerund (Guardando…). Done is the past with \"se\" or a participle (Se guardaron los cambios). A failure is \"No se pudo\" + infinitive, not \"Falló al\". Not possible is \"No se puede\" + infinitive.",
     "Use sentence case everywhere. Full sentences end with a period; labels and buttons do not. Open questions and exclamations with ¿ and ¡.",
     "Quotes are “ ” with ‘ ’ inside. Use the single character … with no space before it. Replace an English dash with a colon, a comma or a new sentence, and never type number separators.",
-    "The plural form \"other\" also covers 0. \"many\" with digits uses the same text as \"other\", without \"de\". Verb, article and adjective agree with the count (Se agregó 1 archivo, Se agregaron 2 archivos).",
+    "The plural form \"other\" also covers 0. \"many\" is for exact millions: the counted noun takes \"de\" ({count} de celdas). Verb, article and adjective agree with the count (Se agregó 1 archivo, Se agregaron 2 archivos).",
     "Keep these acts apart: validar (a person confirms a cell or take), aprobar (terms, suggestions and proposed changes), comprobación (an automatic check), revisar (a person reads).",
     "Keep these apart: quitar (the thing still exists elsewhere) and eliminar (it is destroyed); obsoleto (a retired concept) and desactualizado (behind its source); fecha límite (deadline) and fecha objetivo (a plan item's target date)."
   ],

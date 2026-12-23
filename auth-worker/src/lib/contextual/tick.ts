@@ -61,6 +61,7 @@ import type { PaidCallAdmit } from "../billing/agent-usage"
 import { deriveSpanSeeds, seedsFromBoundaries } from "./segment"
 import { lintSpanDraft } from "./lint-node"
 import { runSpan, spanPairs, EXAMPLES_TARGET } from "./pipeline"
+import { retrieveKnowledgeForDrafting } from "../../../../db/shared/knowledge"
 import { styleInstructionsForCells } from "../../../../db/shared/style-instructions"
 import { examplesForSpan } from "./bible-examples"
 import type { NeighborBrief, LayerAboveBlock } from "./closure"
@@ -1065,6 +1066,11 @@ async function processSpan(
     cells: spanPairs(seed, shared.pairs),
     settings: { fileGenres: shared.ctx.fileGenres },
   })
+  const knowledge = await retrieveKnowledgeForDrafting(
+    db,
+    run.projectId,
+    spanPairs(seed, shared.pairs).map((p) => p.source),
+  )
   // AQU-1690: the facts this span's prompts carry, and (below) its metrics.
   const factsRow = bibleFactsTraceRow(seed.id, spanPairs(seed, shared.pairs), shared.bible)
   if (factsRow) deps.bible?.trace?.(factsRow)
@@ -1093,6 +1099,7 @@ async function processSpan(
       // log reaches the performer through the instructions.
       languageProfile: shared.ctx.languageProfile,
       ...(styleInstructions.length > 0 ? { styleInstructions } : {}),
+      ...(knowledge.length > 0 ? { knowledge } : {}),
       ...(shared.ctx.termMatching ? { termMatching: shared.ctx.termMatching } : {}),
       ...(shared.bible.state === "ready"
         ? {

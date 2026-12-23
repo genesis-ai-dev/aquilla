@@ -3,6 +3,7 @@ import { History, RotateCcw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { fmtShortCalendarDate } from "@/lib/format-date"
 import { versionRequest } from "@/lib/tools/builder-model"
@@ -52,7 +53,7 @@ export function VersionList({
         source,
         manifest: v.manifest,
         origin: "edit",
-        buildMeta: { request: t("extensions.versions.restoreRequest", { version: v.version }), restoredFrom: v.version, fromVersion: tool.currentVersion },
+        buildMeta: { request: stripBidiIsolates(t("extensions.versions.restoreRequest", { version: v.version })), restoredFrom: v.version, fromVersion: tool.currentVersion },
       })
       onRestored(next, v.version)
     } catch (err) {

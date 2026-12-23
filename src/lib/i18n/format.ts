@@ -19,11 +19,13 @@
  * FSI/PDI isolate characters (U+2068/U+2069) so it doesn't reorder inside
  * RTL prose under the bidi algorithm — e.g. a `2/4` ratio or `12%` embedded
  * in an Arabic sentence. This is the same technique `nav.sidebarSection`
- * already documents for its setup-progress chip; this module makes it a
- * shared helper instead of a pattern every caller reinvents.
+ * already documents for its setup-progress chip; `./bidi` makes it a
+ * shared helper instead of a pattern every caller reinvents. The byte-size
+ * formatters below return an isolated string already when the locale is RTL.
  */
 
 import { useMemo } from "react"
+import { bidiIsolate, isolateFor } from "./bidi"
 import { useI18n } from "./I18nProvider"
 import { DEFAULT_LOCALE } from "./locales"
 
@@ -31,20 +33,7 @@ import { DEFAULT_LOCALE } from "./locales"
 // Bidi isolation
 // ---------------------------------------------------------------------------
 
-/** Unicode "First Strong Isolate" — opens an isolated bidi run. */
-export const BIDI_FSI = "⁨"
-/** Unicode "Pop Directional Isolate" — closes the isolated bidi run. */
-export const BIDI_PDI = "⁩"
-
-/**
- * Wrap a formatted number, ratio, or other Latin/neutral token in FSI/PDI
- * isolates so embedding it inside RTL text doesn't let the bidi algorithm
- * reorder it. Apply this at the call site, around the *whole* token
- * (`"2/4"`, `"12%"`, `"40.0 MB"`) — not around the sentence it sits in.
- */
-export function bidiIsolate(value: string | number): string {
-  return `${BIDI_FSI}${value}${BIDI_PDI}`
-}
+export { BIDI_FSI, BIDI_PDI, bidiIsolate } from "./bidi"
 
 // ---------------------------------------------------------------------------
 // Dates & times
@@ -159,12 +148,15 @@ const BYTES_PER_GB = 1024 * BYTES_PER_MB
  * `kg` are, and every shipped locale (Thai, Burmese, Patani Malay, Arabic)
  * keeps Latin unit symbols in ordinary prose. What *was* locale-blind is the
  * number in front of it (decimal separator, digit shape), which now goes
- * through `Intl.NumberFormat`. Callers embedding the result inside translated
- * RTL text should wrap it with `bidiIsolate` at the call site.
+ * through `Intl.NumberFormat`. For an RTL locale the result comes back bidi
+ * isolated, so the unit stays with its number (AQU-3025).
  */
 export function formatMB(bytes: number, locale: string = DEFAULT_LOCALE): string {
-  const mb = Math.max(0, bytes) / BYTES_PER_MB
-  return `${formatNumber(mb, locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`
+  return isolateFor(locale, `${megabytes(bytes, locale)} MB`)
+}
+
+function megabytes(bytes: number, locale: string): string {
+  return formatNumber(Math.max(0, bytes) / BYTES_PER_MB, locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 }
 
 /**
@@ -181,7 +173,7 @@ export function formatByteLimit(bytes: number, locale: string = DEFAULT_LOCALE):
   if (safe < BYTES_PER_GB) return formatMB(safe, locale)
   const gb = safe / BYTES_PER_GB
   const digits = Number.isInteger(gb) ? 0 : 1
-  return `${formatNumber(gb, locale, { minimumFractionDigits: digits, maximumFractionDigits: digits })} GB`
+  return isolateFor(locale, `${formatNumber(gb, locale, { minimumFractionDigits: digits, maximumFractionDigits: digits })} GB`)
 }
 
 /**
@@ -193,9 +185,9 @@ export function formatByteLimit(bytes: number, locale: string = DEFAULT_LOCALE):
  */
 export function formatFileSize(bytes: number, locale: string = DEFAULT_LOCALE): string {
   const safe = Math.max(0, bytes)
-  if (safe < 1024) return `${formatNumber(safe, locale)} B`
-  if (safe < BYTES_PER_MB) return `${formatNumber(safe / 1024, locale, { maximumFractionDigits: 1 })} KB`
-  return `${formatNumber(safe / BYTES_PER_MB, locale, { maximumFractionDigits: 1 })} MB`
+  if (safe < 1024) return isolateFor(locale, `${formatNumber(safe, locale)} B`)
+  if (safe < BYTES_PER_MB) return isolateFor(locale, `${formatNumber(safe / 1024, locale, { maximumFractionDigits: 1 })} KB`)
+  return isolateFor(locale, `${formatNumber(safe / BYTES_PER_MB, locale, { maximumFractionDigits: 1 })} MB`)
 }
 
 /**
@@ -213,7 +205,7 @@ export function formatBytesProgress(
   const rcv = Math.max(0, received ?? 0)
   if (!total || total <= 0) return formatMB(rcv, locale)
   const pct = formatPercent(rcv / total, locale)
-  return `${formatMB(rcv, locale).replace(" MB", "")} / ${formatMB(total, locale)} (${pct})`
+  return isolateFor(locale, `${megabytes(rcv, locale)} / ${megabytes(total, locale)} MB (${pct})`)
 }
 
 // ---------------------------------------------------------------------------

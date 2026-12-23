@@ -211509,6 +211509,18 @@
     "editor.bibles.projectDefaultsFailed": "ce82149c997a48df",
     "knowledgeBase.indexRunAt": "a25446f477d0e7c4",
     "knowledgeBase.indexLastHeard": "8d2b77835e0697c5",
-    "knowledgeBase.indexSections": "36d88ab1b62cf96a"
+    "knowledgeBase.indexSections": "36d88ab1b62cf96a",
+    "org.files.useInProjects": "8402f95d47ff7762",
+    "org.files.projectsUsing": "128b3feb90848de6",
+    "org.files.noneAddedHere": "e6afe61cce3a27b1",
+    "org.files.folderIncludesFuture": "5ca7e5d1fb2693b2",
+    "org.files.noProjects": "93f506119f0b710d",
+    "org.files.projectToggleFailed": "15857eeb058b9af3",
+    "org.files.settings.connectedTo": "34e3fb3910508360",
+    "org.files.settings.saveBack": "b5260f954a7e9c8e",
+    "org.files.settings.languageExample": "7458199fe97a1840",
+    "org.files.settings.fileNameFallback": "879d92bdd5bb548f",
+    "org.files.settings.adminsOnly": "bb855e12d4401d39",
+    "org.files.settings.saveFailed": "450868ec83a059b2"
   }
 }

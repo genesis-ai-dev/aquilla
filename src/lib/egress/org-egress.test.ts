@@ -485,6 +485,15 @@ describe("runOrgEgress — audio + settings freshness (files projection is blind
     }
   })
 
+  it("writes a project only in the ticked languages it has", async () => {
+    const buildExport = makeBuildExport()
+    await runOrgEgress(
+      args({ options: { ...options, lanes: ["fr", "es"] }, selections: [{ ...sel("p1", "One", ["f1"]), lanes: ["es"] }] }),
+      makeDeps({ buildExport }),
+    )
+    expect(buildExport.mock.calls[0][1].lanes).toEqual(["es"])
+  })
+
   it("bypasses the cache entirely (no read, no write) when a listing fetch fails, and says so", async () => {
     const buildExport = makeBuildExport()
     const t1 = new Date(2026, 7, 13)

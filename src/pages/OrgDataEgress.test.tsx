@@ -350,6 +350,18 @@ describe("OrgDataEgress stale persisted lanes", () => {
     await waitFor(() => expect(getEgressPrefs(1)?.lanes).toEqual([""]))
   })
 
+  it("starts with every language ticked when the starting value is none of the org's", async () => {
+    useActiveOrg.mockReturnValue(orgContext())
+    useOrgEgressData.mockReturnValue({
+      ...egressData(ROWS),
+      laneOptions: [{ lane: "Arabic", label: "Arabic" }, { lane: "Spanish", label: "Spanish" }],
+    })
+
+    renderPage()
+
+    await waitFor(() => expect(getEgressPrefs(1)?.lanes).toEqual(["Arabic", "Spanish"]))
+  })
+
   it("does NOT prune when the portfolio is unavailable (degraded lane list)", async () => {
     useActiveOrg.mockReturnValue(orgContext())
     useOrgEgressData.mockReturnValue({ ...egressData(ROWS), portfolioUnavailable: true })

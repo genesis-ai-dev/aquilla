@@ -134,13 +134,14 @@ function EgressBody({
   // Prune persisted lanes that no longer exist in the org (renamed/deleted
   // lanes would silently produce empty exports). Only against the FULL lane
   // list: when the portfolio failed, laneOptions is degraded (default lane
-  // only) and pruning would erase legitimate preferences. The "" default lane
-  // is always in laneOptions, so it always survives.
+  // only) and pruning would erase legitimate preferences. When none of them is
+  // a language of this organization (the starting value "" on projects that name
+  // theirs), every language starts ticked; unticking all of them is kept.
   useEffect(() => {
     if (data.loading || data.portfolioUnavailable || data.laneOptions.length === 0) return
     const valid = new Set(data.laneOptions.map((o) => o.lane))
     const pruned = optionsRef.current.lanes.filter((l) => valid.has(l))
-    if (pruned.length !== optionsRef.current.lanes.length) updateOptions({ lanes: pruned })
+    if (pruned.length !== optionsRef.current.lanes.length) updateOptions({ lanes: pruned.length > 0 ? pruned : data.laneOptions.map((o) => o.lane) })
   }, [data.loading, data.portfolioUnavailable, data.laneOptions, updateOptions])
 
   const [run, setRun] = useState<EgressRunState>({ kind: "idle" })
@@ -247,7 +248,9 @@ function EgressBody({
             )}
             <EgressFileTable rows={data.rows} selected={selected} onSelectedChange={setSelected} />
           </div>
-          <div className="w-full shrink-0 xl:w-96">
+          {/* Beside the list on a wide screen; above it where they stack, or the
+              choices sit under every file, out of sight of Export. */}
+          <div className="w-full shrink-0 max-xl:order-first xl:w-96">
             {canExport ? (
               <EgressOptionsPanel
                 options={options}

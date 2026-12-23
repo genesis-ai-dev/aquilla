@@ -102,32 +102,22 @@ export function EgressFileTable({
         accessorKey: "fileType",
         header: ({ column }) => <DataTableColumnHeader column={column} title={t("fileDetails.type")} />,
         cell: ({ row }) => (
-          <span className="font-mono text-xs text-muted-foreground">{row.original.fileType}</span>
+          <span className="font-mono text-xs text-muted-foreground">
+            {row.original.fileType === "helloao" ? t("search.mode.bible") : row.original.fileType}
+          </span>
         ),
       },
       {
         id: "cells",
         accessorKey: "cellCount",
-        header: ({ column }) => <DataTableColumnHeader column={column} title={t("org.projectOverview.cellsSuffix")} />,
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("org.egress.column.cells")} />,
         meta: { align: "right" },
         cell: ({ row }) => <span className="tabular-nums">{row.original.cellCount}</span>,
       },
       {
-        id: "translated",
-        accessorFn: (r) => r.filledCount ?? -1,
-        header: ({ column }) => <DataTableColumnHeader column={column} title={t("org.orgHome.table.translatedHeaderLabel")} />,
-        meta: { align: "right" },
-        cell: ({ row }) =>
-          row.original.filledCount != null ? (
-            <span className="tabular-nums">{row.original.filledCount}</span>
-          ) : (
-            <span className="text-muted-foreground">—</span>
-          ),
-      },
-      {
         id: "lanes",
         enableSorting: false,
-        header: () => <span>{t("org.egress.column.lanes")}</span>,
+        header: () => <span>{t("fileDetails.languages")}</span>,
         cell: ({ row }) => (
           <div className="flex flex-wrap gap-1">
             {row.original.lanes.map((l) => (
@@ -141,10 +131,10 @@ export function EgressFileTable({
       {
         id: "audio",
         accessorFn: (r) => (r.hasAudio ? 1 : 0),
-        header: ({ column }) => <DataTableColumnHeader column={column} title={t("nav.outbox.previewAudio")} />,
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("nav.lens.audio")} />,
         cell: ({ row }) =>
           row.original.hasAudio ? (
-            <Badge variant="outline">{t("nav.outbox.previewAudio")}</Badge>
+            <Badge variant="outline">{t("nav.lens.audio")}</Badge>
           ) : (
             <span className="text-muted-foreground">—</span>
           ),

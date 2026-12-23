@@ -163,6 +163,9 @@ async function runWithPacker(
 
   for (let i = 0; i < selections.length; i++) {
     const selection = selections[i]
+    const options = selection.lanes
+      ? { ...args.options, lanes: args.options.lanes.filter((lane) => selection.lanes!.includes(lane)) }
+      : args.options
     throwIfAborted()
     progress({ phase: "preparing", projectName: selection.projectName, projectIndex: i, done: 0, total: 0 })
     const projectSlug = claimSlug(selection.projectName)
@@ -246,11 +249,11 @@ async function runWithPacker(
       // A failed listing poisons the digest → bypass the cache entirely for
       // this project (no read, no write) and say so in the manifest.
       const audioListings =
-        args.options.audioMode !== "none" ? new Map<string, FileAudioAttachmentsResponse>() : null
+        options.audioMode !== "none" ? new Map<string, FileAudioAttachmentsResponse>() : null
       // AQU-1591: the lanes this run writes audio for. Empty would mean no
       // listing and therefore no audio freshness at all, so the default lane
       // stands in — the same lane buildProjectExport falls back to.
-      const exportLanes = args.options.lanes.length > 0 ? args.options.lanes : [""]
+      const exportLanes = options.lanes.length > 0 ? options.lanes : [""]
       const projectErrors: string[] = []
       let cacheBypassed = false
       if (audioListings) {
@@ -288,14 +291,14 @@ async function runWithPacker(
         ...(audioListings ? [await computeAudioFreshness(audioListings)] : []),
       ]
       const optionsHash = await computeOptionsHash(
-        args.options,
+        options,
         selection.files.map((f) => f.id),
       )
 
       // AQU-2488 (third review, Nov 10): when the cache is asked, the lines its
       // probe reads are handed to the build (bounded: `LinesReadOnce`), so a
       // project that is rebuilt reads its lines once, not twice.
-      const probing = args.options.useCache && !cacheBypassed
+      const probing = options.useCache && !cacheBypassed
       const linesRead = probing ? new LinesReadOnce() : undefined
       const buildDeps: BuildProjectExportDeps = {
         jwt: args.jwt,
@@ -326,7 +329,7 @@ async function runWithPacker(
       // replayed.
       let freshnessKey = ""
       if (probing) {
-        freshnessKey = await combineFreshness([...keyParts, await inputsDigest({ ...selection, files: exportable }, args.options, buildDeps)])
+        freshnessKey = await combineFreshness([...keyParts, await inputsDigest({ ...selection, files: exportable }, options, buildDeps)])
         const cached = await readCache(selection.projectId)
         if (
           cached &&
@@ -358,7 +361,7 @@ async function runWithPacker(
 
       const { entries, report, hadTransientFailures, inputsDigest: built } = await buildExport(
         { ...selection, files: exportable },
-        args.options,
+        options,
         { ...buildDeps, freshnessKey },
       )
       // Whatever the build did not take (nothing, normally) is let go.

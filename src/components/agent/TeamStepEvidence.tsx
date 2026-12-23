@@ -14,6 +14,7 @@ import { ChevronRight } from "lucide-react"
 import { useState, type ReactNode } from "react"
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { fetchContextualRunTraces, type ContextualRunTrace } from "@/lib/contextual/transport"
 import type { StepEvidence } from "@/lib/agent/step-evidence"
 
@@ -133,8 +134,9 @@ export function StepModelCalls({
 
 function TraceCall({ trace }: { trace: ContextualRunTrace }) {
   const { t } = useI18n()
+  const format = useFormat()
   const tokens = `${trace.promptTokens}→${trace.completionTokens} tok`
-  const latency = `${(trace.latencyMs / 1000).toFixed(1)}s`
+  const latency = format.duration(trace.latencyMs / 1000, "second", { minimumFractionDigits: 1, maximumFractionDigits: 1 })
   return (
     <Disclosure
       title={

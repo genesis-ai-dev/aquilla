@@ -44,6 +44,8 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { activeLocale } from "@/lib/i18n/standalone"
+import { compareNames } from "@/lib/i18n/format"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -127,7 +129,7 @@ function matchRank(label: string, query: string) {
 }
 
 function byName(a: { name: string | null }, b: { name: string | null }) {
-  return (a.name ?? "").localeCompare(b.name ?? "")
+  return compareNames(a.name ?? "", b.name ?? "", activeLocale())
 }
 
 /** The caller's personal workspace first, then alphabetical. */
@@ -649,7 +651,7 @@ function OrgSwitcherOption({
 
 export function OrgSwitcher() {
   const rejectedJwt = useSyncExternalStore(onSessionExpired, getExpiredSessionJwt)
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const {
     orgs,
     activeOrg,
@@ -825,9 +827,9 @@ export function OrgSwitcher() {
     ).sort((a, b) =>
       pinOrder(a) - pinOrder(b) ||
       matchRank(a.label, query) - matchRank(b.label, query) ||
-      a.label.localeCompare(b.label)
+      compareNames(a.label, b.label, locale)
     )
-  }, [items, inputValue, pinnedOrgIds])
+  }, [items, inputValue, pinnedOrgIds, locale])
 
   const selectedItem = useMemo((): OrgSwitcherItem | null => {
     if (onLocalRoute) return items.find((item) => item.kind === "local") ?? null

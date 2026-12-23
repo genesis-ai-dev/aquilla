@@ -6,6 +6,7 @@
 import type { CSSProperties } from "react"
 import { cn } from "@/lib/utils"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { RECORDING_OK_GREEN } from "@/lib/timeline/track-colors"
 
 interface Props {
@@ -28,6 +29,7 @@ function formatTime(ms: number): string {
 
 export function DurationBar({ elapsedMs, targetSec, overrunHeadroomSec = 1.5, className }: Props) {
   const t = useT()
+  const format = useFormat()
   const elapsedSec = elapsedMs / 1000
   const axisSec = targetSec + overrunHeadroomSec
   const pct = Math.min(100, (elapsedSec / axisSec) * 100)
@@ -99,7 +101,7 @@ export function DurationBar({ elapsedMs, targetSec, overrunHeadroomSec = 1.5, cl
           {/* i18n-exempt "over" is this bar's own state tag, not copy */}
           {state === "over" && (
             <span data-testid="rec-overrun-by" className="font-medium text-red-500">
-              {t("workspace.durationBar.overBy", { seconds: (elapsedSec - targetSec).toFixed(1) })}
+              {t("workspace.durationBar.overBy", { seconds: format.number(elapsedSec - targetSec, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}
             </span>
           )}
           <span>{t("workspace.durationBar.targetLabel", { time: formatTime(targetSec * 1000) })}</span>

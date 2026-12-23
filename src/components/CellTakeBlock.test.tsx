@@ -689,7 +689,7 @@ describe("the take that plays", () => {
     })
     const stamp = screen.getByTestId("cell-take-recorded")
     expect(stamp).toHaveTextContent("sam")
-    expect(stamp).toHaveTextContent(fmtShortCalendarDate(Date.parse("2026-09-28T10:00:00Z")))
+    expect(stamp).toHaveTextContent(fmtShortCalendarDate(Date.parse("2026-09-28T10:00:00Z"), undefined, "en"))
     expect(stamp.querySelector("[title]")).toBeNull()
     expect(screen.getByText("Text changed")).toBeInTheDocument()
   })

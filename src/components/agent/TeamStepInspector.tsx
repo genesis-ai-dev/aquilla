@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { formatTime } from "@/lib/i18n/format"
 import { AGENT_PERSONAS } from "@/lib/agent/personas"
 import type { TeamFeedMessage } from "@/lib/agent/social-feed"
 import { PersonaAvatar } from "./PersonaAvatar"
@@ -110,7 +111,7 @@ export function TeamStepInspector({
   const titleId = useId()
   const persona = AGENT_PERSONAS[message.persona]
   const time = message.at
-    ? new Date(message.at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })
+    ? formatTime(message.at, locale, { hour: "2-digit", minute: "2-digit" })
     : null
   const excerpt = message.body.kind === "sceneReady" ? message.body.excerpt : null
   const reasons = message.body.kind === "outcome" ? message.body.reasons : []

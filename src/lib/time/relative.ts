@@ -1,28 +1,35 @@
+import { formatRelativeUnit } from "@/lib/i18n/format"
+import type { TFunction } from "@/lib/i18n/I18nProvider"
+
 /**
- * Cheap, offline relative-time formatter for "last active 3 days ago" style
- * labels in the Members page. We don't need full localization or precision
- * — minute-precision is more than enough for a staleness indicator that
+ * Relative time for "last active 3 days ago" style labels on the access pages.
+ * Whole units only, always counted ("1 day ago", never "yesterday"): the label
  * exists to flag "this person hasn't done anything in weeks."
  *
  * Returns null for null/undefined/invalid input so callers can render
  * "No recent activity" instead of "X ago" when no timestamp exists.
  */
-export function formatRelativeTime(iso: string | null | undefined, nowMs: number = Date.now()): string | null {
+export function formatRelativeTime(
+  iso: string | null | undefined,
+  locale: string,
+  t: TFunction,
+  nowMs: number = Date.now(),
+): string | null {
   if (!iso) return null
-  const t = Date.parse(iso)
-  if (Number.isNaN(t)) return null
-  const diffSec = Math.max(0, Math.floor((nowMs - t) / 1000))
-  if (diffSec < 60) return "just now"
-  const diffMin = Math.floor(diffSec / 60)
-  if (diffMin < 60) return `${diffMin} minute${diffMin === 1 ? "" : "s"} ago`
+  const at = Date.parse(iso)
+  if (Number.isNaN(at)) return null
+  const ago = (count: number, unit: Intl.RelativeTimeFormatUnit) => formatRelativeUnit(-count, unit, locale, "always")
+  const diffMin = Math.floor(Math.max(0, nowMs - at) / 60_000)
+  if (diffMin < 1) return t("nav.outbox.timeJustNow")
+  if (diffMin < 60) return ago(diffMin, "minute")
   const diffHour = Math.floor(diffMin / 60)
-  if (diffHour < 24) return `${diffHour} hour${diffHour === 1 ? "" : "s"} ago`
+  if (diffHour < 24) return ago(diffHour, "hour")
   const diffDay = Math.floor(diffHour / 24)
-  if (diffDay < 30) return `${diffDay} day${diffDay === 1 ? "" : "s"} ago`
+  if (diffDay < 30) return ago(diffDay, "day")
   const diffMonth = Math.floor(diffDay / 30)
-  if (diffMonth < 12) return `${diffMonth} month${diffMonth === 1 ? "" : "s"} ago`
-  const diffYear = Math.floor(diffDay / 365)
-  return `${diffYear} year${diffYear === 1 ? "" : "s"} ago`
+  if (diffMonth < 12) return ago(diffMonth, "month")
+  // 360 to 364 days is twelve 30-day months but not yet a year of 365.
+  return ago(Math.max(1, Math.floor(diffDay / 365)), "year")
 }
 
 /**

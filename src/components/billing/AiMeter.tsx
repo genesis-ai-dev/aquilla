@@ -12,7 +12,8 @@ import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { useAiMeter } from "@/hooks/useAiMeter"
 import { METER_WARNING_PERCENT, meterView, type MeterView } from "@/lib/billing/ai-meter"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useT, useI18n } from "@/lib/i18n/I18nProvider"
+import { formatDate } from "@/lib/i18n/format"
 import { orgSettingsPath } from "@/lib/navigation/org-paths"
 import { cn } from "@/lib/utils"
 import "./ai-meter.css"
@@ -30,14 +31,14 @@ export interface AiMeterProps {
   className?: string
 }
 
-function resetDay(iso: string | null): string | null {
+function resetDay(iso: string | null, locale: string): string | null {
   if (!iso) return null
   const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? null : date.toLocaleDateString(undefined, { weekday: "short" })
+  return Number.isNaN(date.getTime()) ? null : formatDate(date, locale, { weekday: "short" })
 }
 
 export function AiMeter({ view, orgId, canManage, onUseOwnKey, agent = false, className }: AiMeterProps) {
-  const t = useT()
+  const { t, locale } = useI18n()
   if (view.kind === "loading") {
     return <MeterFrame className={className}><p className="text-sm text-muted-foreground" role="status">{t("billing.meter.loading")}</p></MeterFrame>
   }
@@ -54,7 +55,7 @@ export function AiMeter({ view, orgId, canManage, onUseOwnKey, agent = false, cl
   }
   if (view.kind === "byok") return <ByokMeter className={className} />
 
-  const day = resetDay(view.resetsAt)
+  const day = resetDay(view.resetsAt, locale)
   return (
     <MeterFrame className={className} state={view.level} aside={day ? <span className="text-xs text-muted-foreground">{t("billing.meter.resets", { day })}</span> : null}>
       <p className={cn("text-3xl font-semibold tabular-nums tracking-tight", view.level === "exhausted" && "text-destructive")}>

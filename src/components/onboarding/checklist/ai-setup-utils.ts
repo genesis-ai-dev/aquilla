@@ -4,16 +4,16 @@
 
 import type { ModelPrefetchStatus } from "@/lib/audio/prefetch"
 import type { TFunction } from "@/lib/i18n/I18nProvider"
+import { formatNumber } from "@/lib/i18n/format"
 
 /**
  * Format a byte count as megabytes for a download read-out. Uses one decimal
  * under 10 MB so early progress on a ~140 MB pull still visibly moves.
  */
-export function formatMb(bytes: number): string {
+export function formatMb(bytes: number, locale: string): string {
   const mb = bytes / (1024 * 1024)
   if (!Number.isFinite(mb) || mb <= 0) return "0 MB"
-  if (mb >= 10) return `${Math.round(mb)} MB`
-  return `${mb.toFixed(1)} MB`
+  return `${formatNumber(mb, locale, { maximumFractionDigits: mb >= 10 ? 0 : 1, minimumFractionDigits: mb >= 10 ? 0 : 1 })} MB`
 }
 
 /**
@@ -48,6 +48,7 @@ export function describeModelDownload(
   status: Extract<ModelPrefetchStatus, { kind: "downloading" }>,
   fallbackSizeMb: number,
   t: TFunction,
+  locale: string,
 ): DownloadReadout {
   if (status.total > 0) {
     const pct = Math.min(100, Math.max(0, Math.round((status.loaded / status.total) * 100)))
@@ -55,8 +56,8 @@ export function describeModelDownload(
       pct,
       label: t("onboarding.checklist.aiModels.downloadProgress", {
         pct,
-        loaded: formatMb(status.loaded),
-        total: formatMb(status.total),
+        loaded: formatMb(status.loaded, locale),
+        total: formatMb(status.total, locale),
       }),
     }
   }
@@ -64,7 +65,7 @@ export function describeModelDownload(
     return {
       pct: null,
       label: t("onboarding.checklist.aiModels.downloadPartial", {
-        loaded: formatMb(status.loaded),
+        loaded: formatMb(status.loaded, locale),
         size: fallbackSizeMb,
       }),
     }

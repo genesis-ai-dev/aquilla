@@ -18,7 +18,8 @@ import type { ProjectRecord, ProjectTtsSettings, TtsProvider } from "@/lib/parse
 import { DEFAULT_MMS_LANGUAGE, DEFAULT_TTS_PROVIDER } from "@/lib/audio/tts-providers"
 import { cn } from "@/lib/utils"
 import { isValidGeminiKey, describeModelDownload } from "./ai-setup-utils"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { KeyInUseLine } from "@/components/settings/KeyInUseLine"
 import { geminiKeyInUse } from "@/lib/settings/key-in-use"
 import { useUserApiKey } from "@/lib/store/user-api-keys"
@@ -453,6 +454,7 @@ function SizeOrStatus({
   meta, status,
 }: { meta: ModelMeta; status: ReturnType<typeof useModelStatus> }) {
   const t = useT()
+  const fmt = useFormat()
   if (status.kind === "ready") {
     return (
       <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-600 dark:text-emerald-400">
@@ -478,11 +480,11 @@ function SizeOrStatus({
     )
   }
   if (status.kind === "downloading") {
-    const { pct } = describeModelDownload(status, meta.sizeMb, t)
+    const { pct } = describeModelDownload(status, meta.sizeMb, t, fmt.locale)
     return (
       <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground tabular-nums">
         <Spinner className="h-3 w-3" />
-        {pct !== null ? `${pct}%` : t("onboarding.checklist.aiModels.statusDownloading")}
+        {pct !== null ? fmt.percent(pct / 100) : t("onboarding.checklist.aiModels.statusDownloading")}
       </span>
     )
   }
@@ -501,8 +503,8 @@ function DownloadBar({
   status: Extract<ReturnType<typeof useModelStatus>, { kind: "downloading" }>
   sizeMb: number
 }) {
-  const t = useT()
-  const { pct, label } = describeModelDownload(status, sizeMb, t)
+  const { t, locale } = useI18n()
+  const { pct, label } = describeModelDownload(status, sizeMb, t, locale)
   return (
     <div className="mt-1 space-y-0.5">
       <div className="h-1 overflow-hidden rounded-full bg-muted">

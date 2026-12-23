@@ -54,19 +54,19 @@ const OLDER_DETAIL_OPTS: Intl.DateTimeFormatOptions = {
 
 describe("fmtShortCalendarDate", () => {
   it("formats a recent timestamp as month + day", () => {
-    expect(fmtShortCalendarDate(RECENT.getTime(), NOW)).toBe(
+    expect(fmtShortCalendarDate(RECENT.getTime(), NOW, "en")).toBe(
       renderIn(DEFAULT_LOCALE, RECENT, { month: "long", day: "numeric" }),
     )
   })
 
   it("formats a timestamp older than a year as short month + year", () => {
-    expect(fmtShortCalendarDate(OLD.getTime(), NOW)).toBe(
+    expect(fmtShortCalendarDate(OLD.getTime(), NOW, "en")).toBe(
       renderIn(DEFAULT_LOCALE, OLD, { month: "short", year: "numeric" }),
     )
   })
 
   it("returns em dash for null", () => {
-    expect(fmtShortCalendarDate(null, NOW)).toBe("—")
+    expect(fmtShortCalendarDate(null, NOW, "en")).toBe("—")
   })
 
   it("renders against the locale it is given, not the host's", () => {
@@ -80,7 +80,7 @@ describe("fmtShortCalendarDate", () => {
 // (Matthew, 2026-10-30), minutes only — the seconds stay on the hover.
 describe("fmtShortCalendarDateTime", () => {
   it("formats a recent timestamp as month + day + hour:minute", () => {
-    expect(fmtShortCalendarDateTime(RECENT.getTime(), NOW)).toBe(
+    expect(fmtShortCalendarDateTime(RECENT.getTime(), NOW, "en")).toBe(
       renderIn(DEFAULT_LOCALE, RECENT, { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }),
     )
   })
@@ -88,17 +88,17 @@ describe("fmtShortCalendarDateTime", () => {
   it("keeps the day on a timestamp older than a year, with the year and the time", () => {
     // Not the bare "Aug 2024" of fmtShortCalendarDate: a time beside a month
     // alone would date nothing.
-    expect(fmtShortCalendarDateTime(OLD.getTime(), NOW)).toBe(
+    expect(fmtShortCalendarDateTime(OLD.getTime(), NOW, "en")).toBe(
       renderIn(DEFAULT_LOCALE, OLD, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }),
     )
   })
 
   it("never shows seconds", () => {
-    expect(fmtShortCalendarDateTime(RECENT.getTime(), NOW)).not.toContain(":08")
+    expect(fmtShortCalendarDateTime(RECENT.getTime(), NOW, "en")).not.toContain(":08")
   })
 
   it("returns em dash for null", () => {
-    expect(fmtShortCalendarDateTime(null, NOW)).toBe("—")
+    expect(fmtShortCalendarDateTime(null, NOW, "en")).toBe("—")
   })
 
   it("renders against the locale it is given, not the host's", () => {
@@ -110,19 +110,19 @@ describe("fmtShortCalendarDateTime", () => {
 
 describe("fmtLabeledDateTime", () => {
   it("prefixes a recent datetime without year", () => {
-    expect(fmtLabeledDateTime(RECENT.getTime(), "Edited", NOW)).toBe(
+    expect(fmtLabeledDateTime(RECENT.getTime(), "Edited", NOW, "en")).toBe(
       `Edited ${renderIn(DEFAULT_LOCALE, RECENT, RECENT_DETAIL_OPTS)}`,
     )
   })
 
   it("prefixes an older datetime with year", () => {
-    expect(fmtLabeledDateTime(OLD.getTime(), "Archived", NOW)).toBe(
+    expect(fmtLabeledDateTime(OLD.getTime(), "Archived", NOW, "en")).toBe(
       `Archived ${renderIn(DEFAULT_LOCALE, OLD, OLDER_DETAIL_OPTS)}`,
     )
   })
 
   it("omits the prefix when the label is blank", () => {
-    expect(fmtLabeledDateTime(RECENT.getTime(), "", NOW)).toBe(
+    expect(fmtLabeledDateTime(RECENT.getTime(), "", NOW, "en")).toBe(
       renderIn(DEFAULT_LOCALE, RECENT, RECENT_DETAIL_OPTS),
     )
   })
@@ -136,29 +136,29 @@ describe("fmtLabeledDateTime", () => {
 
 describe("fmtDeadlineDate", () => {
   it("omits the year when the deadline is in the current calendar year", () => {
-    expect(fmtDeadlineDate("2026-06-02", NOW)).toBe("June 2")
+    expect(fmtDeadlineDate("2026-06-02", NOW, "en")).toBe("June 2")
   })
 
   it("includes the year when the deadline is in a later calendar year", () => {
-    expect(fmtDeadlineDate("2027-06-02", NOW)).toBe("June 2, 2027")
+    expect(fmtDeadlineDate("2027-06-02", NOW, "en")).toBe("June 2, 2027")
   })
 
   it("includes the year when the deadline is in a previous calendar year", () => {
-    expect(fmtDeadlineDate("2025-06-02", NOW)).toBe("June 2, 2025")
+    expect(fmtDeadlineDate("2025-06-02", NOW, "en")).toBe("June 2, 2025")
   })
 
   it("parses YYYY-MM-DD as a local calendar date", () => {
-    expect(fmtDeadlineDate("2026-07-01", NOW)).toBe("July 1")
+    expect(fmtDeadlineDate("2026-07-01", NOW, "en")).toBe("July 1")
   })
 
   it("returns em dash for null", () => {
-    expect(fmtDeadlineDate(null, NOW)).toBe("—")
+    expect(fmtDeadlineDate(null, NOW, "en")).toBe("—")
   })
 })
 
 describe("fmtLabeledDeadlineDate", () => {
   it("always includes the year and omits the time", () => {
-    expect(fmtLabeledDeadlineDate("2026-06-02", "Due")).toBe("Due June 2, 2026")
-    expect(fmtLabeledDeadlineDate("2027-06-02", "Due")).toBe("Due June 2, 2027")
+    expect(fmtLabeledDeadlineDate("2026-06-02", "Due", "en")).toBe("Due June 2, 2026")
+    expect(fmtLabeledDeadlineDate("2027-06-02", "Due", "en")).toBe("Due June 2, 2027")
   })
 })

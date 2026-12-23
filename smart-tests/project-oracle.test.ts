@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { cellsUnchanged, commentMatches, verifiedOutcome } from "./project-oracle"
+import { applyDriverStatus, cellsUnchanged, commentMatches, verifiedOutcome } from "./project-oracle"
 import type { ProjectedCellRow } from "../e2e/helpers/seed-project"
 import type { CommentRecord } from "../src/lib/sync/comments-read-types"
 
@@ -104,5 +104,24 @@ describe("verifiedOutcome", () => {
   it("is inconclusive with empty checks and unobserved input", () => {
     const outcome = verifiedOutcome({}, false)
     expect(outcome.verdict).toBe("inconclusive")
+  })
+})
+
+describe("applyDriverStatus", () => {
+  it("marks blocked and stopped driver runs inconclusive instead of product_failure", () => {
+    const failure = verifiedOutcome({ durableOutcome: false, fileName: false }, true)
+    expect(failure.verdict).toBe("product_failure")
+    for (const status of ["blocked", "driver_error", "timed_out", "budget_exhausted"]) {
+      const updated = applyDriverStatus(failure, status)
+      expect(updated.verdict).toBe("inconclusive")
+      expect(updated.reason).toBe(`Driver stopped: ${status}`)
+    }
+  })
+
+  it("preserves passed and product_failure outcomes when the agent finished cleanly", () => {
+    const passed = verifiedOutcome({ durableOutcome: true }, true)
+    const failure = verifiedOutcome({ durableOutcome: false }, true)
+    expect(applyDriverStatus(passed, "done")).toEqual(passed)
+    expect(applyDriverStatus(failure, "done")).toEqual(failure)
   })
 })

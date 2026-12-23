@@ -74,6 +74,7 @@ describe("truthful outcome report", () => {
     ["empty checks", (s) => { s.tests[0].evidence["smart-testing-evidence"].outcome.checks = {} }],
     ["unobserved input", (s) => { s.tests[0].evidence["smart-testing-evidence"].inputObserved = false }],
     ["driver error", (s) => { s.tests[0].evidence["smart-testing-evidence"].agent.status = "driver_error" }],
+    ["blocked agent", (s) => { s.tests[0].evidence["smart-testing-evidence"].agent.status = "blocked" }],
     ["no evidence", (s) => { s.tests[0].evidence = {} }],
   ]) {
     it(`does not pass ${name}`, () => {

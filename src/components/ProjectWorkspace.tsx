@@ -52,6 +52,7 @@ import { TabStrip as TabStripImpl } from "./TabStrip"
 import { useWorkspaceTabs, readLastActiveFileId } from "@/hooks/useWorkspaceTabs"
 import { clearLastLocation, readLastCell, readLastCellPlace, readLastLocation, writeLastCell, writeLastLocation } from "@/lib/frontier/last-location-store"
 import { ROLE } from "@/lib/frontier/roles"
+import { fetchDraftingKnowledge } from "@/lib/frontier/knowledge-base"
 import { languagesEqual } from "@/lib/language-normalize"
 import { importLanguageDecision } from "@/lib/import-language"
 import { extraRegistryLanes } from "@/lib/lanes/registry-lanes"
@@ -8713,6 +8714,14 @@ export function ProjectWorkspace() {
     }),
     [instructionsSource, instructionsBrief, instructionsEntries, instructionsFacts, instructionsLegacyPrompt, instructionsLegacyBrief],
   )
+  const knowledgeProjectId = project?.knowledgeBaseEnabled ? project.id : undefined
+  const knowledgeJwt = frontierSession?.jwt
+  const fetchKnowledge = useMemo(
+    () => knowledgeProjectId && knowledgeJwt
+      ? (sourceTexts: string[]) => fetchDraftingKnowledge(knowledgeProjectId, knowledgeJwt, sourceTexts)
+      : undefined,
+    [knowledgeProjectId, knowledgeJwt],
+  )
   const { completeSingle, alignCellStyles, askAlignStyles, alignStylesModel, prepareSingleEvidence, prefetchSingleEvidence, completeBatch, completeParagraph, clearCellError, isConfigured, isAvailable: isCompletionAvailable, completing, examples, errors, previews } = useCompletion(
     // AQU-538/AQU-602: when a non-default lane is active, its tag IS the target
     // language for few-shot/completion; default lane falls back to the file's
@@ -8724,7 +8733,7 @@ export function ProjectWorkspace() {
     commitCompletedCells,
     styleInstructionsFor,
     recordAiModelCall,
-    project?.languageProfile, project,
+    project?.languageProfile, project, fetchKnowledge,
   )
 
   // AQU-1386: classify the open file's cell seams in the background so

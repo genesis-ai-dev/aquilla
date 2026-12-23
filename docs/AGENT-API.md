@@ -1469,6 +1469,8 @@ sees differently:
   `parts.instructions` (the instructions block), `parts.checks` (one Checks hint: project, lane
   and org rules, the style rules in force for the cell, the filled Language-profile slots) and
   `parts.terminology` (only the concepts that occur in the cell's source, with their notes).
+  Since AQU-2022, `parts.knowledge` holds the passages quoted from the project's uploaded
+  documents, or "" when `knowledgeBaseEnabled` is off or none match.
   The old `parts.brief`, `parts.rules` and `parts.styleRules` are **deprecated aliases kept for
   one release**, then removed: `brief` equals `instructions`; `rules` is the rule hints of
   `checks` (no style rules) followed by `terminology`, roughly what the old rules block

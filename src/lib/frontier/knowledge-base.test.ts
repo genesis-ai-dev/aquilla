@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
+  fetchDraftingKnowledge,
   getKnowledgeDocumentContent,
   isKnowledgeIndexStalled,
   KB_INDEX_STALE_MS,
@@ -53,6 +54,36 @@ describe("Knowledge Base API client", () => {
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
     expect(url).toMatch(/\/api\/v2\/projects\/project%2Fa\/knowledge$/)
     expect(new Headers(init.headers).get("Authorization")).toBe("Bearer jwt-1")
+  })
+
+  it("posts the source texts of a draft and returns the passages to quote", async () => {
+    const snippets = [{ docId: "d", docName: "guide.md", snippet: "Say brethren." }]
+    const fetchSpy = vi.fn().mockResolvedValue(response({ snippets }))
+    vi.stubGlobal("fetch", fetchSpy)
+
+    await expect(fetchDraftingKnowledge("p1", "jwt-1", ["The shepherd"])).resolves.toEqual(snippets)
+
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
+    expect(url).toMatch(/\/projects\/p1\/knowledge\/drafting-context$/)
+    expect(init.method).toBe("POST")
+    expect(JSON.parse(String(init.body))).toEqual({ sourceTexts: ["The shepherd"] })
+  })
+
+  it("gives up on the passages after 2 seconds, because the draft waits on them", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(init.signal?.reason))
+      })))
+      const settled = vi.fn()
+      void fetchDraftingKnowledge("p1", "jwt-1", ["The shepherd"]).then(settled, settled)
+      await vi.advanceTimersByTimeAsync(1_900)
+      expect(settled).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(200)
+      expect(settled).toHaveBeenCalledWith(expect.any(Error))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("uploads original bytes with the encoded document-name contract", async () => {

@@ -799,7 +799,7 @@ const TOOL_SPECS: McpToolSpec[] = [
       'See the prompt the project copilot would ACTUALLY send when drafting one cell — base ' +
       'role text after language substitution, the project instructions, the Checks hint ' +
       '(project/lane/org rules, style rules, Language-profile slots), the terminology block, ' +
-      'the retrieved few-shot examples, and the ' +
+      'passages from uploaded documents (only with knowledgeBaseEnabled on), the retrieved few-shot examples, and the ' +
       'preceding approved-target discourse window — as both the assembled system+user ' +
       'messages and the same content labeled by origin (parts.brief / parts.rules / ' +
       'parts.styleRules are deprecated aliases kept for one release — read parts.instructions, ' +

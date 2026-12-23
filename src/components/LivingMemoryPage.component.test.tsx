@@ -250,8 +250,8 @@ describe("LivingMemoryPage — index", () => {
     expect(rows[4]).toHaveAccessibleName(/^Source documents/)
     // Terminology leaves for the terminology page, carrying the editor return.
     expect(rows[1].getAttribute("href")).toMatch(/^\/project\/proj-1\/terminology/)
-    // Source documents never claim to reach drafting prompts.
-    expect(rows[4]).toHaveTextContent(/not added to drafting prompts/)
+    // AQU-2022: documents reach drafts only by the project's choice, and the row says so.
+    expect(rows[4]).toHaveTextContent(/AI drafts can use them if you turn that on/)
   })
 
   it("says the instructions are not written yet, until they are", () => {
@@ -515,8 +515,11 @@ describe("LivingMemoryPage — knowledge pane", () => {
     expect(
       screen.getByRole("button", { name: /Upload document/i }),
     ).toBeInTheDocument()
-    // AQU-2342: knowledge documents never reach a drafting prompt — no switch claims they do.
-    expect(screen.queryByRole("switch")).not.toBeInTheDocument()
+    // AQU-2022: quoting documents in drafts is the project's choice, off until made.
+    const drafting = screen.getByRole("switch", { name: "Use these documents in AI drafts" })
+    expect(drafting).not.toBeChecked()
+    fireEvent.click(drafting)
+    expect(mockPatch).toHaveBeenCalledWith({ knowledgeBaseEnabled: true })
   })
 
   it("shows a read-only surface below PROJECT_LEAD", async () => {
@@ -530,6 +533,7 @@ describe("LivingMemoryPage — knowledge pane", () => {
     expect(
       screen.queryByRole("button", { name: /Upload document/i }),
     ).not.toBeInTheDocument()
+    expect(screen.getByRole("switch")).toHaveAttribute("aria-disabled", "true")
   })
 })
 

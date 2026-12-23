@@ -45105,7 +45105,7 @@
     "projectSettings.group.generalDescription": "cf74f15c05a4b92b",
     "projectSettings.group.sourceSyncLabel": "407355074b9e24c3",
     "projectSettings.group.sourceSyncDescription": "430407e723ae57ac",
-    "projectSettings.group.aiLabel": "ba7399717836b0e9",
+    "projectSettings.group.aiLabel": "11fb682be0a0233d",
     "projectSettings.group.validationLabel": "d214b5a61c4def6e",
     "projectSettings.group.validationDescription": "01483ad45d37ac6f",
     "projectSettings.group.audioMediaDescription": "9a896a7a0d313979",
@@ -53510,7 +53510,9 @@
     "settings.orgIdentity.imageWrongType": "076f167fe60cf229",
     "settings.orgIdentity.imageTooLarge": "6216507eb848020f",
     "settings.orgIdentity.imageFailed": "16bf4e26acc3692a",
-    "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f"
+    "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f",
+    "editor.view.targetKeyTerms": "a1390242f2e38b1f",
+    "autopilot.settings.autopilotDescription": "deef25a3c4f2f0b0"
   },
   "zh-Hant": {
     "common.save": "1509f561f2416598",

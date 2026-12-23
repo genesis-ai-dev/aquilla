@@ -50,6 +50,7 @@ import type {
   StyleRuleScope,
   UpsertApplicabilityInput,
 } from "@/lib/rules/style-rule-types"
+import { errorText } from "@/lib/errors/user-error"
 
 type Phase = "pick" | "running" | "done"
 
@@ -179,7 +180,7 @@ export function ExtractRulesDialog({
       }
       setSaved(created)
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : String(err))
+      setError(errorText(err))
     } finally {
       abortRef.current = null
       setPhase("done")

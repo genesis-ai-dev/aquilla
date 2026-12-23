@@ -56,6 +56,7 @@ import { StationRecordBar, useStationRecorder } from "./StationRecorder"
 import { StationOverview, StationTransport } from "./StationTransport"
 import { BASE_SRC, STATION_EDIT_MAX_SEC, useStationEditor } from "./useStationEditor"
 import { pieceStretchOf } from "@/lib/history/take-steps"
+import { errorText } from "@/lib/errors/user-error"
 
 /** The Station's tab content: the open recording, or how to open one. */
 export function StationPanel({ host, visible }: { host: StationHost | null; visible: boolean }) {
@@ -275,7 +276,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
           .then((id) => {
             if (id) openInStation({ ...target, audioId: id }, { message: t("editor.station.noiseDone", { n: versionNext, line }) })
           })
-          .catch((e: unknown) => setMessage(t("editor.station.saveFailed", { message: e instanceof Error ? e.message : String(e) })))
+          .catch((e: unknown) => setMessage(t("editor.station.saveFailed", { message: errorText(e) })))
       },
       changeVoice: () => {
         if (recordingRef.current) return
@@ -532,7 +533,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
         ? t("editor.station.notSavedKept")
         : isNetworkFailure(e)
           ? t("editor.station.notSavedConnection")
-          : t("editor.station.notSavedReason", { message: e instanceof Error ? e.message : String(e) })
+          : t("editor.station.notSavedReason", { message: errorText(e) })
       setMessage(text)
       if (!abort.signal.aborted) setMessageAction({ text, label: t("common.retry"), run: () => void saveRef.current(how) })
     } finally {

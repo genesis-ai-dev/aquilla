@@ -7712,7 +7712,7 @@ function EditorRow({
       if (pendingTargetEventIdRef.current === reservedEventId) {
         pendingTargetEventIdRef.current = previousRowHead
       }
-      const msg = err instanceof Error ? err.message : t("editor.write.saveFailed")
+      const msg = errorText(err, t("editor.write.saveFailed"))
       setWriteError(msg)
       setLocalTargetDraft(null)
       if (idmlConfiguration) {
@@ -7859,7 +7859,7 @@ function EditorRow({
     if (attempted.ok) return attempted.value
     {
       const err = attempted.error
-      setWriteError(err instanceof Error ? err.message : t("editor.idml.alignStylesFailed"))
+      setWriteError(errorText(err, t("editor.idml.alignStylesFailed")))
     }
   }, [alignStylesAndReturn, cell, handleEditorCommit, noteSaved, t])
 
@@ -7915,7 +7915,7 @@ function EditorRow({
       return true
     }).catch((err) => {
       console.error("[source-edit] enqueue failed:", err)
-      const msg = err instanceof Error ? err.message : t("editor.write.saveSourceFailed")
+      const msg = errorText(err, t("editor.write.saveSourceFailed"))
       setWriteError(msg)
       setSourceDraft(null)
       return false
@@ -11362,6 +11362,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog"
+import { errorText } from "@/lib/errors/user-error"
 
 // ---------------------------------------------------------------------------
 // p1-paragraph-ui-wiring (Task 3) — ParagraphDraftConfirmDialog

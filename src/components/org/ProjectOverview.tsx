@@ -109,7 +109,7 @@ import {
 } from "@/lib/sync/assignments"
 import { useOrgSettings } from "@/hooks/useOrgSettings"
 import { useRereadWhenSettingsMayHaveMoved } from "@/hooks/useRereadWhenSettingsMayHaveMoved"
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import { resolveProjectPolicy } from "@/lib/sync/project-org-policy"
 import { ROLE } from "@/lib/frontier/roles"
 import { canDownloadOriginals, canOpenAssignUi } from "@/lib/sync/role-policy"
@@ -1655,7 +1655,7 @@ export function ProjectOverview() {
       await loadRow()
       setDeadlineDialogOpen(false)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }
@@ -1676,7 +1676,7 @@ export function ProjectOverview() {
       void refreshAccessibleProjects()
       setPmDialogOpen(false)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }
@@ -1737,7 +1737,7 @@ export function ProjectOverview() {
     try {
       await downloadProjectOffline(offlineStore, id, jwt)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     }
   }
 
@@ -1757,7 +1757,7 @@ export function ProjectOverview() {
       setMediaSave({ kind: "done", result })
     } catch (e) {
       setMediaSave(null)
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     }
   }
 

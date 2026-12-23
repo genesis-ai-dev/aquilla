@@ -44,6 +44,7 @@ import { designInworldVoice, synthesizeCellTts, type InworldDesignedPreview } fr
 import { cn } from "@/lib/utils"
 import type { FrontierSession } from "@/lib/frontier/types"
 import type { Voice } from "@/lib/parsers/types"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 function designPreviewSchema(t: TFunction) {
   return z.object({
@@ -318,7 +319,7 @@ export function InworldVoiceDesignField({
         playSrc(src, existingVoiceId)
         return
       }
-      if (!fileId) throw new Error(t("audio.newVoice.errorDesignNoProject"))
+      if (!fileId) throw new LocalizedError(t("audio.newVoice.errorDesignNoProject"))
       const result = await synthesizeCellTts(
         {
           projectId,
@@ -343,7 +344,7 @@ export function InworldVoiceDesignField({
         getSyncToken,
       })
       if (!aliveRef.current) return
-      if (!src) throw new Error(t("audio.newVoice.errorDesignNoProject"))
+      if (!src) throw new LocalizedError(t("audio.newVoice.errorDesignNoProject"))
       savedSrcRef.current = src
       playSrc(src, existingVoiceId)
     } catch (err) {

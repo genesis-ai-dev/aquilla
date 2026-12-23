@@ -35,6 +35,7 @@ import {
   type DraftReviewCommit,
   type DraftReviewSnapshot,
 } from "./agent-draft-review"
+import { errorText as caughtErrorText } from "@/lib/errors/user-error"
 
 interface AgentDraftReviewProps {
   projectId: string
@@ -216,7 +217,7 @@ function DraftReviewSession({ projectId, run, fileName, onBack, onReviewed, init
         case "rejected": return t("agentDraftReview.rejected")
       }
     }
-    return error instanceof Error ? error.message : String(error)
+    return caughtErrorText(error)
   }
 
   type PendingDraft = (typeof pending)[number]

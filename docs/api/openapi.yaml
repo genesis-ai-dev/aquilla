@@ -59,7 +59,10 @@ components:
             message:
               type: string
             details:
-              description: Present on some errors (e.g. plan_stale drift list, oversize artifact sizes). Shape varies by code.
+              description: >
+                Present on some errors (e.g. plan_stale drift list, oversize artifact sizes). Shape varies by code.
+                A changeset refused only because a person owns every cell in it is validation_failed with
+                reason "human_owned" and the list of warnings.
 
     Credential:
       type: object
@@ -95,6 +98,9 @@ components:
       properties:
         translationsAdded: { type: integer }
         translationsModified: { type: integer }
+        humanTranslationsReplaced:
+          type: integer
+          description: "SetTranslation with overwriteHuman: cells a person owns that this plan replaces."
         filesCreated: { type: integer }
         sourceCellsAdded: { type: integer }
         artifactLinked: { type: string }
@@ -112,7 +118,7 @@ components:
       properties:
         code:
           type: string
-          enum: [missing_cell, duplicate_command, stale_pin, rejected, duplicate_file]
+          enum: [missing_cell, human_owned, duplicate_command, stale_pin, rejected, duplicate_file]
         fileId: { type: string }
         cellId: { type: string }
         message: { type: string }
@@ -215,6 +221,12 @@ components:
           description: >
             Required lanes.id of the target lane. A language tag is not accepted.
             GET /api/v1/external/projects/{projectId} returns the lanes the caller may use.
+        overwriteHuman:
+          type: boolean
+          description: >
+            Default false: a cell a person wrote, approved or cleared is skipped with a
+            human_owned warning. True replaces it and makes the whole changeset need a
+            person's approval.
       required: [kind, fileId, cellId, value, laneId]
 
     PlanImportCell:

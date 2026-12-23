@@ -64,9 +64,20 @@ export interface EventInsertRow {
 // AQU-533: `events.provenance` (JSONB, nullable) is INTENTIONALLY omitted from
 // the column list below. Every write through this canonical insert — in-app,
 // mirror, import — leaves it NULL. Only the external Agent-API changeset commit
-// path stamps provenance, and it does so out-of-band with a targeted UPDATE
-// AFTER the events land (see sync-worker/src/external/commit.ts). Keeping it out
-// of the hot insert preserves byte-identical behaviour for every existing test.
+// path stamps provenance, with a targeted UPDATE in the same transaction
+// (EventsWriteInternalOpts.provenance in route.ts). Keeping it out of the hot
+// insert preserves byte-identical behaviour for every existing test.
+
+/** The provenance UPDATE for the Agent API's changeset commits. */
+export function provenanceStmt(
+  db: AquillaDb,
+  provenance: Record<string, unknown>,
+  eventIds: readonly string[],
+): AquillaStatement {
+  return db
+    .prepare(`UPDATE events SET provenance = ?::text::jsonb WHERE id IN (${eventIds.map(() => '?').join(', ')})`)
+    .bind(JSON.stringify(provenance), ...eventIds)
+}
 
 /** Build the canonical events INSERT statement for one event. One-row
  *  delegation to the bulk builder — identical row bytes, explicit seq. */

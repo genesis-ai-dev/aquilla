@@ -4,11 +4,13 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { useState } from "react"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import "@/test-utils/all-catalogs"
 import { CellExpansion } from "@/components/CellExpansion"
 import { ChatMarkdown } from "@/components/chat/ChatMarkdown"
+import { ProductTour } from "@/components/onboarding/ProductTour"
 import { Input } from "@/components/ui/input"
+import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { I18nProvider } from "./I18nProvider"
@@ -59,6 +61,19 @@ describe.each([
     expect(screen.getByText("two body")).toBeInTheDocument()
   })
 
+  it("walks the product tour forward with the arrow key that points at Next", () => {
+    const onClose = vi.fn()
+    renderIn(locale, <ProductTour open onClose={onClose} />)
+    const press = (key: string) => {
+      for (let i = 0; i < 30; i++) fireEvent.keyDown(window, { key })
+    }
+    // Going back stops at the first step; only going forward reaches the end.
+    press(forward === "ArrowRight" ? "ArrowLeft" : "ArrowRight")
+    expect(onClose).not.toHaveBeenCalled()
+    press(forward)
+    expect(onClose).toHaveBeenCalled()
+  })
+
   it.each([["start", start], ["end", end]] as const)("opens a %s sheet from the %s", (side, drawn) => {
     renderIn(locale, (
       <Sheet open>
@@ -75,6 +90,15 @@ describe("text that has its own direction", () => {
     expect(screen.getByLabelText("url")).toHaveAttribute("dir", "ltr")
     expect(screen.getByLabelText("email")).toHaveAttribute("dir", "ltr")
     expect(screen.getByLabelText("name")).not.toHaveAttribute("dir")
+  })
+
+  it("keeps a security code left to right, so 123456 never reads 654321", () => {
+    const { container } = render(
+      <InputOTP maxLength={2}><InputOTPGroup><InputOTPSlot index={0} /><InputOTPSlot index={1} /></InputOTPGroup></InputOTP>,
+    )
+    // On the box around the slots: it has to beat the direction of the page.
+    const slots = container.querySelector('[data-slot="input-otp-group"]')
+    expect(slots?.closest(".cn-input-otp")).toHaveClass("[direction:ltr]")
   })
 
   it("gives each block of a chat reply its own direction, once", () => {

@@ -20,6 +20,7 @@ import { getAssignmentsGivenByMe, unassignAssignment, type GivenAssignment } fro
 import { RichMessage } from "@/lib/i18n/RichMessage"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { UserChip } from "@/components/UserChip"
+import { errorText } from "@/lib/errors/user-error"
 
 interface ProjectHandedOutProps {
   projectId: string
@@ -59,7 +60,7 @@ export function ProjectHandedOut({ projectId, jwt, author, refreshKey = 0, onRem
       setAssignments((prev) => prev.filter((r) => r.assignmentId !== a.assignmentId))
       onRemoved?.()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setRemovingId(null)
     }
@@ -74,7 +75,7 @@ export function ProjectHandedOut({ projectId, jwt, author, refreshKey = 0, onRem
         onClick={() => setExpanded((v) => !v)}
         className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-start text-xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground"
       >
-        {expanded ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
+        {expanded ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0 rtl:-scale-x-100" />}
         <Send className="h-3 w-3 shrink-0" />
         <span className="truncate">{t("workspace.handedOut.heading")}</span>
         <Badge className="ms-auto shrink-0">{assignments.length}</Badge>

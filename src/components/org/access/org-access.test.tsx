@@ -19,6 +19,7 @@ import { formatScopePath } from "@/lib/access/scope-path"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { UserError } from "@/lib/errors/user-error"
 import { accessNodeId } from "./access-anchors"
+import { translate } from "@/lib/i18n/translate"
 import { orgAccessCsv, type OrgAccessPayload } from "./org-access-data"
 
 const org = { type: "org" as const, id: "1", name: "Biblica ETT" }
@@ -732,5 +733,12 @@ describe("orgAccessCsv", () => {
     expect(heir).toContain("via team")
     expect(heir).toContain(",Ruth,2026-09-01T00:00:00.000Z")
     expect(lines.some((line) => line.startsWith(`Ruth,${formatScopePath([org])},`))).toBe(true)
+  })
+
+  it("keeps the on-screen bidi isolates out of the file (AQU-3025)", () => {
+    const person = { ...payload.people[0], grants: [{ ...payload.people[0].grants[0], origin: { kind: "inherited" as const, from: [org] } }] }
+    const csv = orgAccessCsv((key, vars) => translate(undefined, key, vars, "ar"), [person])
+    expect(csv).toContain(formatScopePath([org]))
+    expect(csv).not.toMatch(/[\u2068\u2069]/)
   })
 })

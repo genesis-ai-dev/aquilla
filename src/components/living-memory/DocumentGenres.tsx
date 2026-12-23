@@ -39,6 +39,7 @@ import {
   type FileGenre,
 } from "@/lib/rules/file-genre"
 import { RoleLockTooltip } from "./RoleLockTooltip"
+import { errorText } from "@/lib/errors/user-error"
 
 const GENRE_LABEL_KEY: Record<FileGenre, MessageKey> = {
   law: "terminology.livingMemory.genres.name.law",
@@ -106,7 +107,7 @@ export function DocumentGenres({
     try {
       setSuggestions(await onSuggest(unassigned))
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : String(err))
+      setError(errorText(err))
     } finally {
       setRunning(false)
     }

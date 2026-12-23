@@ -47,11 +47,11 @@ export function DecaySettingsSection({
     <details data-slot="settings-disclosure" className="group overflow-hidden rounded-lg border bg-card">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium group-open:border-b">
         <ChevronRight
-          className="size-4 shrink-0 text-muted-foreground group-open:rotate-90"
+          className="size-4 shrink-0 text-muted-foreground rtl:-scale-x-100 group-open:rotate-90 rtl:group-open:scale-x-100"
           aria-hidden
         />
         {t("projectSettings.decay.summary")}
-        <SaveStatus id="decaySettings" className="ml-auto font-normal" />
+        <SaveStatus id="decaySettings" className="ms-auto font-normal" />
       </summary>
       <div data-slot="settings-disclosure-body" className="space-y-4 bg-muted/30 px-4 py-4">
         <p className="text-xs text-muted-foreground">

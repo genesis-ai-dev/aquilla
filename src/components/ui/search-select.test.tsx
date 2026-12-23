@@ -63,6 +63,13 @@ describe("SearchSelect", () => {
     expect(screen.queryByRole("option", { name: "Exodus" })).not.toBeInTheDocument()
   })
 
+  it("ignores the invisible bidi isolates in an Arabic label (AQU-3025)", async () => {
+    const user = userEvent.setup()
+    render(<SearchSelect aria-label="Book" options={[{ value: "p", label: "مشروع \u2068Genesis\u2069" }]} value="p" onValueChange={() => {}} />)
+    await user.type(await open(user), "مشروع gen")
+    expect(await screen.findByRole("option", { name: /Genesis/ })).toBeInTheDocument()
+  })
+
   it("says No matches when nothing matches", async () => {
     const user = userEvent.setup()
     draw()

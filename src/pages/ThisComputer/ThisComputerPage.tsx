@@ -21,6 +21,7 @@ import { paratextTauri, pickFolder, type RootSource } from "@/lib/paratext-bridg
 import { useParatextDiscovery, type BridgeProject } from "@/lib/paratext-bridge/use-paratext-discovery"
 import { groupCopies, otherCopies } from "@/lib/paratext-bridge/copies"
 import { setParatextScanReady, useParatextScanReady } from "@/lib/store/paratext-scan-pref"
+import { errorText } from "@/lib/errors/user-error"
 
 const PARATEXT_DOCS_URL =
   `${(import.meta.env.VITE_DOCS_URL as string | undefined)?.trim() || "https://help.aquilla.app"}/projects/paratext-projects/`
@@ -122,7 +123,7 @@ export function ThisComputerPage() {
       await d.addRoot(path)
       linked.reload()
     } catch (e) {
-      toast.add({ type: "error", title: e instanceof Error ? e.message : String(e) })
+      toast.add({ type: "error", title: errorText(e) })
     } finally {
       setPicking(false)
     }

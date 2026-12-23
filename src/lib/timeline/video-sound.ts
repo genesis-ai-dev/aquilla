@@ -56,6 +56,7 @@ import {
   type HlsSegment,
 } from "@/lib/video/hls-playlist"
 import { fragmentStartSec, readFragmentTiming, readInitTracks, type Mp4TrackInfo } from "@/lib/video/mp4-fragments"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 /** The sound may start this far from the picture and still make rows: about
  *  two frames at 25 fps, and well inside the 50 ms the splitter pads each
@@ -142,7 +143,7 @@ export interface ExtractedVideoSound {
 }
 
 function videoSoundError(key: MessageKey, values?: Record<string, string | number>, cause?: unknown): Error {
-  return new Error(t(key, values), cause === undefined ? undefined : { cause })
+  return new LocalizedError(t(key, values), cause === undefined ? undefined : { cause })
 }
 
 function isAbort(err: unknown, signal: AbortSignal | undefined): boolean {

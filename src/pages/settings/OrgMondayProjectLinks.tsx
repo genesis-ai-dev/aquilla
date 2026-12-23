@@ -111,7 +111,7 @@ export function OrgMondayProjectLinks({
                 {canSetUp
                   ? t("projectSettings.monday.orgProjectManageInSettings")
                   : t("projectSettings.monday.orgProjectViewInSettings")}
-                <ArrowRight data-icon="inline-end" />
+                <ArrowRight data-icon="inline-end" className="rtl:-scale-x-100" />
               </Link>
             </div>
           </div>

@@ -208,7 +208,7 @@ function RowShell({
         <span className={cn("min-w-0 flex-1 truncate italic", muted ? "text-muted-foreground" : "text-foreground/90")}>
           {heard ? `“${heard}”` : "—"}
         </span>
-        <ChevronRight className="h-3 w-3 shrink-0 self-center text-muted-foreground" />
+        <ChevronRight className="h-3 w-3 shrink-0 self-center text-muted-foreground rtl:-scale-x-100" />
       </div>
       {context && (
         // What the sheets AGREE on. A speaker dispute showing the agreed
@@ -695,7 +695,7 @@ export function CharacterCheckDrawer({
                   <Check className="h-3.5 w-3.5" />
                   {t("editor.timeline.characterCheckResolvedToggle", { count: resolved.length })}
                   <ChevronRight
-                    className={cn("h-3 w-3", showResolved && "rotate-90")}
+                    className={cn("h-3 w-3", showResolved ? "rotate-90" : "rtl:rotate-180")}
                   />
                 </button>
                 {showResolved && (

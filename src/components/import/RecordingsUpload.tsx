@@ -60,6 +60,7 @@ import { mapWithConcurrency } from "@/lib/concurrency"
 import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { applyNamingRule, judgeRule, projectBooksOf, projectOutline, ruleEligible, sampleNames, shapesOf, type NamingRule, type NotKeptReason, type RuleContext, type RuleFailure } from "@/lib/audio/bulk-upload/naming-rule"
 import { askForNamingRule, forgetSavedNamingRule, loadSavedNamingRules, NamingRuleError, saveNamingRule, type NamingRuleProblem } from "@/lib/audio/bulk-upload/naming-rule-client"
+import { errorText } from "@/lib/errors/user-error"
 
 // ── The rule, behind an (i) ──────────────────────────────────────────────────
 
@@ -672,7 +673,7 @@ export function RecordingsReview({
           }).catch(() => {})
           onStarted()
         } catch (e) {
-          setError(e instanceof Error ? e.message : String(e))
+          setError(errorText(e))
           setStarting(false)
         }
       }}

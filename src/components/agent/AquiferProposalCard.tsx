@@ -17,6 +17,7 @@ import { useT } from "@/lib/i18n/I18nProvider"
 import type { AquiferPublishProposal } from "@/lib/agent/protocol"
 import { aquiferPublishAnswer } from "@/lib/aquifer/client"
 import { InlineAiError } from "@/components/InlineAiError"
+import { errorText } from "@/lib/errors/user-error"
 
 const TRUNCATE_AT = 280
 
@@ -55,7 +56,7 @@ export function AquiferProposalCard({ proposal, projectId, jwt }: AquiferProposa
       setState("applied")
     } catch (err) {
       setState("idle")
-      setApplyError(err instanceof Error ? err.message : String(err))
+      setApplyError(errorText(err))
     }
   }
 

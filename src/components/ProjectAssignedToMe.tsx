@@ -22,6 +22,7 @@ import { useT } from "@/lib/i18n/I18nProvider"
 import { useFormat } from "@/lib/i18n/format"
 import { progressPercent } from "@/lib/progress/progress-percent"
 import { PROGRESS_BG } from "@/lib/progress/progress-palette"
+import { errorText } from "@/lib/errors/user-error"
 
 interface ProjectAssignedToMeProps {
   projectId: string
@@ -59,7 +60,7 @@ export function ProjectAssignedToMe({
     setError(null)
     void getMyAssignments(jwt, projectId)
       .then((data) => { if (!cancelled) setAssignments(data) })
-      .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)) })
+      .catch((e) => { if (!cancelled) setError(errorText(e)) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [jwt, projectId, refreshKey])

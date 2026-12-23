@@ -18,6 +18,7 @@ import { copyTool, fetchToolSource, type ToolSummary } from "@/lib/tools/tools-a
 import type { ToolScope } from "../../../shared/tools/manifest"
 import { ToolActivityPanel } from "./ToolActivityPanel"
 import { PERM, usePermLabel } from "./builder/ExtensionFacts"
+import { errorText } from "@/lib/errors/user-error"
 
 /** The permission switches (dialog, and the page's Permissions tab). */
 export function PermissionsList({
@@ -146,7 +147,7 @@ export function CopyList({ projectId, tool, jwt }: { projectId: string; tool: To
         setDone((prev) => [...prev, p.id])
         setStatus(t("extensions.copy.done", { project: p.name }))
       })
-      .catch((err: unknown) => setStatus(err instanceof Error ? err.message : String(err)))
+      .catch((err: unknown) => setStatus(errorText(err)))
       .finally(() => setBusy(null))
   }
   return (
@@ -202,7 +203,7 @@ export function ReviewCodeDialog({ projectId, tool, jwt, onClose }: { projectId:
         if (!cancelled) setSource(s.source)
       })
       .catch((err: unknown) => {
-        if (!cancelled) setSource(err instanceof Error ? err.message : String(err))
+        if (!cancelled) setSource(errorText(err))
       })
     return () => {
       cancelled = true

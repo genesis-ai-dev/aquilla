@@ -486,7 +486,7 @@ export function OutboxInspectorPopover({ trigger, records, pendingCount, onRetry
                           aria-hidden
                           className={cn(
                             "mt-0.5 size-3.5 shrink-0 text-muted-foreground",
-                            isOpen && "rotate-90",
+                            isOpen ? "rotate-90" : "rtl:rotate-180",
                             !hasMore && "opacity-0",
                           )}
                         />

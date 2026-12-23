@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { fetchLoads, fetchNotes, reviewUrl, upgradeBible, listPublished, publishFile, seedBibleUrl, stopPublishing, type PublishedBible } from "@/lib/published/api"
+import { errorText } from "@/lib/errors/user-error"
 
 function PickOne({ id, label, placeholder, value, onChange, options }: {
   id: string; label: string; placeholder: string; value: string
@@ -51,7 +52,7 @@ function ReviewSync({ projectId, token, jwt, username }: {
         timer = setTimeout(poll, 30000)
       } catch (cause) {
         if (signal.aborted) return
-        setFailure(cause instanceof Error ? cause.message : t("projectSettings.published.failed"))
+        setFailure(errorText(cause, t("projectSettings.published.failed")))
         setActive(false)
       }
     }
@@ -101,7 +102,7 @@ export function PublishedBiblesPanel({ projectId }: { projectId: string }) {
       if (listed.languages.length === 1) setLaneId(listed.languages[0].laneId)
       setFiles(listed.files)
     })().catch((cause: unknown) => {
-      if (current) setError(cause instanceof Error ? cause.message : t("projectSettings.published.failed"))
+      if (current) setError(errorText(cause, t("projectSettings.published.failed")))
     })
     return () => { current = false }
   }, [jwt, projectId, t])
@@ -111,7 +112,7 @@ export function PublishedBiblesPanel({ projectId }: { projectId: string }) {
     setBusy(true)
     setError("")
     try { await action(jwt) }
-    catch (cause) { setError(cause instanceof Error ? cause.message : t("projectSettings.published.failed")) }
+    catch (cause) { setError(errorText(cause, t("projectSettings.published.failed"))) }
     finally { setBusy(false) }
   }
   const publish = () => run(async (token) => {

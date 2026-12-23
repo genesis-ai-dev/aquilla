@@ -252,8 +252,8 @@ export function ProjectCard({
       <CardContent>
         {project.sourceLanguage || project.targetLanguage ? (
           <p className="text-sm text-muted-foreground">
-            {project.sourceLanguage || "?"} <span className="inline-block rtl:-scale-x-100">→</span>{" "}
-            {project.targetLanguage || "?"}
+            <bdi>{project.sourceLanguage || "?"}</bdi> <span className="inline-block rtl:-scale-x-100">→</span>{" "}
+            <bdi>{project.targetLanguage || "?"}</bdi>
           </p>
         ) : hasServerSideExistence(project) ? (
           <p className="text-sm text-muted-foreground italic">

@@ -798,7 +798,7 @@ export function ParallelPassagesPanel(props: ParallelPassagesPanelProps) {
     <CommandDialog
       open={open}
       onOpenChange={onOpenChange}
-      title={`${dialogTitle} — ${scope === "file" ? scopeLabel : "entire project"}`}
+      title={`${dialogTitle} — ${scope === "file" ? scopeLabel : t("search.dialog.scopeEntireProject")}`}
       description={inputPlaceholder}
       showCloseButton
       // 46rem is the design cap; the viewport clamp keeps the footer and the

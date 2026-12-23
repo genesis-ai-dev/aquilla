@@ -94,7 +94,7 @@ export function FileChapterToolbar({
 
   const overflowItems = useMemo((): OverflowMenuItem[] => {
     const checkLabel = checkRunning
-      ? "Checking…"
+      ? t("autopilot.phase.checking")
       : t("rules.checkFileButton.label")
     const badge = checkResult && !checkRunning ? (
       <span

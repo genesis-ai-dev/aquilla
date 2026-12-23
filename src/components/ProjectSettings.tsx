@@ -166,11 +166,13 @@ import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { ElevenLabsConnectCard } from "@/components/voice/elevenlabs/ElevenLabsConnectCard"
 import { PERMISSION_DOCS_URL } from "@/components/PermissionDeniedAlert"
 import { resolveRoleName, ROLE } from "@/lib/frontier/roles"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
 import { useFormat } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import { usePostEditMetrics } from "@/lib/metrics/use-post-edit-metrics"
 import { PostEditMetricsSection } from "@/components/metrics/PostEditMetricsSection"
+import { errorText } from "@/lib/errors/user-error"
 
 /**
  * =============================================================================
@@ -936,7 +938,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       if (lastModelFetchKeyRef.current !== fetchKey) return
       setModels([])
       setConnected(false)
-      setConnectionError(err instanceof Error ? err.message : "Connection failed")
+      setConnectionError(errorText(err))
     } finally {
       if (lastModelFetchKeyRef.current === fetchKey) setConnecting(false)
     }
@@ -1129,7 +1131,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
     ? ALL_SECTIONS.filter(
         (s) =>
           s.visible !== false &&
-          (s.label.toLowerCase().includes(lowerQuery) ||
+          (stripBidiIsolates(s.label).toLowerCase().includes(lowerQuery) ||
             s.keywords?.some((k) => k.toLowerCase().includes(lowerQuery))),
       )
     : ALL_SECTIONS.filter((s) => s.visible !== false)
@@ -2231,7 +2233,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
             <SettingsGroup
               description={sharedLockedLine}
               label={
-                <span className="inline-flex w-full items-center justify-between gap-4 pr-4">
+                <span className="inline-flex w-full items-center justify-between gap-4 pe-4">
                   <span>{t("projectSettings.advancedLlm.summary")}</span>
                   <span className="text-xs font-normal text-muted-foreground">
                     {provider === "frontier"
@@ -2328,6 +2330,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <div className="flex gap-2">
                       <CommitTextInput
                         id="ep"
+                        dir="ltr"
                         value={endpoint}
                         onCommit={(next, info) => setDrafting("endpoint", next, info)}
                         placeholder="http://localhost:8000"
@@ -2755,7 +2758,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <span className="block text-xs text-muted-foreground">{t("projectSettings.timeline.lockHint")}</span>
                   </InfoReveal>
                 </span>
-                <SaveStatus id="timingLocked" className="max-w-56 text-right" />
+                <SaveStatus id="timingLocked" className="max-w-56 text-end" />
                 <OrgDefaultSource
                   id="timing-locked-source"
                   settingLabel={t("projectSettings.timeline.lockLabel")}
@@ -2794,7 +2797,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <span className="block text-xs text-muted-foreground">{t("projectSettings.timeline.trackEditingHint")}</span>
                   </InfoReveal>
                 </span>
-                <SaveStatus id="allowTrackEditing" className="max-w-56 text-right" />
+                <SaveStatus id="allowTrackEditing" className="max-w-56 text-end" />
                 <OrgDefaultSource
                   id="allow-track-editing-source"
                   settingLabel={t("projectSettings.timeline.trackEditingLabel")}
@@ -2834,7 +2837,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     <span className="block text-xs text-muted-foreground">{t("projectSettings.timeline.filmAndSourcesInfo")}</span>
                   </InfoReveal>
                 </span>
-                <SaveStatus id="filmAndSources" className="max-w-56 text-right" />
+                <SaveStatus id="filmAndSources" className="max-w-56 text-end" />
               </div>
             </CardContent>
           </Card>

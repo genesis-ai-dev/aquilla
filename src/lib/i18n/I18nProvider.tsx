@@ -17,6 +17,7 @@ import {
   useState,
 } from "react"
 import type { ReactNode } from "react"
+import { DirectionProvider } from "@base-ui/react/direction-provider"
 import { CATALOG_LOCALES, catalogFor, loadCatalog, onCatalogLoaded } from "./messages"
 import { en, type MessageKey } from "./messages/en"
 import { translate, type TVars } from "./translate"
@@ -28,7 +29,7 @@ import {
   type Direction,
   type LocaleMeta,
 } from "./locales"
-import { detectInitialLocale, readStoredLocale, writeStoredLocale } from "./store"
+import { browserLanguages, detectInitialLocale, readStoredLocale, writeStoredLocale } from "./store"
 
 export type TFunction = (key: MessageKey, vars?: TVars) => string
 
@@ -56,10 +57,7 @@ function catalogReady(locale: string): boolean {
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<string>(() =>
-    detectInitialLocale(
-      readStoredLocale(),
-      typeof navigator !== "undefined" ? navigator.language : null,
-    ),
+    detectInitialLocale(readStoredLocale(), browserLanguages()),
   )
 
   // AQU-2090: only English ships with the app. Another locale's catalog is
@@ -102,7 +100,13 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     [shown, dir, setLocale, t],
   )
 
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
+  // Base UI does not read `<html dir>`: without this, arrow keys in tabs and
+  // menus, and the side a submenu opens on, stay left to right.
+  return (
+    <I18nContext.Provider value={value}>
+      <DirectionProvider direction={dir}>{children}</DirectionProvider>
+    </I18nContext.Provider>
+  )
 }
 
 /**

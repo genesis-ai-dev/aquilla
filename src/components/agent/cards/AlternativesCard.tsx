@@ -31,6 +31,7 @@ import { checkRulesForCell } from "@/lib/rules/rule-engine"
 import { translateRuleName } from "@/lib/lqa/builtin-resolver"
 import { formatInfractionMessage } from "@/lib/rules/format-infraction"
 import { lintCellFor } from "../ProposalCard"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface AlternativesCardProps {
   proposal: AgentProposal
@@ -86,7 +87,7 @@ export function AlternativesCard({
       // The pick is not kept on failure: the reader may want a different one.
       setState("idle")
       setChosen(null)
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     }
   }
 

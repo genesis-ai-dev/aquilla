@@ -9,6 +9,8 @@ import type {
   NaturalnessBreakdown,
 } from "@frontierrnd/translation-naturalness"
 import type { HealthDisplaySpan } from "@/lib/richtext/rule-ranges"
+import type { TFunction } from "@/lib/i18n/I18nProvider"
+import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { CellIssueLine } from "@/lib/rules/cell-issue-summary"
 
 export type FastIsoEngineVersion = "latest" | "2.1.0" | "1.2.0"
@@ -32,27 +34,27 @@ export interface CellHealthBreakdown {
   corpusCount: number
 }
 
-const ISO_LENS_PLAIN_HINTS = [
-  "overall match with similar lines in this project",
-  "word choices compared with this project",
-  "missing or extra content compared with the source",
-  "phrase order compared with the source",
-  "negation or emphasis compared with the source",
-  "words that rarely appear in similar contexts",
-  "spelling, numbers, or punctuation",
-  "length and flow compared with this project",
-  "cross-check against similar lines in this project",
-  "word frequency pattern compared with this project",
+const ISO_LENS_HINT_KEYS = [
+  "editor.health.hintOverallMatch",
+  "editor.health.hintWordChoices",
+  "editor.health.hintMissingOrExtra",
+  "editor.health.hintPhraseOrder",
+  "editor.health.hintNegation",
+  "editor.health.hintRareWords",
+  "editor.health.hintSpellingNumbers",
+  "editor.health.hintLengthFlow",
+  "editor.health.hintCrossCheck",
+  "editor.health.hintWordFrequency",
 ] as const
 
-const NAT_LENS_PLAIN_HINTS = [
-  "spelling patterns compared with this project",
-  "unusual wording for this project",
-  "unusual word combinations for this project",
-  "sentence structure compared with this project",
-  "phrasing flow compared with this project",
-  "word pairing compared with this project",
-  "character flow compared with this project",
+const NAT_LENS_HINT_KEYS = [
+  "editor.health.hintSpellingPatterns",
+  "editor.health.hintUnusualWording",
+  "editor.health.hintUnusualCombinations",
+  "editor.health.hintSentenceStructure",
+  "editor.health.hintPhrasingFlow",
+  "editor.health.hintWordPairing",
+  "editor.health.hintCharacterFlow",
 ] as const
 
 /** Matches Rust `split_surface_spans` (`is_word_char` = L | M | N). */
@@ -162,33 +164,33 @@ export function combineIsoNatHealth(args: {
 }
 
 /** Translate internal engine reason strings into plain language for translators. */
-function plainSpanReason(reason: string | undefined): string {
-  if (!reason) return "stands out from how this project translates similar lines"
+function plainSpanReason(t: TFunction, reason: string | undefined): string {
+  if (!reason) return t("editor.health.noteStandsOut")
   const lower = reason.toLowerCase()
   if (lower.includes("foreign script") || lower.includes("different script")) {
-    return "uses characters from another script"
+    return t("editor.health.noteForeignScript")
   }
   if (lower.includes("untranslated source")) {
-    return "looks like an untranslated source word"
+    return t("editor.health.noteUntranslated")
   }
   if (lower.includes("number mismatch")) {
-    return "number does not match the source"
+    return t("editor.health.noteNumberMismatch")
   }
   if (lower.includes("typo")) {
     const nearMatch = reason.match(/near\s+['"“]([^'"”]+)['"”]/i)
-    return nearMatch ? `possible typo — try “${nearMatch[1]}”` : "possible typo"
+    return nearMatch ? t("editor.health.noteTypoFix", { fix: nearMatch[1] }) : t("editor.health.notePossibleTypo")
   }
   if (lower.includes("unsupported term")) {
-    return "word does not match how this project usually translates this source"
+    return t("editor.health.noteTermMismatch")
   }
   if (lower.includes("repeated phrase") || lower.includes("repeat")) {
-    return "repeated wording"
+    return t("editor.health.noteRepeated")
   }
   if (lower.includes("word sequence") || lower.includes("order") || lower.includes("calque")) {
-    return "word order is unusual for this project"
+    return t("editor.health.noteWordOrder")
   }
   if (lower.includes("spelling")) {
-    return "spelling is unusual for this project"
+    return t("editor.health.noteSpelling")
   }
   return reason
 }
@@ -245,6 +247,7 @@ function resolveCandidateSpans(candidates: CandidateSpan[]): HealthDisplaySpan[]
 }
 
 function collectIsoCandidateSpans(
+  t: TFunction,
   targetText: string,
   report: SpanAnomalyReport,
   opts: { minWorstSpanGain?: number; minSeamZ?: number } = {},
@@ -265,7 +268,7 @@ function collectIsoCandidateSpans(
       end: tok.end,
       kind: "anomaly",
       priority: 3.5,
-      title: `“${flag.token}”: ${plainSpanReason(flag.reason)}`,
+      title: t("editor.health.wordNote", { word: flag.token, note: plainSpanReason(t, flag.reason) }),
     })
   }
 
@@ -279,7 +282,7 @@ function collectIsoCandidateSpans(
         end: last.end,
         kind: "anomaly",
         priority: 2.2,
-        title: `“${report.worstSpanText}” stands out from similar lines in this project`,
+        title: t("editor.health.phraseStandsOut", { phrase: report.worstSpanText }),
       })
     }
   }
@@ -293,56 +296,55 @@ function collectIsoCandidateSpans(
       end: tok.end,
       kind: "guessed",
       priority: 1.2,
-      title: `“${spike.token}”: ${spike.reason ? plainSpanReason(spike.reason) : "phrasing is unusual for this project"}`,
+      title: t("editor.health.wordNote", {
+        word: spike.token,
+        note: spike.reason ? plainSpanReason(t, spike.reason) : t("editor.health.notePhrasing"),
+      }),
     })
   }
 
   return candidates
 }
 
-function natFlagMeta(flag: NatSpanFlag): { kind: "anomaly" | "guessed"; priority: number; title: string } {
-  const fixNote =
-    flag.suggestedFix && flag.suggestedFix.trim()
-      ? ` — try “${flag.suggestedFix}”`
-      : flag.kind === "repeat_loop"
-        ? " — consider removing the duplicate"
-        : ""
+function natFlagMeta(t: TFunction, flag: NatSpanFlag): { kind: "anomaly" | "guessed"; priority: number; title: string } {
+  const fix = flag.suggestedFix?.trim() ? flag.suggestedFix : undefined
+  const title = (note: string) => t("editor.health.wordNote", { word: flag.token, note })
   switch (flag.kind) {
     case "typo_repair":
       return {
         kind: "anomaly",
         priority: 4.5,
-        title: `“${flag.token}”: possible typo${fixNote}`,
+        title: title(fix ? t("editor.health.noteTypoFix", { fix }) : t("editor.health.notePossibleTypo")),
       }
     case "script_alien":
       return {
         kind: "anomaly",
         priority: 4.0,
-        title: `“${flag.token}”: uses characters from another script`,
+        title: title(t("editor.health.noteForeignScript")),
       }
     case "repeat_loop":
       return {
         kind: "anomaly",
         priority: 3.8,
-        title: `“${flag.token}”: repeated wording${fixNote}`,
+        title: title(t("editor.health.noteRepeatedFix")),
       }
     case "swap_calque":
       return {
         kind: "guessed",
         priority: 2.6,
-        title: `“${flag.token}”: word order is unusual for this project`,
+        title: title(t("editor.health.noteWordOrder")),
       }
     case "char_spike":
     default:
       return {
         kind: "guessed",
         priority: 1.8,
-        title: `“${flag.token}”: spelling is unusual for this project`,
+        title: title(t("editor.health.noteSpelling")),
       }
   }
 }
 
-function collectNatCandidateSpans(targetText: string, report: NatSpanReport): CandidateSpan[] {
+function collectNatCandidateSpans(t: TFunction, targetText: string, report: NatSpanReport): CandidateSpan[] {
   if (!targetText.trim() || report.flags.length === 0) return []
   const tokens = extractSurfaceTokenSpans(targetText)
   const candidates: CandidateSpan[] = []
@@ -356,7 +358,7 @@ function collectNatCandidateSpans(targetText: string, report: NatSpanReport): Ca
       start = fallback.start
       end = fallback.end
     }
-    const meta = natFlagMeta(flag)
+    const meta = natFlagMeta(t, flag)
     candidates.push({
       start,
       end,
@@ -370,6 +372,7 @@ function collectNatCandidateSpans(targetText: string, report: NatSpanReport): Ca
 
 /** Convert a FastIso `SpanAnomalyReport` into character-offset `HealthDisplaySpan`s. */
 export function spanReportToHealthSpans(
+  t: TFunction,
   targetText: string,
   report: SpanAnomalyReport,
   opts: {
@@ -377,15 +380,16 @@ export function spanReportToHealthSpans(
     minSeamZ?: number
   } = {},
 ): HealthDisplaySpan[] {
-  return resolveCandidateSpans(collectIsoCandidateSpans(targetText, report, opts))
+  return resolveCandidateSpans(collectIsoCandidateSpans(t, targetText, report, opts))
 }
 
 /** Convert a FastNat `NatSpanReport` into character-offset `HealthDisplaySpan`s. */
 export function natSpanReportToHealthSpans(
+  t: TFunction,
   targetText: string,
   report: NatSpanReport,
 ): HealthDisplaySpan[] {
-  return resolveCandidateSpans(collectNatCandidateSpans(targetText, report))
+  return resolveCandidateSpans(collectNatCandidateSpans(t, targetText, report))
 }
 
 /**
@@ -393,18 +397,25 @@ export function natSpanReportToHealthSpans(
  * and `FastNat v1.0` (project naturalness) into non-overlapping `HealthDisplaySpan`s.
  */
 export function mergeDualSpanReports(
+  t: TFunction,
   targetText: string,
   isoReport?: SpanAnomalyReport,
   natReport?: NatSpanReport,
 ): HealthDisplaySpan[] {
   const candidates: CandidateSpan[] = []
-  if (isoReport) candidates.push(...collectIsoCandidateSpans(targetText, isoReport))
-  if (natReport) candidates.push(...collectNatCandidateSpans(targetText, natReport))
+  if (isoReport) candidates.push(...collectIsoCandidateSpans(t, targetText, isoReport))
+  if (natReport) candidates.push(...collectNatCandidateSpans(t, targetText, natReport))
   return resolveCandidateSpans(candidates)
 }
 
+function checkHints(t: TFunction, [first, second]: readonly MessageKey[]): string {
+  return second
+    ? t("editor.health.checkTwo", { first: t(first), second: t(second) })
+    : t("editor.health.checkOne", { hint: t(first) })
+}
+
 /** Build plain-language detail lines (no internal ML jargon) for the Health tab and ribbon. */
-export function extractPlainHealthSignals(args: {
+export function extractPlainHealthSignals(t: TFunction, args: {
   isoBreakdown?: ScoreBreakdown
   isoSpanReport?: SpanAnomalyReport
   natBreakdown?: NaturalnessBreakdown
@@ -419,7 +430,7 @@ export function extractPlainHealthSignals(args: {
     if (typos.length > 0) {
       lines.push({
         ruleId: "fastnat:typos",
-        name: "Possible typo",
+        name: t("editor.health.notePossibleTypo"),
         reason: typos.slice(0, 3).map((f) => `“${f.token}” → “${f.suggestedFix}”`).join(", "),
       })
     }
@@ -427,10 +438,10 @@ export function extractPlainHealthSignals(args: {
     if (otherNat.length > 0) {
       lines.push({
         ruleId: "fastnat:spans",
-        name: "Wording to check",
+        name: t("editor.health.signalWording"),
         reason: otherNat
           .slice(0, 3)
-          .map((f) => `“${f.token}” (${plainSpanReason(f.reason)})`)
+          .map((f) => t("editor.health.wordNoteInline", { word: f.token, note: plainSpanReason(t, f.reason) }))
           .join(", "),
       })
     }
@@ -441,11 +452,11 @@ export function extractPlainHealthSignals(args: {
     if (isoSpanReport.foreignTokens.length > 0) {
       const toks = isoSpanReport.foreignTokens
         .slice(0, 3)
-        .map((f) => `“${f.token}” (${plainSpanReason(f.reason)})`)
+        .map((f) => t("editor.health.wordNoteInline", { word: f.token, note: plainSpanReason(t, f.reason) }))
         .join(", ")
       lines.push({
         ruleId: "fastiso:foreign",
-        name: "Words to check",
+        name: t("editor.health.signalWords"),
         reason: toks,
       })
     }
@@ -456,46 +467,46 @@ export function extractPlainHealthSignals(args: {
         .join(", ")
       lines.push({
         ruleId: "fastiso:missing",
-        name: "Missing project term",
+        name: t("editor.health.signalMissingTerm"),
         reason: missing,
       })
     }
     if (isoSpanReport.worstSpanIdx && isoSpanReport.worstSpanGain >= 0.45) {
       lines.push({
         ruleId: "fastiso:span",
-        name: "Phrase to check",
-        reason: `“${isoSpanReport.worstSpanText}” stands out from similar lines`,
+        name: t("editor.health.signalPhrase"),
+        reason: t("editor.health.phraseStandsOutShort", { phrase: isoSpanReport.worstSpanText }),
       })
     }
   }
 
   // 3. Plain-language lens hints only when a lens actually fired strongly and no specific span already explained it
-  if (isoBreakdown?.lensZ && isoBreakdown.lensZ.length === ISO_LENS_PLAIN_HINTS.length) {
+  if (isoBreakdown?.lensZ && isoBreakdown.lensZ.length === ISO_LENS_HINT_KEYS.length) {
     const topIso = isoBreakdown.lensZ
-      .map((z, i) => ({ hint: ISO_LENS_PLAIN_HINTS[i], z }))
+      .map((z, i) => ({ hint: ISO_LENS_HINT_KEYS[i], z }))
       .filter((entry) => entry.z <= -1.6)
       .sort((a, b) => a.z - b.z)
       .slice(0, 2)
     if (topIso.length > 0) {
       lines.push({
         ruleId: "fastiso:focus",
-        name: "Consistency note",
-        reason: `Check ${topIso.map((a) => a.hint).join(" and ")}`,
+        name: t("editor.health.signalConsistency"),
+        reason: checkHints(t, topIso.map((a) => a.hint)),
       })
     }
   }
 
-  if (natBreakdown?.lensZ && natBreakdown.lensZ.length === NAT_LENS_PLAIN_HINTS.length) {
+  if (natBreakdown?.lensZ && natBreakdown.lensZ.length === NAT_LENS_HINT_KEYS.length) {
     const topNat = natBreakdown.lensZ
-      .map((z, i) => ({ hint: NAT_LENS_PLAIN_HINTS[i], z }))
+      .map((z, i) => ({ hint: NAT_LENS_HINT_KEYS[i], z }))
       .filter((entry) => entry.z <= -1.7)
       .sort((a, b) => a.z - b.z)
       .slice(0, 2)
     if (topNat.length > 0) {
       lines.push({
         ruleId: "fastnat:focus",
-        name: "Naturalness note",
-        reason: `Check ${topNat.map((a) => a.hint).join(" and ")}`,
+        name: t("editor.health.signalNaturalness"),
+        reason: checkHints(t, topNat.map((a) => a.hint)),
       })
     }
   }
@@ -507,7 +518,7 @@ export function extractPlainHealthSignals(args: {
  * Format project-based Consistency + Naturalness scores and plain-language findings
  * for the HealthRibbon popover.
  */
-export function formatDualHealthIssueLines(args: {
+export function formatDualHealthIssueLines(t: TFunction, args: {
   isoBreakdown?: ScoreBreakdown
   isoSpanReport?: SpanAnomalyReport
   natBreakdown?: NaturalnessBreakdown
@@ -522,24 +533,24 @@ export function formatDualHealthIssueLines(args: {
   if (consistency !== undefined) {
     lines.push({
       ruleId: "fastiso:summary",
-      name: "Project consistency",
+      name: t("editor.health.consistencyLabel"),
       reason: `${consistency}%`,
     })
   }
   if (naturalness !== undefined) {
     lines.push({
       ruleId: "fastnat:summary",
-      name: "Project naturalness",
+      name: t("editor.health.naturalnessLabel"),
       reason: `${naturalness}%`,
     })
   }
 
-  lines.push(...extractPlainHealthSignals({ isoBreakdown, isoSpanReport, natBreakdown, natSpanReport }))
+  lines.push(...extractPlainHealthSignals(t, { isoBreakdown, isoSpanReport, natBreakdown, natSpanReport }))
   return lines
 }
 
 /** Build the structured `CellHealthBreakdown` shown inside the Cell Details → Health tab. */
-export function buildCellHealthBreakdown(args: {
+export function buildCellHealthBreakdown(t: TFunction, args: {
   overall?: number
   isoBreakdown?: ScoreBreakdown
   isoSpanReport?: SpanAnomalyReport
@@ -554,7 +565,7 @@ export function buildCellHealthBreakdown(args: {
     overall: args.overall,
     consistency,
     naturalness,
-    signals: extractPlainHealthSignals({
+    signals: extractPlainHealthSignals(t, {
       isoBreakdown: args.isoBreakdown,
       isoSpanReport: args.isoSpanReport,
       natBreakdown: args.natBreakdown,

@@ -7,6 +7,7 @@ import {
   type PortfolioProject,
 } from "@/lib/frontier/portfolio"
 import { readDirectoryPageSeed, rememberDirectoryPage } from "@/lib/frontier/portfolio-seed"
+import { errorText } from "@/lib/errors/user-error"
 
 export const PROJECT_DIRECTORY_SEARCH_DEBOUNCE_MS = 200
 
@@ -111,7 +112,7 @@ export function useProjectDirectory(opts: {
         if (requestIdRef.current !== requestId) return
         setProjects([])
         setNextCursor(null)
-        setError(e instanceof Error ? e.message : String(e))
+        setError(errorText(e))
         setSettledKey(fetchKey)
       }
     })()
@@ -140,7 +141,7 @@ export function useProjectDirectory(opts: {
         setNextCursor(page.nextCursor)
       } catch (e) {
         if (requestIdRef.current !== requestId) return
-        setError(e instanceof Error ? e.message : String(e))
+        setError(errorText(e))
       } finally {
         if (requestIdRef.current === requestId) {
           loadingMoreRef.current = false

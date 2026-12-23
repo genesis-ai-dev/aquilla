@@ -295,7 +295,7 @@ function ActionWidget({
         <span className="block text-xs text-muted-foreground">{label}</span>
         {detail && <span className="block text-xs text-muted-foreground">{detail}</span>}
       </span>
-      <ChevronRight data-icon="inline-end" aria-hidden />
+      <ChevronRight data-icon="inline-end" aria-hidden className="rtl:-scale-x-100" />
     </Button>
   )
 }
@@ -677,7 +677,7 @@ export function ProjectAutopilotPanel({
           <span className="text-xs text-muted-foreground">{formatChecked(lastGoodAt, locale, t)}</span>
           <Button type="button" size="sm" variant="ghost" onClick={() => openInspector("activity")}>
             {t("autopilot.action.viewActivity")}
-            <ChevronRight data-icon="inline-end" aria-hidden />
+            <ChevronRight data-icon="inline-end" aria-hidden className="rtl:-scale-x-100" />
           </Button>
         </CardFooter>
       </Card>

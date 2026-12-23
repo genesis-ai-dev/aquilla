@@ -15,6 +15,7 @@ import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { castNameOf } from "@/lib/audio/voices"
 import { historyView, subscribeHistory, undoLast, undoStepById } from "@/lib/history/history"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { audioIdSeededWith } from "@/lib/audio/upload"
 import { isGeneratedTake } from "@/lib/audio/track-audio"
@@ -56,6 +57,7 @@ import { StationRecordBar, useStationRecorder } from "./StationRecorder"
 import { StationOverview, StationTransport } from "./StationTransport"
 import { BASE_SRC, STATION_EDIT_MAX_SEC, useStationEditor } from "./useStationEditor"
 import { pieceStretchOf } from "@/lib/history/take-steps"
+import { errorText } from "@/lib/errors/user-error"
 
 /** The Station's tab content: the open recording, or how to open one. */
 export function StationPanel({ host, visible }: { host: StationHost | null; visible: boolean }) {
@@ -275,7 +277,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
           .then((id) => {
             if (id) openInStation({ ...target, audioId: id }, { message: t("editor.station.noiseDone", { n: versionNext, line }) })
           })
-          .catch((e: unknown) => setMessage(t("editor.station.saveFailed", { message: e instanceof Error ? e.message : String(e) })))
+          .catch((e: unknown) => setMessage(t("editor.station.saveFailed", { message: errorText(e) })))
       },
       changeVoice: () => {
         if (recordingRef.current) return
@@ -325,7 +327,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
         if (!data) return
         void audioCachePutBlob(cacheId, ext, file)
         const pcm = putStationPcm(cacheId, data)
-        edRef.current.insertAudio(cacheId, pcm, { kind: "file", cacheId, ext, label: t("editor.station.fileLabel", { name }) })
+        edRef.current.insertAudio(cacheId, pcm, { kind: "file", cacheId, ext, label: stripBidiIsolates(t("editor.station.fileLabel", { name })) })
       })
       .catch(() => setMessage(t("editor.station.notAudio", { name: file.name })))
   }
@@ -532,7 +534,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
         ? t("editor.station.notSavedKept")
         : isNetworkFailure(e)
           ? t("editor.station.notSavedConnection")
-          : t("editor.station.notSavedReason", { message: e instanceof Error ? e.message : String(e) })
+          : t("editor.station.notSavedReason", { message: errorText(e) })
       setMessage(text)
       if (!abort.signal.aborted) setMessageAction({ text, label: t("common.retry"), run: () => void saveRef.current(how) })
     } finally {

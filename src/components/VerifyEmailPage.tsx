@@ -6,6 +6,9 @@ import { Spinner } from "@/components/ui/spinner"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { verifyEmail } from "@/lib/frontier/auth"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { PageLanguageSwitcher } from "@/lib/i18n/PageLanguageSwitcher"
+import type { MessageKey } from "@/lib/i18n/messages/en"
+import { isNetworkFailure } from "@/lib/errors/user-error"
 
 type Phase = "verifying" | "done" | "error"
 
@@ -20,11 +23,12 @@ export function VerifyEmailPage() {
   const navigate = useNavigate()
   const token = params.get("token")
   const [phase, setPhase] = useState<Phase>("verifying")
-  const [error, setError] = useState<string | null>(null)
+  // A key, not the words, so the switcher above changes this sentence too.
+  const [errorKey, setErrorKey] = useState<MessageKey>("auth.verifyEmail.verificationFailed")
 
   useEffect(() => {
     if (!token) {
-      setError(t("auth.verifyEmail.missingToken"))
+      setErrorKey("auth.verifyEmail.missingToken")
       setPhase("error")
       return
     }
@@ -35,7 +39,8 @@ export function VerifyEmailPage() {
         if (!cancelled) setPhase("done")
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : t("auth.verifyEmail.verificationFailed"))
+          console.warn("[verify-email]", err)
+          setErrorKey(isNetworkFailure(err) ? "auth.join.networkError" : "auth.verifyEmail.verificationFailed")
           setPhase("error")
         }
       }
@@ -43,12 +48,12 @@ export function VerifyEmailPage() {
     return () => {
       cancelled = true
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token])
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-4">
-      <Card className="w-full max-w-md">
+    <div className="flex min-h-screen flex-col items-center p-4 sm:p-6">
+      <PageLanguageSwitcher />
+      <Card className="my-auto w-full max-w-md">
         {phase === "verifying" && (
           <CardContent className="flex items-center justify-center gap-2 py-10">
             <Spinner /> <span className="text-sm">{t("auth.verifyEmail.verifying")}</span>
@@ -77,7 +82,7 @@ export function VerifyEmailPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              <p className="text-sm text-muted-foreground">{error}</p>
+              <p className="text-sm text-muted-foreground">{t(errorKey)}</p>
               <p className="text-xs text-muted-foreground">
                 {t("auth.verifyEmail.stillUsable")}
               </p>

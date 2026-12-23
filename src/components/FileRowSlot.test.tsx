@@ -7,19 +7,26 @@ import type { FileReference } from "@/lib/parsers/types"
 import type { FileRowProps } from "./FileRow"
 
 const rowRendered = vi.hoisted(() => vi.fn())
+/** The row's own body, which also runs when a context it reads changes. */
+const rowBodyRan = vi.hoisted(() => vi.fn())
 vi.mock("./FileRow", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./FileRow")>()
   const { createElement } = await import("react")
+  const Body = (props: FileRowProps) => {
+    rowBodyRan()
+    return actual.FileRow(props)
+  }
   return {
     ...actual,
     FileRow: (props: FileRowProps) => {
       rowRendered()
-      return createElement(actual.FileRow, props)
+      return createElement(Body, props)
     },
   }
 })
 
 import { FileRowSlot } from "./FileRowSlot"
+import { ReferencesMenuProvider } from "./timeline/ReferencesMenu"
 
 const file = { id: "f1", name: "GEN.usfm", type: "usfm" } as FileReference
 
@@ -63,6 +70,24 @@ describe("FileRowSlot", () => {
     fireEvent.click(screen.getByRole("button", { name: "GEN.usfm" }))
     expect(latest).toHaveBeenCalledTimes(1)
     expect(first).not.toHaveBeenCalled()
+  })
+
+  it("does not re-render when the references opener is rebuilt, and calls the latest one", () => {
+    const latest = vi.fn()
+    const row = (onOpen: (fileId: string, anchor: Element) => void) => (
+      <ReferencesMenuProvider onOpen={onOpen}>
+        <FileRowSlot {...props({ linkDirection: "to", linkOtherName: "Dub" })} />
+      </ReferencesMenuProvider>
+    )
+    const view = render(row(() => {}))
+    rowBodyRan.mockClear()
+    view.rerender(row(() => {}))
+    view.rerender(row(latest))
+    expect(rowBodyRan).not.toHaveBeenCalled()
+
+    const mark = screen.getByTestId("file-link-mark-to")
+    fireEvent.click(mark)
+    expect(latest).toHaveBeenCalledExactlyOnceWith("f1", mark)
   })
 
   it("re-renders when what the row shows changes", () => {

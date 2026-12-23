@@ -397,7 +397,7 @@ function FlaggedCells({
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="mt-1.5">
       <CollapsibleTrigger className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-        <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
+        <ChevronRight className={cn("size-3.5 transition-transform", open ? "rotate-90" : "rtl:rotate-180")} />
         {t("editor.batchFile.unresolvedList", { count: cells.length })}
       </CollapsibleTrigger>
       <CollapsibleContent>

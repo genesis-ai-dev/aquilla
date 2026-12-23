@@ -17,6 +17,7 @@ import {
   prefetchHelloaoChapter,
   type HelloaoTranslation,
 } from "@/lib/parsers/helloao"
+import { errorText } from "@/lib/errors/user-error"
 import { referencePrefetchAllowed } from "@/lib/net/prefetch-policy"
 import { mapEnglishRef, versificationScheme } from "@/lib/parallel-bibles/versification"
 import { chapterDataFromResponse, chapterKey, emptyChapterData, type ChapterData } from "./chapter-data"
@@ -117,7 +118,7 @@ export function useParallelChapters(args: {
           const missing = err instanceof HelloaoChapterNotFoundError
           store(
             chapterKey(versionId, book, chapter),
-            emptyChapterData(missing ? undefined : err instanceof Error ? err.message : String(err)),
+            emptyChapterData(missing ? undefined : errorText(err)),
           )
           return null
         }),

@@ -154,6 +154,15 @@ export const common = defineNamespace({
     // is one, is data and is not catalogued. The id is never part of this label.
     "common.userChip.anonymous": "User",
     "common.userChip.idTooltip": "User ID {id}",
+    // AQU-3025: default names of shared controls.
+    "common.removeNamed": "Remove {label}",
+    "common.showPassword": "Show password",
+    "common.hidePassword": "Hide password",
+    "common.showKey": "Show key",
+    "common.hideKey": "Hide key",
+    "common.showFullName": "Show full name: {name}",
+    "common.scrollToEnd": "Scroll to end",
+    "common.scrollToStart": "Scroll to start",
   },
   context: {
     _context: {
@@ -846,6 +855,32 @@ export const common = defineNamespace({
           id: "The account's user id, exactly as stored. Not a name.",
         },
         maxLength: 40,
+      },
+      "common.removeNamed": {
+        description: "Screen-reader name of the × button on a chip.",
+        placeholders: { label: "What the chip says. Content." },
+      },
+      "common.showPassword": {
+        description: "Screen-reader name of the eye button in a password field.",
+      },
+      "common.hidePassword": {
+        description: "Screen-reader name of the eye button in a password field while the password shows.",
+      },
+      "common.showKey": {
+        description: "Screen-reader name of the eye button in an API key field.",
+      },
+      "common.hideKey": {
+        description: "Screen-reader name of the eye button in an API key field while the key shows.",
+      },
+      "common.showFullName": {
+        description: "Screen-reader name of a shortened name that opens in full when pressed.",
+        placeholders: { name: "The full name. Content." },
+      },
+      "common.scrollToEnd": {
+        description: "Screen-reader name of the arrow button that jumps to the newest message.",
+      },
+      "common.scrollToStart": {
+        description: "Screen-reader name of the arrow button that jumps to the oldest message.",
       },
     },
   },

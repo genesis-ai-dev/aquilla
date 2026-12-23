@@ -127,7 +127,7 @@ export function HelpMenu({ compact = false, showTour = true }: HelpMenuProps) {
             >
               <Home />
               {t("workspace.helpMenu.homepage")}
-              <ExternalLink className="ml-auto opacity-60" />
+              <ExternalLink className="ms-auto opacity-60" />
             </DropdownMenuItem>
             <DropdownMenuItem
               className={HELP_ITEM_CLASS}

@@ -43,7 +43,7 @@ export function BibleFactsEvidence({ projectId, runId }: { projectId: string; ru
         aria-expanded={open}
         className="flex items-center gap-1 self-start rounded-md px-1 py-1 text-sm font-medium transition-colors hover:bg-accent/40"
       >
-        <ChevronRight className={cn("h-4 w-4 shrink-0", open && "rotate-90")} aria-hidden />
+        <ChevronRight className={cn("h-4 w-4 shrink-0", open ? "rotate-90" : "rtl:rotate-180")} aria-hidden />
         {t("autopilot.inspector.context.bibleFacts")}
       </button>
       {open && (

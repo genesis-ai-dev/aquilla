@@ -194,8 +194,8 @@ function FileSection({
     <div className="mb-1">
       {/* File header */}
       <div className="flex items-center gap-1.5 px-4 py-1 text-xs font-medium text-muted-foreground sticky top-0 bg-background/95 backdrop-blur-sm border-b border-border/50">
-        <ChevronRight className="h-3 w-3 shrink-0" />
-        <span className="truncate">{group.fileName}</span>
+        <ChevronRight className="h-3 w-3 shrink-0 rtl:-scale-x-100" />
+        <span dir="auto" className="truncate">{group.fileName}</span>
         <span className="ms-auto shrink-0 text-[10px] font-normal">
           {group.results.length}
         </span>
@@ -237,11 +237,11 @@ function ResultRow({
       {result.context && (
         <span className="text-[10px] text-muted-foreground truncate">{result.context}</span>
       )}
-      <span className="text-xs truncate group-hover:text-foreground">
+      <span dir="auto" className="text-xs truncate group-hover:text-foreground">
         {highlightSnippet(displayText, query)}
       </span>
       {result.paired && (
-        <span className="text-[10px] text-muted-foreground/70 truncate italic">
+        <span dir="auto" className="text-[10px] text-muted-foreground/70 truncate italic">
           <MarkedSnippet text={result.paired} />
         </span>
       )}

@@ -33,6 +33,7 @@ import { NAV_PAGE_ICONS } from "@/lib/navigation/page-icons"
 import { ArchiveRestore, Building2 } from "lucide-react"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
+import { errorText } from "@/lib/errors/user-error"
 
 type ArchivedTab = "projects" | "files"
 
@@ -83,7 +84,7 @@ export function ArchivedProjects() {
       .catch((caught) => {
         if (projectsRequestRef.current !== request || loadScopeRef.current !== loadScopeKey) return
         setProjects([])
-        setProjectsLoadError(caught instanceof Error ? caught.message : String(caught))
+        setProjectsLoadError(errorText(caught))
       })
       .finally(() => {
         if (projectsRequestRef.current === request && loadScopeRef.current === loadScopeKey) setProjectsLoading(false)
@@ -112,7 +113,7 @@ export function ArchivedProjects() {
       .catch((caught) => {
         if (filesRequestRef.current !== request || loadScopeRef.current !== loadScopeKey) return
         setFiles([])
-        setFilesLoadError(caught instanceof Error ? caught.message : String(caught))
+        setFilesLoadError(errorText(caught))
       })
       .finally(() => {
         if (filesRequestRef.current !== request || loadScopeRef.current !== loadScopeKey) return
@@ -178,7 +179,7 @@ export function ArchivedProjects() {
         if (e instanceof InsufficientRoleError) {
           setActionError(t("org.archivedProjects.restoreFileForbidden"))
         } else {
-          setActionError(t("org.archivedProjects.restoreFileFailed"))
+          setActionError(errorText(e))
         }
       } finally {
         setRestoringId(null)
@@ -222,7 +223,7 @@ export function ArchivedProjects() {
         ),
         meta: { className: "w-[5.5rem]" },
         cell: ({ row }) => (
-          <div className="text-right tabular-nums text-muted-foreground">
+          <div className="text-end tabular-nums text-muted-foreground">
             {row.original.files?.length ?? 0}
           </div>
         ),

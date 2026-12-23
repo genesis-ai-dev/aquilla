@@ -11,6 +11,7 @@ import { X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 /** How long Confirm / Cancel wait for a click before turning back into the ×. */
 export const CONFIRM_TIMEOUT_MS = 4000
@@ -116,7 +117,7 @@ export function useAssignmentRemoval(remove: (assignmentId: string) => Promise<v
       await remove(assignmentId)
       setRemovedIds((prev) => new Set(prev).add(assignmentId))
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setRemovingId(null)
     }

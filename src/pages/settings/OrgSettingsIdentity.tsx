@@ -30,7 +30,7 @@ import { orgImageSrc } from "@/lib/frontier/org-image-src"
 import { ORG_IMAGE_ACCEPT, prepareOrgImage } from "@/lib/org-image-resize"
 import { ROLE } from "@/lib/frontier/roles"
 import { useSubmitError } from "@/lib/forms/submit-error"
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import { orgHomePath, orgOverviewPath } from "@/lib/navigation/org-paths"
 import { ORG_SETTINGS_SECTION_DESCRIPTIONS, ORG_SETTINGS_SECTION_TITLES } from "./constants"
 import { OrgSettingsDetailPage } from "./OrgSettingsDetailPage"
@@ -84,7 +84,7 @@ export function OrgSettingsIdentity() {
       await refresh()
       toast.add({ type: "success", title: t("settings.orgIdentity.nameUpdated") })
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : t("settings.orgIdentity.renameFailed"))
+      setSubmitError(errorText(err))
       setName(activeOrg.name ?? "")
     }
   }
@@ -261,7 +261,7 @@ export function OrgSettingsIdentity() {
                   name={orgName || t("org.createDialog.nameLabel")}
                   size="lg"
                   imageSrc={orgImageSrc(activeOrg?.imageUrl)}
-                  className="mr-1"
+                  className="me-1"
                 />
                 {canEdit ? (
                   <>

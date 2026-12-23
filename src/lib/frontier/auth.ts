@@ -32,8 +32,9 @@ import {
 // uses the standalone `t()` — see AQU-820/AQU-832.
 import { t } from "../i18n/standalone";
 import { clearSessionExpired } from "@/lib/errors/session-expired-signal";
+import { LocalizedError } from "@/lib/errors/localized-error";
 
-export class FrontierAuthError extends Error {
+export class FrontierAuthError extends LocalizedError {
   public status: number;
   constructor(message: string, status: number, options?: ErrorOptions) {
     super(message, options);

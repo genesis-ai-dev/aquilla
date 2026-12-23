@@ -29,6 +29,7 @@ export function RevealableInput({
     <InputGroup className={className}>
       <InputGroupInput
         type={visible ? "text" : "password"}
+        dir={revealKind === "key" ? "ltr" : undefined}
         disabled={disabled}
         {...props}
       />

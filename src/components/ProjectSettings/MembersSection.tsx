@@ -207,7 +207,7 @@ export function MembersSection({ projectId }: { projectId: string }) {
               <ManageAccessLink
                 orgId={projectOrgId}
                 open={{ place: { type: "project", id: projectId } }}
-                className="ml-auto"
+                className="ms-auto"
               />
             )}
           </div>
@@ -225,7 +225,7 @@ export function MembersSection({ projectId }: { projectId: string }) {
             <span>{error}</span>
             <button
               type="button"
-              className="ml-auto text-xs underline"
+              className="ms-auto text-xs underline"
               onClick={() => void refresh()}
             >
               {t("common.retry")}
@@ -274,7 +274,7 @@ export function MembersSection({ projectId }: { projectId: string }) {
                   </SelectContent>
                 </Select>
                 <Button
-                  className="ml-auto shrink-0"
+                  className="ms-auto shrink-0"
                   onClick={openAddDialog}
                   // AQU-853 AC-3: below the project_lead floor the server 403s
                   // every grant, so the control is disabled; the line at the

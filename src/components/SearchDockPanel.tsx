@@ -568,7 +568,7 @@ function BibleResourcesPanel({
             onClick={() => setPage(null)}
             aria-label={t("search.bible.backToResults")}
           >
-            <ArrowLeft className="h-3 w-3" />
+            <ArrowLeft className="h-3 w-3 rtl:-scale-x-100" />
           </Button>
           <span className="min-w-0 flex-1 truncate text-xs font-medium">{page.title}</span>
           <AppTooltip content={t("search.bible.openExternal")}>

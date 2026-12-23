@@ -18,7 +18,7 @@ import { portfolioActivityStatus, portfolioAttentionReasons } from "@/lib/projec
 import { listMyPendingInvites, type MyPendingInvite } from "@/lib/sync/invites"
 import { roleDisplayText } from "@/lib/frontier/roles"
 import { RoleLabel } from "@/components/RoleLabel"
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { OrgCreateDialog } from "./OrgCreateDialog"
 import { ProjectStatusFilter } from "./ProjectStatusFilter"
@@ -145,7 +145,7 @@ function useOrgSummaryColumns(): ColumnDef<OrgPortfolioSummary>[] {
         ),
         meta: { align: "right", className: "w-[5.5rem]" },
         cell: ({ row }) => (
-          <div className="text-right tabular-nums">{row.original.projectCount}</div>
+          <div className="text-end tabular-nums">{row.original.projectCount}</div>
         ),
       },
     ],
@@ -272,7 +272,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
           if (err instanceof UserError && err.category === "session-expired") {
             void notifySessionExpiredIfCurrent(jwt)
           }
-          setError(err instanceof Error ? err.message : String(err))
+          setError(errorText(err))
         }
       })
       .finally(() => {

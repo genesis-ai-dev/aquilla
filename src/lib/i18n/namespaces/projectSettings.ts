@@ -114,6 +114,16 @@ export const projectSettings = defineNamespace({
     "projectSettings.checking.pressPlay": "Press Play to continue listening.",
     "projectSettings.checking.end": "You have reached the end of the recordings.",
     "projectSettings.checking.openFailed": "Could not open this link.",
+    "projectSettings.checking.unavailable": "Checking is temporarily unavailable. Please try again.",
+    "projectSettings.checking.linkUnavailable": "This checking link is unavailable.",
+    "projectSettings.checking.tooManyAttempts": "Too many attempts. Try again in 15 minutes.",
+    "projectSettings.checking.tooMuchFeedback": "Too much feedback at once. Try again in 15 minutes.",
+    "projectSettings.checking.nameOrPinInvalid": "Enter your name and the PIN, if supplied.",
+    "projectSettings.checking.listenOnlyLink": "This link allows listening only.",
+    "projectSettings.checking.passageUnavailable": "This passage is no longer available.",
+    "projectSettings.checking.selectionUnavailable": "Some selected passages are no longer available.",
+    "projectSettings.checking.selectionInvalid": "Select 1–2000 units, a title, a role, and an optional 4–12 digit PIN.",
+    "projectSettings.checking.leadRequired": "Project Lead access is required to share checking links.",
     "projectSettings.checking.syncing": "Feedback saved on this device. Syncing…",
     "projectSettings.checking.saveFailed": "Could not save feedback.",
     "projectSettings.checking.pendingFeedback": "Feedback stays on this device until it can sync. {reason}",
@@ -3668,6 +3678,36 @@ export const projectSettings = defineNamespace({
       "projectSettings.published.urlLabel": {
         description: "Accessible label of the read-only box holding a public link to a translation.",
         placeholders: { name: "The name the user gave the published Bible." },
+      },
+      "projectSettings.checking.unavailable": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the server fails for a reason of its own.",
+      },
+      "projectSettings.checking.linkUnavailable": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the link has expired or was turned off, or the PIN is wrong. It must not say which.",
+      },
+      "projectSettings.checking.tooManyAttempts": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the link was opened too many times in a short while.",
+      },
+      "projectSettings.checking.tooMuchFeedback": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when too many comments were sent through the link in a short while.",
+      },
+      "projectSettings.checking.nameOrPinInvalid": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the name is missing or the PIN is not 4 to 12 digits.",
+      },
+      "projectSettings.checking.listenOnlyLink": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when they send a comment through a link that does not allow comments.",
+      },
+      "projectSettings.checking.passageUnavailable": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the passage they comment on was deleted.",
+      },
+      "projectSettings.checking.selectionUnavailable": {
+        description: "Error when a project lead creates a checking link and a chosen passage was deleted meanwhile.",
+      },
+      "projectSettings.checking.selectionInvalid": {
+        description: "Error when a project lead creates a checking link with something missing. A unit is one passage.",
+      },
+      "projectSettings.checking.leadRequired": {
+        description: "Error on the checking links panel for someone whose role is below Project Lead, a role name.",
       },
       "projectSettings.checking.position": {
         description: "Progress line on the community checking guest page, showing which passage is open out of all passages in the link.",

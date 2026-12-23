@@ -257,7 +257,7 @@ function LaneProgressBar({ lane, dimmed = false }: {
         className={dimmed ? "w-16 opacity-70" : "w-16"}
       />
       <span
-        className="w-9 text-right text-sm tabular-nums text-muted-foreground"
+        className="w-9 text-end text-sm tabular-nums text-muted-foreground"
         aria-label={
           laneDeliversAudioOnly(lane)
             ? t("org.orgHome.pctRecorded", { pct: translated })
@@ -634,7 +634,7 @@ export function OverviewLaneTable({
       {archivedLanes.length > 0 && (
         <Collapsible open={archivedOpen} onOpenChange={setArchivedOpen} className="mt-3">
           <CollapsibleTrigger className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">
-            <ChevronRight className={`size-4 transition-transform ${archivedOpen ? "rotate-90" : ""}`} />
+            <ChevronRight className={`size-4 transition-transform ${archivedOpen ? "rotate-90" : "rtl:rotate-180"}`} />
             <span data-testid="overview-lane-archived-toggle">
               {t("org.overviewLaneTable.archivedGroup", { count: archivedLanes.length })}
             </span>

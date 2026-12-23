@@ -24,12 +24,12 @@ export function CheckingScopePicker({ files, selected, onChange }: {
     <div className="flex max-h-72 flex-col gap-3 overflow-auto rounded-md border p-3">
       {files.map((file, fileIndex) => <div key={file.fileId} className="flex flex-col gap-2">
         {pick(file.name, file.units.map(unit => ({ fileId: file.fileId, cellId: unit.cellId })), `checking-file-${fileIndex}`)}
-        <div className="flex flex-col gap-2 pl-6">
+        <div className="flex flex-col gap-2 ps-6">
           {[...new Set(file.units.map(unit => unit.section))].map((section, sectionIndex) => {
             const units = file.units.filter(unit => unit.section === section)
             return <details key={section}>
               <summary className="cursor-pointer py-1 text-sm">{section}</summary>
-              <div className="flex flex-col gap-2 py-2 pl-4">
+              <div className="flex flex-col gap-2 py-2 ps-4">
                 {pick(t("projectSettings.checking.allSection", { section }), units.map(unit => ({ fileId: file.fileId, cellId: unit.cellId })), `checking-section-${fileIndex}-${sectionIndex}`)}
                 {units.map((unit, unitIndex) => <div key={checkingUnitKey({ fileId: file.fileId, cellId: unit.cellId })}>
                   {pick(unit.label, [{ fileId: file.fileId, cellId: unit.cellId }], `checking-unit-${fileIndex}-${sectionIndex}-${unitIndex}`)}

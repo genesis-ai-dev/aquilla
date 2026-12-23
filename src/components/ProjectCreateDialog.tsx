@@ -65,6 +65,7 @@ import { LangQuestCreatePanel } from "@/components/langquest/LangQuestCreatePane
 import { ProjectSourceStep } from "@/components/ProjectSourceStep"
 import { fetchLangQuestConnections } from "@/lib/langquest/api"
 import { INITIAL_WIZARD_STATE, wizardReducer, type ProjectSource } from "@/lib/langquest/wizard"
+import { errorText } from "@/lib/errors/user-error"
 
 interface ProjectCreateDialogProps {
   onCreated: (project: ProjectRecord) => void
@@ -548,7 +549,7 @@ export function ProjectCreateDialog({ onCreated, orgId, linkableProjects: suppli
           }
         } catch (err) {
           console.error("[project-create] failed:", err)
-          setSubmitError(err instanceof Error ? err.message : t("projectSettings.create.errorGeneric"))
+          setSubmitError(errorText(err))
           return
         }
 
@@ -769,13 +770,13 @@ export function ProjectCreateDialog({ onCreated, orgId, linkableProjects: suppli
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="-ml-1 shrink-0"
+              className="-ms-1 shrink-0"
               aria-label={t("common.back")}
               onClick={() => dispatch({ type: "back" })}
               disabled={locked}
               data-testid="project-create-back"
             >
-              <ArrowLeft className="size-4" />
+              <ArrowLeft className="size-4 rtl:-scale-x-100" />
             </Button>
           )}
           <DialogTitle>
@@ -1525,7 +1526,7 @@ function AddAsLaneRecommendation({
       }
       fail(t("projectSettings.create.laneRecommendationGenericError"))
     } catch (err) {
-      fail(err instanceof Error ? err.message : t("projectSettings.create.laneRecommendationGenericError"))
+      fail(errorText(err, t("projectSettings.create.laneRecommendationGenericError")))
     }
   }
 

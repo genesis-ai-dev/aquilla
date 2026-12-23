@@ -131,7 +131,7 @@ function MeterBar({ percent, level }: { percent: number; level: "ok" | "warning"
     >
       <div className={cn("h-full rounded-full transition-[width] duration-500 ease-out", FILL[level])} style={{ width: `${percent}%` }} />
       {/* Where the warning starts, so 78% reads as "close", not "fine". */}
-      <span aria-hidden className="absolute inset-y-[-2px] w-px bg-foreground/20" style={{ left: `${METER_WARNING_PERCENT}%` }} />
+      <span aria-hidden className="absolute inset-y-[-2px] w-px bg-foreground/20" style={{ insetInlineStart: `${METER_WARNING_PERCENT}%` }} />
     </div>
   )
 }

@@ -33,6 +33,7 @@ import type {
   VideoSoundRunProgress,
   VideoSoundTrack,
 } from "@/lib/timeline/video-sound"
+import { errorText } from "@/lib/errors/user-error"
 
 interface LinkedVideoSoundStepProps {
   actions: LinkedVideoSoundActions
@@ -42,7 +43,7 @@ interface LinkedVideoSoundStepProps {
 }
 
 function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  return errorText(err)
 }
 
 export function LinkedVideoSoundStep({ actions, onBack, quietLinkClassName }: LinkedVideoSoundStepProps) {

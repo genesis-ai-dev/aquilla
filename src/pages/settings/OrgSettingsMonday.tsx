@@ -46,6 +46,7 @@ import { openExternal } from "@/lib/open-external"
 import { ORG_SETTINGS_SECTION_DESCRIPTIONS, ORG_SETTINGS_SECTION_TITLES } from "./constants"
 import { OrgSettingsDetailPage } from "./OrgSettingsDetailPage"
 import { OrgMondayProjectLinks } from "./OrgMondayProjectLinks"
+import { errorText } from "@/lib/errors/user-error"
 
 /** The connected Monday account's home (falls back to monday.com). */
 function mondayAccountUrl(slug: string | null | undefined): string {
@@ -102,7 +103,7 @@ export function OrgSettingsMonday() {
       const got = await fetchMondayConnection(jwt, activeOrgId)
       if (aliveRef.current) setConnection(got)
     } catch (e) {
-      if (aliveRef.current) setError(e instanceof Error ? e.message : String(e))
+      if (aliveRef.current) setError(errorText(e))
     } finally {
       if (aliveRef.current) setLoading(false)
     }
@@ -164,7 +165,7 @@ export function OrgSettingsMonday() {
       setAwaitingOAuth(true)
     } catch (e) {
       popup?.close()
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }
@@ -180,7 +181,7 @@ export function OrgSettingsMonday() {
       setConfirmOpen(false)
       setConnection({ connected: false })
     } catch (e) {
-      if (aliveRef.current) setError(e instanceof Error ? e.message : String(e))
+      if (aliveRef.current) setError(errorText(e))
     } finally {
       if (aliveRef.current) setBusy(false)
     }

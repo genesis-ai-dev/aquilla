@@ -35,6 +35,7 @@ import { AirtableTokenForm } from "@/components/ProjectSettings/AirtableTokenFor
 import { ORG_SETTINGS_SECTION_DESCRIPTIONS, ORG_SETTINGS_SECTION_TITLES } from "./constants"
 import { OrgSettingsDetailPage } from "./OrgSettingsDetailPage"
 import { OrgAirtableProjectLinks } from "./OrgAirtableProjectLinks"
+import { errorText } from "@/lib/errors/user-error"
 
 export function OrgSettingsAirtable() {
   const { locale, t } = useI18n()
@@ -67,7 +68,7 @@ export function OrgSettingsAirtable() {
       const got = await fetchAirtableConnection(jwt, activeOrgId)
       if (aliveRef.current) setConnection(got)
     } catch (e) {
-      if (aliveRef.current) setError(e instanceof Error ? e.message : String(e))
+      if (aliveRef.current) setError(errorText(e))
     } finally {
       if (aliveRef.current) setLoading(false)
     }
@@ -97,7 +98,7 @@ export function OrgSettingsAirtable() {
       setNotice(null)
       setConnection({ connected: false })
     } catch (e) {
-      if (aliveRef.current) setError(e instanceof Error ? e.message : String(e))
+      if (aliveRef.current) setError(errorText(e))
     } finally {
       if (aliveRef.current) setBusy(false)
     }

@@ -67,6 +67,7 @@ import { useI18n } from "@/lib/i18n/I18nProvider"
 import { useFormat, formatDate, formatRelativeUnit } from "@/lib/i18n/format"
 import { canOpenAssignUi } from "@/lib/sync/role-policy"
 import { progressPercent, progressPercentOfFraction } from "@/lib/progress/progress-percent"
+import { errorText } from "@/lib/errors/user-error"
 
 function ProjectProgress({ project, medium }: { project: PortfolioProject; medium: "text" | "audio" }) {
   const { t } = useI18n()
@@ -188,7 +189,7 @@ function OfflineRowMenuItems({ projectId, jwt }: { projectId: string; jwt: strin
     try {
       await downloadProjectOffline(store, projectId, jwt)
     } catch (e) {
-      toast.add({ type: "error", title: e instanceof Error ? e.message : String(e) })
+      toast.add({ type: "error", title: errorText(e) })
     }
   }
 
@@ -418,6 +419,7 @@ export function OrgProjectsDataTable({
                 <span
                   data-testid="project-table-name"
                   title={p.name}
+                  dir="auto"
                   className="min-w-0 truncate font-medium text-foreground"
                 >
                   {p.name}
@@ -515,7 +517,7 @@ export function OrgProjectsDataTable({
               return (
                 <div
                   data-testid="project-table-translated-value"
-                  className="text-right text-muted-foreground"
+                  className="text-end text-muted-foreground"
                   aria-label={t("org.orgHome.table.noTextToTranslateAria")}
                 >
                   —
@@ -526,7 +528,7 @@ export function OrgProjectsDataTable({
             return (
               <div
                 data-testid="project-table-translated-value"
-                className="text-right tabular-nums text-muted-foreground"
+                className="text-end tabular-nums text-muted-foreground"
                 aria-label={t("org.orgHome.pctTranslated", { pct })}
               >
                 {format.percent(pct / 100)}
@@ -551,7 +553,7 @@ export function OrgProjectsDataTable({
             return (
               <div
                 data-testid="project-table-validated-value"
-                className="text-right tabular-nums text-muted-foreground"
+                className="text-end tabular-nums text-muted-foreground"
                 aria-label={t("org.orgHome.pctValidated", { pct })}
               >
                 {format.percent(pct / 100)}
@@ -577,7 +579,7 @@ export function OrgProjectsDataTable({
             return (
               <div
                 data-testid="project-table-audio-value"
-                className="text-right tabular-nums text-muted-foreground"
+                className="text-end tabular-nums text-muted-foreground"
                 aria-label={t("org.orgHome.table.audioPctAria", { pct })}
               >
                 {format.percent(pct / 100)}
@@ -609,7 +611,7 @@ export function OrgProjectsDataTable({
             // em dash is honest; "0 of 0" reads like a failure.
             if (total === 0) {
               return (
-                <div data-testid="project-table-units-value" className="text-right text-muted-foreground">
+                <div data-testid="project-table-units-value" className="text-end text-muted-foreground">
                   —
                 </div>
               )
@@ -620,7 +622,7 @@ export function OrgProjectsDataTable({
               <div
                 data-testid="project-table-units-value"
                 data-units-overdue={overdue > 0 ? "true" : undefined}
-                className="flex items-center justify-end gap-1.5 text-right tabular-nums text-muted-foreground"
+                className="flex items-center justify-end gap-1.5 text-end tabular-nums text-muted-foreground"
                 aria-label={t("org.orgProjectsDataTable.unitsDoneAria", { done, total })}
               >
                 {!embedded && done === total && <Check aria-hidden className="size-3.5 text-emerald-600" />}

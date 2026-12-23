@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { downloadSourceFile, fetchRawOriginalSource, fetchSourceSidecar } from "./source-export"
+import JSZip from "jszip"
+import { downloadProjectZip, downloadSourceFile, fetchRawOriginalSource, fetchSourceSidecar } from "./source-export"
 
 describe("source export lane routing", () => {
   afterEach(() => {
@@ -130,5 +131,26 @@ describe("preview reads its own path", () => {
     })
 
     expect(String(fetchMock.mock.calls[0][0])).toContain("/projects/p1/files/f1/source?mode=raw")
+  })
+
+  it("zips a project under one-segment names, keeping files that share a name", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("\\id GEN\n"))
+    let saved: Blob | undefined
+    vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+      saved = blob as Blob
+      return "blob:test"
+    })
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+
+    await downloadProjectZip({
+      projectId: "p1",
+      projectName: "P",
+      files: ["../../evil.usfm", "GEN.usfm", "GEN.usfm"].map((name, i) => ({ id: `f${i}`, name, type: "usfm" })),
+      getToken: async () => "token",
+    })
+
+    const zip = await JSZip.loadAsync(await saved!.arrayBuffer())
+    const entries = Object.values(zip.files).map((e) => (e as { unsafeOriginalName?: string }).unsafeOriginalName ?? e.name)
+    expect(entries.sort()).toEqual([".._.._evil.usfm", "GEN (2).usfm", "GEN.usfm"])
   })
 })

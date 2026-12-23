@@ -500,6 +500,7 @@ export function OrgProjectsDataTable({
           header: ({ column }) => (
             <DataTableColumnHeader
               column={column}
+              wrap={!embedded}
               title={embedded ? t("org.orgHome.table.translatedHeaderLabel") : t("editor.lens.text")}
               className={embedded ? "justify-end" : undefined}
               data-testid="project-table-translated-header"
@@ -537,7 +538,6 @@ export function OrgProjectsDataTable({
           header: ({ column }) => (
             <DataTableColumnHeader
               column={column}
-              wrap
               title={t("org.orgHome.table.validatedHeaderLabel")}
               className="justify-end"
               data-testid="project-table-validated-header"
@@ -563,7 +563,7 @@ export function OrgProjectsDataTable({
           header: ({ column }) => (
             <DataTableColumnHeader
               column={column}
-              wrap
+              wrap={!embedded}
               title={t("nav.lens.audio")}
               className={embedded ? "justify-end" : undefined}
               data-testid="project-table-audio-header"
@@ -595,7 +595,7 @@ export function OrgProjectsDataTable({
           header: ({ column }) => (
             <DataTableColumnHeader
               column={column}
-              wrap
+              wrap={!embedded}
               title={t("org.orgProjectsDataTable.unitsColumn")}
               className="justify-end"
               data-testid="project-table-units-header"
@@ -691,7 +691,7 @@ export function OrgProjectsDataTable({
       cols.push({
         id: "status",
         accessorFn: (p) => attentionRank(p, tableNow),
-        header: ({ column }) => <DataTableColumnHeader column={column} wrap title={t("org.orgHome.projectsPanel.statusLabel")} />,
+        header: ({ column }) => <DataTableColumnHeader column={column} wrap={!embedded} title={t("org.orgHome.projectsPanel.statusLabel")} />,
         meta: { className: embedded ? "w-[6.75rem] whitespace-nowrap" : "w-[7.75rem] whitespace-nowrap" },
         cell: ({ row }) => {
           const p = row.original

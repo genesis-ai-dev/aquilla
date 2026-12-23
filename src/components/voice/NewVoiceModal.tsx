@@ -424,16 +424,16 @@ function NewVoiceModalBody({
               className="w-full gap-0"
             >
               <TabsList size="lg" className="flex w-full flex-wrap" aria-label={t("audio.newVoice.kindGroupLabel")}>
-                <TabsTrigger value="tts" className="flex-auto">
+                <TabsTrigger value="tts">
                   <Sparkles /> {t("audio.newVoice.tabTts")}
                 </TabsTrigger>
-                <TabsTrigger value="clone" className="flex-auto">
+                <TabsTrigger value="clone">
                   <UserRound /> {t("audio.newVoice.tabClone")}
                 </TabsTrigger>
-                <TabsTrigger value="character" className="flex-auto">
+                <TabsTrigger value="character">
                   <Drama /> {t("audio.newVoice.tabCharacter")}
                 </TabsTrigger>
-                <TabsTrigger value="train" className="flex-auto">
+                <TabsTrigger value="train">
                   <GraduationCap /> {t("audio.newVoice.tabTrain")}
                 </TabsTrigger>
               </TabsList>

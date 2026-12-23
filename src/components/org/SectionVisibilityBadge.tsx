@@ -225,9 +225,9 @@ export function SectionVisibilityBadge({
         className,
       )}
     >
-      <Icon className="size-3" />
+      <Icon className="size-3 shrink-0" />
       {floorLabel}
-      {interactive && <ChevronDown className="size-3" />}
+      {interactive && <ChevronDown className="size-3 shrink-0" />}
     </Badge>
   )
 

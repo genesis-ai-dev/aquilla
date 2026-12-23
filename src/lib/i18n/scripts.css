@@ -2,8 +2,9 @@
  * What each interface language's script needs from type (AQU-3025): faces that
  * draw it, room for its marks, and no added letter-spacing. Everything here
  * hangs off <html lang>, so an interface in Latin or Cyrillic is untouched.
- * Class rules also check the element's own language, so an English passage
- * marked lang="en" inside a Burmese interface keeps the normal metrics.
+ * The class rules (leading-none, truncate, tracking-*) also check the element's
+ * own language and skip a passage marked lang="en". The text-* and leading-*
+ * variables do not: they apply to the whole page in that interface language.
  */
 
 /* Geist stays first, so Latin letters and digits look the same everywhere.

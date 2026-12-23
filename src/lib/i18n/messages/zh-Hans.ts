@@ -8931,6 +8931,7 @@ export const zh_Hans: Catalog = {
   "billing.plan.field": "现场套餐",
   "billing.plan.manage": "管理",
   "billing.plan.manageHelp": "可在 Stripe 中更新付款卡、查看发票或取消订阅。",
+  "billing.plan.free": "免费",
   "billing.plan.billedAnnually": "按年收费。",
   "billing.plan.billedMonthly": "按月收费。",
   "billing.plan.enterpriseHelp": "支持与平台使用的定制年度报价。",

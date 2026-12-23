@@ -8910,6 +8910,7 @@ export const ru: Catalog = {
   "billing.plan.field": "Тариф Field",
   "billing.plan.manage": "Управлять",
   "billing.plan.manageHelp": "Обновите карту, посмотрите счета или отмените подписку в Stripe.",
+  "billing.plan.free": "Бесплатный",
   "billing.plan.billedAnnually": "Оплата ежегодно.",
   "billing.plan.billedMonthly": "Оплата ежемесячно.",
   "billing.plan.enterpriseHelp": "Индивидуальное годовое предложение на поддержку и использование платформы.",

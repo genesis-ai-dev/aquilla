@@ -43,14 +43,6 @@
 :root:lang(zh-Hant) {
   --app-font-sans: "Geist Variable", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC", sans-serif;
 }
-/* These faces have no medium weight (Geeza Pro, Thonburi, Kefa), so a
-   font-medium heading would be drawn as plain text. Semibold gives it bold. */
-:root:lang(ar),
-:root:lang(ur),
-:root:lang(th),
-:root:lang(am) {
-  --font-weight-medium: 600;
-}
 /* Geist has no ɓ ɗ ƙ ƴ, so Hausa words would mix two faces. The system face
    has them. */
 :root:lang(ha) {
@@ -93,6 +85,14 @@
 }
 
 @layer utilities {
+  /* The app's semibold is 500. Geeza Pro, Thonburi and Kefa have no 500, so the
+     browser would draw headings as plain text. Their next weight up is bold.
+     Tailwind inlines the number, so the theme variable cannot change it. */
+  :root:is(:lang(ar), :lang(ur), :lang(th), :lang(am)) .font-semibold:is(:lang(ar), :lang(ur), :lang(th), :lang(am)) {
+    --tw-font-weight: 600;
+    font-weight: 600;
+  }
+
   :root:is(:lang(ar), :lang(hi), :lang(bn), :lang(pa), :lang(am), :lang(th), :lang(ur), :lang(my))
     .leading-none:is(:lang(ar), :lang(hi), :lang(bn), :lang(pa), :lang(am), :lang(th), :lang(ur), :lang(my)) {
     --tw-leading: var(--leading-tight);

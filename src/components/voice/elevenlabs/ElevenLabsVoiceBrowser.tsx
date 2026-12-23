@@ -18,6 +18,7 @@ import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import { listElevenLabsVoices, type ElevenLabsVoiceRow } from "@/lib/sync/elevenlabs"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { ELEVENLABS_CATEGORY_LABEL_KEYS, voiceLabelChips } from "./helpers"
+import { firstLetterOfName } from "@/lib/avatar-utils"
 
 /** Above this many voices the grid gets a search box. */
 export const ELEVENLABS_SEARCH_THRESHOLD = 12
@@ -219,7 +220,7 @@ export function ElevenLabsVoiceBrowser({
                       <span aria-hidden className="absolute inset-0 animate-ping rounded-full opacity-40 motion-reduce:animate-none" style={{ backgroundColor: accent }} />
                     )}
                     <span className={cn("transition-opacity", playing ? "opacity-0" : v.previewUrl && "group-hover/card:opacity-0")}>
-                      {v.name.charAt(0)}
+                      {firstLetterOfName(v.name)}
                     </span>
                     {v.previewUrl && (
                       <span

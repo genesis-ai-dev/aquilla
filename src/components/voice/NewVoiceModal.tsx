@@ -338,7 +338,7 @@ function NewVoiceModalBody({
       return
     }
     setTakeError(null)
-    let next: Voice = { ...draft, name: draft.name.trim() || "New voice" }
+    let next: Voice = { ...draft, name: draft.name.trim() || t("audio.newVoice.createLabel") }
     // A TTS voice never carries a clone clip (one added on the Clone voice tab
     // and then abandoned) — a lingering one would silently make it a clone.
     delete next.referenceAudioId
@@ -423,7 +423,7 @@ function NewVoiceModalBody({
               }}
               className="w-full gap-0"
             >
-              <TabsList size="lg" className="grid w-full grid-cols-4" aria-label={t("audio.newVoice.kindGroupLabel")}>
+              <TabsList size="lg" className="flex w-full flex-wrap" aria-label={t("audio.newVoice.kindGroupLabel")}>
                 <TabsTrigger value="tts">
                   <Sparkles /> {t("audio.newVoice.tabTts")}
                 </TabsTrigger>
@@ -698,6 +698,7 @@ function EngineGrid({
   active: TtsProvider
   onPick: (id: TtsProvider) => void
 }) {
+  const t = useT()
   return (
     <div className="grid grid-cols-2 gap-1.5">
       {/* Each card shows its name, what it is and its catch in words: no
@@ -715,11 +716,11 @@ function EngineGrid({
           >
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-medium">{info.shortTitle}</span>
-              {info.badge && <Badge variant={info.requiresElevenLabsKey ? "outline" : "default"}>{info.badge}</Badge>}
+              {info.badgeKey && <Badge variant={info.requiresElevenLabsKey ? "outline" : "default"}>{t(info.badgeKey)}</Badge>}
             </div>
-            <p className="mt-0.5 text-[10px] leading-snug text-muted-foreground">{info.blurb}</p>
-            {info.caveat && (
-              <p className="mt-0.5 text-[10px] leading-snug text-muted-foreground/70">{info.caveat}</p>
+            <p className="mt-0.5 text-[10px] leading-snug text-muted-foreground">{t(info.blurbKey)}</p>
+            {info.caveatKey && (
+              <p className="mt-0.5 text-[10px] leading-snug text-muted-foreground/70">{t(info.caveatKey)}</p>
             )}
           </button>
       ))}

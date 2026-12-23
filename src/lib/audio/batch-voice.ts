@@ -25,6 +25,7 @@ import type { CellData } from "@/hooks/useCells"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { countWords, wordsToCredits, WORDS_PER_CREDIT_DEFAULT } from "@/lib/billing/plans"
+import { countWordsForDisplay } from "@/lib/analysis/wordcount"
 import { categorizeAiError, type ErrorCategory } from "./ai-error"
 import { getTtsStatus, ttsStatusKey } from "./tts"
 import { generateCellVoice } from "./voice-generate-helpers"
@@ -83,9 +84,12 @@ export interface BatchVoicePlan {
   targets: BatchVoiceTarget[]
   /** Lines that will not be, each with its reason. */
   skipped: BatchVoiceSkip[]
-  /** Words across `targets` — the pre-estimate's basis. */
+  /** Metered words across `targets` — what the allowance check uses. */
   words: number
-  /** `words` expressed in credits, for the dialog's "≈ N cr". */
+  /** Words across `targets` as shown to the reader and the estimate's basis:
+   *  text written without spaces is not counted as one word. */
+  displayWords: number
+  /** `displayWords` expressed in credits, for the dialog's "≈ N cr". */
   credits: number
   /** How many lines were dropped purely because the allowance ran out. */
   overAllowance: number
@@ -168,12 +172,14 @@ export function planBatchVoice(args: PlanBatchVoiceArgs): BatchVoicePlan {
     words += t.words
   }
 
+  const displayWords = targets.reduce((n, t) => n + countWordsForDisplay(t.text), 0)
   const overAllowance = skipped.filter((s) => s.reason === "over-allowance").length
   return {
     targets,
     skipped,
     words,
-    credits: wordsToCredits(words, wordsPerCredit),
+    displayWords,
+    credits: wordsToCredits(displayWords, wordsPerCredit),
     overAllowance,
     remainingWords,
     // Nothing at all can run because of the allowance — distinct from a batch

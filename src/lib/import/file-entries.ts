@@ -6,6 +6,7 @@ import { isRequiredProjectEntry, type ProjectEntryCollection } from "../parsers/
 import { MAX_SOURCE_ARTIFACT_BYTES } from "../../../shared/import-contract"
 import { detectFileType, isMediaFileType } from "../parsers/types"
 import { assertSafeZipArchive } from "../parsers/zip-safety"
+import { KeyedError } from "../errors/localized-error"
 
 /** AQU-1406: a Paratext export from a PTXprint machine can carry a helper file
  *  whose ZIP size metadata is unreadable. Support material is not worth failing
@@ -27,9 +28,9 @@ function relativePath(file: FileWithPath): string {
  */
 export async function filesToProjectEntries(files: File[]): Promise<ProjectEntryCollection> {
   if (files.length === 1 && /\.zip$/i.test(files[0].name)) {
-    if (files[0].size === 0) throw new Error("The selected Paratext ZIP is empty.")
+    if (files[0].size === 0) throw new KeyedError("The selected Paratext ZIP is empty.", "error.upload.emptyFile")
     if (files[0].size > MAX_SOURCE_ARTIFACT_BYTES) {
-      throw new Error("The selected Paratext ZIP exceeds the 95 MB import limit.")
+      throw new KeyedError("The selected Paratext ZIP exceeds the 95 MB import limit.", "importExport.errors.filesTooLarge", { limit: 95 })
     }
     const JSZip = (await import("jszip")).default
     const originalBytes = await files[0].arrayBuffer()
@@ -58,7 +59,7 @@ export async function filesToProjectEntries(files: File[]): Promise<ProjectEntry
     }
     return entries
   }
-  if (files.length > 10_000) throw new Error("The selected folder contains too many files.")
+  if (files.length > 10_000) throw new KeyedError("The selected folder contains too many files.", "importExport.errors.tooManyFiles", { limit: 10_000 })
   // The caps guard what is read here as text (a project's files). A film or
   // recording is never read here, and has its own 2 GB ceiling where it is
   // uploaded, so it doesn't count (AQU-2344: a dropped episode was refused).
@@ -67,10 +68,10 @@ export async function filesToProjectEntries(files: File[]): Promise<ProjectEntry
     return !(type && isMediaFileType(type))
   })
   if (textual.some((file) => file.size > 128 * 1024 * 1024)) {
-    throw new Error("The selected folder contains a file larger than 128 MB.")
+    throw new KeyedError("The selected folder contains a file larger than 128 MB.", "importExport.errors.oneFileTooLarge", { limit: 128 })
   }
   if (textual.reduce((total, file) => total + file.size, 0) > 512 * 1024 * 1024) {
-    throw new Error("The selected folder expands beyond the 512 MB safety limit.")
+    throw new KeyedError("The selected folder expands beyond the 512 MB safety limit.", "importExport.errors.filesTooLarge", { limit: 512 })
   }
   const entries = files.map((f) => ({
     name: relativePath(f as FileWithPath),

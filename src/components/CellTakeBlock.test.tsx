@@ -531,9 +531,9 @@ describe("what its line says (Sam, 2026-09-30)", () => {
 })
 
 describe("what it offers", () => {
-  it("renders whatever header it is given — which heard line this is", () => {
-    draw({ header: <span>Heard line · 1:03.4–1:05.9</span> })
-    expect(screen.getByText("Heard line · 1:03.4–1:05.9")).toBeInTheDocument()
+  it("renders whatever header it is given — which paired line this is", () => {
+    draw({ header: <span>Paired line · 1:03.4–1:05.9</span> })
+    expect(screen.getByText("Paired line · 1:03.4–1:05.9")).toBeInTheDocument()
   })
 
   it("offers no transcribing on a synthesized voice — nobody performed it", () => {
@@ -689,7 +689,7 @@ describe("the take that plays", () => {
     })
     const stamp = screen.getByTestId("cell-take-recorded")
     expect(stamp).toHaveTextContent("sam")
-    expect(stamp).toHaveTextContent(fmtShortCalendarDate(Date.parse("2026-09-28T10:00:00Z")))
+    expect(stamp).toHaveTextContent(fmtShortCalendarDate(Date.parse("2026-09-28T10:00:00Z"), undefined, "en"))
     expect(stamp.querySelector("[title]")).toBeNull()
     expect(screen.getByText("Text changed")).toBeInTheDocument()
   })

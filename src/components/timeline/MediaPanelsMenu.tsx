@@ -169,6 +169,7 @@ export function MediaPanelsMenu({ dock, fileName, kind }: MediaPanelsMenuProps) 
           {v.present.includes("film") && row("film", 2)}
           {row("text", 3)}
           {v.present.includes("station") && row("station", 4)}
+          {v.present.includes("references") && row("references", 5)}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <ResetRow

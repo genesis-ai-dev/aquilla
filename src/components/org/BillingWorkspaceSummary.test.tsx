@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/lib/i18n/format'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { BillingWorkspaceSummary } from './BillingWorkspaceSummary'
@@ -42,7 +43,7 @@ describe('billing workspace API → client → settings', () => {
     render(<BillingWorkspaceSummary jwt="jwt" orgId={7} />)
     expect(await screen.findByText(/already has a paid plan/)).toBeVisible()
     expect(screen.getByText(/Usage period ends/)).toHaveTextContent(
-      new Date('2026-09-18T12:00:00.000Z').toLocaleString())
+      formatDateTime('2026-09-18T12:00:00.000Z'))
     expect(screen.getByText(/Usage measurement is not available yet/)).toBeVisible()
     expect(document.body.textContent).not.toMatch(/credits|0%|100%/)
     expect(screen.queryByRole('button')).toBeNull()

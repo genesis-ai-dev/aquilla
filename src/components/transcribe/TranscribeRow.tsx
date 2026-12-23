@@ -211,7 +211,7 @@ export const TranscribeRow = memo(function TranscribeRow({
               // Nothing heard yet. While the row listens, a cursor holds the
               // place the words will be typed into, in place of a skeleton.
               progress?.stage === "listening"
-                ? <LoadingCursor plain data-testid="transcribe-cursor" />
+                ? <LoadingCursor data-testid="transcribe-cursor" />
                 : transcript ? "—" : t("transcribe.notTranscribed")
             ) : cleaning ? (
               <TranscriptDiff heard={heard} written={cleaning.text} writing />
@@ -250,7 +250,7 @@ export const TranscribeRow = memo(function TranscribeRow({
               data-testid="transcribe-writing"
             >
               {cleaning.text}
-              <LoadingCursor plain className="ms-px" />
+              <LoadingCursor className="ms-px" />
             </div>
           ) : (
             <textarea

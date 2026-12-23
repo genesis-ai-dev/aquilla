@@ -14,8 +14,8 @@ export const contextData: BrandData = {
   },
   logo: { faviconHref: "/favicon-context.svg" },
   marketing: {
-    onboardingHeadline: "Welcome to Context Studio",
-    onboardingSubhead: "Every translation decision is a context decision. We make that explicit.",
+    onboardingName: "Context Studio",
+    onboardingSubhead: { key: "onboarding.step.welcome.subheadContext" },
   },
   theme: {
     light: {

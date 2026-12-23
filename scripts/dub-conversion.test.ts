@@ -1,0 +1,412 @@
+// @vitest-environment node
+//
+// COMEANDSEE slice 2, row 77.D. The plan on 207-like shapes (pure), the
+// grouped reads and the `file.rename` write against real Postgres (PGlite).
+import { PGlite } from "@electric-sql/pglite"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { PostgresDb, type AquillaDb, type PgExecutor } from "../db/shim/postgres"
+import {
+  dubTargetName,
+  episodeBaseName,
+  episodeFileIds,
+  formatProjectPlan,
+  listConversionCandidates,
+  loadProjectFiles,
+  loadProjectHoldings,
+  planProjectConversion,
+  renameEvent,
+  renameEventId,
+  episodePairs,
+  loadInheritedCharacters,
+  writeInheritedCharacters,
+  subtitlesTargetName,
+  writeReferences,
+  writeRenames,
+  type ProjectFileRow,
+} from "./dub-conversion"
+
+const EP = "The Chosen 207 - Reckoning"
+// UUIDv7-shaped ids: lexical order = creation order.
+const SUB = "0190a000-0000-7000-8000-000000000001"
+const CUE = "0190a000-0000-7000-8000-000000000002"
+const CUE_NEWER = "0190a000-0000-7000-8000-000000000009"
+
+function file(id: string, name: string, extra: Partial<ProjectFileRow> = {}): ProjectFileRow {
+  return { id, name, role: null, anchor_file_id: null, deleted_at: null, cell_count: 0, filled_count: 0, approved_count: 0, ...extra }
+}
+function cue(id: string, name: string, anchor: string | null, extra: Partial<ProjectFileRow> = {}): ProjectFileRow {
+  return file(id, name, { role: "audio-cues", anchor_file_id: anchor, ...extra })
+}
+const P = { projectId: "p207", projectName: "The Chosen · Arabic" }
+
+describe("names", () => {
+  it("strips a trailing · Subtitles once and adds each suffix", () => {
+    expect(episodeBaseName(`${EP} · Subtitles`)).toBe(EP)
+    expect(episodeBaseName(EP)).toBe(EP)
+    expect(subtitlesTargetName(EP)).toBe(`${EP} · Subtitles`)
+    expect(subtitlesTargetName(`${EP} · Subtitles`)).toBe(`${EP} · Subtitles`)
+    expect(dubTargetName(`${EP} · Subtitles`)).toBe(`${EP} · Dub`)
+  })
+})
+
+describe("planProjectConversion", () => {
+  it("renames the 207 pair and keeps every count", () => {
+    const files = [
+      file(SUB, EP, { cell_count: 805, filled_count: 790, approved_count: 700 }),
+      cue(CUE, `${EP} · audio cues`, SUB, { cell_count: 670 }),
+      file("0190a000-0000-7000-8000-0000000000aa", "The Chosen 206"),
+    ]
+    const holdings = {
+      byFile: new Map([
+        [SUB, { takes: 0, approvedTakes: 0, castLines: 805 }],
+        [CUE, { takes: 640, approvedTakes: 600, castLines: 670 }],
+      ]),
+      pairings: new Map([[`${SUB}→${CUE}`, 650]]),
+    }
+    const plan = planProjectConversion(P, files, holdings)
+    expect(plan.refused).toEqual([])
+    expect(plan.renames).toEqual([
+      { fileId: SUB, from: EP, to: `${EP} · Subtitles` },
+      { fileId: CUE, from: `${EP} · audio cues`, to: `${EP} · Dub` },
+    ])
+    expect(plan.episodes).toHaveLength(1)
+    expect(plan.episodes[0]).toMatchObject({
+      status: "convert",
+      subtitles: { lines: 805, translated: 790, approved: 700, castLines: 805, becomes: `${EP} · Subtitles` },
+      dub: { heardLines: 670, takes: 640, approvedTakes: 600, castLines: 670, becomes: `${EP} · Dub` },
+      pairings: 650,
+    })
+    const text = formatProjectPlan(plan)
+    expect(text).toContain(`"${EP}" (805 subtitle lines, 790 translated, 700 approved`)
+    expect(text).toContain(`→ "${EP} · Dub"`)
+    expect(text).toContain("650 → the link, Subtitles → Dub, one way")
+    // Each file gets the other as a reference, keeping what it had.
+    expect(plan.references).toEqual([
+      { fileId: CUE, from: [], to: [SUB] },
+      { fileId: SUB, from: [], to: [CUE] },
+    ])
+    expect(text).toContain("References      → 2 references added, so each file shows the other")
+    expect(text).toContain("Nothing changes until the deploy runs it for real (2 renames, 0 character writes, 2 reference lists planned)")
+  })
+
+  it("skips an episode already converted, and renames only the half that is not", () => {
+    const done = planProjectConversion(P, [
+      file(SUB, `${EP} · Subtitles`, { references: ["other", CUE] }),
+      cue(CUE, `${EP} · Dub`, SUB, { references: [SUB] }),
+    ])
+    expect(done.references).toEqual([])
+    expect(done.renames).toEqual([])
+    expect(done.episodes[0].status).toBe("already-converted")
+    expect(formatProjectPlan(done)).toContain("already converted, skipped")
+
+    const half = planProjectConversion(P, [file(SUB, `${EP} · Subtitles`, { references: ["other"] }), cue(CUE, `${EP} · audio cues`, SUB)])
+    expect(half.renames).toEqual([{ fileId: CUE, from: `${EP} · audio cues`, to: `${EP} · Dub` }])
+    // A file's own references are kept; only the other file is added.
+    expect(half.references).toEqual([
+      { fileId: CUE, from: [], to: [SUB] },
+      { fileId: SUB, from: ["other"], to: ["other", CUE] },
+    ])
+  })
+
+  it("converts the newest cue file and reports the older one it replaced, untouched", () => {
+    const plan = planProjectConversion(P, [
+      file(SUB, EP),
+      cue(CUE, `${EP} · audio cues`, SUB),
+      cue(CUE_NEWER, `${EP} · audio cues`, SUB),
+    ])
+    expect(plan.renames.map((r) => r.fileId)).toEqual([SUB, CUE_NEWER])
+    expect(plan.refused).toEqual([expect.objectContaining({ fileId: CUE, reason: "replaced" })])
+    expect(formatProjectPlan(plan)).toContain(`CANNOT CONVERT "${EP} · audio cues" (${CUE}): an older cue file`)
+  })
+
+  it("ignores a deleted cue file entirely", () => {
+    const plan = planProjectConversion(P, [
+      file(SUB, EP),
+      cue(CUE, `${EP} · audio cues`, SUB),
+      cue(CUE_NEWER, `${EP} · audio cues`, SUB, { deleted_at: 1 }),
+    ])
+    expect(plan.renames.map((r) => r.fileId)).toEqual([SUB, CUE])
+    expect(plan.refused).toEqual([])
+  })
+
+  it("refuses a cue file whose Subtitles file is deleted or missing", () => {
+    const deleted = planProjectConversion(P, [file(SUB, EP, { deleted_at: 5 }), cue(CUE, `${EP} · audio cues`, SUB)])
+    expect(deleted.renames).toEqual([])
+    expect(deleted.refused).toEqual([expect.objectContaining({ fileId: CUE, reason: "anchor-deleted" })])
+    expect(deleted.refused[0].detail).toContain("is deleted")
+
+    const missing = planProjectConversion(P, [cue(CUE, `${EP} · audio cues`, "gone"), cue(CUE_NEWER, "orphan", null)])
+    expect(missing.renames).toEqual([])
+    expect(missing.refused.map((r) => r.reason)).toEqual(["anchor-missing", "anchor-missing"])
+  })
+
+  it("refuses a name another live file already has, and never hands one name out twice", () => {
+    const taken = planProjectConversion(P, [
+      file(SUB, EP),
+      cue(CUE, `${EP} · audio cues`, SUB),
+      file("0190a000-0000-7000-8000-0000000000bb", `${EP} · Dub`),
+    ])
+    expect(taken.renames).toEqual([])
+    expect(taken.refused).toEqual([expect.objectContaining({ fileId: CUE, reason: "name-taken" })])
+    expect(taken.refused[0].detail).toContain(`"${EP} · Dub" is already taken by another file`)
+
+    // A deleted file does not hold its name.
+    const freed = planProjectConversion(P, [
+      file(SUB, EP),
+      cue(CUE, `${EP} · audio cues`, SUB),
+      file("0190a000-0000-7000-8000-0000000000bb", `${EP} · Dub`, { deleted_at: 3 }),
+    ])
+    expect(freed.renames).toHaveLength(2)
+
+    // Two episodes with the same subtitle name: the first converts, the second is refused.
+    const SUB2 = "0190a000-0000-7000-8000-000000000003"
+    const CUE2 = "0190a000-0000-7000-8000-000000000004"
+    const twins = planProjectConversion(P, [
+      file(SUB, EP),
+      cue(CUE, `${EP} · audio cues`, SUB),
+      file(SUB2, EP),
+      cue(CUE2, `${EP} · audio cues`, SUB2),
+    ])
+    expect(twins.renames.map((r) => r.fileId)).toEqual([SUB, CUE])
+    expect(twins.refused).toEqual([expect.objectContaining({ fileId: CUE2, reason: "name-taken" })])
+    expect(twins.refused[0].detail).toContain("a file this run renames")
+  })
+
+  it("asks holdings only for each live newest cue file and its anchor", () => {
+    expect(episodeFileIds([file(SUB, EP), cue(CUE, "a", SUB), cue(CUE_NEWER, "b", SUB), file("x", "x")])).toEqual([CUE_NEWER, SUB])
+  })
+})
+
+describe("the file.rename event", () => {
+  it("has the app's payload and an id unique to its server_seq", () => {
+    const e = renameEvent("p207", { fileId: CUE, from: `${EP} · audio cues`, to: `${EP} · Dub` }, "maintenance", 10, 7)
+    expect(e).toEqual({
+      id: renameEventId("p207", CUE, `${EP} · Dub`, 7),
+      schemaVersion: 1,
+      projectId: "p207",
+      fileId: CUE,
+      cellId: null,
+      parentId: null,
+      kind: "file.rename",
+      author: "maintenance",
+      payload: { name: `${EP} · Dub` },
+      clientTs: 10,
+      serverTs: 10,
+      serverSeq: 7,
+    })
+    expect(renameEventId("p207", CUE, `${EP} · Dub`, 7)).toBe(e.id)
+    expect(e.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+    expect(renameEventId("p207", CUE, `${EP} · Subtitles`, 7)).not.toBe(e.id)
+    expect(renameEventId("p207", CUE, `${EP} · Dub`, 8)).not.toBe(e.id)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Against Postgres
+
+const SCHEMA = `
+  CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+  CREATE TABLE files (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, role TEXT, anchor_file_id TEXT,
+    event_id TEXT NOT NULL DEFAULT 'seed', deleted_at BIGINT, updated_at BIGINT,
+    cell_count INTEGER NOT NULL DEFAULT 0, filled_count INTEGER NOT NULL DEFAULT 0,
+    approved_count INTEGER NOT NULL DEFAULT 0, meta TEXT NOT NULL DEFAULT '{}'
+  );
+  CREATE TABLE cells (
+    project_id TEXT NOT NULL, file_id TEXT NOT NULL, cell_id TEXT NOT NULL, side TEXT NOT NULL,
+    lane_id TEXT NOT NULL, metadata JSONB, tombstoned_at BIGINT, start_ms BIGINT, camera_state TEXT,
+    PRIMARY KEY (project_id, file_id, cell_id, lane_id)
+  );
+  CREATE TABLE cell_audio (
+    project_id TEXT NOT NULL, file_id TEXT NOT NULL, cell_id TEXT NOT NULL, audio_id TEXT NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0, role TEXT NOT NULL DEFAULT 'dub',
+    validator_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (project_id, file_id, cell_id, audio_id)
+  );
+  CREATE TABLE cell_links (
+    project_id TEXT NOT NULL, kind TEXT NOT NULL, from_file_id TEXT NOT NULL, from_cell_id TEXT NOT NULL,
+    to_file_id TEXT NOT NULL, to_cell_id TEXT NOT NULL, linked INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (project_id, kind, from_file_id, from_cell_id, to_file_id, to_cell_id)
+  );
+  CREATE TABLE events (
+    id TEXT PRIMARY KEY, schema_version INTEGER, project_id TEXT, file_id TEXT, cell_id TEXT,
+    kind TEXT, author TEXT, payload TEXT, client_ts BIGINT, server_ts BIGINT, parent_id TEXT,
+    server_seq BIGINT, provenance JSONB
+  );
+  CREATE TABLE project_seq_counters (project_id TEXT PRIMARY KEY, last_seq BIGINT NOT NULL);
+  CREATE TABLE seq_allocations (
+    project_id TEXT NOT NULL, first_seq BIGINT NOT NULL, last_seq BIGINT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+`
+
+function pgliteExecutor(pg: PGlite): PgExecutor {
+  const wrap = (q: Pick<PGlite, "query" | "exec">): PgExecutor => ({
+    async run(sql, params) {
+      if (params.length === 0) {
+        const last = (await q.exec(sql)).at(-1)
+        return {
+          rows: (last?.rows ?? []) as Record<string, unknown>[],
+          rowCount: last?.affectedRows ?? last?.rows.length ?? 0,
+        }
+      }
+      const r = await q.query<Record<string, unknown>>(sql, params as unknown[])
+      return { rows: r.rows, rowCount: (r as { affectedRows?: number }).affectedRows ?? r.rows.length }
+    },
+    begin: (fn) => pg.transaction((tx) => fn(wrap(tx as unknown as PGlite))) as Promise<never>,
+  })
+  return wrap(pg)
+}
+
+let pg: PGlite
+let db: AquillaDb
+
+async function seedFile(f: ProjectFileRow, projectId = "p207"): Promise<void> {
+  await pg.query(
+    `INSERT INTO files (id, project_id, name, role, anchor_file_id, deleted_at, cell_count, filled_count, approved_count)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [f.id, projectId, f.name, f.role, f.anchor_file_id, f.deleted_at, f.cell_count, f.filled_count, f.approved_count],
+  )
+}
+
+beforeEach(async () => {
+  pg = new PGlite({ parsers: { 20: (v: string) => Number(v), 1700: (v: string) => Number(v) } })
+  await pg.exec(SCHEMA)
+  db = new PostgresDb(pgliteExecutor(pg)) as unknown as AquillaDb
+  await pg.query(`INSERT INTO projects (id, name) VALUES ('p207', 'The Chosen · Arabic'), ('plain', 'Tagalog NT')`)
+  await seedFile(file(SUB, EP, { cell_count: 4, filled_count: 3, approved_count: 2 }))
+  await seedFile(cue(CUE, `${EP} · audio cues`, SUB, { cell_count: 3 }))
+  await seedFile(file("plain-1", "Genesis"), "plain")
+  for (let i = 0; i < 4; i++) {
+    await pg.query(`INSERT INTO cells VALUES ('p207', $1, $2, 'source', 'src', $3, NULL)`, [SUB, `s${i}`, JSON.stringify({ cast_name: "JESUS" })])
+    await pg.query(`INSERT INTO cells VALUES ('p207', $1, $2, 'target', 'ar', NULL, NULL)`, [SUB, `s${i}`])
+  }
+  for (let i = 0; i < 3; i++) {
+    await pg.query(`INSERT INTO cells VALUES ('p207', $1, $2, 'source', 'src', $3, NULL)`, [CUE, `c${i}`, JSON.stringify({ cast_name: "SIMON" })])
+    await pg.query(`INSERT INTO cell_audio (project_id, file_id, cell_id, audio_id, validator_count) VALUES ('p207', $1, $2, $3, $4)`, [CUE, `c${i}`, `a${i}`, i === 0 ? 1 : 0])
+    await pg.query(`INSERT INTO cell_links (project_id, kind, from_file_id, from_cell_id, to_file_id, to_cell_id) VALUES ('p207', 'performs', $1, $2, $3, $4)`, [CUE, `c${i}`, SUB, `s${i}`])
+  }
+  // Not counted: a deleted take, the programme audio, an unlinked pairing, a tombstoned cast line.
+  await pg.query(`INSERT INTO cell_audio (project_id, file_id, cell_id, audio_id, deleted) VALUES ('p207', $1, 'c0', 'gone', 1)`, [CUE])
+  await pg.query(`INSERT INTO cell_audio (project_id, file_id, cell_id, audio_id, role) VALUES ('p207', $1, 'c0', 'prog', 'source')`, [CUE])
+  await pg.query(`INSERT INTO cell_links (project_id, kind, from_file_id, from_cell_id, to_file_id, to_cell_id, linked) VALUES ('p207', 'performs', $1, 'c0', $2, 's3', 0)`, [CUE, SUB])
+  await pg.query(`INSERT INTO cells VALUES ('p207', $1, 'c9', 'source', 'src', '{"cast_name":"X"}', 5)`, [CUE])
+})
+
+afterEach(async () => {
+  await pg.close()
+})
+
+describe("against Postgres", () => {
+  it("leaves every unrelated file alone: other projects, other episodes, other audio files", async () => {
+    // Same project: another episode with no cue file, and an ordinary audio file (no cue role).
+    await seedFile(file("0190a000-0000-7000-8000-0000000000aa", "The Chosen 206"))
+    await seedFile(file("0190a000-0000-7000-8000-0000000000bb", "Sermon audio", { role: "audio" }))
+    await pg.query(`INSERT INTO cells VALUES ('p207', '0190a000-0000-7000-8000-0000000000bb', 'x0', 'source', 'src', '{"cast_name":""}', NULL)`)
+    const snapshot = async () => ({
+      files: (await pg.query(`SELECT * FROM files WHERE id NOT IN ($1, $2) ORDER BY id`, [SUB, CUE])).rows,
+      cells: (await pg.query(`SELECT * FROM cells WHERE file_id NOT IN ($1, $2) ORDER BY file_id, cell_id`, [SUB, CUE])).rows,
+    })
+    const before = await snapshot()
+    const files = await loadProjectFiles(db, "p207")
+    const plan = planProjectConversion({ projectId: "p207", projectName: null }, files)
+    await writeRenames(db, "p207", plan.renames, "maintenance")
+    const pairs = episodePairs(files)
+    await writeInheritedCharacters(db, "p207", pairs, "maintenance")
+    expect(await snapshot()).toEqual(before)
+    const touched = await pg.query<{ file_id: string }>(`SELECT DISTINCT file_id FROM events ORDER BY file_id`)
+    expect(touched.rows.every((r) => r.file_id === SUB || r.file_id === CUE)).toBe(true)
+  })
+
+  it("lists only projects with a live cue file", async () => {
+    expect(await listConversionCandidates(db)).toEqual([{ project_id: "p207", project_name: "The Chosen · Arabic", cue_files: 1 }])
+    expect(await listConversionCandidates(db, { onlyProject: "plain" })).toEqual([])
+  })
+
+  it("counts what each file holds, grouped per file", async () => {
+    const files = await loadProjectFiles(db, "p207")
+    const holdings = await loadProjectHoldings(db, "p207", episodeFileIds(files))
+    const plan = planProjectConversion({ projectId: "p207", projectName: null }, files, holdings)
+    expect(plan.episodes[0]).toMatchObject({
+      subtitles: { lines: 4, translated: 3, approved: 2, takes: 0, castLines: 4 },
+      dub: { heardLines: 3, takes: 3, approvedTakes: 1, castLines: 3 },
+      pairings: 3,
+    })
+  })
+
+  it("writes file.rename events with a server_seq, renames the files, and a re-run finds nothing", async () => {
+    const files = await loadProjectFiles(db, "p207")
+    const plan = planProjectConversion({ projectId: "p207", projectName: null }, files)
+    expect(await writeRenames(db, "p207", plan.renames, "maintenance")).toBe(2)
+
+    const events = await pg.query<{ id: string; kind: string; file_id: string; payload: string; server_seq: number; author: string }>(
+      `SELECT id, kind, file_id, payload, server_seq, author FROM events ORDER BY server_seq`,
+    )
+    expect(events.rows).toEqual([
+      { id: renameEventId("p207", SUB, `${EP} · Subtitles`, 1), kind: "file.rename", file_id: SUB, payload: JSON.stringify({ name: `${EP} · Subtitles` }), server_seq: 1, author: "maintenance" },
+      { id: renameEventId("p207", CUE, `${EP} · Dub`, 2), kind: "file.rename", file_id: CUE, payload: JSON.stringify({ name: `${EP} · Dub` }), server_seq: 2, author: "maintenance" },
+    ])
+    const names = await pg.query<{ id: string; name: string; event_id: string }>(`SELECT id, name, event_id FROM files WHERE project_id = 'p207' ORDER BY id`)
+    expect(names.rows.map((r) => r.name)).toEqual([`${EP} · Subtitles`, `${EP} · Dub`])
+    expect(names.rows[1].event_id).toBe(renameEventId("p207", CUE, `${EP} · Dub`, 2))
+    expect((await pg.query(`SELECT * FROM seq_allocations`)).rows).toHaveLength(0)
+
+    // Replaying the same renames writes no second copy.
+    await writeRenames(db, "p207", plan.renames, "maintenance")
+    expect((await pg.query(`SELECT count(*)::int AS n FROM events WHERE kind = 'file.rename'`)).rows[0]).toEqual({ n: 2 })
+    // The references, both ways, as file.references.set events; a second
+    // write and a re-plan find nothing to do.
+    expect(await writeReferences(db, "p207", plan.references, "maintenance")).toBe(2)
+    const metas = await pg.query<{ id: string; meta: string }>(`SELECT id, meta FROM files WHERE project_id = 'p207' ORDER BY id`)
+    expect(metas.rows.map((r) => JSON.parse(r.meta).references)).toEqual([[CUE], [SUB]])
+    expect((await pg.query(`SELECT count(*)::int AS n FROM events WHERE kind = 'file.references.set'`)).rows[0]).toEqual({ n: 2 })
+    expect(await writeReferences(db, "p207", plan.references, "maintenance")).toBe(0)
+    // And a re-plan finds nothing left to rename or add.
+    const again = planProjectConversion({ projectId: "p207", projectName: null }, await loadProjectFiles(db, "p207"))
+    expect(again.renames).toEqual([])
+    expect(again.references).toEqual([])
+    expect(again.episodes[0].status).toBe("already-converted")
+
+    // Renamed back by hand, then converted again: a NEW event, in History.
+    await pg.query(`UPDATE files SET name = $1 WHERE id = $2`, [EP, SUB])
+    const back = planProjectConversion({ projectId: "p207", projectName: null }, await loadProjectFiles(db, "p207"))
+    expect(await writeRenames(db, "p207", back.renames, "maintenance")).toBe(back.renames.length)
+    expect(back.renames.length).toBeGreaterThan(0)
+    expect((await pg.query(`SELECT count(*)::int AS n FROM events WHERE kind = 'file.rename'`)).rows[0]).toEqual({ n: 2 + back.renames.length })
+    expect((await pg.query(`SELECT name FROM files WHERE id = $1`, [SUB])).rows[0]).toEqual({ name: `${EP} · Subtitles` })
+  })
+
+  // COMEANDSEE batch 2 (M3; Q106, board 82 E): a converted Dub's heard lines
+  // take the character and camera of the subtitles they are paired with.
+  it("fills each heard line's empty character/camera from its paired subtitles, once", async () => {
+    await pg.query(`UPDATE cells SET camera_state = 'on', start_ms = 1000 WHERE file_id = $1 AND cell_id = 's0' AND side = 'source'`, [SUB])
+    await pg.query(`UPDATE cells SET camera_state = 'off', start_ms = 2000 WHERE file_id = $1 AND cell_id = 's1' AND side = 'source'`, [SUB])
+    await pg.query(`UPDATE cells SET metadata = NULL WHERE file_id = $1 AND cell_id = 'c1' AND side = 'source'`, [CUE])
+    for (const [from, to] of [["s0", "c0"], ["s1", "c1"]]) {
+      await pg.query(`INSERT INTO cell_links (project_id, kind, from_file_id, from_cell_id, to_file_id, to_cell_id) VALUES ('p207', 'text-audio', $1, $2, $3, $4)`, [SUB, from, CUE, to])
+    }
+    const files = await loadProjectFiles(db, "p207")
+    const holdings = await loadProjectHoldings(db, "p207", episodeFileIds(files))
+    holdings.inherited = await loadInheritedCharacters(db, "p207", episodePairs(files))
+    const plan = planProjectConversion({ projectId: "p207", projectName: null }, files, holdings)
+    expect(plan.episodes[0]!.inherits).toBe(2)
+    expect(plan.characters).toEqual([{ fileId: CUE, changes: [
+      { cellId: "c0", castName: "SIMON", cameraState: "on" },
+      { cellId: "c1", castName: "JESUS", cameraState: "off" },
+    ] }])
+    expect(formatProjectPlan(plan)).toContain("2 heard lines take the character/camera of their paired subtitles")
+
+    expect(await writeInheritedCharacters(db, "p207", episodePairs(files), "maintenance")).toBe(2)
+    const rows = await pg.query<{ cell_id: string; cast: string | null; camera_state: string | null }>(
+      `SELECT cell_id, metadata ->> 'cast_name' AS cast, camera_state FROM cells WHERE file_id = $1 AND side = 'source' AND cell_id IN ('c0','c1','c2') ORDER BY cell_id`, [CUE])
+    expect(rows.rows).toEqual([
+      { cell_id: "c0", cast: "SIMON", camera_state: "on" },
+      { cell_id: "c1", cast: "JESUS", camera_state: "off" },
+      { cell_id: "c2", cast: "SIMON", camera_state: null },
+    ])
+    const kinds = await pg.query<{ kind: string }>(`SELECT kind FROM events ORDER BY server_seq`)
+    expect(kinds.rows.map((r) => r.kind)).toEqual(["cast.assign", "cast.assign"])
+    // A re-run finds nothing left to fill.
+    expect(await writeInheritedCharacters(db, "p207", episodePairs(files), "maintenance")).toBe(0)
+  })
+})

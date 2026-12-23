@@ -59,7 +59,7 @@ describe("Malay is offered under its real code, not Patani Malay's (AQU-1306)", 
     // losing their language rather than correcting its name.
     expect(LOCALE_ALIASES.mfa).toBe("ms")
     expect(normalizeLocale("mfa")).toBe("ms")
-    expect(detectInitialLocale("mfa", "en-US")).toBe("ms")
+    expect(detectInitialLocale("mfa", ["en-US"])).toBe("ms")
   })
   it("keeps aliases out of the switcher", () => {
     // An alias is reachable from storage or Accept-Language, never offered as a
@@ -120,7 +120,7 @@ describe("Indonesian (AQU-869)", () => {
     // with `id`, so without the alias the subtag branch cannot save it.
     expect(LOCALE_ALIASES.in).toBe("id")
     expect(normalizeLocale("in")).toBe("id")
-    expect(detectInitialLocale("in", "en-US")).toBe("id")
+    expect(detectInitialLocale("in", ["en-US"])).toBe("id")
     expect(normalizeLocale("id")).toBe("id")
     expect(normalizeLocale("id-ID")).toBe("id")
   })
@@ -144,13 +144,10 @@ describe("Simplified Chinese (AQU-978)", () => {
   it("resolves to itself rather than collapsing onto the bare `zh` subtag", () => {
     expect(normalizeLocale("zh-Hans")).toBe("zh-Hans")
   })
-  it("takes script-less and region-only Chinese as the first-listed zh entry", () => {
-    // zh-Hant (AQU-976) is also registered; exact matches win, and non-exact
-    // codes fall through on the primary subtag to the first-listed zh entry —
-    // including zh-TW, since region codes are not exact matches.
-    expect(normalizeLocale("zh")).toBe("zh-Hans")
-    expect(normalizeLocale("zh-CN")).toBe("zh-Hans")
-    expect(normalizeLocale("zh-TW")).toBe("zh-Hans")
+  it("sends every other Chinese code to the script its readers use", () => {
+    for (const code of ["zh", "zh-CN", "zh-SG", "zh-Hans-HK"]) expect(normalizeLocale(code), code).toBe("zh-Hans")
+    // AQU-3025: Taiwan, Hong Kong and Macau read Traditional.
+    for (const code of ["zh-TW", "zh-HK", "zh-MO", "zh-Hant-TW", "zh-tw"]) expect(normalizeLocale(code), code).toBe("zh-Hant")
   })
 })
 
@@ -204,7 +201,7 @@ describe("Spanish", () => {
     expect(normalizeLocale("es-MX")).toBe("es")
     expect(normalizeLocale("es-ES")).toBe("es")
     expect(normalizeLocale("es-419")).toBe("es")
-    expect(detectInitialLocale(null, "es-MX")).toBe("es")
+    expect(detectInitialLocale(null, ["es-MX"])).toBe("es")
   })
   it("supplies Spanish's one/many/other forms for a count-governed key", () => {
     const counted = CATALOGS.es?.["common.cellCount"]
@@ -232,7 +229,7 @@ describe("Portuguese", () => {
   it("serves Portuguese to regional browser codes", () => {
     expect(normalizeLocale("pt-BR")).toBe("pt")
     expect(normalizeLocale("pt-PT")).toBe("pt")
-    expect(detectInitialLocale(null, "pt-BR")).toBe("pt")
+    expect(detectInitialLocale(null, ["pt-BR"])).toBe("pt")
   })
   it("supplies Portuguese's one/many/other forms for a count-governed key", () => {
     const counted = CATALOGS.pt?.["common.cellCount"]
@@ -264,7 +261,7 @@ describe("Swahili (AQU-2198)", () => {
     expect(normalizeLocale("sw-KE")).toBe("sw")
     expect(normalizeLocale("sw-TZ")).toBe("sw")
     expect(normalizeLocale("swc")).toBe("en")
-    expect(detectInitialLocale(null, "sw-TZ")).toBe("sw")
+    expect(detectInitialLocale(null, ["sw-TZ"])).toBe("sw")
   })
   it("supplies Swahili's one/other forms for a count-governed key", () => {
     // CLDR `sw`: `one` is exactly 1; 0 and everything else are `other`.
@@ -294,7 +291,7 @@ describe("Hindi", () => {
   it("serves Hindi to regional browser codes", () => {
     expect(normalizeLocale("hi")).toBe("hi")
     expect(normalizeLocale("hi-IN")).toBe("hi")
-    expect(detectInitialLocale(null, "hi-IN")).toBe("hi")
+    expect(detectInitialLocale(null, ["hi-IN"])).toBe("hi")
   })
   it("supplies Hindi's one/other forms for a count-governed key", () => {
     // Hindi has two categories. `one` covers 0 and 1; the noun often does not
@@ -324,7 +321,7 @@ describe("Hausa (AQU-2199)", () => {
   it("serves Hausa to regional browser codes", () => {
     expect(normalizeLocale("ha-NG")).toBe("ha")
     expect(normalizeLocale("ha-NE")).toBe("ha")
-    expect(detectInitialLocale(null, "ha-NG")).toBe("ha")
+    expect(detectInitialLocale(null, ["ha-NG"])).toBe("ha")
   })
   it("supplies Hausa's one/other forms for a count-governed key", () => {
     const counted = CATALOGS.ha?.["common.cellCount"]
@@ -353,7 +350,7 @@ describe("Urdu (AQU-2200)", () => {
   it("serves Urdu to regional browser codes", () => {
     expect(normalizeLocale("ur-PK")).toBe("ur")
     expect(normalizeLocale("ur-IN")).toBe("ur")
-    expect(detectInitialLocale(null, "ur-PK")).toBe("ur")
+    expect(detectInitialLocale(null, ["ur-PK"])).toBe("ur")
   })
   it("supplies Urdu's one/other forms for a count-governed key", () => {
     // `one` is only for 1. 0 uses `other`. The same wording on both forms is
@@ -385,7 +382,7 @@ describe("Bengali (AQU-2201)", () => {
   it("serves Bengali to regional browser codes", () => {
     expect(normalizeLocale("bn-BD")).toBe("bn")
     expect(normalizeLocale("bn-IN")).toBe("bn")
-    expect(detectInitialLocale(null, "bn-BD")).toBe("bn")
+    expect(detectInitialLocale(null, ["bn-BD"])).toBe("bn")
   })
   it("supplies Bengali's one/other forms for a count-governed key", () => {
     // `one` covers 0 and 1. The noun does not change, so the two forms may
@@ -414,7 +411,7 @@ describe("Amharic (AQU-2203)", () => {
   })
   it("serves Amharic to regional browser codes", () => {
     expect(normalizeLocale("am-ET")).toBe("am")
-    expect(detectInitialLocale(null, "am-ET")).toBe("am")
+    expect(detectInitialLocale(null, ["am-ET"])).toBe("am")
   })
   it("supplies Amharic's one/other forms for a count-governed key", () => {
     // Amharic `one` covers 0 and 1. Identical wording on both forms is
@@ -445,7 +442,7 @@ describe("Punjabi (AQU-2202)", () => {
   it("folds Indian Punjabi onto this Gurmukhi catalog", () => {
     expect(normalizeLocale("pa")).toBe("pa")
     expect(normalizeLocale("pa-IN")).toBe("pa")
-    expect(detectInitialLocale(null, "pa-IN")).toBe("pa")
+    expect(detectInitialLocale(null, ["pa-IN"])).toBe("pa")
     // This catalog is Gurmukhi. `pa-Arab` is Shahmukhi, so folding it here is
     // the wrong script for a Shahmukhi reader. Shahmukhi needs its own future
     // locale. `normalizeLocale` is unchanged, and the primary subtag still wins.
@@ -486,7 +483,7 @@ describe("Russian (AQU-1226)", () => {
   it("resolves region and script variants onto it", () => {
     expect(normalizeLocale("ru")).toBe("ru")
     expect(normalizeLocale("ru-RU")).toBe("ru")
-    expect(detectInitialLocale(null, "ru-RU")).toBe("ru")
+    expect(detectInitialLocale(null, ["ru-RU"])).toBe("ru")
   })
   it("supplies Russian's one/few/many forms for a count-governed key", () => {
     // Russian has four categories where English wrote two, so a catalog that
@@ -521,13 +518,16 @@ describe("normalizeLocale", () => {
 })
 
 describe("detectInitialLocale", () => {
+  it("takes the first of the browser's languages that we support", () => {
+    expect(detectInitialLocale(null, ["ti-ET", "am-ET", "en"])).toBe("am")
+  })
   it("prefers a stored, supported locale", () => {
-    expect(detectInitialLocale("my", "en-US")).toBe("my")
+    expect(detectInitialLocale("my", ["en-US"])).toBe("my")
   })
   it("ignores an unsupported stored locale and uses the navigator", () => {
-    expect(detectInitialLocale("zz", "ar-EG")).toBe("ar")
+    expect(detectInitialLocale("zz", ["ar-EG"])).toBe("ar")
   })
   it("falls back to English when nothing matches", () => {
-    expect(detectInitialLocale(null, "zz")).toBe("en")
+    expect(detectInitialLocale(null, ["zz"])).toBe("en")
   })
 })

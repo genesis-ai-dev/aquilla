@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { lineState } from "./audio-validation-state"
 import { myTakeVote, type MyTakeVote } from "@/lib/audio/audio-validation-permissions"
+import { takeDisplayName } from "@/lib/audio/take-groups"
 import { ValidatedOnLine } from "./ValidatedOnLine"
 
 /**
@@ -392,7 +393,7 @@ export function AudioValidationControl({
             : t("editor.audioValidation.ariaNotValidatedByYou", { ref: cellRef })
 
   const trackLabel = (take: AudioValidationTake) =>
-    take.label
+    takeDisplayName(take.label, t)
     ?? (take.isGenerated
       ? t("editor.audioValidation.generatedTake")
       : take.slot === "recording"
@@ -420,6 +421,9 @@ export function AudioValidationControl({
       }}
       className={cn(
         "relative flex h-6 items-center justify-center gap-0.5 rounded-lg",
+        // Touch screens: taps land 4px either side too (32px wide); not up or
+        // down, where the "About" (i) sits under it.
+        "pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:inset-y-0 pointer-coarse:after:content-['']",
         "transition-[transform,color,background-color] duration-150 ease-out",
         "active:scale-[0.88] disabled:cursor-not-allowed disabled:opacity-30 hover:bg-muted/80",
         showFraction ? "w-auto px-1" : "w-6",

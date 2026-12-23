@@ -30,6 +30,7 @@ import {
 } from './commit-gates'
 import { locateEvents, locateRejections, rejectedWarnings } from './rejected-warnings'
 import { emitEventsTelemetry, reviewTelemetryAllowed, sendReviewTelemetry, telemetrySourceFor } from './review-telemetry'
+import { SESSION_CREDENTIAL_ID } from './session-routes'
 import { stageAndRespond } from './stage'
 import { mintInternalSyncToken } from './token-bridge'
 import { uuidv7 } from './uuid'
@@ -543,7 +544,12 @@ export async function prepareEmitEvents(
     projectId,
     createdByUserId: String(cred.userId),
     credentialId: cred.credentialId,
-    autonomyMode,
+    // Withdrawing an approval ends the cell's protection from agent writes
+    // (resolveHumanOwnedCells), so a person confirms it, like overwriteHuman.
+    autonomyMode:
+      cred.credentialId !== SESSION_CREDENTIAL_ID && normalized.some((e) => e.kind === 'cell.unvalidate')
+        ? 'ask'
+        : autonomyMode,
     commands: [command],
     preconditions: [...preconditionByKey.values()],
     summary,
@@ -804,7 +810,9 @@ export async function commitEmitEvents(
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ events: chunk }),
       })
-      const res = await handleEventsWriteRequest(req, env, ctx)
+      const res = await handleEventsWriteRequest(req, env, ctx, {
+        provenance: buildProvenance(request, cs, confirmationId, channel, viaSupportAccess),
+      })
       if (!res) return errorResponse('job_failed', 'events perimeter did not respond')
       const out = (await res.json()) as EventsWriteResponse
       for (const a of out.accepted) acceptedIds.add(a.id)

@@ -87,7 +87,7 @@ export function MemberMultiSelect({
                     </AvatarGroupCount>
                   )}
                 </AvatarGroup>
-                <span className="truncate text-left">{names.join(", ")}</span>
+                <span className="truncate text-start">{names.join(", ")}</span>
               </span>
             )
           }}

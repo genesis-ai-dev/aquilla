@@ -28,7 +28,8 @@ import { buildCommentWalk } from "@/lib/comments/comment-walk"
 import { setCommentWalk } from "@/hooks/useCommentWalk"
 import { commentsCsvBlob, commentsCsvFilename } from "@/lib/comments/comments-csv"
 import { downloadBlob } from "@/lib/export/export-service"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useI18n } from "@/lib/i18n/I18nProvider"
+import { compareNames } from "@/lib/i18n/format"
 import {
   type FilterState,
   DEFAULT_FILTER,
@@ -50,7 +51,7 @@ interface CommentsPageProps {
 }
 
 export function CommentsPage({ project: workspaceProject }: CommentsPageProps = {}) {
-  const t = useT()
+  const { t, locale } = useI18n()
   const { id: projectId } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { session } = useFrontierSession()
@@ -128,14 +129,14 @@ export function CommentsPage({ project: workspaceProject }: CommentsPageProps = 
         const { name } = resolveFileName(id, fileMap, t)
         return { id, name }
       })
-      .sort((a, b) => a.name.localeCompare(b.name))
+      .sort((a, b) => compareNames(a.name, b.name, locale))
     return {
       fileOptions,
       authorOptions: Array.from(authors.entries())
         .map(([id, label]) => ({ id, label }))
-        .sort((a, b) => a.label.localeCompare(b.label)),
+        .sort((a, b) => compareNames(a.label, b.label, locale)),
     }
-  }, [comments, fileMap, t])
+  }, [comments, fileMap, t, locale])
 
   // Apply filter + sort
   const displayedRoots = useMemo(() => {

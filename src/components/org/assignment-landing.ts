@@ -22,6 +22,7 @@ import type { MyAssignment } from "@/lib/sync/assignments"
 import { getBookOrdinal, isKnownBookCode } from "@/lib/file-labeling/bible-book-names"
 import { laneCountsAudio, laneCountsText, laneLineDone, type LaneDelivers } from "@/lib/lanes/lane-delivers"
 import { shortVerses, type ShortVerse } from "./plan/verse-chips"
+import { activeLocale } from "@/lib/i18n/standalone"
 
 /**
  * The section keys a section assignment covers ("RUT 2"), in reading order;
@@ -86,7 +87,7 @@ function compareSectionKeys(a: string, b: string): number {
   const pa = parse(a)
   const pb = parse(b)
   if (pa && pb) return pa.book - pb.book || pa.chapter - pb.chapter
-  return a.localeCompare(b, undefined, { numeric: true })
+  return a.localeCompare(b, activeLocale(), { numeric: true })
 }
 
 /**

@@ -14,12 +14,30 @@ import { DateTooltip } from "@/components/ui/date-tooltip"
 import { progressPercent } from "@/lib/progress/progress-percent"
 
 import type { FileStats } from "@/lib/progress/file-summary-progress"
+import { laneCounting, type LaneDelivers } from "@/lib/lanes/lane-delivers"
+import { LaneDeliversSelect, laneDeliversLabel } from "@/components/LaneDeliversSelect"
+import { OrgDefaultSource } from "@/components/ProjectSettings/OrgDefaultSource"
+import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
+
+/**
+ * Question 276 (Sam, Dec 10): what this file delivers — its own Delivers, or
+ * its language's — the way a project overrides its organization's defaults.
+ */
+export interface FileDeliversDetail {
+  /** The file's own value; null = it follows its language. */
+  own: LaneDelivers | null
+  /** Its language's value; null while nobody has chosen one (counts as Text). */
+  language: LaneDelivers | null
+  /** Only for whoever may change it (a Project lead); null = follow the language. */
+  onChange?: (next: LaneDelivers | null) => void
+}
 
 interface FileDetailsModalProps {
   file: FileReference | null
   open: boolean
   onOpenChange: (open: boolean) => void
   progress?: FileStats
+  delivers?: FileDeliversDetail
 }
 
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -39,10 +57,17 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
  * Metadata only — rename, move, export, and delete stay on the file menu.
  */
 export function FileDetailsModal({
-  file, open, onOpenChange, progress,
+  file, open, onOpenChange, progress, delivers,
 }: FileDetailsModalProps) {
   const { t, locale } = useI18n()
+  const [deliversInfoOpen, toggleDeliversInfo] = useInfoOpen()
   if (!file) return null
+  // The control always shows the value in force (OrgDefaultSource's pattern).
+  // A language nobody has chosen for counts as Text (`laneCounting`).
+  const deliversInForce = delivers ? laneCounting(delivers.own ?? delivers.language) : null
+  const languageDefaultLabel = delivers?.language
+    ? t("fileDetails.deliversLanguageDefault", { value: laneDeliversLabel(delivers.language, t) })
+    : t("fileDetails.deliversLanguageNotSet")
 
   // AQU-1493: never 100 while a cell is outstanding.
   const translatedPct = progress && progress.total > 0
@@ -79,6 +104,55 @@ export function FileDetailsModal({
             <DetailRow label={t("fileDetails.imported")}>
               <DateTooltip value={file.createdAt} label={t("fileDetails.imported")} />
             </DetailRow>
+            {delivers && deliversInForce && (
+              <div className="py-1" data-testid="file-details-delivers">
+                <div className="flex items-center justify-between gap-4">
+                  <dt className="flex shrink-0 items-center gap-1 text-muted-foreground">
+                    {t("fileDetails.delivers")}
+                    <InfoToggle
+                      open={deliversInfoOpen}
+                      onToggle={toggleDeliversInfo}
+                      label={t("fileDetails.deliversInfoLabel")}
+                      controls="file-details-delivers-info"
+                      testId="file-details-delivers-info-toggle"
+                    />
+                  </dt>
+                  <dd className="min-w-0 text-end">
+                    {delivers.onChange ? (
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        <OrgDefaultSource
+                          id="file-details-delivers-source"
+                          settingLabel={t("fileDetails.delivers")}
+                          inherited={delivers.own == null}
+                          orgOptionLabel={languageDefaultLabel}
+                          customOptionLabel={t("fileDetails.deliversSetForFile")}
+                          ariaLabel={t("fileDetails.deliversSourceAria", { file: file.name })}
+                          triggerClassName="w-auto min-w-40 bg-background"
+                          // "Set for this file" starts from the value in force,
+                          // so nothing changes until the control is edited.
+                          onChange={(inherit) => delivers.onChange?.(inherit ? null : deliversInForce)}
+                        />
+                        <LaneDeliversSelect
+                          value={deliversInForce}
+                          // Editing it while following the language sets it
+                          // for this file in one step.
+                          onValueChange={(next) => delivers.onChange?.(next)}
+                          laneLabel={file.name}
+                          testId="file-details-delivers-select"
+                        />
+                      </div>
+                    ) : (
+                      <span data-testid="file-details-delivers-value">
+                        {delivers.own == null ? languageDefaultLabel : laneDeliversLabel(delivers.own, t)}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+                <InfoReveal open={deliversInfoOpen} id="file-details-delivers-info" className="text-[12.5px] leading-snug text-muted-foreground">
+                  {t("fileDetails.deliversInfo")}
+                </InfoReveal>
+              </div>
+            )}
             {translatedPct !== null && validatedPct !== null && progress && (
               <DetailRow label={t("fileDetails.progress")}>
                 {/* Media redesign slice 2: a language that counts its

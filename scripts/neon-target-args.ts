@@ -35,6 +35,7 @@ export const NEON_TARGET_COMMANDS = [
   "repair-cell-metadata",
   "prune-phantom-voices",
   "fold-cast-by-character",
+  "dub-conversion",
   "move-tts-to-rows",
   "verify-lanes",
   "seed-extract",
@@ -71,6 +72,8 @@ export function scriptFor(command: NeonTargetCommand): string {
   if (command === "prune-phantom-voices") return "scripts/neon-prune-phantom-voices.ts"
   // AQU-2125: fold line-by-line voice casting into one entry per character.
   if (command === "fold-cast-by-character") return "scripts/neon-fold-cast-by-character.ts"
+  // COMEANDSEE slice 2 (77.D): rename each episode's files to "· Subtitles" / "· Dub".
+  if (command === "dub-conversion") return "scripts/neon-dub-conversion.ts"
   // AQU-2940: move voices and cast out of the settings document into rows.
   if (command === "move-tts-to-rows") return "scripts/neon-move-tts-to-rows.ts"
   if (command === "verify-lanes") return "scripts/neon-verify-lanes.ts"
@@ -106,6 +109,7 @@ export function childArgs(command: NeonTargetCommand, passthrough: readonly stri
     command === "repair-codex-migration" ||
     command === "prune-phantom-voices" ||
     command === "fold-cast-by-character" ||
+    command === "dub-conversion" ||
     command === "move-tts-to-rows" ||
     command === "seed-extract" ||
     command === "scrub-integrations" ||

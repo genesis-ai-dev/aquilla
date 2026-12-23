@@ -594,3 +594,77 @@ describe("the only file in the whole project", () => {
     expect(screen.queryByRole("menuitem", { name: "Move down" })).toBeNull()
   })
 })
+
+// Question 280 review: a joined group (Keeper + Keeper cues, joined by a
+// reference) is drawn together; the drag list, the insert marker, the write and
+// Move up/down all count in the rows drawn, and a fold follows the group.
+describe("a joined group in the list", () => {
+  const JOINED = [
+    file("Alpha", { corpusMarker: "Season 1", sortIndex: 0 }),
+    file("Keeper", { corpusMarker: "Season 1", sortIndex: SORT_INDEX_STEP }),
+    file("Keeper cues", { corpusMarker: "Season 1", sortIndex: SORT_INDEX_STEP * 2, references: ["keeper"] }),
+    file("Zebra", { corpusMarker: "Season 1", sortIndex: SORT_INDEX_STEP * 3 }),
+  ]
+  const fold = () => fireEvent.click(screen.getByRole("button", { name: "Collapse Keeper" }))
+
+  it("a drop while the group is folded lands where it was shown: after Zebra, not inside the group", () => {
+    renderList(JOINED)
+    fold()
+    dragOnto("Alpha", "Zebra")
+    expect(onReorderFiles.mock.calls[0][0]).toEqual([{ fileId: "alpha", sortIndex: SORT_INDEX_STEP * 4 }])
+  })
+
+  it("offers no Move up/down on a joined file, as it cannot be dragged alone", () => {
+    renderList(JOINED)
+    openRowMenu("Keeper cues")
+    expect(screen.queryByRole("menuitem", { name: "Move up" })).toBeNull()
+    expect(screen.queryByRole("menuitem", { name: "Move down" })).toBeNull()
+  })
+
+  it("steps another file over the whole group: Move up from below lands above it", () => {
+    renderList(JOINED)
+    openRowMenu("Zebra")
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move up" }))
+    expect(onReorderFiles.mock.calls[0][0]).toEqual([{ fileId: "zebra", sortIndex: SORT_INDEX_STEP / 2 }])
+  })
+
+  it("unfolds the group when one of its files is opened", () => {
+    const { rerender } = renderList(JOINED)
+    fold()
+    expect(screen.queryByRole("button", { name: "Keeper cues" })).toBeNull()
+    rerender(
+      <I18nProvider>
+        <EditorScrollProvider>
+          <ExpandableFileList
+            projectId={PROJECT_ID} files={JOINED} activeFileId="keeper-cues" fileProgress={new Map()}
+            suggestionFileIds={new Set()} validationCount={0} getTokenForFile={async () => null}
+            onSelectFile={vi.fn()} onRename={vi.fn()} onMove={vi.fn()}
+            canReorderFiles onReorderFiles={onReorderFiles} onMoveFileToGroup={onMoveFileToGroup}
+          />
+        </EditorScrollProvider>
+      </I18nProvider>,
+    )
+    expect(screen.getByRole("button", { name: "Keeper cues" })).toBeInTheDocument()
+  })
+
+  it("keeps a fold with its group when the members swap places", () => {
+    const { rerender } = renderList(JOINED)
+    fold()
+    const swapped = JOINED.map((f) =>
+      f.id === "keeper-cues" ? { ...f, sortIndex: SORT_INDEX_STEP / 2 } : f)
+    rerender(
+      <I18nProvider>
+        <EditorScrollProvider>
+          <ExpandableFileList
+            projectId={PROJECT_ID} files={swapped} activeFileId={null} fileProgress={new Map()}
+            suggestionFileIds={new Set()} validationCount={0} getTokenForFile={async () => null}
+            onSelectFile={vi.fn()} onRename={vi.fn()} onMove={vi.fn()}
+            canReorderFiles onReorderFiles={onReorderFiles} onMoveFileToGroup={onMoveFileToGroup}
+          />
+        </EditorScrollProvider>
+      </I18nProvider>,
+    )
+    expect(screen.getByRole("button", { name: "Expand Keeper" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Keeper" })).toBeNull()
+  })
+})

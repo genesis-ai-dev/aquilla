@@ -31,7 +31,7 @@ import {
 import { ROLE } from "@/lib/frontier/roles"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import type { MessageKey } from "@/lib/i18n/messages/en"
-import { FLOOR_LABEL } from "@/pages/settings/constants"
+import { floorLabel } from "@/pages/settings/constants"
 import type { UseOrgSettings } from "@/hooks/useOrgSettings"
 
 interface TermbaseEditSectionProps {
@@ -40,7 +40,7 @@ interface TermbaseEditSectionProps {
   canEdit: boolean
 }
 
-// The closed-trigger text comes from FLOOR_LABEL (short); labelKey is the
+// The closed-trigger text comes from floorLabel (short); labelKey is the
 // fuller sentence shown in the open dropdown list, below.
 const TERMBASE_ROLE_OPTIONS: { level: number; labelKey: MessageKey }[] = [
   { level: ROLE.CONTRIBUTOR, labelKey: "settings.termbase.optionContributor" },
@@ -60,9 +60,9 @@ export function TermbaseEditSection({ orgSettings, canEdit }: TermbaseEditSectio
     setError(null)
     const result = await patch({ termbaseEditMinRole: newLevel })
     if (result.kind === "error") {
-      setError(result.message ?? "Save failed")
+      setError(result.message ?? t("settings.structuralCells.saveFailed"))
     } else if (result.kind === "blocked") {
-      setError("Only org owners can change the terminology permission policy.")
+      setError(t("settings.termbase.ownerOnlyError"))
     }
     setBusy(false)
   }
@@ -81,7 +81,7 @@ export function TermbaseEditSection({ orgSettings, canEdit }: TermbaseEditSectio
           <Select
             items={TERMBASE_ROLE_OPTIONS.map((opt) => ({
               value: String(opt.level),
-              label: FLOOR_LABEL[opt.level] ?? t(opt.labelKey),
+              label: floorLabel(t, opt),
             }))}
             value={String(termbaseEditMinRole)}
             onValueChange={(v) => { if (v) void handleChange(Number(v)) }}

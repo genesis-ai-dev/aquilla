@@ -148,6 +148,21 @@ describe("planBatchVoice", () => {
     expect(plan.remainingWords).toBeNull()
   })
 
+  // The estimate a person reads must not call a Thai sentence one word, but
+  // the allowance gate keeps the server's own count.
+  it("estimates text without spaces by its words, and still gates on metered words", () => {
+    const plan = planBatchVoice({
+      cells: [cell("a", { translated: "พระเจ้าทรงสร้างโลก" }), cell("b", { translated: "起初神创造天地" })],
+      existing: "skip",
+      allowance: { remainingWords: 2, wordsPerCredit: 1 },
+      isInFlight: () => false,
+    })
+    expect(plan.targets).toHaveLength(2)
+    expect(plan.words).toBe(2)
+    expect(plan.displayWords).toBeGreaterThan(9)
+    expect(plan.credits).toBe(plan.displayWords)
+  })
+
   it("stops at the allowance as a clean prefix, reporting every line past it", () => {
     const plan = planBatchVoice({
       cells: [cell("a"), cell("b"), cell("c", { translated: "x" })],

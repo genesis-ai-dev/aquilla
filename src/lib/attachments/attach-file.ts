@@ -13,6 +13,7 @@
 
 import { v7 as uuidv7 } from "uuid"
 import type { FrontierSession } from "@/lib/frontier/types"
+import { t } from "@/lib/i18n/standalone"
 import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import { emitCellAttachmentAdd, emitCellAttachmentRemove } from "@/lib/sync/events-emit"
 import {
@@ -33,10 +34,6 @@ import {
 export const ACCEPT =
   "image/png,image/jpeg,image/gif,image/webp,image/avif,application/pdf," +
   ".png,.jpg,.jpeg,.gif,.webp,.avif,.pdf"
-
-/** One copy of the offline message, as the audio path keeps one. */
-export const OFFLINE_MESSAGE =
-  "You're offline — attachments can't be saved without a connection. Reconnect and try again."
 
 const mb = (n: number) => Math.round(n / (1024 * 1024))
 
@@ -80,14 +77,13 @@ export function resolveAttachmentContentType(file: File): string | null {
  */
 export function validateAttachmentFile(file: File): string | null {
   if (file.size === 0) {
-    return "That file is empty."
+    return t("editor.attachments.emptyFile")
   }
   if (!resolveAttachmentContentType(file)) {
-    return "That file type isn't supported — attach a PNG, JPEG, GIF, WebP, AVIF or PDF."
+    return t("editor.attachments.unsupportedType")
   }
   if (file.size > MAX_ATTACHMENT_UPLOAD_BYTES) {
-    return `That file is ${mb(file.size)} MB — the limit is ` +
-      `${mb(MAX_ATTACHMENT_UPLOAD_BYTES)} MB. Try a smaller image.`
+    return t("editor.attachments.tooLarge", { size: mb(file.size), limit: mb(MAX_ATTACHMENT_UPLOAD_BYTES) })
   }
   return null
 }
@@ -123,8 +119,8 @@ export async function attachFileToCell(
   // offline — the outbox carries JSON events only, and the bytes go straight
   // to R2 by fetch — so going ahead offline means three doomed retries ending
   // in a raw "TypeError: Failed to fetch". One clear sentence instead.
-  if (!navigator.onLine) throw new Error(OFFLINE_MESSAGE)
-  if (!session?.jwt) throw new Error("Sign in to attach files")
+  if (!navigator.onLine) throw new Error(t("editor.attachments.offline"))
+  if (!session?.jwt) throw new Error(t("editor.attachments.signIn"))
 
   const invalid = validateAttachmentFile(file)
   if (invalid) throw new Error(invalid)

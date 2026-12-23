@@ -16,6 +16,15 @@ function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n))
 }
 
+/**
+ * +1 when widening the panel means moving toward a larger clientX. The handle
+ * is on the panel's inline-start edge: its left edge, or its right edge in a
+ * right-to-left layout, where the panel sits on the other side of the window.
+ */
+function widenSign(handle: Element): 1 | -1 {
+  return getComputedStyle(handle).direction === "rtl" ? 1 : -1
+}
+
 function readStoredWidth(storageKey: string, fallback: number, min: number, max: number): number {
   try {
     const saved = localStorage.getItem(`right-sidebar-width:${storageKey}`)
@@ -52,7 +61,7 @@ export interface RightSidebarPanelProps {
 /**
  * Per-panel pixel-width shell for editor right-side drawers/sidebars.
  *
- * Each open panel owns its own width (and left-edge drag handle). We deliberately
+ * Each open panel owns its own width (and inline-start-edge drag handle). We deliberately
  * do NOT nest a `ResizablePanelGroup` here — nesting under AppShell's left-dock
  * Group freezes the page via fighting ResizeObservers.
  */
@@ -85,6 +94,7 @@ export function RightSidebarPanel({
       handle.setPointerCapture(e.pointerId)
       const startX = e.clientX
       const startWidth = widthRef.current
+      const sign = widenSign(handle)
       setDragging(true)
 
       const cleanup = (ev: PointerEvent) => {
@@ -100,8 +110,8 @@ export function RightSidebarPanel({
       }
 
       const onMove = (ev: PointerEvent) => {
-        // Left edge: drag left → wider, drag right → narrower.
-        const next = clamp(startWidth + (startX - ev.clientX), minWidth, maxWidth)
+        // Drag away from the panel → wider, into it → narrower.
+        const next = clamp(startWidth + sign * (ev.clientX - startX), minWidth, maxWidth)
         widthRef.current = next
         setWidth(next)
       }
@@ -135,21 +145,16 @@ export function RightSidebarPanel({
         data-separator={dragging ? "active" : undefined}
         tabIndex={0}
         className={cn(
-          "group/aside-resize absolute inset-y-0 left-0 z-20 flex w-1.5 -translate-x-1/2 cursor-col-resize touch-none items-stretch justify-center outline-none",
+          "group/aside-resize absolute inset-y-0 start-0 z-20 flex w-1.5 -translate-x-1/2 rtl:translate-x-1/2 cursor-col-resize touch-none items-stretch justify-center outline-none",
           "focus-visible:ring-1 focus-visible:ring-ring",
         )}
         onPointerDown={onPointerDown}
         onKeyDown={(e) => {
           const step = e.shiftKey ? 24 : 8
-          if (e.key === "ArrowLeft") {
+          if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
             e.preventDefault()
-            const next = clamp(widthRef.current + step, minWidth, maxWidth)
-            widthRef.current = next
-            setWidth(next)
-            writeStoredWidth(storageKey, next)
-          } else if (e.key === "ArrowRight") {
-            e.preventDefault()
-            const next = clamp(widthRef.current - step, minWidth, maxWidth)
+            const moved = e.key === "ArrowRight" ? step : -step
+            const next = clamp(widthRef.current + widenSign(e.currentTarget) * moved, minWidth, maxWidth)
             widthRef.current = next
             setWidth(next)
             writeStoredWidth(storageKey, next)

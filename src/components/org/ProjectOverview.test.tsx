@@ -569,7 +569,7 @@ describe("ProjectOverview status chip placement", () => {
     getPortfolio.mockResolvedValue([portfolioWithDeadline("2033-12-31")])
     renderOverview()
 
-    await screen.findByText(fmtDeadlineDate("2033-12-31"))
+    await screen.findByText(fmtDeadlineDate("2033-12-31", undefined, "en"))
     expect(screen.getAllByText("On track")).toHaveLength(1)
     expect(
       within(screen.getByRole("heading", { name: "John" }).parentElement!).getByText("On track"),
@@ -585,7 +585,7 @@ describe("ProjectOverview status chip placement", () => {
     getPortfolio.mockResolvedValue([portfolioWithDeadline("2026-07-01")])
     renderOverview()
 
-    await screen.findByText(fmtDeadlineDate("2026-07-01"))
+    await screen.findByText(fmtDeadlineDate("2026-07-01", undefined, "en"))
     expect(screen.getAllByText(label)).toHaveLength(1)
     expect(
       within(screen.getByRole("heading", { name: "John" }).parentElement!).queryByText(label),
@@ -1398,7 +1398,7 @@ describe("ProjectOverview PM assignment", () => {
     }])
     renderOverview()
 
-    await screen.findByText(fmtDeadlineDate("2026-07-01"))
+    await screen.findByText(fmtDeadlineDate("2026-07-01", undefined, "en"))
     const meta = screen.getByTestId("overview-project-meta")
     expect(within(meta).queryByRole("button", { name: "Change" })).not.toBeInTheDocument()
     expect(within(meta).queryByRole("button", { name: "Clear" })).not.toBeInTheDocument()
@@ -3303,9 +3303,12 @@ describe("plan board on the overview", () => {
     fetchProjectPlan.mockResolvedValue({ projectId: "p1", lane: "Spanish", validationCount: 1, revision: 1, units: [] })
     renderOverview()
     // The arrow is its own span (it mirrors under RTL), so match the whole line.
-    expect(await screen.findByText((_, el) =>
+    const pair = await screen.findByText((_, el) =>
       el?.tagName === "P" && /^English\s*→\s*Spanish$/.test(el.textContent?.trim() ?? ""),
-    )).toBeInTheDocument()
+    )
+    // Without isolation the names stay left to right around the mirrored
+    // arrow, and an Arabic reader sees the pair backwards.
+    expect([...pair.querySelectorAll("bdi")].map((el) => el.textContent)).toEqual(["English", "Spanish"])
   })
 
   it("summarises how many units are done without naming the unit", async () => {

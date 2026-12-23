@@ -66,7 +66,10 @@ The Zapier app (`zapier/`) polls:
 
 The app writes through changesets: Add Comment (EmitEvents `comment.create`),
 Set Translation, AI-Draft Cells (DraftCells), and Upload & Import File
-(artifact upload → parse `{stage:true}` → commit). See `zapier/README.md` for
+(artifact upload → parse `{stage:true}` → commit). Set Translation and AI-Draft
+Cells return the status `skipped` when a person wrote, approved or cleared every
+cell in the request. In Set Translation, the optional field "Replace text a person
+wrote or approved" sends the change for approval instead. See `zapier/README.md` for
 field-level detail.
 
 ## Environments and setup (one time per environment)

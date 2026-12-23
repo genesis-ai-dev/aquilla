@@ -503,7 +503,7 @@ describe("OrgProvider — project-directory load failure (AQU-883)", () => {
 
     render(<MemoryRouter><OrgProvider><Probe /></OrgProvider></MemoryRouter>)
 
-    await waitFor(() => expect(screen.getByTestId("projects-error").textContent).toBe("Failed to fetch"))
+    await waitFor(() => expect(screen.getByTestId("projects-error").textContent).toMatch(/couldn't reach the server/i))
   })
 
   it("signals on a project-directory 401 but not on a 403", async () => {
@@ -536,7 +536,7 @@ describe("OrgProvider — project-directory load failure (AQU-883)", () => {
     // Orgs still load — the two fetches fail independently.
     await waitFor(() => expect(screen.getByTestId("count").textContent).toBe("1"))
     await waitFor(() =>
-      expect(screen.getByTestId("projects-error").textContent).toBe("Failed to fetch"),
+      expect(screen.getByTestId("projects-error").textContent).toMatch(/couldn't reach the server/i),
     )
     expect(screen.getByTestId("guest-count").textContent).toBe("0")
   })
@@ -547,7 +547,7 @@ describe("OrgProvider — project-directory load failure (AQU-883)", () => {
 
     render(<MemoryRouter><OrgProvider><Probe /></OrgProvider></MemoryRouter>)
     await waitFor(() =>
-      expect(screen.getByTestId("projects-error").textContent).toBe("Failed to fetch"),
+      expect(screen.getByTestId("projects-error").textContent).toMatch(/couldn't reach the server/i),
     )
 
     // Backend recovers; retry re-issues the directory fetch in place.

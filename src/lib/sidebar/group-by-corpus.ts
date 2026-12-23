@@ -1,6 +1,8 @@
 import { compareByCanonicalBookOrder, bookCodeFromFileName, bookCodeFromFileNameStrict } from "@/lib/file-labeling/bible-book-names"
 import { getTestament } from "@/lib/codex-editor/bible-books"
 import type { MessageKey } from "@/lib/i18n/messages/en"
+import { compareNames } from "@/lib/i18n/format"
+import { activeLocale } from "@/lib/i18n/standalone"
 
 export interface CorpusGroup<T = unknown> {
   /**
@@ -120,7 +122,7 @@ function corpusFileCompare(label: string, a: GroupableFile, b: GroupableFile): n
   const placed = sortIndexCompare(a, b)
   if (placed !== null) return placed
   if (label === "OT" || label === "NT") return compareByCanonicalBookOrder(a.name, b.name)
-  return a.name.localeCompare(b.name)
+  return compareNames(a.name, b.name, activeLocale())
 }
 
 /**
@@ -236,7 +238,7 @@ export function groupByCorpus<T extends GroupableFile>(
     if (b.label === "OT" && a.label !== "OT") return 1
     if (a.label === "NT" && b.label !== "NT") return -1
     if (b.label === "NT" && a.label !== "NT") return 1
-    return a.label.localeCompare(b.label)
+    return compareNames(a.label, b.label, activeLocale())
   })
 
   if (ungrouped.length > 0) {

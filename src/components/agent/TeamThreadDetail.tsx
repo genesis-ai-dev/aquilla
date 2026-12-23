@@ -23,6 +23,7 @@ import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { formatTime } from "@/lib/i18n/format"
 import { agentConversationHref } from "@/lib/agent/workspace-location"
 import { runThreadId } from "@/lib/agent/team-channel"
 import { AGENT_PERSONAS } from "@/lib/agent/personas"
@@ -151,7 +152,7 @@ function RoutineUpdates({
           aria-expanded={open}
           aria-controls={open ? contentId : undefined}
         >
-          <ChevronRight aria-hidden data-icon="inline-start" className={cn(open && "rotate-90")} />
+          <ChevronRight aria-hidden data-icon="inline-start" className={cn(open ? "rotate-90" : "rtl:rotate-180")} />
           <span className="text-xs text-muted-foreground">
             {t(open ? "agent.team.hideActivityUpdates" : "agent.team.showActivityUpdates", {
               count: messages.length,
@@ -195,7 +196,7 @@ function FeedGroups({ messages, wiring }: { messages: TeamFeedMessage[]; wiring:
               </span>
               {group.at && (
                 <time dateTime={group.at} className="text-[10px] text-muted-foreground">
-                  {new Date(group.at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}
+                  {formatTime(group.at, locale, { hour: "2-digit", minute: "2-digit" })}
                 </time>
               )}
             </div>
@@ -285,7 +286,7 @@ function PassageSection({ section, wiring, findings, checksHref }: {
             aria-expanded={open}
             aria-controls={open ? contentId : undefined}
           >
-            <ChevronRight aria-hidden data-icon="inline-start" className={cn(open && "rotate-90")} />
+            <ChevronRight aria-hidden data-icon="inline-start" className={cn(open ? "rotate-90" : "rtl:rotate-180")} />
             <span className="truncate text-xs text-muted-foreground">
               {t("agent.pr.passageSummary", { span: section.spanLabel ?? "", count: section.drafts })}
             </span>

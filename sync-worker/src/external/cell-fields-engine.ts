@@ -399,7 +399,9 @@ export async function commitCellFields(
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ events: chunk }),
       })
-      const res = await handleEventsWriteRequest(req, env, ctx)
+      const res = await handleEventsWriteRequest(req, env, ctx, {
+        provenance: buildProvenance(request, cs, confirmationId, channel, viaSupportAccess),
+      })
       if (!res) return errorResponse('job_failed', 'events perimeter did not respond')
       const out = (await res.json()) as EventsWriteResponse
       for (const a of out.accepted) acceptedIds.add(a.id)

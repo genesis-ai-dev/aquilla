@@ -138,10 +138,13 @@ export function isUnfinishedLine(
  */
 export function planUnitsToFileProgress(
   units: readonly PlanUnit[],
-  delivers: LaneDelivers | null | undefined,
+  /** The language's choice, or each file's (question 276: a file's own
+   *  Delivers over its language's). */
+  deliversOf: LaneDelivers | null | undefined | ((fileId: string) => LaneDelivers | null | undefined),
 ): Map<string, FileStats> {
   const map = new Map<string, FileStats>()
   for (const u of units) {
+    const delivers = typeof deliversOf === "function" ? deliversOf(u.fileId) : deliversOf
     const m = laneMeasure(delivers, {
       total: u.totalCount,
       filled: u.filledCount,

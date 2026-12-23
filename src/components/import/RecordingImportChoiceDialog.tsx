@@ -25,6 +25,7 @@ import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { fmtCueClock } from "@/components/timeline/format"
 import { captionFileLimitLabel } from "@/lib/import/caption-file-limit"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { formatMB } from "@/lib/i18n/format"
 import { roleNameKey } from "@/lib/frontier/roles"
 import type { TranscribeBlock } from "@/lib/audio/transcribe-access"
 import type { TranscriptionCost } from "@/lib/audio/transcription-cost"
@@ -60,11 +61,6 @@ export function transcribeBlockReason(t: T, block: TranscribeBlock, after?: stri
       ? t("audio.transcribeBlock.timingLocked", { role: role(block.floor) })
       : t(block.kind === "creditsToday" ? "audio.transcribeBlock.creditsToday" : "audio.transcribeBlock.creditsWeek")
   return after ? `${reason} ${after}` : reason
-}
-
-function formatSize(bytes: number, locale: string): string {
-  const mb = bytes / (1024 * 1024)
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: mb < 10 ? 1 : 1, minimumFractionDigits: 1 }).format(mb)} MB`
 }
 
 export function RecordingImportChoiceDialog({
@@ -121,7 +117,7 @@ export function RecordingImportChoiceDialog({
                       <li key={`${f.name}-${i}`} className="flex items-center gap-2 border-b border-border px-2 py-1.5 last:border-b-0">
                         <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                         <span className="min-w-0 flex-1 truncate text-sm">{f.name}</span>
-                        <span className="text-xs text-muted-foreground">{formatSize(f.sizeBytes, locale)}</span>
+                        <span className="text-xs text-muted-foreground">{formatMB(f.sizeBytes, locale)}</span>
                         <span className="w-16 text-end font-mono text-xs tabular-nums text-muted-foreground">
                           {f.durationMs !== undefined ? fmtCueClock(f.durationMs / 1000) : "–"}
                         </span>
@@ -176,7 +172,7 @@ export function RecordingImportChoiceDialog({
               <DialogTitle className="flex min-w-0 items-center gap-2">
                 <Button variant="ghost" size="icon-sm" className="-ms-2" aria-label={t("common.back")}
                   onClick={() => setStep("choose")} disabled={busy}>
-                  <ArrowLeft />
+                  <ArrowLeft className="rtl:-scale-x-100" />
                 </Button>
                 <span className="min-w-0 truncate">{many
                   ? t("importExport.recordingChoice.costTitleMany", { count: files.length })

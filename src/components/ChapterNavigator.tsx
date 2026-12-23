@@ -196,6 +196,8 @@ export function milestoneMatchesSearch(item: MilestoneNavigationItem, query: str
   return `${item.label} ${item.shortLabel} ${item.description} ${
     item.subsections?.map((subsection) => subsection.label).join(" ") ?? ""
   } ${item.named?.map((named) => named.label).join(" ") ?? ""}`
+    // The bidi isolates around a range are not something anyone types.
+    .replace(/[\u2068\u2069]/g, "")
     .toLocaleLowerCase()
     .includes(normalizedQuery)
 }
@@ -680,7 +682,7 @@ function VirtualizedMilestoneList({
                     <span className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium tabular-nums">
                       <CornerDownRight
                         aria-hidden="true"
-                        className="size-3.5 shrink-0 text-muted-foreground"
+                        className="size-3.5 shrink-0 text-muted-foreground rtl:-scale-x-100"
                       />
                       <TruncatedLabel
                         text={row.named
@@ -722,7 +724,7 @@ function VirtualizedMilestoneList({
                     aria-hidden="true"
                     className={cn(
                       "size-4 shrink-0 text-muted-foreground",
-                      expandedKey === row.milestone.key && "rotate-90",
+                      expandedKey === row.milestone.key ? "rotate-90" : "rtl:rotate-180",
                     )}
                   />
                 ) : isActive ? (
@@ -961,7 +963,7 @@ export function MilestoneNavigator({
             if (destination) choose(destination.milestoneKey, destination.subsectionKey)
           }}
         >
-          <ChevronLeft />
+          <ChevronLeft className="rtl:-scale-x-100" />
         </Button>
         <Combobox
           items={rows}
@@ -1153,7 +1155,7 @@ export function MilestoneNavigator({
             if (destination) choose(destination.milestoneKey, destination.subsectionKey)
           }}
         >
-          <ChevronRight />
+          <ChevronRight className="rtl:-scale-x-100" />
         </Button>
       </ButtonGroup>
       {editing ? (

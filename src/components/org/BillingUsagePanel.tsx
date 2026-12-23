@@ -51,10 +51,10 @@ export function BillingUsagePanel({
       title={t("billing.usage.aiWords")}
       description={
         data.plan === "field"
-          ? "Field Plan allowance for this 4-week period"
+          ? t("billing.usage.fieldAllowance")
           : data.plan === "enterprise"
-            ? "Enterprise allowance across language lanes"
-            : "Explore allowance for this 4-week period"
+            ? t("billing.usage.enterpriseAllowance")
+            : t("billing.usage.exploreAllowance")
       }
       action={
         <Link to={orgSettingsPath(orgId, "billing")} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>

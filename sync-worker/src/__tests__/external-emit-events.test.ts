@@ -317,6 +317,22 @@ describe('EmitEvents — validation + floors', () => {
 })
 
 describe('EmitEvents — commit', () => {
+  // Withdrawing an approval is what lets an agent write over the cell next, so
+  // an act-mode token must not be able to do it alone.
+  it('cell.unvalidate waits for a person even in act mode', async () => {
+    const env = makeEnv(tdb.db)
+    await seedTargetCommit(tdb, 'cell-1', 'tgt-evt-1')
+    const maintainer = await memberToken(tdb, 600)
+    const { body: prep } = await prepare(env, maintainer.token, [
+      { kind: 'comment.create', fileId: FILE, cellId: 'cell-1', payload: { body: 'hi' } },
+      { kind: 'cell.unvalidate', fileId: FILE, cellId: 'cell-1' },
+    ], { autonomyMode: 'act' })
+    expect(prep.changeset.autonomyMode).toBe('ask')
+    const { res, body } = await commit(env, maintainer.token, prep.changeset.id)
+    expect(res.status).toBe(428)
+    expect(body.error.code).toBe('confirmation_required')
+  })
+
   it('comment + waive land through the perimeter with app-side projections and provenance', async () => {
     const env = makeEnv(tdb.db)
     const contributor = await memberToken(tdb, 400)

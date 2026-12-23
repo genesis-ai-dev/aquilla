@@ -178,7 +178,7 @@ export function AccessFolderTree({
               onClick={() => toggle(key)}
               data-testid="folder-toggle"
             >
-              <ChevronRight className={cn("transition-transform", !isCollapsed && "rotate-90")} aria-hidden />
+              <ChevronRight className={cn("transition-transform", !isCollapsed ? "rotate-90" : "rtl:rotate-180")} aria-hidden />
             </Button>
           ) : (
             <span className="size-6 shrink-0" aria-hidden />

@@ -13,7 +13,7 @@ import { LANE_DELIVERS, type LaneDelivers } from "@/lib/lanes/lane-delivers"
 import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
 import { cn } from "@/lib/utils"
 
-function laneDeliversLabel(delivers: LaneDelivers, t: TFunction): string {
+export function laneDeliversLabel(delivers: LaneDelivers, t: TFunction): string {
   switch (delivers) {
     case "audio":
       return t("projectSettings.languages.deliversAudio")
@@ -34,6 +34,8 @@ export interface LaneDeliversSelectProps {
   id?: string
   testId?: string
   className?: string
+  /** COMEANDSEE slice 2: the choices offered (a Dub: Audio, Text and audio). Default: all three. */
+  options?: readonly LaneDelivers[]
 }
 
 export function LaneDeliversSelect({
@@ -44,13 +46,14 @@ export function LaneDeliversSelect({
   id,
   testId,
   className,
+  options = LANE_DELIVERS,
 }: LaneDeliversSelectProps) {
   const t = useT()
   // `items` lets the trigger show the chosen label before the popup has ever
   // been opened (Base UI resolves it from mounted items otherwise), and a null
   // value, never undefined, keeps the control controlled while nothing is
   // chosen — see UpstreamLaneChoiceField.
-  const items = Object.fromEntries(LANE_DELIVERS.map((option) => [option, laneDeliversLabel(option, t)]))
+  const items = Object.fromEntries(options.map((option) => [option, laneDeliversLabel(option, t)]))
   return (
     <Select
       value={value}
@@ -75,7 +78,7 @@ export function LaneDeliversSelect({
         <SelectValue placeholder={t("projectSettings.languages.deliversChoose")} />
       </SelectTrigger>
       <SelectContent>
-        {LANE_DELIVERS.map((option) => (
+        {options.map((option) => (
           <SelectItem key={option} value={option}>
             {laneDeliversLabel(option, t)}
           </SelectItem>

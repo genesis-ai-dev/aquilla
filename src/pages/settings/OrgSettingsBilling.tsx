@@ -28,6 +28,7 @@ import { ORG_SETTINGS_SECTION_DESCRIPTIONS, ORG_SETTINGS_SECTION_TITLES } from "
 import { OrgSettingsDetailPage } from "./OrgSettingsDetailPage"
 import { useT } from "@/lib/i18n/I18nProvider"
 import type { MessageKey } from "@/lib/i18n/messages/en"
+import { errorText } from "@/lib/errors/user-error"
 
 function planLabelKey(plan: OrgBilling["plan"]): MessageKey {
   const resolved = normalizeBillingPlan(plan)
@@ -106,7 +107,7 @@ export function OrgSettingsBilling() {
       if (isTauriRuntime() && request.current === generation) setBusy(null)
     } catch (err) {
       if (request.current !== generation) return
-      setError(err instanceof Error ? err.message : t("billing.portal.startFailed"))
+      setError(errorText(err, t("billing.portal.startFailed")))
       setBusy(null)
     }
   }
@@ -114,8 +115,8 @@ export function OrgSettingsBilling() {
 
   return (
     <OrgSettingsDetailPage
-      title={ORG_SETTINGS_SECTION_TITLES.billing}
-      description={ORG_SETTINGS_SECTION_DESCRIPTIONS.billing}
+      title={t(ORG_SETTINGS_SECTION_TITLES.billing)}
+      description={t(ORG_SETTINGS_SECTION_DESCRIPTIONS.billing)}
     >
       {notice ? (
         <p className="text-sm text-muted-foreground" role="status">

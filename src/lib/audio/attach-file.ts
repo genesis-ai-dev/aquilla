@@ -22,8 +22,9 @@ import { injectOptimisticAudioAttachment, notifyAudioAttachmentsChanged } from "
 import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import { markProjectHasAudioDataSoon } from "@/lib/audio/project-audio-state"
 import { probeDurationMsSafe } from "@/lib/import"
-import { AUDIO_FILE_ACCEPT, AUDIO_FILE_EXT_SET, AUDIO_FORMATS_LABEL, UNPLAYABLE_AUDIO_EXTS } from "@/lib/audio/mime"
+import { AUDIO_FILE_ACCEPT, AUDIO_FILE_EXT_SET, UNPLAYABLE_AUDIO_EXTS } from "@/lib/audio/mime"
 import type { TelemetrySurface } from "@/lib/cell-telemetry"
+import { t } from "@/lib/i18n/standalone"
 import { recordTakeAdded } from "@/lib/history/take-steps"
 import { placeNewTake, placedFields, type TakePlace } from "@/lib/audio/new-take-place"
 
@@ -33,13 +34,6 @@ import { placeNewTake, placedFields, type TakePlace } from "@/lib/audio/new-take
  *  wrong MIME, the case the extension list exists for) could not be picked at
  *  all, though `validateAudioFile` and playback both handle it. */
 export const ACCEPT = AUDIO_FILE_ACCEPT
-
-/** Decision 2026-08-05: audio work is blocked UP FRONT while offline instead
- *  of failing mid-flow with a raw fetch error. One copy of the message, used
- *  by every gate — the recording modal imports this rather than keeping the
- *  local duplicate it used to have. */
-export const OFFLINE_MESSAGE =
-  "You're offline — recordings can't be saved without a connection. Reconnect and try again."
 
 // 100 MB. Nothing in this path has a progress UI — no bar, no byte counter —
 // so an oversized pick is an unexplained multi-minute freeze covering both the
@@ -91,15 +85,14 @@ export function validateAudioFile(file: File): string | null {
   // (bulk-upload/match.ts `UNPLAYABLE_AUDIO_EXTS`, reason `unplayableFormat`),
   // and its comment claimed this path did too; AQU-1922 makes that true.
   if (UNPLAYABLE_AUDIO_EXTS.has(ext)) {
-    return `A .${ext} file can't be played in a browser — convert it to ${AUDIO_FORMATS_LABEL} first.`
+    return t("audio.attach.unplayable", { extension: `.${ext}` })
   }
   const declaredAudio = file.type.toLowerCase().startsWith("audio/")
   if (!declaredAudio && !AUDIO_FILE_EXT_SET.has(ext)) {
-    return `That doesn't look like an audio file — pick a ${AUDIO_FORMATS_LABEL}.`
+    return t("audio.attach.notAudio")
   }
   if (file.size > MAX_ATTACH_BYTES) {
-    return `That file is ${mb(file.size)} MB — the limit is ${mb(MAX_ATTACH_BYTES)} MB. ` +
-      "Pick a clip of just this line, or trim it first."
+    return t("audio.attach.tooLarge", { size: mb(file.size), limit: mb(MAX_ATTACH_BYTES) })
   }
   return null
 }
@@ -166,8 +159,9 @@ export async function attachAudioFileToCell(args: AttachAudioFileArgs): Promise<
   // the outbox carries JSON events only and the bytes go straight to R2 by
   // fetch — so offline is three doomed retries ending in a raw
   // "TypeError: Failed to fetch". One clear sentence instead.
-  if (!navigator.onLine) throw new Error(OFFLINE_MESSAGE)
-  if (!session?.jwt) throw new Error("Sign in to upload recordings")
+  // Decision 2026-08-05: every audio gate says it with this one message.
+  if (!navigator.onLine) throw new Error(t("audio.recordingModal.offlineMessage"))
+  if (!session?.jwt) throw new Error(t("audio.attach.signIn"))
 
   const invalid = validateAudioFile(file)
   if (invalid) throw new Error(invalid)

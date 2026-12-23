@@ -22,6 +22,7 @@ import { counts, readValidationCount, readValidationCountAudio, BOOK_INDEX } fro
 import { readCountStructuralCells } from './structural-cells'
 import { resolveCorpusMarker } from './corpus-marker'
 import { readLaneTag } from '../../../db/shared/lane-ref'
+import { fileMetaDelivers, type LaneDelivers } from '../../../src/lib/lanes/lane-delivers'
 import {
   readPlanUnitsSql,
   planUnitExistsStmt,
@@ -71,6 +72,12 @@ export interface PlanUnit {
    * language counts as done. Read off the unit's own rows.
    */
   bothValidatedCount: number
+  /**
+   * Question 276: the file's own Delivers (files.meta, file.delivers.set),
+   * which the board counts the file by over its language's. Null when it
+   * follows the language.
+   */
+  delivers: LaneDelivers | null
   lastEditAt: number | null
   targetDate: string | null
   doneAt: number | null
@@ -162,6 +169,7 @@ function toUnit(
     // one path for both shapes.
     audioTotalCount: row.audio_total_count == null ? null : Number(row.audio_total_count),
     bothValidatedCount: c.bothValidatedCount ?? 0,
+    delivers: fileMetaDelivers(row.file_meta),
     lastEditAt: row.last_edit_at == null ? null : Number(row.last_edit_at),
     targetDate: row.target_date ?? null,
     doneAt: row.done_at == null ? null : Number(row.done_at),

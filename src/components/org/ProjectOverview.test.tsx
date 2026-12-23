@@ -3304,11 +3304,11 @@ describe("plan board on the overview", () => {
     renderOverview()
     // The arrow is its own span (it mirrors under RTL), so match the whole line.
     const pair = await screen.findByText((_, el) =>
-      el?.tagName === "P" && /^English\s*→\s*Spanish$/.test(el.textContent?.trim() ?? ""),
+      el?.tagName === "P" && /^English\s*→\s*Spanish, French$/.test(el.textContent?.trim() ?? ""),
     )
     // Without isolation the names stay left to right around the mirrored
     // arrow, and an Arabic reader sees the pair backwards.
-    expect([...pair.querySelectorAll("bdi")].map((el) => el.textContent)).toEqual(["English", "Spanish"])
+    expect([...pair.querySelectorAll("bdi")].map((el) => el.textContent)).toEqual(["English", "Spanish, French"])
   })
 
   it("summarises how many units are done without naming the unit", async () => {

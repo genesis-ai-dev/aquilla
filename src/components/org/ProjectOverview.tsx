@@ -1607,6 +1607,10 @@ export function ProjectOverview() {
     : audio ? portfolioTextMeasure(audio) : { total: 0, started: 0, done: 0, headline: 0 }
   const tileTranslatedPct = activeLane ? laneTranslatedPct(activeLane) : audio ? translatedPct(audio) : 0
   const tileValidatedPct = activeLane ? laneValidatedPct(activeLane) : audio ? textValidatedPct(audio) : 0
+  // A Text and audio language's line is done when both halves are, which reads
+  // lower than the "Text validated" and "Audio validated" beside it.
+  const validatedNeedsBoth = (activeLane ? [activeLane] : (audio?.lanes ?? []))
+    .some((lane) => lane.role !== "source" && lane.delivers === "text_and_audio")
   const CROSS_LANE_TOOLTIP = t("org.projectOverview.crossLaneTooltip")
   // AQU-1951: audio follows the language tab as text does. Each take belongs
   // to a language (AQU-1591), so the lane's own recordings replace the
@@ -1784,11 +1788,15 @@ export function ProjectOverview() {
   // AQU-1977: both sides come off the lane rows (AQU-1593). The project-level
   // keys are retired — empty on a project made since AQU-1594, a stale
   // snapshot on an older one — so the pair read nothing or an old language.
-  // The target is the language the plan opens on.
+  // Every language that is not archived, in its own order: naming one alone
+  // read as if the others were not there.
   const sourceLaneRow = (project?.lanes ?? []).find((lane) => lane.role === "source")
   const sourceLanguageLabel =
     (sourceLaneRow ? laneRowLabel(sourceLaneRow) : null) || project?.sourceLanguage || null
   const targetLanguageLabel =
+    format.list(
+      targetLaneRows.filter((lane) => !lane.archivedAt).map((lane) => laneRowLabel(lane)).filter((name) => name != null),
+    ) ||
     (targetLaneRows.length > 0 ? laneLabelForTag(defaultPlanLane, targetLaneRows) : null) ||
     project?.targetLanguage ||
     null
@@ -2399,7 +2407,12 @@ export function ProjectOverview() {
                           />
                         )}
                         {statVisible("validated") && (
-                          <StatTile label={t("org.orgHome.table.validatedHeaderLabel")} pct={tileValidatedPct} tone="textValidated" />
+                          <StatTile
+                            label={t("org.orgHome.table.validatedHeaderLabel")}
+                            pct={tileValidatedPct}
+                            tone="textValidated"
+                            tooltip={validatedNeedsBoth ? t("org.projectOverview.validatedBothTooltip") : undefined}
+                          />
                         )}
                       </>
                     )}

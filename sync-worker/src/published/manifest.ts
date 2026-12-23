@@ -15,6 +15,7 @@ export interface Scope {
   project_id: string
   lane_id: string
   selection: string[] | null
+  approved_only: boolean
 }
 
 export interface Passage { book: string; chapter: number }
@@ -33,16 +34,19 @@ export async function manifest(
   read: (fileId: string, passage?: Passage) => Promise<PublishedLine[]>,
   passage?: Passage,
 ) {
+  const index = scope.approved_only ? "published_approved_book_index" : "published_book_index"
+  // Changing how many approvals a verse needs moves approved_count but writes
+  // no event, so approved links watch the count as well.
   const { results } = await db.prepare(`WITH eligible AS (
       SELECT f.id, f.name, concat_ws(':', f.event_id, f.head_revision_n, f.last_edit_at, COALESCE((
         SELECT max(e.server_seq) FROM events e
         WHERE e.project_id = f.project_id AND e.file_id = f.id
-      ), 0)) AS revision
+      ), 0)${scope.approved_only ? ", f.approved_count" : ""}) AS revision
       FROM files f WHERE f.project_id = ? AND ${countedFileSql("f")}
         AND (f.source_virtual OR ${scriptureFile} OR NOT ?::boolean)
         AND (?::boolean OR f.id IN (SELECT jsonb_array_elements_text(?::text::jsonb)))
     )
-    SELECT f.*, i.books FROM eligible f LEFT JOIN published_book_index i
+    SELECT f.*, i.books FROM eligible f LEFT JOIN ${index} i
       ON i.file_id = f.id AND i.project_id = ? AND i.lane_id = ? AND i.revision = f.revision
     ORDER BY f.id`)
     .bind(scope.project_id, scope.selection === null, scope.selection === null, JSON.stringify(scope.selection ?? []),
@@ -51,15 +55,15 @@ export async function manifest(
   const files = new Map<string, string>()
   const pending: Entry[] = []
   for (const file of results) {
-    let index = file.books
-    if (!index) {
+    let toc = file.books
+    if (!toc) {
       const full = buildBooks(await read(file.id))
-      index = full.map(book => ({ ...book, chapters: book.chapters.map(ch => ({
+      toc = full.map(book => ({ ...book, chapters: book.chapters.map(ch => ({
         ...ch, content: [],
       })) }))
-      pending.push({ ...file, books: index })
+      pending.push({ ...file, books: toc })
     }
-    for (const book of index) {
+    for (const book of toc) {
       if (!book.chapters.some(ch => ch.numberOfVerses)) continue
       const merged = books.get(book.id) ?? { ...book, chapters: [] }
       for (const chapter of book.chapters) {
@@ -74,7 +78,7 @@ export async function manifest(
     }
   }
   if (pending.length) {
-    await db.prepare(`INSERT INTO published_book_index
+    await db.prepare(`INSERT INTO ${index}
       (project_id, lane_id, file_id, revision, books)
       SELECT ?, ?, x.id, x.revision, x.books FROM jsonb_to_recordset(?::text::jsonb)
         AS x(id text, revision text, books jsonb)
@@ -94,5 +98,5 @@ export async function manifest(
     if (chapter?.numberOfVerses) current[at] = chapter
     else current.splice(at, 1)
   }
-  return { books: ordered.filter(b => b.chapters.length), files: results, lines, fileId }
+  return { books: ordered.filter(b => b.chapters.length), files: results, served: [...new Set(files.values())], lines, fileId }
 }

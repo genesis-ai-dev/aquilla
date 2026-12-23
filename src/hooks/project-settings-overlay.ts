@@ -150,6 +150,7 @@ export function overlaySettings(
   )
   // AQU-1688: quotation marks enable Bible data checks in the workspace.
   assign("languageProfile", settings.languageProfile)
+  assign("knowledgeBaseEnabled", settings.knowledgeBaseEnabled)
   // AQU-1699: must reach the workspace, or the name and clusivity checks never
   // see the project's render.* and clusivity.* decisions.
   assign("projectFacts", settings.projectFacts)

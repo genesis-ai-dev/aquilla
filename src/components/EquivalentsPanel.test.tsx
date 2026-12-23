@@ -1,5 +1,6 @@
 // Every catalog, synchronously: this file asserts translated text (AQU-1991).
 import "@/test-utils/all-catalogs"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -68,7 +69,7 @@ describe("EquivalentsPanel", () => {
     renderPanel("ar")
 
     expect(
-      screen.getByText((text) => text.replaceAll("\u200e", "") === "ثقة 67%"),
+      screen.getByText((text) => stripBidiIsolates(text).replaceAll("\u200e", "") === "ثقة 67%"),
     ).toBeInTheDocument()
   })
 

@@ -9,6 +9,7 @@ import { formatScopePath } from "@/lib/access/scope-path"
 import type { SelfAccount } from "@/lib/access/give-access"
 import type { PlaceGrantability } from "@/lib/access/grant-rules"
 import type { AccessChainEntry, ScopeRef } from "@/lib/access/types"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import type { TFunction } from "@/lib/i18n/I18nProvider"
 import { originLabel, roleLabel } from "@/components/access/labels"
 import { neutralizeFormulaLeader } from "@/lib/export/exporters/csv-safety"
@@ -100,7 +101,7 @@ export function orgAccessCsv(t: TFunction, people: OrgAccessPerson[]): string {
       p.displayName,
       formatScopePath(g.scopePath),
       roleLabel(t, g.roleLevel),
-      originLabel(t, g.origin),
+      stripBidiIsolates(originLabel(t, g.origin)),
       g.grantedBy ?? "",
       g.grantedAt ?? "",
     ]),

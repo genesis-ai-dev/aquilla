@@ -111,6 +111,20 @@ describe("formatMB / formatBytesProgress", () => {
     expect(formatBytesProgress(12.4 * MB, 40 * MB, "en")).toBe("12.4 / 40.0 MB (31%)")
     expect(formatBytesProgress(12.4 * MB, undefined, "en")).toBe("12.4 MB")
   })
+
+  // AQU-3025: loose in an Arabic line, the unit leaves its number and the two
+  // amounts swap sides. The whole readout is one isolate, not one per amount.
+  it.each(["ar", "ur"])("comes back as one isolated run in %s", (locale) => {
+    const MB = 1024 * 1024
+    for (const size of [
+      formatBytesProgress(12.4 * MB, 40 * MB, locale),
+      formatMB(40 * MB, locale),
+      formatByteLimit(2 * 1024 * MB, locale),
+      formatFileSize(200 * 1024, locale),
+    ]) {
+      expect(size).toMatch(/^\u2068[^\u2068\u2069]+\u2069$/)
+    }
+  })
 })
 
 describe("formatByteLimit", () => {

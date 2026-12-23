@@ -225,6 +225,7 @@ import {
 import { dragSelectionIndex, idsForDrag } from "@/lib/editor/selection-drag-index"
 import { claimsCellSelectAll } from "@/lib/editor/select-all-key"
 import { idsForSelectAll } from "@/lib/editor/select-all-ids"
+import { takeDisplayName } from "@/lib/audio/take-groups"
 import { ttsStatusKey, useTtsStatus } from "@/lib/audio/tts"
 import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { Input } from "@/components/ui/input"
@@ -9239,6 +9240,7 @@ function EditorRow({
     // in the cue sibling, but the tracks are the timeline's.
     (_owner, slot) =>
       takeTrackName({ files: project.files, fileId: cell.fileId, slot }) ?? t("editor.recordingTab.addedTrack"),
+    (label) => takeDisplayName(label, t),
   )
   // AQU-490: the audio twin of emitValidationChange above. The vote itself is
   // shared across languages. AQU-1462 stamps the lane the member is in so an

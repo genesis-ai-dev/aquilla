@@ -383,11 +383,11 @@ export function CellTtsButton({
           setTtsStatus(statusKey, { kind: "idle" })
           return
         }
-        // AQU-510: AQU-891's categoriser turns a raw provider payload into a
-        // localized, actionable sentence.
+        // Raw, as every other writer of this status leaves it: whoever shows it
+        // categorizes it, once (AQU-3025).
         setTtsStatus(statusKey, {
           kind: "error",
-          message: categorizeAiError(e instanceof Error ? e.message : String(e)).body,
+          message: categorizeAiError(e instanceof Error ? e.message : String(e)).raw,
         })
         return
       }
@@ -475,8 +475,10 @@ export function CellTtsButton({
           ? t("audio.tts.synthesizing")
           : name
   // An explanation of an enabled button: behind an (i) beside it, on a click.
+  // AQU-510: AQU-891's categoriser turns a raw provider payload into a
+  // localized, actionable sentence.
   const note = isError
-    ? t("audio.tts.failedTooltip", { reason: status.kind === "error" ? status.message : "" })
+    ? t("audio.tts.failedTooltip", { reason: status.kind === "error" ? categorizeAiError(status.message).body : "" })
     : offlineGate.kind === "previewOnly" && !playableAttachId && !isLoadingModel && !isSynthesizing && !isPlaying
       ? t("audio.tts.offlinePreviewOnly")
       : null

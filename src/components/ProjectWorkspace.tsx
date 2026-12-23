@@ -17143,7 +17143,7 @@ export function ProjectWorkspace() {
       }
       // Speaking and cloning both write their failure to the line's voice status.
       const status = getTtsStatus(ttsStatusKey(cellId))
-      return status.kind === "error" && status.message ? status.message : undefined
+      return status.kind === "error" && status.message ? categorizeAiError(status.message).body : undefined
     },
   }), [handleCompleteSingle, handleRegenerateTimelineVoice, handleChangeTimelineVoice, tts.laneSettings, t])
   const loadInspectedTake = useCallback(async (att: CodexCellAttachment): Promise<Blob> => {

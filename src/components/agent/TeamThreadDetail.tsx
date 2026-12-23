@@ -151,7 +151,7 @@ function RoutineUpdates({
           aria-expanded={open}
           aria-controls={open ? contentId : undefined}
         >
-          <ChevronRight aria-hidden data-icon="inline-start" className={cn(open && "rotate-90")} />
+          <ChevronRight aria-hidden data-icon="inline-start" className={cn(open ? "rotate-90" : "rtl:rotate-180")} />
           <span className="text-xs text-muted-foreground">
             {t(open ? "agent.team.hideActivityUpdates" : "agent.team.showActivityUpdates", {
               count: messages.length,
@@ -285,7 +285,7 @@ function PassageSection({ section, wiring, findings, checksHref }: {
             aria-expanded={open}
             aria-controls={open ? contentId : undefined}
           >
-            <ChevronRight aria-hidden data-icon="inline-start" className={cn(open && "rotate-90")} />
+            <ChevronRight aria-hidden data-icon="inline-start" className={cn(open ? "rotate-90" : "rtl:rotate-180")} />
             <span className="truncate text-xs text-muted-foreground">
               {t("agent.pr.passageSummary", { span: section.spanLabel ?? "", count: section.drafts })}
             </span>

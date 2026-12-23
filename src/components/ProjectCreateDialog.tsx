@@ -775,13 +775,13 @@ export function ProjectCreateDialog({ onCreated, orgId, linkableProjects: suppli
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="-ml-1 shrink-0"
+              className="-ms-1 shrink-0"
               aria-label={t("common.back")}
               onClick={() => dispatch({ type: "back" })}
               disabled={locked}
               data-testid="project-create-back"
             >
-              <ArrowLeft className="size-4" />
+              <ArrowLeft className="size-4 rtl:-scale-x-100" />
             </Button>
           )}
           <DialogTitle>

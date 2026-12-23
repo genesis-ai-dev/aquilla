@@ -37,7 +37,7 @@ export function PermissionLockHint({
   const link = onView ? (
     <Button type="button" variant="ghost" size="xs" className={actionClassName} onClick={onView}>
       {linkLabel}
-      <ArrowRight data-icon="inline-end" aria-hidden />
+      <ArrowRight data-icon="inline-end" aria-hidden className="rtl:-scale-x-100" />
     </Button>
   ) : href ? (
     <Button

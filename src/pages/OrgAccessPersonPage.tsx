@@ -155,7 +155,7 @@ export function OrgAccessPersonPage() {
         <Page size="full">
           <div className="flex min-w-0 flex-col gap-4">
             <Link to={`${accessPath}?lens=people`} className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:underline">
-              <ArrowLeft className="size-4" aria-hidden />
+              <ArrowLeft className="size-4 rtl:-scale-x-100" aria-hidden />
               {t("org.access.person.back")}
             </Link>
             {main}

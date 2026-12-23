@@ -144,7 +144,7 @@ function useOrgSummaryColumns(): ColumnDef<OrgPortfolioSummary>[] {
         ),
         meta: { align: "right", className: "w-[5.5rem]" },
         cell: ({ row }) => (
-          <div className="text-right tabular-nums">{row.original.projectCount}</div>
+          <div className="text-end tabular-nums">{row.original.projectCount}</div>
         ),
       },
     ],

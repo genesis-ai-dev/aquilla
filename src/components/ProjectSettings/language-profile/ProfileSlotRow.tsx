@@ -81,7 +81,7 @@ export function ProfileSlotRow<D>(props: ProfileSlotRowProps<D>) {
             type="button"
             aria-expanded={open}
             aria-controls={contentId}
-            className="flex w-full items-center justify-between gap-3 text-left text-sm"
+            className="flex w-full items-center justify-between gap-3 text-start text-sm"
           >
             <span className="font-medium">{props.title}</span>
             <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">

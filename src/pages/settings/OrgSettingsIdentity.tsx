@@ -261,7 +261,7 @@ export function OrgSettingsIdentity() {
                   name={orgName || t("org.createDialog.nameLabel")}
                   size="lg"
                   imageSrc={orgImageSrc(activeOrg?.imageUrl)}
-                  className="mr-1"
+                  className="me-1"
                 />
                 {canEdit ? (
                   <>

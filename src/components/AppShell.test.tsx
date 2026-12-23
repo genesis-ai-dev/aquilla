@@ -450,7 +450,7 @@ describe("AppShell mobile sidebar sheet", () => {
     renderShell(<div data-testid="content">hello</div>)
     expect(screen.getByTestId("sidebar")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Open sidebar" })).not.toBeInTheDocument()
-    expect(document.querySelector('[data-slot="app-shell-header-body"]')).not.toHaveClass("-ml-2")
+    expect(document.querySelector('[data-slot="app-shell-header-body"]')).not.toHaveClass("-ms-2")
   })
 
   it("opens the org sidebar in a left sheet from a PanelLeft control beside the header", async () => {
@@ -464,7 +464,7 @@ describe("AppShell mobile sidebar sheet", () => {
     const header = trigger.closest('[data-slot="app-shell-header"]')
     expect(header).not.toBeNull()
     expect(header?.querySelector('[data-slot="app-shell-sidebar-trigger"]')).toContainElement(trigger)
-    expect(header?.querySelector('[data-slot="app-shell-header-body"]')).toHaveClass("-ml-2")
+    expect(header?.querySelector('[data-slot="app-shell-header-body"]')).toHaveClass("-ms-2")
     expect(header?.textContent).toMatch(/header/)
 
     await userEvent.click(trigger)

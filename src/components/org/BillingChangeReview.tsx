@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { ChangeArrow } from '@/components/ui/change-arrow'
 import { useT } from '@/lib/i18n/I18nProvider'
 import { RichMessage } from '@/lib/i18n/RichMessage'
 import { billingOfferLabels } from '../../../db/shared/billing-offers'
@@ -38,7 +39,7 @@ export function BillingChangeReview({ jwt, orgId, selection, onDismiss }: {
       </>}
       {review && <>
         <p>{t('billing.review.workspaceLabel')} <strong>{review.workspace.name ?? t('billing.review.currentWorkspace')}</strong></p>
-        <p>{billingOfferLabels[review.currentOffer]} → <strong>{review.target.label}</strong></p>
+        <p>{billingOfferLabels[review.currentOffer]} <ChangeArrow /> <strong>{review.target.label}</strong></p>
         <p>{t(review.target.interval === 'year' ? 'billing.review.annual' : 'billing.review.monthly', { amount: money(review.target.totalAmount) })}</p>
         {review.direction === 'upgrade' ? <>
           <p><RichMessage k="billing.change.dueNow" values={{ amount: <strong>{money(review.amountDueNow)}</strong> }} /></p>

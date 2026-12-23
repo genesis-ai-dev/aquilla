@@ -176,7 +176,7 @@ export function RecordingImportChoiceDialog({
               <DialogTitle className="flex min-w-0 items-center gap-2">
                 <Button variant="ghost" size="icon-sm" className="-ms-2" aria-label={t("common.back")}
                   onClick={() => setStep("choose")} disabled={busy}>
-                  <ArrowLeft />
+                  <ArrowLeft className="rtl:-scale-x-100" />
                 </Button>
                 <span className="min-w-0 truncate">{many
                   ? t("importExport.recordingChoice.costTitleMany", { count: files.length })

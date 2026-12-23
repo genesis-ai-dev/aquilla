@@ -77,7 +77,7 @@ function InspectorSection({ title, children }: { title: string; children: ReactN
         aria-expanded={open}
         className="flex items-center gap-1 rounded-md px-1 py-1 text-start text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
       >
-        <ChevronRight className={cn("h-3 w-3 shrink-0", open && "rotate-90")} />
+        <ChevronRight className={cn("h-3 w-3 shrink-0", open ? "rotate-90" : "rtl:rotate-180")} />
         {title}
       </button>
       {open && <div className="ps-4 pt-0.5">{children}</div>}

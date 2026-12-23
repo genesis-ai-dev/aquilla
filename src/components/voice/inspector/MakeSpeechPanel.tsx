@@ -243,7 +243,7 @@ export function MakeSpeechPanel({
     <div ref={panelRef} className="flex h-full min-h-0 flex-col overflow-y-auto overflow-x-hidden" data-testid="make-speech-panel" data-showcase="voice.make-speech">
       <div className="flex items-center gap-2 border-b p-3">
         <Button type="button" variant="outline" size="icon-sm" aria-label={t("audio.inspector.backToVoices")} onClick={onBack}>
-          <ArrowLeft />
+          <ArrowLeft className="rtl:-scale-x-100" />
         </Button>
         <h2 className="text-sm font-semibold">{t("audio.makeSpeech.title")}</h2>
       </div>

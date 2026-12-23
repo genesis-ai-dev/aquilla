@@ -101,12 +101,12 @@ describe("Page", () => {
 describe("PageHeader", () => {
   it("insets the title by default so settings pages align with card text", () => {
     const { container } = render(<PageHeader title="Organization settings" />)
-    expect(container.firstElementChild).toHaveClass("pl-4")
+    expect(container.firstElementChild).toHaveClass("ps-4")
   })
 
   it("skips inset padding on table / list surfaces", () => {
     const { container } = render(<PageHeader title="Teams" inset={false} />)
-    expect(container.firstElementChild).not.toHaveClass("pl-4")
+    expect(container.firstElementChild).not.toHaveClass("ps-4")
   })
 
   it("keeps the section-stack gap below the title", () => {

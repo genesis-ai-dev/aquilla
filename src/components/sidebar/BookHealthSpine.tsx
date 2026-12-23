@@ -452,7 +452,7 @@ export function BookHealthSpine({
                 type="button"
                 data-testid="book-health-chapter-link"
                 aria-label={chapter.label}
-                className="block w-full py-1.5 pl-1 pr-5 text-left"
+                className="block w-full py-1.5 ps-1 pe-5 text-start"
                 onClick={() => onChapterClick(chapter.label)}
               >
                 <span className="flex min-w-0 items-baseline justify-between gap-2">
@@ -524,7 +524,7 @@ export function BookHealthSpine({
                 label={t("common.aboutAria", { name: chapter.label })}
                 testId="book-health-chapter-info"
                 side="right"
-                className="absolute right-0.5 top-1.5 text-muted-foreground/50 group-hover:text-muted-foreground"
+                className="absolute end-0.5 top-1.5 text-muted-foreground/50 group-hover:text-muted-foreground"
                 iconClassName="h-3 w-3"
               >
                 {chapterNote(chapter, visual, t)}
@@ -533,7 +533,7 @@ export function BookHealthSpine({
               {isLong && (
                 <button
                   type="button"
-                  className="mb-1 ml-1 rounded px-1 py-0.5 text-[9px] font-medium text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground"
+                  className="mb-1 ms-1 rounded px-1 py-0.5 text-[9px] font-medium text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground"
                   aria-expanded={isExpanded}
                   onClick={(event) => {
                     event.stopPropagation()
@@ -556,14 +556,14 @@ export function BookHealthSpine({
 
   if (!bookGroups) {
     return (
-      <div data-testid="book-health-spine" className={cn("py-1 pl-6 pr-1", className)}>
+      <div data-testid="book-health-spine" className={cn("py-1 ps-6 pe-1", className)}>
         {chapters.map(renderChapter)}
       </div>
     )
   }
 
   return (
-    <div data-testid="book-health-spine" className={cn("py-1 pl-6 pr-1", className)}>
+    <div data-testid="book-health-spine" className={cn("py-1 ps-6 pe-1", className)}>
       {bookGroups.map((group) => {
         const isCollapsed = collapsedBooks.has(group.id)
         return (

@@ -53,7 +53,7 @@ export function MemberAccessRow({
         {open ? (
           <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
         ) : (
-          <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+          <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground rtl:-scale-x-100" />
         )}
         <UsernameWithAvatar userId={userId} username={username} size="xs" nameClassName="text-xs" />
       </button>

@@ -100,7 +100,8 @@ function CrumbLink({ crumb }: { crumb: Crumb }) {
 function CrumbSeparator() {
   return (
     <BreadcrumbSeparator className="shrink-0">
-      <span className="inline-block text-muted-foreground rtl:-scale-x-100">›</span>
+      {/* No `rtl:` flip: the browser already mirrors this character. */}
+      <span className="inline-block text-muted-foreground">›</span>
     </BreadcrumbSeparator>
   )
 }

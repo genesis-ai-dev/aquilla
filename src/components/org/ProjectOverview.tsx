@@ -1884,7 +1884,7 @@ export function ProjectOverview() {
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h1 className="text-xl font-semibold leading-tight truncate">{project?.name}</h1>
+                      <h1 dir="auto" className="text-xl font-semibold leading-tight truncate">{project?.name}</h1>
                       {/* Compact status chip next to the title */}
                       <StatusChip status={projectStatus} />
                       {isTauriRuntime() && offlineStatus?.status === "ready" && (
@@ -2600,7 +2600,7 @@ export function ProjectOverview() {
                   {/* Closed while the project opens: the loading card would cut through it. */}
                   {planInspector && !planLgUp && !openPending && (
                     <Sheet open onOpenChange={(open) => { if (!open) setSelectedPlanUnitId(null) }}>
-                      <SheetContent side="right" className="w-full p-0 sm:max-w-md!">
+                      <SheetContent side="end" className="w-full p-0 sm:max-w-md!">
                         <SheetHeader className="sr-only">
                           <SheetTitle>
                             {t("org.projectOverview.plan.inspectorAria", {
@@ -2815,7 +2815,7 @@ export function ProjectOverview() {
                         >
                           {teamOpen
                             ? <ChevronDown className="size-3.5 shrink-0" aria-hidden />
-                            : <ChevronRight className="size-3.5 shrink-0" aria-hidden />}
+                            : <ChevronRight className="size-3.5 shrink-0 rtl:-scale-x-100" aria-hidden />}
                           {/* AQU-2479: "Team assignments", not "Team" — this card
                               lists open assignments, never the project's roster.
                               A project can have a full team through an attached
@@ -3087,7 +3087,7 @@ export function ProjectOverview() {
                         >
                           {membersOpen
                             ? <ChevronDown className="size-3.5 shrink-0" aria-hidden />
-                            : <ChevronRight className="size-3.5 shrink-0" aria-hidden />}
+                            : <ChevronRight className="size-3.5 shrink-0 rtl:-scale-x-100" aria-hidden />}
                           {t("editor.navTitle.members")}
                         </button>
                       </h2>

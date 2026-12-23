@@ -3729,7 +3729,7 @@ function ParatextChoice({
             <ul className="divide-y">
               {filtered.map((tr) => (
                 <li key={tr.id}>
-                  <button type="button" onClick={() => runTarget(tr)} className="flex w-full flex-col items-start px-3 py-2 text-left hover:bg-accent">
+                  <button type="button" onClick={() => runTarget(tr)} className="flex w-full flex-col items-start px-3 py-2 text-start hover:bg-accent">
                     <span className="text-sm">{tr.title}</span>
                     <span className="text-xs text-muted-foreground">{tr.languageNameInEnglish} · {tr.id}</span>
                   </button>
@@ -3808,7 +3808,7 @@ function ParatextChoice({
                     <button
                       type="button"
                       onClick={() => setExpandedBook(expanded ? null : key)}
-                      className="flex min-w-0 flex-1 items-baseline gap-2 text-left"
+                      className="flex min-w-0 flex-1 items-baseline gap-2 text-start"
                       aria-label={t("importExport.paratext.showParsedCellsAriaLabel")}
                     >
                       <span className={`truncate text-sm ${included ? "" : "text-muted-foreground line-through"}`}>{b.book.displayName}</span>
@@ -3829,7 +3829,7 @@ function ParatextChoice({
                     </div>
                   )}
                   {expanded && (
-                    <ul className="space-y-1 px-3 pb-2 pl-9">
+                    <ul className="space-y-1 px-3 pb-2 ps-9">
                       {b.strings.slice(0, 4).map((s) => (
                         <li key={s.id} className="truncate text-xs text-muted-foreground">
                           {/* AQU-580: Paratext books are raw USFM — strip the
@@ -3855,11 +3855,11 @@ function ParatextChoice({
       )}
       <p className="text-xs text-muted-foreground">{t("importExport.paratext.howToBringIn")}</p>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <button type="button" onClick={runSource} disabled={!plan || includedBooks.length === 0} className="rounded-lg border p-3 text-left transition-colors hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50">
+        <button type="button" onClick={runSource} disabled={!plan || includedBooks.length === 0} className="rounded-lg border p-3 text-start transition-colors hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50">
           <p className="text-sm font-medium">{t("importExport.paratext.sourceTextTitle")}</p>
           <p className="mt-1 text-xs text-muted-foreground">{t("importExport.paratext.sourceTextDescription")}</p>
         </button>
-        <button type="button" onClick={startTarget} disabled={!plan || includedBooks.length === 0} className="rounded-lg border p-3 text-left transition-colors hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50">
+        <button type="button" onClick={startTarget} disabled={!plan || includedBooks.length === 0} className="rounded-lg border p-3 text-start transition-colors hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50">
           <p className="text-sm font-medium">{t("importExport.paratext.translationInProgressTitle")}</p>
           <p className="mt-1 text-xs text-muted-foreground">{t("importExport.paratext.translationInProgressDescription")}</p>
         </button>
@@ -4149,7 +4149,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
                     disabled={importing}
                     onClick={() => setSelected(tr)}
                     className={cn(
-                      "flex w-full flex-col items-start gap-0.5 px-3 py-2 text-left text-sm transition-colors hover:bg-accent",
+                      "flex w-full flex-col items-start gap-0.5 px-3 py-2 text-start text-sm transition-colors hover:bg-accent",
                       isSelected && "bg-accent"
                     )}
                   >
@@ -4429,7 +4429,7 @@ function HelloaoPanel({ projectId, username, sourceLanguage, targetLanguage, get
                   { value: "NT", label: t("importExport.helloao.presetNewTestament"), disabled: importing },
                 ]}
               />
-              <span className="ml-auto text-xs text-muted-foreground">
+              <span className="ms-auto text-xs text-muted-foreground">
                 {t("importExport.helloao.booksSelected", { checked: checkedBooks.size, total: books.length })}
               </span>
               <button
@@ -4551,7 +4551,7 @@ function HelloaoPanel({ projectId, username, sourceLanguage, targetLanguage, get
                 <button
                   type="button"
                   onClick={() => handleSelect(tr)}
-                  className="flex w-full flex-col items-start gap-0.5 px-3 py-2 text-left text-sm transition-colors hover:bg-accent"
+                  className="flex w-full flex-col items-start gap-0.5 px-3 py-2 text-start text-sm transition-colors hover:bg-accent"
                 >
                   <div className="flex w-full items-center justify-between gap-2">
                     <span className="font-medium">{tr.englishName || tr.name}</span>
@@ -5470,9 +5470,9 @@ function ImportDialogBackButton({
       disabled={disabled}
       onClick={onClick}
       aria-label={label}
-      className="-ml-2"
+      className="-ms-2"
     >
-      <ArrowLeft />
+      <ArrowLeft className="rtl:-scale-x-100" />
     </Button>
   )
 }

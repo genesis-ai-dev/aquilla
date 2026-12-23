@@ -83,7 +83,7 @@ export function YouTubeImportPanel({ ctx, onImported, mediaDisabledReason = null
     reset()
     try {
       if (source === "media") {
-        if (mediaDisabledReason) throw new Error(mediaDisabledReason)
+        if (mediaDisabledReason) throw new LocalizedError(mediaDisabledReason)
         if (!media) throw new Error("Choose your original audio or video.")
         const fileType = detectFileType(media.name)
         if (!fileType || !isMediaFileType(fileType)) {
@@ -91,7 +91,7 @@ export function YouTubeImportPanel({ ctx, onImported, mediaDisabledReason = null
         }
         // AQU-1853: multipart upload handles anything over the single-request cap.
         if (media.size === 0) throw new LocalizedError(t("importExport.errors.emptyFile", { fileName: media.name }))
-        if (media.size > MAX_AUDIO_OBJECT_BYTES) throw new Error(mediaFileTooLargeMessage(media.name))
+        if (media.size > MAX_AUDIO_OBJECT_BYTES) throw new LocalizedError(mediaFileTooLargeMessage(media.name))
         const prepared = prepareYouTubePictureImport({ url, name: media.name })
         // AQU-2344 (review, Nov 9): Upload files' own guard. Looking for
         // captions holds the whole file in memory, so a film over the source

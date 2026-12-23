@@ -4407,7 +4407,7 @@ export function ProjectWorkspace() {
     // Work Review question 122: over the media limit, refused before the
     // whole-or-transcribe step; the card shows the sentence.
     const tooLarge = mediaOverLimitMessage([file])
-    if (tooLarge) throw new Error(tooLarge)
+    if (tooLarge) throw new LocalizedError(tooLarge)
     const mode = askAttachChoiceRef.current ? await askAttachChoiceRef.current(file) : "whole"
     if (mode === null) return
     const { lines, film } = await attachMediaFileToTimeline(file, {

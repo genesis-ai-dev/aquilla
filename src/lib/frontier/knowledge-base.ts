@@ -5,6 +5,7 @@ import { fetchWithTimeout, RequestTimeoutError, type FetchTimeoutOptions } from 
 import { MAX_KB_TEXT_CHARS } from "../../../db/shared/knowledge"
 import { MAX_DOCX_BYTES } from "../../../shared/docx-limit"
 import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 export type KnowledgeIndexStatus = "pending" | "ready" | "failed"
 
@@ -273,7 +274,7 @@ async function readPdfUploadText(file: File, onProgress?: (page: number, pages: 
   try {
     text = await readPdfText(await file.arrayBuffer(), { onProgress })
   } catch (err) {
-    throw new KnowledgeBaseReadError(err instanceof Error ? err.message : String(err), { cause: err })
+    throw new KnowledgeBaseReadError(errorText(err), { cause: err })
   }
   // Only the first MAX_KB_TEXT_CHARS are kept. The one character past the cap
   // lets the server see the text was longer and mark it truncated; without

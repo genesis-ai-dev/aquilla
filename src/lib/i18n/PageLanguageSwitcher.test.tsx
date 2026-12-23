@@ -22,6 +22,8 @@ const PAGES = import.meta.glob<string>(
     "/src/pages/ConnectAgent.tsx",
     "/src/pages/OAuthConsent.tsx",
     "/src/pages/ApproveChangeset/ApproveChangeset.tsx",
+    "/src/pages/BillingSelection.tsx",
+    "/src/pages/NotFound.tsx",
   ],
   { query: "?raw", import: "default", eager: true },
 )
@@ -31,7 +33,7 @@ afterEach(() => window.localStorage.clear())
 
 describe("PageLanguageSwitcher", () => {
   it("is on every page people open signed out or from a link", () => {
-    expect(Object.keys(PAGES)).toHaveLength(8)
+    expect(Object.keys(PAGES)).toHaveLength(10)
     for (const [path, source] of Object.entries(PAGES)) expect(source, path).toContain("<PageLanguageSwitcher />")
   })
 

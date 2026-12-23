@@ -1520,7 +1520,7 @@ export async function importTranslationNotes(
   if (strings.length === 0) {
     // AQU-2487 (browser pass, Nov 12): when the file name is why the rows have
     // no book, say so; the columns sentence sent people to the wrong place.
-    throw new Error(
+    throw new LocalizedError(
       fileNameBooks
         ? fileNameBooks.length > 1
           ? t("importExport.errors.tnFileNameHoldsBooks", {

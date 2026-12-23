@@ -604,7 +604,7 @@ export function OrgProjectsDataTable({
               data-testid="project-table-units-header"
             />
           ),
-          meta: { align: "right", className: embedded ? "w-[5rem] whitespace-nowrap" : "w-[5.25rem] whitespace-nowrap" },
+          meta: { align: "right", className: embedded ? "w-[5rem] whitespace-nowrap" : "w-[7rem] whitespace-nowrap" },
           cell: ({ row }) => {
             const p = row.original
             const total = p.unitsTotal ?? 0
@@ -695,7 +695,7 @@ export function OrgProjectsDataTable({
         id: "status",
         accessorFn: (p) => attentionRank(p, tableNow),
         header: ({ column }) => <DataTableColumnHeader column={column} wrap={!embedded} title={t("org.orgHome.projectsPanel.statusLabel")} />,
-        meta: { className: embedded ? "w-[6.75rem] whitespace-nowrap" : "w-[7.75rem] whitespace-nowrap" },
+        meta: { className: embedded ? "w-[6.75rem] whitespace-nowrap" : "w-[8.25rem] whitespace-nowrap" },
         cell: ({ row }) => {
           const p = row.original
           const reasons = portfolioAttentionReasons(p, tableNow)
@@ -727,12 +727,12 @@ export function OrgProjectsDataTable({
         // Opaque so cells scrolling sideways pass under it. A row with a note
         // or menu open is washed on the <tr>, not on its cells as hover is,
         // so the cell steps aside there or it shows as a white block.
-        meta: { className: "sticky end-0 md:end-10 z-[1] w-[6.75rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent", ...(embedded ? { hidden: true } : {}) },
+        meta: { className: "sticky end-0 md:end-10 z-[1] w-[7.5rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent", ...(embedded ? { hidden: true } : {}) },
         cell: ({ row }) => {
           const at = latestActivityAt(row.original)
           if (at == null) return <span className="text-muted-foreground">—</span>
           return (
-            <DateTooltip value={at} label={t("org.orgProjectsDataTable.updatedColumn")} className="text-muted-foreground">
+            <DateTooltip value={at} label={t("org.orgProjectsDataTable.updatedColumn")} className="block truncate text-muted-foreground">
               {projectUpdateLabel(at, tableNow, locale)}
             </DateTooltip>
           )
@@ -967,7 +967,7 @@ export function OrgProjectsDataTable({
         }
         // q328: with PM and Done hidden the table fits a narrow tablet, so it
         // drops its 48rem floor there (the name column takes what is left).
-        tableClassName={embedded ? undefined : narrowTable ? "w-full table-fixed" : "min-w-[48rem] table-fixed"}
+        tableClassName={embedded ? undefined : narrowTable ? "w-full table-fixed" : "min-w-[51.5rem] table-fixed"}
         dense
       />
       {assignTarget && assignProject && jwt && author != null && (

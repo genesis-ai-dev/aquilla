@@ -705,6 +705,11 @@ export const agent = defineNamespace({
     }),
     "agent.finding.needsYou": "Needs you",
     "agent.finding.advisory": "Advisory",
+    // AQU-3025: SuggestionBanner.tsx, one sentence instead of counts plus a tail.
+    "agent.rename.bibleBooks": plural({ one: "{count} Bible book", other: "{count} Bible books" }),
+    "agent.rename.episodes": plural({ one: "{count} episode", other: "{count} episodes" }),
+    "agent.rename.numberedFiles": plural({ one: "{count} numbered file", other: "{count} numbered files" }),
+    "agent.rename.banner": "{items} — apply friendly names?",
     // AQU-3025
     "agent.headline.targetEdit": plural({ one: "Change {count} translation", other: "Change {count} translations" }, "count"),
     "agent.headline.translationsAdded": plural({ one: "Add {count} translation", other: "Add {count} translations" }, "count"),
@@ -1752,6 +1757,22 @@ export const agent = defineNamespace({
       },
       "agent.finding.advisory": {
         description: "Badge on a draft whose findings are minor.",
+      },
+      "agent.rename.bibleBooks": {
+        description: "One item of the list inside '{items} — apply friendly names?'.",
+        placeholders: { count: "How many files are books of the Bible." },
+      },
+      "agent.rename.episodes": {
+        description: "One item of the list inside '{items} — apply friendly names?'.",
+        placeholders: { count: "How many files are episodes of a series." },
+      },
+      "agent.rename.numberedFiles": {
+        description: "One item of the list inside '{items} — apply friendly names?'.",
+        placeholders: { count: "How many files have a number in their name." },
+      },
+      "agent.rename.banner": {
+        description: "Question in the file list: the app offers to give files readable names.",
+        placeholders: { items: "A list of counts, already translated, e.g. '3 Bible books, 2 episodes'." },
       },
       // AQU-3025
       "agent.headline.targetEdit": { description: "Part of the headline on a card that asks a person to approve the AI agent's changes. Imperative.", placeholders: { count: "How many." } },

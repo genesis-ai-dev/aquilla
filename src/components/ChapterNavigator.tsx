@@ -196,6 +196,8 @@ export function milestoneMatchesSearch(item: MilestoneNavigationItem, query: str
   return `${item.label} ${item.shortLabel} ${item.description} ${
     item.subsections?.map((subsection) => subsection.label).join(" ") ?? ""
   } ${item.named?.map((named) => named.label).join(" ") ?? ""}`
+    // The bidi isolates around a range are not something anyone types.
+    .replace(/[\u2068\u2069]/g, "")
     .toLocaleLowerCase()
     .includes(normalizedQuery)
 }

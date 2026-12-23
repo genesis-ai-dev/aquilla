@@ -169,7 +169,12 @@ async function runWithPacker(
     throwIfAborted()
     // None of the ticked languages is one this project has: its files would come
     // out with no translation in them, so say so instead of writing them.
-    if (selection.lanes && selection.lanes.length > 0 && options.lanes.length === 0) {
+    // Original files belong to no language, so they are still written.
+    const noneOfItsLanguages = args.options.lanes.length > 0 && (selection.lanes?.length ?? 0) > 0 && options.lanes.length === 0
+    const laneNotes = noneOfItsLanguages && options.includeSourceDocs
+      ? ["none of the chosen languages is in this project, so only its original files were exported"]
+      : []
+    if (noneOfItsLanguages && !options.includeSourceDocs) {
       reports.push({
         projectId: selection.projectId,
         projectName: selection.projectName,
@@ -359,7 +364,7 @@ async function runWithPacker(
           for (const entry of cachedEntries) {
             pushOrgEntry(`${projectSlug}/${entry.path}`, entry.data)
           }
-          reports.push({ ...cached.report, fromCache: true, folder: projectSlug })
+          reports.push({ ...cached.report, errors: [...cached.report.errors, ...laneNotes], fromCache: true, folder: projectSlug })
           progress({
             phase: "zipping",
             projectName: selection.projectName,
@@ -426,7 +431,7 @@ async function runWithPacker(
           cachedAt: now().getTime(),
         })
       }
-      reports.push({ ...report, folder: projectSlug })
+      reports.push({ ...report, errors: [...report.errors, ...laneNotes], folder: projectSlug })
     } catch (err) {
       // Aborts cancel the whole run; anything else is a per-project failure
       // recorded in the manifest so the export completes with what succeeded.

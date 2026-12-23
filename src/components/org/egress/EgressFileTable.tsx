@@ -102,22 +102,20 @@ export function EgressFileTable({
         accessorKey: "fileType",
         header: ({ column }) => <DataTableColumnHeader column={column} title={t("fileDetails.type")} />,
         cell: ({ row }) => (
-          <span className="font-mono text-xs text-muted-foreground">
-            {row.original.fileType === "helloao" ? t("search.mode.bible") : row.original.fileType}
-          </span>
+          <span className="font-mono text-xs text-muted-foreground">{row.original.fileType}</span>
         ),
       },
       {
         id: "cells",
         accessorKey: "cellCount",
-        header: ({ column }) => <DataTableColumnHeader column={column} title={t("org.egress.column.cells")} />,
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("org.projectOverview.cellsSuffix")} />,
         meta: { align: "right" },
         cell: ({ row }) => <span className="tabular-nums">{row.original.cellCount}</span>,
       },
       {
         id: "lanes",
         enableSorting: false,
-        header: () => <span>{t("fileDetails.languages")}</span>,
+        header: () => <span>{t("org.egress.column.lanes")}</span>,
         cell: ({ row }) => (
           <div className="flex flex-wrap gap-1">
             {row.original.lanes.map((l) => (
@@ -131,10 +129,10 @@ export function EgressFileTable({
       {
         id: "audio",
         accessorFn: (r) => (r.hasAudio ? 1 : 0),
-        header: ({ column }) => <DataTableColumnHeader column={column} title={t("nav.lens.audio")} />,
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("nav.outbox.previewAudio")} />,
         cell: ({ row }) =>
           row.original.hasAudio ? (
-            <Badge variant="outline">{t("nav.lens.audio")}</Badge>
+            <Badge variant="outline">{t("nav.outbox.previewAudio")}</Badge>
           ) : (
             <span className="text-muted-foreground">—</span>
           ),

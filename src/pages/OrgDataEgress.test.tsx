@@ -350,16 +350,37 @@ describe("OrgDataEgress stale persisted lanes", () => {
     await waitFor(() => expect(getEgressPrefs(1)?.lanes).toEqual([""]))
   })
 
-  it("starts with every language ticked when the starting value is none of the org's", async () => {
+  const LANES = [{ lane: "", label: "Default" }, { lane: "ar-1", label: "Arabic" }, { lane: "Spanish", label: "Spanish" }]
+  const exported = async () => {
+    runOrgEgress.mockResolvedValue(okResult())
+    fireEvent.click(await screen.findByRole("button", { name: "Export 2 files" }))
+    await waitFor(() => expect(runOrgEgress).toHaveBeenCalled())
+    return (runOrgEgress.mock.calls[0][0] as RunOrgEgressArgs).options
+  }
+
+  it("exports every language until some are chosen, even where one project still uses the default one", async () => {
     useActiveOrg.mockReturnValue(orgContext())
-    useOrgEgressData.mockReturnValue({
-      ...egressData(ROWS),
-      laneOptions: [{ lane: "Arabic", label: "Arabic" }, { lane: "Spanish", label: "Spanish" }],
-    })
-
+    useOrgEgressData.mockReturnValue({ ...egressData(ROWS), laneOptions: LANES })
     renderPage()
+    expect((await exported()).lanes).toEqual(["", "ar-1", "Spanish"])
+    // Not saved as a choice: a language added later is exported too.
+    expect(getEgressPrefs(1)?.lanes).toBeUndefined()
+  })
 
-    await waitFor(() => expect(getEgressPrefs(1)?.lanes).toEqual(["Arabic", "Spanish"]))
+  it("drops the languages an older version saved by name, and keeps its other choices", async () => {
+    localStorage.setItem("aq.egress-prefs.v1", JSON.stringify({ 1: { ...DEFAULT_EGRESS_OPTIONS, lanes: ["Arabic", "Spanish"], includeSourceDocs: true } }))
+    useActiveOrg.mockReturnValue(orgContext())
+    useOrgEgressData.mockReturnValue({ ...egressData(ROWS), laneOptions: LANES })
+    renderPage()
+    expect(await exported()).toMatchObject({ lanes: ["", "ar-1", "Spanish"], includeSourceDocs: true })
+  })
+
+  it("keeps a choice of no language at all, for original files only", async () => {
+    setEgressPrefs(1, { ...DEFAULT_EGRESS_OPTIONS, lanes: [], includeSourceDocs: true })
+    useActiveOrg.mockReturnValue(orgContext())
+    useOrgEgressData.mockReturnValue({ ...egressData(ROWS), laneOptions: LANES })
+    renderPage()
+    expect((await exported()).lanes).toEqual([])
   })
 
   it("does NOT prune when the portfolio is unavailable (degraded lane list)", async () => {

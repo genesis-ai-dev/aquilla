@@ -117,16 +117,23 @@ function EgressBody({
   }, [data.loading, data.rows])
 
   const [options, setOptions] = useState<EgressOptions>(
-    () => getEgressPrefs(orgId) ?? DEFAULT_EGRESS_OPTIONS,
+    () => {
+      const saved = getEgressPrefs(orgId)
+      return { ...DEFAULT_EGRESS_OPTIONS, ...saved, lanes: saved?.lanes ?? DEFAULT_EGRESS_OPTIONS.lanes }
+    },
   )
+  // Until the person picks languages, every one is exported and none is saved,
+  // so a language added later is exported too.
+  const lanesChosenRef = useRef(getEgressPrefs(orgId)?.lanes !== undefined)
   // Persist outside the setState updater (updaters may be double-invoked).
   const optionsRef = useRef(options)
   optionsRef.current = options
   const updateOptions = useCallback(
     (patch: Partial<EgressOptions>) => {
       const next = { ...optionsRef.current, ...patch }
+      if (patch.lanes) lanesChosenRef.current = true
       setOptions(next)
-      setEgressPrefs(orgId, next)
+      setEgressPrefs(orgId, lanesChosenRef.current ? next : { ...next, lanes: undefined })
     },
     [orgId],
   )
@@ -134,14 +141,15 @@ function EgressBody({
   // Prune persisted lanes that no longer exist in the org (renamed/deleted
   // lanes would silently produce empty exports). Only against the FULL lane
   // list: when the portfolio failed, laneOptions is degraded (default lane
-  // only) and pruning would erase legitimate preferences. When none of them is
-  // a language of this organization (the starting value "" on projects that name
-  // theirs), every language starts ticked; unticking all of them is kept.
+  // only) and pruning would erase legitimate preferences. When none of the
+  // chosen languages is left, it is as if none had been chosen: every one is
+  // ticked. Unticking all of them by hand is kept.
   useEffect(() => {
     if (data.loading || data.portfolioUnavailable || data.laneOptions.length === 0) return
-    const valid = new Set(data.laneOptions.map((o) => o.lane))
-    const pruned = optionsRef.current.lanes.filter((l) => valid.has(l))
-    if (pruned.length !== optionsRef.current.lanes.length) updateOptions({ lanes: pruned.length > 0 ? pruned : data.laneOptions.map((o) => o.lane) })
+    const all = data.laneOptions.map((o) => o.lane)
+    const pruned = optionsRef.current.lanes.filter((l) => all.includes(l))
+    if (!lanesChosenRef.current) setOptions((o) => ({ ...o, lanes: all }))
+    else if (pruned.length !== optionsRef.current.lanes.length) updateOptions({ lanes: pruned.length > 0 ? pruned : all })
   }, [data.loading, data.portfolioUnavailable, data.laneOptions, updateOptions])
 
   const [run, setRun] = useState<EgressRunState>({ kind: "idle" })

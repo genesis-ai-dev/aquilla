@@ -134,6 +134,7 @@ export async function handleLinkSyncRequest(
       mirrorSync(AQUILLA_PG, projectId, {
         budgetMs: LINK_SYNC_INVOCATION_BUDGET_MS,
         readRevisionManifest: r2RevisionManifestReader(env.SNAPSHOTS),
+        snapshots: env.SNAPSHOTS,
       })
   }
 

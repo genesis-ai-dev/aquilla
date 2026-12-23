@@ -1,0 +1,1044 @@
+{
+  "locale": "am",
+  "rules": [
+    "Write formal, plain standard Amharic and address the user politely (ያስገቡ, መለያዎ). Never use አንተ, አንቺ or the ending -ህ for the user, and leave out እርስዎ when the verb already shows it.",
+    "Buttons and menu items take the polite imperative (ያስቀምጡ, ይሰርዙ, ይክፈቱ), even where shipped strings have አስቀምጡ or አስቀምጥ. Cancel is always ይቅር.",
+    "Headings, tabs and history entries are a noun or infinitive (ቅንብሮች, ማስመጣት).",
+    "In progress is በ + infinitive + ላይ… (በማስቀመጥ ላይ…). Done is ተቀምጧል. \"Could not X\" is infinitive + አልተቻለም። and \"X failed\" is infinitive + አልተሳካም.",
+    "End a full sentence with ። and no space before it, never with a Latin full stop. Labels and buttons take no end mark. The comma is ፣ and the colon after a label is ፦.",
+    "Use the quotes «…», the single character … and the digits 0-9.",
+    "Join የ, በ, ለ, ከ, ስለ and እንደ to the next word with no space, also before Latin words and placeholders (የAI, ከ{folder}). Never stack two of them.",
+    "The plural form \"one\" also covers 0, so keep {count} in it. \"other\" takes the plural noun and a verb that agrees (ተመሳስሏል / ተመሳስለዋል). Never double a plural: ቀናት, not ቀናቶች.",
+    "Keep four acts apart: validate a cell ያረጋግጡ, approve a term or change ያጽድቁ, review ይገምግሙ, check ይፈትሹ. Name the object with ያረጋግጡ and ያጽድቁ.",
+    "Keep these apart: record ይቅረጹ and copy ይቅዱ; translation ትርጉም and ትርጓሜ, which is church commentary and never right for a draft or AI output."
+  ],
+  "terms": [
+    {
+      "en": "cell",
+      "tr": "ሕዋስ",
+      "avoid": [
+        "ረድፍ"
+      ],
+      "note": "Noun. Plural ሕዋሳት, not ሕዋሶች. ረድፍ is a row.",
+      "evidence": "Android \"Cell added\" ሕዋስ ታክሏል; WordPress ህዋስ",
+      "status": "attested"
+    },
+    {
+      "en": "project",
+      "tr": "ፕሮጀክት",
+      "avoid": [
+        "ዕቅድ"
+      ],
+      "note": "Noun. Plural ፕሮጀክቶች.",
+      "evidence": "ICT glossary, Chrome, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "file",
+      "tr": "ፋይል",
+      "avoid": [],
+      "note": "Noun. Plural ፋይሎች.",
+      "evidence": "all sources read",
+      "status": "attested"
+    },
+    {
+      "en": "language lane",
+      "tr": "የቋንቋ መስመር",
+      "avoid": [
+        "ጎዳና"
+      ],
+      "note": "Noun. Plural የቋንቋ መስመሮች. \"Add language\" may say ቋንቋ alone.",
+      "evidence": "shipped; no outside equivalent found",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "source (text side)",
+      "tr": "ምንጭ",
+      "avoid": [
+        "መነሻ"
+      ],
+      "note": "Noun. Source text የምንጭ ጽሑፍ, source language የምንጭ ቋንቋ.",
+      "evidence": "ICT glossary; YouTube help",
+      "status": "attested"
+    },
+    {
+      "en": "target (text side)",
+      "tr": "ዒላማ",
+      "avoid": [
+        "ግብ",
+        "መቀበያ"
+      ],
+      "note": "Noun. In sentences prefer ትርጉም or የትርጉም ጽሑፍ.",
+      "evidence": "shipped; WordPress has ዒላማ only for link targets",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "translation",
+      "tr": "ትርጉም",
+      "avoid": [
+        "ትርጓሜ"
+      ],
+      "note": "Noun. ትርጓሜ is church commentary.",
+      "evidence": "ICT glossary; jw.org; MediaWiki Translate",
+      "status": "attested"
+    },
+    {
+      "en": "translate",
+      "tr": "ይተርጉሙ",
+      "avoid": [],
+      "note": "Verb, polite.",
+      "evidence": "ChatGPT Translate page; YouTube help",
+      "status": "attested"
+    },
+    {
+      "en": "draft (noun)",
+      "tr": "ረቂቅ",
+      "avoid": [
+        "ንድፍ"
+      ],
+      "note": "Noun. Keep it on AI output.",
+      "evidence": "WordPress, Chrome, ICT glossary",
+      "status": "attested"
+    },
+    {
+      "en": "draft (verb)",
+      "tr": "ረቂቅ ያዘጋጁ",
+      "avoid": [
+        "ይረቅቁ"
+      ],
+      "note": "Verb + noun. In progress: ረቂቅ በማዘጋጀት ላይ….",
+      "evidence": "shipped; Chrome uses ረቂቅ ፍጠር",
+      "status": "shipped"
+    },
+    {
+      "en": "validate",
+      "tr": "ያረጋግጡ",
+      "avoid": [
+        "ያጽድቁ"
+      ],
+      "note": "Verb, translation cells and takes. Noun ማረጋገጫ. Name the object in sentences.",
+      "evidence": "ICT glossary \"verify\" አረጋግጥ",
+      "status": "attested"
+    },
+    {
+      "en": "validated",
+      "tr": "ተረጋግጧል",
+      "avoid": [
+        "ጸድቋል"
+      ],
+      "note": "State. Before a noun: የተረጋገጠ.",
+      "evidence": "shipped form of the attested verb",
+      "status": "shipped"
+    },
+    {
+      "en": "unvalidated",
+      "tr": "ያልተረጋገጠ",
+      "avoid": [],
+      "note": "Plural ያልተረጋገጡ.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "approve",
+      "tr": "ያጽድቁ",
+      "avoid": [
+        "ያረጋግጡ"
+      ],
+      "note": "Verb, key terms and AI proposals. Always give it an object.",
+      "evidence": "WordPress; Chrome አጽድቅ",
+      "status": "attested"
+    },
+    {
+      "en": "approved",
+      "tr": "ጸድቋል",
+      "avoid": [
+        "ተረጋግጧል"
+      ],
+      "note": "State. Before a noun: የጸደቀ.",
+      "evidence": "Chrome ጸድቋል",
+      "status": "attested"
+    },
+    {
+      "en": "reject",
+      "tr": "ውድቅ ያድርጉ",
+      "avoid": [
+        "ይክዱ",
+        "ይከደድ"
+      ],
+      "note": "Verb. ካደ means deny, renounce or forsake.",
+      "evidence": "Android, Telegram, Chrome; Wiktionary for ካደ",
+      "status": "attested"
+    },
+    {
+      "en": "rejected",
+      "tr": "ውድቅ ተደርጓል",
+      "avoid": [
+        "ተክዷል"
+      ],
+      "note": "State. Before a noun: ውድቅ የተደረገ.",
+      "evidence": "Chrome \"rejected by the server\"",
+      "status": "attested"
+    },
+    {
+      "en": "confirm (word alignment)",
+      "tr": "ያረጋግጡ",
+      "avoid": [
+        "ያጽድቁ"
+      ],
+      "note": "Same verb as validate, so always name the object: አሰላለፉን ያረጋግጡ.",
+      "evidence": "Chrome, shipped",
+      "status": "attested"
+    },
+    {
+      "en": "review (verb)",
+      "tr": "ይገምግሙ",
+      "avoid": [
+        "ያረጋግጡ"
+      ],
+      "note": "Verb. Noun ግምገማ. ክለሳ is a revision.",
+      "evidence": "Android, YouTube help",
+      "status": "attested"
+    },
+    {
+      "en": "check (verb)",
+      "tr": "ይፈትሹ",
+      "avoid": [
+        "ያረጋግጡ"
+      ],
+      "note": "Verb, automatic checks. Noun ፍተሻ, plural ፍተሻዎች.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "waive",
+      "tr": "ይለፉ",
+      "avoid": [
+        "ያስወግዱ"
+      ],
+      "note": "Verb. State የታለፈ everywhere; not የተለቀቀ or ተለፍቷል.",
+      "evidence": "shipped; Android lists እለፍ as a \"bypass\" keyword",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "comment",
+      "tr": "አስተያየት",
+      "avoid": [
+        "ማስታወቂያ"
+      ],
+      "note": "Noun. Plural አስተያየቶች.",
+      "evidence": "WordPress, ICT glossary",
+      "status": "attested"
+    },
+    {
+      "en": "resolve (comment)",
+      "tr": "ይፍቱ",
+      "avoid": [
+        "ይወስኑ"
+      ],
+      "note": "Verb. State ተፈቷል / የተፈታ.",
+      "evidence": "shipped; WordPress መፍታት",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "save",
+      "tr": "ያስቀምጡ",
+      "avoid": [
+        "አስቀምጡ"
+      ],
+      "note": "Verb. Saved ተቀምጧል. Saving በማስቀመጥ ላይ….",
+      "evidence": "Google help ያስቀምጡ; Android አስቀምጥ",
+      "status": "attested"
+    },
+    {
+      "en": "cancel",
+      "tr": "ይቅር",
+      "avoid": [
+        "ሰርዝ",
+        "ይሰርዙ"
+      ],
+      "note": "Fixed form, never inflected. ሰርዝ is Delete.",
+      "evidence": "Android, Chrome, Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "delete",
+      "tr": "ይሰርዙ",
+      "avoid": [
+        "ሰርዙ",
+        "ያጥፉ"
+      ],
+      "note": "Verb. Deleted ተሰርዟል. Question: {name} ይሰረዝ?",
+      "evidence": "Google help ይሰርዙ; Android ሰርዝ",
+      "status": "attested"
+    },
+    {
+      "en": "remove",
+      "tr": "ያስወግዱ",
+      "avoid": [
+        "ይሰርዙ"
+      ],
+      "note": "Verb. The thing still exists elsewhere.",
+      "evidence": "Android, Firefox አስወግድ",
+      "status": "attested"
+    },
+    {
+      "en": "discard",
+      "tr": "ይጣሉ",
+      "avoid": [],
+      "note": "Verb. Use one word, not both ይተዉ and ይጣሉ.",
+      "evidence": "Android ጣለው; shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "clear",
+      "tr": "ያጽዱ",
+      "avoid": [
+        "ግልጽ"
+      ],
+      "note": "Verb, empties a field or filter. ግልጽ is the adjective \"obvious\".",
+      "evidence": "Firefox አጽዳ",
+      "status": "attested"
+    },
+    {
+      "en": "dismiss",
+      "tr": "ያሰናብቱ",
+      "avoid": [
+        "አጥፉ",
+        "ያስወግዱ"
+      ],
+      "note": "Verb, hides a notice or suggestion.",
+      "evidence": "Firefox, Android, WordPress አሰናብት",
+      "status": "attested"
+    },
+    {
+      "en": "close",
+      "tr": "ይዝጉ",
+      "avoid": [],
+      "note": "Verb. Not for Dismiss.",
+      "evidence": "Android, Chrome, Firefox ዝጋ",
+      "status": "attested"
+    },
+    {
+      "en": "add",
+      "tr": "ይጨምሩ",
+      "avoid": [],
+      "note": "Verb. ያክሉ means the same; keep one.",
+      "evidence": "shipped (127 uses); WordPress ጨምር",
+      "status": "attested"
+    },
+    {
+      "en": "edit",
+      "tr": "ያርትዑ",
+      "avoid": [
+        "ያርሙ"
+      ],
+      "note": "Verb. Noun አርትዖት. ያስተካክሉ is fix or adjust.",
+      "evidence": "Android ያርትዑ; YouTube help",
+      "status": "attested"
+    },
+    {
+      "en": "copy",
+      "tr": "ይቅዱ",
+      "avoid": [
+        "ይቅረጹ"
+      ],
+      "note": "Verb. Noun ቅጂ, plural ቅጂዎች.",
+      "evidence": "Firefox, Android ቅዳ",
+      "status": "attested"
+    },
+    {
+      "en": "search (verb)",
+      "tr": "ይፈልጉ",
+      "avoid": [],
+      "note": "Verb. Field label or noun: ፍለጋ.",
+      "evidence": "Firefox, Google help",
+      "status": "attested"
+    },
+    {
+      "en": "replace",
+      "tr": "ይተኩ",
+      "avoid": [],
+      "note": "Verb. Replace all ሁሉንም ይተኩ.",
+      "evidence": "Android, Chrome, WordPress ተካ",
+      "status": "attested"
+    },
+    {
+      "en": "filter",
+      "tr": "ያጣሩ",
+      "avoid": [],
+      "note": "Verb. Noun ማጣሪያ, plural ማጣሪያዎች.",
+      "evidence": "Chrome, Android",
+      "status": "attested"
+    },
+    {
+      "en": "sort",
+      "tr": "ይደርድሩ",
+      "avoid": [
+        "ይድርድሩ",
+        "መለያ"
+      ],
+      "note": "Verb. \"Sort by\": የመደርደሪያ ቅደም ተከተል or put በ before the field.",
+      "evidence": "Chrome, ICT glossary ደርድር",
+      "status": "attested"
+    },
+    {
+      "en": "import (verb)",
+      "tr": "ያስመጡ",
+      "avoid": [
+        "ይላኩ"
+      ],
+      "note": "Verb. Noun ማስመጣት. Imported ገብቷል.",
+      "evidence": "WordPress, ICT glossary, Telegram አስመጣ",
+      "status": "attested"
+    },
+    {
+      "en": "export (verb)",
+      "tr": "ወደ ውጭ ይላኩ",
+      "avoid": [
+        "አውጡ",
+        "ወጪ"
+      ],
+      "note": "Verb. ይላኩ alone is Send.",
+      "evidence": "Chrome, Android, Telegram ወደ ውጭ ላክ",
+      "status": "attested"
+    },
+    {
+      "en": "export (noun)",
+      "tr": "ወደ ውጭ መላክ",
+      "avoid": [
+        "ወጪ"
+      ],
+      "note": "Noun. The app also uses ወጪ for cost.",
+      "evidence": "Chrome ወደ ውጭ ላክ",
+      "status": "attested"
+    },
+    {
+      "en": "upload",
+      "tr": "ይስቀሉ",
+      "avoid": [
+        "ይላኩ"
+      ],
+      "note": "Verb. Uploading በመስቀል ላይ….",
+      "evidence": "YouTube help; Chrome ስቀል",
+      "status": "attested"
+    },
+    {
+      "en": "download",
+      "tr": "ያውርዱ",
+      "avoid": [],
+      "note": "Verb. Downloaded ወርዷል.",
+      "evidence": "Google help; Android አውርድ",
+      "status": "attested"
+    },
+    {
+      "en": "sync",
+      "tr": "ያመሳስሉ",
+      "avoid": [
+        "ያሳምሩ"
+      ],
+      "note": "Verb. Noun ማመሳሰል. Syncing በማመሳሰል ላይ…. Synced ተመሳስሏል.",
+      "evidence": "Firefox, Chrome, Android",
+      "status": "attested"
+    },
+    {
+      "en": "pending changes",
+      "tr": "በመጠባበቅ ላይ ያሉ ለውጦች",
+      "avoid": [],
+      "note": "Noun phrase.",
+      "evidence": "WordPress \"pending comments\"",
+      "status": "attested"
+    },
+    {
+      "en": "offline",
+      "tr": "ከመስመር ውጭ",
+      "avoid": [
+        "ከመስመር ውጪ"
+      ],
+      "note": "Adverb. Spell ውጭ everywhere.",
+      "evidence": "Chrome, Firefox, ICT glossary",
+      "status": "attested"
+    },
+    {
+      "en": "undo",
+      "tr": "ይቀልብሱ",
+      "avoid": [],
+      "note": "Verb. Undone ተቀልብሷል.",
+      "evidence": "Android, Chrome, Firefox ቀልብስ",
+      "status": "attested"
+    },
+    {
+      "en": "redo",
+      "tr": "ይድገሙ",
+      "avoid": [],
+      "note": "Verb.",
+      "evidence": "Android, Chrome ድገም",
+      "status": "attested"
+    },
+    {
+      "en": "retry",
+      "tr": "እንደገና ይሞክሩ",
+      "avoid": [
+        "ይድገሙ"
+      ],
+      "note": "Verb. Retrying እንደገና በመሞከር ላይ….",
+      "evidence": "Android, Chrome, Firefox",
+      "status": "attested"
+    },
+    {
+      "en": "restore",
+      "tr": "ወደነበረበት ይመልሱ",
+      "avoid": [],
+      "note": "Verb. Short form ይመልሱ only where nothing says Reply.",
+      "evidence": "Android; ICT glossary",
+      "status": "attested"
+    },
+    {
+      "en": "archive (verb)",
+      "tr": "በማህደር ያስቀምጡ",
+      "avoid": [
+        "ያስመዝግቡ"
+      ],
+      "note": "Verb. ያስመዝግቡ is \"register, enrol\". Unarchive ከማህደር ያውጡ.",
+      "evidence": "Android; Gemini help በማህደር ያስቀምጡ",
+      "status": "attested"
+    },
+    {
+      "en": "archived",
+      "tr": "በማህደር የተቀመጠ",
+      "avoid": [
+        "የተመዘገበ"
+      ],
+      "note": "Before a noun. Sentence: በማህደር ተቀምጧል.",
+      "evidence": "Android",
+      "status": "attested"
+    },
+    {
+      "en": "publish",
+      "tr": "ያትሙ",
+      "avoid": [],
+      "note": "Verb. Published ታትሟል. ያትሙ is also Print; not a problem today.",
+      "evidence": "YouTube help; WordPress አትም",
+      "status": "attested"
+    },
+    {
+      "en": "preview",
+      "tr": "ቅድመ እይታ",
+      "avoid": [
+        "ቅድሚያ እይታ"
+      ],
+      "note": "Noun, also on the button. Not ይመልከቱ (view).",
+      "evidence": "Chrome, Telegram, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "back",
+      "tr": "ይመለሱ",
+      "avoid": [],
+      "note": "Verb. History arrow may stay ወደ ኋላ.",
+      "evidence": "Android, Firefox ተመለስ",
+      "status": "attested"
+    },
+    {
+      "en": "next",
+      "tr": "ቀጣይ",
+      "avoid": [
+        "ቀጥሉ"
+      ],
+      "note": "Label. ይቀጥሉ is Continue.",
+      "evidence": "Media3, Android ቀጣይ",
+      "status": "attested"
+    },
+    {
+      "en": "done (button)",
+      "tr": "ይጨርሱ",
+      "avoid": [
+        "ተጠናቋል"
+      ],
+      "note": "Verb, closes a dialog.",
+      "evidence": "Telegram ጨርስ",
+      "status": "attested"
+    },
+    {
+      "en": "settings",
+      "tr": "ቅንብሮች",
+      "avoid": [
+        "ማሰናጃዎች"
+      ],
+      "note": "Noun, plural.",
+      "evidence": "Android, Chrome, Firefox, Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "history",
+      "tr": "ታሪክ",
+      "avoid": [],
+      "note": "Noun.",
+      "evidence": "all sources read",
+      "status": "attested"
+    },
+    {
+      "en": "version",
+      "tr": "ስሪት",
+      "avoid": [
+        "ሥሪት",
+        "ቅጂ"
+      ],
+      "note": "Noun, of a file or extension. A Bible version is ትርጉም.",
+      "evidence": "Chrome, Android, Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "snapshot (source copy)",
+      "tr": "ቅጽበታዊ ቅጂ",
+      "avoid": [
+        "ቅጽበታዊ ገጽ"
+      ],
+      "note": "Noun. ቅጽበታዊ ገጽ is how phones say \"screenshot\".",
+      "evidence": "Android, Firefox for the clash; wording unverified",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "organization",
+      "tr": "ድርጅት",
+      "avoid": [],
+      "note": "Noun. Plural ድርጅቶች.",
+      "evidence": "Android, Chrome",
+      "status": "attested"
+    },
+    {
+      "en": "workspace",
+      "tr": "የሥራ ቦታ",
+      "avoid": [
+        "የስራ ቦታ"
+      ],
+      "note": "Noun, billing screens. Spell ሥራ.",
+      "evidence": "LibreOffice",
+      "status": "attested"
+    },
+    {
+      "en": "role",
+      "tr": "ሚና",
+      "avoid": [],
+      "note": "Noun.",
+      "evidence": "YouTube channel permissions; Android",
+      "status": "attested"
+    },
+    {
+      "en": "maintainer",
+      "tr": "አስተዳዳሪ",
+      "avoid": [
+        "ጠባቂ"
+      ],
+      "note": "Role. ጠባቂ is a guardian or guard. Say የመድረክ አስተዳዳሪ for platform admin and የፕሮጀክት ኃላፊ for project manager.",
+      "evidence": "YouTube \"Manager\" role; Chrome uses ጠባቂ for a child's guardian",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "project lead",
+      "tr": "የፕሮጀክት መሪ",
+      "avoid": [],
+      "note": "Role.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "reviewer",
+      "tr": "ገምጋሚ",
+      "avoid": [],
+      "note": "Role.",
+      "evidence": "shipped, from the attested verb",
+      "status": "shipped"
+    },
+    {
+      "en": "translator",
+      "tr": "ተርጓሚ",
+      "avoid": [
+        "አስተርጓሚ"
+      ],
+      "note": "Noun. አስተርጓሚ suggests an interpreter of speech.",
+      "evidence": "jw.org, Virtaal",
+      "status": "attested"
+    },
+    {
+      "en": "invite (verb)",
+      "tr": "ይጋብዙ",
+      "avoid": [],
+      "note": "Verb. Invitation ግብዣ, invite link የግብዣ አገናኝ.",
+      "evidence": "YouTube help; Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "assign",
+      "tr": "ይመድቡ",
+      "avoid": [],
+      "note": "Verb. Assigned ተመድቧል.",
+      "evidence": "Chrome, ICT glossary",
+      "status": "attested"
+    },
+    {
+      "en": "sign in",
+      "tr": "ይግቡ",
+      "avoid": [],
+      "note": "Verb. Noun መግቢያ.",
+      "evidence": "Firefox; Google help",
+      "status": "attested"
+    },
+    {
+      "en": "account",
+      "tr": "መለያ",
+      "avoid": [
+        "አካውንት"
+      ],
+      "note": "Noun. Do not use መለያ for tag, label or ID on the same screen.",
+      "evidence": "all sources read",
+      "status": "attested"
+    },
+    {
+      "en": "notification",
+      "tr": "ማሳወቂያ",
+      "avoid": [
+        "ማስታወቂያ"
+      ],
+      "note": "Noun. ማስታወቂያ is a notice or an advertisement.",
+      "evidence": "Android, Chrome, Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "Bible",
+      "tr": "መጽሐፍ ቅዱስ",
+      "avoid": [
+        "ባይብል"
+      ],
+      "note": "Noun. \"Bibles\" is የመጽሐፍ ቅዱስ ትርጉሞች, not መጻሕፍት.",
+      "evidence": "YouVersion, jw.org",
+      "status": "attested"
+    },
+    {
+      "en": "Scripture",
+      "tr": "ቅዱሳት መጻሕፍት",
+      "avoid": [],
+      "note": "Noun, plural in form.",
+      "evidence": "Mahibere Kidusan",
+      "status": "attested"
+    },
+    {
+      "en": "verse",
+      "tr": "ጥቅስ",
+      "avoid": [
+        "አንቀጽ"
+      ],
+      "note": "Noun. A numbered label may say ቁጥር. Keep quotation apart: የተጠቀሰ ንግግር.",
+      "evidence": "jw.org ጥቅሶች; YouVersion labels ቁጥሮች",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "passage",
+      "tr": "ምንባብ",
+      "avoid": [
+        "ንባብ"
+      ],
+      "note": "Noun. Plural ምንባቦች. ንባብ is \"reading\".",
+      "evidence": "YouVersion ተዛማጅ ምንባቦች",
+      "status": "attested"
+    },
+    {
+      "en": "footnote",
+      "tr": "የግርጌ ማስታወሻ",
+      "avoid": [
+        "የግርጌ ጽሑፍ"
+      ],
+      "note": "Noun.",
+      "evidence": "jw.org, ICT glossary, LibreOffice",
+      "status": "attested"
+    },
+    {
+      "en": "cross-reference",
+      "tr": "ተሻጋሪ ማጣቀሻ",
+      "avoid": [],
+      "note": "Noun. ማጣቀሻ alone is any reference.",
+      "evidence": "shipped; jw.org has ማጣቀሻ",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "key term",
+      "tr": "ቁልፍ ቃል",
+      "avoid": [
+        "የይለፍ ቃል"
+      ],
+      "note": "Noun. Plural ቁልፍ ቃላት.",
+      "evidence": "shipped; no outside source in this sense",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "term base",
+      "tr": "የቃላት መፍቻ",
+      "avoid": [
+        "የቃላት መዝገብ",
+        "መዝገበ ቃላት"
+      ],
+      "note": "Noun, the project glossary. መዝገበ ቃላት is a dictionary.",
+      "evidence": "jw.org Bible glossary",
+      "status": "attested"
+    },
+    {
+      "en": "rendering",
+      "tr": "አተረጓጎም",
+      "avoid": [
+        "አቀራረብ",
+        "ትርጓሜ"
+      ],
+      "note": "Noun. Plural አተረጓጎሞች.",
+      "evidence": "jw.org አማራጭ አተረጓጎሞች",
+      "status": "attested"
+    },
+    {
+      "en": "alignment (words)",
+      "tr": "አሰላለፍ",
+      "avoid": [],
+      "note": "Noun. Write የቃላት አሰላለፍ at first mention.",
+      "evidence": "shipped; WordPress uses it for text layout",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "back-translation",
+      "tr": "የተገላቢጦሽ ትርጉም",
+      "avoid": [
+        "የኋላ ትርጉም"
+      ],
+      "note": "Noun. One form everywhere.",
+      "evidence": "shipped; no outside source found",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "recording",
+      "tr": "ቀረጻ",
+      "avoid": [
+        "ቅጂ"
+      ],
+      "note": "Noun. Plural ቀረጻዎች. ቅጂ is a copy.",
+      "evidence": "Android, Chrome screen recording",
+      "status": "attested"
+    },
+    {
+      "en": "record (verb)",
+      "tr": "ይቅረጹ",
+      "avoid": [
+        "ይቅዱ"
+      ],
+      "note": "Verb. Recording now: በመቅረጽ ላይ….",
+      "evidence": "Android ይቅረጹ, ቅረጽ",
+      "status": "attested"
+    },
+    {
+      "en": "take",
+      "tr": "ቀረጻ",
+      "avoid": [
+        "ቅጂ"
+      ],
+      "note": "Noun, numbered: ቀረጻ {n}. Same word as recording.",
+      "evidence": "shipped; no outside source found",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "transcribe",
+      "tr": "ወደ ጽሑፍ ይገልብጡ",
+      "avoid": [
+        "ግልብጡ"
+      ],
+      "note": "Verb. ገለበጠ alone also means overturn or copy. Transcript የጽሑፍ ግልባጭ.",
+      "evidence": "YouTube help; Wiktionary",
+      "status": "attested"
+    },
+    {
+      "en": "subtitle",
+      "tr": "የግርጌ ጽሑፍ",
+      "avoid": [
+        "ንዑስ ጽሑፍ",
+        "ንዑስ ርዕስ"
+      ],
+      "note": "Noun. Plural የግርጌ ጽሑፎች.",
+      "evidence": "YouTube help; Media3",
+      "status": "attested"
+    },
+    {
+      "en": "caption",
+      "tr": "መግለጫ ጽሑፍ",
+      "avoid": [
+        "ንዑስ ጽሑፍ"
+      ],
+      "note": "Noun. Plural መግለጫ ጽሑፎች.",
+      "evidence": "YouTube help; Android; WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "cue",
+      "tr": "ምልክት",
+      "avoid": [],
+      "note": "Noun, one timed line from the audio. Plural ምልክቶች. Vague; the YouTube page explains it as a line with time codes.",
+      "evidence": "shipped; no settled word found",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "track",
+      "tr": "ትራክ",
+      "avoid": [
+        "ሙዚቃ",
+        "ዱካ"
+      ],
+      "note": "Noun. Plural ትራኮች.",
+      "evidence": "Android \"Next track\"; YouTube help",
+      "status": "attested"
+    },
+    {
+      "en": "timeline",
+      "tr": "የጊዜ መስመር",
+      "avoid": [],
+      "note": "Noun.",
+      "evidence": "shipped; one Chrome keyword list",
+      "status": "shipped"
+    },
+    {
+      "en": "speaker (person)",
+      "tr": "ተናጋሪ",
+      "avoid": [
+        "ድምፅ ማጉያ"
+      ],
+      "note": "Noun. The device is ድምጽ ማጉያ.",
+      "evidence": "YouTube help",
+      "status": "attested"
+    },
+    {
+      "en": "voice, audio",
+      "tr": "ድምጽ",
+      "avoid": [],
+      "note": "Noun. Plural ድምጾች. One spelling only; ድምፅ is equally correct.",
+      "evidence": "Chrome, Android ship both spellings",
+      "status": "attested"
+    },
+    {
+      "en": "mute",
+      "tr": "ድምጸ-ከል ያድርጉ",
+      "avoid": [
+        "ድምፅ አጥፋ"
+      ],
+      "note": "Verb.",
+      "evidence": "Android, Chrome, Telegram ድምጸ-ከል አድርግ",
+      "status": "attested"
+    },
+    {
+      "en": "play",
+      "tr": "ያጫውቱ",
+      "avoid": [],
+      "note": "Verb. Pause ለአፍታ ያቁሙ, stop ያቁሙ, playback መልሶ ማጫወት.",
+      "evidence": "Media3; YouTube help",
+      "status": "attested"
+    },
+    {
+      "en": "AI agent",
+      "tr": "የAI ወኪል",
+      "avoid": [],
+      "note": "Then ወኪል alone. No space after የ.",
+      "evidence": "Gemini help ወኪል; Telegram የAI",
+      "status": "attested"
+    },
+    {
+      "en": "run (noun, of Autopilot)",
+      "tr": "ዙር",
+      "avoid": [
+        "ሩጫ"
+      ],
+      "note": "Noun, plural ዙሮች. ሩጫ is a race. Verb: ያሂዱ. Replacement wording unverified.",
+      "evidence": "Wiktionary for ሩጫ",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "instructions",
+      "tr": "መመሪያዎች",
+      "avoid": [],
+      "note": "Noun, plural.",
+      "evidence": "shipped; jw.org uses it for translation principles",
+      "status": "attested"
+    },
+    {
+      "en": "translation brief",
+      "tr": "የትርጉም ማጠቃለያ",
+      "avoid": [],
+      "note": "Noun. ማጠቃለያ reads as \"summary\". Do not mix with አጭር መግለጫ.",
+      "evidence": "shipped; no outside source found",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "rule",
+      "tr": "ደንብ",
+      "avoid": [],
+      "note": "Noun. Plural ደንቦች.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "health",
+      "tr": "ጤና",
+      "avoid": [],
+      "note": "Noun, the quality signal.",
+      "evidence": "WordPress \"Site Health\"",
+      "status": "attested"
+    },
+    {
+      "en": "confidence (AI score)",
+      "tr": "እርግጠኝነት",
+      "avoid": [
+        "እምነት"
+      ],
+      "note": "Noun. እምነት also means faith, wrong beside a percentage. Unverified in software.",
+      "evidence": "no outside source found",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "knowledge base",
+      "tr": "የእውቀት መዝገብ",
+      "avoid": [],
+      "note": "Noun.",
+      "evidence": "shipped; no outside source found",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "billing",
+      "tr": "ክፍያ",
+      "avoid": [
+        "ወጪ"
+      ],
+      "note": "Noun.",
+      "evidence": "Chrome, Android",
+      "status": "attested"
+    },
+    {
+      "en": "credits",
+      "tr": "ክሬዲቶች",
+      "avoid": [
+        "ምስጋና"
+      ],
+      "note": "Noun, usage units. ምስጋና is thanks.",
+      "evidence": "shipped; Chrome uses ክሬዲት for credit cards",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "plan (subscription)",
+      "tr": "እቅድ",
+      "avoid": [],
+      "note": "Noun. Plural እቅዶች. Keep this spelling.",
+      "evidence": "Android \"mobile service plan\" እቅድ",
+      "status": "attested"
+    },
+    {
+      "en": "deadline",
+      "tr": "የመጨረሻ ቀን",
+      "avoid": [
+        "ማብቂያ ጊዜ",
+        "ቀነ ገደብ"
+      ],
+      "note": "Noun. Project deadline የፕሮጀክቱ የመጨረሻ ቀን. Target date ዒላማ ቀን.",
+      "evidence": "Chrome \"last day to update\"; shipped",
+      "status": "attested"
+    }
+  ]
+}

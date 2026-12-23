@@ -3216,6 +3216,14 @@ export const editor = defineNamespace({
     "editor.bt.translatedWord": "Translated text",
     "editor.bt.computedGloss": "Computed gloss",
     "editor.bt.wordAlternatives": "Alternatives",
+    "editor.bt.heatKey": "Stronger shading means more uncertainty",
+    "editor.bt.inspect": "Select a word to compare readings.",
+    "editor.bt.support": "{amount} model support",
+    "editor.bt.supportNote":
+      "Percentages show relative support among readings for each match. " +
+      "They don’t measure accuracy.",
+    "editor.bt.noOtherReadings": "No other readings for this wording.",
+    "editor.bt.unscored": "No score",
     "editor.bt.glossDisclaimer":
       "Built from your project's existing translations without AI. " +
       "Early results can be rough. A question mark in brackets indicates an unresolved word.",
@@ -12566,7 +12574,7 @@ export const editor = defineNamespace({
         description: "The local calculation failed. Any saved human correction stays visible.",
       },
       "editor.bt.exploreReadings": {
-        description: "Button under the statistical gloss that reveals possible word, phrase and sentence readings.",
+        description: "Button below the interlinear gloss that reveals experimental sentence readings.",
       },
       "editor.bt.semanticPrediction": {
         description: "Heading for a tentative reconstruction of the meaning of the whole sentence. Keep the experimental qualifier.",
@@ -12612,13 +12620,32 @@ export const editor = defineNamespace({
         description: "Several possible interpretations rely on the same examples.",
       },
       "editor.bt.translatedWord": {
-        description: "First table column showing words or short expressions from the translation under review.",
-      },
-      "editor.bt.computedGloss": {
-        description: "Second table column showing the model’s literal reading before any human correction.",
+        description: "The upper line of the interlinear view contains the translation under review.",
       },
       "editor.bt.wordAlternatives": {
-        description: "Third table column showing other possible readings for each expression.",
+        description: "Other possible readings for the selected word or phrase in a popover.",
+      },
+      "editor.bt.computedGloss": {
+        description: "Label for the model’s literal reading beneath the draft, separate from any saved correction.",
+      },
+      "editor.bt.heatKey": {
+        description: "Legend for the single colour scale behind computed glosses. Stronger colour means less support.",
+      },
+      "editor.bt.inspect": {
+        description: "Select either a draft word or its gloss to open the readings for that expression.",
+      },
+      "editor.bt.support": {
+        description: "Accessible score for the literal word or phrase in the interlinear view.",
+        placeholders: { amount: "Formatted percentage of model support, including the percent sign." },
+      },
+      "editor.bt.supportNote": {
+        description: "Explain why a large percentage among competing readings does not guarantee a correct translation.",
+      },
+      "editor.bt.noOtherReadings": {
+        description: "The model offered no additional words or phrases at this position.",
+      },
+      "editor.bt.unscored": {
+        description: "No support score for an unresolved word or a word with no separate gloss.",
       },
       "editor.bt.glossDisclaimer": {
         description:

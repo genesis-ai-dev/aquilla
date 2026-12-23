@@ -759,6 +759,16 @@ async function loadParagraphStarts(
   r2?: ManifestR2Bucket,
 ): Promise<string[]> {
   try {
+    // AQU-2459: asked first, because a virtual file has rows for its edited
+    // lines only.
+    if (r2) {
+      const vFile = await loadVirtualSourceFile(db, r2, projectId, fileId)
+      if (vFile) {
+        return vFile.rows
+          .filter((r) => r.tombstoned_at == null && r.metadata?.paragraphStart === true)
+          .map((r) => r.cell_id)
+      }
+    }
     const { results } = await db
       .prepare(
         // AQU-1610: a source row is `side = 'source'`, whatever lane it is in.
@@ -768,16 +778,7 @@ async function loadParagraphStarts(
       )
       .bind(projectId, fileId)
       .all<{ cell_id: string }>()
-    if ((results ?? []).length > 0) return results.map((r) => r.cell_id)
-    if (r2) {
-      const vFile = await loadVirtualSourceFile(db, r2, projectId, fileId)
-      if (vFile) {
-        return vFile.rows
-          .filter((r) => r.tombstoned_at == null && r.metadata?.paragraphStart === true)
-          .map((r) => r.cell_id)
-      }
-    }
-    return []
+    return (results ?? []).map((r) => r.cell_id)
   } catch (err) {
     console.error("[contextual] failed to read paragraph starts (falling back):", err)
     return []

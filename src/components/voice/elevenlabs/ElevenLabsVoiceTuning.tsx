@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ChevronDown, Pause, Play } from "lucide-react"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat, type LocaleFormatters } from "@/lib/i18n/format"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -43,7 +44,8 @@ const SLIDERS: readonly { key: SliderKey; labelKey: MessageKey; min: number; max
   { key: "similarityBoost", labelKey: "audio.inspector.closeness", min: 0, max: 1, step: 0.05 },
 ]
 
-const formatValue = (key: SliderKey, v: number) => (key === "speed" ? `${v.toFixed(2)}×` : `${Math.round(v * 100)}%`)
+const formatValue = (format: LocaleFormatters, key: SliderKey, v: number) =>
+  key === "speed" ? `${format.number(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}×` : format.percent(v)
 
 export interface ElevenLabsVoiceTuningProps {
   /** The voice's own model; absent when it follows the project's. */
@@ -67,6 +69,7 @@ export function ElevenLabsVoiceTuning({
   modelId, projectModelId, settings, onModelChange, onSettingsChange, voiceId, projectId, fileId, session, language,
 }: ElevenLabsVoiceTuningProps) {
   const t = useT()
+  const format = useFormat()
   const [open, setOpen] = useState(false)
   const projectModel = projectModelId ?? DEFAULT_ELEVENLABS_MODEL
   const model = modelId || projectModel
@@ -168,7 +171,7 @@ export function ElevenLabsVoiceTuning({
           <div key={s.key} className="space-y-1.5">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-medium">{t(s.labelKey)}</span>
-              <span className="tabular-nums text-muted-foreground">{formatValue(s.key, settings[s.key])}</span>
+              <span className="tabular-nums text-muted-foreground">{formatValue(format, s.key, settings[s.key])}</span>
             </div>
             <Slider
               min={s.min}

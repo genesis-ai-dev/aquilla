@@ -3,11 +3,13 @@ import {
   BIDI_FSI,
   BIDI_PDI,
   bidiIsolate,
+  compareNames,
   formatByteLimit,
   formatFileSize,
   formatBytesProgress,
   formatCount,
   formatDate,
+  formatDuration,
   formatList,
   formatMB,
   formatNumber,
@@ -15,6 +17,8 @@ import {
   formatRelativeTime,
   formatTime,
 } from "./format"
+import { fallbackDateTime, fallbackRelativeTime } from "./cldr-fallback"
+import { LOCALES } from "./locales"
 import { pluralCountFrom } from "./plurals"
 
 const SAMPLE = new Date(2026, 7, 12, 15, 30) // Aug 12 2026, 3:30pm local
@@ -167,5 +171,50 @@ describe("bidiIsolate", () => {
   it("wraps the value in FSI/PDI so it can't be reordered by the bidi algorithm", () => {
     expect(bidiIsolate("2/4")).toBe(`${BIDI_FSI}2/4${BIDI_PDI}`)
     expect(bidiIsolate(12)).toBe(`${BIDI_FSI}12${BIDI_PDI}`)
+  })
+})
+
+describe("digits, calendar and separators (AQU-3025)", () => {
+  // The catalogs and t() counts use Latin digits, so native digits from Intl
+  // put two numbering systems in one sentence.
+  it.each(LOCALES.map((l) => l.code))("writes Latin digits and the Gregorian year in %s", (locale) => {
+    const text = formatDate(SAMPLE, locale) + formatTime(SAMPLE, locale) + formatNumber(1234.5, locale) +
+      formatPercent(0.5, locale) + formatRelativeTime(0, locale, 5 * 86_400_000)
+    expect(text).toContain("2026")
+    expect(text).not.toMatch(/(?![0-9])\p{Nd}/u)
+  })
+
+  it("joins a plain list with the language's own comma, not a narrow space", () => {
+    expect(formatList(["a", "b"], "en")).toBe("a, b")
+    expect(formatList(["a", "b"], "ru")).toBe("a, b")
+    expect(formatList(["a", "b"], "fr")).toBe("a, b")
+    expect(formatList(["甲", "乙"], "zh-Hans")).toBe("甲、乙")
+    expect(formatList(["甲", "乙"], "zh-Hant")).toBe("甲、乙")
+  })
+
+  it("keeps the short English unit and translates it elsewhere", () => {
+    expect(formatDuration(3.4, "second", "en")).toBe("3.4s")
+    expect(formatDuration(3.4, "second", "ru")).toContain("3,4")
+  })
+
+  it("sorts names in the app language", () => {
+    const names = ["王", "陈", "李"]
+    expect([...names].sort((a, b) => compareNames(a, b, "zh-Hans"))).toEqual(["陈", "李", "王"])
+  })
+})
+
+describe("fallback for browsers without my, ha and pa data", () => {
+  // Node has the data, so it is the reference the bundled tables must match.
+  it.each(["my", "ha", "pa"])("matches full CLDR in %s", (locale) => {
+    const latn = { numberingSystem: "latn" } as const
+    const options = { day: "numeric", month: "long", year: "numeric" } as const
+    for (let month = 0; month < 12; month++) {
+      const date = new Date(2026, month, 9)
+      expect(fallbackDateTime(date, locale, options)).toBe(new Intl.DateTimeFormat(locale, { ...latn, ...options }).format(date))
+    }
+    const reference = new Intl.RelativeTimeFormat(locale, { ...latn, numeric: "auto" } as Intl.RelativeTimeFormatOptions)
+    for (const unit of ["minute", "hour", "day", "month"] as const) {
+      expect(fallbackRelativeTime(-4, unit, locale, "auto")).toBe(reference.format(-4, unit))
+    }
   })
 })

@@ -1,7 +1,7 @@
 'use strict';
 
 const { apiBase } = require('./config');
-const { errorMessage, errorCode } = require('./middleware');
+const { errorMessage, errorCode, errorDetails } = require('./middleware');
 
 const url = (path) => `${apiBase()}${path}`;
 const enc = encodeURIComponent;
@@ -52,12 +52,34 @@ const commitChangeset = async (z, projectId, staged) => {
   };
 };
 
+// The API refuses a plan when a person owns every cell in it. For a Zap that is
+// a normal outcome, so it must not count as a failed run (see above).
+const skippedResult = (warnings) => ({
+  status: 'skipped',
+  changesetId: null,
+  summary: null,
+  approvalUrl: null,
+  appliedCount: 0,
+  staleCount: 0,
+  committedAt: null,
+  eventIds: [],
+  warnings: warnings || [],
+});
+
 const stageAndCommit = async (z, projectId, commands) => {
   const response = await z.request({
     url: url(`/projects/${enc(projectId)}/changesets`),
     method: 'POST',
     body: { commands },
+    skipThrowForStatus: true,
   });
+  if (response.status >= 400) {
+    const details = errorDetails(response);
+    if (errorCode(response) === 'validation_failed' && details.reason === 'human_owned') {
+      return skippedResult(details.warnings);
+    }
+    throw new z.errors.Error(errorMessage(response), errorCode(response), response.status);
+  }
   return commitChangeset(z, projectId, response.data);
 };
 

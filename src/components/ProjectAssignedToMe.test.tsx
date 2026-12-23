@@ -127,7 +127,7 @@ describe("ProjectAssignedToMe", () => {
     render(<ProjectAssignedToMe projectId="proj-1" jwt="test-jwt" />)
     await openPopover()
     await waitFor(() => {
-      expect(screen.getByText(`Due ${fmtDeadlineDate("2026-07-01")}`)).toBeTruthy()
+      expect(screen.getByText(`Due ${fmtDeadlineDate("2026-07-01", undefined, "en")}`)).toBeTruthy()
     })
   })
 

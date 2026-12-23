@@ -2,6 +2,7 @@ import { useMemo, useState } from "react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { DECAY_DEFAULTS } from "@/lib/health/decay-engine"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 
 const HAS_LETTER = /\p{L}/u
 
@@ -43,6 +44,7 @@ export function DecayBreakdown({
   children,
 }: DecayBreakdownProps) {
   const t = useT()
+  const format = useFormat()
   const [open, setOpen] = useState(false)
   // needsAttention ⟺ decay > warnThreshold ⟺ health < (1 - warnThreshold)*100.
   const attentionHealthCutoff = (1 - warnThreshold) * 100
@@ -80,7 +82,7 @@ export function DecayBreakdown({
           <span className="text-xs font-medium text-muted-foreground">
             {scopeLabel}
           </span>
-          <span className="text-sm font-semibold tabular-nums">{health}%</span>
+          <span className="text-sm font-semibold tabular-nums">{format.percent(health / 100)}</span>
         </div>
 
         <p className="mb-2 text-xs text-muted-foreground">
@@ -111,7 +113,7 @@ export function DecayBreakdown({
                         English UI); one with no letters, a cue's timing, reads
                         left to right as the editor's timing line does. */}
                     <span className="truncate" dir={HAS_LETTER.test(c.label) ? "auto" : "ltr"}>{c.label}</span>
-                    <span className="flex-shrink-0 tabular-nums text-muted-foreground">{c.health}%</span>
+                    <span className="flex-shrink-0 tabular-nums text-muted-foreground">{format.percent(c.health / 100)}</span>
                   </button>
                 </li>
               ))}

@@ -49,6 +49,28 @@ function pdfPages(file: string): string[][] {
   return pages
 }
 
+/** What this script touches of a page's DOM: `scripts/` is compiled without the DOM library. */
+interface PageNode {
+  id: string
+  srcdoc: string
+  scrollTop: number
+  readonly contentDocument: unknown
+  readonly offsetHeight: number
+  readonly outerHTML: string
+  readonly style: { top: string }
+  setAttribute(name: string, value: string): void
+  addEventListener(type: string, listener: (event: unknown) => void, options?: { once: boolean }): void
+  appendChild(child: PageNode): void
+  querySelector(selector: string): PageNode | null
+}
+
+interface PageDom {
+  readonly body: PageNode
+  readonly scrollingElement: PageNode | null
+  createElement(tag: string): PageNode
+  querySelector(selector: string): PageNode | null
+}
+
 interface BrowserRun {
   texts: FidelityPage[]
   fonts: { family: string; style: string; source: string }[]
@@ -87,6 +109,7 @@ async function setInBrowser(idml: string, fontsDir: string | undefined, shots: s
         const read = readFontNames(new Uint8Array(bytes))
         if (read.ok) library.push({ dto: { id: name, ...read.names, byteSize: bytes.byteLength, sha256: "", uploadedAt: "" }, bytes })
       }
+      const { document } = globalThis as unknown as { document: PageDom }
       const frame = document.createElement("iframe")
       frame.id = "fidelity-frame"
       frame.setAttribute("style", "position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483647;border:0;background:#e5e7eb")
@@ -132,10 +155,11 @@ async function setInBrowser(idml: string, fontsDir: string | undefined, shots: s
         if (only && !only.includes(index)) continue
         // Only the pages near the window have elements: go near the page, then to it, and wait for its drawing.
         await inner.evaluate(async ([at, count]) => {
+          const { document } = globalThis as unknown as { document: PageDom }
           const scroller = document.scrollingElement!
-          scroller.scrollTop = (document.querySelector<HTMLElement>(".pp")!.offsetHeight / count!) * at!
+          scroller.scrollTop = (document.querySelector(".pp")!.offsetHeight / count!) * at!
           for (let tries = 0; tries < 400; tries += 1) {
-            const element = document.querySelector<HTMLElement>(`.pp-page[data-page="${at}"]`)
+            const element = document.querySelector(`.pp-page[data-page="${at}"]`)
             if (element) {
               scroller.scrollTop = Number.parseFloat(element.style.top) - 24
               if (element.querySelector("svg > *")) return
@@ -147,7 +171,7 @@ async function setInBrowser(idml: string, fontsDir: string | undefined, shots: s
         const file = path.join(shots, `page-${String(index + 1).padStart(4, "0")}`)
         await target.screenshot({ path: `${file}.png` })
         // The drawing itself: where every run starts and how its spaces were opened.
-        writeFileSync(`${file}.svg`, await target.locator("svg").evaluate((svg) => svg.outerHTML))
+        writeFileSync(`${file}.svg`, await target.locator("svg").evaluate((svg) => (svg as unknown as PageNode).outerHTML))
       }
     }
     return run

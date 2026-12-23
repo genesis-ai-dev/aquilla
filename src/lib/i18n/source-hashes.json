@@ -123159,7 +123159,11 @@
     "settings.orgIdentity.imageWrongType": "076f167fe60cf229",
     "settings.orgIdentity.imageTooLarge": "6216507eb848020f",
     "settings.orgIdentity.imageFailed": "16bf4e26acc3692a",
-    "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f"
+    "settings.orgIdentity.imageNotAllowed": "e2025335ea9e779f",
+    "editor.bibles.makeProjectDefaults": "4f98dfe94ec9f4be",
+    "editor.bibles.useProjectDefaults": "69376e58378174f3",
+    "knowledgeBase.indexRunAt": "a25446f477d0e7c4",
+    "knowledgeBase.indexLastHeard": "8d2b77835e0697c5"
   },
   "sw": {
     "common.save": "1509f561f2416598",

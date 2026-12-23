@@ -1101,7 +1101,7 @@ export function GlossaryEditor({
               className="flex w-full items-center gap-2 px-3 py-2 text-xs text-muted-foreground hover:bg-muted/40"
               onClick={() => setShowArchived((v) => !v)}
             >
-              {showArchived ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+              {showArchived ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4 rtl:-scale-x-100" />}
               {showArchived
                 ? t("terminology.editor.hideArchived")
                 : t("terminology.editor.showArchived", { count: archived.length })}

@@ -195,16 +195,19 @@ function CheckingVisit({ token }: { token: string }) {
       {current && <>
         <section aria-label={t("projectSettings.checking.player")} className="sticky top-0 z-10 -mx-5 flex flex-col gap-3 border-b bg-background/95 px-5 py-3 backdrop-blur">
           <div className="flex items-center gap-2">
+            {/* Player controls run left to right in every language, as in VoicePlaybackBar (AQU-2434). */}
+            <div dir="ltr" className="flex items-center gap-2">
             <Button variant="ghost" size="icon" aria-label={t("projectSettings.checking.previous")} disabled={active === 0} onClick={() => select(active - 1)}><SkipBack /></Button>
             <Button size="icon" className="rounded-full" aria-label={playing ? t("projectSettings.checking.pause") : t("projectSettings.checking.play")} disabled={!content?.audio.length} onClick={togglePlay}>{playing ? <Pause /> : <Play />}</Button>
             <Button variant="ghost" size="icon" aria-label={t("projectSettings.checking.next")} disabled={active === rows.length - 1} onClick={() => select(active + 1)}><SkipForward /></Button>
+            </div>
             <div className="min-w-0 flex-1 ps-2">
               <h2 className="truncate font-medium">{label}</h2>
               <p className="truncate text-xs text-muted-foreground">{current.fileName} · {t("projectSettings.checking.position", { current: active + 1, total: rows.length })}{!attachment && ` · ${t("projectSettings.checking.noRecording")}`}</p>
             </div>
           </div>
           {/* Chapter-style strip: one segment per passage, tappable to jump. */}
-          <div aria-hidden className={cn("flex h-1.5 overflow-hidden rounded-full", rows.length <= 200 && "gap-px")}>
+          <div aria-hidden dir="ltr" className={cn("flex h-1.5 overflow-hidden rounded-full", rows.length <= 200 && "gap-px")}>
             {rows.map((row, index) => <div key={checkingUnitKey(row)} onClick={() => select(index)}
               className={cn("flex-1 cursor-pointer", index === active ? "bg-primary" : index < active ? "bg-primary/40" : "bg-muted", !recorded.has(index) && index !== active && "opacity-50")} />)}
           </div>

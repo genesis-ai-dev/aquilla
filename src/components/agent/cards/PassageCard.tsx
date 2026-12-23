@@ -175,7 +175,7 @@ export function PassageCard({ cardKey, rows, projectId, jwt, onActivity, fetchCe
               aria-label={t("editor.milestone.chapter.previous")}
               className="text-muted-foreground"
             >
-              <ChevronLeft />
+              <ChevronLeft className="rtl:-scale-x-100" />
             </Button>
             <Button
               type="button"
@@ -186,7 +186,7 @@ export function PassageCard({ cardKey, rows, projectId, jwt, onActivity, fetchCe
               aria-label={t("editor.milestone.chapter.next")}
               className="text-muted-foreground"
             >
-              <ChevronRight />
+              <ChevronRight className="rtl:-scale-x-100" />
             </Button>
           </span>
         )}

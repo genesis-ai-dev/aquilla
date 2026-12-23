@@ -192,7 +192,7 @@ export function ParatextOpenPage() {
           <PageHeader
             title={title || t("paratextBridge.open.title")}
             description={t("paratextBridge.open.description")}
-            actions={<Button variant="ghost" size="sm" nativeButton={false} render={<Link to="/paratext" />}><ArrowLeft />{t("paratextBridge.book.back")}</Button>}
+            actions={<Button variant="ghost" size="sm" nativeButton={false} render={<Link to="/paratext" />}><ArrowLeft className="rtl:-scale-x-100" />{t("paratextBridge.book.back")}</Button>}
           />
           {!d.supported ? (
             <p className="text-sm text-muted-foreground">{t("paratextBridge.notDesktop")}</p>

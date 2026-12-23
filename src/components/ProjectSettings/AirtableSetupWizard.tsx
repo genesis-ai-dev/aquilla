@@ -535,7 +535,7 @@ export function AirtableSetupWizard({
         )}
 
         {stage === "columns" && (
-          <div className="max-h-[60vh] space-y-4 overflow-y-auto pr-1" data-testid="airtable-wizard-columns">
+          <div className="max-h-[60vh] space-y-4 overflow-y-auto pe-1" data-testid="airtable-wizard-columns">
             <MondayColumnChooser
               rows={rows}
               boardColumns={structure?.columns}

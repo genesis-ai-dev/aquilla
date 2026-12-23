@@ -171,7 +171,7 @@ export function EgressFileTable({
       globalFilterFn={globalFilterFn}
       testId="egress-file-table"
       toolbar={
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ms-auto flex items-center gap-2">
           <span className="text-sm tabular-nums text-muted-foreground" data-testid="egress-selected-count">
             {t("org.egress.selectedCount", { selected: selected.size, total: rows.length })}
           </span>

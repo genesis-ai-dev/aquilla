@@ -222,7 +222,7 @@ export function ArchivedProjects() {
         ),
         meta: { className: "w-[5.5rem]" },
         cell: ({ row }) => (
-          <div className="text-right tabular-nums text-muted-foreground">
+          <div className="text-end tabular-nums text-muted-foreground">
             {row.original.files?.length ?? 0}
           </div>
         ),

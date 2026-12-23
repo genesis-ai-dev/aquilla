@@ -697,7 +697,7 @@ export function MondaySetupWizard({
         )}
 
         {stage === "columns" && (
-          <div className="max-h-[60vh] space-y-4 overflow-y-auto pr-1" data-testid="monday-wizard-columns">
+          <div className="max-h-[60vh] space-y-4 overflow-y-auto pe-1" data-testid="monday-wizard-columns">
             <MondayColumnChooser
               rows={chooserRows}
               boardColumns={chooserColumns}

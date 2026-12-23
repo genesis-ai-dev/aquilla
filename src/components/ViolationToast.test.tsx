@@ -51,8 +51,8 @@ describe("ViolationToast", () => {
     expect(document.querySelector('[data-slot="toast-viewport"]')).toHaveClass(
       "bottom-4",
       "z-[100]",
-      "sm:right-4",
-      "sm:left-auto",
+      "sm:end-4",
+      "sm:start-auto",
     )
   })
 

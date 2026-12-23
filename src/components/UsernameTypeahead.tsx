@@ -130,7 +130,7 @@ function PersonRowLabel({ person }: { person: TypeaheadPerson }) {
       {secondary && (
         // pl-7 == the xs avatar (size-5) plus the chip's gap-2, so the
         // secondary line hangs under the username, not under the mark.
-        <span className="max-w-full truncate pl-7 text-[11px] text-muted-foreground">
+        <span className="max-w-full truncate ps-7 text-[11px] text-muted-foreground">
           {secondary}
         </span>
       )}

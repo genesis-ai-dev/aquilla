@@ -1115,7 +1115,7 @@ export function LanguagesSection({
             >
               <CollapsibleTrigger className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">
                 <ChevronRight
-                  className={cn("size-4 transition-transform", archivedOpen && "rotate-90")}
+                  className={cn("size-4 transition-transform", archivedOpen ? "rotate-90" : "rtl:rotate-180")}
                   aria-hidden="true"
                 />
                 <span data-testid="archived-lanes-toggle">

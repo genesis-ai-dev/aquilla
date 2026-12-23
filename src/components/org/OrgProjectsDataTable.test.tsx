@@ -514,6 +514,26 @@ describe("OrgProjectsDataTable expandable lane sub-rows (AQU-538 §3.2)", () => 
 
 // AQU-1097: the plan rollup column — "which units are done" at org scale, so a
 // PM overseeing several language projects does not have to open each one.
+// Beside the open sidebar on an upright iPad the names shrank to one letter:
+// every other column has a set width and the table never grew past its box.
+describe("a narrow touch screen", () => {
+  it("keeps room for project names and lets the table swipe, with only the row menu pinned", () => {
+    const real = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes("max-width: 899.98px"), media: query,
+      addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {},
+    })) as unknown as typeof window.matchMedia
+    try {
+      renderTable([baseProject({ id: "p1", name: "Sermon series", lastEditAt: now })])
+      expect(screen.getByText("Sermon series").closest("table")).toHaveClass("min-w-[40.5rem]")
+      const cells = screen.getByText("Sermon series").closest("tr")!.querySelectorAll("td")
+      expect([...cells].filter((cell) => cell.classList.contains("sticky"))).toEqual([cells[cells.length - 1]])
+    } finally {
+      window.matchMedia = real
+    }
+  })
+})
+
 describe("units done column", () => {
   it("shows how many units are done out of the total", () => {
     renderTable([baseProject({ id: "p1", name: "Tok Pisin", unitsTotal: 66, unitsDone: 5 })])

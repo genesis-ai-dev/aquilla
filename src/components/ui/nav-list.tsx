@@ -31,7 +31,7 @@ function NavList({
   return (
     <div className={cn("space-y-2", className)}>
       {label ? (
-        <p className="pl-4 font-heading text-base font-medium tracking-tight text-foreground">
+        <p className="ps-4 font-heading text-base font-medium tracking-tight text-foreground">
           {label}
         </p>
       ) : null}
@@ -90,7 +90,7 @@ function NavRow({
           {hint}
         </span>
       ) : null}
-      <ChevronRight className="size-4 shrink-0 text-muted-foreground/50" />
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground/50 rtl:-scale-x-100" />
     </Link>
   )
 }
@@ -123,14 +123,14 @@ function BackLink({
   if (onClick) {
     return (
       <button type="button" onClick={onClick} className={classes}>
-        <ChevronLeft className="size-4" />
+        <ChevronLeft className="size-4 rtl:-scale-x-100" />
         {label}
       </button>
     )
   }
   return (
     <Link to={to!} className={classes}>
-      <ChevronLeft className="size-4" />
+      <ChevronLeft className="size-4 rtl:-scale-x-100" />
       {label}
     </Link>
   )

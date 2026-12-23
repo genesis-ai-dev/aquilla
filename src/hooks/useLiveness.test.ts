@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest"
 import { t } from "@/lib/i18n/standalone"
+import { describe, it, expect } from "vitest"
 import { deriveLivenessState, formatSyncedAgo } from "./useLiveness"
 
 describe("deriveLivenessState", () => {

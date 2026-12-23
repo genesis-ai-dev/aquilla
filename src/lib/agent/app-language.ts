@@ -5,12 +5,9 @@
 // Read the way I18nProvider seeds itself: the stored choice, else the browser's.
 
 import { LOCALES } from "@/lib/i18n/locales"
-import { detectInitialLocale, readStoredLocale } from "@/lib/i18n/store"
+import { browserLanguages, detectInitialLocale, readStoredLocale } from "@/lib/i18n/store"
 
 export function appLanguageName(): string {
-  const code = detectInitialLocale(
-    readStoredLocale(),
-    typeof navigator !== "undefined" ? navigator.language : null,
-  )
+  const code = detectInitialLocale(readStoredLocale(), browserLanguages())
   return LOCALES.find((locale) => locale.code === code)?.englishName ?? "English"
 }

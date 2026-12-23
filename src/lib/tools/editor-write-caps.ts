@@ -45,7 +45,7 @@ export function extensionEditorReadOnlyBanner(opts: {
   t: TFunction
 }): { readOnlyLabel: string | null; readOnlyKind: "lane-archived" | "role" | null } {
   const { project, archivedLaneLabel, username, t } = opts
-  const caps = resolveEditorCapabilities(project, { archivedLaneLabel })
+  const caps = resolveEditorCapabilities(project, { archivedLaneLabel }, t)
   if (!caps.readOnlyLabel) return { readOnlyLabel: null, readOnlyKind: null }
   const label = !caps.canEdit && caps.canValidate
     && !textValidationScope(project, { roleLevel: project.syncRole?.level ?? null, username }).canValidate

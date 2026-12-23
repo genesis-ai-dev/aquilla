@@ -4,6 +4,8 @@ import { formatFileSize } from "@/lib/i18n/format"
 import { fetchWithTimeout, RequestTimeoutError, type FetchTimeoutOptions } from "@/lib/sync/fetch-timeout"
 import { MAX_KB_TEXT_CHARS } from "../../../db/shared/knowledge"
 import { MAX_DOCX_BYTES } from "../../../shared/docx-limit"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 export type KnowledgeIndexStatus = "pending" | "ready" | "failed"
 
@@ -113,7 +115,7 @@ export class KnowledgeBaseApiError extends Error {
 
 /** A file the app could not read before uploading it (AQU-2551: a PDF is read
  *  here, not on the server). Its message is the import's own, meant to be shown. */
-export class KnowledgeBaseReadError extends Error {
+export class KnowledgeBaseReadError extends LocalizedError {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options)
     this.name = "KnowledgeBaseReadError"
@@ -272,7 +274,7 @@ async function readPdfUploadText(file: File, onProgress?: (page: number, pages: 
   try {
     text = await readPdfText(await file.arrayBuffer(), { onProgress })
   } catch (err) {
-    throw new KnowledgeBaseReadError(err instanceof Error ? err.message : String(err), { cause: err })
+    throw new KnowledgeBaseReadError(errorText(err), { cause: err })
   }
   // Only the first MAX_KB_TEXT_CHARS are kept. The one character past the cap
   // lets the server see the text was longer and mark it truncated; without

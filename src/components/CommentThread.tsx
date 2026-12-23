@@ -578,8 +578,10 @@ function CommentMessageRow({
             <div
               className="mt-1 ps-7 text-sm select-text"
               data-ph-mask=""
-              dangerouslySetInnerHTML={{ __html: safeHtml }}
-            />
+            >
+              {/* Its own element: the indent above follows the interface, the words their language. */}
+              <div dir="auto" dangerouslySetInnerHTML={{ __html: safeHtml }} />
+            </div>
           )}
         </ContextMenuTrigger>
         <ContextMenuContent className="min-w-44">{actions}</ContextMenuContent>

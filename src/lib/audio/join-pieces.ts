@@ -31,6 +31,7 @@ import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import { notifyAudioAttachmentsChanged } from "@/lib/audio/audio-attachments-bus"
 import { recordTakeAdded, type TakeLevel } from "@/lib/history/take-steps"
 import { stitchLines, type GainPoint } from "@/lib/audio/volume-line"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 export interface JoinPiece {
   audioId: string
@@ -286,7 +287,7 @@ async function joinAs(
       const shape = sniffAudioShape(bytes)
       const seconds = piece.durationMs != null && piece.durationMs > 0 ? piece.durationMs / 1000 : (shape?.seconds ?? null)
       if (!fitsDecodeBudget({ seconds, rate: TARGET_RATE, channels: shape?.channels ?? null, compressedBytes: bytes.length, bitsPerSecond: typicalBitsPerSecond(bytes) })) {
-        throw new Error(t("editor.join.tooLong"))
+        throw new LocalizedError(t("editor.join.tooLong"))
       }
       pcm = await decodeToMono48k(bytes)
       decoded.set(piece.url, pcm)

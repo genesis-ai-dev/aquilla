@@ -46,6 +46,7 @@
  */
 
 import { Fragment, type ReactNode } from "react"
+import { BIDI_FSI, BIDI_PDI } from "./bidi"
 import { useI18n } from "./I18nProvider"
 import { DEFAULT_LOCALE } from "./locales"
 import { catalogFor } from "./messages"
@@ -95,14 +96,16 @@ export function RichMessage({
    */
   count?: number
 }) {
-  const { locale } = useI18n()
+  const { locale, dir } = useI18n()
   // Node-valued placeholders take no part in plural selection or in text
   // interpolation — they are substituted here, after the template is resolved.
   const nodeValues: RichVars = {}
   const textVars: TVars = {}
   for (const [name, value] of Object.entries(values)) {
     if (typeof value === "string" || typeof value === "number") textVars[name] = value
-    else nodeValues[name] = value
+    // The isolates go around the node as text, not as a <bdi>: an element would
+    // reset the direction that the node's own logical margins read (AQU-3025).
+    else nodeValues[name] = dir === "rtl" && value != null && typeof value !== "boolean" ? <>{BIDI_FSI}{value}{BIDI_PDI}</> : value
   }
   // Selection and interpolation see different var sets. The governing count must
   // reach plural selection, but if `values` renders `{count}` as markup it must
@@ -114,7 +117,7 @@ export function RichMessage({
   // Same catalog choice the provider's t() makes; RichMessage needs the
   // uninterpolated template, which t() cannot hand back.
   const catalog = catalogFor(locale) ?? catalogFor(DEFAULT_LOCALE)
-  const resolved = interpolate(selectTemplate(catalog, k, scalars, locale), interpolationVars)
+  const resolved = interpolate(selectTemplate(catalog, k, scalars, locale), interpolationVars, locale)
   const nodes = renderRichMessage(resolved, nodeValues)
   return (
     <>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { defaultLocalPermissions, resolvePermissions, resolveEditorCapabilities, DCS_SOURCE_LOCK_REASON, archivedLaneReadOnlyLabel } from "./useProjectPermissions";
+import { defaultLocalPermissions, resolvePermissions, resolveEditorCapabilities, dcsSourceLockReason, archivedLaneReadOnlyLabel } from "./useProjectPermissions";
 import type { ProjectRecord } from "@/lib/parsers/types";
 import { ROLE } from "@/lib/frontier/roles";
 
@@ -78,6 +78,15 @@ describe("resolveEditorCapabilities — local projects (no syncRole)", () => {
 });
 
 describe("resolveEditorCapabilities — cloud projects (syncRole present)", () => {
+  it("takes every reason the text is read-only from the catalog", () => {
+    const t = (key: string) => `⟦${key}⟧`;
+    for (const role of [ROLE.VIEWER, ROLE.COMMENTER, ROLE.REVIEWER]) {
+      const caps = resolveEditorCapabilities(withRole(role), { hasDcsUpstream: true }, t);
+      expect(caps.readOnlyLabel).toMatch(/^⟦/);
+      expect(caps.sourceReadOnlyReason).toMatch(/^⟦/);
+    }
+  });
+
   it("viewer (100): canEdit=false, canValidate=false, has readOnlyLabel", () => {
     const caps = resolveEditorCapabilities(withRole(ROLE.VIEWER));
     expect(caps.canEdit).toBe(false);
@@ -205,7 +214,7 @@ describe("resolveEditorCapabilities — DCS upstream lockdown (hasDcsUpstream)",
     for (const level of [ROLE.PROJECT_LEAD, ROLE.MAINTAINER, ROLE.OWNER]) {
       const caps = resolveEditorCapabilities(withRole(level), { hasDcsUpstream: true });
       expect(caps.canEditSource).toBe(false);
-      expect(caps.sourceReadOnlyReason).toBe(DCS_SOURCE_LOCK_REASON);
+      expect(caps.sourceReadOnlyReason).toBe(dcsSourceLockReason());
     }
   });
 
@@ -229,8 +238,8 @@ describe("resolveEditorCapabilities — DCS upstream lockdown (hasDcsUpstream)",
     // edit", but the detach action is gated at MAINTAINER — a project_lead
     // would follow the instruction and find no such control. The copy must
     // attribute the action to a maintainer instead.
-    expect(DCS_SOURCE_LOCK_REASON).toMatch(/a maintainer can detach/i);
-    expect(DCS_SOURCE_LOCK_REASON).not.toMatch(/detach .* to edit/i);
+    expect(dcsSourceLockReason()).toMatch(/a maintainer can detach/i);
+    expect(dcsSourceLockReason()).not.toMatch(/detach .* to edit/i);
   });
 
   it("LOADING policy: unknown linked-state must be passed as hasDcsUpstream=true (default-locked)", () => {
@@ -293,7 +302,7 @@ describe("resolveEditorCapabilities — archived lane (AQU-1463)", () => {
       hasDcsUpstream: true,
     })
     expect(caps.canEditSource).toBe(false)
-    expect(caps.sourceReadOnlyReason).toBe(DCS_SOURCE_LOCK_REASON)
+    expect(caps.sourceReadOnlyReason).toBe(dcsSourceLockReason())
   })
 
   it("names the archived lane rather than the reader's role", () => {

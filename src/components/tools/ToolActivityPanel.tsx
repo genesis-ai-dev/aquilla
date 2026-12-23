@@ -14,6 +14,7 @@ import { fmtShortCalendarDateTime } from "@/lib/format-date"
 import { executeToolRevert, planFromActivity, type RevertOutcome } from "@/lib/tools/revert-run"
 import type { RevertPlan } from "../../../shared/tools/revert"
 import { fetchToolActivity, type ToolActivity, type ToolSummary } from "@/lib/tools/tools-api"
+import { errorText } from "@/lib/errors/user-error"
 
 const HOUR = 60 * 60 * 1000
 const RANGES = ["hour", "day", "week", "custom"] as const
@@ -57,7 +58,7 @@ export function ToolActivityPanel({
       setActivity(await fetchToolActivity(jwt, projectId, tool.id, sinceMs))
       setError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     } finally {
       setLoading(false)
     }
@@ -85,7 +86,7 @@ export function ToolActivityPanel({
       setOutcome(await executeToolRevert({ projectId, toolId: tool.id, sinceMs, author, plan: pendingPlan, flush: flushNow }))
       setPendingPlan(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     } finally {
       setReverting(false)
     }
@@ -196,7 +197,7 @@ export function ToolActivityPanel({
       {outcome && outcome.plan.skipped.length > 0 && (
         <div className="mt-2 text-xs" role="status">
           <p>{t("extensions.revert.skippedHeading", { count: outcome.plan.skipped.length })}</p>
-          <ul className="ml-4 list-disc">
+          <ul className="ms-4 list-disc">
             {outcome.plan.skipped.map((s) => (
               <li key={`${s.fileId}:${s.cellId}:${s.targetLang}`}>
                 {t("extensions.revert.skippedRow", { cell: s.cellId.slice(0, 8), by: s.by ?? "?" })}

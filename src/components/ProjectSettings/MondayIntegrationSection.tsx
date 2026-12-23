@@ -51,6 +51,7 @@ import { useMondayBoardChanges, type MondayNewColumn } from "./useMondayBoardCha
 import { MondaySetupWizard } from "./MondaySetupWizard"
 import { MondayAddColumnsDialog } from "./MondayAddColumnsDialog"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 const MAINTAINER = 600
 
@@ -63,7 +64,7 @@ interface Props {
 }
 
 function errMsg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
+  return errorText(e)
 }
 
 function syncNoticeText(res: MondaySyncResult): string {

@@ -19,8 +19,10 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { PageLanguageSwitcher } from "@/lib/i18n/PageLanguageSwitcher"
 import { markAccountOnboardingComplete } from "@/lib/onboarding/completion"
 import { useAccounts } from "@/hooks/useAccounts"
+import { errorText } from "@/lib/errors/user-error"
 
 export function AccessLinkPage() {
   const t = useT()
@@ -55,7 +57,7 @@ export function AccessLinkPage() {
       // exactly the keyed-but-dead bug (auth.accessLink.genericError could
       // never render). Only a genuinely unexpected non-Error throw falls
       // back to the generic key here.
-      const message = err instanceof Error ? err.message : t("auth.accessLink.genericError")
+      const message = errorText(err, t("auth.accessLink.genericError"))
       setError(message)
       setPin("")
       setSubmitting(false)
@@ -63,10 +65,11 @@ export function AccessLinkPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-6">
+    <div className="flex min-h-screen flex-col items-center p-4 sm:p-6">
+      <PageLanguageSwitcher />
       <form
         onSubmit={onSubmit}
-        className="w-full max-w-sm space-y-5 rounded-lg border bg-card p-6 shadow-sm"
+        className="my-auto w-full max-w-sm space-y-5 rounded-lg border bg-card p-6 shadow-sm"
         aria-label={t("auth.accessLink.ariaLabel")}
       >
         <div className="space-y-1 text-center">

@@ -9,6 +9,7 @@
  * Clicks are annotated with `data-source-term` for AQU-204 (TermLookupPopover).
  */
 
+import { t } from "@/lib/i18n/standalone"
 import { Plugin, PluginKey } from "@tiptap/pm/state"
 import { Decoration, DecorationSet } from "@tiptap/pm/view"
 import type { Node as PMNode } from "@tiptap/pm/model"
@@ -130,8 +131,8 @@ export function buildTerminologyChipDecorationSet(
         Decoration.inline(from, to, {
           class: "term-chip-host",
           "data-source-term": concept.sourceTerm,
-          "aria-label": `Managed term: ${concept.sourceTerm}`,
-          title: `Managed term: ${concept.sourceTerm}`,
+          "aria-label": t("editor.term.managed", { term: concept.sourceTerm }),
+          title: t("editor.term.managed", { term: concept.sourceTerm }),
         })
       )
     }

@@ -43,6 +43,7 @@ import type { AssignmentKind } from "@/lib/sync/assignments"
 import type { OverlapScope } from "@/lib/sync/assignment-overlap"
 import { useAssignmentOverlap } from "@/hooks/useAssignmentOverlap"
 import { AssignmentOverlapNotice } from "./AssignmentOverlapNotice"
+import { errorText } from "@/lib/errors/user-error"
 
 /**
  * Manager affordance (project_lead+) on the project overview: assign a book or
@@ -245,7 +246,7 @@ export function AssignWork({
         setMembers([])
         setRosterError("load-failed")
         setRosterLoaded(true)
-        setError(e instanceof Error ? e.message : String(e))
+        setError(errorText(e))
       })
     return () => { cancelled = true }
   }, [open, jwt, projectId])
@@ -406,7 +407,7 @@ export function AssignWork({
       setOpen(false)
       onAssigned?.()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }

@@ -121,7 +121,7 @@ function PageHeader({
     <div
       className={cn(
         "mb-12 flex items-start justify-between gap-4",
-        inset && "pl-4",
+        inset && "ps-4",
         className,
       )}
     >
@@ -134,7 +134,7 @@ function PageHeader({
         ) : null}
       </div>
       {actions ? (
-        <div className={cn("flex shrink-0 items-center gap-2", inset && "pr-4")}>
+        <div className={cn("flex shrink-0 items-center gap-2", inset && "pe-4")}>
           {actions}
         </div>
       ) : null}
@@ -285,7 +285,7 @@ function StatTile({
       aria-describedby={hint ? `${valueId} ${hintId}` : valueId}
       className={cn(
         tileClass,
-        "w-full cursor-pointer text-left transition-colors hover:bg-muted/50 hover:border-foreground/20",
+        "w-full cursor-pointer text-start transition-colors hover:bg-muted/50 hover:border-foreground/20",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
       )}
     >
@@ -319,7 +319,7 @@ function SettingsGroup({
   return (
     <div className={cn("space-y-2", className)}>
       {label || description || locked ? (
-        <div className="space-y-1 pl-4">
+        <div className="space-y-1 ps-4">
           {label ? (
             <p className="font-heading text-base font-medium tracking-tight text-foreground">
               {label}
@@ -385,7 +385,7 @@ function SettingsRow({
   const infoId = React.useId()
   const [infoOpen, toggleInfo] = useInfoOpen()
   const body = children ?? control
-  const status = saveId ? <SaveStatus id={saveId} className="max-w-56 text-right" /> : null
+  const status = saveId ? <SaveStatus id={saveId} className="max-w-56 text-end" /> : null
   const text = (
     <>
       <p className="flex items-center gap-1 text-sm font-medium text-foreground">

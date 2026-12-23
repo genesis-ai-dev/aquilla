@@ -1,6 +1,7 @@
 import { CellNumberPill } from "@/components/cell/CellNumberPill"
 import type { ReimportChangeCell, ReimportChangeCounts } from "@/lib/import/reimport-diff"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { ChangeArrow } from "@/components/ui/change-arrow"
 
 const SHOWN = 40
 
@@ -33,9 +34,9 @@ function ChangeList({
               {" "}
               {showPrevious && cell.previous ? (
                 <>
-                  <span className="text-muted-foreground line-through">{clip(cell.previous)}</span>
-                  {" → "}
-                  {clip(cell.text)}
+                  <bdi className="text-muted-foreground line-through">{clip(cell.previous)}</bdi>
+                  {" "}<ChangeArrow />{" "}
+                  <bdi>{clip(cell.text)}</bdi>
                 </>
               ) : (
                 clip(cell.text)

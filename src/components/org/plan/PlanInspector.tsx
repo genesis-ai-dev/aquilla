@@ -511,7 +511,7 @@ export function PlanInspector({
                     onClick={() => onGoToFirstOpen(openKind)}
                   >
                     {t(GO_TO_FIRST_KEY[openKind] as never)}
-                    <ArrowRight className="h-3 w-3" aria-hidden />
+                    <ArrowRight className="h-3 w-3 rtl:-scale-x-100" aria-hidden />
                   </Button>
                 )}
               </div>

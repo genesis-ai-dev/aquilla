@@ -88,6 +88,7 @@ import {
   detectFramesAsHundredths,
   type FramesAsHundredths,
 } from "@/lib/parsers/frame-timecode"
+import { errorText } from "@/lib/errors/user-error"
 
 /** AQU-2197: a subtitle file's rows re-timed at the chosen frame rate, or as
  *  they were. Only the times move; the label keeps the file's own timecode,
@@ -960,7 +961,7 @@ export function FileTargetImportPanel({
         setError(t("importExport.fileTarget.unsupportedFileType"))
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : t("importExport.errors.failedToParseFile")
+      const message = errorText(err, t("importExport.errors.failedToParseFile"))
       setError(message)
       setStep("file")
       onError?.(message, "parse")
@@ -1040,7 +1041,7 @@ export function FileTargetImportPanel({
         }
         onProposalsStaged?.(result)
       } catch (err) {
-        const message = err instanceof Error ? err.message : t("importExport.errors.importFailed")
+        const message = errorText(err, t("importExport.errors.importFailed"))
         setError(message)
         onError?.(message, "apply")
         setApplying(false)
@@ -1076,7 +1077,7 @@ export function FileTargetImportPanel({
       // revalidate. Restore each cell's pre-import value (empty for fresh cells,
       // the prior translation for conflicts).
       applyOptimisticTargetEdits(selected.map((m) => ({ cellId: m.cellId, value: m.currentText })))
-      const message = err instanceof Error ? err.message : t("importExport.errors.importFailed")
+      const message = errorText(err, t("importExport.errors.importFailed"))
       setError(message)
       onError?.(message, "apply")
       setApplying(false)

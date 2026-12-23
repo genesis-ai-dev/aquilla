@@ -39,6 +39,7 @@ import {
 import { runLineWords } from "@/lib/audio/line-words-run"
 import type { WordLine } from "@/lib/audio/lines-from-words"
 import { piecesFromCuts, type LineHeard, type LinePiece } from "@/lib/timeline/split-recording-line"
+import { errorText } from "@/lib/errors/user-error"
 
 export type SplitMode = "pauses" | "sentences"
 
@@ -193,7 +194,7 @@ export function SplitIntoLinesDialog(props: SplitIntoLinesDialogProps) {
     let live = true
     loadLinePcm(audio, session).then(
       (data) => { if (live) setPcm(data) },
-      (err) => { if (live) setReadError(err instanceof Error ? err.message : String(err)) },
+      (err) => { if (live) setReadError(errorText(err)) },
     )
     return () => { live = false }
     // The line's stretch is fixed for the dialog's life.
@@ -271,7 +272,7 @@ export function SplitIntoLinesDialog(props: SplitIntoLinesDialogProps) {
       }
       setWords({ ...cut, text: report.text })
     } catch (err) {
-      if (!closed.current) setTranscribeError(err instanceof Error ? err.message : String(err))
+      if (!closed.current) setTranscribeError(errorText(err))
     } finally {
       if (!closed.current) setTranscribing("no")
     }

@@ -55,7 +55,7 @@ describe("useProjectPlan", () => {
     fetchProjectPlan.mockRejectedValue(new Error("HTTP 500"))
     const { result } = renderHook(() => useProjectPlan({ projectId: "p1", lane: "", getToken }))
     await waitFor(() => expect(result.current.status).toBe("error"))
-    expect(result.current.error).toMatch(/500/)
+    expect(result.current.error).toMatch(/went wrong on the server/)
   })
 
   it("reports an unmintable token as a failed read, never a pending one", async () => {
@@ -104,7 +104,7 @@ describe("useProjectPlan", () => {
     await act(async () => { ok = await result.current.patchUnit({ fileId: "f1", sectionKey: "", targetDate: "2026-11-01" }) })
     expect(ok).toBe(false)
     expect(result.current.units[0].targetDate).toBeNull()
-    expect(result.current.error).toMatch(/403/)
+    expect(result.current.error).toMatch(/permission/)
   })
 
   it("leaves other units alone when one is patched", async () => {

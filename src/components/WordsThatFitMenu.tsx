@@ -91,7 +91,7 @@ export function WordsThatFitMenu({ editor, client, cellId }: WordsThatFitMenuPro
           role="group"
           aria-label={t("editor.wordsThatFit.button")}
           data-testid="words-that-fit-panel"
-          className="absolute left-0 top-full z-30 mt-1 flex w-56 flex-wrap gap-1 rounded-lg border border-border bg-card p-1.5 shadow-md"
+          className="absolute start-0 top-full z-30 mt-1 flex w-56 flex-wrap gap-1 rounded-lg border border-border bg-card p-1.5 shadow-md"
         >
           {fits === null ? (
             <span className="px-1 text-xs text-muted-foreground">…</span>

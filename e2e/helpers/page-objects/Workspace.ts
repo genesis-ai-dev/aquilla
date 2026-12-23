@@ -209,12 +209,9 @@ export class Workspace {
     return this.page.locator('[data-variant="dialogue"] [data-testid^="tl-card-"]:not([data-testid$="-more"])')
   }
 
-  async previewCaptionTrack(captions: FilePayload): Promise<void> {
-    await this.page.getByTestId("tl-sources-menu").click()
-    await this.page.getByRole("menuitem", { name: /Attach captions/i }).click()
-    await this.page.getByLabel("Caption file", { exact: true }).setInputFiles(captions)
-    await expect(this.page.getByRole("button", { name: "Edit caption 1", exact: true }))
-      .toBeVisible({ timeout: EDITOR_READY_TIMEOUT_MS })
+  async openScriptAlignment(): Promise<void> {
+    await this.openFileOverflowMenu()
+    await this.page.getByRole("menuitem", { name: "Align script" }).click()
   }
 
   /** The file menu's "Add captions as a reference…": the captions come in as
@@ -224,13 +221,6 @@ export class Workspace {
     await this.page.getByTestId("file-menu-add-captions-reference").click()
     await this.page.getByLabel("Caption file", { exact: true }).setInputFiles(captions)
     await this.page.getByRole("button", { name: "Add as a reference", exact: true }).click({ timeout: EDITOR_READY_TIMEOUT_MS })
-    await expect(this.modalDialogs()).toHaveCount(0, { timeout: EDITOR_READY_TIMEOUT_MS })
-  }
-
-  async confirmCaptionTrack(overwrite = false): Promise<void> {
-    await this.page.getByRole("button", {
-      name: overwrite ? "Overwrite caption track" : "Add caption track", exact: true,
-    }).click()
     await expect(this.modalDialogs()).toHaveCount(0, { timeout: EDITOR_READY_TIMEOUT_MS })
   }
 

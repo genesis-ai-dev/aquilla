@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils"
 import { useT } from "@/lib/i18n/I18nProvider"
 import type { CellData } from "@/hooks/useCells"
 import { FastBtReview } from "@/components/FastBtReview"
+import { FastBtInterlinear } from "@/components/FastBtInterlinear"
 import { InterlinearAlignmentPanel } from "@/components/InterlinearAlignmentPanel"
 import type { FastBtReading } from "@/lib/completion/fastbt"
 import {
@@ -116,6 +117,12 @@ export function BacktranslationPanel({
   const readingStale = Boolean(reading && !sameTargetText(cell.backtranslationForText ?? "", visibleTranslated))
   const originCorrected = cell.backtranslationPolished === false
   const gloss = statisticalGloss.trim()
+  const interlinear = !glossLoading && !glossError && fastBt?.words.length
+    ? fastBt : undefined
+  // FastBT can collapse duplicates at phrase boundaries. Preserve its
+  // complete reading whenever the individual glosses differ from it.
+  const showPlainGloss = glossCorrected || !interlinear ||
+    interlinear.words.map(w => w.selected).filter(Boolean).join(" ") !== gloss
   // AQU-2736: "Statistical gloss differs" is about the machine's gloss. A
   // person's correction is not one, so it never earns the note.
   const disagree = Boolean(reading && !readingStale && !glossCorrected && readingsDisagree(reading, gloss))
@@ -282,7 +289,20 @@ export function BacktranslationPanel({
                   {t("editor.bt.glossStaleWarning")}
                 </p>
               )}
-              <p dir="auto" className="mt-1.5 text-[13px] leading-relaxed text-foreground/80">{gloss}</p>
+              {showPlainGloss && (
+                <p dir="auto" className="mt-1.5 text-[13px] leading-relaxed text-foreground/80">{gloss}</p>
+              )}
+              {interlinear && (
+                <>
+                  {showPlainGloss && (
+                    <h5 className="mt-2 text-[11px] font-medium text-muted-foreground">
+                      {t("editor.bt.computedGloss")}
+                    </h5>
+                  )}
+                  <FastBtInterlinear key={visibleTranslated}
+                    draft={visibleTranslated} reading={interlinear} />
+                </>
+              )}
             </>
           ) : !glossLoading && !glossError && (
             <p className="mt-1.5 text-[11px] italic text-muted-foreground">

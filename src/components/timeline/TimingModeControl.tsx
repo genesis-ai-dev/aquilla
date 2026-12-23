@@ -40,6 +40,7 @@ import { AppTooltip } from "@/components/ui/tooltip"
 import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { NoteOnClick } from "@/components/ui/info-note"
 import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
+import { useFormat, type LocaleFormatters } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { AudioTimingMode } from "@/lib/parsers/types"
 import { cn } from "@/lib/utils"
@@ -79,8 +80,8 @@ export interface TimingModeControlProps {
 }
 
 /** "16.8 s", "12 min 4 s", "1 h 3 min". */
-function formatFileLength(t: TFunction, sec: number): string {
-  if (sec < 59.95) return t("editor.timeline.timingLengthSeconds", { seconds: (Math.round(sec * 10) / 10).toFixed(1) })
+function formatFileLength(t: TFunction, format: LocaleFormatters, sec: number): string {
+  if (sec < 59.95) return t("editor.timeline.timingLengthSeconds", { seconds: format.number(Math.round(sec * 10) / 10, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })
   const whole = Math.round(sec)
   if (whole < 3600) return t("editor.timeline.timingLengthMinutes", { minutes: Math.floor(whole / 60), seconds: whole % 60 })
   return t("editor.timeline.timingLengthHours", { hours: Math.floor(whole / 3600), minutes: Math.floor((whole % 3600) / 60) })
@@ -118,6 +119,7 @@ export function TimingModeControl({
 }: TimingModeControlProps) {
   const bar = size === "bar"
   const t = useT()
+  const format = useFormat()
   // A file with nothing to follow is shown as following its recordings: the
   // resolver already says so, and the control must never claim otherwise.
   // Nothing else is ever locked (Sam, Oct 28).
@@ -131,7 +133,7 @@ export function TimingModeControl({
       : t("editor.timeline.timingInfo")
   const lengthOf = (m: AudioTimingMode): string | null => {
     const sec = lengths?.[m]
-    return sec != null && Number.isFinite(sec) && sec > 0 ? formatFileLength(t, sec) : null
+    return sec != null && Number.isFinite(sec) && sec > 0 ? formatFileLength(t, format, sec) : null
   }
 
   return (

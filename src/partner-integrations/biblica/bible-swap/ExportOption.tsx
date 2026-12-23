@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { useT } from "@/lib/i18n/I18nProvider"
-import { formatNumber } from "@/lib/i18n/format"
+import { useFormat } from "@/lib/i18n/format"
 import type { PartnerIdmlExportPanelProps } from "@/lib/partners/types"
 import type { BibleSwapAnalysisProgress } from "./compatibility"
 import { BibleSwapPanel } from "./BibleSwapPanel"
@@ -22,6 +22,7 @@ export default function BibleSwapExportOption({
   onTransformChange,
 }: PartnerIdmlExportPanelProps) {
   const t = useT()
+  const format = useFormat()
   const [settings, setSettings] = useState<BibleSwapSettings>(DEFAULT_BIBLE_SWAP_SETTINGS)
 
   const analyze = useCallback(async (
@@ -70,15 +71,15 @@ export default function BibleSwapExportOption({
           bytes: swapped.idml,
           statusMessage: t("importExport.bibleSwap.status.done", {
             fileName: downloaded,
-            count: formatNumber(swapped.report.replacedVerses),
-            stories: formatNumber(swapped.report.modifiedStories),
+            count: format.number(swapped.report.replacedVerses),
+            stories: format.number(swapped.report.modifiedStories),
           }),
         }
       },
     })
 
     return () => onTransformChange(null)
-  }, [fileName, onTransformChange, settings.bibleFile, settings.language, settings.mode, t])
+  }, [fileName, onTransformChange, settings.bibleFile, settings.language, settings.mode, t, format])
 
   return (
     <div className="rounded-xl border border-border/60 bg-accent/30 px-3 py-3">

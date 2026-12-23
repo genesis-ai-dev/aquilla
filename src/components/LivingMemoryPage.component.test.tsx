@@ -72,8 +72,9 @@ vi.mock("@/hooks/useLivingMemory", () => ({
 }))
 
 // useLiveness — liveness indicator
-vi.mock("@/hooks/useLiveness", () => ({
-  useLiveness: vi.fn(() => ({ state: "live", label: "Live" })),
+vi.mock("@/hooks/useLiveness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useLiveness")>()),
+  useLiveness: vi.fn(() => ({ state: "live", lastUpdate: null, now: 0 })),
 }))
 
 // useFrontierSession — session

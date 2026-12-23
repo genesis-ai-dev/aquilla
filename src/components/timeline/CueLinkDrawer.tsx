@@ -27,6 +27,7 @@ import { ChevronRight, Link2, RefreshCw, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { cn } from "@/lib/utils"
 import { fmtClock } from "./format"
 import type { CueLinkReview, ReviewCandidate, ReviewPair } from "@/lib/timeline/cue-link-review"
@@ -87,6 +88,7 @@ function CandidateRow({
   row: ReviewCandidate
 } & Pick<Props, "textById" | "cueById" | "onNavigate" | "onPair" | "onReject">) {
   const t = useT()
+  const format = useFormat()
   const cue = cueById.get(row.cueCellId)
   const text = textById.get(row.textCellId)
   return (
@@ -136,7 +138,7 @@ function CandidateRow({
           {t("editor.timeline.cueLinkNotAPair")}
         </Button>
         <span className="ml-auto font-mono text-[10px] text-muted-foreground">
-          {Math.round(row.similarity * 100)}% · {row.gapSec.toFixed(1)}s
+          {format.percent(row.similarity)} · {format.duration(row.gapSec, "second", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
         </span>
       </div>
     </div>

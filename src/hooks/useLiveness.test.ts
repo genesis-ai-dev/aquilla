@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest"
+import { t } from "@/lib/i18n/standalone"
 import { deriveLivenessState, formatSyncedAgo } from "./useLiveness"
 
 describe("deriveLivenessState", () => {
@@ -22,22 +23,22 @@ describe("deriveLivenessState", () => {
 
 describe("formatSyncedAgo", () => {
   it("says 'just now' when within 5 seconds", () => {
-    expect(formatSyncedAgo({ lastUpdate: 1000, now: 3000 })).toBe("just now")
+    expect(formatSyncedAgo({ lastUpdate: 1000, now: 3000 }, t)).toBe("just now")
   })
 
   it("formats seconds when under a minute", () => {
-    expect(formatSyncedAgo({ lastUpdate: 1000, now: 31000 })).toBe("30s ago")
+    expect(formatSyncedAgo({ lastUpdate: 1000, now: 31000 }, t)).toBe("30s ago")
   })
 
   it("formats minutes when under an hour", () => {
-    expect(formatSyncedAgo({ lastUpdate: 1000, now: 1000 + 120_000 })).toBe("2m ago")
+    expect(formatSyncedAgo({ lastUpdate: 1000, now: 1000 + 120_000 }, t)).toBe("2m ago")
   })
 
   it("formats hours beyond that", () => {
-    expect(formatSyncedAgo({ lastUpdate: 1000, now: 1000 + 3 * 3600_000 })).toBe("3h ago")
+    expect(formatSyncedAgo({ lastUpdate: 1000, now: 1000 + 3 * 3600_000 }, t)).toBe("3h ago")
   })
 
   it("returns empty string when lastUpdate is null", () => {
-    expect(formatSyncedAgo({ lastUpdate: null, now: 1000 })).toBe("")
+    expect(formatSyncedAgo({ lastUpdate: null, now: 1000 }, t)).toBe("")
   })
 })

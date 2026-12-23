@@ -33,6 +33,7 @@ import { getOrgBilling } from "@/lib/sync/billing"
 import { formatWordCount } from "@/lib/billing/plans"
 import { formatCredits } from "@/lib/credits"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { CellData } from "@/hooks/useCells"
 import { useOnline } from "@/hooks/useOnline"
@@ -91,6 +92,7 @@ export function BatchVoiceDialog({
 }: BatchVoiceDialogProps) {
   const t = useT()
   const { locale } = useI18n()
+  const format = useFormat()
   const voices = useMemo(() => getVoiceLibrary(project.ttsSettings), [project.ttsSettings])
   const [voiceId, setVoiceId] = useState(() => resolveVoice(project.ttsSettings, undefined).id)
   const [existing, setExisting] = useState<BatchVoiceExisting>("skip")
@@ -242,7 +244,7 @@ export function BatchVoiceDialog({
             <p className="text-sm font-medium">
               {t("audio.batchVoice.estimate", {
                 count: plan.targets.length,
-                words: formatWordCount(plan.displayWords),
+                words: formatWordCount(plan.displayWords, format.locale),
                 credits: formatCredits(plan.credits, locale),
               })}
             </p>

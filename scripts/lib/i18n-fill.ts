@@ -34,6 +34,7 @@ import { pluralMessageFor } from "../../src/lib/i18n/context"
 import { DEFAULT_LOCALE, LOCALES } from "../../src/lib/i18n/locales"
 import { en, type Catalog, type MessageKey } from "../../src/lib/i18n/messages/en"
 import { isPluralMessage, type MessageValue } from "../../src/lib/i18n/plurals"
+import { termsIn, type Glossary } from "./i18n-glossary"
 
 /** One locale's `<locale>.todo.json` and `<locale>.todo.notes.json`. */
 export interface Packet {
@@ -96,6 +97,8 @@ export interface FillOptions {
    * strings, so the command asks for more.
    */
   batchesAtOnce?: number
+  /** The locale's settled terms (scripts/i18n-glossary); each prompt carries the ones its strings use. */
+  glossary?: Glossary
   /** Called as each batch settles: how many have, of how many. */
   onBatch?: (done: number, total: number) => void
   /** Stops remaining batches from starting once aborted (e.g. quota exhausted in another locale). */
@@ -134,7 +137,7 @@ export const LOCALE_BRIEFS: Record<string, string> = {
     "muat naik, pratonton, padam, fail, memuat turun.",
   id:
     "Indonesian (Bahasa Indonesia), not Malay. The interface register is where they differ most: " +
-    "unggah, pratinjau, hapus, berkas, mengunduh.",
+    "unggah, pratinjau, hapus, file, mengunduh.",
   ar: "Arabic, in Arabic script. The interface is laid out right to left.",
   "zh-Hans": "Simplified Chinese. Translate from the English; do not convert from Traditional Chinese.",
   "zh-Hant": "Traditional Chinese. Translate from the English; do not convert from Simplified Chinese.",
@@ -153,7 +156,7 @@ export const LOCALE_BRIEFS: Record<string, string> = {
     "Buttons use the polite plural imperative (ku).",
   ur:
     "Urdu, worded as Modern Standard Urdu: formal آپ, Perso-Arabic script, polite imperative buttons " +
-    "(کریں / کیجیے). Not Hindi in Urdu script. The interface is laid out right to left.",
+    "(کریں). Not Hindi in Urdu script. The interface is laid out right to left.",
   bn:
     "Bengali, worded as Bangladeshi standard colloquial (প্রমিত চলিত বাংলা): the আপনি imperative, " +
     "পানি not জল.",
@@ -427,8 +430,17 @@ export function buildPrompt(
   batch: Array<{ leaf: string; english: string; note: string; current?: string }>,
   existing: PriorArt[],
   rejected: Record<string, string> = {},
+  glossary?: Glossary,
 ): ChatMessage[] {
   const name = LOCALES.find((entry) => entry.code === locale)?.englishName ?? locale
+  const terms = glossary
+    ? termsIn(glossary, batch.map((entry) => entry.english)).map(({ en: english, tr, avoid, note }) => ({
+        english,
+        translation: tr,
+        ...(avoid?.length ? { avoid } : {}),
+        ...(note ? { note } : {}),
+      }))
+    : []
   const system = [
     `You translate the interface of Aquilla, a web app Bible translation teams work in, from English into ${name} (${locale}).`,
     `What this catalog is written in: ${LOCALE_BRIEFS[locale] ?? name}`,
@@ -436,6 +448,17 @@ export function buildPrompt(
     "Rules:",
     "- Translate each string for the place its note describes. A button or menu item is a short command; an error or a hint is a full sentence.",
     `- Use the words the interface already uses. "existing" holds strings from the shipped ${name} interface: reuse their terms, their register and their punctuation.`,
+    ...(terms.length > 0
+      ? [
+          '- "glossary" holds the settled translation of each term it lists, inflected as the grammar needs. It wins over "existing" where the two differ. Never use a word listed under "avoid" for that term.',
+        ]
+      : []),
+    ...(glossary?.rules?.length
+      ? [
+          '- This language also has the following style rules. They win over "existing" where the two differ.',
+          ...glossary.rules.map((rule) => `- ${rule}`),
+        ]
+      : []),
     "- Keep every {placeholder} exactly as written, braces included. Never translate, rename or add one. Move it to where the grammar needs it.",
     "- Keep product names, file formats, file extensions, keyboard keys and URLs as they are.",
     '- A string whose id ends in "#one", "#few", "#other" and so on is one plural form. Write the form its note asks for.',
@@ -456,6 +479,7 @@ export function buildPrompt(
     ...(Object.keys(rejected).length > 0
       ? { retry: 'Your earlier answer for each of these was not usable; "rejected" says why. Answer again.' }
       : {}),
+    ...(terms.length > 0 ? { glossary: terms } : {}),
     existing,
     strings,
   })
@@ -511,6 +535,7 @@ async function fillBatch(
   catalog: Catalog,
   complete: Complete,
   control: { abortReason: () => string | undefined; onFatal: (error: FatalModelError) => void },
+  glossary?: Glossary,
 ): Promise<BatchOutcome> {
   const { locale } = packet
   const outcome: BatchOutcome = { translated: {}, kept: [], failed: [] }
@@ -541,7 +566,7 @@ async function fillBatch(
     let reply: Record<string, string>
     try {
       const maxTokens = maxTokensForBatch(pending)
-      reply = parseReply(await complete(buildPrompt(locale, pending, existing, rejected), { maxTokens }))
+      reply = parseReply(await complete(buildPrompt(locale, pending, existing, rejected, glossary), { maxTokens }))
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       rejected = Object.fromEntries(pending.map(({ leaf }) => [leaf, `the request failed: ${reason}`]))
@@ -623,7 +648,7 @@ export async function fillPacket(
     Array.from({ length: workers }, async () => {
       while (next < batches.length) {
         const at = next++
-        outcomes[at] = await fillBatch(packet, batches[at], catalog, complete, control)
+        outcomes[at] = await fillBatch(packet, batches[at], catalog, complete, control, options.glossary)
         options.onBatch?.(++done, batches.length)
       }
     }),

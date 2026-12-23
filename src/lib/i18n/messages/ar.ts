@@ -9829,7 +9829,7 @@ export const ar: Catalog = {
   "workspace.status.noAccess": "إما أن هذا المشروع غير موجود، أو ليس لديك وصول إليه. اطلب من مدير المشروع دعوتك أو إعادة دعوتك إذا كان هذا غير متوقع. {backLink}.",
   "workspace.backToDashboard": "العودة إلى لوحة التحكم",
   "workspace.projectSettingsHook.noSessionError": "لا توجد جلسة أو مشروع — سجّل الدخول وحاول مرة أخرى.",
-  "workspace.forms.requiredField": "{label} مطلوب",
+  "workspace.forms.requiredField": "املأ حقل «{label}»",
   "workspace.sidebar.collapse": "طي الشريط الجانبي",
   "workspace.readOnlyGitBanner": "للقراءة فقط — مستورد من Git. دفع التغييرات غير متاح بعد.",
   "workspace.loadingLanguagesBanner": "جارٍ تحميل مسارات اللغة… يبدأ التعديل بعد لحظات.",

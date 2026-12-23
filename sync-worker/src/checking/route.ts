@@ -23,8 +23,9 @@ interface Link {
   expires_at: number; revoked_at: number | null
 }
 const bearer = (request: Request) => request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? ""
-const dead = () => Response.json({ error: "This checking link is unavailable." }, { status: 401 })
-const jsonError = (error: string, status = 400) => Response.json({ error }, { status })
+const dead = () => Response.json({ error: "This checking link is unavailable.", code: "link_unavailable" }, { status: 401 })
+/** `code` is what the app translates (src/lib/checking/api.ts); `error` is the English. */
+const jsonError = (error: string, status = 400, code?: string) => Response.json({ error, code }, { status })
 function unitsFor(link: Link): CheckingUnit[] {
   return typeof link.units === "string" ? JSON.parse(link.units) as CheckingUnit[] : link.units
 }
@@ -105,11 +106,11 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
       const projectId = request.method === "GET" ? url.searchParams.get("projectId") ?? "" : ""
       const parsed = request.method === "POST" ? createCheckingSchema.safeParse(await body()) : null
       if (request.method !== "GET" && request.method !== "POST") return jsonError("Method not allowed", 405)
-      if (parsed && !parsed.success) return jsonError("Select 1–2000 units, a title, a role, and an optional 4–12 digit PIN.")
+      if (parsed && !parsed.success) return jsonError("Select 1–2000 units, a title, a role, and an optional 4–12 digit PIN.", 400, "selection_invalid")
       const pid = parsed?.success ? parsed.data.projectId : projectId
       const auth = await verifyTokenForProject(bearer(request), pid, env.SYNC_SECRET_KEY)
       if (!auth.ok) return dead()
-      if (auth.claims.role < 500 || !await canShare(db, pid, auth.claims.userId)) return jsonError("Project Lead access required.", 403)
+      if (auth.claims.role < 500 || !await canShare(db, pid, auth.claims.userId)) return jsonError("Project Lead access required.", 403, "lead_required")
       if (request.method === "GET") {
         // A link's token is the capability to read it. A lane-walled lead is
         // listed only the links they made (each bounded by their own grants),
@@ -142,7 +143,7 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
           if (vf?.byCellId.has(u.cellId)) foundKeys.add(JSON.stringify([u.fileId, u.cellId]))
         }
       }
-      if (foundKeys.size !== data.units.length) return jsonError("Some selected passages are no longer available.")
+      if (foundKeys.size !== data.units.length) return jsonError("Some selected passages are no longer available.", 400, "selection_unavailable")
       const token = crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "")
       const pinHash = data.pin ? await hashPasswordWerkzeugScrypt(data.pin) : null
       const expiresAt = Date.now() + 30 * 86400_000
@@ -162,9 +163,9 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
     }
     if (link.revoked_at || Number(link.expires_at) <= Date.now() || !await canShare(db, link.project_id, Number(link.created_by))) return dead()
     if (route[2] === "join" && request.method === "POST") {
-      if (!await takeBudget(db, link.token, "join", 50)) return jsonError("Too many attempts. Try again in 15 minutes.", 429)
+      if (!await takeBudget(db, link.token, "join", 50)) return jsonError("Too many attempts. Try again in 15 minutes.", 429, "too_many_attempts")
       const parsed = joinCheckingSchema.safeParse(await body())
-      if (!parsed.success) return jsonError("Enter your name and the PIN, if supplied.")
+      if (!parsed.success) return jsonError("Enter your name and the PIN, if supplied.", 400, "name_or_pin_invalid")
       if (link.locked_until && Number(link.locked_until) > Date.now()) return dead()
       if (link.pin_hash) {
         // Charge the guess BEFORE checking it, in one statement that also
@@ -269,14 +270,14 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
           AND a.deleted = 0 AND a.selected = 1 AND a.slot = 'recording' AND f.deleted_at IS NULL ${audioWall?.sql ?? ""}`)
         .bind(link.project_id, fileId, cellId, audioId, ...(audioWall?.binds ?? [])).first<{ url: string }>()
       const objectId = row?.url.match(/^frontier-audio:\/\/([^/]+)$/)?.[1]
-      if (!objectId) return jsonError("Recording unavailable.", 404)
+      if (!objectId) return jsonError("Recording unavailable.", 404, "recording_unavailable")
       const headers = new Headers(request.headers)
       headers.set("Authorization", `Bearer ${await internalToken(env, link, fileId, username)}`)
       return await handleAudioRequest(new Request(`${url.origin}/audio/${encodeURIComponent(link.project_id)}/${encodeURIComponent(fileId)}/${encodeURIComponent(objectId)}`, { headers }), env)
     }
     if (route[2] === "events" && request.method === "POST") {
-      if (link.role === "viewer") return jsonError("This link allows listening only.", 403)
-      if (!await takeBudget(db, link.token, "feedback", 500)) return jsonError("Too much feedback at once. Try again in 15 minutes.", 429)
+      if (link.role === "viewer") return jsonError("This link allows listening only.", 403, "listen_only")
+      if (!await takeBudget(db, link.token, "feedback", 500)) return jsonError("Too much feedback at once. Try again in 15 minutes.", 429, "too_much_feedback")
       const input = await body()
       const parsed = feedbackSchema.safeParse(input)
       if (!parsed.success) return jsonError("Only new passage feedback is supported.")
@@ -293,7 +294,7 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
         const vf = await loadVirtualSourceFile(db, env.SNAPSHOTS, link.project_id, scope.fileId)
         if (vf?.byCellId.has(scope.cellId)) isLive = true
       }
-      if (!isLive) return jsonError("This passage is no longer available.", 410)
+      if (!isLive) return jsonError("This passage is no longer available.", 410, "passage_unavailable")
       // Preserve the client event ID for idempotent outbox retries. Stamp
       // identity and scope on the server; never trust the submitted author.
       event.author = username

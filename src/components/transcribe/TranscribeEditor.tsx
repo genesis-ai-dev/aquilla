@@ -572,7 +572,7 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
   return (
     <div ref={listRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-testid="transcribe-editor">
       <div ref={toolbarRef} className="sticky top-0 z-10 flex flex-wrap items-center justify-end gap-2 border-b border-border bg-background px-4 py-2">
-        <div className="mr-auto flex min-w-0 items-center gap-3">
+        <div className="me-auto flex min-w-0 items-center gap-3">
           {/* The choice only exists for hosted transcription: on-device
               transcription has the one model the device downloaded. */}
           {canRun && hosted && (

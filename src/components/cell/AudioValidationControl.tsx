@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { lineState } from "./audio-validation-state"
 import { myTakeVote, type MyTakeVote } from "@/lib/audio/audio-validation-permissions"
+import { takeDisplayName } from "@/lib/audio/take-groups"
 import { ValidatedOnLine } from "./ValidatedOnLine"
 
 /**
@@ -392,7 +393,7 @@ export function AudioValidationControl({
             : t("editor.audioValidation.ariaNotValidatedByYou", { ref: cellRef })
 
   const trackLabel = (take: AudioValidationTake) =>
-    take.label
+    takeDisplayName(take.label, t)
     ?? (take.isGenerated
       ? t("editor.audioValidation.generatedTake")
       : take.slot === "recording"

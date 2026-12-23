@@ -112,10 +112,13 @@ export function HealthRibbon({
   const genericLabel = namedIssues || issueHint
     ? ""
     : hasMajorIssue
-      ? "Major automatic issue"
-      : hasIssue ? "Automatic issue" : ""
+      ? t("editor.health.majorIssue")
+      : hasIssue ? t("editor.health.issue") : ""
   const issueLabel = namedIssues || issueHint || genericLabel
-  const label = `${description(point, t)}${issueLabel ? ` · ${genericLabel ? genericLabel.toLowerCase() : issueLabel}` : ""}`
+  const line = description(point, t)
+  const label = genericLabel
+    ? t(hasMajorIssue ? "editor.health.ribbonMajorIssue" : "editor.health.ribbonIssue", { line })
+    : issueLabel ? `${line} · ${issueLabel}` : line
   const score = point.smoothedScore
   const opacity = healthRibbonOpacity(point)
 

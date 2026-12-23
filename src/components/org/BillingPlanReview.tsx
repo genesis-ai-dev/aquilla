@@ -1,8 +1,10 @@
 import { useT } from '@/lib/i18n/I18nProvider'
+import { useFormat } from '@/lib/i18n/format'
 import { openExternal } from '@/lib/open-external'
 import { startWorkspaceBillingCheckout, expireWorkspaceBillingCheckout, WorkspaceCheckoutConflict } from '@/lib/sync/billing-checkout'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { errorText } from "@/lib/errors/user-error"
 import { getBillingPlanReview, type BillingPlanReview as Review,
   type BillingPlanSelection } from '@/lib/sync/billing-review'
 
@@ -20,6 +22,7 @@ export function BillingPlanReview({ jwt, orgId, selection, onDismiss }: {
   jwt: string; orgId: number; selection: BillingPlanSelection; onDismiss: () => void
 }) {
   const t = useT()
+  const format = useFormat()
   const region = useRef<HTMLElement>(null)
   useEffect(() => { region.current?.focus() }, [])
   const [review, setReview] = useState<Review | null>(null)
@@ -41,7 +44,7 @@ export function BillingPlanReview({ jwt, orgId, selection, onDismiss }: {
     } catch (error) {
       if (alive.current) {
         setCheckoutConflict(error instanceof WorkspaceCheckoutConflict)
-        setCheckoutError(error instanceof Error ? error.message : t('billing.review.checkoutUnavailable'))
+        setCheckoutError(errorText(error, t('billing.review.checkoutUnavailable')))
       }
     } finally { inFlight.current = false; if (alive.current) setCheckingOut(false) }
   }
@@ -57,7 +60,7 @@ export function BillingPlanReview({ jwt, orgId, selection, onDismiss }: {
         setAttempt(value => value + 1)
       }
     } catch (error) {
-      if (alive.current) setCheckoutError(error instanceof Error ? error.message : t('billing.review.checkoutUnavailable'))
+      if (alive.current) setCheckoutError(errorText(error, t('billing.review.checkoutUnavailable')))
     } finally { inFlight.current = false; if (alive.current) setCheckingOut(false) }
   }
   const [failed, setFailed] = useState(false)
@@ -71,9 +74,7 @@ export function BillingPlanReview({ jwt, orgId, selection, onDismiss }: {
     }).catch(() => { if (!canceled) setFailed(true) })
     return () => { canceled = true }
   }, [jwt, orgId, selection, attempt])
-  const money = (amount: number, currency: string) => new Intl.NumberFormat(undefined, {
-    style: 'currency', currency: currency.toUpperCase(),
-  }).format(amount / 100)
+  const money = (amount: number, currency: string) => format.money(amount, currency)
   return <section ref={region} tabIndex={-1} aria-label={t("billing.review.title")} aria-live="polite" className="px-4 py-3">
     <p className="text-sm font-medium text-foreground">{t("billing.review.title")}</p>
     <div className="mt-2 flex flex-col gap-3">

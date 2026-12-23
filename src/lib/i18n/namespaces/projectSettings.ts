@@ -123,6 +123,16 @@ export const projectSettings = defineNamespace({
     "projectSettings.checking.pressPlay": "Press Play to continue listening.",
     "projectSettings.checking.end": "You have reached the end of the recordings.",
     "projectSettings.checking.openFailed": "Could not open this link.",
+    "projectSettings.checking.unavailable": "Checking is temporarily unavailable. Please try again.",
+    "projectSettings.checking.linkUnavailable": "This checking link is unavailable.",
+    "projectSettings.checking.tooManyAttempts": "Too many attempts. Try again in 15 minutes.",
+    "projectSettings.checking.tooMuchFeedback": "Too much feedback at once. Try again in 15 minutes.",
+    "projectSettings.checking.nameOrPinInvalid": "Enter your name and the PIN, if supplied.",
+    "projectSettings.checking.listenOnlyLink": "This link allows listening only.",
+    "projectSettings.checking.passageUnavailable": "This passage is no longer available.",
+    "projectSettings.checking.selectionUnavailable": "Some selected passages are no longer available.",
+    "projectSettings.checking.selectionInvalid": "Select 1–2000 units, a title, a role, and an optional 4–12 digit PIN.",
+    "projectSettings.checking.leadRequired": "Project Lead access is required to share checking links.",
     "projectSettings.checking.syncing": "Feedback saved on this device. Syncing…",
     "projectSettings.checking.saveFailed": "Could not save feedback.",
     "projectSettings.checking.pendingFeedback": "Feedback stays on this device until it can sync. {reason}",
@@ -432,9 +442,9 @@ export const projectSettings = defineNamespace({
       "Puts buttons on each row to insert or remove cells. Removing one also removes its " +
       "translations, recordings and comments. Whoever this allows can remove any cell, " +
       "including cells that came in with an imported file.",
-    // Open-dropdown option text for the cell-editing floor select. FLOOR_LABEL
+    // Open-dropdown option text for the cell-editing floor select. floorLabel()
     // (src/pages/settings/constants.ts) supplies the shorter closed-trigger
-    // word for each rung; "No one" is not a role, so it has no FLOOR_LABEL
+    // word for each rung; "No one" is not a role, so it has no short
     // entry and shows this string in both places. AQU-1068 (Matthew's review):
     // these were bespoke phrases ("Maintainers and project leads", "Anyone who
     // can edit") and are now the product's standard ladder, so a project admin
@@ -1396,6 +1406,8 @@ export const projectSettings = defineNamespace({
       "This removes {username}'s direct {role} membership on this project. Access through the organization, a team, or as the project creator stays.",
     "projectSettings.members.revokeAllAccess": "Revoke all access…",
     "projectSettings.members.noActionsAvailable": "No actions available",
+    "projectSettings.members.emptyTable": "No members yet. Add someone to grant project access.",
+    "projectSettings.members.emptyFilter": "No members match this filter.",
     "projectSettings.members.roleChangeNeedsRole":
       "{role} or higher can change member roles",
     "projectSettings.members.roleChangeOutranked":
@@ -1762,6 +1774,22 @@ export const projectSettings = defineNamespace({
     "projectSettings.inherit.field.systemPrompt": "Instructions",
     "projectSettings.inherit.fromUpstream": "from {upstream}",
     "projectSettings.inherit.detach": "Detach",
+    // AQU-3025
+    "projectSettings.monday.wizardPushedItems": plural({ one: "Pushed {count} item.", other: "Pushed {count} items." }, "count"),
+    "projectSettings.monday.wizardPushed": "Pushed this project's progress.",
+    "projectSettings.monday.wizardPushFailed": "The first push didn't go through.",
+    "projectSettings.monday.wizardLinkedPushFailed": "Linked, but the first push failed: {reason} You can retry with Sync now.",
+    "projectSettings.monday.wizardDoneTitle": "Monday.com is set up",
+    "projectSettings.monday.wizardIntroTitle": "Set up Monday.com with AI",
+    "projectSettings.monday.wizardSyncsToBoard": "This project now syncs to {board}.",
+    "projectSettings.monday.wizardSyncs": "This project now syncs to Monday.",
+    "projectSettings.monday.wizardScan": "Scan and propose",
+    "projectSettings.monday.wizardConnectAndScan": "Connect and scan",
+    "projectSettings.monday.syncPushedItems": plural({ one: "Pushed to Monday ({count} item).", other: "Pushed to Monday ({count} items)." }, "count"),
+    "projectSettings.monday.syncPushed": "Pushed to Monday.",
+    "projectSettings.monday.syncFailed": "Sync failed.",
+    "projectSettings.monday.syncFailedReason": "Sync failed: {reason}",
+    "projectSettings.monday.saveMapping": "Save mapping",
   },
   context: {
     _context: {
@@ -3112,6 +3140,12 @@ export const projectSettings = defineNamespace({
           "when the viewer may manage membership in general but not THIS member, whose " +
           "current role is at or above the viewer's own.",
       },
+      "projectSettings.members.emptyTable": {
+        description: "Shown in the empty project members table.",
+      },
+      "projectSettings.members.emptyFilter": {
+        description: "Shown in the project members table when the chosen filter leaves nobody.",
+      },
       "projectSettings.create.upstreamProjectSearchAriaLabel": {
         description:
           "Accessible name of the search box inside the Create New Project dialog's " +
@@ -3679,6 +3713,36 @@ export const projectSettings = defineNamespace({
         description: "Accessible label of the read-only box holding a public link to a translation.",
         placeholders: { name: "The name the user gave the published Bible." },
       },
+      "projectSettings.checking.unavailable": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the server fails for a reason of its own.",
+      },
+      "projectSettings.checking.linkUnavailable": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the link has expired or was turned off, or the PIN is wrong. It must not say which.",
+      },
+      "projectSettings.checking.tooManyAttempts": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the link was opened too many times in a short while.",
+      },
+      "projectSettings.checking.tooMuchFeedback": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when too many comments were sent through the link in a short while.",
+      },
+      "projectSettings.checking.nameOrPinInvalid": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the name is missing or the PIN is not 4 to 12 digits.",
+      },
+      "projectSettings.checking.listenOnlyLink": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when they send a comment through a link that does not allow comments.",
+      },
+      "projectSettings.checking.passageUnavailable": {
+        description: "Error a guest sees on the community checking page, opened from a shared link without an account, when the passage they comment on was deleted.",
+      },
+      "projectSettings.checking.selectionUnavailable": {
+        description: "Error when a project lead creates a checking link and a chosen passage was deleted meanwhile.",
+      },
+      "projectSettings.checking.selectionInvalid": {
+        description: "Error when a project lead creates a checking link with something missing. A unit is one passage.",
+      },
+      "projectSettings.checking.leadRequired": {
+        description: "Error on the checking links panel for someone whose role is below Project Lead, a role name.",
+      },
       "projectSettings.checking.position": {
         description: "Progress line on the community checking guest page, showing which passage is open out of all passages in the link.",
         placeholders: { current: "1-based number of the open passage.", total: "Number of passages in the link." },
@@ -3868,6 +3932,22 @@ export const projectSettings = defineNamespace({
         description: "Section heading in Project Settings → Integrations for linking a local folder on this computer to watch source files and write back translations.",
         maxLength: 32,
       },
+      // AQU-3025
+      "projectSettings.monday.wizardPushedItems": { description: "Result of the first sync at the end of the Monday.com setup. An item is a row on a Monday.com board.", placeholders: { count: "How many Monday.com items were updated." } },
+      "projectSettings.monday.wizardPushed": { description: "The same result when the number of items is not known." },
+      "projectSettings.monday.wizardPushFailed": { description: "Reason used in projectSettings.monday.wizardLinkedPushFailed when Monday.com gave none." },
+      "projectSettings.monday.wizardLinkedPushFailed": { description: "Warning at the end of the Monday.com setup. 'Sync now' is a button on the settings page.", placeholders: { reason: "What went wrong, a full sentence." } },
+      "projectSettings.monday.wizardDoneTitle": { description: "Heading of the last step of the Monday.com setup when all went well." },
+      "projectSettings.monday.wizardIntroTitle": { description: "Heading of the first step of the Monday.com setup. Imperative." },
+      "projectSettings.monday.wizardSyncsToBoard": { description: "First sentence of the last step of the Monday.com setup.", placeholders: { board: "The Monday.com board's name." } },
+      "projectSettings.monday.wizardSyncs": { description: "The same sentence when the board's name is not known. Monday is the product Monday.com, not the weekday." },
+      "projectSettings.monday.wizardScan": { description: "Button that starts the Monday.com setup: the AI reads the boards and proposes a setup. Imperative.", maxLength: 32 },
+      "projectSettings.monday.wizardConnectAndScan": { description: "The same button when Monday.com is not connected yet. Imperative.", maxLength: 32 },
+      "projectSettings.monday.syncPushedItems": { description: "Result after syncing to Monday.com. Monday is the product, not the weekday.", placeholders: { count: "How many Monday.com items were updated." } },
+      "projectSettings.monday.syncPushed": { description: "The same result when the number of items is not known." },
+      "projectSettings.monday.syncFailed": { description: "Result after syncing to Monday.com failed and gave no reason." },
+      "projectSettings.monday.syncFailedReason": { description: "Result after syncing to Monday.com failed.", placeholders: { reason: "What went wrong." } },
+      "projectSettings.monday.saveMapping": { description: "Button that saves which board column holds which project figure. Imperative.", maxLength: 24 },
     },
   },
   surfaces: [],

@@ -37,7 +37,9 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { SegmentTabs, Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { t as tStandalone } from "@/lib/i18n/standalone"
 import { RichMessage } from "@/lib/i18n/RichMessage"
 import type { MessageKey } from "@/lib/i18n/messages/en"
@@ -85,7 +87,6 @@ import { MediaUploadProgress } from "@/components/import/MediaUploadProgress"
 import { fitsTranscribeOnImport } from "@/lib/audio/decode-budget"
 import type { MultipartUploadProgress } from "@/lib/audio/multipart-upload"
 import { UsfmStructureFindings } from "@/components/import/UsfmStructureFindings"
-import { formatBytesProgress } from "@/lib/format-bytes"
 import type { CellUnit, FileReference, ProjectTtsSettings } from "@/lib/parsers/types"
 import { detectFileType, isMediaFileType } from "@/lib/parsers/types"
 import { filterEpubStrings } from "@/lib/parsers/epub"
@@ -186,6 +187,8 @@ import {
 import { LANGUAGES, type LanguageEntry } from "@/lib/languages/catalog"
 import { resolveImportDirection, type ImportDirectionLane } from "@/components/import/import-direction"
 import { loadFullLanguageCatalog, peekFullLanguageCatalog } from "@/lib/languages/full-catalog"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 type Screen = "landing" | "upload" | "preview" | "ebible" | "helloao" | "obs" | "macula" | "tn" | "partner" | "direction" | "result" | "collision" | "spreadsheet" | "jsonKeys" | "paired" | "sdbh" | "dcs" | "gdrive" | "localFolder" | "youtube" | "linkProject"
   // AQU-1937: an extension's import contribution (Smart Extensions on).
@@ -775,7 +778,7 @@ export function ImportDialog({
       setPendingImport(null)
       onOpenChange(false)
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = errorText(err)
       setPendingImport(captured)
       setConfirmError(t("importExport.dialog.finishSaveFailed", { message }))
     } finally {
@@ -926,7 +929,7 @@ export function ImportDialog({
       await handleChildImported(refs, inferredLanguages)
       setImportResult(null)
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
+      const message = errorText(error)
       setImportResultError(t("importExport.dialog.finishSaveFailed", { message }))
     }
   }, [importResult, handleChildImported, t])
@@ -962,7 +965,7 @@ export function ImportDialog({
       // AQU-249 fix: on failure restore the direction screen so the user can
       // retry or skip. The rejection MUST NOT escape as an unhandled rejection.
       setPendingImport(captured)
-      const message = err instanceof Error ? err.message : String(err)
+      const message = errorText(err)
       setConfirmError(t("importExport.dialog.saveFailed", { message }))
     } finally {
       flushingRef.current = false
@@ -2626,6 +2629,7 @@ function idmlParsePhase(
 function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targetLang, identityToken, getToken, onImported, ttsSettings, onCastUpdated, existingFiles, onCollision, onPreview, onCommitPhase, onCommitProgress, onCommitError, onSpreadsheetFile, onJsonFile, excludeFrontMatter, cellUnit, variant = "upload", onTranslationCheck, alignReimportedIdml, reimportTarget: reimportTargetProp = null, mediaDisabledReason = null }: UploadPanelProps) {
   const analytics = useAccountAnalytics()
   const t = useT()
+  const fmt = useFormat()
   // A recording or film can't replace a document's contents. Re-import says so
   // and offers to bring it in as a new file instead, through the ordinary
   // import (it used to skip every step and make that new file silently).
@@ -2740,7 +2744,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
       try {
         entries = await filesToProjectEntries(list)
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : t("importExport.upload.parseFailed"))
+        setError(errorText(failure, t("importExport.upload.parseFailed")))
         return
       }
       const detected = detectParatextProject(entries)
@@ -2905,7 +2909,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             file_exts: fileExts(list),
             error_message: err instanceof Error ? err.message : String(err),
           })
-          setError(err instanceof Error ? err.message : t("importExport.upload.parseFailed"))
+          setError(errorText(err, t("importExport.upload.parseFailed")))
           setImporting(false)
           setPhase("")
           return
@@ -2919,7 +2923,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
           const prepared = preparedByFile.get(file)
           const format = detectFileType(file.name)
           if (!prepared || (format !== "vtt" && format !== "srt" && format !== "sbv")) {
-            throw new Error(t("importExport.upload.parseFailed"))
+            throw new LocalizedError(t("importExport.upload.parseFailed"))
           }
           return {
             cues: prepared.results.flatMap(result => result.strings),
@@ -2953,7 +2957,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
         })
         } catch (failure) {
           if (!parseController.signal.aborted) {
-            setError(failure instanceof Error ? failure.message : t("importExport.upload.parseFailed"))
+            setError(errorText(failure, t("importExport.upload.parseFailed")))
             setImporting(false)
           }
           return
@@ -3090,7 +3094,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
           await onImported(checkpoint.refs, undefined, checkpoint.skipped)
           finalizationCheckpointRef.current = null
         } catch (err) {
-          const message = err instanceof Error ? err.message : t("importExport.upload.finalizationFailed")
+          const message = errorText(err, t("importExport.upload.finalizationFailed"))
           setError(message)
           onCommitError?.(message)
         } finally {
@@ -3202,13 +3206,13 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
         await onImported(allRefs, undefined, skipped)
         finalizationCheckpointRef.current = null
       } catch (err) {
-        const message = err instanceof Error ? err.message : t("importExport.errors.importFailed")
+        const message = errorText(err, t("importExport.errors.importFailed"))
         analytics.captureException(err, { import_stage: "upload", project_id: projectId, file_exts: fileExts(list) })
         analytics.capture(IMPORT_FAILED, {
           import_stage: "upload",
           project_id: projectId,
           file_exts: fileExts(list),
-          error_message: message,
+          error_message: err instanceof Error ? err.message : String(err),
         })
         if (allRefs.length > 0 && !handoffAttempted) {
           const failedAndUnattempted = [
@@ -3227,7 +3231,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             } catch (castError) {
               failedAndUnattempted.push({
                 book: t("importExport.upload.castAssignmentsLabel"),
-                reason: castError instanceof Error ? castError.message : String(castError),
+                reason: errorText(castError),
               })
             }
           }
@@ -3244,7 +3248,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
             await onImported(allRefs, undefined, failedAndUnattempted)
             finalizationCheckpointRef.current = null
           } catch (handoffError) {
-            const handoffMessage = handoffError instanceof Error ? handoffError.message : t("importExport.upload.finalizationFailed")
+            const handoffMessage = errorText(handoffError, t("importExport.upload.finalizationFailed"))
             setError(handoffMessage)
             onCommitError?.(handoffMessage)
           }
@@ -3404,14 +3408,14 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
               </div>
               <p className="mt-1.5 text-xs text-muted-foreground">
                 {t("importExport.upload.cellsProgress", {
-                  count: progress.count.toLocaleString(),
-                  total: progress.total.toLocaleString(),
+                  count: fmt.count(progress.count),
+                  total: fmt.count(progress.total),
                 })}
                 {progress.bytesTotal ? (
                   <>
                     {" · "}
                     <span data-testid="upload-bytes">
-                      {formatBytesProgress(progress.bytesReceived, progress.bytesTotal)}
+                      {fmt.bytesProgress(progress.bytesReceived, progress.bytesTotal)}
                     </span>
                   </>
                 ) : null}
@@ -3508,6 +3512,7 @@ function ParatextChoice({
 }: ParatextChoiceProps) {
   const analytics = useAccountAnalytics()
   const t = useT()
+  const fmt = useFormat()
   const [mode, setMode] = useState<"choose" | "pickSource" | "importing">("choose")
   const [plan, setPlan] = useState<ParatextPlan | null>(null)
   const [phase, setPhase] = useState("")
@@ -3540,7 +3545,7 @@ function ParatextChoice({
           project_id: projectId,
           error_message: err instanceof Error ? err.message : String(err),
         })
-        setError(err instanceof Error ? err.message : t("importExport.paratext.couldNotReadProject"))
+        setError(errorText(err, t("importExport.paratext.couldNotReadProject")))
       })
     return () => { cancelled = true }
   }, [entries, projectId, excludeFrontMatter, t, analytics])
@@ -3594,7 +3599,7 @@ function ParatextChoice({
         project_id: projectId,
         error_message: err instanceof Error ? err.message : String(err),
       })
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed")); setMode("choose")
+      setError(errorText(err, t("importExport.errors.importFailed"))); setMode("choose")
     }
   }
 
@@ -3617,7 +3622,7 @@ function ParatextChoice({
       try {
         setTranslations(await fetchTranslationsList())
       } catch (err) {
-        setError(err instanceof Error ? err.message : t("importExport.paratext.couldNotLoadSourceList"))
+        setError(errorText(err, t("importExport.paratext.couldNotLoadSourceList")))
       }
     }
   }
@@ -3645,7 +3650,7 @@ function ParatextChoice({
         skipped.length ? skipped : undefined,
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed")); setMode("pickSource")
+      setError(errorText(err, t("importExport.errors.importFailed"))); setMode("pickSource")
     }
   }
 
@@ -3687,8 +3692,8 @@ function ParatextChoice({
             </div>
             <p className="mt-1.5 text-xs text-muted-foreground">
               {t("importExport.paratext.cellsProgress", {
-                count: progress.count.toLocaleString(),
-                total: progress.total.toLocaleString(),
+                count: fmt.count(progress.count),
+                total: fmt.count(progress.total),
                 bookLabel: progress.bookLabel,
               })}
             </p>
@@ -3729,7 +3734,7 @@ function ParatextChoice({
             <ul className="divide-y">
               {filtered.map((tr) => (
                 <li key={tr.id}>
-                  <button type="button" onClick={() => runTarget(tr)} className="flex w-full flex-col items-start px-3 py-2 text-left hover:bg-accent">
+                  <button type="button" onClick={() => runTarget(tr)} className="flex w-full flex-col items-start px-3 py-2 text-start hover:bg-accent">
                     <span className="text-sm">{tr.title}</span>
                     <span className="text-xs text-muted-foreground">{tr.languageNameInEnglish} · {tr.id}</span>
                   </button>
@@ -3769,7 +3774,7 @@ function ParatextChoice({
             ? (
               <>
                 {language && <>{t("importExport.paratext.languageLabel", { language })} · </>}
-                {t("importExport.paratext.cellsParsedHint", { count: includedCells.toLocaleString() })}
+                {t("importExport.paratext.cellsParsedHint", { count: fmt.count(includedCells) })}
               </>
             )
             : t("importExport.paratext.readingProject")}
@@ -3808,12 +3813,12 @@ function ParatextChoice({
                     <button
                       type="button"
                       onClick={() => setExpandedBook(expanded ? null : key)}
-                      className="flex min-w-0 flex-1 items-baseline gap-2 text-left"
+                      className="flex min-w-0 flex-1 items-baseline gap-2 text-start"
                       aria-label={t("importExport.paratext.showParsedCellsAriaLabel")}
                     >
                       <span className={`truncate text-sm ${included ? "" : "text-muted-foreground line-through"}`}>{b.book.displayName}</span>
                       <span className="shrink-0 text-xs text-muted-foreground">
-                        {t("importExport.paratext.bookCellsCount", { bookId: b.book.bookId, count: b.cellCount.toLocaleString() })}
+                        {t("importExport.paratext.bookCellsCount", { bookId: b.book.bookId, count: fmt.count(b.cellCount) })}
                         {b.duplicateRefs.length > 0 && (
                           <span className="text-amber-600">
                             {" · "}
@@ -3829,7 +3834,7 @@ function ParatextChoice({
                     </div>
                   )}
                   {expanded && (
-                    <ul className="space-y-1 px-3 pb-2 pl-9">
+                    <ul className="space-y-1 px-3 pb-2 ps-9">
                       {b.strings.slice(0, 4).map((s) => (
                         <li key={s.id} className="truncate text-xs text-muted-foreground">
                           {/* AQU-580: Paratext books are raw USFM — strip the
@@ -3842,7 +3847,7 @@ function ParatextChoice({
                       ))}
                       {b.strings.length > 4 && (
                         <li className="text-xs text-muted-foreground/70">
-                          {t("importExport.paratext.moreCells", { count: (b.strings.length - 4).toLocaleString() })}
+                          {t("importExport.paratext.moreCells", { count: fmt.count(b.strings.length - 4) })}
                         </li>
                       )}
                     </ul>
@@ -3855,11 +3860,11 @@ function ParatextChoice({
       )}
       <p className="text-xs text-muted-foreground">{t("importExport.paratext.howToBringIn")}</p>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <button type="button" onClick={runSource} disabled={!plan || includedBooks.length === 0} className="rounded-lg border p-3 text-left transition-colors hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50">
+        <button type="button" onClick={runSource} disabled={!plan || includedBooks.length === 0} className="rounded-lg border p-3 text-start transition-colors hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50">
           <p className="text-sm font-medium">{t("importExport.paratext.sourceTextTitle")}</p>
           <p className="mt-1 text-xs text-muted-foreground">{t("importExport.paratext.sourceTextDescription")}</p>
         </button>
-        <button type="button" onClick={startTarget} disabled={!plan || includedBooks.length === 0} className="rounded-lg border p-3 text-left transition-colors hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50">
+        <button type="button" onClick={startTarget} disabled={!plan || includedBooks.length === 0} className="rounded-lg border p-3 text-start transition-colors hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50">
           <p className="text-sm font-medium">{t("importExport.paratext.translationInProgressTitle")}</p>
           <p className="mt-1 text-xs text-muted-foreground">{t("importExport.paratext.translationInProgressDescription")}</p>
         </button>
@@ -3899,6 +3904,7 @@ type EBibleTargetStep = "pick" | "review" | "applying" | "done"
 
 function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targetLang, getToken, sourceCells, onImported, onTargetImported, mode: fixedMode }: EBiblePanelProps) {
   const t = useT()
+  const fmt = useFormat()
   const [chosenMode, setMode] = useState<EBiblePanelMode>("source")
   const mode = fixedMode ?? chosenMode
   const [importedTargetIds, setImportedTargetIds] = useState<string[]>([])
@@ -3924,7 +3930,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
         if (!cancelled) setTranslations(list)
       })
       .catch((err) => {
-        if (!cancelled) setLoadErr(err instanceof Error ? err.message : String(err))
+        if (!cancelled) setLoadErr(errorText(err))
       })
     return () => {
       cancelled = true
@@ -3970,7 +3976,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
       // sourceLanguage so the project can seed it when unset (AQU-249).
       await onImported(refs, { sourceLanguage: selected.languageCode || selected.id })
     } catch (err) {
-      setImportErr(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setImportErr(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       abortRef.current = null
@@ -4002,7 +4008,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
       setMatchResult(result)
       setTargetStep("review")
     } catch (err) {
-      setTargetErr(err instanceof Error ? err.message : t("importExport.ebible.preparationFailed"))
+      setTargetErr(errorText(err, t("importExport.ebible.preparationFailed")))
     } finally {
       setImporting(false)
       abortRef.current = null
@@ -4023,7 +4029,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
       setImportedTargetIds([...new Set(matchResult.matched.filter(cell => selectedCellIds.has(cell.cellId)).map(cell => cell.fileId))])
       setTargetStep("done")
     } catch (err) {
-      setTargetErr(err instanceof Error ? err.message : t("importExport.ebible.applyFailed"))
+      setTargetErr(errorText(err, t("importExport.ebible.applyFailed")))
       setTargetStep("review")
     }
   }
@@ -4035,8 +4041,8 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
         <p className="text-sm font-medium">
           {targetProgress?.phase === "save" && targetProgress.cellsTotal
             ? t("importExport.ebible.committingVerses", {
-                enqueued: (targetProgress.cellsEnqueued ?? 0).toLocaleString(),
-                total: targetProgress.cellsTotal.toLocaleString(),
+                enqueued: fmt.count(targetProgress.cellsEnqueued ?? 0),
+                total: fmt.count(targetProgress.cellsTotal),
               })
             : t("importExport.ebible.committingVersesIndeterminate")}
         </p>
@@ -4149,7 +4155,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
                     disabled={importing}
                     onClick={() => setSelected(tr)}
                     className={cn(
-                      "flex w-full flex-col items-start gap-0.5 px-3 py-2 text-left text-sm transition-colors hover:bg-accent",
+                      "flex w-full flex-col items-start gap-0.5 px-3 py-2 text-start text-sm transition-colors hover:bg-accent",
                       isSelected && "bg-accent"
                     )}
                   >
@@ -4187,14 +4193,14 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
             {progress.phase === "download"
               ? t("importExport.ebible.downloading", {
                   id: selected?.id ?? "",
-                  progress: formatProgress(progress.received, progress.total),
+                  progress: fmt.bytesProgress(progress.received, progress.total),
                 })
               : progress.phase === "parse"
                 ? t("importExport.helloao.parsingVerses")
                 : progress.cellsTotal
                   ? t("importExport.helloao.uploadingVerses", {
-                      enqueued: (progress.cellsEnqueued ?? 0).toLocaleString(),
-                      total: progress.cellsTotal.toLocaleString(),
+                      enqueued: fmt.count(progress.cellsEnqueued ?? 0),
+                      total: fmt.count(progress.cellsTotal),
                     })
                   : t("importExport.obs.uploadingToProject")}
           </p>
@@ -4218,7 +4224,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
             {targetProgress.phase === "download"
               ? t("importExport.ebible.downloading", {
                   id: selected?.id ?? "",
-                  progress: formatProgress(targetProgress.received, targetProgress.total),
+                  progress: fmt.bytesProgress(targetProgress.received, targetProgress.total),
                 })
               : targetProgress.phase === "parse"
                 ? t("importExport.helloao.parsingVerses")
@@ -4263,6 +4269,7 @@ interface HelloaoPanelProps {
 
 function HelloaoPanel({ projectId, username, sourceLanguage, targetLanguage, getToken, onImported }: HelloaoPanelProps) {
   const t = useT()
+  const fmt = useFormat()
   const [translations, setTranslations] = useState<HelloaoTranslation[] | null>(null)
   const [loadErr, setLoadErr] = useState<string | null>(null)
   const [query, setQuery] = useState("")
@@ -4287,7 +4294,7 @@ function HelloaoPanel({ projectId, username, sourceLanguage, targetLanguage, get
         if (!cancelled) setTranslations(list)
       })
       .catch((err) => {
-        if (!cancelled) setLoadErr(err instanceof Error ? err.message : String(err))
+        if (!cancelled) setLoadErr(errorText(err))
       })
     return () => {
       cancelled = true
@@ -4327,7 +4334,7 @@ function HelloaoPanel({ projectId, username, sourceLanguage, targetLanguage, get
         setBooks(list)
       })
       .catch((err) => {
-        setBooksErr(err instanceof Error ? err.message : String(err))
+        setBooksErr(errorText(err))
       })
   }
 
@@ -4377,7 +4384,7 @@ function HelloaoPanel({ projectId, username, sourceLanguage, targetLanguage, get
       )
       await onImported(refs, { sourceLanguage: selected.language || undefined })
     } catch (err) {
-      setImportErr(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setImportErr(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       abortRef.current = null
@@ -4429,7 +4436,7 @@ function HelloaoPanel({ projectId, username, sourceLanguage, targetLanguage, get
                   { value: "NT", label: t("importExport.helloao.presetNewTestament"), disabled: importing },
                 ]}
               />
-              <span className="ml-auto text-xs text-muted-foreground">
+              <span className="ms-auto text-xs text-muted-foreground">
                 {t("importExport.helloao.booksSelected", { checked: checkedBooks.size, total: books.length })}
               </span>
               <button
@@ -4467,14 +4474,14 @@ function HelloaoPanel({ projectId, username, sourceLanguage, targetLanguage, get
               {progress.phase === "download"
                 ? t("importExport.ebible.downloading", {
                     id: selected.id,
-                    progress: formatProgress(progress.received, progress.total),
+                    progress: fmt.bytesProgress(progress.received, progress.total),
                   })
                 : progress.phase === "parse"
                   ? t("importExport.helloao.parsingVerses")
                   : progress.cellsTotal
                     ? t("importExport.helloao.uploadingVerses", {
-                        enqueued: (progress.cellsEnqueued ?? 0).toLocaleString(),
-                        total: progress.cellsTotal.toLocaleString(),
+                        enqueued: fmt.count(progress.cellsEnqueued ?? 0),
+                        total: fmt.count(progress.cellsTotal),
                       })
                     : t("importExport.obs.uploadingToProject")}
             </p>
@@ -4496,7 +4503,7 @@ function HelloaoPanel({ projectId, username, sourceLanguage, targetLanguage, get
         <div className="flex items-center justify-end gap-3">
           {books && checkedBooks.size > 0 && (
             <span className="text-xs text-muted-foreground">
-              {t("importExport.helloao.approxVerseCount", { count: selectedVerseCount.toLocaleString() })}
+              {t("importExport.helloao.approxVerseCount", { count: fmt.count(selectedVerseCount) })}
             </span>
           )}
           <Button onClick={handleImport} disabled={!books || checkedBooks.size === 0 || importing}>
@@ -4551,7 +4558,7 @@ function HelloaoPanel({ projectId, username, sourceLanguage, targetLanguage, get
                 <button
                   type="button"
                   onClick={() => handleSelect(tr)}
-                  className="flex w-full flex-col items-start gap-0.5 px-3 py-2 text-left text-sm transition-colors hover:bg-accent"
+                  className="flex w-full flex-col items-start gap-0.5 px-3 py-2 text-start text-sm transition-colors hover:bg-accent"
                 >
                   <div className="flex w-full items-center justify-between gap-2">
                     <span className="font-medium">{tr.englishName || tr.name}</span>
@@ -4699,7 +4706,7 @@ function ImportResultPanel({ importedCount, skipped, onDismiss, error }: ImportR
 
   async function handleCopy() {
     try {
-      await navigator.clipboard.writeText(reportText)
+      await navigator.clipboard.writeText(stripBidiIsolates(reportText))
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
@@ -4976,6 +4983,7 @@ interface ObsPanelProps {
 
 function ObsPanel({ projectId, username, sourceLanguage, targetLanguage, getToken, onImported }: ObsPanelProps) {
   const t = useT()
+  const fmt = useFormat()
   const [progress, setProgress] = useState<EBibleProgress | null>(null)
   const [importing, setImporting] = useState(false)
   const [importErr, setImportErr] = useState<string | null>(null)
@@ -5010,7 +5018,7 @@ function ObsPanel({ projectId, username, sourceLanguage, targetLanguage, getToke
       // English OBS — seed the project source language when unset.
       await onImported(ref, { sourceLanguage: "en" })
     } catch (err) {
-      setImportErr(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setImportErr(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       abortRef.current = null
@@ -5038,14 +5046,14 @@ function ObsPanel({ projectId, username, sourceLanguage, targetLanguage, getToke
           <p>
             {progress.phase === "download"
               ? t("importExport.obs.downloading", {
-                  progress: formatProgress(progress.received, progress.total),
+                  progress: fmt.bytesProgress(progress.received, progress.total),
                 })
               : progress.phase === "parse"
                 ? t("importExport.obs.parsingFrames")
                 : progress.cellsTotal
                   ? t("importExport.obs.uploadingFrames", {
-                      enqueued: (progress.cellsEnqueued ?? 0).toLocaleString(),
-                      total: progress.cellsTotal.toLocaleString(),
+                      enqueued: fmt.count(progress.cellsEnqueued ?? 0),
+                      total: fmt.count(progress.cellsTotal),
                     })
                   : t("importExport.obs.uploadingToProject")}
           </p>
@@ -5105,6 +5113,7 @@ type DcsPanelStage = "browse" | "importing" | "done"
 
 function DcsPanel({ projectId, getToken, defaultLang, patchDcsCursor, onImported, excludeFrontMatter }: DcsPanelProps) {
   const t = useT()
+  const fmt = useFormat()
   const [stage, setStage] = useState<DcsPanelStage>("browse")
   const [selected, setSelected] = useState<DcsCatalogEntry | null>(null)
   const [progress, setProgress] = useState<{ uploaded: number; total: number } | null>(null)
@@ -5153,7 +5162,7 @@ function DcsPanel({ projectId, getToken, defaultLang, patchDcsCursor, onImported
         result.skipped,
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setError(errorText(err, t("importExport.errors.importFailed")))
       setStage("browse")
     } finally {
       abortRef.current = null
@@ -5191,8 +5200,8 @@ function DcsPanel({ projectId, getToken, defaultLang, patchDcsCursor, onImported
             </div>
             <p className="mt-1.5 text-xs text-muted-foreground">
               {t("importExport.dcs.filesProgress", {
-                uploaded: progress.uploaded.toLocaleString(),
-                total: progress.total.toLocaleString(),
+                uploaded: fmt.count(progress.uploaded),
+                total: fmt.count(progress.total),
               })}
             </p>
           </>
@@ -5250,6 +5259,7 @@ interface MaculaPanelProps {
 
 function MaculaPanel({ projectId, username, getToken, onImported }: MaculaPanelProps) {
   const t = useT()
+  const fmt = useFormat()
   const [importing, setImporting] = useState(false)
   const [progress, setProgress] = useState<MaculaProgress | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -5264,7 +5274,7 @@ function MaculaPanel({ projectId, username, getToken, onImported }: MaculaPanelP
       const refs = await importMacula(file, { projectId, author: username, getToken }, setProgress)
       await onImported(refs)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setError(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       setProgress(null)
@@ -5306,7 +5316,7 @@ function MaculaPanel({ projectId, username, getToken, onImported }: MaculaPanelP
           />
         </Button>
         {file && !importing && (
-          <p className="text-xs text-muted-foreground">{file.name} — {(file.size / 1024).toFixed(0)} KB</p>
+          <p className="text-xs text-muted-foreground">{file.name} — {fmt.fileSize(file.size)}</p>
         )}
       </div>
       {progress && (
@@ -5316,8 +5326,8 @@ function MaculaPanel({ projectId, username, getToken, onImported }: MaculaPanelP
             <>
               <p>
                 {t("importExport.macula.uploadingCells", {
-                  enqueued: (progress.cellsEnqueued ?? 0).toLocaleString(),
-                  total: progress.cellsTotal.toLocaleString(),
+                  enqueued: fmt.count(progress.cellsEnqueued ?? 0),
+                  total: fmt.count(progress.cellsTotal),
                 })}
               </p>
               <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-muted">
@@ -5354,6 +5364,7 @@ interface TnPanelProps {
 
 function TnPanel({ projectId, username, getToken, onImported }: TnPanelProps) {
   const t = useT()
+  const fmt = useFormat()
   const [importing, setImporting] = useState(false)
   const [progress, setProgress] = useState<TnProgress | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -5372,7 +5383,7 @@ function TnPanel({ projectId, username, getToken, onImported }: TnPanelProps) {
       )
       await onImported(ref)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
+      setError(errorText(err, t("importExport.errors.importFailed")))
     } finally {
       setImporting(false)
       setProgress(null)
@@ -5414,7 +5425,7 @@ function TnPanel({ projectId, username, getToken, onImported }: TnPanelProps) {
           />
         </Button>
         {file && !importing && (
-          <p className="text-xs text-muted-foreground">{file.name} — {(file.size / 1024).toFixed(0)} KB</p>
+          <p className="text-xs text-muted-foreground">{file.name} — {fmt.fileSize(file.size)}</p>
         )}
       </div>
       {progress && (
@@ -5424,8 +5435,8 @@ function TnPanel({ projectId, username, getToken, onImported }: TnPanelProps) {
             <>
               <p>
                 {t("importExport.tn.uploadingNotes", {
-                  enqueued: (progress.cellsEnqueued ?? 0).toLocaleString(),
-                  total: progress.cellsTotal.toLocaleString(),
+                  enqueued: fmt.count(progress.cellsEnqueued ?? 0),
+                  total: fmt.count(progress.cellsTotal),
                 })}
               </p>
               <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-muted">
@@ -5470,14 +5481,9 @@ function ImportDialogBackButton({
       disabled={disabled}
       onClick={onClick}
       aria-label={label}
-      className="-ml-2"
+      className="-ms-2"
     >
-      <ArrowLeft />
+      <ArrowLeft className="rtl:-scale-x-100" />
     </Button>
   )
 }
-
-// AQU-520: byte-transfer progress is formatted by the shared `formatBytesProgress`
-// helper (src/lib/format-bytes.ts) — kept as a thin alias so the download-phase
-// call sites below read the same and the behaviour is unit-tested in one place.
-const formatProgress = formatBytesProgress

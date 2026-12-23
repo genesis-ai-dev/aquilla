@@ -64,11 +64,14 @@ import { useMediaQuery } from "@/hooks/useIsLgUp"
 import { useDockStrip } from "@/components/dock-strip-context"
 import { useIsPhone } from "@/hooks/useIsPhone"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat, formatDate, formatRelativeUnit } from "@/lib/i18n/format"
 import { canOpenAssignUi } from "@/lib/sync/role-policy"
 import { progressPercent, progressPercentOfFraction } from "@/lib/progress/progress-percent"
+import { errorText } from "@/lib/errors/user-error"
 
 function ProjectProgress({ project, medium }: { project: PortfolioProject; medium: "text" | "audio" }) {
   const { t } = useI18n()
+  const format = useFormat()
   const audio = medium === "audio"
   if (audio ? audioDenominator(project) <= 0 : !portfolioDeliversText(project)) {
     return <span className="text-muted-foreground">—</span>
@@ -87,7 +90,7 @@ function ProjectProgress({ project, medium }: { project: PortfolioProject; mediu
   return (
     <span className="block" onClick={(event) => event.stopPropagation()}>
       <NoteOnClick note={detail} label={detail} className="w-full gap-1.5 tabular-nums">
-        <span>{started}%</span>
+        <span>{format.percent(started / 100)}</span>
         <ProgressSplitBar segments={segments} height={6} className="min-w-5 flex-1" />
       </NoteOnClick>
     </span>
@@ -99,12 +102,12 @@ function projectUpdateLabel(at: number, now: number, locale: string): string {
   const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
   const delta = (day(new Date(at)) - day(new Date(now))) / 86_400_000
   if (delta <= 0 && delta > -7) {
-    return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(delta, "day")
+    return formatRelativeUnit(delta, "day", locale)
   }
-  return new Intl.DateTimeFormat(locale, {
+  return formatDate(at, locale, {
     month: "short", day: "numeric",
     year: new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : "numeric",
-  }).format(at)
+  })
 }
 
 export type OrgProjectRow = PortfolioProject & {
@@ -186,7 +189,7 @@ function OfflineRowMenuItems({ projectId, jwt }: { projectId: string; jwt: strin
     try {
       await downloadProjectOffline(store, projectId, jwt)
     } catch (e) {
-      toast.add({ type: "error", title: e instanceof Error ? e.message : String(e) })
+      toast.add({ type: "error", title: errorText(e) })
     }
   }
 
@@ -330,6 +333,7 @@ export function OrgProjectsDataTable({
   loadingMore?: boolean
 }) {
   const { t, locale } = useI18n()
+  const format = useFormat()
   const navigate = useNavigate()
   const location = useLocation()
   const [tableNow] = useState(() => now)
@@ -415,6 +419,7 @@ export function OrgProjectsDataTable({
                 <span
                   data-testid="project-table-name"
                   title={p.name}
+                  dir="auto"
                   className="min-w-0 truncate font-medium text-foreground"
                 >
                   {p.name}
@@ -500,6 +505,7 @@ export function OrgProjectsDataTable({
           header: ({ column }) => (
             <DataTableColumnHeader
               column={column}
+              wrap={!embedded}
               title={embedded ? t("org.orgHome.table.translatedHeaderLabel") : t("editor.lens.text")}
               className={embedded ? "justify-end" : undefined}
               data-testid="project-table-translated-header"
@@ -512,7 +518,7 @@ export function OrgProjectsDataTable({
               return (
                 <div
                   data-testid="project-table-translated-value"
-                  className="text-right text-muted-foreground"
+                  className="text-end text-muted-foreground"
                   aria-label={t("org.orgHome.table.noTextToTranslateAria")}
                 >
                   —
@@ -523,10 +529,10 @@ export function OrgProjectsDataTable({
             return (
               <div
                 data-testid="project-table-translated-value"
-                className="text-right tabular-nums text-muted-foreground"
+                className="text-end tabular-nums text-muted-foreground"
                 aria-label={t("org.orgHome.pctTranslated", { pct })}
               >
-                {pct}%
+                {format.percent(pct / 100)}
               </div>
             )
           },
@@ -548,10 +554,10 @@ export function OrgProjectsDataTable({
             return (
               <div
                 data-testid="project-table-validated-value"
-                className="text-right tabular-nums text-muted-foreground"
+                className="text-end tabular-nums text-muted-foreground"
                 aria-label={t("org.orgHome.pctValidated", { pct })}
               >
-                {pct}%
+                {format.percent(pct / 100)}
               </div>
             )
           },
@@ -562,6 +568,7 @@ export function OrgProjectsDataTable({
           header: ({ column }) => (
             <DataTableColumnHeader
               column={column}
+              wrap={!embedded}
               title={t("nav.lens.audio")}
               className={embedded ? "justify-end" : undefined}
               data-testid="project-table-audio-header"
@@ -574,10 +581,10 @@ export function OrgProjectsDataTable({
             return (
               <div
                 data-testid="project-table-audio-value"
-                className="text-right tabular-nums text-muted-foreground"
+                className="text-end tabular-nums text-muted-foreground"
                 aria-label={t("org.orgHome.table.audioPctAria", { pct })}
               >
-                {pct}%
+                {format.percent(pct / 100)}
               </div>
             )
           },
@@ -593,12 +600,13 @@ export function OrgProjectsDataTable({
           header: ({ column }) => (
             <DataTableColumnHeader
               column={column}
+              wrap={!embedded}
               title={t("org.orgProjectsDataTable.unitsColumn")}
               className="justify-end"
               data-testid="project-table-units-header"
             />
           ),
-          meta: { align: "right", className: embedded ? "w-[5rem] whitespace-nowrap" : "w-[4.75rem] whitespace-nowrap" },
+          meta: { align: "right", className: embedded ? "w-[5rem] whitespace-nowrap" : "w-[7rem] whitespace-nowrap" },
           cell: ({ row }) => {
             const p = row.original
             const total = p.unitsTotal ?? 0
@@ -606,7 +614,7 @@ export function OrgProjectsDataTable({
             // em dash is honest; "0 of 0" reads like a failure.
             if (total === 0) {
               return (
-                <div data-testid="project-table-units-value" className="text-right text-muted-foreground">
+                <div data-testid="project-table-units-value" className="text-end text-muted-foreground">
                   —
                 </div>
               )
@@ -617,7 +625,7 @@ export function OrgProjectsDataTable({
               <div
                 data-testid="project-table-units-value"
                 data-units-overdue={overdue > 0 ? "true" : undefined}
-                className="flex items-center justify-end gap-1.5 text-right tabular-nums text-muted-foreground"
+                className="flex items-center justify-end gap-1.5 text-end tabular-nums text-muted-foreground"
                 aria-label={t("org.orgProjectsDataTable.unitsDoneAria", { done, total })}
               >
                 {!embedded && done === total && <Check aria-hidden className="size-3.5 text-emerald-600" />}
@@ -653,12 +661,12 @@ export function OrgProjectsDataTable({
             id: "pm",
             accessorFn: (p) => missingLast(p.pm?.username?.toLowerCase()),
             sortUndefined: SORT_MISSING_LAST,
-            header: ({ column }) => <DataTableColumnHeader column={column} title="PM" />,
+            header: ({ column }) => <DataTableColumnHeader column={column} wrap title={t("org.orgProjectsDataTable.pmColumn")} />,
             meta: { className: "min-w-0 w-[7.25rem] whitespace-nowrap" },
             cell: ({ row }) => {
               const username = row.original.pm?.username
               if (!username) {
-                return <span className="text-sm text-muted-foreground">{t("org.projectOverview.unassigned")}</span>
+                return <span className="text-sm whitespace-normal text-muted-foreground">{t("org.projectOverview.unassigned")}</span>
               }
               return (
                 <UsernameWithAvatar
@@ -688,8 +696,8 @@ export function OrgProjectsDataTable({
       cols.push({
         id: "status",
         accessorFn: (p) => attentionRank(p, tableNow),
-        header: ({ column }) => <DataTableColumnHeader column={column} title={t("org.orgHome.projectsPanel.statusLabel")} />,
-        meta: { className: embedded ? "w-[6.75rem] whitespace-nowrap" : "w-[7.75rem] whitespace-nowrap" },
+        header: ({ column }) => <DataTableColumnHeader column={column} wrap={!embedded} title={t("org.orgHome.projectsPanel.statusLabel")} />,
+        meta: { className: embedded ? "w-[6.75rem] whitespace-nowrap" : "w-[8.25rem] whitespace-nowrap" },
         cell: ({ row }) => {
           const p = row.original
           const reasons = portfolioAttentionReasons(p, tableNow)
@@ -717,16 +725,16 @@ export function OrgProjectsDataTable({
         id: "edited",
         accessorFn: (p) => missingLast(latestActivityAt(p) ?? undefined),
         sortUndefined: SORT_MISSING_LAST,
-        header: ({ column }) => <DataTableColumnHeader column={column} title={t("org.orgProjectsDataTable.updatedColumn")} />,
+        header: ({ column }) => <DataTableColumnHeader column={column} wrap title={t("org.orgProjectsDataTable.updatedColumn")} />,
         // Opaque so cells scrolling sideways pass under it. A row with a note
         // or menu open is washed on the <tr>, not on its cells as hover is,
         // so the cell steps aside there or it shows as a white block.
-        meta: { className: "sticky end-0 md:end-10 z-[1] w-[6.75rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent", ...(embedded ? { hidden: true } : {}) },
+        meta: { className: "sticky end-0 md:end-10 z-[1] w-[7.5rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent", ...(embedded ? { hidden: true } : {}) },
         cell: ({ row }) => {
           const at = latestActivityAt(row.original)
           if (at == null) return <span className="text-muted-foreground">—</span>
           return (
-            <DateTooltip value={at} label={t("org.orgProjectsDataTable.updatedColumn")} className="text-muted-foreground">
+            <DateTooltip value={at} label={t("org.orgProjectsDataTable.updatedColumn")} className="block truncate text-muted-foreground">
               {projectUpdateLabel(at, tableNow, locale)}
             </DateTooltip>
           )
@@ -778,6 +786,7 @@ export function OrgProjectsDataTable({
     },
     [
       narrowTable,
+      format,
       sortedColumn,
       showOrg,
       tableNow,
@@ -960,7 +969,7 @@ export function OrgProjectsDataTable({
         }
         // q328: with PM and Done hidden the table fits a narrow tablet, so it
         // drops its 48rem floor there (the name column takes what is left).
-        tableClassName={embedded ? undefined : narrowTable ? "w-full table-fixed" : "min-w-[48rem] table-fixed"}
+        tableClassName={embedded ? undefined : narrowTable ? "w-full table-fixed" : "min-w-[51.5rem] table-fixed"}
         dense
       />
       {assignTarget && assignProject && jwt && author != null && (

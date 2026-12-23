@@ -135,7 +135,7 @@ describe("AQU-510: categorizeAiError bodies are localized", () => {
     expect(codeMatches(source, /body:\s*"/g)).toEqual([])
   })
 
-  it("documents the two deliberate exclusions, so neither grows silently", () => {
+  it("keeps the one deliberate exclusion from growing, and the thrown constants out of the body", () => {
     const source = fs.readFileSync(AI_ERROR, "utf8")
 
     // (1) `body: raw` — the raw text is a message WE wrote and threw elsewhere
@@ -143,20 +143,10 @@ describe("AQU-510: categorizeAiError bodies are localized", () => {
     // throw site, which is not this ticket. Count it so a new one is noticed.
     expect(codeMatches(source, /body:\s*raw\b/g)).toHaveLength(7)
 
-    // (2) The four engine-body constants are LOAD-BEARING MATCH KEYS:
-    // tts-engine-error.ts throws them, and the classifier branches on English
-    // substrings of them ("this line uses inworld", "voice conversion isn't
-    // set up"). Running them through `t()` would break the matching that
-    // selects their own branch, so they stay English until the throw sites and
-    // the matcher are changed together.
-    for (const konst of [
-      "HOSTED_TTS_NOT_CONFIGURED_BODY",
-      "HOSTED_TTS_FAILED_BODY",
-      "VOICE_CONVERT_NOT_CONFIGURED_BODY",
-      "VOICE_CONVERT_FAILED_BODY",
-    ]) {
-      expect(source).toContain(`body: ${konst}`)
-    }
+    // (2) tts-engine-error.ts throws English `*_BODY` constants as MATCH KEYS;
+    // shown as a body they put an English instruction under a translated title
+    // (AQU-3025).
+    expect(codeMatches(source, /body:\s*[A-Z_]+\b/g)).toEqual([])
   })
 
   it("resolves a body from the active locale catalogue, English when it has none", async () => {

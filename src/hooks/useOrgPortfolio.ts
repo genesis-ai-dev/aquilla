@@ -12,10 +12,12 @@ import {
 } from "@/lib/frontier/portfolio"
 import { readOrgPortfolioSeed } from "@/lib/frontier/portfolio-seed"
 import { portfolioActivityStatus, portfolioAttentionReasons } from "@/lib/project-status"
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { withOptimisticLane } from "@/components/org/project-lanes"
 import { useRereadWhenSettingsMayHaveMoved } from "@/hooks/useRereadWhenSettingsMayHaveMoved"
+import { compareNames } from "@/lib/i18n/format"
+import { useI18n } from "@/lib/i18n/I18nProvider"
 
 export type PortfolioProjectRow = PortfolioProject & {
   orgId?: number
@@ -42,6 +44,7 @@ export function useOrgPortfolio(
   orgName?: string | null,
   options: { orgSettingsVersion?: number | null } = {},
 ) {
+  const { locale } = useI18n()
   const { session, loading: sessionLoading } = useFrontierSession()
   const {
     accessibleProjects,
@@ -122,7 +125,7 @@ export function useOrgPortfolio(
             // not re-raise the banner (see lib/frontier/session-expiry.ts).
             void notifySessionExpiredIfCurrent(jwt)
           }
-          setError(err instanceof Error ? err.message : String(err))
+          setError(errorText(err))
         }
       })
       .finally(() => {
@@ -200,8 +203,8 @@ export function useOrgPortfolio(
         }
       })
       .filter((row) => row.reasons.length > 0)
-      .sort((a, b) => b.score - a.score || a.project.name.localeCompare(b.project.name))
-  }, [projectsWithPm, now])
+      .sort((a, b) => b.score - a.score || compareNames(a.project.name, b.project.name, locale))
+  }, [projectsWithPm, now, locale])
 
   const filterByStatus = useCallback(
     (status: StatusFilter, list: PortfolioProjectRow[] = projectsWithPm) => {

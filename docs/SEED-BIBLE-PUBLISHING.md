@@ -25,10 +25,9 @@ The notice needs a scan of the whole link. Each worker isolate keeps the
 answer for a link for at most 60 seconds from the start of the scan, and
 chapter requests reuse it. A new edit or approval in a served file changes the
 file's revision, so the next chapter request scans again at once. Only a
-change that moves no revision can be missed for those 60 seconds. In
-practice this is the Agent API mark, which is added just after the text or
-approval lands: a chapter read in that gap can omit the notice for up to 60
-seconds. The catalog and book list always scan, and refresh the kept answer in
+change that moves no revision can be missed for those 60 seconds. The Agent
+API mark is not one: it is written in the same transaction as the text or
+approval. The catalog and book list always scan, and refresh the kept answer in
 their isolate. A failed scan is not kept, and the request fails rather than
 leaving the notice out.
 

@@ -5,6 +5,13 @@ import { fetchCommentsForProject } from "@/lib/sync/comments-read"
 import { fetchSyncToken } from "@/lib/sync/sync-token"
 import type { SharedNote } from "./api"
 
+/**
+ * Anyone holding a review link can write a note, and the comment made from it
+ * carries the publisher's name. Break `@[username]` so a note cannot mention a
+ * member, which would email them "<publisher> mentioned you" with its text.
+ */
+const withoutMentions = (text: string) => text.replaceAll("@[", "@ [")
+
 export function noteEvents(projectId: string, token: string, author: string, notes: SharedNote[]) {
   const id = (key: string, kind: string) => v5(JSON.stringify([projectId, token, key, kind]), v5.URL)
   const events: BuildEventInput<"comment.create">[] = []
@@ -21,7 +28,7 @@ export function noteEvents(projectId: string, token: string, author: string, not
       payload: {
         scope: { kind: "cell", fileId, cellId }, commentId: id(note.id, "comment"),
         parentCommentId: parent ? id(parent.id, "comment") : null,
-        body: "Seed Bible · " + note.ref + "\n" + text,
+        body: "Seed Bible · " + note.ref + "\n" + withoutMentions(text),
       },
     })
   }

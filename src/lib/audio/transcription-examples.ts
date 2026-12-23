@@ -7,6 +7,7 @@
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { t } from "@/lib/i18n/standalone"
 import type { SyncTokenForFile } from "./upload"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 export interface TranscriptionExample {
   cellId: string
@@ -26,7 +27,7 @@ export async function fetchTranscriptionExamples(args: {
   getSyncToken: SyncTokenForFile
 }): Promise<TranscriptionExample[]> {
   const token = await args.getSyncToken(args.projectId, args.fileId)
-  if (!token) throw new Error(t("audio.error.signInToTranscribe"))
+  if (!token) throw new LocalizedError(t("audio.error.signInToTranscribe"))
   const params = new URLSearchParams()
   if (args.lane) params.set("lane", args.lane)
   if (args.cellId) params.set("cellId", args.cellId)
@@ -35,7 +36,7 @@ export async function fetchTranscriptionExamples(args: {
     `${syncWorkerHttpOrigin()}/api/v1/projects/${encodeURIComponent(args.projectId)}/transcription-examples?${params}`,
     { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) },
   )
-  if (!response.ok) throw new Error(t("settings.transcription.zeroShot.examplesFailed", { status: response.status }))
+  if (!response.ok) throw new LocalizedError(t("settings.transcription.zeroShot.examplesFailed", { status: response.status }))
   const body = await response.json() as TranscriptionExample[] | { examples?: TranscriptionExample[] }
   return Array.isArray(body) ? body : body.examples ?? []
 }

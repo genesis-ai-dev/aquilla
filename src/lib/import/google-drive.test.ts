@@ -153,7 +153,7 @@ describe("fetchDriveFile", () => {
     )
   })
 
-  it("surfaces HTTP failures with the file name and status", async () => {
+  it("surfaces HTTP failures with the file name, and keeps the status for logs", async () => {
     const fetchImpl = vi.fn(async () => new Response("too big", { status: 403 }))
     await expect(
       fetchDriveFile(
@@ -161,7 +161,7 @@ describe("fetchDriveFile", () => {
         "tok-1",
         fetchImpl as unknown as typeof fetch,
       ),
-    ).rejects.toThrow(/Huge\.docx.*403/)
+    ).rejects.toMatchObject({ message: expect.stringContaining("Huge.docx"), cause: "HTTP 403" })
   })
 })
 

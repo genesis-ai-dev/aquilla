@@ -112,11 +112,11 @@ describe("FileTargetImportPanel — a failed import cannot report success (AQU-1
       new Error("Source upload failed: NetworkError when attempting to fetch resource."),
     )
 
-    expect(screen.getByText(/source upload failed/i)).toBeInTheDocument()
+    expect(screen.getByText(/couldn't reach the server/i)).toBeInTheDocument()
     // onImported is what closes the dialog and tells the workspace to
     // revalidate — firing it here is precisely the "completed with no warning".
     expect(onImported).not.toHaveBeenCalled()
-    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/source upload failed/i), "apply")
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/couldn't reach the server/i), "apply")
   })
 
   it("restores each cell's prior translation rather than leaving a phantom", async () => {

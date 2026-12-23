@@ -2,6 +2,8 @@
 // whether this browser can write each one.
 
 import { afterEach, describe, it, expect, vi } from "vitest"
+import { en } from "@/lib/i18n/messages/en"
+import { CANNOT_WRITE_KEYS, type CannotWriteReason } from "./support-reasons"
 import { audioFormatSupport, cannotWriteMessage, describeAudioFormats } from "./support"
 import { fakeAudioCodecs } from "./__test__/helpers"
 
@@ -91,5 +93,13 @@ describe("describeAudioFormats", () => {
     expect(await audioFormatSupport("mp3-128-44k-stereo")).toEqual({ canWrite: true })
     expect(await audioFormatSupport("m4a-48k-mono")).toEqual({ canWrite: false, reason: "no-audio-encoder" })
     expect(await audioFormatSupport("m4a-48k-mono", fakeAudioCodecs().codecs)).toEqual({ canWrite: true })
+  })
+})
+
+describe("CANNOT_WRITE_KEYS", () => {
+  it("shows people the same reason the thrown error gives", () => {
+    for (const [reason, key] of Object.entries(CANNOT_WRITE_KEYS)) {
+      expect(en[key]).toBe(cannotWriteMessage(reason as CannotWriteReason))
+    }
   })
 })

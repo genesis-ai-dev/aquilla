@@ -25,6 +25,7 @@ import { canAttachSourceAudio, SOURCE_AUDIO_ATTACH_FLOOR } from "@/lib/sync/role
 import { primeSharedClipPcm } from "@/lib/audio/shared-clip-pcm"
 import { importedMediaType } from "@/lib/import/media-picture"
 import { detectFileType } from "@/lib/parsers/types"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 /** A line the recording became, and the event that made it (decision 11:
  *  the caller records "Make lines from a recording" as an Undo step). */
@@ -80,7 +81,7 @@ export async function attachMediaFileToTimeline(
   opts: AttachMediaFileOptions = {},
 ): Promise<{ segments: number; lines: MadeLine[]; film?: string }> {
   assertMayAttachSourceAudio()
-  if (file.size > MAX_AUDIO_OBJECT_BYTES) throw new Error(mediaFileTooLargeMessage(file.name))
+  if (file.size > MAX_AUDIO_OBJECT_BYTES) throw new LocalizedError(mediaFileTooLargeMessage(file.name))
   const { durationMs, specs } = opts.analysis
     ? {
         durationMs: opts.analysis.durationMs,

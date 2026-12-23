@@ -4,7 +4,7 @@ import { usePanelRef } from "react-resizable-panels"
 import { PanelLeft, PanelLeftClose, PanelLeftOpen } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { BrandContext } from "@/branding/use-brand"
-import { useI18nOptional } from "@/lib/i18n/I18nProvider"
+import { useI18nOptional, useT } from "@/lib/i18n/I18nProvider"
 import { LanguageSwitcher } from "@/lib/i18n/LanguageSwitcher"
 import { HelpMenu } from "./HelpMenu"
 import { EnvironmentDot, VersionTag } from "./VersionBadge"
@@ -194,10 +194,11 @@ export function AppShell({
   // ~20 page-level tests that don't wrap I18nProvider, so this reads null
   // there instead of throwing — the switcher just doesn't render.
   const i18n = useI18nOptional()
+  const t = useT()
   const brandLogo = logoSlot ?? (brand ? (
     <Link
       to="/"
-      aria-label={`${brand.app.name} — home`}
+      aria-label={t("nav.homeLinkAria", { brand: brand.app.name })}
       className="flex w-fit min-w-0 cursor-default items-center gap-1.5 rounded-md p-1.5 hover:bg-accent/60"
     >
       <brand.logo.Mark className="h-6 w-6 shrink-0" aria-hidden />
@@ -547,7 +548,7 @@ export function AppShell({
         className="shrink-0 text-muted-foreground hover:text-foreground"
         onClick={pinDock}
       >
-        <PanelLeftOpen className="size-4" />
+        <PanelLeftOpen className="size-4 rtl:-scale-x-100" />
       </Button>
     </AppTooltip>
   )
@@ -564,7 +565,7 @@ export function AppShell({
         className="shrink-0 text-muted-foreground hover:text-foreground"
         onClick={() => setSidebarClosed(true)}
       >
-        <PanelLeftClose className="size-4" />
+        <PanelLeftClose className="size-4 rtl:-scale-x-100" />
       </Button>
     </AppTooltip>
   )
@@ -689,7 +690,7 @@ export function AppShell({
         className={cn("flex h-[52px] min-h-[52px] shrink-0 items-center", phoneTyping && "hidden")}
       >
         {mobileNav ? (
-          <div className="flex shrink-0 items-center pl-2" data-slot="app-shell-sidebar-trigger">
+          <div className="flex shrink-0 items-center ps-2" data-slot="app-shell-sidebar-trigger">
             <AppTooltip content={openSidebarLabel} side="bottom">
               <Button
                 type="button"
@@ -699,7 +700,7 @@ export function AppShell({
                 aria-expanded={navOpen}
                 onClick={() => setNavOpen(true)}
               >
-                <PanelLeft />
+                <PanelLeft className="rtl:-scale-x-100" />
               </Button>
             </AppTooltip>
           </div>
@@ -717,7 +718,7 @@ export function AppShell({
                   className="text-muted-foreground hover:text-foreground"
                   onClick={pinDock}
                 >
-                  <PanelLeftOpen className="size-4" />
+                  <PanelLeftOpen className="size-4 rtl:-scale-x-100" />
                 </Button>
               </AppTooltip>
             </div>
@@ -732,13 +733,13 @@ export function AppShell({
         ) : null}
         {/* Org breadcrumbs keep `px-3` as the desktop header inset. When the
             sheet trigger owns that inset, pull most of it back so the title
-            sits with the button — leave 4px (`-ml-2` vs `px-3`) so they
+            sits with the button — leave 4px (`-ms-2` vs `px-3`) so they
             don't kiss. */}
         <div
           data-slot="app-shell-header-body"
           className={cn(
             "flex min-h-0 min-w-0 flex-1 flex-col justify-center",
-            mobileNav && "-ml-2",
+            mobileNav && "-ms-2",
           )}
         >
           {header}
@@ -860,13 +861,13 @@ export function AppShell({
           {mobileNav ? (
             <Sheet open={navOpen} onOpenChange={setNavOpen}>
               <SheetContent
-                side="left"
+                side="start"
                 showCloseButton={false}
                 className={cn(
                   "gap-0 bg-sidebar p-0",
                   useDockResize
-                    ? "data-[side=left]:w-64 data-[side=left]:sm:max-w-64"
-                    : "data-[side=left]:w-56 data-[side=left]:sm:max-w-56",
+                    ? "data-[side=left]:w-64 data-[side=left]:sm:max-w-64 data-[side=right]:w-64 data-[side=right]:sm:max-w-64"
+                    : "data-[side=left]:w-56 data-[side=left]:sm:max-w-56 data-[side=right]:w-56 data-[side=right]:sm:max-w-56",
                 )}
               >
                 <SheetHeader className="sr-only">

@@ -404,7 +404,7 @@ import { applyLineRoomMove, lineRoomStepHandlers, type LineRoomStepData } from "
 import { lineRoomKey, stampLineRooms, writeLineRooms, type LineRoomChange } from "@/lib/timeline/line-room"
 import type { TakeRoomsMove } from "@/components/timeline/TargetAudioLane"
 import { enqueueTakeRemovals, hasOwnRecordingLeft, removeTake, renameTake } from "@/lib/audio/take-actions"
-import { pieceNameIn } from "@/lib/audio/take-groups"
+import { pieceNameIn, takeDisplayName } from "@/lib/audio/take-groups"
 import { regenerateVoiceTake } from "./AudioRecorder/regenerate-voice"
 import { commitAudioValidation } from "@/lib/audio/audio-validation-commit"
 import { useOutbox } from "@/context/OutboxContext"
@@ -466,6 +466,7 @@ import { deriveTracksForFile, type TimelineTrack } from "@/lib/timeline/tracks"
 import { filmKindOf, filmPiecesFor, filmVoicesProgramme, linkedFilmBehindLines, programmeFilmFor, stripLinesFor } from "@/lib/timeline/film-pieces"
 import { layOutProgramme, playStartLineId, playsHeardLines, recordingsLines } from "@/lib/timeline/programme"
 import { nextFolderName } from "@/lib/timeline/track-names"
+import { trackDisplayName } from "@/lib/timeline/track-display-name"
 import { paintTrackWrites, unpaintTrackWrites, type TrackOverlays, type TrackWritePatch } from "@/lib/timeline/track-paint"
 import { applyPendingOrders, applyPendingScopes, renormaliseOrders, settledPendingOrders, settledPendingScopes, withoutPendingOrder, withPendingScopeOrders, type PendingTrackScope } from "@/lib/timeline/track-reorder"
 import { applyPendingColors, settledPendingColors, withPendingColors, withoutPendingColors } from "@/lib/timeline/track-colors"
@@ -794,7 +795,7 @@ import { useStableCallback, useChangeSignal } from "@/hooks/useStableCallback"
 import { memoWhileClosed } from "@/components/memoWhileClosed"
 import { useStableValue, mapsEqual, shallowEqualObjects } from "@/hooks/useStableValue"
 import { ChapterNavTrailingContext, CHAPTER_NAV_TRAILING_OUTLET, ChapterNavLeadingContext, CHAPTER_NAV_LEADING_OUTLET } from "@/components/ChapterNavTrailingSlot"
-import { ReferencesButton, ReferencesMenuContext, CLOSED_FILE_REFERENCES_MENU } from "@/components/timeline/ReferencesMenu"
+import { ReferencesButton, ReferencesMenuProvider, CLOSED_FILE_REFERENCES_MENU } from "@/components/timeline/ReferencesMenu"
 import type { ReferencesPanelProps } from "@/components/timeline/ReferencesPanel"
 import { RemoveReferenceDialog } from "@/components/timeline/RemoveReferenceDialog"
 import { showBulkValidateToast, useRepetitionValidation, type BulkRepetitionOutcome, type UseRepetitionValidation } from "@/hooks/useRepetitionValidation"
@@ -857,6 +858,11 @@ import {
   useVisibleCellIds as useEditorViewportVisibleCellIds,
   useTrackedCellRef as useEditorViewportTrackedCellRef,
 } from "@/hooks/useEditorViewportStore"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
+
+/** The `{reason}` of an error toast. */
+const errorReason = (e: unknown): string => errorText(e)
 
 // Import runs inline in the workspace (upload + eBible corpus tabs). An
 // earlier AD-11 plan carved import out into a standalone import Worker; that
@@ -1539,11 +1545,11 @@ export function ProjectWorkspace() {
         type: "error",
         priority: "high",
         title: entry.reason
-          ? `That file wasn't deleted — ${forbiddenReasonCopy(entry.reason)}.`
-          : "That file wasn't deleted, so it's back in the file list.",
+          ? t("workspace.refused.fileDelete", { reason: forbiddenReasonCopy(t, entry.reason) })
+          : t("workspace.refused.fileDeleteNoReason"),
       })
     }
-  }, [refusedFileDeletes, optimisticDeletes])
+  }, [refusedFileDeletes, optimisticDeletes, t])
 
   // Drop a pending reorder once the server read carries the same positions.
   useEffect(() => {
@@ -3488,9 +3494,9 @@ export function ProjectWorkspace() {
         archivedLanes: archivedLaneTags,
         // Named the way the switcher names it, so the modal and banner call the
         // lane what the member just saw it called.
-        label: laneLabels[activeLane] || (activeLane === "" ? activeTargetLanguage || "Target" : activeLane),
+        label: laneLabels[activeLane] || (activeLane === "" ? activeTargetLanguage || t("editor.column.target") : activeLane),
       }),
-    [activeLane, archivedLaneTags, laneLabels, activeTargetLanguage],
+    [activeLane, archivedLaneTags, laneLabels, activeTargetLanguage, t],
   )
   // AQU-1463: the must-dismiss modal is for the member who was WORKING in the
   // lane, not for anyone who opens an archived one. The watch is what tells
@@ -3556,10 +3562,10 @@ export function ProjectWorkspace() {
       lanes: switchable,
       laneLabels,
       laneCodes,
-      defaultLaneLabel: laneLabels[""] || activeTargetLanguage || "Target",
+      defaultLaneLabel: laneLabels[""] || activeTargetLanguage || t("editor.column.target"),
       archivedLanes: archivedLaneTags,
     })
-  }, [project?.syncRole?.level, availableLanes, scopedLanes, laneLabels, laneCodes, activeTargetLanguage, archivedLaneTags])
+  }, [project?.syncRole?.level, availableLanes, scopedLanes, laneLabels, laneCodes, activeTargetLanguage, archivedLaneTags, t])
   // AQU-538 deep link: `/project/:id/editor?lane=<lane>` — PM surfaces link into
   // the editor at the lane they were viewing. Read the param ONCE per project
   // (after the lane registry loads so an unknown lane can be told apart from a
@@ -3814,20 +3820,20 @@ export function ProjectWorkspace() {
       })
       if (refusal === "wrong-file") return
       if (refusal === "no-clip") {
-        toast.add({ type: "error", title: "That file has no clip to take subtitles from." })
+        toast.add({ type: "error", title: t("editor.subtitles.noClip") })
         return
       }
       if (refusal === "already-has-source-rows") {
         toast.add({
           type: "error",
-          title: "That file already has source lines — extracting again would duplicate them.",
+          title: t("editor.subtitles.alreadyExtracted"),
         })
         return
       }
       const tail = summaries.length > 0 ? summaries[summaries.length - 1].id : null
       const toastId = toast.add({
         type: "loading",
-        title: `Extracting ${parsed.cues.length} cues…`,
+        title: t("editor.subtitles.extracting", { count: parsed.cues.length }),
         timeout: 0,
       })
       let written: number
@@ -3844,7 +3850,7 @@ export function ProjectWorkspace() {
         toast.update(toastId, {
           type: "error",
           title: t("editor.timeline.subtitleSourceFailed", {
-            reason: e instanceof Error ? e.message : String(e),
+            reason: errorText(e),
           }),
         })
         return
@@ -3904,9 +3910,9 @@ export function ProjectWorkspace() {
       setDiarizePhase("done")
     } catch (e) {
       setDiarizePhase("failed")
-      setDiarizeError(e instanceof Error ? e.message : String(e))
+      setDiarizeError(errorText(e))
     }
-  }, [project?.id, activeFileId, currentUsername, cellStore, getTokenForFile, getTokenForProjectFile, tts.settings, tts.saveTts, revalidateCells])
+  }, [project?.id, activeFileId, currentUsername, cellStore, getTokenForFile, getTokenForProjectFile, tts.settings, tts.saveTts, revalidateCells, t])
 
   /**
    * AQU-1068: undo an optimistic insert or removal the server refused.
@@ -4340,7 +4346,7 @@ export function ProjectWorkspace() {
       })
     } catch (e) {
       console.warn("[transcribe] batch failed:", e)
-      const reason = e instanceof Error ? e.message : String(e)
+      const reason = errorText(e)
       const failedTitle = t("audio.transcribeRun.failedAll", { reason })
       toast.add({ type: "error", title: failedTitle })
       return
@@ -4405,7 +4411,7 @@ export function ProjectWorkspace() {
     // Work Review question 122: over the media limit, refused before the
     // whole-or-transcribe step; the card shows the sentence.
     const tooLarge = mediaOverLimitMessage([file])
-    if (tooLarge) throw new Error(tooLarge)
+    if (tooLarge) throw new LocalizedError(tooLarge)
     const mode = askAttachChoiceRef.current ? await askAttachChoiceRef.current(file) : "whole"
     if (mode === null) return
     const { lines, film } = await attachMediaFileToTimeline(file, {
@@ -4489,7 +4495,7 @@ export function ProjectWorkspace() {
       // paths that reach the handler another way (keyboard nudge, a drag that
       // began before the lock arrived).
       if (timingLocked && !canUnlockTiming && cell && !isUserAddedLine(cell)) {
-        toast.add({ type: "warning", title: "The timings are locked for this project." })
+        toast.add({ type: "warning", title: t("editor.timing.lockedProject") })
         return false
       }
       const startMs = Math.round(startSec * 1000)
@@ -4521,7 +4527,7 @@ export function ProjectWorkspace() {
       revalidateCells()
       return true
     },
-    [project?.id, activeFileId, currentUsername, getActiveCells, applyOptimisticCellTiming, getTokenForProjectFile, revalidateCells, timingLocked, canUnlockTiming, activeLane],
+    [project?.id, activeFileId, currentUsername, getActiveCells, applyOptimisticCellTiming, getTokenForProjectFile, revalidateCells, timingLocked, canUnlockTiming, activeLane, t],
   )
   // AQU-1767 phase 2: a row's span as Undo compares it — the subtitle span on a
   // media row, the row's own timing otherwise (ms). Null when the row is gone
@@ -5615,8 +5621,8 @@ export function ProjectWorkspace() {
   // A step's language, named the way the switcher names it (decision 11: the
   // History panel and the toasts say which language each step was made in).
   const historyLaneName = useCallback(
-    (tag: string) => laneLabels[tag] || (tag === "" ? activeTargetLanguage || "Target" : tag),
-    [laneLabels, activeTargetLanguage],
+    (tag: string) => laneLabels[tag] || (tag === "" ? activeTargetLanguage || t("editor.column.target") : tag),
+    [laneLabels, activeTargetLanguage, t],
   )
   // AQU-2262: shared with Project settings, which report their undos too.
   const reportHistory = useHistoryReporter(historyLaneName)
@@ -5682,14 +5688,14 @@ export function ProjectWorkspace() {
         toast.add({ type: "error", title: canPerform("file.video.set", level)
             ? e instanceof Error
               ? e.message
-              : "Could not save the video link."
+              : t("editor.video.linkSaveFailed")
             // AQU-2230: name the floor the policy actually enforces (project
             // lead since 2026-08-18), not a role written out by hand.
             : denialMessageForEvent(t, "file.video.set", level, ROLE.PROJECT_LEAD) })
         return false
       }
     },
-    [project, activeFile, activeFileId, currentUsername, getTokenForProjectFile, refresh, activeLane, fileHasAudioCues, timingNothingToFollow],
+    [project, activeFile, activeFileId, currentUsername, getTokenForProjectFile, refresh, activeLane, fileHasAudioCues, timingNothingToFollow, t],
   )
   /** The film the open file has now, as far as this tab knows. */
   const readFilmLink = useCallback(
@@ -5971,14 +5977,14 @@ export function ProjectWorkspace() {
         })
         await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       } catch (e) {
-        toast.add({ type: "error", title: e instanceof Error ? e.message : "Couldn't move that cue." })
+        toast.add({ type: "error", title: errorText(e) })
       } finally {
         // Converge on the projection either way — on failure this is also what
         // snaps the optimistic patch back to the truth.
         refreshAudioCues()
       }
     },
-    [audioCueSibling?.id, project?.id, currentUsername, getTokenForProjectFile, patchAudioCueTiming, refreshAudioCues],
+    [audioCueSibling?.id, project?.id, currentUsername, getTokenForProjectFile, patchAudioCueTiming, refreshAudioCues, t],
   )
 
   // Stage 4: which subtitle line each heard line performs. Read against the
@@ -6176,13 +6182,13 @@ export function ProjectWorkspace() {
           console.warn("[cue-links] toggle failed", e)
           // Put the paint back where the server still has it.
           for (const c of changes.slice(i)) setLocal(c.textCellId, c.cueCellId, !c.linked)
-          toast.add({ type: "error", title: "Couldn't save that pairing." })
+          toast.add({ type: "error", title: t("editor.audioCues.pairingSaveFailed") })
           return false
         }
       }
       return true
     },
-    [project?.id, pairSubtitlesId, pairDubId, pairLinkEnds, currentUsername, setPairLinkLocally],
+    [project?.id, pairSubtitlesId, pairDubId, pairLinkEnds, currentUsername, setPairLinkLocally, t],
   )
   const handleToggleCueLink = useCallback(
     async (textCellId: string, cueCellId: string, linked: boolean) => {
@@ -6336,11 +6342,11 @@ export function ProjectWorkspace() {
    *  drawer that draws `characterWrite` may be closed for the whole run, so the
    *  toast is the one progress surface that is always on screen. */
   const reportCharacterWrite = useCallback(
-    (done: number, total: number, progressToast?: { id: string; verb: string } | null) => {
+    (done: number, total: number, progressToast?: { id: string; title: (done: number, total: number) => string } | null) => {
       if (done % 10 !== 0 && done !== total) return
       setCharacterWrite({ done, total, phase: "writing" })
       if (progressToast) {
-        toast.update(progressToast.id, { type: "loading", title: `${progressToast.verb} — ${done} of ${total}…` })
+        toast.update(progressToast.id, { type: "loading", title: progressToast.title(done, total) })
       }
     },
     [],
@@ -6501,14 +6507,14 @@ export function ProjectWorkspace() {
         if (!project?.id || !activeFileId) return
         if (characterWriteBusy.current) return
         if (!navigator.onLine) {
-          toast.add({ type: "error", title: "Characters can't be changed while offline." })
+          toast.add({ type: "error", title: t("editor.characters.changeOffline") })
           return
         }
         const cells = getActiveCells().filter(
           (c) => c.metadata && (c.metadata.cast_name as unknown) === castName,
         )
         if (cells.length === 0) return
-        const toastId = toast.add({ type: "loading", title: `Removing "${castName}" from ${cells.length} lines…`, timeout: 0 })
+        const toastId = toast.add({ type: "loading", title: t("editor.characters.removing", { name: castName, count: cells.length }), timeout: 0 })
         characterWriteBusy.current = true
         frozenAgreement.current = characterAgreement
         setCharacterWrite({ done: 0, total: cells.length, phase: "writing" })
@@ -6524,13 +6530,13 @@ export function ProjectWorkspace() {
               castName: null,
               author: currentUsername,
             })
-            reportCharacterWrite(++done, cells.length, { id: toastId, verb: `Removing "${castName}"` })
+            reportCharacterWrite(++done, cells.length, { id: toastId, title: (n, total) => t("editor.characters.removingProgress", { name: castName, done: n, total }) })
           }
           setCharacterWrite({ done: cells.length, total: cells.length, phase: "syncing" })
-          toast.update(toastId, { type: "loading", title: `"${castName}" removed — saving to the server…` })
+          toast.update(toastId, { type: "loading", title: t("editor.characters.removedSaving", { name: castName }) })
           await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
         } catch (e) {
-          toast.update(toastId, { type: "error", title: e instanceof Error ? `Couldn't remove the character: ${e.message}` : "Couldn't remove the character." })
+          toast.update(toastId, { type: "error", title: t("editor.characters.removeFailed", { reason: errorReason(e) }) })
           characterWriteBusy.current = false
           setCharacterWrite(null)
           return
@@ -6548,13 +6554,13 @@ export function ProjectWorkspace() {
           step.settings(tts.settings as Record<string, unknown> | undefined, patch)
         } catch (e) {
           console.warn("[characters] pruning the voice map failed", e)
-          toast.add({ type: "warning", title: "Character removed, but the cast assignments could not be updated." })
+          toast.add({ type: "warning", title: t("editor.characters.removedCastFailed") })
         }
         characterWriteBusy.current = false
         setCharacterWrite(null)
         revalidateCells()
         recordCastStep(step, cells.length)
-        toast.update(toastId, { type: "success", title: `Removed "${castName}" from ${cells.length} lines.` })
+        toast.update(toastId, { type: "success", title: t("editor.characters.removed", { name: castName, count: cells.length }) })
         return
       }
 
@@ -6582,7 +6588,7 @@ export function ProjectWorkspace() {
         revalidateCells()
         recordCastStep(step, 1)
       } catch (e) {
-        toast.add({ type: "error", title: e instanceof Error ? e.message : "Couldn't clear the character." })
+        toast.add({ type: "error", title: errorText(e) })
       }
     },
     [tts, project, activeFileId, currentUsername, getTokenForProjectFile, revalidateCells, t, getActiveCells, characterAgreement, reportCharacterWrite, recordCastStep],
@@ -6622,7 +6628,7 @@ export function ProjectWorkspace() {
       if (!project?.id || !activeFileId || !pair || choices.length === 0) return
       if (characterWriteBusy.current) return
       if (!navigator.onLine) {
-        toast.add({ type: "error", title: "Characters can't be changed while offline." })
+        toast.add({ type: "error", title: t("editor.characters.changeOffline") })
         return
       }
       characterWriteBusy.current = true
@@ -6630,7 +6636,7 @@ export function ProjectWorkspace() {
       setCharacterWrite({ done: 0, total: choices.length, phase: "writing" })
       // Only the long ones get a toast — a single resolve is two events and
       // the drawer's own progress is already in view.
-      const toastId = choices.length > 1 ? toast.add({ type: "loading", title: `Saving ${choices.length} decisions…`, timeout: 0 }) : null
+      const toastId = choices.length > 1 ? toast.add({ type: "loading", title: t("editor.characters.savingDecisions", { count: choices.length }), timeout: 0 }) : null
       // THE DRAWER'S VALUES ARE THE TRUTH, never re-derived from the cells.
       // After a resolution both cells hold the winner, so reading them here is
       // exactly wrong twice over: a re-click would record the winner as its own
@@ -6688,7 +6694,7 @@ export function ProjectWorkspace() {
             [choice.axis]: { chose: choice.side, rejected: choice.rejected },
             at: Date.now(),
           } as (typeof records)[string]
-          reportCharacterWrite(++done, choices.length, toastId != null ? { id: toastId, verb: "Saving decisions" } : null)
+          reportCharacterWrite(++done, choices.length, toastId != null ? { id: toastId, title: (n, total) => t("editor.characters.savingDecisionsProgress", { done: n, total }) } : null)
         }
         setCharacterWrite({ done: choices.length, total: choices.length, phase: "syncing" })
         await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
@@ -6696,10 +6702,10 @@ export function ProjectWorkspace() {
         step.settings(tts.settings as Record<string, unknown> | undefined, { characterResolutions: records })
         recordCastStep(step, choices.length)
         if (toastId != null) {
-          toast.update(toastId, { type: "success", title: `${choices.length} decisions saved.` })
+          toast.update(toastId, { type: "success", title: t("editor.characters.decisionsSaved", { count: choices.length }) })
         }
       } catch (e) {
-        const msg = e instanceof Error ? `Couldn't save that: ${e.message}` : "Couldn't save that."
+        const msg = t("editor.characters.decisionsFailed", { reason: errorReason(e) })
         if (toastId != null) toast.update(toastId, { type: "error", title: msg })
         else toast.add({ type: "error", title: msg })
         return
@@ -6728,6 +6734,7 @@ export function ProjectWorkspace() {
       characterAgreement,
       reportCharacterWrite,
       recordCastStep,
+      t,
     ],
   )
 
@@ -6749,14 +6756,14 @@ export function ProjectWorkspace() {
     if (!project?.id || !activeFileId || !cueFileId || !records) return
     if (characterWriteBusy.current) return
     if (!navigator.onLine) {
-      toast.add({ type: "error", title: "Characters can't be changed while offline." })
+      toast.add({ type: "error", title: t("editor.characters.changeOffline") })
       return
     }
     const entries = Object.entries(records)
     characterWriteBusy.current = true
     frozenAgreement.current = characterAgreement
     setCharacterWrite({ done: 0, total: entries.length, phase: "writing" })
-    const toastId = toast.add({ type: "loading", title: `Undoing ${entries.length} decisions…`, timeout: 0 })
+    const toastId = toast.add({ type: "loading", title: t("editor.characters.undoingDecisions", { count: entries.length }), timeout: 0 })
     // AQU-1147: fresh read at call time, no version dependency (see handleResolveCharacter).
     const views = cellStore.getAllCellViews()
     const textById = new Map(views.map((c) => [c.id, c]))
@@ -6791,16 +6798,16 @@ export function ProjectWorkspace() {
             author: currentUsername,
           })
         }
-        reportCharacterWrite(++done, entries.length, { id: toastId, verb: "Undoing decisions" })
+        reportCharacterWrite(++done, entries.length, { id: toastId, title: (n, total) => t("editor.characters.undoingDecisionsProgress", { done: n, total }) })
       }
       setCharacterWrite({ done: entries.length, total: entries.length, phase: "syncing" })
       await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       await tts.saveTts({ characterResolutions: {} })
       step.settings(tts.settings as Record<string, unknown> | undefined, { characterResolutions: {} })
       recordCastStep(step, entries.length)
-      toast.update(toastId, { type: "success", title: "Every character decision was undone — the disagreements are back in the list." })
+      toast.update(toastId, { type: "success", title: t("editor.characters.decisionsUndone") })
     } catch (e) {
-      toast.update(toastId, { type: "error", title: e instanceof Error ? `Couldn't reset: ${e.message}` : "Couldn't reset." })
+      toast.update(toastId, { type: "error", title: t("editor.characters.undoDecisionsFailed", { reason: errorReason(e) }) })
       return
     } finally {
       characterWriteBusy.current = false
@@ -6822,6 +6829,7 @@ export function ProjectWorkspace() {
     characterAgreement,
     reportCharacterWrite,
     recordCastStep,
+    t,
   ])
 
   /**
@@ -6852,12 +6860,12 @@ export function ProjectWorkspace() {
       if (!project?.id || !activeFileId) return
       if (characterWriteBusy.current) return
       if (!navigator.onLine) {
-        toast.add({ type: "error", title: "Characters can't be imported while offline." })
+        toast.add({ type: "error", title: t("editor.characters.importOffline") })
         return
       }
       // The dialog has already closed — deliberately, so toasts are not hidden
       // behind a modal — which used to leave several seconds of silence.
-      const toastId = toast.add({ type: "loading", title: `Assigning ${plan.assignments.length} characters…`, timeout: 0 })
+      const toastId = toast.add({ type: "loading", title: t("editor.characters.assigning", { count: plan.assignments.length }), timeout: 0 })
       characterWriteBusy.current = true
       frozenAgreement.current = characterAgreement
       setCharacterWrite({ done: 0, total: plan.assignments.length, phase: "writing" })
@@ -6882,17 +6890,17 @@ export function ProjectWorkspace() {
             ...(a.lineNumber !== undefined ? { lineNumber: a.lineNumber } : {}),
             author: currentUsername,
           })
-          reportCharacterWrite(++done, plan.assignments.length, { id: toastId, verb: "Assigning characters" })
+          reportCharacterWrite(++done, plan.assignments.length, { id: toastId, title: (n, total) => t("editor.characters.assigningProgress", { done: n, total }) })
         }
         setCharacterWrite({
           done: plan.assignments.length,
           total: plan.assignments.length,
           phase: "syncing",
         })
-        toast.update(toastId, { type: "loading", title: `All ${plan.assignments.length} characters assigned — saving to the server…` })
+        toast.update(toastId, { type: "loading", title: t("editor.characters.assignedSaving", { count: plan.assignments.length }) })
         await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       } catch (e) {
-        const failed = e instanceof Error ? `Couldn't import the characters: ${e.message}` : "Couldn't import the characters."
+        const failed = t("editor.characters.importFailed", { reason: errorReason(e) })
         toast.update(toastId, { type: "error", title: failed })
         characterWriteBusy.current = false
         setCharacterWrite(null)
@@ -6918,16 +6926,19 @@ export function ProjectWorkspace() {
         // degraded success rather than a failure — but it is the half that
         // makes them visible, so it must not pass silently.
         console.warn("[characters] minting voices failed", e)
-        toast.add({ type: "warning", title: "Characters imported, but the cast list could not be updated." })
+        toast.add({ type: "warning", title: t("editor.characters.importedCastFailed") })
       }
 
       characterWriteBusy.current = false
       setCharacterWrite(null)
       revalidateCells()
       recordCastStep(step, plan.assignments.length)
-      toast.update(toastId, { type: "success", title: `${plan.assignments.length} lines now carry a character — ${plan.distinctCharacters} people` +
-          (newVoices > 0 ? `, ${newVoices} added to the cast` : "") +
-          (plan.blankRows > 0 ? `. ${plan.blankRows} rows skipped as unspoken text.` : ".") })
+      toast.update(toastId, { type: "success", title: [
+        newVoices > 0
+          ? t("editor.characters.linesImportedNewVoices", { count: plan.assignments.length, people: t("editor.characters.peopleCount", { count: plan.distinctCharacters }), added: t("editor.characters.castAdded", { count: newVoices }) })
+          : t("editor.characters.linesImported", { count: plan.assignments.length, people: t("editor.characters.peopleCount", { count: plan.distinctCharacters }) }),
+        ...(plan.blankRows > 0 ? [t("editor.characters.rowsSkipped", { count: plan.blankRows })] : []),
+      ].join(" ") })
     },
     [
       project?.id,
@@ -6940,6 +6951,7 @@ export function ProjectWorkspace() {
       reportCharacterWrite,
       cellStore,
       recordCastStep,
+      t,
     ],
   )
 
@@ -6978,10 +6990,10 @@ export function ProjectWorkspace() {
       if (!project?.id || !cueFileId) return
       if (characterWriteBusy.current) return
       if (!navigator.onLine) {
-        toast.add({ type: "error", title: "Characters can't be imported while offline." })
+        toast.add({ type: "error", title: t("editor.characters.importOffline") })
         return
       }
-      const toastId = toast.add({ type: "loading", title: `Assigning ${plan.assignments.length} characters…`, timeout: 0 })
+      const toastId = toast.add({ type: "loading", title: t("editor.characters.assigning", { count: plan.assignments.length }), timeout: 0 })
       characterWriteBusy.current = true
       frozenAgreement.current = characterAgreement
       setCharacterWrite({ done: 0, total: plan.assignments.length, phase: "writing" })
@@ -7006,17 +7018,17 @@ export function ProjectWorkspace() {
             ...(a.lineNumber !== undefined ? { lineNumber: a.lineNumber } : {}),
             author: currentUsername,
           })
-          reportCharacterWrite(++done, plan.assignments.length, { id: toastId, verb: "Assigning characters" })
+          reportCharacterWrite(++done, plan.assignments.length, { id: toastId, title: (n, total) => t("editor.characters.assigningProgress", { done: n, total }) })
         }
         setCharacterWrite({
           done: plan.assignments.length,
           total: plan.assignments.length,
           phase: "syncing",
         })
-        toast.update(toastId, { type: "loading", title: `All ${plan.assignments.length} characters assigned — saving to the server…` })
+        toast.update(toastId, { type: "loading", title: t("editor.characters.assignedSaving", { count: plan.assignments.length }) })
         await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       } catch (e) {
-        toast.update(toastId, { type: "error", title: e instanceof Error ? `Couldn't import the characters: ${e.message}` : "Couldn't import the characters." })
+        toast.update(toastId, { type: "error", title: t("editor.characters.importFailed", { reason: errorReason(e) }) })
         characterWriteBusy.current = false
         setCharacterWrite(null)
         return
@@ -7035,7 +7047,7 @@ export function ProjectWorkspace() {
         step.settings(tts.settings as Record<string, unknown> | undefined, { castAssignments: write.castAssignments })
       } catch (e) {
         console.warn("[characters] minting voices failed", e)
-        toast.add({ type: "warning", title: "Characters imported, but the cast list could not be updated." })
+        toast.add({ type: "warning", title: t("editor.characters.importedCastFailed") })
       }
 
       characterWriteBusy.current = false
@@ -7043,10 +7055,12 @@ export function ProjectWorkspace() {
       refreshAudioCues()
       revalidateCells()
       recordCastStep(step, plan.assignments.length)
-      toast.update(toastId, { type: "success", title: `${plan.assignments.length} cues now carry a character — ` +
-          `${plan.distinctCharacters} people` +
-          (newVoices > 0 ? `, ${newVoices} added to the cast` : "") +
-          (plan.blankRows > 0 ? `. ${plan.blankRows} rows skipped as unspoken text.` : ".") })
+      toast.update(toastId, { type: "success", title: [
+        newVoices > 0
+          ? t("editor.characters.cuesImportedNewVoices", { count: plan.assignments.length, people: t("editor.characters.peopleCount", { count: plan.distinctCharacters }), added: t("editor.characters.castAdded", { count: newVoices }) })
+          : t("editor.characters.cuesImported", { count: plan.assignments.length, people: t("editor.characters.peopleCount", { count: plan.distinctCharacters }) }),
+        ...(plan.blankRows > 0 ? [t("editor.characters.rowsSkipped", { count: plan.blankRows })] : []),
+      ].join(" ") })
     },
     [
       characterAgreement,
@@ -7060,6 +7074,7 @@ export function ProjectWorkspace() {
       revalidateCells,
       tts,
       recordCastStep,
+      t,
     ],
   )
 
@@ -7089,14 +7104,14 @@ export function ProjectWorkspace() {
     async (args: {
       fileId: string
       cells: readonly CellData[]
-      /** Plural, for the toasts: "subtitle lines" / "heard lines". */
-      noun: string
+      /** Which sheet, for the toasts: the subtitle lines or the audio cues. */
+      sheet: "lines" | "cues"
       after: () => void
     }) => {
       if (!project?.id) return
       if (characterWriteBusy.current) return
       if (!navigator.onLine) {
-        toast.add({ type: "error", title: "Characters can't be cleared while offline." })
+        toast.add({ type: "error", title: t("editor.characters.clearOffline") })
         return
       }
       // EVERY cell the sheet could have touched, not only the named ones —
@@ -7107,11 +7122,11 @@ export function ProjectWorkspace() {
       // confirmed destructive click that produces NO feedback at all is the
       // worst shape this could fail in — it reads as a broken button.
       if (dirty.length === 0) {
-        toast.add({ type: "info", title: `There were no characters on the ${args.noun} to clear.` })
+        toast.add({ type: "info", title: t(args.sheet === "lines" ? "editor.characters.noneLines" : "editor.characters.noneCues") })
         return
       }
 
-      const toastId = toast.add({ type: "loading", title: `Clearing ${dirty.length} ${args.noun}\u2026`, timeout: 0 })
+      const toastId = toast.add({ type: "loading", title: t(args.sheet === "lines" ? "editor.characters.clearingLines" : "editor.characters.clearingCues", { count: dirty.length }), timeout: 0 })
       characterWriteBusy.current = true
       frozenAgreement.current = characterAgreement
       setCharacterWrite({ done: 0, total: dirty.length, phase: "writing" })
@@ -7129,13 +7144,13 @@ export function ProjectWorkspace() {
             lineNumber: null,
             author: currentUsername,
           })
-          reportCharacterWrite(++done, dirty.length, { id: toastId, verb: `Clearing ${args.noun}` })
+          reportCharacterWrite(++done, dirty.length, { id: toastId, title: (n, total) => t(args.sheet === "lines" ? "editor.characters.clearingLinesProgress" : "editor.characters.clearingCuesProgress", { done: n, total }) })
         }
         setCharacterWrite({ done: dirty.length, total: dirty.length, phase: "syncing" })
-        toast.update(toastId, { type: "loading", title: `All ${dirty.length} ${args.noun} cleared — saving to the server…` })
+        toast.update(toastId, { type: "loading", title: t(args.sheet === "lines" ? "editor.characters.clearedLinesSaving" : "editor.characters.clearedCuesSaving", { count: dirty.length }) })
         await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       } catch (e) {
-        toast.update(toastId, { type: "error", title: e instanceof Error ? `Couldn't clear the characters: ${e.message}` : "Couldn't clear the characters." })
+        toast.update(toastId, { type: "error", title: t("editor.characters.clearFailed", { reason: errorReason(e) }) })
         characterWriteBusy.current = false
         setCharacterWrite(null)
         return
@@ -7159,14 +7174,14 @@ export function ProjectWorkspace() {
         step.settings(tts.settings as Record<string, unknown> | undefined, patch)
       } catch (e) {
         console.warn("[characters] pruning the cast assignments failed", e)
-        toast.add({ type: "warning", title: "Characters cleared, but the cast assignments could not be updated." })
+        toast.add({ type: "warning", title: t("editor.characters.clearedCastFailed") })
       }
 
       characterWriteBusy.current = false
       setCharacterWrite(null)
       args.after()
       recordCastStep(step, dirty.length)
-      toast.update(toastId, { type: "success", title: `Cleared the characters on ${dirty.length} ${args.noun}.` })
+      toast.update(toastId, { type: "success", title: t(args.sheet === "lines" ? "editor.characters.clearedLines" : "editor.characters.clearedCues", { count: dirty.length }) })
     },
     [
       project?.id,
@@ -7176,6 +7191,7 @@ export function ProjectWorkspace() {
       reportCharacterWrite,
       tts,
       recordCastStep,
+      t,
     ],
   )
 
@@ -7188,7 +7204,7 @@ export function ProjectWorkspace() {
       fileId: activeFileId,
       // AQU-1147: fresh read at call time, no version dependency (see handleResolveCharacter).
       cells: cellStore.getAllCellViews(),
-      noun: "subtitle lines",
+      sheet: "lines",
       after: () => {
         revalidateCells()
       },
@@ -7204,7 +7220,7 @@ export function ProjectWorkspace() {
     await runCharacterClear({
       fileId: cueFileId,
       cells: audioCues ?? [],
-      noun: "cues",
+      sheet: "cues",
       after: () => {
         refreshAudioCues()
         revalidateCells()
@@ -7399,7 +7415,7 @@ export function ProjectWorkspace() {
     async (plan: CueReconcilePlan) => {
       if (!project?.id || !activeFile || !audioCueSibling) return
       if (!navigator.onLine) {
-        toast.add({ type: "error", title: "Audio cues can't be updated while offline." })
+        toast.add({ type: "error", title: t("editor.audioCues.updateOffline") })
         return
       }
       const siblingId = audioCueSibling.id
@@ -7409,13 +7425,13 @@ export function ProjectWorkspace() {
       // arrive behind a spinner that never counted.
       const totalEdits = plan.creates.length + plan.retimes.length + plan.deletes.length
       const editToastId = totalEdits > 0
-        ? toast.add({ type: "loading", title: `Updating ${totalEdits} audio cues…`, timeout: 0 })
+        ? toast.add({ type: "loading", title: t("editor.audioCues.updating", { count: totalEdits }), timeout: 0 })
         : null
       let edited = 0
       const reportEdit = () => {
         edited++
         if (editToastId != null && (edited % 10 === 0 || edited === totalEdits)) {
-          toast.update(editToastId, { type: "loading", title: `Updating audio cues — ${edited} of ${totalEdits}…` })
+          toast.update(editToastId, { type: "loading", title: t("editor.audioCues.updatingProgress", { done: edited, total: totalEdits }) })
         }
       }
       try {
@@ -7474,11 +7490,11 @@ export function ProjectWorkspace() {
           reportEdit()
         }
         if (editToastId != null) {
-          toast.update(editToastId, { type: "loading", title: `All ${totalEdits} cue edits made — saving to the server…` })
+          toast.update(editToastId, { type: "loading", title: t("editor.audioCues.updatedSaving", { count: totalEdits }) })
         }
         await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       } catch (e) {
-        const title = e instanceof Error ? `Couldn't update the cues: ${e.message}` : "Couldn't update the cues."
+        const title = t("editor.audioCues.updateFailed", { reason: errorReason(e) })
         if (editToastId != null) toast.update(editToastId, { type: "error", title })
         else toast.add({ type: "error", title })
         return
@@ -7544,14 +7560,14 @@ export function ProjectWorkspace() {
             })
             changedLinks++
             if (editToastId != null && (changedLinks % 10 === 0 || changedLinks === linkEdits.length)) {
-              toast.update(editToastId, { type: "loading", title: `Pairing the new cues — ${changedLinks} of ${linkEdits.length}…` })
+              toast.update(editToastId, { type: "loading", title: t("editor.audioCues.pairingProgress", { done: changedLinks, total: linkEdits.length }) })
             }
           }
           if (changedLinks > 0) await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
           refreshCueLinks()
         } catch (e) {
           console.warn("[audio-cues] pairing after reconcile failed", e)
-          toast.add({ type: "warning", title: "The cues are updated, but pairing them didn't finish." })
+          toast.add({ type: "warning", title: t("editor.audioCues.pairingUnfinished") })
         } finally {
           setCueLinksPending(false)
         }
@@ -7561,24 +7577,28 @@ export function ProjectWorkspace() {
       // without asking for them again.
       refreshAudioCues()
       const parts: string[] = []
-      if (plan.retimes.length > 0) parts.push(`retimed ${plan.retimes.length}`)
-      if (plan.creates.length > 0) parts.push(`added ${plan.creates.length}`)
-      if (plan.deletes.length > 0) parts.push(`removed ${plan.deletes.length}`)
-      if (changedLinks > 0) parts.push(`changed ${changedLinks} pairings`)
+      if (plan.retimes.length > 0) parts.push(t("editor.audioCues.changeRetimed", { count: plan.retimes.length }))
+      if (plan.creates.length > 0) parts.push(t("editor.audioCues.changeAdded", { count: plan.creates.length }))
+      if (plan.deletes.length > 0) parts.push(t("editor.audioCues.changeRemoved", { count: plan.deletes.length }))
+      if (changedLinks > 0) parts.push(t("editor.audioCues.changePairings", { count: changedLinks }))
       const finish = (options: { type: "success"; title: string }) =>
         editToastId != null ? toast.update(editToastId, options) : toast.add(options)
       finish({ type: "success", title: parts.length === 0
-          ? "Nothing needed changing."
-          : `Audio cues updated — ${parts.join(", ")}.` +
-              (plan.orphanedTakes > 0
-                ? ` ${plan.orphanedTakes} recording${plan.orphanedTakes === 1 ? " is" : "s are"} no longer reachable.`
+          ? t("editor.audioCues.nothingChanged")
+          : [
+              t("editor.audioCues.updated", { changes: formatLocaleList(parts) }),
+              ...(plan.orphanedTakes > 0
+                ? [t("editor.audioCues.recordingsUnreachable", { count: plan.orphanedTakes })]
                 : plan.keptTakes > 0
-                  ? ` All ${plan.keptTakes} recording${plan.keptTakes === 1 ? "" : "s"} stayed attached.`
-                  : "") })
+                  ? [t("editor.audioCues.recordingsKept", { count: plan.keptTakes })]
+                  : []),
+            ].join(" ") })
     },
     [
       project?.id, activeFile, audioCueSibling, audioCues, cueLinks, cueLinkRejections, currentUsername,
       getTokenForProjectFile, refreshAudioCues, refreshCueLinks, cellStore,
+      formatLocaleList,
+      t,
     ],
   )
 
@@ -8292,33 +8312,33 @@ export function ProjectWorkspace() {
       })
       revalidateCellStats(cell.id)
       revalidateCell(cell.id)
-      throw new Error("The draft was outdated by another change to this cell and was not saved — try again")
+      throw new Error(t("editor.draft.outdatedRetry"))
     }
     // Targeted: we just changed exactly one cell. The POST response normally
     // landed its row + stats already (flushAppliedTracker); otherwise pull
     // only that row's stats and cell data back (its authoritative event_id
     // becomes the next commit's parent) instead of re-fetching the file.
     confirmCommitted(cell.id, eventId)
-  }, [project?.id, project?.syncRole?.level, applyOptimisticTargetEdit, activeLane, laneCellKey, getActiveCell, cellStore, resolveTargetCommitParentId, rememberPendingTargetCommit, getTokenForProjectFile, refreshOutboxPending, revalidateCellStats, revalidateCell, confirmCommitted, lanesPending])
+  }, [project?.id, project?.syncRole?.level, applyOptimisticTargetEdit, activeLane, laneCellKey, getActiveCell, cellStore, resolveTargetCommitParentId, rememberPendingTargetCommit, getTokenForProjectFile, refreshOutboxPending, revalidateCellStats, revalidateCell, confirmCommitted, lanesPending, t])
 
   const commitCompletedCells = useCallback(async (
     drafts: CompletedCellDraft[],
   ): Promise<CommitCompletedCellsResult> => {
     if (!project?.id || !canPerform("target.cell.commit", project.syncRole?.level ?? null)) {
-      const error = new Error("You do not have permission to commit target cells")
+      const error = new Error(t("editor.draft.noPermission"))
       return drafts.map(() => ({ status: "rejected", reason: error }))
     }
     // AQU-1463: a batch into a frozen lane is refused whole rather than
     // per-draft — every draft in it names the same archived lane.
     if (activeLaneLock !== null) {
-      const error = new Error(`${activeLaneLock.label} is archived and is read-only.`)
+      const error = new Error(t("editor.draft.laneArchived", { lane: activeLaneLock.label }))
       return drafts.map(() => ({ status: "rejected", reason: error }))
     }
     if (drafts.length === 0) return []
 
     const results: CommitCompletedCellsResult = drafts.map(() => ({
       status: "rejected",
-      reason: new Error("The draft could not be prepared"),
+      reason: new Error(t("editor.draft.notPrepared")),
     }))
     const prepared: PreparedCompletionDraft[] = []
     for (let index = 0; index < drafts.length; index++) {
@@ -8335,7 +8355,7 @@ export function ProjectWorkspace() {
           pendingTargetCommitHeadsRef.current.delete(key)
           results[index] = {
             status: "rejected",
-            reason: new Error("This cell was removed while the draft was generating, so it was not saved"),
+            reason: new Error(t("editor.draft.cellRemoved")),
           }
           continue
         }
@@ -8432,7 +8452,7 @@ export function ProjectWorkspace() {
         if (preparedIndex === undefined) continue
         rejectedIndexes.set(
           preparedIndex,
-          new Error(entry.reason || `The server refused this draft (${entry.status})`),
+          new Error(entry.reason || t("editor.draft.refused", { status: entry.status })),
         )
         claimed.push(entry.id)
       }
@@ -8510,7 +8530,7 @@ export function ProjectWorkspace() {
           if (!rebasedParent || rebasedParent === item.parentId) {
             results[item.index] = {
               status: "rejected",
-              reason: new Error("The draft was outdated by another change and was not saved"),
+              reason: new Error(t("editor.draft.outdated")),
             }
             continue
           }
@@ -8563,7 +8583,7 @@ export function ProjectWorkspace() {
               if (index === undefined) continue
               retryRejectedIndexes.set(
                 index,
-                new Error(entry.reason || `The server refused this draft (${entry.status})`),
+                new Error(entry.reason || t("editor.draft.refused", { status: entry.status })),
               )
               claimed.push(entry.id)
             }
@@ -8577,7 +8597,7 @@ export function ProjectWorkspace() {
                 if (index === undefined) continue
                 results[index] = {
                   status: "rejected",
-                  reason: new Error("The draft was outdated by another change and was not saved"),
+                  reason: new Error(t("editor.draft.outdated")),
                 }
               }
             },
@@ -8637,6 +8657,7 @@ export function ProjectWorkspace() {
     resolveTargetCommitParentId,
     revalidateAuditStats,
     revalidateCells,
+    t,
   ])
 
   /**
@@ -8657,7 +8678,7 @@ export function ProjectWorkspace() {
         const normalized = normalizeProtectedCompletion(cell, entry.valueHtml ?? entry.value)
         promoted = { value: normalized.value, valueHtml: normalized.valueHtml }
       } catch (error) {
-        alert(error instanceof Error ? error.message : t("workspace.idml.historyRestoreBlocked"))
+        alert(errorText(error, t("workspace.idml.historyRestoreBlocked")))
         return
       }
     }
@@ -8684,7 +8705,7 @@ export function ProjectWorkspace() {
     await refreshOutboxPending()
     // Single-cell promotion — confirm from the POST response (see commitCompletedCell).
     confirmCommitted(cell.id, eventId)
-  }, [project?.id, historyCellId, getActiveCell, applyOptimisticTargetEdit, activeLane, resolveTargetCommitParentId, rememberPendingTargetCommit, getTokenForProjectFile, currentUsername, refreshOutboxPending, confirmCommitted])
+  }, [project?.id, historyCellId, getActiveCell, applyOptimisticTargetEdit, activeLane, resolveTargetCommitParentId, rememberPendingTargetCommit, getTokenForProjectFile, currentUsername, refreshOutboxPending, confirmCommitted, t])
 
   // AQU-1656: every committed AI draft leaves its prompt and raw output in the
   // project's AI intervention trail. Fire-and-forget by design.
@@ -8792,7 +8813,7 @@ export function ProjectWorkspace() {
   // marked for a manual Align styles pass instead.
   const idmlAlignFallbackHost = useMemo<IdmlReimportAlignHost>(() => ({
     ask: async () => {
-      throw new Error(t("editor.idml.alignStylesUnavailable"))
+      throw new LocalizedError(t("editor.idml.alignStylesUnavailable"))
     },
     author: currentUsername,
     model: "unavailable",
@@ -9181,9 +9202,9 @@ export function ProjectWorkspace() {
       // FRO-274: surface enqueue failure so the user knows the BT didn't
       // persist to the server queue. The in-memory + localStorage copies
       // still exist, but they need to reload to re-queue.
-      setBtWriteError("Couldn't save the back-translation locally — copy your text and reload.")
+      setBtWriteError(t("editor.backTranslation.saveFailed"))
     })
-  }, [project?.id, currentUsername, setBtWriteError, activeLane])
+  }, [project?.id, currentUsername, setBtWriteError, activeLane, t])
 
   /**
    * AQU-1408 §1: persist a corrected statistical gloss to cache + localStorage
@@ -9225,9 +9246,9 @@ export function ProjectWorkspace() {
       author: currentUsername,
     }).catch((err) => {
       console.warn("[gloss-persist] outbox emit failed:", err)
-      setBtWriteError("Couldn't save the gloss correction locally — copy your text and reload.")
+      setBtWriteError(t("editor.backTranslation.glossSaveFailed"))
     })
-  }, [project?.id, currentUsername, setBtWriteError, activeLane])
+  }, [project?.id, currentUsername, setBtWriteError, activeLane, t])
 
   /**
    * Generate the cell's back-translation with the configured LLM. Called by
@@ -9285,7 +9306,7 @@ export function ProjectWorkspace() {
         concepts: laneLocalConcepts,
         sourceText: effectiveSourceText(cell),
       })
-      if (!btText.trim()) throw new Error("The model returned an empty back-translation.")
+      if (!btText.trim()) throw new Error(t("editor.backTranslation.empty"))
       if (actionSource === "live") {
         // The translation may have changed while the model was reading it;
         // a reading of older text is dropped (that save queued its own).
@@ -9294,12 +9315,12 @@ export function ProjectWorkspace() {
       }
       persistBt(cell, btText, true, committedEventId)
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = errorText(err)
       setBacktranslationErrorsState((prev) => new Map(prev).set(cellId, msg))
     } finally {
       setBacktranslatingState((prev) => { const n = new Set(prev); n.delete(cellId); return n })
     }
-  }, [isBacktranslationConfigured, project?.completionSettings, activeSourceLanguage, activeLaneTargetLanguage, laneLocalConcepts, frontierSession, persistBt, backtranslationCache, corpusSource, getGlosser, getActiveCell])
+  }, [isBacktranslationConfigured, project?.completionSettings, activeSourceLanguage, activeLaneTargetLanguage, laneLocalConcepts, frontierSession, persistBt, backtranslationCache, corpusSource, getGlosser, getActiveCell, t])
 
   // The back-translation queue. Two things feed it: a save this browser
   // confirms, when the project back-translates live (`notify`, debounced),
@@ -9482,7 +9503,7 @@ export function ProjectWorkspace() {
     } catch (err) {
       toast.update(toastId, {
         type: "error",
-        title: err instanceof Error ? err.message : t("terminology.addConcept.saveFailed"),
+        title: errorText(err, t("terminology.addConcept.saveFailed")),
       })
     }
   }, [project, currentUsername, refreshConcepts, t, navigate])
@@ -9509,7 +9530,7 @@ export function ProjectWorkspace() {
     } catch (err) {
       toast.add({
         type: "error",
-        title: err instanceof Error ? err.message : t("terminology.addConcept.saveFailed"),
+        title: errorText(err, t("terminology.addConcept.saveFailed")),
       })
     }
   }, [project, currentUsername, refreshConcepts, t])
@@ -9953,11 +9974,11 @@ export function ProjectWorkspace() {
       const natSpanReport = fastIso.natSpanReports.get(cellId)
       issuesMap.set(
         cellId,
-        formatDualHealthIssueLines({ isoBreakdown, isoSpanReport, natBreakdown, natSpanReport }),
+        formatDualHealthIssueLines(t, { isoBreakdown, isoSpanReport, natBreakdown, natSpanReport }),
       )
       breakdownMap.set(
         cellId,
-        buildCellHealthBreakdown({
+        buildCellHealthBreakdown(t, {
           overall: fastIso.healthMap.get(cellId),
           isoBreakdown,
           isoSpanReport,
@@ -9977,6 +9998,7 @@ export function ProjectWorkspace() {
     fastIso.natSpanReports,
     fastIso.healthMap,
     fastIso.corpusCount,
+    t,
   ])
   const effectiveHealthMap = useMemo(() => {
     if (fastIsoActive) return fastIso.healthMap
@@ -10547,7 +10569,7 @@ export function ProjectWorkspace() {
       return {
         cellId: cell.id,
         fileId: cell.fileId,
-        ref: cell.cellLabel || cell.globalReferences?.[0] || cell.context || `Cell ${start + index + 1}`,
+        ref: cell.cellLabel || cell.globalReferences?.[0] || cell.context || t("common.cellLabel", { id: start + index + 1 }),
         source: effectiveSourceText(cell),
         sourceHtml: cell.medium === "media" && cell.transcription?.trim()
           ? undefined
@@ -10604,6 +10626,7 @@ export function ProjectWorkspace() {
     project,
     activeSourceLanguage,
     rules,
+    t,
   ])
 
   // FRO-179: TN sidebar visibility + canonicalRef of the focused cell.
@@ -11554,12 +11577,12 @@ export function ProjectWorkspace() {
     // the cue that performs it. Null means no cue does — nothing to record.
     const target = openRecordingTargetRef.current(cellId)
     if (!target) {
-      toast.add({ type: "info", title: "No line is paired with this line yet." })
+      toast.add({ type: "info", title: t("editor.audioCues.noPairedLine") })
       return
     }
     setRecordingCellId(target)
     setRecordingSlot(slot)
-  }, [])
+  }, [t])
 
   /**
    * AQU-646: add a line over a stretch of film that no cell covers — the "T" in
@@ -12340,7 +12363,7 @@ export function ProjectWorkspace() {
       })
       return true
     } catch (err) {
-      toast.add({ type: "error", title: t("editor.splitLines.failed", { name: line.name, reason: err instanceof Error ? err.message : String(err) }) })
+      toast.add({ type: "error", title: t("editor.splitLines.failed", { name: line.name, reason: errorText(err) }) })
       return false
     }
   }, [currentUsername, getTokenForProjectFile, revalidateCells, canSplitLines, cannotSplitReason, cellWithAudio, getActiveCell, reportHistory, t])
@@ -12391,7 +12414,7 @@ export function ProjectWorkspace() {
       toast.close(id)
       await applyLineSplit(line, pieces)
     } catch (err) {
-      toast.update(id, { type: "error", title: t("editor.splitLines.readFailed", { reason: err instanceof Error ? err.message : String(err) }) })
+      toast.update(id, { type: "error", title: t("editor.splitLines.readFailed", { reason: errorText(err) }) })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- lineAudioOf is pure
   }, [recordingLineFor, frontierSession, applyLineSplit, t])
@@ -12538,7 +12561,7 @@ export function ProjectWorkspace() {
         }
         say({
           type: "error",
-          title: t("editor.splitLines.importFailed", { name, reason: err instanceof Error ? err.message : String(err) }),
+          title: t("editor.splitLines.importFailed", { name, reason: errorText(err) }),
         })
       }
     })()
@@ -13092,7 +13115,7 @@ export function ProjectWorkspace() {
   dubWriteFrozenRef.current = laneWriteFrozen || !canPerform("target.cell.commit", project?.syncRole?.level ?? null)
   /** AQU-2675: the agent pane's role gate and read-only reason — the same
    *  answer the editor grid gets from useEditorCapabilities. */
-  const agentCaps = resolveEditorCapabilities(project, { archivedLaneLabel: activeLaneLock?.label ?? null })
+  const agentCaps = resolveEditorCapabilities(project, { archivedLaneLabel: activeLaneLock?.label ?? null }, t)
 
   /**
    * AQU-646: give a cell a TARGET ROW when it gains a recording, so that a line
@@ -13669,12 +13692,12 @@ export function ProjectWorkspace() {
       toast.add({
         type: "error",
         priority: "high",
-        title: e instanceof Error ? e.message : "Rename failed",
+        title: errorText(e),
       })
       return
     }
     await applyRenames([{ fileId, name: newName.trim() }])
-  }, [project, applyRenames])
+  }, [project, applyRenames, t])
 
   // FRO-272: soft-delete via file.delete event. IDB removal is contingent on
   // server ack (fixes F-E6 fire-and-forget fork). The file moves to "Recently
@@ -13851,7 +13874,7 @@ export function ProjectWorkspace() {
         toast.add({
           type: "error",
           priority: "high",
-          title: e instanceof Error ? `Rename failed: ${e.message}` : "Rename failed",
+          title: t("editor.file.renameFailedReason", { reason: errorReason(e) }),
         })
         return
       }
@@ -16003,17 +16026,18 @@ export function ProjectWorkspace() {
       }
       pairLinks.refresh()
       toast.add({ type: "success", title: changed === 0
-          ? "The pairings came out the same."
-          : `Re-paired the cues — changed ${changed} pairing${changed === 1 ? "" : "s"}.` })
+          ? t("editor.audioCues.repairedSame")
+          : t("editor.audioCues.repaired", { count: changed }) })
     } catch (e) {
       console.warn("[cue-links] re-pair failed", e)
-      toast.add({ type: "error", title: "Couldn't re-pair the cues." })
+      toast.add({ type: "error", title: t("editor.audioCues.repairFailed") })
     } finally {
       setCueLinksPending(false)
     }
   }, [
     project?.id, activeFile, pairedReference, dubSubtitleCells, audioCues, pairSubtitlesId, pairDubId, pairLinkEnds,
     pairLinks.index, pairLinks.rows, pairLinks.rejected, pairLinks.refresh, currentUsername, getTokenForProjectFile, cellStore,
+    t,
   ])
 
   const referencesNowRef = useRef<(fileId: string) => string[] | undefined>(() => undefined)
@@ -16489,8 +16513,9 @@ export function ProjectWorkspace() {
       if (!cur || !next) return
       // Decision 7 (replacing Sam's 2026-10-15 ruling): a piece of a cut take
       // is renamed on its own; its siblings keep their names. Unchanged means
-      // the name the box opened with, which for a piece is its numbered one.
-      if (next === pieceNameIn(cur.owner.cell.attachments, audioId)) return
+      // the name the box opened with, which for a piece is its numbered one, as
+      // it reads in the app's language.
+      if (next === takeDisplayName(pieceNameIn(cur.owner.cell.attachments, audioId), t)) return
       const rename = {
         projectId: project.id, fileId: cur.owner.fileId, cellId, audioId, label: next,
         ...(activeLane ? { targetLang: activeLane } : {}),
@@ -16836,7 +16861,7 @@ export function ProjectWorkspace() {
         })
       }
     })
-  }, [project?.id, activeFileId, timelineAudioByCellId, frontierSession, currentUsername])
+  }, [project?.id, activeFileId, timelineAudioByCellId, frontierSession, currentUsername, t])
 
   const legacyCellsNeeded =
     shownDockTab === "voices" ||
@@ -17048,7 +17073,7 @@ export function ProjectWorkspace() {
               id: att.url,
               url: att.url,
               fileId: fileOf(cell.id, fileId),
-              label: `${att.label ?? t("audio.takesStrip.takeFallback")} · ${lineName(cell.id)}`,
+              label: `${takeDisplayName(att.label, t) ?? t("audio.takesStrip.takeFallback")} · ${lineName(cell.id)}`,
               durationSec: att.durationMs != null ? att.durationMs / 1000 : null,
               own: cell.id === cellId,
               at: att.createdAt ?? 0,
@@ -17103,7 +17128,7 @@ export function ProjectWorkspace() {
     hasText: (cellId) => Boolean(resolveTakeCellRef.current(cellId)?.cell.translated?.trim()),
     textOf: (cellId) => resolveTakeCellRef.current(cellId)?.cell.translated?.trim() ?? "",
     saveText: async (cellId, text) => {
-      if (!saveLineTextRef.current) throw new Error(t("audio.makeSpeech.saveUnavailable"))
+      if (!saveLineTextRef.current) throw new LocalizedError(t("audio.makeSpeech.saveUnavailable"))
       await saveLineTextRef.current(cellId, text)
     },
     translate: async (cellId) => {
@@ -17118,7 +17143,7 @@ export function ProjectWorkspace() {
       }),
     revoice: async (cellId, characterVoiceId) => {
       const voice = findVoice(tts.laneSettings, characterVoiceId)
-      if (!voice) throw new Error(t("audio.makeSpeech.cloneVoiceGone"))
+      if (!voice) throw new LocalizedError(t("audio.makeSpeech.cloneVoiceGone"))
       // The take just spoken reaches the line on the next read of its takes,
       // not at once: wait for it, or the clone finds no take (or the old one).
       const deadline = Date.now() + 15_000
@@ -17126,13 +17151,13 @@ export function ProjectWorkspace() {
         const cell = resolveTakeCellRef.current(cellId)?.cell
         const take = cell ? changeVoiceSourceTake(cell) : null
         if (take && take.attachment.voiceId !== characterVoiceId) break
-        if (Date.now() > deadline) throw new Error(t("audio.makeSpeech.cloneNoTake"))
+        if (Date.now() > deadline) throw new LocalizedError(t("audio.makeSpeech.cloneNoTake"))
         await new Promise((r) => setTimeout(r, 250))
       }
       const cell = resolveTakeCellRef.current(cellId)?.cell
       const blocker = cell ? changeVoiceBlocker(cell, voice) : "no-take"
-      if (blocker === "not-trained") throw new Error(t("audio.makeSpeech.cloneNotCloneable", { name: voice.name }))
-      if (blocker === "no-take") throw new Error(t("audio.makeSpeech.cloneNoTake"))
+      if (blocker === "not-trained") throw new LocalizedError(t("audio.makeSpeech.cloneNotCloneable", { name: voice.name }))
+      if (blocker === "no-take") throw new LocalizedError(t("audio.makeSpeech.cloneNoTake"))
       return handleChangeTimelineVoice(cellId, { voice, quiet: true })
     },
     failureReason: (cellId, step) => {
@@ -17142,7 +17167,7 @@ export function ProjectWorkspace() {
       }
       // Speaking and cloning both write their failure to the line's voice status.
       const status = getTtsStatus(ttsStatusKey(cellId))
-      return status.kind === "error" && status.message ? status.message : undefined
+      return status.kind === "error" && status.message ? categorizeAiError(status.message).body : undefined
     },
   }), [handleCompleteSingle, handleRegenerateTimelineVoice, handleChangeTimelineVoice, tts.laneSettings, t])
   const loadInspectedTake = useCallback(async (att: CodexCellAttachment): Promise<Blob> => {
@@ -17636,8 +17661,8 @@ export function ProjectWorkspace() {
     () => serverTimelineTracks
       .filter(track => Boolean(track.contentFileId)
         && (track.kind === "source-subtitles" || track.kind === "target-subtitles"))
-      .map(track => ({ id: track.id, name: track.name, canBecomeRows: track.kind === "source-subtitles" })),
-    [serverTimelineTracks],
+      .map(track => ({ id: track.id, name: trackDisplayName(track, t), canBecomeRows: track.kind === "source-subtitles" })),
+    [serverTimelineTracks, t],
   )
   const linkedVideoEmptyState = useMemo(
     () => deriveLinkedVideoEmptyState({
@@ -17681,7 +17706,7 @@ export function ProjectWorkspace() {
     })
     setPendingTrackRows({
       fileId: activeFileId,
-      trackName: track.name,
+      trackName: trackDisplayName(track, t),
       promote: async () => {
         try {
           await promote()
@@ -17689,9 +17714,9 @@ export function ProjectWorkspace() {
           // Someone else gave the file rows meanwhile: show them, and say so.
           if (isRowsAlreadyThereRefusal(cause)) {
             void refreshAfterCaptionRows()
-            throw new Error(t("importExport.captionTrack.rowsExist"), { cause })
+            throw new LocalizedError(t("importExport.captionTrack.rowsExist"), { cause })
           }
-          throw new Error(t("editor.timeline.useAsRowsFailed"), { cause })
+          throw new LocalizedError(t("editor.timeline.useAsRowsFailed"), { cause })
         }
         await refreshAfterCaptionRows()
       },
@@ -17740,15 +17765,15 @@ export function ProjectWorkspace() {
         onForbidden: entries => { refusal = entries.find(entry => entry.id === eventId)?.reason },
       })
       if (refusal || !result.settled || result.networkError || result.authError) {
-        throw new Error(refusal ?? "Couldn't save caption timing.")
+        throw refusal ? new Error(refusal) : new LocalizedError(t("editor.captions.saveFailed"))
       }
     } catch (cause) {
-      toast.add({ type: "error", title: cause instanceof Error ? cause.message : "Couldn't move that caption." })
+      toast.add({ type: "error", title: errorText(cause) })
     } finally {
       timelineText.refresh(contentFileId)
     }
   }, [project?.id, laneWriteFrozen, timingLocked, currentUsername, getTokenForProjectFile,
-    timelineText.cellsByFile, timelineText.patchTiming, timelineText.refresh])
+    timelineText.cellsByFile, timelineText.patchTiming, timelineText.refresh, t])
   /**
    * A drag the server has not confirmed yet, as `trackId → new order`.
    *
@@ -18894,7 +18919,7 @@ export function ProjectWorkspace() {
         toast.add({
           type: "error",
           priority: "high",
-          title: e instanceof Error ? `Couldn't change the timing mode: ${e.message}` : "Couldn't change the timing mode.",
+          title: t("editor.timing.modeChangeFailed", { reason: errorReason(e) }),
         })
         return false
       }
@@ -18932,7 +18957,7 @@ export function ProjectWorkspace() {
         toast.add({
           type: "error",
           priority: "high",
-          title: "The timing mode can't be changed while offline.",
+          title: t("editor.timing.modeOffline"),
         })
         return
       }
@@ -18949,7 +18974,7 @@ export function ProjectWorkspace() {
       }
       void write
     },
-    [activeFileId, timingOffered, applyTimingMode, readTimingMode],
+    [activeFileId, timingOffered, applyTimingMode, readTimingMode, t],
   )
   // AQU-1767 phase 2: one track action is one history step. Each change keeps
   // the fields its verb wrote, as they were before and as they are after;
@@ -19084,7 +19109,7 @@ export function ProjectWorkspace() {
             const mine = entries.filter((r) => r.kind === "file.track.set" && r.fileId === forFileId)
             if (mine.length === 0) return
             revert()
-            toast.add({ type: "error", title: `Couldn't move the track: ${mine[0].reason}` })
+            toast.add({ type: "error", title: t("editor.tracks.moveFailed", { reason: mine[0].reason }) })
           },
         })
         refresh()
@@ -19094,11 +19119,11 @@ export function ProjectWorkspace() {
         toast.add({ type: "error", title: canPerform("file.track.set", level)
             ? e instanceof Error
               ? e.message
-              : "Couldn't move the track."
+              : t("editor.tracks.moveFailed", { reason: String(e) })
             : denialMessage(t, ROLE.MAINTAINER, level) })
       }
     },
-    [project?.id, project?.syncRole?.level, serverRoleLevel, currentUsername, getTokenForProjectFile, refresh, noteTrackWrites, forgetTrackWrites],
+    [project?.id, project?.syncRole?.level, serverRoleLevel, currentUsername, getTokenForProjectFile, refresh, noteTrackWrites, forgetTrackWrites, t],
   )
   const handleReorderTrack = useCallback(
     (trackId: string, order: number) => {
@@ -19110,7 +19135,7 @@ export function ProjectWorkspace() {
       // overlay is set, so the row snaps back with a reason rather than sitting
       // in its new place waiting for a flush that cannot happen.
       if (!navigator.onLine) {
-        toast.add({ type: "error", title: "Track order can't be changed while offline." })
+        toast.add({ type: "error", title: t("editor.tracks.orderOffline") })
         return
       }
       // Belt and braces. `orderForDrop` already refuses to hand out a non-finite
@@ -19154,7 +19179,7 @@ export function ProjectWorkspace() {
       recordTrackChanges("editor.history.stepMoveTrack", changes.map((c) => ({ trackId: c.trackId, after: { order: c.order } })))
       void applyTrackOrder(activeFileId, changes)
     },
-    [activeFileId, serverTimelineTracks, applyTrackOrder, recordTrackChanges],
+    [activeFileId, serverTimelineTracks, applyTrackOrder, recordTrackChanges, t],
   )
 
   // ── AQU-646 stage 2: the rest of track editing ───────────────────────────
@@ -19173,7 +19198,8 @@ export function ProjectWorkspace() {
     async (
       trackId: string,
       patch: Parameters<typeof emitFileTrackSet>[0]["patch"],
-      failure: string,
+      /** The error toast, with a `{reason}` placeholder. */
+      failure: MessageKey,
       onFailure?: () => void,
     ) => {
       if (!project?.id || !activeFileId) {
@@ -19201,7 +19227,7 @@ export function ProjectWorkspace() {
             if (mine.length === 0) return
             forgetTrackWrites([trackId], activeFileId)
             refused = true
-            toast.add({ type: "error", title: `${failure} ${mine[0].reason}` })
+            toast.add({ type: "error", title: t(failure, { reason: mine[0].reason }) })
           },
           // A 403 is a refusal too: the paint comes off with onFailure below.
           onForbidden: () => { forgetTrackWrites([trackId], activeFileId); refused = true },
@@ -19210,11 +19236,11 @@ export function ProjectWorkspace() {
         if (refused) onFailure?.()
       } catch (e) {
         forgetTrackWrites([trackId], activeFileId)
-        toast.add({ type: "error", title: e instanceof Error ? `${failure} ${e.message}` : failure })
+        toast.add({ type: "error", title: t(failure, { reason: errorReason(e) }) })
         onFailure?.()
       }
     },
-    [project?.id, activeFileId, currentUsername, getTokenForProjectFile, refresh, noteTrackWrites, forgetTrackWrites],
+    [project?.id, activeFileId, currentUsername, getTokenForProjectFile, refresh, noteTrackWrites, forgetTrackWrites, t],
   )
 
   /**
@@ -19230,7 +19256,8 @@ export function ProjectWorkspace() {
   const applyTrackPatches = useCallback(
     async (
       changes: ReadonlyArray<{ trackId: string; patch: Parameters<typeof emitFileTrackSet>[0]["patch"] }>,
-      failure: string,
+      /** The error toast, with a `{reason}` placeholder. */
+      failure: MessageKey,
       onFailure?: () => void,
       /** The file the changes were made on, when that may no longer be open. */
       forFileId?: string,
@@ -19261,7 +19288,7 @@ export function ProjectWorkspace() {
             if (mine.length === 0) return
             forget()
             refused = true
-            toast.add({ type: "error", title: `${failure} ${mine[0].reason}` })
+            toast.add({ type: "error", title: t(failure, { reason: mine[0].reason }) })
           },
           // A 403 is a refusal too: the paint comes off with onFailure below.
           onForbidden: () => { forget(); refused = true },
@@ -19270,17 +19297,17 @@ export function ProjectWorkspace() {
         if (refused) onFailure?.()
       } catch (e) {
         forget()
-        toast.add({ type: "error", title: e instanceof Error ? `${failure} ${e.message}` : failure })
+        toast.add({ type: "error", title: t(failure, { reason: errorReason(e) }) })
         onFailure?.()
       }
     },
-    [project?.id, activeFileId, currentUsername, getTokenForProjectFile, refresh, noteTrackWrites, forgetTrackWrites],
+    [project?.id, activeFileId, currentUsername, getTokenForProjectFile, refresh, noteTrackWrites, forgetTrackWrites, t],
   )
 
   const handleRenameTrack = useCallback(
     (trackId: string, name: string) => {
       recordTrackChanges("editor.history.stepRenameTrack", [{ trackId, after: { name } }])
-      void applyTrackPatch(trackId, { name }, "Couldn't rename the track:")
+      void applyTrackPatch(trackId, { name }, "editor.tracks.renameFailed")
     },
     [applyTrackPatch, recordTrackChanges],
   )
@@ -19307,7 +19334,7 @@ export function ProjectWorkspace() {
         spec.kind === "folder" ? "editor.history.stepAddFolder" : "editor.history.stepAddTrack",
         [{ trackId, after: patch }],
       )
-      void applyTrackPatch(trackId, patch, "Couldn't add the track:")
+      void applyTrackPatch(trackId, patch, "editor.tracks.addFailed")
       return trackId
     },
     [applyTrackPatch, serverTimelineTracks, recordTrackChanges],
@@ -19385,7 +19412,7 @@ export function ProjectWorkspace() {
       recordTrackChanges("editor.history.stepTrackColour", updates.map(({ trackId, color }) => ({ trackId, after: { color } })))
       void applyTrackPatches(
         updates.map(({ trackId, color }) => ({ trackId, patch: { color } })),
-        "Couldn't change the colour:",
+        "editor.tracks.colourFailed",
         revert,
       )
     },
@@ -19421,7 +19448,7 @@ export function ProjectWorkspace() {
         return trackPaintOf(fileId, current.colors, withoutPendingVolume(current.volumes, trackId, id))
       })
       recordTrackChanges("editor.history.stepTrackVolume", [{ trackId, after: { volumeDb } }])
-      void applyTrackPatches([{ trackId, patch: { volumeDb } }], "Couldn't change the track's volume:", revert)
+      void applyTrackPatches([{ trackId, patch: { volumeDb } }], "editor.tracks.volumeFailed", revert)
     },
     [activeFileId, applyTrackPatches, recordTrackChanges],
   )
@@ -19441,10 +19468,10 @@ export function ProjectWorkspace() {
       )
       void applyTrackPatches(
         trackIds.map((trackId) => ({ trackId, patch: { setsLineLengths: value } })),
-        t("editor.timeline.trackSetsLineLengthsFailed"),
+        "editor.tracks.lineLengthsFailed",
       )
     },
-    [applyTrackPatches, recordTrackChanges, t],
+    [applyTrackPatches, recordTrackChanges],
   )
 
   /**
@@ -19466,15 +19493,15 @@ export function ProjectWorkspace() {
    */
   const queuedTrackMoves = useRef<{
     fileId: string | null
-    failure: string
+    failure: MessageKey
     patches: Map<string, Parameters<typeof emitFileTrackSet>[0]["patch"]>
     reverts: Array<() => void>
-  }>({ fileId: null, failure: "", patches: new Map(), reverts: [] })
+  }>({ fileId: null, failure: "editor.tracks.moveFailed", patches: new Map(), reverts: [] })
 
   const saveQueuedTrackMoves = useCallback(() => {
     const queued = queuedTrackMoves.current
     if (!queued.fileId || queued.patches.size === 0) return
-    queuedTrackMoves.current = { fileId: null, failure: "", patches: new Map(), reverts: [] }
+    queuedTrackMoves.current = { fileId: null, failure: "editor.tracks.moveFailed", patches: new Map(), reverts: [] }
     const reverts = queued.reverts
     void applyTrackPatches(
       [...queued.patches].map(([trackId, patch]) => ({ trackId, patch })),
@@ -19496,7 +19523,7 @@ export function ProjectWorkspace() {
     (
       places: ReadonlyArray<{ trackId: string; groupId: string | null; order: number }>,
       changes: ReadonlyArray<{ trackId: string; patch: Parameters<typeof emitFileTrackSet>[0]["patch"] }>,
-      failure: string,
+      failure: MessageKey,
       newTracks: readonly TimelineTrack[] = [],
     ) => {
       if (!activeFileId) return
@@ -19558,7 +19585,7 @@ export function ProjectWorkspace() {
       const places = trackIds.map((trackId, i) => ({ trackId, groupId: null, order: firstFree + i }))
       const changes = places.map((p) => ({ trackId: p.trackId, patch: { groupId: null, order: p.order } }))
       recordTrackChanges("editor.history.stepMoveTrack", changes.map((c) => ({ trackId: c.trackId, after: c.patch })))
-      paintAndQueueTrackMove(places, changes, "Couldn't take the track out of its folder:")
+      paintAndQueueTrackMove(places, changes, "editor.tracks.leaveFolderFailed")
     },
     [paintAndQueueTrackMove, timelineTracks, recordTrackChanges],
   )
@@ -19569,7 +19596,7 @@ export function ProjectWorkspace() {
       const places = trackIds.map((trackId, i) => ({ trackId, groupId: folderId, order: firstFree + i }))
       const changes = places.map((p) => ({ trackId: p.trackId, patch: { groupId: folderId, order: p.order } }))
       recordTrackChanges("editor.history.stepMoveTrack", changes.map((c) => ({ trackId: c.trackId, after: c.patch })))
-      paintAndQueueTrackMove(places, changes, "Couldn't move the track:")
+      paintAndQueueTrackMove(places, changes, "editor.tracks.moveFailed")
     },
     [paintAndQueueTrackMove, timelineTracks, recordTrackChanges],
   )
@@ -19624,7 +19651,7 @@ export function ProjectWorkspace() {
         return orders.size === 0 ? null : { fileId: forFileId, orders }
       })
       recordTrackChanges("editor.history.stepMoveTrack", [{ trackId, after: { groupId, order } }])
-      void applyTrackPatch(trackId, { groupId, order }, "Couldn't move the track:", revert)
+      void applyTrackPatch(trackId, { groupId, order }, "editor.tracks.moveFailed", revert)
     },
     [activeFileId, applyTrackPatch, recordTrackChanges],
   )
@@ -19653,7 +19680,7 @@ export function ProjectWorkspace() {
         ...places.map((p) => ({ trackId: p.trackId, patch: { groupId: folderId, order: p.order } })),
       ]
       recordTrackChanges("editor.history.stepAddFolder", changes.map((c) => ({ trackId: c.trackId, after: c.patch })))
-      paintAndQueueTrackMove(places, changes, "Couldn't make the folder:", [
+      paintAndQueueTrackMove(places, changes, "editor.tracks.makeFolderFailed", [
         { id: folderId, kind: "folder", name, order, groupId: null },
       ])
       return folderId
@@ -19805,8 +19832,10 @@ export function ProjectWorkspace() {
             toast.add({
               type: "error",
               title: gate.refused
-                ? `The track wasn't deleted: ${gate.reason ?? "not permitted"}`
-                : "The track couldn't be deleted just now — its recordings were left alone.",
+                ? gate.reason
+                  ? t("editor.tracks.deleteRefused", { reason: gate.reason })
+                  : t("editor.tracks.deleteNotPermitted")
+                : t("editor.tracks.deleteNotNow"),
             })
             refresh()
             return
@@ -19859,7 +19888,7 @@ export function ProjectWorkspace() {
                 if (entries.length === 0) return
                 toast.add({
                   type: "error",
-                  title: `The track was deleted, but some of its recordings were not: ${entries[0].reason}`,
+                  title: t("editor.tracks.deletePartial", { reason: entries[0].reason }),
                 })
               },
             })
@@ -19869,7 +19898,7 @@ export function ProjectWorkspace() {
         } catch (e) {
           toast.add({
             type: "error",
-            title: e instanceof Error ? `Couldn't delete the track: ${e.message}` : "Couldn't delete the track.",
+            title: t("editor.tracks.deleteFailed", { reason: errorReason(e) }),
           })
         }
       })()
@@ -19888,6 +19917,7 @@ export function ProjectWorkspace() {
       recordTrackChanges,
       readTrackNow,
       noteTrackWrites,
+      t,
     ],
   )
 
@@ -20504,7 +20534,7 @@ export function ProjectWorkspace() {
               return trackPaintOf(volumeFileId, current.colors, volumes)
             })
           }
-          return applyTrackPatches(changes as never, "Couldn't undo the track change:", () => {
+          return applyTrackPatches(changes as never, "editor.tracks.undoFailed", () => {
             revertColors()
             revertPlaces()
             revertVolumes()
@@ -21227,14 +21257,14 @@ export function ProjectWorkspace() {
     // attributed to itself (events.provenance, revert).
     toolOrigin?: ToolOrigin,
   ): Promise<{ autoValidated: boolean }> => {
-    if (!project?.id || laneWriteFrozen) throw new Error("This project is read-only.")
+    if (!project?.id || laneWriteFrozen) throw new Error(t("editor.agentCommit.readOnly"))
     if (!canPerform("target.cell.commit", project.syncRole?.level ?? null)) {
-      throw new Error("Your project role cannot edit translations.")
+      throw new Error(t("editor.agentCommit.roleCannotEdit"))
     }
     const cell = getActiveCell(cellId)
-    if (!cell) throw new Error("This cell is no longer available in the open file.")
+    if (!cell) throw new Error(t("editor.agentCommit.cellGone"))
     const lockHolder = checkLockHolder(cellId)
-    if (lockHolder) throw new Error(`${lockHolder} is editing this cell.`)
+    if (lockHolder) throw new Error(t("editor.agentCommit.lockedBy", { name: lockHolder }))
 
     const idmlConfiguration = resolveIdmlEditorConfiguration(cell.metadata, cell.originalHtml)
     const idmlCommitError = validateIdmlEditorCommit(idmlConfiguration, snapshot.valueHtml)
@@ -21309,6 +21339,7 @@ export function ProjectWorkspace() {
     project,
     rememberPendingTargetCommit,
     resolveTargetCommitParentId,
+    t,
   ])
   saveLineTextRef.current = async (cellId, text) => {
     await handleAgentTargetCommit(cellId, { value: text, valueHtml: plainTextHtml(text) })
@@ -21343,10 +21374,10 @@ export function ProjectWorkspace() {
       return true
     } catch (error) {
       console.warn(`[agent-target-${validated ? "validate" : "unvalidate"}] emit failed:`, error)
-      toast.add({ type: "error", title: "Couldn't save this validation change." })
+      toast.add({ type: "error", title: t("editor.validation.changeSaveFailed") })
       return false
     }
-  }, [activeLane, currentUsername, getActiveCell, handleCellCommitted, myScopes, project])
+  }, [activeLane, currentUsername, getActiveCell, handleCellCommitted, myScopes, project, t])
 
   // AQU-616: bulk validate/unvalidate from the SelectionBar enqueues N events
   // but has no per-cell commit callback, so without this the events would wait
@@ -21392,7 +21423,7 @@ export function ProjectWorkspace() {
       // AQU-2491 (review, Nov 9): its own place, the line's start.
       place: bornTakePlace(cell),
     }).catch((e: unknown) => {
-      throw new Error(categorizeAiError(e instanceof Error ? e.message : String(e)).body, { cause: e })
+      throw new LocalizedError(categorizeAiError(e instanceof Error ? e.message : String(e)).body, { cause: e })
     })
     await handleCellCommitted(cell.id)
     return true
@@ -21404,7 +21435,7 @@ export function ProjectWorkspace() {
     try {
       return await handleGenerateCellVoice(cellId, text)
     } catch (e) {
-      toast.add({ title: e instanceof Error ? e.message : String(e), type: "error" })
+      toast.add({ title: errorText(e), type: "error" })
       return false
     }
   }, [handleGenerateCellVoice])
@@ -22386,7 +22417,7 @@ export function ProjectWorkspace() {
             )
             toast.add({
               type: "warning",
-              title: "Direction applied locally only — saving project-wide needs a maintainer.",
+              title: t("editor.direction.localOnly"),
             })
           }
         }
@@ -22781,7 +22812,7 @@ export function ProjectWorkspace() {
                     onDismiss={handleDismissBanner}
                   />
                 )}
-                <ReferencesMenuContext.Provider value={openReferencesFor}>
+                <ReferencesMenuProvider onOpen={openReferencesFor}>
                 <ExpandableFileList
                   projectId={projectId!}
                   files={project.files}
@@ -22822,7 +22853,7 @@ export function ProjectWorkspace() {
                   onReorderFiles={handleFileListReorder}
                   onMoveFileToGroup={handleFileListMoveToGroup}
                 />
-                </ReferencesMenuContext.Provider>
+                </ReferencesMenuProvider>
                 <SidebarProjectSection items={projectNavItems}>
                   {/* FRO-192: member's per-project assignment pickup — a sidebar button that opens a popover. */}
                   {project?.id && jwt && (
@@ -23194,7 +23225,7 @@ export function ProjectWorkspace() {
                 silent flip-then-revert behind the "N failed" pill. */}
             {showForbiddenBanner && (
               <div className="flex items-center justify-between gap-2 bg-rose-50 px-4 py-2 text-xs text-rose-800 dark:bg-rose-950 dark:text-rose-300">
-                <span>{forbiddenBannerMessage(forbiddenEntries)}</span>
+                <span>{forbiddenBannerMessage(t, forbiddenEntries)}</span>
                 <button
                   type="button"
                   onClick={dismissForbidden}
@@ -25537,7 +25568,7 @@ export function ProjectWorkspace() {
             filmUrl={activeFile.coreMediaUrl}
             onCancel={() => setCaptionDialog(null)}
             onConfirm={async input => {
-              if (!canManageSources) throw new Error(t("importExport.captionTrack.rowsFailed"))
+              if (!canManageSources) throw new LocalizedError(t("importExport.captionTrack.rowsFailed"))
               // Keyed on the reviewed captions themselves: pressing again
               // with the same review reuses the staged file and receipt, while
               // an edit after a failure is new content and a new import.
@@ -25554,13 +25585,13 @@ export function ProjectWorkspace() {
               } catch (cause) {
                 if (isRowsAlreadyThereRefusal(cause)) {
                   void refreshAfterCaptionRows()
-                  throw new Error(t("importExport.captionTrack.rowsExist"), { cause })
+                  throw new LocalizedError(t("importExport.captionTrack.rowsExist"), { cause })
                 }
                 // Any other refusal reads as an HTTP status and a server
                 // sentence; say it plainly, as Use as rows does, and keep the
                 // raw reason for whoever debugs it.
                 console.warn("[caption-rows] adding captions as rows failed:", cause)
-                throw new Error(t("importExport.captionTrack.rowsFailed"), { cause })
+                throw new LocalizedError(t("importExport.captionTrack.rowsFailed"), { cause })
               }
               await refreshAfterCaptionRows()
             }}
@@ -25595,10 +25626,10 @@ export function ProjectWorkspace() {
               } catch (cause) {
                 if (signal.aborted) throw cause
                 console.warn("[caption-reference] import failed:", cause)
-                throw new Error(t("importExport.captionReference.failed"), { cause })
+                throw new LocalizedError(t("importExport.captionReference.failed"), { cause })
               }
               const ref = refs[0]
-              if (!ref) throw new Error(t("importExport.captionReference.failed"))
+              if (!ref) throw new LocalizedError(t("importExport.captionReference.failed"))
               // A Cancel that came after the file was in keeps the file (no
               // data disappears) but adds no reference: the person said stop.
               const cancelled = signal.aborted
@@ -25625,7 +25656,7 @@ export function ProjectWorkspace() {
           cells={audioMergedAllCells} getToken={getTokenForFile}
           tracks={serverTimelineTracks.filter(track =>
             track.kind === "source-subtitles" || track.kind === "target-subtitles",
-          ).map(track => ({ id: track.id, name: track.name, contentFileId: track.contentFileId,
+          ).map(track => ({ id: track.id, name: trackDisplayName(track, t), contentFileId: track.contentFileId,
             segmentCount: track.contentFileId
               ? timelineText.isLoading || timelineText.errors[track.contentFileId]
                 ? null : timelineText.cellsByFile[track.contentFileId]?.length ?? null
@@ -25808,12 +25839,12 @@ function MoveToCorpusDialog({
   const [customValue, setCustomValue] = useState(initIsNew ? trimmed : "")
   const isNew = selection === NEW
   const existingItems = [
-    { value: UNGROUPED, label: "Ungrouped" },
+    { value: UNGROUPED, label: t("nav.fileList.ungroupedLabel") },
     ...existingMarkers.map((m) => ({ value: m, label: m })),
   ]
   const corpusItems = [
     ...existingItems,
-    { value: NEW, label: "Create a corpus" },
+    { value: NEW, label: t("workspace.moveToCorpus.createOption") },
   ]
   return (
     <Dialog open onOpenChange={(v) => { if (!v) onClose() }}>

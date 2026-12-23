@@ -7,6 +7,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Button } from "@/components/ui/button"
 import { FieldGroup } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
+import { PageLanguageSwitcher } from "@/lib/i18n/PageLanguageSwitcher"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { leaveForClient, mcpOAuthCall, type McpOAuthClient } from "@/lib/sync/agent-connect"
 
@@ -112,8 +113,9 @@ function OAuthConsentContent({ retry }: { retry: () => void }) {
     finally { setBusy(false); inFlight.current = false }
   }
 
-  return <main data-ph-mask className="flex min-h-screen items-center justify-center p-4">
-    <Card className="w-full max-w-lg">
+  return <main data-ph-mask className="flex min-h-screen flex-col items-center p-4 sm:p-6">
+    <PageLanguageSwitcher />
+    <Card className="my-auto w-full max-w-lg">
       <CardHeader>
         <CardTitle>{client ? t("onboarding.oauth.title", { client: client.clientName }) : t("onboarding.oauth.titleGeneric")}</CardTitle>
         <CardDescription>{t("onboarding.oauth.description")}</CardDescription>

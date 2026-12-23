@@ -23,7 +23,12 @@ vi.mock("@/lib/posthog", () => ({
   },
 }))
 
+vi.mock("@/lib/i18n/standalone", { spy: true })
+
 import posthog from "@/lib/posthog"
+import { loadCatalog } from "@/lib/i18n/messages"
+import { t as standaloneT } from "@/lib/i18n/standalone"
+import { LOCALE_STORAGE_KEY } from "@/lib/i18n/store"
 
 // ---------------------------------------------------------------------------
 // Helper: a component that always throws during render.
@@ -55,6 +60,30 @@ describe("ErrorBoundary", () => {
       </ErrorBoundary>,
     )
     expect(screen.getByTestId("child")).toBeInTheDocument()
+  })
+
+  // AQU-3025: the root boundary sits outside the translation provider, which may
+  // itself be what crashed.
+  it("speaks the stored language with no translation provider", async () => {
+    const fr = await loadCatalog("fr")
+    localStorage.setItem(LOCALE_STORAGE_KEY, "fr")
+    try {
+      render(<ErrorBoundary><AlwaysThrows /></ErrorBoundary>)
+      expect(fr?.["error.generic.title"]).not.toBe("Something went wrong")
+      expect(screen.getByRole("heading")).toHaveTextContent(String(fr?.["error.generic.title"]))
+    } finally {
+      localStorage.removeItem(LOCALE_STORAGE_KEY)
+    }
+  })
+
+  it("still renders, in English, when translating throws", () => {
+    vi.mocked(standaloneT).mockImplementation(() => { throw new Error("no catalog") })
+    try {
+      render(<ErrorBoundary><AlwaysThrows /></ErrorBoundary>)
+      expect(screen.getByRole("heading")).toHaveTextContent("Something went wrong")
+    } finally {
+      vi.mocked(standaloneT).mockReset()
+    }
   })
 
   it("renders the fallback screen when a child throws", () => {

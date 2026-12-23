@@ -3,8 +3,8 @@
  * code with no hooks available, whose thrown messages are rendered verbatim by
  * a component's `err.message` catch.
  *
- * It resolves the active locale straight from storage (the same source
- * `I18nProvider` seeds its initial state from) and falls back to English
+ * It resolves the active locale from the stored choice, else the browser's
+ * languages (the same way `I18nProvider` seeds its initial state), and falls back to English
  * exactly like the provider-less FALLBACK_CONTEXT in I18nProvider.tsx.
  *
  * Inside a component, use `useT()` instead — it re-renders on a locale change,
@@ -13,13 +13,13 @@
 
 import { catalogFor } from "./messages"
 import type { MessageKey } from "./messages/en"
-import { DEFAULT_LOCALE, normalizeLocale } from "./locales"
-import { readStoredLocale } from "./store"
+import { DEFAULT_LOCALE } from "./locales"
+import { browserLanguages, detectInitialLocale, readStoredLocale } from "./store"
 import { translate, type TVars } from "./translate"
 
 /** The app's active locale, outside React (for formatting a number into `t()`'s vars). */
 export function activeLocale(): string {
-  return normalizeLocale(readStoredLocale())
+  return detectInitialLocale(readStoredLocale(), browserLanguages())
 }
 
 export function t(key: MessageKey, vars?: TVars): string {
@@ -43,7 +43,7 @@ export function t(key: MessageKey, vars?: TVars): string {
  * English itself is never `null`: `en` is the source of every key.
  */
 export function tIfLocalized(key: MessageKey, vars?: TVars): string | null {
-  const locale = normalizeLocale(readStoredLocale())
+  const locale = activeLocale()
   if (locale === DEFAULT_LOCALE) return t(key, vars)
   const catalog = catalogFor(locale)
   // A catalog chunk that has not arrived yet is treated as untranslated: the

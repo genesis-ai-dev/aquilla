@@ -44,6 +44,7 @@ import {
 } from "@/lib/import/audio-character-sheet"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { RichMessage } from "@/lib/i18n/RichMessage"
+import { errorText } from "@/lib/errors/user-error"
 
 /**
  * Which of the client's two character spreadsheets this is.
@@ -244,7 +245,7 @@ function ImportCharactersContent({
       setPicked({ fileName: file.name, sheets, sheetIndex: 0, kind, ...(dropped ? { dropped } : {}) })
     } catch (cause) {
       if (readGeneration.current !== generation) return
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(errorText(cause))
     }
   }
 

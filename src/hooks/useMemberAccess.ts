@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react"
 import { getMemberAccess, type MemberEffectiveAccess } from "@/lib/frontier/orgs"
 import { useFrontierSession } from "./useFrontierSession"
+import { errorText } from "@/lib/errors/user-error"
 
 export type MemberAccessState =
   | { kind: "idle" }
@@ -36,7 +37,7 @@ export function useMemberAccess(
       })
       .catch((err: unknown) => {
         if (!cancelled)
-          setState({ kind: "error", error: err instanceof Error ? err.message : String(err) })
+          setState({ kind: "error", error: errorText(err) })
       })
     return () => {
       cancelled = true

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react"
 import type { JSONContent } from "@tiptap/core"
+import type { MessageKey } from "@/lib/i18n/messages/en"
 
 /** A destination is not enough: two accounts can open the same project/run. */
 export interface ComposerDraftScope {
@@ -17,7 +18,8 @@ export interface ComposerDraftSnapshot {
   document: JSONContent
   documentRevision: number
   attachments: ComposerDraftAttachment[]
-  persistenceError: string | null
+  /** A message key, not text: storage may be blocked, and translating reads it. */
+  persistenceError: MessageKey | null
   /** In-tab handoff state follows the draft across navigation, not reload. */
   isSending: boolean
   sendError: string | null
@@ -101,7 +103,7 @@ export function createComposerDraftStore(scope?: ComposerDraftScope) {
     } catch {
       snapshot = {
         ...snapshot,
-        persistenceError: "Could not restore this draft. New changes will be kept in this tab; keep it open until saving works.",
+        persistenceError: "agent.dock.draftRestoreFailed",
       }
     }
   }
@@ -118,7 +120,7 @@ export function createComposerDraftStore(scope?: ComposerDraftScope) {
       } catch {
         snapshot = {
           ...next,
-          persistenceError: "Could not save this draft on this device. It is kept in this tab; keep the tab open to avoid losing it.",
+          persistenceError: "agent.dock.draftSaveFailed",
         }
       }
     }

@@ -28,6 +28,8 @@ import { v7 as uuidv7 } from "uuid"
 import { SHEET_NAME_SEPARATOR } from "@/lib/import-collision"
 import { reimportFileIdsForResult, type ReimportTarget } from "@/lib/import/reimport-target"
 import { ColumnMappingPanel } from "./ColumnMappingPanel"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface SpreadsheetImportPanelProps {
   projectId: string
@@ -120,7 +122,7 @@ export function SpreadsheetImportPanel({
         setStep("mapping")
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.failedToParseFile"))
+      setError(errorText(err, t("importExport.errors.failedToParseFile")))
     }
   }, [t])
 
@@ -181,7 +183,7 @@ export function SpreadsheetImportPanel({
         getToken,
         ...(reimportFileIds ? { reimportFileIds } : {}),
       }
-      if (!sourceFile) throw new Error(t("importExport.spreadsheet.sourceUnavailable"))
+      if (!sourceFile) throw new LocalizedError(t("importExport.spreadsheet.sourceUnavailable"))
       const prepared: PreparedImportFile = {
         fileType: sourceFormat,
         results: [importResult],
@@ -213,7 +215,7 @@ export function SpreadsheetImportPanel({
 
       await onImported(checkpoint.refs)
     } catch (err) {
-      const message = err instanceof Error ? err.message : t("common.uploadFailed")
+      const message = errorText(err, t("common.uploadFailed"))
       setError(message)
       onCommitError?.(message)
       setStep("mapping")

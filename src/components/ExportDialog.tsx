@@ -26,7 +26,7 @@ import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, typ
 import { flushSync } from "react-dom"
 import { Download, AlertTriangle, CheckCircle2, ChevronRight } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
-import { formatNumber } from "@/lib/i18n/format"
+import { formatNumber, useFormat } from "@/lib/i18n/format"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -103,7 +103,7 @@ import { toast } from "@/components/ui/toast"
 // AQU-2488 / AQU-2489 (Nov 9): the format module's plain sentences for a
 // format it cannot write. Its own small file, so the module itself stays out
 // of this window's bundle until an export runs.
-import { cannotWriteMessage, type CannotWriteReason } from "@/lib/export/audio-format/support-reasons"
+import { CANNOT_WRITE_KEYS, type CannotWriteReason } from "@/lib/export/audio-format/support-reasons"
 import { estimateEpisodeExport, previewAudioByCharacter, previewExtraStems } from "@/lib/export/audio-by-character"
 import { previewAudioByChapter } from "@/lib/export/audio-chapter"
 import { exportMetadataCsv } from "@/lib/export/exporters/metadata-csv"
@@ -138,6 +138,7 @@ import {
 } from "@/lib/idml/release-gate"
 import { idmlTelemetryProperties } from "@/lib/idml/telemetry"
 import { hasPackageLocators } from "@/lib/export/import-locators"
+import { errorText } from "@/lib/errors/user-error"
 
 export type ExportFormat = "usfm" | "txt" | "md" | "html" | "json" | "tsv" | "csv" | "xlf" | "tmx" | "vtt" | "srt" | "audio-by-character" | "audio-episode" | "audio-by-line" | "audio-chapter" | "character-sheets" | "project-report" | "docx" | "docx-lines" | "pdf" | "pptx" | "idml" | "plain-text-dump" | "metadata-csv" | "sdbh-xml"
 export type ExportScope = "file" | "project"
@@ -624,16 +625,14 @@ function audioFormatRefusal(e: unknown, t: ReturnType<typeof useT>, locale: stri
   switch (err.code) {
     // AQU-2488 / AQU-2489 (Nov 9, sam/export-formats merged): the MP3
     // encoder's own refusals — its file could not be loaded (offline), or a
-    // policy forbids it to run — in the format module's plain sentence for
-    // the reason (`cannotWriteMessage`); its window has no wording of its own
-    // for them yet.
+    // policy forbids it to run — in the plain sentence for the reason.
     case "cannot-load":
-      return cannotWriteMessage(isCannotWriteReason(err.reason) ? err.reason : "encoder-unavailable")
+      return t(CANNOT_WRITE_KEYS[isCannotWriteReason(err.reason) ? err.reason : "encoder-unavailable"])
     // AQU-2488 / AQU-2489 (second review, Nov 9): the format's own short
     // name (`audioFileType`), never "M4A" for whatever could not be written.
     case "cannot-write":
       if (err.reason === "encoder-unavailable" || err.reason === "webassembly-blocked" || err.reason === "no-webassembly") {
-        return cannotWriteMessage(err.reason)
+        return t(CANNOT_WRITE_KEYS[err.reason])
       }
       return t("importExport.status.audioCannotWrite", { format: err.shortName ?? err.formatName ?? "" })
     case "write-failed":
@@ -711,6 +710,7 @@ export function ExportDialog({
   const downloadBlob = useCallback((blob: Blob, filename: string) => downloadExportBlob(blob, filename, analytics), [analytics])
   const { locale } = useI18n()
   const t = useT()
+  const fmt = useFormat()
   // The file's own format is the default export — "give me my file back".
   // Types without a 1:1 native exporter (ebible, obs, audio, video, sdbh, …)
   // have no primary download; the format list opens instead.
@@ -1411,8 +1411,8 @@ export function ExportDialog({
           kind: "busy",
           msg: t("importExport.upload.aligningIdmlStyles", {
             fileName,
-            count: done.toLocaleString(),
-            total: total.toLocaleString(),
+            count: fmt.count(done),
+            total: fmt.count(total),
           }),
         }),
       })
@@ -1428,8 +1428,8 @@ export function ExportDialog({
               ? t("importExport.dialog.placedIdmlTranslations", { fileName, count: result.drafts })
               : t("importExport.dialog.placedIdmlTranslationsMixed", {
                   fileName,
-                  kept: result.keptValidated.toLocaleString(),
-                  drafts: result.drafts.toLocaleString(),
+                  kept: fmt.count(result.keptValidated),
+                  drafts: fmt.count(result.drafts),
                 }),
       })
     } catch (error) {
@@ -1437,7 +1437,7 @@ export function ExportDialog({
         kind: "error",
         msg: t("importExport.dialog.placeIdmlTranslationsFailed", {
           fileName,
-          message: error instanceof Error ? error.message : String(error),
+          message: errorText(error),
         }),
       })
     } finally {
@@ -1470,7 +1470,7 @@ export function ExportDialog({
     } catch (error) {
       setStatus({
         kind: "error",
-        msg: error instanceof Error ? error.message : t("importExport.dialog.repairIdmlCopyNeedsOriginal"),
+        msg: errorText(error, t("importExport.dialog.repairIdmlCopyNeedsOriginal")),
       })
     } finally {
       setRepairingCopy(false)
@@ -2994,11 +2994,11 @@ export function ExportDialog({
                   <details className="group/unrec" data-testid="export-unrecorded">
                     <summary className="cursor-pointer list-none text-muted-foreground hover:text-foreground transition-colors">
                       <span className="inline-flex items-center gap-1">
-                        <ChevronRight className="h-3 w-3 group-open/unrec:rotate-90" aria-hidden="true" />
+                        <ChevronRight className="h-3 w-3 rtl:-scale-x-100 group-open/unrec:rotate-90 rtl:group-open/unrec:scale-x-100" aria-hidden="true" />
                         {t("importExport.dialog.unrecordedCharacterCount", { count: unrecorded.length })}
                       </span>
                     </summary>
-                    <div className="flex flex-wrap gap-x-2 gap-y-0.5 pl-4 pt-1 text-muted-foreground">
+                    <div className="flex flex-wrap gap-x-2 gap-y-0.5 ps-4 pt-1 text-muted-foreground">
                       {unrecorded.map((p) => (
                         <span key={p.key}>
                           {p.name}
@@ -3163,13 +3163,13 @@ export function ExportDialog({
             >
               <summary className="flex cursor-pointer list-none items-baseline gap-2 select-none">
                 <span
-                  className="inline-block text-muted-foreground group-open/sec:rotate-90"
+                  className="inline-block text-muted-foreground group-open/sec:rotate-90 rtl:group-open/sec:-rotate-90"
                   aria-hidden="true"
                 >
                   ›
                 </span>
                 <span className="text-sm font-medium">{t("importExport.dialog.audioSectionTitle")}</span>
-                <span className="ml-auto font-mono text-xs text-muted-foreground">.zip</span>
+                <span className="ms-auto font-mono text-xs text-muted-foreground">.zip</span>
               </summary>
               <div className="mt-2.5 flex flex-col gap-2.5">
               <RadioGroup
@@ -3181,7 +3181,7 @@ export function ExportDialog({
                 {([
                   {
                     id: "audio-by-character" as const,
-                    label: "By character",
+                    label: t("importExport.dialog.audioCharacterModeLabel"),
                     hint: t("importExport.dialog.audioCharacterModeHint"),
                   },
                   {
@@ -3191,7 +3191,7 @@ export function ExportDialog({
                   },
                   {
                     id: "audio-by-line" as const,
-                    label: "By line",
+                    label: t("importExport.dialog.audioLineModeLabel"),
                     hint: t("importExport.dialog.audioLineModeHint"),
                   },
                   {
@@ -3259,7 +3259,7 @@ export function ExportDialog({
                     2026-08-20). */}
                 <summary className="flex cursor-pointer list-none items-baseline gap-2 select-none">
                   <span
-                    className="inline-block text-muted-foreground group-open/sec:rotate-90"
+                    className="inline-block text-muted-foreground group-open/sec:rotate-90 rtl:group-open/sec:-rotate-90"
                     aria-hidden="true"
                   >
                     ›
@@ -3269,7 +3269,7 @@ export function ExportDialog({
                       ? t("importExport.dialog.srtExportSectionTitle")
                       : t("importExport.dialog.vttExportSectionTitle")}
                   </span>
-                  <span className="ml-auto font-mono text-xs text-muted-foreground">
+                  <span className="ms-auto font-mono text-xs text-muted-foreground">
                     {nativeOption.ext}
                   </span>
                 </summary>
@@ -3288,13 +3288,13 @@ export function ExportDialog({
                       {([
                         {
                           id: "subtitle" as const,
-                          label: `Subtitle ${nativeOption.id.toUpperCase()}`,
-                          hint: "The translated lines, timed to the film — the file this project produces.",
+                          label: t("importExport.dialog.subtitleTargetSubtitleLabel", { format: nativeOption.id.toUpperCase() }),
+                          hint: t("importExport.dialog.subtitleTargetSubtitleHint"),
                         },
                         {
                           id: "audio" as const,
-                          label: `Audio ${nativeOption.id.toUpperCase()}`,
-                          hint: "The audio cues, in their own timings — what was actually said, for checking the recordings against the picture.",
+                          label: t("importExport.dialog.subtitleTargetAudioLabel", { format: nativeOption.id.toUpperCase() }),
+                          hint: t("importExport.dialog.subtitleTargetAudioHint"),
                         },
                       ] as { id: SubtitleTarget; label: string; hint: string; disabled?: boolean }[]).map((choice) => (
                         <label
@@ -3361,11 +3361,11 @@ export function ExportDialog({
                 className="group/sec rounded-xl border border-border/60 bg-accent/30 px-3 py-2.5"
               >
                 <summary className="flex cursor-pointer list-none items-baseline gap-2 select-none">
-                  <span className="inline-block text-muted-foreground group-open/sec:rotate-90" aria-hidden="true">›</span>
+                  <span className="inline-block text-muted-foreground group-open/sec:rotate-90 rtl:group-open/sec:-rotate-90" aria-hidden="true">›</span>
                   <span className="text-sm font-medium">
                     {t(siblingSubtitleFormat === "srt" ? "importExport.dialog.srtExportSectionTitle" : "importExport.dialog.vttExportSectionTitle")}
                   </span>
-                  <span className="ml-auto font-mono text-xs text-muted-foreground">.{siblingSubtitleFormat}</span>
+                  <span className="ms-auto font-mono text-xs text-muted-foreground">.{siblingSubtitleFormat}</span>
                 </summary>
                 <div className="mt-2.5 flex flex-col gap-2.5">
                   <Button
@@ -3466,7 +3466,7 @@ export function ExportDialog({
             <span
               className={
                 "inline-block " +
-                ((isDubbingFile ? openSection === "fold" : formatsOpen) ? "rotate-90" : "rotate-0")
+                ((isDubbingFile ? openSection === "fold" : formatsOpen) ? "rotate-90 rtl:-rotate-90" : "rotate-0")
               }
               aria-hidden="true"
             >
@@ -3784,7 +3784,7 @@ export function ExportDialog({
             <span
               className={
                 "inline-block " +
-                (advancedOpen ? "rotate-90" : "rotate-0")
+                (advancedOpen ? "rotate-90 rtl:-rotate-90" : "rotate-0")
               }
               aria-hidden="true"
             >

@@ -29,9 +29,9 @@ export function OrgSettingsProjectDefaults() {
 
   return (
     <OrgSettingsDetailPage
-      title={ORG_SETTINGS_SECTION_TITLES["project-defaults"]}
+      title={t(ORG_SETTINGS_SECTION_TITLES["project-defaults"])}
       page="project-defaults"
-      description={ORG_SETTINGS_SECTION_DESCRIPTIONS["project-defaults"]}
+      description={t(ORG_SETTINGS_SECTION_DESCRIPTIONS["project-defaults"])}
     >
       {/* Label-less: the page title already says "Project defaults" and a
           group heading repeating it would be noise. The card itself is what

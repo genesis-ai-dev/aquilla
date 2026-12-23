@@ -21,6 +21,7 @@ import { AUTH_BASE } from "./auth"
 import { fetchWithTimeout } from "../sync/fetch-timeout"
 import { t } from "../i18n/standalone"
 import type { MessageKey } from "../i18n/messages/en"
+import { LocalizedError } from "../errors/localized-error"
 
 
 /** The worker's refusal codes this client words. */
@@ -64,7 +65,7 @@ export async function parseDocumentFile(
 
   if (!res.ok || !body.text) {
     const refusal = body.code && Object.prototype.hasOwnProperty.call(REFUSAL, body.code) ? REFUSAL[body.code] : null
-    const err = new Error(t(refusal ?? "error.parseDocument.failed"))
+    const err = new LocalizedError(t(refusal ?? "error.parseDocument.failed"))
     err.cause = `HTTP ${res.status}${body.error ? ` — ${body.error.slice(0, 400)}` : ""}`
     throw err
   }

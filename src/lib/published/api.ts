@@ -1,6 +1,7 @@
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { fetchSyncToken } from "@/lib/sync/sync-token"
 import type { LicenceId } from "./licences"
+import { ServerMessageError } from "@/lib/errors/localized-error"
 
 export interface PublishedBible {
   token: string
@@ -21,7 +22,7 @@ async function publishedRequest<T>(jwt: string, projectId: string, path: string,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const result = await response.json() as T & { error?: string }
-  if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`)
+  if (!response.ok) throw new ServerMessageError(result.error ?? `HTTP ${response.status}`, response.status)
   return result
 }
 

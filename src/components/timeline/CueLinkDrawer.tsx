@@ -27,10 +27,12 @@ import { ChevronRight, Link2, RefreshCw, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { cn } from "@/lib/utils"
 import { fmtClock } from "./format"
 import type { CueLinkReview, ReviewCandidate, ReviewPair } from "@/lib/timeline/cue-link-review"
 import type { LinkableCue } from "@/lib/timeline/cue-links"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 interface Props {
   review: CueLinkReview | null
@@ -63,7 +65,7 @@ interface Props {
 }
 
 const clip = (s: string | undefined, n = 70): string =>
-  !s ? "—" : s.length > n ? `${s.slice(0, n)}…` : s
+  !s ? "—" : s.length > n ? `${sliceGraphemes(s, n)}…` : s
 
 function TimeLabel({ cue }: { cue: LinkableCue | undefined }) {
   if (!cue || typeof cue.startTime !== "number") return null
@@ -86,6 +88,7 @@ function CandidateRow({
   row: ReviewCandidate
 } & Pick<Props, "textById" | "cueById" | "onNavigate" | "onPair" | "onReject">) {
   const t = useT()
+  const format = useFormat()
   const cue = cueById.get(row.cueCellId)
   const text = textById.get(row.textCellId)
   return (
@@ -135,7 +138,7 @@ function CandidateRow({
           {t("editor.timeline.cueLinkNotAPair")}
         </Button>
         <span className="ml-auto font-mono text-[10px] text-muted-foreground">
-          {Math.round(row.similarity * 100)}% · {row.gapSec.toFixed(1)}s
+          {format.percent(row.similarity)} · {format.duration(row.gapSec, "second", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
         </span>
       </div>
     </div>
@@ -208,7 +211,7 @@ function CollapsedGroup({
         className="flex w-full items-center gap-1 py-1 text-left text-muted-foreground hover:text-foreground"
         onClick={() => setOpen((o) => !o)}
       >
-        <ChevronRight className={cn("h-3 w-3", open && "rotate-90")} />
+        <ChevronRight className={cn("h-3 w-3", open ? "rotate-90" : "rtl:rotate-180")} />
         {label(ids.length)}
       </button>
       {open && (

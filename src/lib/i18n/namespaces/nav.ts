@@ -3,6 +3,7 @@ import { defineNamespace, plural } from "./types"
 export const nav = defineNamespace({
   keys: {
     "nav.projects": "Projects",
+    "nav.homeLinkAria": "{brand} — home",
     "nav.settings": "Settings",
     "nav.search": "Search",
 
@@ -508,6 +509,7 @@ export const nav = defineNamespace({
     "nav.outbox.timeMinutesAgo": "{min}m ago",
     "nav.outbox.timeHoursAgo": "{hr}h ago",
     "nav.outbox.timeDaysAgo": "{d}d ago",
+    "nav.liveness.liveSynced": "Live · synced {time}",
     "nav.outbox.cellDetailLabel": "Cell",
     "nav.outbox.eventDetailLabel": "Event",
     "nav.outbox.errorDetailLabel": "Error",
@@ -531,6 +533,13 @@ export const nav = defineNamespace({
         description:
           "Sidebar link to the list of translation projects the user belongs to. Plural " +
           "noun naming a destination, not an action.",
+      },
+      "nav.homeLinkAria": {
+        description:
+          "Accessible name of the logo link at the top of the sidebar, which goes to the home page.",
+        placeholders: {
+          brand: "The product's name, not translated.",
+        },
       },
       "nav.settings": {
         description:
@@ -1960,6 +1969,12 @@ export const nav = defineNamespace({
       "nav.outbox.timeDaysAgo": {
         description: "Relative-time label for events a day or more old.",
         placeholders: { d: "Whole days elapsed." },
+      },
+      "nav.liveness.liveSynced": {
+        description:
+          "Note and accessible name of the small green status dot on the Living Memory page: the page " +
+          "is connected, and when it last received a change. Opens on a click of the dot.",
+        placeholders: { time: "How long ago the last change arrived, already translated, e.g. '12s ago' or 'just now'." },
       },
       "nav.outbox.cellDetailLabel": {
         description: "Field label in a row's expanded detail panel, before the raw cell id.",

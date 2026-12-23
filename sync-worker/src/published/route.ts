@@ -182,8 +182,9 @@ const aiNotices = new Map<string, { key: string; expiresAt: number; answer: Prom
 /**
  * `hasUnreviewedAi` for one link. It reads the whole link, so chapters reuse
  * an answer for up to AI_NOTICE_TTL_MS. File revisions are in the key, so a new
- * edit or approval is seen at once. The TTL bounds what moves no revision: the
- * agent mark is added to an event after it lands. The catalog and book list
+ * edit or approval is seen at once, with its agent mark: both land in one
+ * transaction. The TTL bounds what moves no revision, such as a retried commit
+ * marking events an earlier attempt left unmarked. The catalog and book list
  * ask again (`live`) and refresh the answer.
  */
 async function unreviewedAi(

@@ -132,4 +132,26 @@ describe("GET /files/:fileId/original (AQU-656)", () => {
     expect(disposition).toContain("original.json")
     expect(disposition).not.toContain(fileId)
   })
+
+  it.each([
+    ["Arabic with a parameter separator", "مرقس; filename=evil.exe", "مرقس_ filename=evil.exe"],
+    ["an emoji split by the length cap", `${"a".repeat(179)}😀.docx`, "a".repeat(179)],
+  ])("serves a file named with %s", async (_label, name, real) => {
+    const { db } = await makeTestDb({
+      projects: [{ id: "p1", name: "P", created_by: 1 }],
+      files: [{ id: "f1", project_id: "p1", name, event_id: "e1" }],
+      file_source_blobs: [{ file_id: "f1", project_id: "p1", format: "usfm", raw_source: "\\id MRK\n" }],
+    })
+    const token = await makeTestToken(SECRET, { projectId: "p1", fileId: "f1", role: 600 })
+    const res = await handleOriginalDownloadRequest(new Request(
+      "https://x/api/v1/projects/p1/files/f1/original",
+      { headers: { Authorization: `Bearer ${token}` } },
+    ), { AQUILLA_PG: db, SYNC_SECRET_KEY: SECRET, SNAPSHOTS: makeStubBucket() as unknown as R2Bucket })
+    expect(res?.status).toBe(200)
+    const disposition = res!.headers.get("Content-Disposition")!
+    const quoted = /filename="([^"]*)"/.exec(disposition)![1]
+    expect(quoted).toMatch(/^[\x20-\x7e]*$/)
+    expect(quoted).not.toContain(";")
+    expect(decodeURIComponent(disposition.split("filename*=UTF-8''")[1])).toContain(real)
+  })
 })

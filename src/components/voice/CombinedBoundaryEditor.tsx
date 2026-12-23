@@ -28,6 +28,7 @@ import type { CodexCell } from "@/lib/codex-editor/types"
 import type { FrontierSession } from "@/lib/frontier/types"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import { takeTrackVars } from "@/lib/timeline/take-colors"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n))
 
@@ -41,7 +42,7 @@ function fmt(s: number): string {
 /** A short label for a cell segment: line number + a snippet of its text. */
 function snippet(cell: CellData, i: number): string {
   const t = (cell.translated ?? "").trim().replace(/\s+/g, " ")
-  return `${i + 1}. ${t.length > 28 ? t.slice(0, 27) + "…" : t || "(line)"}`
+  return `${i + 1}. ${t.length > 28 ? sliceGraphemes(t, 27) + "…" : t || "(line)"}`
 }
 
 export interface CombinedBoundaryEditorProps {

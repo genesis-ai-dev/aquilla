@@ -1053,6 +1053,11 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "archived glossary terms. A file, a lane and a term are unrelated referents, " +
     "and where 'archived' agrees with the noun it describes the three cannot " +
     "share one form.",
+  "org.projectStatus.archived":
+    "Status of a whole PROJECT in the Status column of the projects table. " +
+    "org.orgSidebar.archived heads a date column, and the other 'Archived' keys " +
+    "describe a file, a language lane or an evidence item. A participle that agrees " +
+    "with its noun takes a different form for each.",
   "org.files.archivedBadge":
     "Inline status badge on one archived FILE row in the org Files tree, shown " +
     "while 'Show archived' is on. autopilot.evidence.status.archived is one value " +
@@ -1061,4 +1066,24 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "lane, and org.orgSidebar.archived heads a date column. A participle that " +
     "agrees with its noun takes a different gender for a file than for a lane or " +
     "an evidence item.",
+  "editor.timeline.filmOwnSound":
+    "The object of a verb: it fills {name} in 'Mute {name}' and 'Solo {name}'. " +
+    "editor.timeline.soundSourceVideo is the same words standing alone as a menu " +
+    "option. A language with cases needs a different form after the verb.",
+  "workspace.analysis.band.new":
+    "Names a band of WORDS in the word-count report: text with no earlier match. " +
+    "org.guestOrgHome.newBadge is a badge on one newly shared PROJECT. The " +
+    "adjective agrees with a different noun, in number too.",
+  "agent.changeset.statusApproved":
+    "Status chip on a SET OF CHANGES the agent proposed, after a person approved " +
+    "it. autopilot.evidence.status.approved badges a piece of AI-gathered EVIDENCE. " +
+    "A participle that agrees with its noun differs between the two.",
+  "agentWorkspace.cellStatusEmpty":
+    "Status of a LINE with no translation yet, beside 'validated' and 'unvalidated'. " +
+    "audio.recordingModal.emptySource stands in for missing source text in the " +
+    "recording window. A status adjective agrees with 'line', the other with 'text'.",
+  "agent.changeset.statusExpired":
+    "Status chip on a SET OF CHANGES the agent proposed that nobody decided in " +
+    "time. onboarding.apiTokens.expiredBadge badges an API TOKEN. A participle that " +
+    "agrees with its noun differs between the two.",
 }

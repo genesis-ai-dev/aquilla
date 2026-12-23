@@ -1,6 +1,7 @@
 import * as React from "react"
 import { Command as CommandPrimitive } from "cmdk"
 
+import { useT } from "@/lib/i18n/I18nProvider"
 import { cn } from "@/lib/utils"
 import {
   Dialog,
@@ -112,9 +113,11 @@ function CommandList({
   className,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.List>) {
+  const t = useT()
   return (
     <CommandPrimitive.List
       data-slot="command-list"
+      label={t("common.suggestionsAria")}
       className={cn(
         // Native overflow scroll — same chrome as EditorTable (index.css).
         "max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none",

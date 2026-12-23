@@ -30,7 +30,7 @@ export function LinkStep({
         </div>
         <Button size="sm" variant="outline" onClick={onOpen}>
           {actionLabel}
-          <ArrowRight aria-hidden />
+          <ArrowRight aria-hidden className="rtl:-scale-x-100" />
         </Button>
       </div>
     </div>

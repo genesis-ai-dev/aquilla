@@ -28,6 +28,7 @@ import type { TranslationRule, RuleInfraction } from "@/lib/parsers/types"
 import type { CellData } from "@/hooks/useCells"
 import { checkRulesForCell } from "@/lib/rules/rule-engine"
 import type { AgentProposal, StagedEvent } from "@/lib/agent/protocol"
+import { proposalHeadline } from "@/lib/agent/approval-headline"
 import { applyStagedEvents, type ApplyContext } from "@/lib/agent/apply"
 import { ValidationQueueCard } from "./cards/ValidationQueueCard"
 import { AlternativesCard } from "./cards/AlternativesCard"
@@ -37,6 +38,8 @@ import { useT } from "@/lib/i18n/I18nProvider"
 import { translateRuleName } from "@/lib/lqa/builtin-resolver"
 import { formatInfractionMessage } from "@/lib/rules/format-infraction"
 import { InlineAiError } from "@/components/InlineAiError"
+import { sliceGraphemes } from "@/lib/text/graphemes"
+import { errorText } from "@/lib/errors/user-error"
 
 // ── Lint ───────────────────────────────────────────────────────────────────
 
@@ -89,7 +92,7 @@ function TruncatableText({ text, className }: { text: string; className?: string
   const t = useT()
   const [expanded, setExpanded] = useState(false)
   const needsTruncation = text.length > TRUNCATE_AT
-  const shown = expanded || !needsTruncation ? text : `${text.slice(0, TRUNCATE_AT)}…`
+  const shown = expanded || !needsTruncation ? text : `${sliceGraphemes(text, TRUNCATE_AT)}…`
   return (
     <span className={className}>
       {shown}
@@ -371,7 +374,7 @@ function StagedProposalCard({
   }, [proposal.events, roleLevel, t, allowSelfValidation, applyContext.author, resolveCell])
 
   const blockedReason = hasUnsupported
-    ? "Contains event kinds this app can't apply yet"
+    ? t("agent.proposal.unsupportedKinds")
     : roleBlock?.reason ?? null
 
   async function handleApply() {
@@ -387,14 +390,16 @@ function StagedProposalCard({
       await onApplied?.(eventIds, [...new Set(cellIds)])
     } catch (err) {
       setState("idle")
-      setApplyError(err instanceof Error ? err.message : String(err))
+      setApplyError(errorText(err))
     }
   }
+
+  const headline = proposalHeadline(t, proposal)
 
   if (state === "discarded") {
     return (
       <div className="rounded-lg border border-dashed px-2.5 py-1.5 text-[11px] text-muted-foreground">
-        {t("autopilot.proposal.discarded", { summary: proposal.summary })}
+        {t("autopilot.proposal.discarded", { summary: headline })}
       </div>
     )
   }
@@ -402,9 +407,9 @@ function StagedProposalCard({
   return (
     <div className="space-y-2 rounded-lg border bg-card px-2.5 py-2">
       <div className="flex items-center gap-1.5">
-        <span className="min-w-0 flex-1 truncate text-xs font-medium">{proposal.summary}</span>
+        <span className="min-w-0 flex-1 truncate text-xs font-medium">{headline}</span>
         <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-          {proposal.events.length} {proposal.events.length === 1 ? "change" : "changes"}
+          {t("agent.proposal.changeCount", { count: proposal.events.length })}
         </Badge>
       </div>
 

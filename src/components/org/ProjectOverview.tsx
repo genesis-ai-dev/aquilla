@@ -109,7 +109,7 @@ import {
 } from "@/lib/sync/assignments"
 import { useOrgSettings } from "@/hooks/useOrgSettings"
 import { useRereadWhenSettingsMayHaveMoved } from "@/hooks/useRereadWhenSettingsMayHaveMoved"
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import { resolveProjectPolicy } from "@/lib/sync/project-org-policy"
 import { ROLE } from "@/lib/frontier/roles"
 import { canDownloadOriginals, canOpenAssignUi } from "@/lib/sync/role-policy"
@@ -156,7 +156,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { SearchSelect } from "@/components/ui/search-select"
 import { LoadingTemplate } from "@/components/ui/loading-overlay"
 import { useT } from "@/lib/i18n/I18nProvider"
-import { bidiIsolate } from "@/lib/i18n/format"
+import { bidiIsolate, useFormat } from "@/lib/i18n/format"
 import { SegmentTabs } from "@/components/ui/tabs"
 import { SignedOutWorkspace } from "./SignedOutWorkspace"
 import { AnalysisReportDialog } from "@/components/analysis/AnalysisReportDialog"
@@ -319,6 +319,7 @@ function visibilitySaveRefusal(outcome: PatchOutcome, t: ReturnType<typeof useT>
 
 export function ProjectOverview() {
   const t = useT()
+  const format = useFormat()
   const { id = "" } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
@@ -1654,7 +1655,7 @@ export function ProjectOverview() {
       await loadRow()
       setDeadlineDialogOpen(false)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }
@@ -1675,7 +1676,7 @@ export function ProjectOverview() {
       void refreshAccessibleProjects()
       setPmDialogOpen(false)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }
@@ -1736,7 +1737,7 @@ export function ProjectOverview() {
     try {
       await downloadProjectOffline(offlineStore, id, jwt)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     }
   }
 
@@ -1756,7 +1757,7 @@ export function ProjectOverview() {
       setMediaSave({ kind: "done", result })
     } catch (e) {
       setMediaSave(null)
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     }
   }
 
@@ -1777,7 +1778,9 @@ export function ProjectOverview() {
   }
 
   // Language pair label, e.g. "Greek → Bambara". Arrow is wrapped so it
-  // visually mirrors under RTL instead of pointing away from the target.
+  // visually mirrors under RTL instead of pointing away from the target, and
+  // each name is isolated, or two Latin names keep their left-to-right order
+  // around the mirrored arrow and the pair reads backwards.
   // AQU-1977: both sides come off the lane rows (AQU-1593). The project-level
   // keys are retired — empty on a project made since AQU-1594, a stale
   // snapshot on an older one — so the pair read nothing or an old language.
@@ -1792,7 +1795,7 @@ export function ProjectOverview() {
   const languagePair =
     sourceLanguageLabel && targetLanguageLabel ? (
       <>
-        {sourceLanguageLabel} <span className="inline-block rtl:-scale-x-100">→</span> {targetLanguageLabel}
+        <bdi>{sourceLanguageLabel}</bdi> <span className="inline-block rtl:-scale-x-100">→</span> <bdi>{targetLanguageLabel}</bdi>
       </>
     ) : (
       targetLanguageLabel ?? sourceLanguageLabel ?? null
@@ -1884,7 +1887,7 @@ export function ProjectOverview() {
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h1 className="text-xl font-semibold leading-tight truncate">{project?.name}</h1>
+                      <h1 dir="auto" className="text-xl font-semibold leading-tight truncate">{project?.name}</h1>
                       {/* Compact status chip next to the title */}
                       <StatusChip status={projectStatus} />
                       {isTauriRuntime() && offlineStatus?.status === "ready" && (
@@ -2176,7 +2179,6 @@ export function ProjectOverview() {
                           value={deadlineDate}
                           onChange={setDeadlineDate}
                           disabled={busy}
-                          placeholder={t("org.projectOverview.deadlineDatePlaceholder")}
                         />
                       </Field>
                     </FieldGroup>
@@ -2299,8 +2301,8 @@ export function ProjectOverview() {
                   title={t("org.projectOverview.archiveDialogTitle")}
                   description={
                     project?.name
-                      ? `Archive "${project.name}"? It will be hidden from the active projects list. Data is kept and maintainers can restore it anytime from Archived projects.`
-                      : "Archive this project? It will be hidden from the active projects list. Data is kept and maintainers can restore it anytime from Archived projects."
+                      ? t("org.projectOverview.archiveConfirmBody", { name: project.name })
+                      : t("org.projectOverview.archiveConfirmBodyNoName")
                   }
                   confirmLabel={t("org.projectOverview.archive")}
                   checkboxLabel={t("org.projectOverview.archiveConfirmCheckbox")}
@@ -2324,9 +2326,9 @@ export function ProjectOverview() {
                   a toggle that doesn't exist server-side. */}
               {audio && audio.totalCells > 0 && (
                 <div className="rounded-lg border bg-card p-5" data-testid="progress-card">
-                  <div className="mb-3 flex items-center justify-between gap-2">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-xs font-semibold text-muted-foreground">{t("org.projectOverview.translationProgress")}</h2>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       {/* AQU-593: hide stat widgets you don't find helpful. */}
                       {availableStatKeys.length > 0 && (
                         <DropdownMenu>
@@ -2514,7 +2516,7 @@ export function ProjectOverview() {
                     <p className="mt-3 text-xs text-muted-foreground">
                       {t("org.projectOverview.audioRecordedSummary", {
                         minutes: recordedMinutes(audio),
-                        percent: bidiIsolate(`${progressPercentOfFraction(audioPct(audio))}%`),
+                        percent: bidiIsolate(format.percent(progressPercentOfFraction(audioPct(audio)) / 100)),
                       })}
                     </p>
                   )}
@@ -2600,7 +2602,7 @@ export function ProjectOverview() {
                   {/* Closed while the project opens: the loading card would cut through it. */}
                   {planInspector && !planLgUp && !openPending && (
                     <Sheet open onOpenChange={(open) => { if (!open) setSelectedPlanUnitId(null) }}>
-                      <SheetContent side="right" className="w-full p-0 sm:max-w-md!">
+                      <SheetContent side="end" className="w-full p-0 sm:max-w-md!">
                         <SheetHeader className="sr-only">
                           <SheetTitle>
                             {t("org.projectOverview.plan.inspectorAria", {
@@ -2800,14 +2802,14 @@ export function ProjectOverview() {
                     data-testid="overview-team-card"
                     data-expanded={teamOpen ? "true" : "false"}
                   >
-                    <div className={cn("flex items-center justify-between gap-2", teamOpen && teamMovedByMembers == null && "mb-3")}>
+                    <div className={cn("flex flex-wrap items-center justify-between gap-2", teamOpen && teamMovedByMembers == null && "mb-3")}>
                       {/* Heading wraps the button: a button may only contain
                           phrasing content, and an h2 inside it is invalid.
                           Same header treatment as the Members card (AQU-1171). */}
                       <h2 className="contents">
                         <button
                           type="button"
-                          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-start text-xs font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                          className="flex min-w-0 flex-auto items-center gap-1.5 rounded-sm text-start text-xs font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                           aria-expanded={teamOpen}
                           aria-controls="overview-team-panel"
                           data-testid="overview-team-toggle"
@@ -2815,7 +2817,7 @@ export function ProjectOverview() {
                         >
                           {teamOpen
                             ? <ChevronDown className="size-3.5 shrink-0" aria-hidden />
-                            : <ChevronRight className="size-3.5 shrink-0" aria-hidden />}
+                            : <ChevronRight className="size-3.5 shrink-0 rtl:-scale-x-100" aria-hidden />}
                           {/* AQU-2479: "Team assignments", not "Team" — this card
                               lists open assignments, never the project's roster.
                               A project can have a full team through an attached
@@ -2976,7 +2978,7 @@ export function ProjectOverview() {
                                   <span className="w-20 shrink-0 text-end text-xs tabular-nums text-muted-foreground">
                                     {t("org.projectOverview.openAssignmentsStat", {
                                       count: w.openAssignments,
-                                      percent: bidiIsolate(`${donePct}%`),
+                                      percent: bidiIsolate(format.percent(donePct / 100)),
                                     })}
                                   </span>
                                   {/* AQU-498: select a teammate to see their recent actions +
@@ -3073,13 +3075,13 @@ export function ProjectOverview() {
                     data-testid="overview-members-card"
                     data-expanded={membersOpen ? "true" : "false"}
                   >
-                    <div className={cn("flex items-center justify-between gap-2", membersOpen && "mb-3")}>
+                    <div className={cn("flex flex-wrap items-center justify-between gap-2", membersOpen && "mb-3")}>
                       {/* Heading wraps the button: a button may only contain
                           phrasing content, and an h2 inside it is invalid. */}
                       <h2 className="contents">
                         <button
                           type="button"
-                          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-start text-xs font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                          className="flex min-w-0 flex-auto items-center gap-1.5 rounded-sm text-start text-xs font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                           aria-expanded={membersOpen}
                           aria-controls="overview-members-panel"
                           data-testid="overview-members-toggle"
@@ -3087,7 +3089,7 @@ export function ProjectOverview() {
                         >
                           {membersOpen
                             ? <ChevronDown className="size-3.5 shrink-0" aria-hidden />
-                            : <ChevronRight className="size-3.5 shrink-0" aria-hidden />}
+                            : <ChevronRight className="size-3.5 shrink-0 rtl:-scale-x-100" aria-hidden />}
                           {t("editor.navTitle.members")}
                         </button>
                       </h2>

@@ -80,9 +80,12 @@ beforeEach(() => {
 })
 
 describe("rendering", () => {
-  it("shows the summary, canonicalRef, and before → after texts", () => {
+  // AQU-3025: the server's line names raw event kinds in English; the card
+  // words the headline itself from the staged events.
+  it("shows its own headline, canonicalRef, and before → after texts", () => {
     render(<ProposalCard {...BASE_PROPS} proposal={makeProposal()} />)
-    expect(screen.getByText("Draft 1 cell in MRK 4")).toBeInTheDocument()
+    expect(screen.queryByText("Draft 1 cell in MRK 4")).not.toBeInTheDocument()
+    expect(screen.getByText("Change 1 translation · MRK 4:1")).toBeInTheDocument()
     expect(screen.getByText("MRK 4:1")).toBeInTheDocument()
     expect(screen.getByText("old translation")).toBeInTheDocument()
     expect(screen.getByText("drafted gloria text")).toBeInTheDocument()
@@ -239,7 +242,7 @@ describe("apply / discard", () => {
   it("Discard collapses the card without touching the write path", () => {
     render(<ProposalCard {...BASE_PROPS} proposal={makeProposal()} />)
     fireEvent.click(screen.getByRole("button", { name: "Discard" }))
-    expect(screen.getByText(/Discarded: Draft 1 cell in MRK 4/)).toBeInTheDocument()
+    expect(screen.getByText(/Discarded: Change 1 translation · MRK 4:1/)).toBeInTheDocument()
     expect(mockApply).not.toHaveBeenCalled()
     expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument()
   })

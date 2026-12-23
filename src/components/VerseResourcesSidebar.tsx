@@ -46,6 +46,7 @@ import {
   type AquiferEntityRef,
 } from "@/lib/aquifer/passage-resources"
 import { referencePrefetchAllowed } from "@/lib/net/prefetch-policy"
+import { errorText } from "@/lib/errors/user-error"
 
 const OPEN_STORAGE_KEY_PREFIX = "aquilla:verse-resources:"
 
@@ -265,7 +266,7 @@ function VerseResourcesSidebarBody({
       .catch((err: unknown) => {
         if (cancelled) return
         setEntities([])
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorText(err))
       })
       // AQU-843: with the visible verse resolved, warm the verses either side
       // so a scroll step renders from memory instead of a cold round-trip.
@@ -320,7 +321,7 @@ function VerseResourcesSidebarBody({
         onClick={onToggle}
         aria-label={t("editor.resources.show")}
         className={cn(
-          "hidden h-full w-9 shrink-0 flex-col items-center gap-1.5 border-l bg-background pt-3 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:flex",
+          "hidden h-full w-9 shrink-0 flex-col items-center gap-1.5 border-s bg-background pt-3 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:flex",
           className,
         )}
       >
@@ -345,7 +346,7 @@ function VerseResourcesSidebarBody({
       className={cn("hidden sm:flex", className)}
       resizeLabel={t("editor.panel.resizeVerseResources")}
     >
-      <div className="flex h-full w-full flex-col border-l bg-card text-sm">
+      <div className="flex h-full w-full flex-col border-s bg-card text-sm">
         {/* Header — p-2 matches the other side panels' header strip. */}
         <div className="flex items-center justify-between border-b p-2">
           <div className="flex items-center gap-1.5 font-medium">

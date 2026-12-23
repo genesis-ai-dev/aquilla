@@ -44,6 +44,8 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { activeLocale } from "@/lib/i18n/standalone"
+import { compareNames } from "@/lib/i18n/format"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -127,7 +129,7 @@ function matchRank(label: string, query: string) {
 }
 
 function byName(a: { name: string | null }, b: { name: string | null }) {
-  return (a.name ?? "").localeCompare(b.name ?? "")
+  return compareNames(a.name ?? "", b.name ?? "", activeLocale())
 }
 
 /** The caller's personal workspace first, then alphabetical. */
@@ -649,7 +651,7 @@ function OrgSwitcherOption({
 
 export function OrgSwitcher() {
   const rejectedJwt = useSyncExternalStore(onSessionExpired, getExpiredSessionJwt)
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const {
     orgs,
     activeOrg,
@@ -825,9 +827,9 @@ export function OrgSwitcher() {
     ).sort((a, b) =>
       pinOrder(a) - pinOrder(b) ||
       matchRank(a.label, query) - matchRank(b.label, query) ||
-      a.label.localeCompare(b.label)
+      compareNames(a.label, b.label, locale)
     )
-  }, [items, inputValue, pinnedOrgIds])
+  }, [items, inputValue, pinnedOrgIds, locale])
 
   const selectedItem = useMemo((): OrgSwitcherItem | null => {
     if (onLocalRoute) return items.find((item) => item.kind === "local") ?? null
@@ -862,7 +864,7 @@ export function OrgSwitcher() {
         data-testid="org-switcher-error"
         aria-label={t("org.switcher.retryOrganizationsAriaLabel")}
         onClick={() => { void retryOrgLoad() }}
-        className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-sm hover:bg-accent"
+        className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-start text-sm hover:bg-accent"
       >
         <AlertTriangle className="size-4 shrink-0 text-destructive" aria-hidden />
         <span className="min-w-0 flex-1 truncate text-muted-foreground">
@@ -886,7 +888,7 @@ export function OrgSwitcher() {
         data-testid="org-switcher-projects-error"
         aria-label={t("org.switcher.retrySharedOrganizationsAriaLabel")}
         onClick={retryProjectDirectory}
-        className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-sm hover:bg-accent"
+        className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-start text-sm hover:bg-accent"
       >
         <AlertTriangle className="size-4 shrink-0 text-destructive" aria-hidden />
         <span className="min-w-0 flex-1 truncate text-muted-foreground">
@@ -995,7 +997,7 @@ export function OrgSwitcher() {
             <button
               type="button"
               aria-label={t("org.switcher.triggerAriaLabel", { org: title })}
-              className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-sm hover:bg-accent [&>svg:last-child]:ml-auto [&>svg:last-child]:opacity-50"
+              className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-sm hover:bg-accent [&>svg:last-child]:ms-auto [&>svg:last-child]:opacity-50"
             />
           }
         >
@@ -1038,7 +1040,7 @@ export function OrgSwitcher() {
             showClear={inputValue !== ""}
             placeholder={t("org.switcher.searchPlaceholder")}
             aria-label={t("org.switcher.searchAriaLabel")}
-            className="w-auto rounded-none border-0 bg-transparent shadow-none outline-none ring-0 hover:border-0! focus-within:border-0! has-[[data-slot=input-group-control]:focus-visible]:border-0! has-[[data-slot=input-group-control]:focus-visible]:ring-0! *:data-[slot=input-group-addon]:pl-3"
+            className="w-auto rounded-none border-0 bg-transparent shadow-none outline-none ring-0 hover:border-0! focus-within:border-0! has-[[data-slot=input-group-control]:focus-visible]:border-0! has-[[data-slot=input-group-control]:focus-visible]:ring-0! *:data-[slot=input-group-addon]:ps-3"
           />
           <ComboboxSeparator className="mx-0 my-0" />
           <ComboboxEmpty className="min-h-32 flex-col items-center justify-center border-0 p-4">

@@ -81,4 +81,21 @@ describe("retrieveKnowledgeForDrafting", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("drafting without documents"), expect.stringContaining("statement timeout"))
     warn.mockRestore()
   })
+
+  it("reads matching documents in a single timed query so Worker→Postgres RTTs stay bounded", async () => {
+    await seed({ knowledgeBaseEnabled: true }, { scope: { projectId: "pg1" }, text: "A shepherd leads." })
+    const timedCalls: number[] = []
+    const db = {
+      prepare: (sql: string) => env.AQUILLA_PG.prepare(sql),
+      withStatementTimeout: (ms: number) => {
+        timedCalls.push(ms)
+        return env.AQUILLA_PG
+      },
+    } as unknown as typeof env.AQUILLA_PG
+    const hits = await retrieveKnowledgeForDrafting(db, "pg1", SOURCE)
+    expect(hits).toEqual([
+      { docId: "11111111-1111-1111-1111-111111111111", docName: "guide.md", snippet: "A shepherd leads." },
+    ])
+    expect(timedCalls).toEqual([KNOWLEDGE_STATEMENT_TIMEOUT_MS])
+  })
 })

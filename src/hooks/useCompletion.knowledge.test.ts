@@ -18,7 +18,8 @@ vi.mock("@/lib/store/user-api-keys", () => ({
 import { useCompletion } from "./useCompletion"
 import { DEFAULT_DRAFT_CONTEXT } from "@/lib/completion/draft-context"
 import { clearBatchCompletionProgress } from "@/lib/completion/batch-completion"
-import { knowledgeBlock, type KnowledgeHint } from "../../db/shared/prompt-blocks"
+import { fetchDraftingKnowledge } from "@/lib/frontier/knowledge-base"
+import { KNOWLEDGE_BLOCK_HEADING, knowledgeBlock, type KnowledgeHint } from "../../db/shared/prompt-blocks"
 
 const CELLS = [
   { id: "c1", fileId: "f", original: "The shepherd came", translated: "", status: "draft", paragraphStart: true },
@@ -76,5 +77,56 @@ describe.each(MODES)("useCompletion %s draft — uploaded documents", (_mode, dr
     const without = await systemPrompt(draft)
     expect(await systemPrompt(draft, vi.fn().mockResolvedValue([]))).toBe(without)
     expect(await systemPrompt(draft, vi.fn().mockRejectedValue(new Error("offline")))).toBe(without)
+  })
+})
+
+describe("useCompletion single draft with fetchDraftingKnowledge", () => {
+  beforeEach(() => clearBatchCompletionProgress())
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+  it("includes passages in the model request even when /knowledge/drafting-context takes >2s", async () => {
+    vi.useFakeTimers()
+    const snippets = [{ docId: "d1", docName: "guide.md", snippet: "Render ekklesia as ASSEMBLYX." }]
+    let completionSystemPrompt = ""
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.endsWith("/knowledge/drafting-context")) {
+        return new Promise<Response>((resolve, reject) => {
+          const timer = setTimeout(
+            () => resolve(new Response(JSON.stringify({ snippets }), { status: 200, headers: { "Content-Type": "application/json" } })),
+            2_600,
+          )
+          init?.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(init.signal?.reason) })
+        })
+      }
+      const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] }
+      completionSystemPrompt = body.messages[0].content
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ choices: [{ message: { content: "ASSEMBLYX" } }] }),
+        body: null,
+      })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    const search = vi.fn().mockResolvedValue([])
+    const { result } = renderHook(() =>
+      useCompletion(
+        { provider: "custom", endpoint: "http://localhost:9999", model: "m", maxTokens: 512, temperature: 0 } as never,
+        "English", "French", search, search,
+        { jwt: "jwt", username: "u", createdAt: "2026-01-01T00:00:00Z" } as never,
+        vi.fn().mockResolvedValue(undefined) as never, [], CELLS as never, undefined, DEFAULT_DRAFT_CONTEXT,
+        "", undefined, undefined, undefined, undefined, undefined,
+        (sourceTexts) => fetchDraftingKnowledge("p1", "jwt", sourceTexts),
+      ),
+    )
+
+    let done!: Promise<boolean>
+    act(() => { done = result.current.completeSingle({ ...CELLS[0], original: "The ekklesia gathered" } as never) })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_600)
+      await done
+    })
+
+    expect(completionSystemPrompt).toContain(KNOWLEDGE_BLOCK_HEADING)
+    expect(completionSystemPrompt).toContain("ASSEMBLYX")
   })
 })

@@ -222,9 +222,16 @@ export async function getKnowledgeDocumentContent(
   return body.text
 }
 
+/** How long an editor draft waits for matching document passages (AQU-2022).
+ *  Leaves headroom above the server's KNOWLEDGE_STATEMENT_TIMEOUT_MS for CORS
+ *  preflight, auth/role resolution, cold Workers and high-latency links, with
+ *  no retry so an unreachable endpoint still falls back to drafting without
+ *  passages. */
+export const DRAFTING_KNOWLEDGE_TIMEOUT_MS = 8_000
+
 /** The passages an editor draft of `sourceTexts` should quote (AQU-2022). The
  *  server checks the project's setting. A draft waits on this, so the limit is
- *  short and there is no retry. */
+ *  bounded and there is no retry. */
 export async function fetchDraftingKnowledge(
   projectId: string,
   jwt: string,
@@ -235,7 +242,7 @@ export async function fetchDraftingKnowledge(
     jwt,
     "/drafting-context",
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sourceTexts }) },
-    { totalMs: 2_000 },
+    { totalMs: DRAFTING_KNOWLEDGE_TIMEOUT_MS },
   )
   const body = (await response.json()) as { snippets: KnowledgeSnippet[] }
   return body.snippets

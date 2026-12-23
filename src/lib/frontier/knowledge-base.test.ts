@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
+  DRAFTING_KNOWLEDGE_TIMEOUT_MS,
   fetchDraftingKnowledge,
   getKnowledgeDocumentContent,
   isKnowledgeIndexStalled,
@@ -12,7 +13,7 @@ import {
 } from "./knowledge-base"
 import { buildPdf } from "@/lib/parsers/__fixtures__/build-pdf"
 import { readPdfText } from "@/lib/import/pdf-import"
-import { MAX_KB_TEXT_CHARS } from "../../../db/shared/knowledge"
+import { KNOWLEDGE_STATEMENT_TIMEOUT_MS, MAX_KB_TEXT_CHARS } from "../../../db/shared/knowledge"
 import { MAX_DOCX_BYTES } from "../../../shared/docx-limit"
 
 vi.mock("@/lib/import/pdf-import", async (importOriginal) => {
@@ -69,15 +70,28 @@ describe("Knowledge Base API client", () => {
     expect(JSON.parse(String(init.body))).toEqual({ sourceTexts: ["The shepherd"] })
   })
 
-  it("gives up on the passages after 2 seconds, because the draft waits on them", async () => {
+  it("waits past 2 seconds for a slow deployed round-trip, then gives up at DRAFTING_KNOWLEDGE_TIMEOUT_MS", async () => {
+    expect(DRAFTING_KNOWLEDGE_TIMEOUT_MS).toBeGreaterThan(KNOWLEDGE_STATEMENT_TIMEOUT_MS + 2_000)
     vi.useFakeTimers()
     try {
+      // Regression for PR #2506 QA walk claim #4: a real Worker + Hyperdrive +
+      // Neon round-trip can take ~2.5s; a 2s client timeout aborted it before
+      // the passages arrived.
+      const snippets = [{ docId: "d", docName: "guide.md", snippet: "Render ekklesia as ASSEMBLYX." }]
+      vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve(response({ snippets })), 2_600)
+        init.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(init.signal?.reason) })
+      })))
+      const slowResult = fetchDraftingKnowledge("p1", "jwt-1", ["The ekklesia gathered"])
+      await vi.advanceTimersByTimeAsync(2_600)
+      await expect(slowResult).resolves.toEqual(snippets)
+
       vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
         init.signal?.addEventListener("abort", () => reject(init.signal?.reason))
       })))
       const settled = vi.fn()
       void fetchDraftingKnowledge("p1", "jwt-1", ["The shepherd"]).then(settled, settled)
-      await vi.advanceTimersByTimeAsync(1_900)
+      await vi.advanceTimersByTimeAsync(DRAFTING_KNOWLEDGE_TIMEOUT_MS - 100)
       expect(settled).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(200)
       expect(settled).toHaveBeenCalledWith(expect.any(Error))

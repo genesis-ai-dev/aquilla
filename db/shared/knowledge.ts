@@ -458,37 +458,6 @@ function usesOf(low: string, { word, anywhere }: QueryWord): number[] {
   return at
 }
 
-/** The documents to read and how much of each: the project's own first, then the
- *  newest. octet_length does not decompress the text, so sizing them is cheap. */
-async function docsToScan(db: AquillaDb, projectId: string): Promise<{ id: string; chars: number }[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT id, octet_length(extracted_text) AS bytes
-         FROM knowledge_docs
-        WHERE project_id = ? OR org_id = (SELECT org_id FROM projects WHERE id = ?)
-        ORDER BY (project_id IS NULL), updated_at DESC, id`,
-    )
-    .bind(projectId, projectId)
-    .all<{ id: string; bytes: number }>()
-  let left = MAX_KNOWLEDGE_SCAN_CHARS
-  let cut = 0
-  const docs: { id: string; chars: number }[] = []
-  for (const r of results) {
-    // Never fewer than the text's characters, so the limit holds in every script.
-    const size = Math.min(Number(r.bytes), MAX_KB_TEXT_CHARS)
-    if (size > left) cut++
-    if (left > 0 && size > 0) docs.push({ id: r.id, chars: Math.min(size, left) })
-    left = Math.max(0, left - size)
-  }
-  if (cut > 0) {
-    console.warn(
-      `[knowledge] scan limit of ${MAX_KNOWLEDGE_SCAN_CHARS} characters reached in project ${projectId}: ` +
-        `${cut} of ${results.length} documents not read in full`,
-    )
-  }
-  return docs
-}
-
 interface Passage {
   docId: string
   docName: string
@@ -513,19 +482,63 @@ export async function findKnowledgePassages(
 ): Promise<KnowledgeSnippet[]> {
   const candidates = queryWords(text)
   if (candidates.length === 0) return []
-  const started = Date.now()
-  const scan = await docsToScan(db.withStatementTimeout?.(KNOWLEDGE_STATEMENT_TIMEOUT_MS) ?? db, projectId)
-  if (scan.length === 0) return []
-  const left = Math.max(1, KNOWLEDGE_STATEMENT_TIMEOUT_MS - (Date.now() - started))
-  const { results } = await (db.withStatementTimeout?.(left) ?? db)
+  // One statement (one transaction under withStatementTimeout) sizes the
+  // project's own documents first, then the newest org documents, and reads
+  // only the prefix within MAX_KNOWLEDGE_SCAN_CHARS. octet_length reads the
+  // TOAST header without decompressing skipped documents.
+  const { results } = await (db.withStatementTimeout?.(KNOWLEDGE_STATEMENT_TIMEOUT_MS) ?? db)
     .prepare(
-      `SELECT k.id, k.name, left(k.extracted_text, s.chars) AS body
-         FROM jsonb_to_recordset(?::text::jsonb) AS s(id uuid, chars int)
-         JOIN knowledge_docs k ON k.id = s.id
-        ORDER BY k.name, k.id`,
+      `WITH ranked AS (
+         SELECT
+           id,
+           LEAST(octet_length(extracted_text), ?::int) AS size,
+           COALESCE(
+             SUM(LEAST(octet_length(extracted_text), ?::int)) OVER (
+               ORDER BY (project_id IS NULL), updated_at DESC, id
+               ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+             ),
+             0
+           )::bigint AS used_before,
+           COUNT(*) OVER ()::int AS total_docs
+         FROM knowledge_docs
+         WHERE project_id = ? OR org_id = (SELECT org_id FROM projects WHERE id = ?)
+       ),
+       budgeted AS (
+         SELECT
+           id,
+           size,
+           GREATEST(0::bigint, ?::bigint - used_before) AS budget_left,
+           total_docs
+         FROM ranked
+       ),
+       summary AS (
+         SELECT
+           COUNT(*) FILTER (WHERE size > budget_left)::int AS cut_docs,
+           MAX(total_docs)::int AS total_docs
+         FROM budgeted
+       )
+       SELECT
+         k.id,
+         k.name,
+         left(k.extracted_text, LEAST(b.size::bigint, b.budget_left)::int) AS body,
+         s.cut_docs,
+         s.total_docs
+       FROM budgeted b
+       CROSS JOIN summary s
+       JOIN knowledge_docs k ON k.id = b.id
+       WHERE b.size > 0 AND b.budget_left > 0
+       ORDER BY k.name, k.id`,
     )
-    .bind(JSON.stringify(scan))
-    .all<{ id: string; name: string; body: string }>()
+    .bind(MAX_KB_TEXT_CHARS, MAX_KB_TEXT_CHARS, projectId, projectId, MAX_KNOWLEDGE_SCAN_CHARS)
+    .all<{ id: string; name: string; body: string; cut_docs: number; total_docs: number }>()
+  if (results.length === 0) return []
+  const cut = Number(results[0].cut_docs ?? 0)
+  if (cut > 0) {
+    console.warn(
+      `[knowledge] scan limit of ${MAX_KNOWLEDGE_SCAN_CHARS} characters reached in project ${projectId}: ` +
+        `${cut} of ${Number(results[0].total_docs ?? results.length)} documents not read in full`,
+    )
+  }
 
   const read = results.map((r) => {
     const body = r.body.normalize("NFC")

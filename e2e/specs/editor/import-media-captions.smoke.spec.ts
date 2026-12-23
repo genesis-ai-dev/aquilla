@@ -77,8 +77,7 @@ test(`aligned paragraphs from ${source} reuse source timings and persist an inde
       modelStarts.push(request.url())
     }
   })
-  await ws.openFileOverflowMenu()
-  await alice.getByRole("menuitem", { name: "Align script" }).click()
+  await ws.openScriptAlignment()
   const script = "First caption.\n\nSecond caption."
   const scriptBytes = source === "file"
     ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(script.replace(/\n/g, "\r\n"))])
@@ -125,6 +124,38 @@ test(`aligned paragraphs from ${source} reuse source timings and persist an inde
   )
   expect(original.ok()).toBe(true)
   expect(await original.body()).toEqual(scriptBytes)
+
+  // Align script still supports replacing tracks. The warning must count
+  // the existing segments and block saving until the user consents.
+  await ws.openScriptAlignment()
+  await alice.getByLabel("Script", { exact: true }).fill(script)
+  await alice.getByRole("button", { name: "Align script", exact: true }).click()
+  await alice.getByLabel("Destination track").selectOption({
+    label: "Aligned paragraph track",
+  })
+  await alice.getByLabel("Segment 1 wording", { exact: true }).fill("Replacement wording.")
+  const consent = alice.getByRole("checkbox", {
+    name: "2 segments in this track will be overwritten.",
+  })
+  const save = alice.getByRole("button", { name: "Use aligned segments", exact: true })
+  await expect(consent).toBeVisible()
+  await expect(save).toBeDisabled()
+  await consent.check()
+  await save.click()
+  await expect(ws.modalDialogs()).toBeHidden()
+  const timeline = alice.getByTestId("tl-editor")
+  await expect(timeline).toContainText("Replacement wording.")
+  await expect(timeline).not.toContainText("Reviewed script wording.")
+  await expect(ws.sourceAudioClips()).toHaveCount(2)
+  await expect(ws.cellRow(0)).toContainText("First caption.")
+  await alice.reload()
+  await ws.waitForEditor()
+  await expect(ws.sourceAudioClips()).toHaveCount(2)
+  const replacement = timeline.getByText("Replacement wording.", { exact: true })
+  await replacement.scrollIntoViewIfNeeded()
+  await expect(replacement).toBeVisible()
+  await expect(timeline).not.toContainText("Reviewed script wording.")
+  expect(modelStarts).toEqual([])
 })
 }
 
@@ -181,10 +212,10 @@ for (const format of ["m4a", "mp4"]) {
   })
 }
 
-test("attaching captions adds a track and counted overwrite preserves source audio", async ({ alice }) => {
+test("adding a caption reference preserves the original wording and source audio", async ({ alice }) => {
   const dash = new Dashboard(alice)
   await dash.goto()
-  const name = `Caption tracks ${Date.now()}`
+  const name = `Caption reference ${Date.now()}`
   await dash.createProject({ name, source: "en", target: "fr" })
   const settings = new ProjectSettings(alice)
   await settings.enableTimelineTracks(settings.projectIdFromCurrentUrl())
@@ -199,46 +230,19 @@ test("attaching captions adds a track and counted overwrite preserves source aud
   await ws.openFileBySubstring("tracked.mp3")
   await ws.waitForEditor()
   await alice.getByRole("tab", { name: "Media", exact: true }).click()
-  await ws.previewCaptionTrack({ name: "new-captions.srt", mimeType: "text/plain", buffer: Buffer.from(
+  await ws.addCaptionsAsReference({ name: "new-captions.srt", mimeType: "text/plain", buffer: Buffer.from(
     "1\n00:00:00,750 --> 00:00:01,750\nAttached caption wording.",
   ) })
-  await expect(alice.getByLabel("Destination track")).toHaveValue("$new-track")
-  await alice.getByLabel("Track name", { exact: true }).fill("Reviewed caption track")
-  await ws.confirmCaptionTrack()
-  // A one-second chip is 38px at the default zoom; the shared card only
-  // renders wording once it has 40px. Inspect the wording at readable zoom.
-  await ws.zoomTimelineIn()
-  await expect(alice.getByTestId("tl-editor")).toContainText("Attached caption wording.")
-  await alice.getByTestId("tl-editor").getByText("Attached caption wording.", { exact: true })
-    .scrollIntoViewIfNeeded()
-  await expect(alice.getByTestId("tl-editor").getByText("Attached caption wording.", { exact: true }))
-    .toBeVisible()
   await expect(ws.sourceAudioClips()).toHaveCount(2)
   await expect(ws.cellRow(0)).toContainText("First caption.")
   await alice.reload()
   await ws.waitForEditor()
-  await expect(alice.getByTestId("tl-editor")).toContainText("Reviewed caption track")
-  await expect(alice.getByTestId("tl-editor")).toContainText("Attached caption wording.")
-  await ws.previewCaptionTrack({ name: "replacement.srt", mimeType: "text/plain", buffer: Buffer.from(
-    "1\n00:00:01,000 --> 00:00:02,500\nReplacement wording.",
-  ) })
-  await alice.getByLabel("Destination track").selectOption({ label: "Reviewed caption track" })
-  await expect(alice.getByText("1 segment in this track will be overwritten.")).toBeVisible()
-  await expect(alice.getByRole("button", { name: "Overwrite caption track" })).toBeDisabled()
-  await alice.getByRole("checkbox", { name: "Overwrite the existing content in this track" }).check()
-  await ws.confirmCaptionTrack(true)
-  await expect(alice.getByTestId("tl-editor")).toContainText("Replacement wording.")
-  await expect(alice.getByTestId("tl-editor")).not.toContainText("Attached caption wording.")
   await expect(ws.sourceAudioClips()).toHaveCount(2)
   await expect(ws.cellRow(0)).toContainText("First caption.")
-  await alice.reload()
-  await ws.waitForEditor()
-  await expect(alice.getByTestId("tl-editor")).toContainText("Replacement wording.")
-  await expect(ws.sourceAudioClips()).toHaveCount(2)
-  await alice.getByTestId("tl-editor").getByText("Replacement wording.", { exact: true })
-    .scrollIntoViewIfNeeded()
-  await expect(alice.getByTestId("tl-editor").getByText("Replacement wording.", { exact: true }))
-    .toBeVisible()
+  await ws.waitForFileInSidebar("new-captions.srt")
+  await ws.openFileBySubstring("new-captions.srt")
+  await ws.openTextView()
+  await expect(ws.cellRow(0)).toContainText("Attached caption wording.")
 })
 
 for (const [format, captions] of Object.entries(captionSources)) {

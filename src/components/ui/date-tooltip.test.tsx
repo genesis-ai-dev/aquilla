@@ -23,7 +23,7 @@ describe("DateTooltip", () => {
       </TooltipProvider>,
     )
 
-    const trigger = screen.getByText(fmtShortCalendarDate(EDITED_AT))
+    const trigger = screen.getByText(fmtShortCalendarDate(EDITED_AT, undefined, "en"))
     expect(trigger).toBeInTheDocument()
 
     fireEvent.pointerEnter(trigger, { pointerType: "mouse" })
@@ -31,7 +31,7 @@ describe("DateTooltip", () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(screen.getByRole("tooltip")).toHaveTextContent(
-      fmtLabeledDateTime(EDITED_AT, "Edited"),
+      fmtLabeledDateTime(EDITED_AT, "Edited", undefined, "en"),
     )
   })
 
@@ -52,7 +52,7 @@ describe("DateTooltip", () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(screen.getByRole("tooltip")).toHaveTextContent(
-      fmtLabeledDateTime(tenDaysAgo, "Posted"),
+      fmtLabeledDateTime(tenDaysAgo, "Posted", undefined, "en"),
     )
   })
 
@@ -97,7 +97,7 @@ describe("DateTooltip", () => {
         <DateTooltip value={thisYear} label="Due" variant="deadline" />
       </TooltipProvider>,
     )
-    expect(screen.getByText(fmtDeadlineDate(thisYear))).toBeInTheDocument()
+    expect(screen.getByText(fmtDeadlineDate(thisYear, undefined, "en"))).toBeInTheDocument()
     expect(screen.queryByText(/, \d{4}$/)).not.toBeInTheDocument()
   })
 
@@ -109,7 +109,7 @@ describe("DateTooltip", () => {
       </TooltipProvider>,
     )
 
-    const trigger = screen.getByText(fmtDeadlineDate(nextYear))
+    const trigger = screen.getByText(fmtDeadlineDate(nextYear, undefined, "en"))
     expect(trigger).toHaveTextContent(/, \d{4}$/)
 
     fireEvent.pointerEnter(trigger, { pointerType: "mouse" })
@@ -117,7 +117,7 @@ describe("DateTooltip", () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(screen.getByRole("tooltip")).toHaveTextContent(
-      fmtLabeledDeadlineDate(nextYear, "Due"),
+      fmtLabeledDeadlineDate(nextYear, "Due", "en"),
     )
   })
 })

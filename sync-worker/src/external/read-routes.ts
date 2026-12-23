@@ -13,7 +13,7 @@
 //   GET /api/v1/external/projects/:projectId/cells/:cellId/history?limit=&cursor=
 //   GET /api/v1/external/projects/:projectId/connector-history?limit=&cursor=
 //   GET /api/v1/external/projects/:projectId/settings          — settings + live version
-//   GET /api/v1/external/projects/:projectId/activity?kinds=&fileId=&limit=&cursor=  (activity-route.ts)
+//   GET /api/v1/external/projects/:projectId/activity?kinds=&fileId=&since=&limit=&cursor=  (activity-route.ts)
 //   GET /api/v1/external/projects/:projectId/changesets/pending  (pending-changesets-route.ts)
 //   GET /api/v1/external/projects/:projectId/cells/:cellId/prompt-preview?targetLang=&fileId=
 //

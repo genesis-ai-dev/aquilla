@@ -1,5 +1,6 @@
 import { NoteOnClick } from "@/components/ui/info-note"
-import { useLiveness } from "@/hooks/useLiveness"
+import { formatSyncedAgo, useLiveness } from "@/hooks/useLiveness"
+import { useT } from "@/lib/i18n/I18nProvider"
 
 /**
  * The coloured "live / updating / offline" mark, with its state on click
@@ -14,7 +15,14 @@ import { useLiveness } from "@/hooks/useLiveness"
  * `useLiveness`.
  */
 export function LivenessDot({ bumpedAt }: { bumpedAt: number }) {
-  const { state, label } = useLiveness(bumpedAt)
+  const t = useT()
+  const { state, lastUpdate, now } = useLiveness(bumpedAt)
+  const time = formatSyncedAgo({ lastUpdate, now }, t)
+  const label = state === "offline"
+    ? t("editor.sync.offline")
+    : state === "updating"
+      ? t("documentPreview.updating")
+      : time ? t("nav.liveness.liveSynced", { time }) : t("editor.sync.live")
   return (
     <NoteOnClick note={label} label={label} className="shrink-0 p-1">
       <span

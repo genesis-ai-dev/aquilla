@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Book, FileArchive, X } from "lucide-react"
 import { useT } from "@/lib/i18n/I18nProvider"
-import { formatNumber } from "@/lib/i18n/format"
+import { formatNumber, useFormat, formatCount, formatMB } from "@/lib/i18n/format"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -42,10 +42,10 @@ export interface BibleSwapPanelProps {
   disabled?: boolean
 }
 
-function formatBytes(bytes: number): string {
+function formatBytes(bytes: number, locale: string): string {
   if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes < 1024 * 1024) return `${formatCount(Math.round(bytes / 1024), locale)} KB`
+  return formatMB(bytes, locale)
 }
 
 export function BibleSwapPanel({
@@ -55,6 +55,7 @@ export function BibleSwapPanel({
   disabled = false,
 }: BibleSwapPanelProps) {
   const t = useT()
+  const format = useFormat()
   const [report, setReport] = useState<BibleSwapCompatibilityReport | null>(null)
   const [analyzing, setAnalyzing] = useState(false)
   const [progressPercent, setProgressPercent] = useState<number | null>(null)
@@ -204,7 +205,7 @@ export function BibleSwapPanel({
                 <span className="flex flex-col min-w-0">
                   <span className="text-sm truncate">{settings.bibleFile.name}</span>
                   <span className="text-[10px] text-muted-foreground">
-                    {formatBytes(settings.bibleFile.size)}
+                    {formatBytes(settings.bibleFile.size, format.locale)}
                   </span>
                 </span>
                 <Button

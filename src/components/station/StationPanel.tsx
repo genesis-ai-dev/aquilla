@@ -15,6 +15,7 @@ import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { castNameOf } from "@/lib/audio/voices"
 import { historyView, subscribeHistory, undoLast, undoStepById } from "@/lib/history/history"
+import { takeDisplayName } from "@/lib/audio/take-groups"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { audioIdSeededWith } from "@/lib/audio/upload"
 import { isGeneratedTake } from "@/lib/audio/track-audio"
@@ -71,7 +72,7 @@ export function StationPanel({ host, visible }: { host: StationHost | null; visi
     setKept(
       prev && old && readDraft(draftKey(prev))
         ? t("editor.station.keptForLater", {
-            name: t("editor.station.nameOnLine", { take: old.att.label ?? t("audio.takesStrip.takeFallback"), line: host!.lineName(prev.cellId) }),
+            name: t("editor.station.nameOnLine", { take: takeDisplayName(old.att.label, t) ?? t("audio.takesStrip.takeFallback"), line: host!.lineName(prev.cellId) }),
           })
         : null,
     )
@@ -514,7 +515,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
       const text =
         how.mode === "over"
           ? t("editor.station.savedOver", {
-              take: take.att.label ?? t("audio.takesStrip.takeFallback"),
+              take: takeDisplayName(take.att.label, t) ?? t("audio.takesStrip.takeFallback"),
               lines: everywhere ? placeLines.join(", ") : line,
             })
           : everywhere
@@ -838,7 +839,7 @@ export function StationHeader({
   const [infoOpen, toggleInfo] = useInfoOpen()
   const { cellId, audioId } = target
   const line = host.lineName(cellId)
-  const name = isSource ? t("editor.station.sourceName") : (take.att.label ?? t("audio.takesStrip.takeFallback"))
+  const name = isSource ? t("editor.station.sourceName") : (takeDisplayName(take.att.label, t) ?? t("audio.takesStrip.takeFallback"))
   const character = castNameOf(take.cell)
   const vars = host.trackVars(take.fileId, take.att.slot)
   const counted = approvalState(take.att, host.approvalsNeeded)

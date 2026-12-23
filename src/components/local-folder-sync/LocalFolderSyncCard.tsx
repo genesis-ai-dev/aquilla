@@ -34,12 +34,14 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
+import { useFormat } from "@/lib/i18n/format"
 import { useT } from "@/lib/i18n/I18nProvider"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import { isLocalFolderSyncSupported } from "@/lib/local-folder-sync/adapter"
 import {
   DEFAULT_OUTPUT_TEMPLATE,
   OUTPUT_TEMPLATE_PRESETS,
+  outputTemplateErrorText,
   resolveOutputPath,
   validateOutputTemplate,
 } from "@/lib/local-folder-sync/path-template"
@@ -83,6 +85,7 @@ export function LocalFolderSyncCard({
   ...hookOpts
 }: LocalFolderSyncCardProps) {
   const t = useT()
+  const format = useFormat()
   const supported = isLocalFolderSyncSupported()
   const {
     link,
@@ -152,13 +155,13 @@ export function LocalFolderSyncCard({
       if (created) {
         toast.add({
           type: "success",
-          title: `Linked folder "${created.folderName}"`,
+          title: t("importExport.localFolder.linkedToast", { name: created.folderName }),
         })
       }
     } catch (err) {
       toast.add({
         type: "error",
-        title: err instanceof Error ? err.message : "Could not link folder",
+        title: err instanceof Error ? err.message : t("importExport.localFolder.linkFailed"),
       })
     } finally {
       setPicking(false)
@@ -169,15 +172,17 @@ export function LocalFolderSyncCard({
     const stats = await syncNow()
     if (!stats) return
     if (stats.errors.length > 0) {
-      toast.add({ type: "error", title: `Sync finished with errors: ${stats.errors[0]}` })
+      toast.add({ type: "error", title: t("importExport.localFolder.syncErrors", { reason: stats.errors[0] }) })
     } else {
       const parts: string[] = []
-      if (stats.sourcesImported > 0) parts.push(`${stats.sourcesImported} imported`)
-      if (stats.sourcesRevised > 0) parts.push(`${stats.sourcesRevised} revised`)
-      if (stats.translationsWritten > 0) parts.push(`${stats.translationsWritten} exported`)
+      if (stats.sourcesImported > 0) parts.push(t("importExport.localFolder.syncedImported", { count: stats.sourcesImported }))
+      if (stats.sourcesRevised > 0) parts.push(t("importExport.localFolder.syncedRevised", { count: stats.sourcesRevised }))
+      if (stats.translationsWritten > 0) parts.push(t("importExport.localFolder.syncedExported", { count: stats.translationsWritten }))
       toast.add({
         type: "success",
-        title: parts.length > 0 ? `Folder synced (${parts.join(", ")})` : "Folder is up to date",
+        title: parts.length > 0
+          ? t("importExport.localFolder.synced", { changes: format.list(parts) })
+          : t("importExport.localFolder.syncUpToDate"),
       })
     }
   }
@@ -442,7 +447,7 @@ export function LocalFolderSyncCard({
               </div>
               {!templateValidation.ok ? (
                 <p className="text-xs text-destructive" role="alert" data-testid="local-folder-template-error">
-                  {templateValidation.error}
+                  {outputTemplateErrorText(templateValidation.error, t)}
                 </p>
               ) : previewPath ? (
                 <p

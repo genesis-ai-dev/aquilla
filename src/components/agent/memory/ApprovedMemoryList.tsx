@@ -138,7 +138,7 @@ function EditMemoryDialog({
     try {
       await onSave(content)
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save.")
+      setError(err instanceof Error ? err.message : t("agent.memory.saveFailed"))
       setBusy(false)
     }
   }
@@ -169,7 +169,7 @@ function EditMemoryDialog({
           </Button>
           <Button onClick={() => void handleSave()} disabled={busy || content === memory.content}>
             {busy && <Spinner data-icon="inline-start" />}
-            {busy ? "Saving…" : "Save"}
+            {t(busy ? "common.saving" : "common.save")}
           </Button>
         </DialogFooter>
       </DialogContent>

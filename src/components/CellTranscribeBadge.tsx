@@ -141,7 +141,7 @@ export function CellTranscribeBadge({ audioId, hasTimings: _hasTimings, onJumpTo
     const dismiss = () => { if (audioId) clearTranscribeStatus(audioId) }
     const actions: AiStatusAction[] = []
     if (onRetry) {
-      actions.push({ label: "Retry", primary: true, onClick: () => { dismiss(); onRetry() } })
+      actions.push({ label: t("common.retry"), primary: true, onClick: () => { dismiss(); onRetry() } })
     }
     if (onChangeModel && error.category === "transcription-model-unavailable") {
       actions.push({ label: t("workspace.transcribeBadge.changeModel"), onClick: () => { dismiss(); onChangeModel() } })

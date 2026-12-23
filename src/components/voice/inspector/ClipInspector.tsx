@@ -12,6 +12,7 @@
 // the way.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, Mic, Pause, Play, Plus, RefreshCw } from "lucide-react"
+import { takeDisplayName } from "@/lib/audio/take-groups"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
@@ -223,7 +224,7 @@ export function ClipInspector({
   }
 
   const takeVoice = story.character ?? story.reader
-  const title = att.label?.trim() || t("audio.takesStrip.takeFallback")
+  const title = takeDisplayName(att.label?.trim(), t) || t("audio.takesStrip.takeFallback")
   const otherVoices = voices.filter((v) => v.id !== lineVoice.id)
 
   return (

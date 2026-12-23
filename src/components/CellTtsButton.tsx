@@ -458,21 +458,21 @@ export function CellTtsButton({
   const offlineBlocked = offlineGate.kind === "blocked" && !playableAttachId
   // What the button does — the only thing its hover says (AQU-2260).
   const name = isPlaying
-    ? "Pause"
+    ? t("common.pause")
     : playableAttachId
-      ? `Play generated voice (${voice.name})`
-      : `Generate & play (${voice.name} — ${engineName})`
+      ? t("audio.tts.playGenerated", { voice: voice.name })
+      : t("audio.tts.generateAndPlay", { voice: voice.name, engine: engineName })
   // Why it is greyed out: opens on a click on the greyed-out button.
   const tooltip = noText
-    ? "Translate this line first to generate voice"
+    ? t("audio.tts.translateFirst")
     : offlineBlocked
       ? offlineGate.suggestLocal
         ? t("audio.tts.offlineSuggestLocal", { engine: engineName })
         : t("audio.tts.offlineBlocked", { engine: engineName })
       : isLoadingModel
-        ? pct != null ? `Downloading voice model (${pct}%)…` : "Loading voice model…"
+        ? pct != null ? t("audio.tts.downloadingModel", { percent: pct }) : t("audio.tts.loadingModel")
         : isSynthesizing
-          ? "Synthesizing speech…"
+          ? t("audio.tts.synthesizing")
           : name
   // An explanation of an enabled button: behind an (i) beside it, on a click.
   const note = isError

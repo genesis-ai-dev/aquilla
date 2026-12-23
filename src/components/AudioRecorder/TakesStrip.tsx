@@ -36,7 +36,7 @@ import {
 } from "@/lib/audio/audio-attachments-bus"
 import { hasOwnRecordingLeft, removeTake, removeWholeTake, renameTake } from "@/lib/audio/take-actions"
 import { pieceStretchOf } from "@/lib/history/take-steps"
-import { originalRecordingId, pieceNames, splitTakeName, takeBaseLabel, takeRows } from "@/lib/audio/take-groups"
+import { originalRecordingId, pieceNames, splitTakeName, takeBaseLabel, takeDisplayName, takeRows } from "@/lib/audio/take-groups"
 import { pieceGroupOf } from "@/lib/sync/cell-audio-read-types"
 import { useRecordingTextDrift } from "@/hooks/useRecordingTextDrift"
 import type { RecordingTextDrift } from "@/lib/audio/text-drift"
@@ -95,7 +95,8 @@ function takeNumbering<T extends NumberedTake>(takes: readonly T[]): { max: numb
   return { max, unnamed }
 }
 
-/** The next fresh take name for a cell, given its current takes. */
+/** The next fresh take name for a cell, given its current takes. Stored, so
+ *  always English; `takeDisplayName` translates it where it is shown. */
 export function nextTakeLabel(takes: readonly NumberedTake[]): string {
   // A take with no name yet takes a number once the list names it (after the
   // highest), so a fresh recording counts it in and never collides with it.
@@ -628,10 +629,9 @@ export function TakesStrip({
   const displayLabel = useCallback(
     (att: AudioAttachmentOut): string => {
       const base =
-        labelOverrides.get(att.audioId) ??
-        // A stored name is user data — never translated. Only the placeholder
-        // shown until a name exists (or is backfilled) is a UI string.
-        att.label ??
+        // A name somebody typed is user data — never translated. The app's own
+        // "Take N", and the placeholder shown until a name exists, are.
+        takeDisplayName(labelOverrides.get(att.audioId) ?? att.label, t) ??
         (isDenoisedAudioId(att.audioId)
           ? t("audio.takesStrip.cleanedLabel")
           : t("audio.takesStrip.takeFallback"))
@@ -656,12 +656,12 @@ export function TakesStrip({
    *  `splitLabel`.) */
   const shownLabel = useCallback(
     (att: AudioAttachmentOut): string =>
-      labelOverrides.get(att.audioId) ?? names.get(att.audioId) ?? displayLabel(att),
-    [labelOverrides, names, displayLabel],
+      takeDisplayName(labelOverrides.get(att.audioId) ?? names.get(att.audioId), t) ?? displayLabel(att),
+    [labelOverrides, names, displayLabel, t],
   )
   /** A split take's row: the name its pieces share, not any one piece's. */
   const splitLabel = (pieces: readonly AudioAttachmentOut[]): string =>
-    splitTakeName(pieces.map((p) => ({ label: labelOverrides.get(p.audioId) ?? p.label }))) ??
+    takeDisplayName(splitTakeName(pieces.map((p) => ({ label: labelOverrides.get(p.audioId) ?? p.label }))), t) ??
     (isDenoisedAudioId(pieces[0].audioId) ? t("audio.takesStrip.cleanedLabel") : t("audio.takesStrip.takeFallback"))
 
   // Inline rename (pencil → input; Enter/blur commits, Esc cancels).

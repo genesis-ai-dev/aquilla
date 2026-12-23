@@ -1061,4 +1061,16 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "lane, and org.orgSidebar.archived heads a date column. A participle that " +
     "agrees with its noun takes a different gender for a file than for a lane or " +
     "an evidence item.",
+  "agent.changeset.statusApproved":
+    "Status chip on a SET OF CHANGES the agent proposed, after a person approved " +
+    "it. autopilot.evidence.status.approved badges a piece of AI-gathered EVIDENCE. " +
+    "A participle that agrees with its noun differs between the two.",
+  "agentWorkspace.cellStatusEmpty":
+    "Status of a LINE with no translation yet, beside 'validated' and 'unvalidated'. " +
+    "audio.recordingModal.emptySource stands in for missing source text in the " +
+    "recording window. A status adjective agrees with 'line', the other with 'text'.",
+  "agent.changeset.statusExpired":
+    "Status chip on a SET OF CHANGES the agent proposed that nobody decided in " +
+    "time. onboarding.apiTokens.expiredBadge badges an API TOKEN. A participle that " +
+    "agrees with its noun differs between the two.",
 }

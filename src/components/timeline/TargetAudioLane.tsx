@@ -28,7 +28,7 @@ import { toast } from "@/components/ui/toast"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { Spinner } from "@/components/ui/spinner"
 import { useVoicingAs } from "@/lib/audio/voicing-as"
-import { MISSING_AUDIO_MESSAGE, useQueueStateValue } from "@/lib/audio/play-queue"
+import { useQueueStateValue } from "@/lib/audio/play-queue"
 import { SlotTooltipScope, TimelineSlotButton } from "./TimelineSlotButton"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { emptySlotFit } from "@/lib/timeline/empty-slot-fit"
@@ -65,7 +65,7 @@ import { useEditorActions } from "@/context/EditorActionsContext"
 import { missingTakeKey, sourceClipAudioForCell } from "@/lib/audio/track-audio"
 import { canCutAt } from "@/lib/audio/cut-take"
 import { pieceTrimLimitsMs } from "@/lib/sync/cell-audio-read-types"
-import { pieceNameIn, takeBaseLabel } from "@/lib/audio/take-groups"
+import { pieceNameIn, takeBaseLabel, takeDisplayName } from "@/lib/audio/take-groups"
 import { snapSpan, SNAP_THRESHOLD_PX } from "@/lib/timeline/snap"
 import { TRACK_BAR_CLASS, TRACK_CHIP_CLASS, TRACK_CHIP_PLAYING_CLASS, WAVE_LOOK, trackHueVars } from "@/lib/timeline/track-colors"
 import { isDenoisedAudioId } from "@/lib/audio/upload"
@@ -364,7 +364,7 @@ export interface TakeMenuActions {
    */
   lineVoice?(cellId: string): { action: "change" | "generate"; voiceName: string } | null
   applyLineVoice?(cellId: string): void
-  /** Ask for a new name; `current` is the take's own name, if it has one. */
+  /** Ask for a new name; `current` is the take's name as shown, if it has one. */
   rename?(cellId: string, audioId: string, current: string | null): void
   /** Delete this take, or this piece of a cut take. */
   remove?(cellId: string, audioId: string): void
@@ -1139,9 +1139,10 @@ function TargetAudioChip({
   const barH = nameBarPx(chipH)
   const hasBar = barH > 0
   const isPiece = (chip.item.pieceCount ?? 1) > 1
-  // A stored name is user data, never translated; the placeholder is.
+  // A name somebody typed is user data, never translated; the app's own
+  // "Take N" and the placeholder are.
   const takeName =
-    (isPiece ? takeBaseLabel(chipTake?.label) : chipTake?.label) ??
+    takeDisplayName(isPiece ? takeBaseLabel(chipTake?.label) : chipTake?.label, t) ??
     (isDenoisedAudioId(chip.item.audioId) ? t("audio.takesStrip.cleanedLabel") : t("audio.takesStrip.takeFallback"))
   const barName = isPiece
     ? t("editor.timeline.takePieceName", {
@@ -1193,7 +1194,7 @@ function TargetAudioChip({
           e.stopPropagation()
           // A piece is renamed on its own, from the name it is shown by
           // (decision 7) — the menu's call.
-          takeMenu.rename?.(cell.id, chip.item.audioId, (isPiece ? pieceNameIn(cell.attachments, chip.item.audioId) : chipTake?.label) ?? null)
+          takeMenu.rename?.(cell.id, chip.item.audioId, takeDisplayName(isPiece ? pieceNameIn(cell.attachments, chip.item.audioId) : chipTake?.label, t))
         }
       : undefined
   // The name's node, because a real double-click on it does NOT arrive there:
@@ -1274,12 +1275,17 @@ function TargetAudioChip({
       setPreviewing(true)
     }
   }
-  const kindTitle = chip.item.kind === "take" ? "Recorded take" : "Generated voice"
+  const kindTitle = t(chip.item.kind === "take" ? "workspace.targetAudioLane.recordedTake" : "editor.audioValidation.generatedTake")
   // SUB-53: audio-first says how the two compare instead of warning. Longer is
   // normal here; shorter is equally unremarkable.
   const lengthNote =
     freeRules && !geom.usingFallback
-      ? `${(span.end - span.start).toFixed(1)}s${chip.ratio != null ? ` — ${chip.ratio.toFixed(1)}× the original` : ""}`
+      ? chip.ratio != null
+        ? t("workspace.targetAudioLane.lengthVersusOriginal", {
+            sec: (span.end - span.start).toFixed(1),
+            ratio: chip.ratio.toFixed(1),
+          })
+        : t("workspace.targetAudioLane.length", { sec: (span.end - span.start).toFixed(1) })
       : null
   // Meeting note (2026-08-05): an overlap warns with the NUMBER, in red — how
   // much of this chip double-sounds — not just prose. Secondary notes keep
@@ -1332,7 +1338,7 @@ function TargetAudioChip({
     )
   }
   // Decision 2026-08-05: a definitively 404'd clip says so, in red.
-  if (missing) tipLines.push(<div key="missing" className="font-semibold text-red-600 dark:text-red-400">{MISSING_AUDIO_MESSAGE}</div>)
+  if (missing) tipLines.push(<div key="missing" className="font-semibold text-red-600 dark:text-red-400">{t("audio.error.clipMissing")}</div>)
   // SUB-48: never let a guessed width read as a measured one.
   if (geom.usingFallback) tipLines.push(<div key="fallback" className="text-muted-foreground">{t("audio.takesStrip.unknownLengthTooltip")}</div>)
   if (pendingSync) tipLines.push(<div key="saving" className="text-muted-foreground">{t("audio.takesStrip.pendingSyncTooltip")}</div>)
@@ -1734,7 +1740,7 @@ function TargetAudioChip({
               role="img"
               aria-label={
                 leftGlyph === "missing"
-                  ? MISSING_AUDIO_MESSAGE
+                  ? t("audio.error.clipMissing")
                   : leftGlyph === "syncFailed"
                     ? t("audio.takesStrip.syncFailedTooltip")
                     : leftGlyph === "loading"
@@ -2168,7 +2174,7 @@ function TargetAudioChip({
             // A piece is renamed on its own, from the name it is shown by
             // (decision 7).
             onClick={() => {
-              if (refused.rename == null) takeMenu.rename?.(cell.id, audioId, (isPiece ? pieceNameIn(cell.attachments, audioId) : chipTake?.label) ?? null)
+              if (refused.rename == null) takeMenu.rename?.(cell.id, audioId, takeDisplayName(isPiece ? pieceNameIn(cell.attachments, audioId) : chipTake?.label, t))
             }}
             {...refusedAria("rename", renameLabel)}
           >

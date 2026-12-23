@@ -514,10 +514,10 @@ export function MondaySetupWizard({
                 ok: true,
                 text:
                   res.itemsUpserted != null
-                    ? `Pushed ${res.itemsUpserted} item${res.itemsUpserted === 1 ? "" : "s"}.`
-                    : "Pushed this project's progress.",
+                    ? t("projectSettings.monday.wizardPushedItems", { count: res.itemsUpserted })
+                    : t("projectSettings.monday.wizardPushed"),
               }
-            : { ok: false, text: res.error ?? "The first push didn't go through." },
+            : { ok: false, text: res.error ?? t("projectSettings.monday.wizardPushFailed") },
         )
       } catch (e) {
         if (aliveRef.current) setPushNotice({ ok: false, text: errMsg(e) })
@@ -553,7 +553,7 @@ export function MondaySetupWizard({
   const title =
     stage === "done"
       ? pushNotice?.ok && linkWarnings.length === 0 && notAdded.length === 0
-        ? "Monday.com is set up"
+        ? t("projectSettings.monday.wizardDoneTitle")
         : t("projectSettings.monday.wizardDoneNeedsAttentionTitle")
       : stage === "board"
         ? t("projectSettings.monday.wizardBoardTitle")
@@ -561,7 +561,7 @@ export function MondaySetupWizard({
           ? t("projectSettings.monday.wizardColumnsTitle")
           : stage === "confirm"
             ? t("projectSettings.monday.wizardConfirmTitle")
-            : "Set up Monday.com with AI"
+            : t("projectSettings.monday.wizardIntroTitle")
   const perFile = granularity === "file"
 
   // AQU-2260: an account can hold hundreds of boards, so a search box; a
@@ -800,7 +800,7 @@ export function MondaySetupWizard({
         {stage === "done" && (
           <div className="space-y-3" data-testid="monday-wizard-done">
             <p className="text-sm">
-              {linkedBoardName ? `This project now syncs to ${linkedBoardName}.` : "This project now syncs to Monday."}{" "}
+              {linkedBoardName ? t("projectSettings.monday.wizardSyncsToBoard", { board: linkedBoardName }) : t("projectSettings.monday.wizardSyncs")}{" "}
               {t("projectSettings.monday.progressPushesAutomatically")}
             </p>
             {pushNotice && (
@@ -818,7 +818,7 @@ export function MondaySetupWizard({
                 )}
                 {pushNotice.ok
                   ? pushNotice.text
-                  : `Linked, but the first push failed: ${pushNotice.text} You can retry with Sync now.`}
+                  : t("projectSettings.monday.wizardLinkedPushFailed", { reason: pushNotice.text })}
               </p>
             )}
             {notAdded.length > 0 && (
@@ -878,7 +878,7 @@ export function MondaySetupWizard({
               </Button>
               <Button onClick={handleStart} disabled={!jwt}>
                 <Sparkles data-icon="inline-start" />
-                {orgConnected ? "Scan and propose" : "Connect and scan"}
+                {t(orgConnected ? "projectSettings.monday.wizardScan" : "projectSettings.monday.wizardConnectAndScan")}
               </Button>
             </>
           )}

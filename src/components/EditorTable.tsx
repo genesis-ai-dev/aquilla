@@ -788,7 +788,7 @@ function TranscribeStatusBadge({
   if (onRetry) {
     // Same label and same dismiss-then-run order as the Recording tab's badge,
     // so the two surfaces offer one action, not two that differ.
-    actions.push({ label: "Retry", primary: true, onClick: () => { dismiss(); onRetry() } })
+    actions.push({ label: t("common.retry"), primary: true, onClick: () => { dismiss(); onRetry() } })
   }
   return (
     <CellAiStatusPopover
@@ -10816,10 +10816,8 @@ function EditorRow({
                     const isUnsupported = unsupportedReason !== null
                     const micTooltip = micDenied
                       ? t("editor.audio.micBlockedTooltip")
-                      : isUnsupported
-                        // Browser-capability diagnostic from outside any component:
-                        // stays English (AQU-510).
-                        ? `Recording unavailable — ${unsupportedReason}`
+                      : unsupportedReason
+                        ? t(unsupportedReason)
                         : t("editor.audio.record")
                     return (
                       <div ref={micHelpAnchorRef} className="relative">

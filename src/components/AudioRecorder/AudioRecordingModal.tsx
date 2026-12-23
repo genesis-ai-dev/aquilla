@@ -34,7 +34,7 @@ import {
 import type { TimelineTrack } from "@/lib/timeline/tracks"
 import { DEFAULT_TARGET_TRACK_ID } from "@/lib/timeline/track-slots"
 import { slotSelections, type AudioAttachmentOut, type CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
-import { groupSelection, groupTakesByTrack, listedTakeCount as countListedTakes, piecesOf, splitTakeName } from "@/lib/audio/take-groups"
+import { groupSelection, groupTakesByTrack, listedTakeCount as countListedTakes, piecesOf, splitTakeName, takeDisplayName } from "@/lib/audio/take-groups"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { composeTakeWindow, defaultTakeWindow } from "@/lib/audio/take-margins"
 import { keptLengthSec } from "@/lib/audio/trim-edit"
@@ -80,7 +80,7 @@ import {
 import { SegmentTabs } from "@/components/ui/tabs"
 import { setRecordingFormatPref, useRecordingFormatPref } from "@/lib/store/recording-format-pref"
 import { useFileAudioAttachments } from "@/hooks/useFileAudioAttachments"
-import { ACCEPT, OFFLINE_MESSAGE, attachAudioFileToCell, validateAudioFile } from "@/lib/audio/attach-file"
+import { ACCEPT, attachAudioFileToCell, validateAudioFile } from "@/lib/audio/attach-file"
 import { bornTakePlace, recordedTakePlaceMs } from "@/lib/audio/new-take-place"
 import { playingInSlot, recordTakeAdded } from "@/lib/history/take-steps"
 import { recordingLimitsFor } from "@/lib/audio/recording-limits"
@@ -1159,7 +1159,7 @@ export function AudioRecordingModal({
         },
       })
     })
-  }, [beepEnabled, countdownStep, countdown, recorder, session?.jwt, online, stayOnThisLine])
+  }, [beepEnabled, countdownStep, countdown, recorder, session?.jwt, online, stayOnThisLine, offlineMessage, t])
 
   const stopRecording = useCallback(() => {
     recorder.stop()
@@ -1240,11 +1240,10 @@ export function AudioRecordingModal({
       // the operator has already given the performance. Thrown, so it lands in
       // the catch below and bounces back to the PREVIEW with the take intact.
       if (blob.size > MAX_AUDIO_UPLOAD_BYTES) {
-        throw new Error(
-          `This take is ${Math.round(blob.size / (1024 * 1024))} MB, over the ` +
-          `${Math.round(MAX_AUDIO_UPLOAD_BYTES / (1024 * 1024))} MB upload limit. ` +
-          "Record a shorter take, or switch the format to compressed.",
-        )
+        throw new Error(t("audio.recordingModal.takeTooLarge", {
+          size: Math.round(blob.size / (1024 * 1024)),
+          limit: Math.round(MAX_AUDIO_UPLOAD_BYTES / (1024 * 1024)),
+        }))
       }
       // SUB-48: the recorder already TIMED this take — use that, never a probe.
       // Chrome writes no duration header into MediaRecorder webm, so probing
@@ -1480,7 +1479,7 @@ export function AudioRecordingModal({
       // The take is real now. Tell the workspace, so a line that has only ever
       // held audio gets the target row that makes it countable and validatable.
       onTakeSaved?.(activeCell.id, savedTakeId)
-      returnToReady(`${takeLabel} saved`)
+      returnToReady(t("audio.recordingModal.takeSaved", { take: takeDisplayName(takeLabel, t) ?? takeLabel }))
       // Fire Whisper transcription in the background — user gets karaoke as
       // soon as the model is ready; doesn't block the auto-advance.
       const fullAudioId = `${result.audioId}.${result.ext}`
@@ -1556,7 +1555,7 @@ export function AudioRecordingModal({
       // that struck mid-upload retries with the SAME take after reconnect.
       setPhase(recorder.state.kind === "stopped" ? "preview" : "error")
     }
-  }, [recorder.state, online, session, activeCell, project.id, project.lanes, project.files, filmOwnerId, username, recordingTakes, scheduleAutoAdvance, returnToReady, laneTag, previewTrim, audioEntry, targetSlot])
+  }, [recorder.state, online, session, activeCell, project.id, project.lanes, project.files, filmOwnerId, username, recordingTakes, scheduleAutoAdvance, returnToReady, laneTag, previewTrim, audioEntry, targetSlot, offlineMessage, t])
 
   // Attach an existing FILE as a take, through this dialog's phase machine.
   //
@@ -1604,7 +1603,7 @@ export function AudioRecordingModal({
         place: bornTakePlace(activeCell),
       })
       onTakeSaved?.(activeCell.id, attached.audioId)
-      returnToReady(`${label} added`)
+      returnToReady(t("audio.recordingModal.takeAdded", { take: takeDisplayName(label, t) ?? label }))
       // AQU-1216: the upload path STOPS here — it does not inherit the recorded
       // take's auto-advance. A performance ends when you save it, so moving on
       // is the next thing you meant; a picked file arrives with no such moment,
@@ -1627,7 +1626,7 @@ export function AudioRecordingModal({
     // transitively and the callback was rebuilt whenever it changed. Named
     // explicitly anyway, because that chain is two hops of coincidence away
     // from someone decoupling the takes list from the track.
-  }, [activeCell, session, project.id, username, recordingTakes, targetSlot, onTakeSaved, returnToReady, laneTag, takesDrawerOpen, audioEntry])
+  }, [activeCell, session, project.id, username, recordingTakes, targetSlot, onTakeSaved, returnToReady, laneTag, takesDrawerOpen, audioEntry, t])
 
   const uploadInputRef = useRef<HTMLInputElement | null>(null)
   const onUploadInputChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
@@ -2387,10 +2386,10 @@ export function AudioRecordingModal({
                 {targetSec != null && <DurationBar elapsedMs={Math.round(previewLenSec * 1000)} targetSec={targetSec} />}
                 {!online && (
                   <p data-testid="rec-offline-notice" className="text-xs font-medium text-amber-500">
-                    {OFFLINE_MESSAGE}
+                    {offlineMessage}
                   </p>
                 )}
-                {online && errorMessage != null && errorMessage !== OFFLINE_MESSAGE && (
+                {online && errorMessage != null && errorMessage !== offlineMessage && (
                   <p data-testid="rec-save-error" className="text-xs font-medium text-destructive">
                     {t("audio.recordingModal.saveFailedNotice", { error: errorMessage })}
                   </p>
@@ -2422,7 +2421,7 @@ export function AudioRecordingModal({
                   <div data-testid="rec-ready-take" className="space-y-1">
                     <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                       {t("audio.recordingModal.readyTakeCaption", {
-                        label: (readySplit ? splitTakeName(readySplit) : readyAtt.label) ?? t("audio.takesStrip.takeFallback"),
+                        label: takeDisplayName(readySplit ? splitTakeName(readySplit) : readyAtt.label, t) ?? t("audio.takesStrip.takeFallback"),
                         // Tenths rounded DOWN, as the target bar below
                         // prints them — the two must never disagree, nor
                         // with the Recording tab (take-length.ts).
@@ -2502,7 +2501,7 @@ export function AudioRecordingModal({
                 </Button>
                 {/* Its words and its key are on it: no hover. Offline, why it
                     is greyed out opens on a click (AQU-2260). */}
-                <AppTooltip content={online ? null : OFFLINE_MESSAGE} disabledTriggerClassName="flex-1">
+                <AppTooltip content={online ? null : offlineMessage} disabledTriggerClassName="flex-1">
                   <Button
                     data-testid="rec-save"
                     disabled={!online}
@@ -2531,7 +2530,7 @@ export function AudioRecordingModal({
                 {t("common.cancel")} <span className="ml-1.5 opacity-60">· ESC</span>
               </Button>
             ) : (
-              <AppTooltip content={online ? null : OFFLINE_MESSAGE} disabledTriggerClassName="w-full">
+              <AppTooltip content={online ? null : offlineMessage} disabledTriggerClassName="w-full">
                 <Button
                   data-testid="rec-start"
                   disabled={!online || displayPhase === "uploading"}
@@ -2555,7 +2554,7 @@ export function AudioRecordingModal({
                     beside Upload, reading the words shown above (the line's
                     own, else its linked subtitle's). Online only, like Upload. */}
                 {generateVoice && activeCell && (
-                  <AppTooltip content={online ? generateError : OFFLINE_MESSAGE} disabledTriggerClassName="min-w-0 flex-1">
+                  <AppTooltip content={online ? generateError : offlineMessage} disabledTriggerClassName="min-w-0 flex-1">
                     <Button
                       variant="outline"
                       size="sm"
@@ -2593,7 +2592,7 @@ export function AudioRecordingModal({
                   // the accessible name and the click.
                   tabIndex={-1}
                 />
-                <AppTooltip content={online ? null : OFFLINE_MESSAGE} disabledTriggerClassName="min-w-0 flex-1">
+                <AppTooltip content={online ? null : offlineMessage} disabledTriggerClassName="min-w-0 flex-1">
                   <Button
                     variant="outline"
                     size="sm"

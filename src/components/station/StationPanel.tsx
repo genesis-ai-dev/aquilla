@@ -15,6 +15,7 @@ import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { castNameOf } from "@/lib/audio/voices"
 import { historyView, subscribeHistory, undoLast, undoStepById } from "@/lib/history/history"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { takeDisplayName } from "@/lib/audio/take-groups"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { audioIdSeededWith } from "@/lib/audio/upload"
@@ -327,7 +328,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
         if (!data) return
         void audioCachePutBlob(cacheId, ext, file)
         const pcm = putStationPcm(cacheId, data)
-        edRef.current.insertAudio(cacheId, pcm, { kind: "file", cacheId, ext, label: t("editor.station.fileLabel", { name }) })
+        edRef.current.insertAudio(cacheId, pcm, { kind: "file", cacheId, ext, label: stripBidiIsolates(t("editor.station.fileLabel", { name })) })
       })
       .catch(() => setMessage(t("editor.station.notAudio", { name: file.name })))
   }

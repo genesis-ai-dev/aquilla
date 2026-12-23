@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { RichMessage } from "@/lib/i18n/RichMessage"
 
@@ -33,7 +34,7 @@ export function ImportResultPanel({ importedCount, skipped, onDismiss, error }: 
 
   async function handleCopy() {
     try {
-      await navigator.clipboard.writeText(reportText)
+      await navigator.clipboard.writeText(stripBidiIsolates(reportText))
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {

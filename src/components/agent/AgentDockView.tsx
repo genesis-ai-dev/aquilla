@@ -15,6 +15,7 @@ import { Bot, CheckIcon, CopyIcon, Paperclip, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { Spinner } from "@/components/ui/spinner"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { ChatComposer, type ChatComposerHandle, type SuggestedAction } from "@/components/chat/ChatComposer"
 import { InputGroupButton } from "@/components/ui/input-group"
@@ -213,7 +214,7 @@ function ScopedAgentDockView({
   const chooseFile = useCallback(
     (runLocalId: string, candidate: FileCandidate) => {
       if (!jwt || state.isStreaming || runLocalId !== latestRunId) return
-      const text = t("agent.run.useFileMessage", { name: candidate.name })
+      const text = stripBidiIsolates(t("agent.run.useFileMessage", { name: candidate.name }))
       const translatorProfile = profileForPrompt(getTranslatorProfile())
       send({
         wire: text,

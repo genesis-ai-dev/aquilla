@@ -167,6 +167,19 @@ async function runWithPacker(
       ? { ...args.options, lanes: args.options.lanes.filter((lane) => selection.lanes!.includes(lane)) }
       : args.options
     throwIfAborted()
+    // None of the ticked languages is one this project has: its files would come
+    // out with no translation in them, so say so instead of writing them.
+    if (selection.lanes && selection.lanes.length > 0 && options.lanes.length === 0) {
+      reports.push({
+        projectId: selection.projectId,
+        projectName: selection.projectName,
+        freshnessKey: "",
+        fromCache: false,
+        files: [],
+        errors: ["none of the chosen languages is in this project, so nothing was exported from it"],
+      })
+      continue
+    }
     progress({ phase: "preparing", projectName: selection.projectName, projectIndex: i, done: 0, total: 0 })
     const projectSlug = claimSlug(selection.projectName)
 

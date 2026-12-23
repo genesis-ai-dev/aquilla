@@ -1777,7 +1777,9 @@ export function ProjectOverview() {
   }
 
   // Language pair label, e.g. "Greek → Bambara". Arrow is wrapped so it
-  // visually mirrors under RTL instead of pointing away from the target.
+  // visually mirrors under RTL instead of pointing away from the target, and
+  // each name is isolated, or two Latin names keep their left-to-right order
+  // around the mirrored arrow and the pair reads backwards.
   // AQU-1977: both sides come off the lane rows (AQU-1593). The project-level
   // keys are retired — empty on a project made since AQU-1594, a stale
   // snapshot on an older one — so the pair read nothing or an old language.
@@ -1792,7 +1794,7 @@ export function ProjectOverview() {
   const languagePair =
     sourceLanguageLabel && targetLanguageLabel ? (
       <>
-        {sourceLanguageLabel} <span className="inline-block rtl:-scale-x-100">→</span> {targetLanguageLabel}
+        <bdi>{sourceLanguageLabel}</bdi> <span className="inline-block rtl:-scale-x-100">→</span> <bdi>{targetLanguageLabel}</bdi>
       </>
     ) : (
       targetLanguageLabel ?? sourceLanguageLabel ?? null

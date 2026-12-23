@@ -3303,9 +3303,12 @@ describe("plan board on the overview", () => {
     fetchProjectPlan.mockResolvedValue({ projectId: "p1", lane: "Spanish", validationCount: 1, revision: 1, units: [] })
     renderOverview()
     // The arrow is its own span (it mirrors under RTL), so match the whole line.
-    expect(await screen.findByText((_, el) =>
+    const pair = await screen.findByText((_, el) =>
       el?.tagName === "P" && /^English\s*→\s*Spanish$/.test(el.textContent?.trim() ?? ""),
-    )).toBeInTheDocument()
+    )
+    // Without isolation the names stay left to right around the mirrored
+    // arrow, and an Arabic reader sees the pair backwards.
+    expect([...pair.querySelectorAll("bdi")].map((el) => el.textContent)).toEqual(["English", "Spanish"])
   })
 
   it("summarises how many units are done without naming the unit", async () => {

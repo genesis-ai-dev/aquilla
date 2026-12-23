@@ -1,9 +1,41 @@
 # Seed Bible publishing
 
-Apply migration `0234_published_bible_review.sql` before deploying the sync
-worker. Deploy the worker before the web client. Existing links keep their
+Apply migrations `0234_published_bible_review.sql` and
+`0242_published_approved_licence.sql` before deploying the sync worker. Deploy the worker before the web client. Existing links keep their
 original file until a publisher confirms the upgrade. Keep
 `PUBLISHED_BIBLES_ENABLED` and the project switch on for public access.
+
+## Approved verses, AI text and licenses
+
+The create form limits a new link to approved verses unless the publisher
+unticks it. API callers that omit `approvedOnly` get every verse, as before,
+and links made before migration 0242 are unchanged. A verse counts as approved
+when it has the number of approvals the project asks for. An edit takes the
+verse out of the link until it is approved again. If one line of a verse is
+not approved or not translated yet, the whole verse is left out. Headings,
+notes and blank source lines do not hold a verse back.
+
+`licenseNotice` says "Includes AI text that no person has reviewed." on any
+link, old or new, whose files hold such text. Text saved through the Agent API
+counts as AI text unless it is marked as an imported translation, and an approval cast through the Agent API does not count
+as a person's review. The notice covers the whole link, so it can also come
+from an AI heading or introduction in one of its files.
+
+The notice needs a scan of the whole link. Each worker isolate keeps the
+answer for a link for at most 60 seconds from the start of the scan, and
+chapter requests reuse it. A new edit or approval in a served file changes the
+file's revision, so the next chapter request scans again at once. Only a
+change that moves no revision can be missed for those 60 seconds. The Agent
+API mark is not one: it is written in the same transaction as the text or
+approval. The catalog and book list always scan, and refresh the kept answer in
+their isolate. A failed scan is not kept, and the request fails rather than
+leaving the notice out.
+
+The license is one of the choices in `src/lib/published/licences.ts`, or not
+stated. A link with none stated leaves `licenseUrl` blank.
+
+Do not roll the sync worker back past this version while approved-only links
+exist. The older worker ignores the setting and serves unapproved verses.
 
 ## What the counters measure
 

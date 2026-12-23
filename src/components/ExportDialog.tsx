@@ -26,7 +26,7 @@ import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, typ
 import { flushSync } from "react-dom"
 import { Download, AlertTriangle, CheckCircle2, ChevronRight } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
-import { formatNumber } from "@/lib/i18n/format"
+import { formatNumber, useFormat } from "@/lib/i18n/format"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -709,6 +709,7 @@ export function ExportDialog({
   const downloadBlob = useCallback((blob: Blob, filename: string) => downloadExportBlob(blob, filename, analytics), [analytics])
   const { locale } = useI18n()
   const t = useT()
+  const fmt = useFormat()
   // The file's own format is the default export — "give me my file back".
   // Types without a 1:1 native exporter (ebible, obs, audio, video, sdbh, …)
   // have no primary download; the format list opens instead.
@@ -1409,8 +1410,8 @@ export function ExportDialog({
           kind: "busy",
           msg: t("importExport.upload.aligningIdmlStyles", {
             fileName,
-            count: done.toLocaleString(),
-            total: total.toLocaleString(),
+            count: fmt.count(done),
+            total: fmt.count(total),
           }),
         }),
       })
@@ -1426,8 +1427,8 @@ export function ExportDialog({
               ? t("importExport.dialog.placedIdmlTranslations", { fileName, count: result.drafts })
               : t("importExport.dialog.placedIdmlTranslationsMixed", {
                   fileName,
-                  kept: result.keptValidated.toLocaleString(),
-                  drafts: result.drafts.toLocaleString(),
+                  kept: fmt.count(result.keptValidated),
+                  drafts: fmt.count(result.drafts),
                 }),
       })
     } catch (error) {

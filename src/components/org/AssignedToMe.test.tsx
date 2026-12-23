@@ -217,7 +217,7 @@ describe("AssignedToMe", () => {
     expect(screen.getByText("4/10 cells · 40%")).toBeInTheDocument()
     expect(screen.getByText("5/5 cells · 100%")).toBeInTheDocument()
     // Deadline DateTooltip: month + day, year only when it isn't this year.
-    expect(screen.getByText(fmtDeadlineDate("2026-06-30"))).toBeInTheDocument()
+    expect(screen.getByText(fmtDeadlineDate("2026-06-30", undefined, "en"))).toBeInTheDocument()
     expect(mockGetMy).toHaveBeenCalledWith("jwt", 1)
   })
 

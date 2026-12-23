@@ -71,17 +71,12 @@
   },
   "src/components/org/OrgHome.tsx": {
     "i18n/no-unkeyed-string": {
-      "count": 2
+      "count": 1
     }
   },
   "src/components/org/OrgMembersTable.tsx": {
     "i18n/no-unkeyed-string": {
       "count": 2
-    }
-  },
-  "src/components/org/OrgOverview.tsx": {
-    "i18n/no-unkeyed-string": {
-      "count": 1
     }
   },
   "src/components/org/ProjectOverview.tsx": {

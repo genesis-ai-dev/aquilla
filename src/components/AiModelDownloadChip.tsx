@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react"
 import { toast } from "@/components/ui/toast"
 import { prefetchAiModels, useModelStatus, type ModelId, type ModelPrefetchStatus } from "@/lib/audio/prefetch"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { cn } from "@/lib/utils"
 
 const DOWNLOAD_TOAST_ID = "ai-model-download"
@@ -24,13 +25,14 @@ function percent(loaded: number, total: number): number | null {
 /** One bar per model. It stays neutral while bytes are still coming, and turns green once that download has finished. */
 function ModelLoadBar({ label, pct, complete }: { label: string; pct: number | null; complete: boolean }) {
   const t = useT()
+  const format = useFormat()
   const known = pct != null
   const done = complete || pct === 100
   return (
     <li className="space-y-0.5">
       <div className="flex items-center justify-between text-xs text-muted-foreground">
         <span>{label}</span>
-        <span className="tabular-nums">{known ? `${pct}%` : t("workspace.aiModelToast.starting")}</span>
+        <span className="tabular-nums">{known ? format.percent(pct / 100) : t("workspace.aiModelToast.starting")}</span>
       </div>
       <div
         role="progressbar"

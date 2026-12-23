@@ -47,6 +47,7 @@ import type { CellData } from "@/hooks/useCells"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import { useAudioRecorder } from "@/hooks/useAudioRecorder"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useMediaPictureUrl } from "@/hooks/useMediaPictureUrl"
 import { useOnline } from "@/hooks/useOnline"
@@ -436,6 +437,7 @@ export function AudioRecordingModal({
   deliversAudioOnly = false, onGenerate,
 }: Props) {
   const t = useT()
+  const fmt = useFormat()
   // Sam's decision (hidden lines on the timeline): Next, Previous, the
   // line count and the step on after a take all walk past a hidden line. The
   // line the recorder is open on stays, hidden or not, so it can still show.
@@ -2019,12 +2021,12 @@ export function AudioRecordingModal({
                     ? t("audio.recordingModal.lineCounterVeryShort", {
                         index: activeIndex + 1,
                         total: cells.length,
-                        seconds: targetSec.toFixed(2),
+                        seconds: fmt.number(targetSec, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
                       })
                     : t("audio.recordingModal.lineCounterWindow", {
                         index: activeIndex + 1,
                         total: cells.length,
-                        seconds: targetSec.toFixed(2),
+                        seconds: fmt.number(targetSec, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
                       })}
               </span>
               </NoteOnClick>

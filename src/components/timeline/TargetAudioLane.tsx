@@ -85,6 +85,7 @@ import type { TimelineLayout } from "@/lib/timeline/layout"
 import type { ProgrammeSlot } from "@/lib/timeline/programme"
 import type { CellData } from "@/hooks/useCells"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { takeBadgeState } from "@/components/cell/audio-validation-state"
 import { chipPlaylineClass } from "@/components/audio/chip-classes"
 import type { TakeVoiceNote } from "@/lib/audio/take-voice"
@@ -92,6 +93,8 @@ import type { TakeMenuRefusals } from "./take-menu-refusals"
 import { MenuItemBody } from "@/components/ui/menu-item-body"
 import { dragSlopPx } from "@/lib/timeline/drag-slop"
 import { useStationSaving } from "@/lib/station/saving"
+
+const ONE_DECIMAL = { minimumFractionDigits: 1, maximumFractionDigits: 1 }
 
 /** AQU-2235: a glyph in the name bar's right end — record, ⋯, play. No
  *  button is drawn around it (board 54); the bar's height is its target. */
@@ -522,6 +525,7 @@ function TargetAudioChip({
   currentUsername?: string
 }) {
   const t = useT()
+  const format = useFormat()
   const originPx = useTimelineOriginPx()
   const { cell } = chip.item
   // Read here rather than handed down: the line being waited on changes as
@@ -1282,10 +1286,10 @@ function TargetAudioChip({
     freeRules && !geom.usingFallback
       ? chip.ratio != null
         ? t("workspace.targetAudioLane.lengthVersusOriginal", {
-            sec: (span.end - span.start).toFixed(1),
-            ratio: chip.ratio.toFixed(1),
+            sec: format.number(span.end - span.start, ONE_DECIMAL),
+            ratio: format.number(chip.ratio, ONE_DECIMAL),
           })
-        : t("workspace.targetAudioLane.length", { sec: (span.end - span.start).toFixed(1) })
+        : t("workspace.targetAudioLane.length", { sec: format.number(span.end - span.start, ONE_DECIMAL) })
       : null
   // Meeting note (2026-08-05): an overlap warns with the NUMBER, in red — how
   // much of this chip double-sounds — not just prose. Secondary notes keep
@@ -1300,7 +1304,7 @@ function TargetAudioChip({
               data-testid={`tl-target-${testKey}-tip-overlap`}
               className="font-semibold tabular-nums"
             >
-              −{tailOverlapSec.toFixed(1)}s{" "}
+              −{format.duration(tailOverlapSec, "second", ONE_DECIMAL)}{" "}
             </span>
           )}
           <span className="opacity-90">{t("workspace.targetAudioLane.overlapsNext")}</span>
@@ -1315,7 +1319,7 @@ function TargetAudioChip({
               data-testid={`tl-target-${testKey}-tip-overlap-head`}
               className="font-semibold tabular-nums"
             >
-              −{headOverlapSec.toFixed(1)}s{" "}
+              −{format.duration(headOverlapSec, "second", ONE_DECIMAL)}{" "}
             </span>
           )}
           <span className="opacity-90">{t("workspace.targetAudioLane.overlapsPrevious")}</span>
@@ -1323,7 +1327,7 @@ function TargetAudioChip({
       )
     }
   } else if (overflow === "soft") {
-    tipLines.push(<div key="soft">{t("workspace.targetAudioLane.runsPastSectionTooltip", { sec: overflowSec.toFixed(1) })}</div>)
+    tipLines.push(<div key="soft">{t("workspace.targetAudioLane.runsPastSectionTooltip", { sec: format.number(overflowSec, ONE_DECIMAL) })}</div>)
   } else {
     tipLines.push(<div key="kind">{lengthNote ? `${kindTitle} · ${lengthNote}` : kindTitle}</div>)
   }

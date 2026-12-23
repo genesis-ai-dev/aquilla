@@ -282,7 +282,7 @@ export function LocalFolderSyncCard({
           <p className="text-xs text-muted-foreground">
             {t("importExport.localFolder.filesTracked", { count: mappedCount })}
             {link.lastSyncAt
-              ? ` · ${t("importExport.localFolder.lastSynced", { time: new Date(link.lastSyncAt).toLocaleTimeString() })}`
+              ? ` · ${t("importExport.localFolder.lastSynced", { time: format.time(link.lastSyncAt, { timeStyle: "medium" }) })}`
               : ""}
           </p>
         </div>

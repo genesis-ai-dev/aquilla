@@ -25,6 +25,7 @@ import type { CellData } from "@/hooks/useCells"
 import type { CameraState } from "@/lib/sync/cells-read-types"
 import type { PairingReadout } from "@/lib/dub/reference-lane"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat, type LocaleFormatters } from "@/lib/i18n/format"
 import {
   TranscribeSelectionControls,
   type TranscribeSelectionControlsProps,
@@ -82,11 +83,13 @@ export interface TimelineChipStripProps {
   pairing?: PairingReadout | null
 }
 
+const ONE_DECIMAL = { minimumFractionDigits: 1, maximumFractionDigits: 1 }
+
 /** One-decimal, explicitly signed seconds (− is the typographic minus so the
  *  readouts match the rest of the strip). */
-function signedSec(sec: number): string {
+function signedSec(format: LocaleFormatters, sec: number): string {
   const tenths = Math.round(sec * 10) / 10
-  return `${tenths < 0 ? "−" : "+"}${Math.abs(tenths).toFixed(1)}s`
+  return `${tenths < 0 ? "−" : "+"}${format.duration(Math.abs(tenths), "second", ONE_DECIMAL)}`
 }
 
 function Pill({ children }: { children: React.ReactNode }) {
@@ -130,6 +133,7 @@ function StripNavSlot() {
  */
 export function TimelineTimingRow({ cell, chipStats, audioMissing, pairing }: TimelineChipStripProps) {
   const t = useT()
+  const format = useFormat()
   const start = cell?.startTime ?? 0
   const end = cell?.endTime ?? start
 
@@ -152,14 +156,14 @@ export function TimelineTimingRow({ cell, chipStats, audioMissing, pairing }: Ti
             {chipStats.srcDurationSec != null && (
               <Pill>
                 <span data-testid="tl-detail-src-duration" className="font-mono tabular-nums">
-                  {t("workspace.chipStrip.sourceLabel")} {chipStats.srcDurationSec.toFixed(1)}s
+                  {t("workspace.chipStrip.sourceLabel")} {format.duration(chipStats.srcDurationSec, "second", ONE_DECIMAL)}
                 </span>
               </Pill>
             )}
             {chipStats.tgtDurationSec != null && (
               <Pill>
                 <span data-testid="tl-detail-tgt-duration" className="font-mono tabular-nums">
-                  {t("workspace.chipStrip.targetLabel")} {chipStats.tgtDurationSec.toFixed(1)}s
+                  {t("workspace.chipStrip.targetLabel")} {format.duration(chipStats.tgtDurationSec, "second", ONE_DECIMAL)}
                 </span>
               </Pill>
             )}
@@ -201,7 +205,7 @@ export function TimelineTimingRow({ cell, chipStats, audioMissing, pairing }: Ti
                   at this size the dot read as part of the numbers (Sam,
                   2026-08-21). */}
               {" | "}
-              {(end - start).toFixed(1)}s
+              {format.duration(end - start, "second", ONE_DECIMAL)}
             </span>
           </Pill>
         )}
@@ -220,7 +224,7 @@ export function TimelineTimingRow({ cell, chipStats, audioMissing, pairing }: Ti
                   {" · "}
                 </span>
               )}
-              <span data-testid="tl-detail-duration">{chipStats.durationSec.toFixed(1)}s</span>
+              <span data-testid="tl-detail-duration">{format.duration(chipStats.durationSec, "second", ONE_DECIMAL)}</span>
             </span>
           </Pill>
         )}
@@ -235,10 +239,10 @@ export function TimelineTimingRow({ cell, chipStats, audioMissing, pairing }: Ti
             // (2026-08-08).
             const parts = [
               chipStats.startDiffSec != null
-                ? t("workspace.chipStrip.diffStartDetail", { value: signedSec(chipStats.startDiffSec) })
+                ? t("workspace.chipStrip.diffStartDetail", { value: signedSec(format, chipStats.startDiffSec) })
                 : null,
               chipStats.endDiffSec != null
-                ? t("workspace.chipStrip.diffEndDetail", { value: signedSec(chipStats.endDiffSec) })
+                ? t("workspace.chipStrip.diffEndDetail", { value: signedSec(format, chipStats.endDiffSec) })
                 : null,
             ].filter((part): part is string => part !== null)
             return (
@@ -253,7 +257,7 @@ export function TimelineTimingRow({ cell, chipStats, audioMissing, pairing }: Ti
                   }
                 >
                   <span data-testid="tl-detail-diff" className="font-mono tabular-nums">
-                    {t("workspace.chipStrip.diffLabel")} {signedSec(chipStats.durationDiffSec)}
+                    {t("workspace.chipStrip.diffLabel")} {signedSec(format, chipStats.durationDiffSec)}
                   </span>
                 </NoteOnClick>
               </Pill>
@@ -275,7 +279,7 @@ export function TimelineTimingRow({ cell, chipStats, audioMissing, pairing }: Ti
                     data-testid="tl-detail-overlap-start"
                     className="font-mono tabular-nums font-semibold text-red-600 dark:text-red-400"
                   >
-                    {t("workspace.chipStrip.startOverlapValue", { sec: chipStats.headOverlapSec.toFixed(1) })}
+                    {t("workspace.chipStrip.startOverlapValue", { sec: format.number(chipStats.headOverlapSec, ONE_DECIMAL) })}
                   </span>
                 </NoteOnClick>
               </Pill>
@@ -285,7 +289,7 @@ export function TimelineTimingRow({ cell, chipStats, audioMissing, pairing }: Ti
                     data-testid="tl-detail-overlap-end"
                     className="font-mono tabular-nums font-semibold text-red-600 dark:text-red-400"
                   >
-                    {t("workspace.chipStrip.endOverlapValue", { sec: chipStats.tailOverlapSec.toFixed(1) })}
+                    {t("workspace.chipStrip.endOverlapValue", { sec: format.number(chipStats.tailOverlapSec, ONE_DECIMAL) })}
                   </span>
                 </NoteOnClick>
               </Pill>
@@ -301,7 +305,7 @@ export function TimelineTimingRow({ cell, chipStats, audioMissing, pairing }: Ti
                   className="font-mono tabular-nums font-semibold text-red-600 dark:text-red-400"
                 >
                   {t("workspace.chipStrip.overlapValue", {
-                    sec: (chipStats.headOverlapSec ?? chipStats.tailOverlapSec ?? 0).toFixed(1),
+                    sec: format.number(chipStats.headOverlapSec ?? chipStats.tailOverlapSec ?? 0, ONE_DECIMAL),
                   })}
                 </span>
               </NoteOnClick>

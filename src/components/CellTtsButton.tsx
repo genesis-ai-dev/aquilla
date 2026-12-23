@@ -14,6 +14,7 @@ import { AppTooltip } from "@/components/ui/tooltip"
 import { InfoNote } from "@/components/ui/info-note"
 import { toast } from "@/components/ui/toast"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { cn } from "@/lib/utils"
 import { synthesizeForCell, setTtsStatus, ttsStatusKey, useTtsStatus } from "@/lib/audio/tts"
 import { generateAndAttachCellVoice } from "@/lib/audio/generate-voice"
@@ -163,6 +164,7 @@ export function CellTtsButton({
   playOnly,
 }: Props) {
   const t = useT()
+  const format = useFormat()
   const trimmed = text.trim()
   const statusKey = ttsStatusKey(cellId)
   const status = useTtsStatus(statusKey)
@@ -512,7 +514,7 @@ export function CellTtsButton({
        isPlaying ? <Pause /> :
        <Volume2 />}
       {isLoadingModel && pct != null && (
-        <span className="tabular-nums text-[9px] font-medium leading-none">{pct}%</span>
+        <span className="tabular-nums text-[9px] font-medium leading-none">{format.percent(pct / 100)}</span>
       )}
     </Button>
   )

@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { formatTime } from "@/lib/i18n/format"
 import { AGENT_PERSONAS } from "@/lib/agent/personas"
 import type { AgentRunUi } from "@/lib/agent/run-state"
 import type { TeamChannelItem, TeamDispatchItem } from "@/lib/agent/team-channel"
@@ -71,7 +72,7 @@ export function TeamChannel({
         {items.map((item) => {
           if (item.kind === "dispatch") {
             const title = titleFor(item)
-            const time = new Date(item.at).toLocaleTimeString(locale, {
+            const time = formatTime(item.at, locale, {
               hour: "2-digit",
               minute: "2-digit",
             })

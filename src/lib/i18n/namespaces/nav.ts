@@ -270,7 +270,7 @@ export const nav = defineNamespace({
     "nav.workspaceActions.deleteFile.description":
       "Move \"{name}\" to Recently deleted? Cells and audio are kept for 30 days. " +
       "You can restore the file or permanently delete it from \"Recently deleted\" " +
-      "in the sidebar's More menu.",
+      "in the sidebar.",
     "nav.workspaceActions.deleteFile.confirmLabel": "Move to Recently deleted",
 
     // -- ProjectWorkspace: fileMenuItems (chapter-row "File options" ⋯ menu) --

@@ -32,6 +32,7 @@
 import { bytesRangeReader, planMp3Chunks } from "./mp3-chunks"
 import { DECODE_BUDGET_BYTES, fitsDecodeBudget, isTouchDevice, sniffAudioShape, TOUCH_DECODE_BUDGET_BYTES, typicalBitsPerSecond } from "./decode-budget"
 import { t } from "@/lib/i18n/standalone"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 /** Rate the PCM comes back at — Whisper's, and what `shared-clip-pcm.ts` holds. */
 export const WHISPER_SAMPLE_RATE = 16_000
@@ -121,7 +122,7 @@ export async function decodeSharedClipPcm(
 }
 
 /** AQU-2835: a recording too long to decode whole in this device's memory. */
-export class DecodeTooLargeError extends Error {
+export class DecodeTooLargeError extends LocalizedError {
   constructor() {
     super(t("editor.transcribe.tooLongForDevice"))
     this.name = "DecodeTooLargeError"

@@ -18,6 +18,7 @@ import { bidiIsolate } from "@/lib/i18n/format"
 import type { AnalysisReport } from "@/lib/analysis/report"
 import { runAnalysis, type AnalyzableFile, type RunAnalysisProgress } from "@/lib/analysis/run-analysis"
 import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 import { useFormat } from "@/lib/i18n/format"
 
 export interface AnalysisReportDialogProps {
@@ -105,7 +106,7 @@ export function AnalysisReportDialog({
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorText(err))
       })
       .finally(() => {
         if (!controller.signal.aborted) setRunning(false)

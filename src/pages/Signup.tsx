@@ -18,6 +18,7 @@ import { billingSelectionPath, readBillingIntent } from "@/lib/billing/intent"
 import { loginPath, navigateAfterAuth, safeLoginNext } from "@/lib/navigation/login-path"
 import { AuthRedirect } from "@/components/auth/AuthRedirect"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { PageLanguageSwitcher } from "@/lib/i18n/PageLanguageSwitcher"
 
 const SIGNUP_STARTED_KEY = "aquilla:signupStarted"
 // Progress is a convenience, not a prerequisite for creating an account.
@@ -69,6 +70,7 @@ export function Signup() {
   if (session && !isJwtExpired(session.jwt)) return <AuthRedirect to={next} />
 
   return <main className="flex h-svh flex-col bg-background p-4 sm:p-6">
+    <PageLanguageSwitcher />
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-8"><div className="m-auto w-full max-w-md shrink-0">
     <div className="mb-8 flex justify-center gap-2" aria-label={t("onboarding.wizard.stepProgress", { step, total: 3 })}>
       {[1, 2, 3].map(n => <span key={n} className={`size-2 rounded-full ${n <= step ? "bg-primary" : "bg-muted"}`} />)}

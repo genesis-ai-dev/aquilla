@@ -37,6 +37,7 @@ import { useT } from "@/lib/i18n/I18nProvider"
 import { translateRuleName } from "@/lib/lqa/builtin-resolver"
 import { formatInfractionMessage } from "@/lib/rules/format-infraction"
 import { InlineAiError } from "@/components/InlineAiError"
+import { errorText } from "@/lib/errors/user-error"
 
 // ── Lint ───────────────────────────────────────────────────────────────────
 
@@ -387,7 +388,7 @@ function StagedProposalCard({
       await onApplied?.(eventIds, [...new Set(cellIds)])
     } catch (err) {
       setState("idle")
-      setApplyError(err instanceof Error ? err.message : String(err))
+      setApplyError(errorText(err))
     }
   }
 

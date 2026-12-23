@@ -171,6 +171,7 @@ import { useFormat } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import { usePostEditMetrics } from "@/lib/metrics/use-post-edit-metrics"
 import { PostEditMetricsSection } from "@/components/metrics/PostEditMetricsSection"
+import { errorText } from "@/lib/errors/user-error"
 
 /**
  * =============================================================================
@@ -936,7 +937,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       if (lastModelFetchKeyRef.current !== fetchKey) return
       setModels([])
       setConnected(false)
-      setConnectionError(err instanceof Error ? err.message : "Connection failed")
+      setConnectionError(errorText(err))
     } finally {
       if (lastModelFetchKeyRef.current === fetchKey) setConnecting(false)
     }

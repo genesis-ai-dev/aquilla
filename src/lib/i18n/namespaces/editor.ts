@@ -3671,7 +3671,6 @@ export const editor = defineNamespace({
     "editor.subtitles.alreadyExtracted": "That file already has source lines — extracting again would duplicate them.",
     "editor.subtitles.extracting": plural({ one: "Extracting {count} cue…", other: "Extracting {count} cues…" }),
     "editor.captions.saveFailed": "Couldn't save caption timing.",
-    "editor.captions.moveFailed": "Couldn't move that caption.",
     "editor.timing.lockedProject": "The timings are locked for this project.",
     "editor.timing.modeChangeFailed": "Couldn't change the timing mode: {reason}",
     "editor.timing.modeOffline": "The timing mode can't be changed while offline.",
@@ -14474,9 +14473,6 @@ export const editor = defineNamespace({
       },
       "editor.captions.saveFailed": {
         description: "Error toast in the editor. The new time of a caption was not saved.",
-      },
-      "editor.captions.moveFailed": {
-        description: "Error toast in the editor. Dragging a caption to a new time failed for an unknown reason.",
       },
       "editor.timing.lockedProject": {
         description: "Warning toast in the editor. Someone tried to change when a line starts or ends, but the project does not allow it.",

@@ -7,6 +7,7 @@ import { useI18n } from "@/lib/i18n/I18nProvider"
 import { fmtShortCalendarDate } from "@/lib/format-date"
 import { versionRequest } from "@/lib/tools/builder-model"
 import { fetchToolSource, listToolVersions, saveToolVersion, type ToolDetail, type ToolVersion } from "@/lib/tools/tools-api"
+import { errorText } from "@/lib/errors/user-error"
 
 /**
  * Every version of an extension, newest first: how it was made, the words it
@@ -36,7 +37,7 @@ export function VersionList({
         if (!cancelled) setVersions([...list].sort((a, b) => b.version - a.version))
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
+        if (!cancelled) setError(errorText(err))
       })
     return () => {
       cancelled = true
@@ -56,7 +57,7 @@ export function VersionList({
       })
       onRestored(next, v.version)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     } finally {
       setBusy(null)
     }

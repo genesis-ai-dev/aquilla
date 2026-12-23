@@ -46,6 +46,8 @@ import type { TranslationBrief } from "@/lib/brief/types"
 import type { CompletionSettings } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { RoleLockTooltip } from "./RoleLockTooltip"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 // Where the user configures an LLM. Only fires for a custom provider left
 // incomplete — the Aquilla default always resolves (AQU-1671). The hint names
@@ -62,7 +64,7 @@ const NO_PROVIDER_HINTS = {
 } as const
 
 function errMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  return errorText(err)
 }
 
 type SaveStatus = "idle" | "saving" | "saved" | "error"
@@ -341,7 +343,7 @@ export function InstructionsPane({
           onExtractDocument={aiConfigured
             ? async (text) => {
                 const chk = checkInputSize(text)
-                if (!chk.ok) throw new Error(chk.message)
+                if (!chk.ok) throw new LocalizedError(chk.message)
                 return extractBriefFromDocument(text, aiSettings, session)
               }
             : undefined

@@ -11,6 +11,7 @@ import type { MirrorLink } from "@/lib/paratext-bridge/store"
 import { switchLiveCopy } from "@/lib/paratext-bridge/switch-copy"
 import type { BridgeProject } from "@/lib/paratext-bridge/use-paratext-discovery"
 import { paratextProjectPath } from "./ParatextProjectRow"
+import { errorText } from "@/lib/errors/user-error"
 
 /**
  * Every folder on this computer holding the same Paratext project (copies.ts),
@@ -41,7 +42,7 @@ export function ParatextCopiesCard({ project, others, liveLink, onMoved }: {
         toast.add({ type: "error", title: t(`paratextBridge.copies.blocked.${r.block.kind}`, { books: r.block.books.join(", ") }) })
       }
     } catch (e) {
-      toast.add({ type: "error", title: e instanceof Error ? e.message : String(e) })
+      toast.add({ type: "error", title: errorText(e) })
     } finally {
       setBusy(false)
     }

@@ -241,6 +241,7 @@ import type { FrontierSession } from "@/lib/frontier/types"
 import type { CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { Button } from "@/components/ui/button"
 import { readValidationCountAudio } from "@/lib/progress/read-validation-count"
 
@@ -1438,6 +1439,7 @@ export function TimelineEditor({
   trackEditing,
 }: TimelineEditorProps) {
   const t = useT()
+  const format = useFormat()
   /** Drops painted here but not yet handed to `onReorderTrack` (`orders`) or
    *  `onMoveToScope` (`scopes`). A track is in one or the other, never both. */
   const [unsavedOrders, setUnsavedOrders] = useState<{
@@ -5298,7 +5300,7 @@ export function TimelineEditor({
       <DropdownMenuSeparator />
       {stepper(
         t("editor.dock.zoom"),
-        `${(pxPerSec / ZOOM_DEFAULT).toFixed(1)}×`,
+        `${format.number(pxPerSec / ZOOM_DEFAULT, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}×`,
         { aria: t("editor.timeline.zoomOut"), icon: Minus, run: () => applyZoom(pxPerSec / 1.3) },
         { aria: t("editor.timeline.zoomIn"), icon: Plus, run: () => applyZoom(pxPerSec * 1.3) },
       )}

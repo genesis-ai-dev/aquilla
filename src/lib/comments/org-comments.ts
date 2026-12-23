@@ -4,6 +4,8 @@
 
 import { stripAgentCommentMarker } from "./comment-helpers"
 import type { CommentRecord } from "@/lib/sync/comments-read-types"
+import { compareNames } from "@/lib/i18n/format"
+import { activeLocale } from "@/lib/i18n/standalone"
 
 /** A project in the org-wide list, with the file names its comments point at. */
 export interface OrgCommentsProject {
@@ -47,7 +49,7 @@ export function orgProjectFilterOptions(
   return projects
     .filter((project) => withComments.has(project.id))
     .map((project) => ({ id: project.id, name: project.name }))
-    .sort((a, b) => a.name.localeCompare(b.name))
+    .sort((a, b) => compareNames(a.name, b.name, activeLocale()))
 }
 
 /**
@@ -64,7 +66,7 @@ export function orgAuthorFilterOptions(
   }
   return Array.from(authors.entries())
     .map(([id, label]) => ({ id, label }))
-    .sort((a, b) => a.label.localeCompare(b.label))
+    .sort((a, b) => compareNames(a.label, b.label, activeLocale()))
 }
 
 /**
@@ -90,5 +92,5 @@ export function orgFileFilterOptions(
       const name = fileNames.get(id)
       return name === undefined ? [] : [{ id, name }]
     })
-    .sort((a, b) => a.name.localeCompare(b.name))
+    .sort((a, b) => compareNames(a.name, b.name, activeLocale()))
 }

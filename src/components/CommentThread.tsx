@@ -34,6 +34,7 @@ import { renderCommentHtml, isThreadStale } from "@/lib/comments/comment-helpers
 import DOMPurify from "dompurify"
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { formatList } from "@/lib/i18n/format"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 import { editorCommentHref } from "@/components/project-workspace-lane-deeplink"
 import {
@@ -133,9 +134,7 @@ export function CommentThread({ thread, currentTranslated, canReply = true, canR
     }
     if (becameResolved) setExpanded(false)
   }, [thread.status, highlightedHere])
-  const authors = new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(
-    [...new Set(thread.messages.map((message) => message.author).filter(Boolean))],
-  )
+  const authors = formatList([...new Set(thread.messages.map((message) => message.author).filter(Boolean))], locale, { type: "conjunction" })
   const resolvedSummary = t("comments.thread.resolvedSummary", {
     count: thread.messages.length,
     authors,

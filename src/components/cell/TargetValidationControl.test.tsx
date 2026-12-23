@@ -418,7 +418,7 @@ describe("the date under each validator", () => {
     // Bob's own `decided_ts`, formatted the way every other date in the editor
     // is — NOT today, and not the cell's last-edit time.
     // The day and the clock time, not the day alone (Matthew, 2026-10-30).
-    expect(await rowFor("bob")).toHaveTextContent(fmtShortCalendarDateTime(bobVoted))
+    expect(await rowFor("bob")).toHaveTextContent(fmtShortCalendarDateTime(bobVoted, undefined, "en"))
     // Cy has no stamp (a pre-AQU-2296 worker, or a row the read left out): the
     // name stands alone rather than carrying a blank line or "Invalid Date".
     expect((await rowFor("cy")).textContent).toBe("cy")
@@ -434,6 +434,6 @@ describe("the date under each validator", () => {
     const row = await rowFor("alice")
     expect(row).toHaveTextContent("(you)")
     // The day only: the click and this line can straddle a minute boundary.
-    expect(row).toHaveTextContent(fmtShortCalendarDate(Date.now()))
+    expect(row).toHaveTextContent(fmtShortCalendarDate(Date.now(), undefined, "en"))
   })
 })

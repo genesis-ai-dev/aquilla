@@ -306,7 +306,19 @@ Initial command set:
 - `CreateProject`, `UpdateProjectSettings`
 - `PlanImport` (produces an import changeset from an artifact + recipe, §5)
 - `SetTranslation` (batch; compiled to `target.cell.commit` chained per AD-9 —
-  pinned to `sourceEventId`, parented on the prior target event)
+  pinned to `sourceEventId`, parented on the prior target event). A cell a person owns is
+  skipped with a `human_owned` warning: a person wrote its text, approved it, or cleared it.
+  AI drafts nobody has approved stay writable. If every cell is skipped, prepare fails with
+  `validation_failed`, and `details.reason` is `human_owned` when that is the only kind of
+  warning. `overwriteHuman: true` on a command replaces the text, and the whole
+  changeset becomes ask-mode. Commit checks again: if a person approved a cell after prepare,
+  it returns `plan_stale` with `details.humanOwned` and applies nothing. Once a commit has
+  started writing, it checks again before each batch of 500 and skips such a cell instead, with
+  the same `human_owned` warning. An approval given while a batch is being written can still be
+  missed. `DraftCells` follows the same rule but has no override. `DeleteCell` and `SplitCell`
+  are not covered: they may change a cell a person owns. After a `SplitCell` with
+  `targets: 'divide'`, both halves of a person's text stay protected. The activity feed still
+  shows the split as `origin: agent`, because an agent made that change.
 - `LinkMedia` (attach audio/alignment relationships)
 
 ### Multi-language projects: lanes by id
@@ -990,6 +1002,9 @@ whatever the cell says at commit time.
 that held the validation; `'divide'` re-commits them, which resets `validated` because the
 chain head moved. This is stated in `describe_command`.
 
+An `EmitEvents` plan with `cell.unvalidate` always needs a person's approval when an API token
+stages it, even in act mode, because withdrawing an approval lets agents write to the cell.
+
 ### Round-trip safety — refusal, not repair
 
 Structural edits are **refused** on a file whose cells carry a preserved export slot (an IDML
@@ -1246,9 +1261,16 @@ violates it — `read_quality` after the commit — rather than trusting the cha
 Polling integrations (Zapier first) need newest-first feeds with stable ids. Three
 reads were added; there are still no webhooks.
 
-- **`GET /projects/:projectId/activity?kinds=&fileId=&limit=&cursor=`**
+- **`GET /projects/:projectId/activity?kinds=&fileId=&since=&limit=&cursor=`**
   (`sync-worker/src/external/activity-route.ts`). Newest first:
-  `{ items: [{ id, kind, fileId, cellId, serverSeq, serverTs, author?, data }], nextCursor }`.
+  `{ items: [{ id, kind, fileId, cellId, serverSeq, serverTs, origin, author?, data }], nextCursor }`.
+  - `origin` is `agent` (an Agent API or in-app agent write), `tool` (an extension) or
+    `human`. `human` means no machine marker: imports, migrations and AI suggestions a
+    person accepted also read as `human` (`data.aiDrafted` marks the last). The raw
+    provenance envelope is never returned, because it holds user and credential ids.
+  - `since=<serverSeq>` returns only events with a higher `serverSeq`. Pages are still
+    newest first, so follow `nextCursor` to the end before saving a new `since` value.
+    A bad value is a 400.
   - The cursor is a keyset on `server_seq` (`server_seq < cursor`, served by
     `idx_events_project_seq_id`), not the offset cursor in `pagination.ts`. Events that
     land between two calls sort above every cursor already issued, so a walk never
@@ -1260,7 +1282,8 @@ reads were added; there are still no webhooks.
   - `*.mirror` and `link.cursor.advance` never appear.
   - `data` is a per-kind allowlist (`projectActivityData`): comment `commentId/body/
     parentCommentId/viaAgent/scope`, target/source cell `value` (+ `laneId/targetLang`,
-    `aiDrafted`), validate `editEventId` + lane, file `name/fileType/bookCode`. Every
+    `aiDrafted`), validate `editEventId` + lane, file `name/fileType/bookCode`,
+    term `conceptId`. Every
     other kind returns `{}`. Raw payloads would leak validator and assignee identities
     (e.g. `cell.unvalidate.targetUsername`).
   - `author` goes through `pii.ts` like every read; `@[username]` mentions inside a

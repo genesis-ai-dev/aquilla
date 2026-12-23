@@ -2,7 +2,7 @@ import type { IdmlFormatMetadataV2 } from "@aquilla/idml-roundtrip"
 import { matchImportContent, normalizeForMatch, orderSourceCellsByAnchor } from "../../../sync-worker/src/events/import-content-match"
 import { extractIdmlStrings } from "@/lib/parsers/idml"
 import type { TranslatableString } from "@/lib/parsers/core-types"
-import { t } from "@/lib/i18n/standalone"
+import { t, activeLocale } from "@/lib/i18n/standalone"
 import { emitParsedFile, type ImportResult } from "@/lib/import"
 import { normalizeTranslatableStrings } from "@/lib/import/normalized-manifest"
 import type { FileReference } from "@/lib/parsers/types"
@@ -21,6 +21,7 @@ import {
   type IdmlReimportAlignHost,
 } from "./align-reimported-targets"
 import { parseInertHtml } from "@/lib/richtext/inert-html"
+import { formatCount } from "@/lib/i18n/format"
 
 const GENERIC_IDML_PROFILE = "builtin:idml-roundtrip"
 const GENERIC_IDML_PROFILE_VERSION = "2"
@@ -214,8 +215,8 @@ export async function repairIdmlFileAsCopy(args: {
       onProgress: (done, total) => {
         args.onProgress?.(t("importExport.upload.aligningIdmlStyles", {
           fileName: copyName,
-          count: done.toLocaleString(),
-          total: total.toLocaleString(),
+          count: formatCount(done, activeLocale()),
+          total: formatCount(total, activeLocale()),
         }))
       },
     })

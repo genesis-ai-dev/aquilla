@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { SettingsBlock, SettingsGroup, SettingsRow } from '@/components/ui/page'
 import { useT } from '@/lib/i18n/I18nProvider'
+import { useFormat } from '@/lib/i18n/format'
 import type { MessageKey } from '@/lib/i18n/messages/en'
 import { getBillingWorkspace, type BillingWorkspace } from '@/lib/sync/billing-workspace'
 
@@ -41,6 +42,7 @@ export function BillingWorkspaceSummary({ jwt, orgId }: { jwt: string; orgId: nu
 /** Shares the page's authoritative response instead of fetching a second snapshot. */
 export function BillingWorkspaceDetails({ data }: { data: BillingWorkspace }) {
   const t = useT()
+  const format = useFormat()
   return (
     <SettingsGroup label={t('billing.workspace.title')}>
       <div data-testid="billing-workspace">
@@ -55,14 +57,14 @@ export function BillingWorkspaceDetails({ data }: { data: BillingWorkspace }) {
           {data.entitlement?.access ? (
             <p className="text-sm text-muted-foreground" data-testid="billing-access" role="status">
               {data.entitlement.access.reason === 'payment_grace' && data.entitlement.access.graceEndsAt
-                ? t('billing.workspace.paymentGrace', { date: new Date(data.entitlement.access.graceEndsAt).toLocaleString() })
+                ? t('billing.workspace.paymentGrace', { date: format.dateTime(data.entitlement.access.graceEndsAt) })
                 : data.entitlement.access.reason === 'payment_failed'
                 ? t('billing.workspace.paymentFailed')
                 : data.entitlement.access.reason === 'paid_period_ended'
                   ? t('billing.workspace.paidPeriodEnded')
                   : data.entitlement.access.cancelAtPeriodEnd
-                    ? t('billing.workspace.canceled', { date: new Date(data.entitlement.access.paidThrough).toLocaleString() })
-                    : t('billing.workspace.paidThrough', { date: new Date(data.entitlement.access.paidThrough).toLocaleString() })}
+                    ? t('billing.workspace.canceled', { date: format.dateTime(data.entitlement.access.paidThrough) })
+                    : t('billing.workspace.paidThrough', { date: format.dateTime(data.entitlement.access.paidThrough) })}
             </p>
           ) : null}
           <p className="text-sm text-muted-foreground">
@@ -70,7 +72,7 @@ export function BillingWorkspaceDetails({ data }: { data: BillingWorkspace }) {
           </p>
           {/* AQU-2068: the % used lives in the one meter above this group. */}
           {data.entitlement ? <p className="text-sm text-muted-foreground">
-            {t('billing.workspace.usagePeriodEnds', { date: new Date(data.entitlement.usagePeriodEnd).toLocaleString() })}
+            {t('billing.workspace.usagePeriodEnds', { date: format.dateTime(data.entitlement.usagePeriodEnd) })}
           </p> : null}
         </SettingsBlock>
       </div>

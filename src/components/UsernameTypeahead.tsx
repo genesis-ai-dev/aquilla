@@ -14,6 +14,7 @@ import { UsernameWithAvatar } from "@/components/UsernameWithAvatar"
 import { useUserSearch, type UserSearchResult } from "@/hooks/useUserSearch"
 import { useExactUserLookup } from "@/hooks/useExactUserLookup"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { formatList, compareNames } from "@/lib/i18n/format"
 import { RichMessage } from "@/lib/i18n/RichMessage"
 import { looksLikeEmail } from "../../db/shared/mask-email"
 
@@ -200,7 +201,7 @@ export function UsernameTypeahead({
   const needsMorePrefix = trimmedRaw.length > 0 && trimmedRaw.length < 2
   const excludedUserIdSet = new Set(excludedUserIds)
   const byName = (a: UserSearchResult, b: UserSearchResult) =>
-    a.username.localeCompare(b.username, undefined, { sensitivity: "base" })
+    compareNames(a.username, b.username, locale)
   const visibleResults = searchMatchesInput
     ? results.filter((u) => !excludedUserIdSet.has(u.id)).sort(byName)
     : []
@@ -373,10 +374,10 @@ export function UsernameTypeahead({
             </Tabs>
             <InfoNote
               label={t("common.aboutAria", {
-                name: new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format([
+                name: formatList([
                   t("workspace.typeahead.usernameModeLabel"),
                   t("common.email"),
-                ]),
+                ], locale, { type: "conjunction" }),
               })}
               testId="typeahead-mode-info"
             >

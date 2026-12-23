@@ -46,6 +46,8 @@ import {
   type EventsWriteResponse,
 } from './commit-gates'
 import { locateEvents, locateRejections, rejectedWarnings } from './rejected-warnings'
+import { laneCellKey } from './commands'
+import { resolveHumanOwnedCells } from './preconditions'
 import { stageAndRespond } from './stage'
 import { mintInternalSyncToken } from './token-bridge'
 import { uuidv7 } from './uuid'
@@ -986,7 +988,18 @@ export async function commitStructure(
     for (const t of plan.targetDeletes ?? []) {
       push('target.cell.delete', t.eventId, plan.cellId!, null, targetLanePayload(t.lane, t.laneId))
     }
-    for (const s of plan.targetSplits ?? []) {
+    const splits = plan.targetSplits ?? []
+    // The split commits are the agent's events, so without a marker they would
+    // turn a person's words into machine text and end their protection.
+    const owned = await resolveHumanOwnedCells(
+      db, projectId, splits.length > 0 ? [{ fileId, cellId: plan.cellId! }] : [],
+    )
+    for (const s of splits) {
+      const isOwned = owned.has(laneCellKey(fileId, plan.cellId!, s.laneId ?? s.lane))
+      // An empty half of a non-empty text holds no words to protect.
+      const wasBlank = `${s.headValue}${s.tailValue}`.trim() === ''
+      const humanText = (half: string) =>
+        isOwned && (wasBlank || half.trim() !== '') ? { human_text: true } : {}
       // The original keeps the head of its translation, re-pinned to the source
       // text it now holds; the new cell's first target commit chains on its
       // source create, exactly as a bilingual import's variants do.
@@ -995,11 +1008,13 @@ export async function commitStructure(
         value: s.headValue ?? '',
         sourceEventId: plan.commitEventId,
         ...lanePayload,
+        ...humanText(s.headValue),
       })
       push('target.cell.commit', s.tailEventId, plan.newCellId!, plan.createEventId!, {
         value: s.tailValue ?? '',
         sourceEventId: plan.createEventId,
         ...lanePayload,
+        ...humanText(s.tailValue),
       })
     }
   }
@@ -1016,7 +1031,9 @@ export async function commitStructure(
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ events }),
   })
-  const res = await handleEventsWriteRequest(req, env, ctx)
+  const res = await handleEventsWriteRequest(req, env, ctx, {
+    provenance: buildProvenance(request, cs, confirmationId, channel, viaSupportAccess),
+  })
   if (!res) return errorResponse('job_failed', 'events perimeter did not respond')
   const out = (await res.json()) as EventsWriteResponse
 

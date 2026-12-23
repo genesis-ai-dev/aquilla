@@ -34,13 +34,13 @@ import {
 import type { PostEditMetrics, WeekBucket, UserBucket, FileBucket } from "@/lib/metrics/post-edit-metrics"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { RichMessage } from "@/lib/i18n/RichMessage"
-import { formatDate } from "@/lib/i18n/format"
+import { formatDate, formatDuration, formatPercent } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-function pct(ned: number): string {
-  return `${Math.round(ned * 100)}%`
+function pct(ned: number, locale: string): string {
+  return formatPercent(ned, locale)
 }
 
 /** Effort-level bucket for a NED value, as a catalog key — resolve with t() at render. */
@@ -66,12 +66,12 @@ function formatWeek(weekStart: string, locale: string): string {
   return formatDate(d, locale, { month: "short", day: "numeric", timeZone: "UTC" })
 }
 
-function formatDuration(ms: number): string {
+function reviewTime(ms: number, locale: string): string {
   const seconds = Math.round(ms / 1000)
-  if (seconds < 60) return `${seconds}s`
+  if (seconds < 60) return formatDuration(seconds, "second", locale)
   const minutes = Math.round(seconds / 60)
-  if (minutes < 60) return `${minutes}m`
-  return `${(minutes / 60).toFixed(1)}h`
+  if (minutes < 60) return formatDuration(minutes, "minute", locale)
+  return formatDuration(minutes / 60, "hour", locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 }
 
 // ── Bar chart (weekly trend) ──────────────────────────────────────────────────
@@ -93,7 +93,7 @@ function WeeklyChart({ weeks }: { weeks: WeekBucket[] }) {
               style={{ width: `${Math.max(2, w.avgNed * 100)}%` }}
             />
             <span className="absolute inset-0 flex items-center ps-2 text-[11px] font-medium leading-none text-foreground/80">
-              {t("workspace.metrics.weekBarLabel", { pct: pct(w.avgNed) })}
+              {t("workspace.metrics.weekBarLabel", { pct: pct(w.avgNed, locale) })}
             </span>
           </div>
           {/* Count pill */}
@@ -118,7 +118,7 @@ function UserTable({ users, activeUser, onSelectUser }: {
   activeUser: string | null
   onSelectUser: (u: string | null) => void
 }) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   if (users.length === 0) return null
 
   return (
@@ -147,7 +147,7 @@ function UserTable({ users, activeUser, onSelectUser }: {
                     <span
                       className={`inline-block size-2 rounded-lg ${nedColor(u.avgNed)}`}
                     />
-                    <span>{pct(u.avgNed)}</span>
+                    <span>{pct(u.avgNed, locale)}</span>
                     <span className="text-xs text-muted-foreground">({t(nedLabelKey(u.avgNed))})</span>
                   </span>
                 </TableCell>
@@ -172,7 +172,7 @@ function UserTable({ users, activeUser, onSelectUser }: {
  * would filter is a project-wide trend, and there is no per-file trend to show.
  */
 function FileTable({ files }: { files: FileBucket[] }) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   if (files.length === 0) return null
 
   return (
@@ -201,7 +201,7 @@ function FileTable({ files }: { files: FileBucket[] }) {
               <TableCell className="text-end">
                 <span className="inline-flex items-center gap-1.5">
                   <span className={`inline-block size-2 rounded-lg ${nedColor(f.avgNed)}`} />
-                  <span>{pct(f.avgNed)}</span>
+                  <span>{pct(f.avgNed, locale)}</span>
                   <span className="text-xs text-muted-foreground">({t(nedLabelKey(f.avgNed))})</span>
                 </span>
               </TableCell>
@@ -266,7 +266,7 @@ export function PostEditMetricsSection({
   isCloudProject,
   onRevalidate,
 }: PostEditMetricsSectionProps) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   const [activeUser, setActiveUser] = useState<string | null>(null)
 
   // If a user is selected in the user table, filter the weekly chart to that user's pairs.
@@ -348,7 +348,7 @@ export function PostEditMetricsSection({
               <div className="flex flex-wrap gap-3 pb-1 pt-2">
                 <div className="rounded-md border px-3 py-2 text-center">
                   <div className="text-xl font-semibold tabular-nums">
-                    {pct(metrics.overallAvgNed)}
+                    {pct(metrics.overallAvgNed, locale)}
                   </div>
                   <div className="mt-0.5 text-xs text-muted-foreground">{t("workspace.metrics.overallAvgNedLabel")}</div>
                 </div>
@@ -357,11 +357,11 @@ export function PostEditMetricsSection({
                   <div className="mt-0.5 text-xs text-muted-foreground">{t("workspace.metrics.approvedPairsLabel")}</div>
                 </div>
                 <div className="rounded-md border px-3 py-2 text-center">
-                  <div className="text-xl font-semibold tabular-nums">{pct(metrics.acceptanceRate)}</div>
+                  <div className="text-xl font-semibold tabular-nums">{pct(metrics.acceptanceRate, locale)}</div>
                   <div className="mt-0.5 text-xs text-muted-foreground">{t("workspace.metrics.acceptedAsIsLabel")}</div>
                 </div>
                 <div className="rounded-md border px-3 py-2 text-center">
-                  <div className="text-xl font-semibold tabular-nums">{formatDuration(metrics.overallAvgReviewMs)}</div>
+                  <div className="text-xl font-semibold tabular-nums">{reviewTime(metrics.overallAvgReviewMs, locale)}</div>
                   <div className="mt-0.5 text-xs text-muted-foreground">{t("workspace.metrics.avgReviewTimeLabel")}</div>
                 </div>
                 <div className="rounded-md border px-3 py-2 text-center">

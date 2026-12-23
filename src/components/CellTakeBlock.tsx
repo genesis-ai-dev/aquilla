@@ -53,6 +53,7 @@ import { isGeneratedTake } from "@/lib/audio/track-audio"
 import { saveTranscript } from "@/lib/transcript-cleanup/save"
 import { tokenizeWords } from "@/lib/audio/timings"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { fmtShortCalendarDate } from "@/lib/format-date"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 import type { CellData } from "@/hooks/useCells"
@@ -229,6 +230,7 @@ function CellTakeBlockView({
   cellRef,
 }: CellTakeBlockProps & { controller: UseCellAudioResult }) {
   const { t, locale } = useI18n()
+  const format = useFormat()
   const transcriptPreviewRef = useRef<HTMLDivElement | null>(null)
   // AQU-2327: the Station's way in from here shows while the Station exists.
   const stationHere = useStationAvailable() && STATION_PICKS.wayIn.recordingTabButton
@@ -588,7 +590,7 @@ function CellTakeBlockView({
         {!isGenerated && provenance?.drifted && !(showVerdict && verdict.kind === "match") && (
           <NoteOnClick
             note={t("audio.takesStrip.textDriftTooltip", {
-              date: new Date(provenance.recordedAt).toLocaleDateString(),
+              date: format.date(provenance.recordedAt),
               text: provenance.textAtRecording ?? "",
             })}
           >

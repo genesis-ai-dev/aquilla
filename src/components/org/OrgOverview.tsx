@@ -43,6 +43,7 @@ import {
 } from "@/components/admin/shared"
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { portfolioAttentionReasons, type ProjectAttentionReason } from "@/lib/project-status"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 import { SignedOutWorkspace } from "./SignedOutWorkspace"
@@ -89,6 +90,7 @@ const METRIC_GROUP = "grid min-w-0 rounded-lg border bg-card text-card-foregroun
  */
 export function OrgOverview() {
   const { t } = useI18n()
+  const format = useFormat()
   const { activeOrg, activeOrgId, accessibleProjects, isLoading: orgLoading } = useActiveOrg()
   const { session, loading: sessionLoading } = useFrontierSession()
   const jwt = session?.jwt ?? null
@@ -173,9 +175,9 @@ export function OrgOverview() {
         .sort(
           (a, b) =>
             (b.project.lastEditAt ?? 0) - (a.project.lastEditAt ?? 0) ||
-            a.project.name.localeCompare(b.project.name),
+            format.compare(a.project.name, b.project.name),
         ),
-    [portfolio.projects, portfolio.now],
+    [portfolio.projects, portfolio.now, format],
   )
   const projectColumns = useMemo<ColumnDef<OverviewProjectRow>[]>(
     () => [
@@ -281,7 +283,7 @@ export function OrgOverview() {
                             {t("org.orgHome.pendingInvitations.invitedByAs", { username: inv.createdBy })}{" "}
                             <RoleLabel name={inv.role.name} />
                             {inv.expiresAt
-                              ? ` · expires ${new Date(inv.expiresAt).toLocaleDateString()}`
+                              ? ` · ${t("common.expiresOn", { date: format.date(inv.expiresAt) })}`
                               : ""}
                           </p>
                         </div>

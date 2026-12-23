@@ -3,12 +3,21 @@ import {
   DayPicker,
   getDefaultClassNames,
   type DayButton,
-  type Locale,
 } from "react-day-picker"
 
+import { useFormat } from "@/lib/i18n/format"
+import { useI18n } from "@/lib/i18n/I18nProvider"
 import { cn } from "@/lib/utils"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon } from "lucide-react"
+
+type WeekStart = NonNullable<React.ComponentProps<typeof DayPicker>["weekStartsOn"]>
+
+/** First day of the week in the app language (0 is Sunday); Sunday where the browser cannot say. */
+function weekStartFor(locale: string): WeekStart {
+  const info = new Intl.Locale(locale) as Intl.Locale & { getWeekInfo?: () => { firstDay: number } }
+  return ((info.getWeekInfo?.().firstDay ?? 7) % 7) as WeekStart
+}
 
 function Calendar({
   className,
@@ -18,15 +27,20 @@ function Calendar({
   buttonVariant = "ghost",
   locale,
   formatters,
+  labels,
   components,
   ...props
 }: React.ComponentProps<typeof DayPicker> & {
   buttonVariant?: React.ComponentProps<typeof Button>["variant"]
 }) {
   const defaultClassNames = getDefaultClassNames()
+  const { t, locale: appLocale, dir } = useI18n()
+  const format = useFormat()
 
   return (
     <DayPicker
+      dir={dir}
+      weekStartsOn={weekStartFor(appLocale)}
       showOutsideDays={showOutsideDays}
       className={cn(
         "group/calendar bg-background p-2 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(7)] in-data-[slot=card-content]:bg-transparent in-data-[slot=popover-content]:bg-transparent",
@@ -37,9 +51,28 @@ function Calendar({
       captionLayout={captionLayout}
       locale={locale}
       formatters={{
-        formatMonthDropdown: (date) =>
-          date.toLocaleString(locale?.code, { month: "short" }),
+        formatMonthDropdown: (date) => format.date(date, { month: "short" }),
+        formatCaption: (date) => format.date(date, { month: "long", year: "numeric" }),
+        // English keeps "Su"; two letters mean nothing in most other scripts.
+        formatWeekdayName: (date) => appLocale === "en"
+          ? format.date(date, { weekday: "short" }).slice(0, 2)
+          : format.date(date, { weekday: "narrow" }),
         ...formatters,
+      }}
+      labels={{
+        labelNav: () => "",
+        labelPrevious: () => t("common.calendar.previousMonth"),
+        labelNext: () => t("common.calendar.nextMonth"),
+        labelMonthDropdown: () => t("common.calendar.chooseMonth"),
+        labelYearDropdown: () => t("common.calendar.chooseYear"),
+        labelGrid: (date) => format.date(date, { month: "long", year: "numeric" }),
+        labelWeekday: (date) => format.date(date, { weekday: "long" }),
+        labelDayButton: (date, modifiers) => {
+          const day = format.date(date, { dateStyle: "full" })
+          const label = modifiers.today ? t("common.calendar.today", { date: day }) : day
+          return modifiers.selected ? t("common.calendar.selected", { date: label }) : label
+        },
+        ...labels,
       }}
       classNames={{
         root: cn("w-fit", defaultClassNames.root),
@@ -160,7 +193,7 @@ function Calendar({
           )
         },
         DayButton: ({ ...props }) => (
-          <CalendarDayButton locale={locale} {...props} />
+          <CalendarDayButton {...props} />
         ),
         WeekNumber: ({ children, ...props }) => {
           return (
@@ -182,10 +215,10 @@ function CalendarDayButton({
   className,
   day,
   modifiers,
-  locale,
   ...props
-}: React.ComponentProps<typeof DayButton> & { locale?: Partial<Locale> }) {
+}: React.ComponentProps<typeof DayButton>) {
   const defaultClassNames = getDefaultClassNames()
+  const format = useFormat()
 
   const ref = React.useRef<HTMLButtonElement>(null)
   React.useEffect(() => {
@@ -196,7 +229,7 @@ function CalendarDayButton({
     <Button
       variant="ghost"
       size="icon"
-      data-day={day.date.toLocaleDateString(locale?.code)}
+      data-day={format.date(day.date, { dateStyle: "short" })}
       data-selected-single={
         modifiers.selected &&
         !modifiers.range_start &&

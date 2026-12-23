@@ -340,7 +340,7 @@ export function VoiceLibraryPanel({
                   key={virtualItem.key}
                   ref={rowVirtualizer.measureElement}
                   data-index={virtualItem.index}
-                  className="absolute top-0 left-0 w-full pb-0.5"
+                  className="absolute top-0 start-0 w-full pb-0.5"
                   style={{ transform: `translateY(${virtualItem.start}px)` }}
                 >
                   <VoiceRow

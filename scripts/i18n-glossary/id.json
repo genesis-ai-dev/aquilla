@@ -93,7 +93,7 @@
   {"en": "remove (a person)", "tr": "Keluarkan", "avoid": [], "note": "For things, \"Hapus\".", "evidence": "Signal, Penpot, Discourse id", "status": "attested"},
   {"en": "archive (verb)", "tr": "Arsipkan", "avoid": [], "note": "State \"Diarsipkan\". Noun \"Arsip\".", "evidence": "GitLab id", "status": "attested"},
   {"en": "restore", "tr": "Pulihkan", "avoid": [], "note": "Verb; bare form on buttons.", "evidence": "Penpot, GTK, Google Docs id", "status": "attested"},
-  {"en": "edit (verb)", "tr": "Edit", "avoid": [], "note": "Sentence: \"mengedit\". Noun: \"editan\" or \"perubahan\". Replace \"sunting\" and \"suntingan\".", "evidence": "Google Docs, Signal, Element id", "status": "attested"},
+  {"en": "edit (verb)", "tr": "Edit", "avoid": [], "note": "Sentence: \"mengedit\". Noun: \"suntingan\" or \"perubahan\", not \"editan\". Replace the verb \"sunting\".", "evidence": "Google Docs, Signal, Element id", "status": "attested"},
   {"en": "search", "tr": "Cari", "avoid": [], "note": "Noun \"Pencarian\".", "evidence": "13 apps", "status": "attested"},
   {"en": "replace", "tr": "Ganti", "avoid": [], "note": "\"Cari dan ganti\".", "evidence": "Google Docs, GTK id", "status": "attested"},
   {"en": "comment", "tr": "Komentar", "avoid": [], "note": "Noun; never doubled after a number.", "evidence": "all files read", "status": "attested"},

@@ -153,7 +153,7 @@ export function ToolsPage() {
     <div className="solid-primary mx-auto flex w-full max-w-3xl flex-col gap-12 px-4 pt-5 pb-16 sm:px-6">
       <header className="flex items-center gap-2">
         <Button variant="ghost" size="icon-sm" aria-label={t("extensions.backToEditor")} render={<Link to={returnFileId ? `/project/${projectId}/editor/file/${returnFileId}` : `/project/${projectId}/editor`} />}>
-          <ArrowLeft className="size-4" aria-hidden />
+          <ArrowLeft className="size-4 rtl:-scale-x-100" aria-hidden />
         </Button>
         <h1 className="flex min-w-0 items-baseline gap-2 text-sm font-semibold">
           <ExtensionMarker iconOnly className="self-center" />

@@ -17,6 +17,7 @@ import {
   useState,
 } from "react"
 import type { ReactNode } from "react"
+import { DirectionProvider } from "@base-ui/react/direction-provider"
 import { CATALOG_LOCALES, catalogFor, loadCatalog, onCatalogLoaded } from "./messages"
 import { en, type MessageKey } from "./messages/en"
 import { translate, type TVars } from "./translate"
@@ -102,7 +103,13 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     [shown, dir, setLocale, t],
   )
 
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
+  // Base UI does not read `<html dir>`: without this, arrow keys in tabs and
+  // menus, and the side a submenu opens on, stay left to right.
+  return (
+    <I18nContext.Provider value={value}>
+      <DirectionProvider direction={dir}>{children}</DirectionProvider>
+    </I18nContext.Provider>
+  )
 }
 
 /**

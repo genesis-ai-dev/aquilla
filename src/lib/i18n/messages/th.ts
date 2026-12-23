@@ -8901,6 +8901,7 @@ export const th: Catalog = {
   "billing.plan.field": "แผนภาคสนาม",
   "billing.plan.manage": "จัดการ",
   "billing.plan.manageHelp": "อัปเดตบัตร ดูใบแจ้งหนี้ หรือยกเลิกใน Stripe",
+  "billing.plan.free": "ฟรี",
   "billing.plan.billedAnnually": "เรียกเก็บเงินรายปี",
   "billing.plan.billedMonthly": "เรียกเก็บเงินรายเดือน",
   "billing.plan.enterpriseHelp": "ใบเสนอราคารายปีแบบกำหนดเองสำหรับการสนับสนุนและการใช้แพลตฟอร์ม",

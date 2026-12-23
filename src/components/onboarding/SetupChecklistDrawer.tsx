@@ -92,8 +92,8 @@ export function SetupChecklistDrawer({
   return (
     <Sheet open={open} onOpenChange={onOpenChange} disablePointerDismissal={inviteDialogOpen}>
       <SheetContent
-        side="right"
-        className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md"
+        side="end"
+        className="gap-0 data-[side=left]:w-full data-[side=left]:sm:max-w-md data-[side=right]:w-full data-[side=right]:sm:max-w-md"
       >
         <SheetHeader className="border-b pe-12">
           <SheetTitle>{t("onboarding.checklist.drawer.title")}</SheetTitle>

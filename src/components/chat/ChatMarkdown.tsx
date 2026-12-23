@@ -35,6 +35,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
     <div className="group/code relative">
       <pre
         ref={preRef}
+        dir="auto"
         className="overflow-x-auto rounded-md border bg-background/70 p-2 font-mono text-[0.9em] leading-relaxed"
       >
         {children}
@@ -66,14 +67,14 @@ function ImagePlaceholder({ alt }: { alt?: string }) {
 }
 
 const components: ComponentProps<typeof ReactMarkdown>["components"] = {
-  p: ({ children }) => <p className="my-1.5 first:mt-0 last:mb-0">{children}</p>,
-  ul: ({ children }) => <ul className="my-1.5 list-disc space-y-0.5 ps-5">{children}</ul>,
-  ol: ({ children }) => <ol className="my-1.5 list-decimal space-y-0.5 ps-5">{children}</ol>,
+  p: ({ children, dir }) => <p dir={dir} className="my-1.5 first:mt-0 last:mb-0">{children}</p>,
+  ul: ({ children, dir }) => <ul dir={dir} className="my-1.5 list-disc space-y-0.5 ps-5">{children}</ul>,
+  ol: ({ children, dir }) => <ol dir={dir} className="my-1.5 list-decimal space-y-0.5 ps-5">{children}</ol>,
   li: ({ children }) => <li>{children}</li>,
-  h1: ({ children }) => <h1 className="mb-1 mt-2 text-[1.1em] font-semibold first:mt-0">{children}</h1>,
-  h2: ({ children }) => <h2 className="mb-1 mt-2 text-[1.05em] font-semibold first:mt-0">{children}</h2>,
-  h3: ({ children }) => <h3 className="mb-1 mt-2 font-semibold first:mt-0">{children}</h3>,
-  h4: ({ children }) => <h4 className="mb-1 mt-2 font-semibold first:mt-0">{children}</h4>,
+  h1: ({ children, dir }) => <h1 dir={dir} className="mb-1 mt-2 text-[1.1em] font-semibold first:mt-0">{children}</h1>,
+  h2: ({ children, dir }) => <h2 dir={dir} className="mb-1 mt-2 text-[1.05em] font-semibold first:mt-0">{children}</h2>,
+  h3: ({ children, dir }) => <h3 dir={dir} className="mb-1 mt-2 font-semibold first:mt-0">{children}</h3>,
+  h4: ({ children, dir }) => <h4 dir={dir} className="mb-1 mt-2 font-semibold first:mt-0">{children}</h4>,
   // Never auto-load remote images: a prompt-injected model could encode data
   // read from the project into an attacker-controlled image URL (zero-click
   // exfiltration). Render the alt text instead.
@@ -94,14 +95,14 @@ const components: ComponentProps<typeof ReactMarkdown>["components"] = {
     </code>
   ),
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-  blockquote: ({ children }) => (
-    <blockquote className="my-1.5 border-s-2 border-border ps-2 text-muted-foreground">
+  blockquote: ({ children, dir }) => (
+    <blockquote dir={dir} className="my-1.5 border-s-2 border-border ps-2 text-muted-foreground">
       {children}
     </blockquote>
   ),
-  table: ({ children }) => (
+  table: ({ children, dir }) => (
     <div className="my-1.5 overflow-x-auto">
-      <table className="w-full border-collapse text-[0.95em]">{children}</table>
+      <table dir={dir} className="w-full border-collapse text-[0.95em]">{children}</table>
     </div>
   ),
   th: ({ children }) => (
@@ -115,10 +116,24 @@ const components: ComponentProps<typeof ReactMarkdown>["components"] = {
   hr: () => <hr className="my-2 border-border" />,
 }
 
+/**
+ * Each top-level block takes the direction of its own words: a reply can quote
+ * English source and Arabic target under either interface. Only the outermost
+ * block, because "auto" skips text inside a nested element that has a `dir`,
+ * which would leave a list of paragraphs left to right whatever it says.
+ */
+function blockDirections() {
+  return (tree: { children: { type: string; tagName?: string; properties?: Record<string, unknown> }[] }) => {
+    for (const node of tree.children) {
+      if (node.type === "element" && node.tagName !== "pre") node.properties = { ...node.properties, dir: "auto" }
+    }
+  }
+}
+
 export function ChatMarkdown({ content }: { content: string }) {
   return (
     <div className="min-w-0 break-words leading-relaxed">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[blockDirections]} components={components}>
         {content}
       </ReactMarkdown>
     </div>

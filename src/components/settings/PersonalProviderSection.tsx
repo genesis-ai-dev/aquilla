@@ -125,7 +125,7 @@ export function PersonalProviderSection() {
           {open ? (
             <ChevronDown className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           ) : (
-            <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground rtl:-scale-x-100" />
           )}
           <div className="min-w-0 flex flex-col gap-1">
             <p className="text-sm font-medium text-foreground">
@@ -191,6 +191,7 @@ export function PersonalProviderSection() {
                       </FieldLabel>
                       <Input
                         id="prov-endpoint"
+                        dir="ltr"
                         name={field.name}
                         value={field.state.value}
                         onBlur={field.handleBlur}

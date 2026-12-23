@@ -48,6 +48,7 @@ import {
 import { alignOriginalWords, type OriginalWordAlignment } from "@/lib/completion/macula-align"
 import type { MorphWord } from "@/lib/sync/morph-read"
 import { cn } from "@/lib/utils"
+import { ChangeArrow } from "@/components/ui/change-arrow"
 
 export interface InterlinearAlignmentPanelProps {
   /** Raw source-language text for this cell. */
@@ -152,7 +153,7 @@ function AlignmentRow({
       </AppTooltip>
 
       {/* Arrow + confidence badge */}
-      <span className="shrink-0 text-muted-foreground">→</span>
+      <ChangeArrow className="shrink-0 text-muted-foreground" />
 
       {/* Target token */}
       <AppTooltip content={link.tgtToken}>
@@ -267,11 +268,11 @@ function OriginalWordRow({ word }: { word: OriginalWordAlignment }) {
       <span className="min-w-0 flex-1 truncate">
         <span className="text-sm font-semibold" dir="auto">{word.surface}</span>
         {details && (
-          <span className="ml-1.5 text-[10px] text-muted-foreground" dir="auto">{details}</span>
+          <span className="ms-1.5 text-[10px] text-muted-foreground"><bdi>{details}</bdi></span>
         )}
       </span>
 
-      <span className="shrink-0 text-muted-foreground">→</span>
+      <ChangeArrow className="shrink-0 text-muted-foreground" />
 
       <span className="min-w-0 flex-1 truncate">
         {word.tgtToken ? (
@@ -290,7 +291,7 @@ function OriginalWordRow({ word }: { word: OriginalWordAlignment }) {
                 note={t("workspace.alignment.originalViaLemmaTooltip", {
                   lemma: word.lemma ?? word.surface,
                 })}
-                className="ml-1.5"
+                className="ms-1.5"
               >
                 <span className="rounded-md bg-amber-500/15 px-1.5 py-px text-[9px] font-medium text-amber-700 dark:text-amber-400">
                   {t("workspace.alignment.originalViaLemma")}

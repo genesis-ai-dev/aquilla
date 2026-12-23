@@ -316,7 +316,7 @@ function OwnerTokens({ jwt }: { jwt: string }) {
             <pre className="select-all max-h-72 overflow-auto whitespace-pre-wrap text-xs">{connectionInstructions}</pre></>}
         </div>
       </SettingsRow></SettingsGroup>
-      <div className="flex items-center justify-between gap-4 pl-4">
+      <div className="flex items-center justify-between gap-4 ps-4">
         <p className="font-heading text-base font-medium tracking-tight text-foreground">
           {t("onboarding.apiTokens.heading")}
         </p>

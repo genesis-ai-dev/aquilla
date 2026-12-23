@@ -43,6 +43,7 @@ import type {
 } from "@/lib/terminology/equivalents"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { formatPercent } from "@/lib/i18n/format"
+import { ChangeArrow } from "@/components/ui/change-arrow"
 
 // ─── Managed rendering chip (mirrors TerminologyTermDetail.RenderingChip) ─────
 
@@ -110,7 +111,7 @@ function PredictedRow({
             open ? (
               <ChevronDown className="h-3 w-3 text-muted-foreground" />
             ) : (
-              <ChevronRight className="h-3 w-3 text-muted-foreground" />
+              <ChevronRight className="h-3 w-3 text-muted-foreground rtl:-scale-x-100" />
             )
           ) : (
             <span className="w-3" />
@@ -138,9 +139,9 @@ function PredictedRow({
         <ul className="ms-4 space-y-1 border-s ps-3">
           {prediction.examples.map((ex, i) => (
             <li key={i} className="text-[11px] leading-relaxed">
-              <span className="text-muted-foreground">{ex.source}</span>
-              <span className="mx-1 text-muted-foreground/50">→</span>
-              <span>{ex.target}</span>
+              <bdi className="text-muted-foreground">{ex.source}</bdi>
+              <ChangeArrow className="mx-1 text-muted-foreground/50" />
+              <bdi>{ex.target}</bdi>
             </li>
           ))}
         </ul>

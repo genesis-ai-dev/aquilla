@@ -65,7 +65,7 @@ export const ContextChipNode = Node.create({
       const close = document.createElement("button")
       close.type = "button"
       close.setAttribute("aria-label", t("common.removeNamed", { label }))
-      close.className = "ml-0.5 rounded-sm text-muted-foreground/60 hover:text-foreground"
+      close.className = "ms-0.5 rounded-sm text-muted-foreground/60 hover:text-foreground"
       close.textContent = "×"
       close.addEventListener("mousedown", (e) => e.preventDefault())
       close.addEventListener("click", (e) => {

@@ -12,7 +12,8 @@ import { ROLE } from "@/lib/frontier/roles"
 import { MEMBER_GRANT_MIN_ROLE } from "@/lib/frontier/member-grants"
 import { isRoleDenial, toUserFacingError } from "@/lib/errors/user-error"
 import type { UseProjectMembers } from "@/hooks/useProjectMembers"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useI18n } from "@/lib/i18n/I18nProvider"
+import { compareNames } from "@/lib/i18n/format"
 import { formatScopePath } from "@/lib/access/scope-path"
 import { grantProjectName } from "@/lib/access/grant-scope-sentence"
 import type { ScopePath } from "@/lib/access/types"
@@ -53,7 +54,7 @@ export function AddProjectMemberDialog({
    */
   callerLevel: number | null
 }) {
-  const t = useT()
+  const { t, locale } = useI18n()
   const { session } = useFrontierSession()
   const { orgId: projectOrgId, error: projectOrgError } = useProjectOrgId(projectId)
   const rosterOrgId = projectOrgError ? null : projectOrgId
@@ -103,9 +104,9 @@ export function AddProjectMemberDialog({
       visibleOrgMembers
         .filter((m) => !directGrantUserIds.has(m.userId))
         .sort((a, b) =>
-          a.username.localeCompare(b.username, undefined, { sensitivity: "base" }),
+          compareNames(a.username, b.username, locale),
         ),
-    [visibleOrgMembers, directGrantUserIds],
+    [visibleOrgMembers, directGrantUserIds, locale],
   )
 
   const { lanes: targetLanes } = useCurrentTargetLanes(open ? projectId : null)

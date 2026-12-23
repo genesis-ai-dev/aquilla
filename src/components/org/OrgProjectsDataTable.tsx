@@ -64,11 +64,13 @@ import { useMediaQuery } from "@/hooks/useIsLgUp"
 import { useDockStrip } from "@/components/dock-strip-context"
 import { useIsPhone } from "@/hooks/useIsPhone"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat, formatDate, formatRelativeUnit } from "@/lib/i18n/format"
 import { canOpenAssignUi } from "@/lib/sync/role-policy"
 import { progressPercent, progressPercentOfFraction } from "@/lib/progress/progress-percent"
 
 function ProjectProgress({ project, medium }: { project: PortfolioProject; medium: "text" | "audio" }) {
   const { t } = useI18n()
+  const format = useFormat()
   const audio = medium === "audio"
   if (audio ? audioDenominator(project) <= 0 : !portfolioDeliversText(project)) {
     return <span className="text-muted-foreground">—</span>
@@ -87,7 +89,7 @@ function ProjectProgress({ project, medium }: { project: PortfolioProject; mediu
   return (
     <span className="block" onClick={(event) => event.stopPropagation()}>
       <NoteOnClick note={detail} label={detail} className="w-full gap-1.5 tabular-nums">
-        <span>{started}%</span>
+        <span>{format.percent(started / 100)}</span>
         <ProgressSplitBar segments={segments} height={6} className="min-w-5 flex-1" />
       </NoteOnClick>
     </span>
@@ -99,12 +101,12 @@ function projectUpdateLabel(at: number, now: number, locale: string): string {
   const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
   const delta = (day(new Date(at)) - day(new Date(now))) / 86_400_000
   if (delta <= 0 && delta > -7) {
-    return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(delta, "day")
+    return formatRelativeUnit(delta, "day", locale)
   }
-  return new Intl.DateTimeFormat(locale, {
+  return formatDate(at, locale, {
     month: "short", day: "numeric",
     year: new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : "numeric",
-  }).format(at)
+  })
 }
 
 export type OrgProjectRow = PortfolioProject & {
@@ -330,6 +332,7 @@ export function OrgProjectsDataTable({
   loadingMore?: boolean
 }) {
   const { t, locale } = useI18n()
+  const format = useFormat()
   const navigate = useNavigate()
   const location = useLocation()
   const [tableNow] = useState(() => now)
@@ -526,7 +529,7 @@ export function OrgProjectsDataTable({
                 className="text-right tabular-nums text-muted-foreground"
                 aria-label={t("org.orgHome.pctTranslated", { pct })}
               >
-                {pct}%
+                {format.percent(pct / 100)}
               </div>
             )
           },
@@ -551,7 +554,7 @@ export function OrgProjectsDataTable({
                 className="text-right tabular-nums text-muted-foreground"
                 aria-label={t("org.orgHome.pctValidated", { pct })}
               >
-                {pct}%
+                {format.percent(pct / 100)}
               </div>
             )
           },
@@ -577,7 +580,7 @@ export function OrgProjectsDataTable({
                 className="text-right tabular-nums text-muted-foreground"
                 aria-label={t("org.orgHome.table.audioPctAria", { pct })}
               >
-                {pct}%
+                {format.percent(pct / 100)}
               </div>
             )
           },
@@ -778,6 +781,7 @@ export function OrgProjectsDataTable({
     },
     [
       narrowTable,
+      format,
       sortedColumn,
       showOrg,
       tableNow,

@@ -156,7 +156,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { SearchSelect } from "@/components/ui/search-select"
 import { LoadingTemplate } from "@/components/ui/loading-overlay"
 import { useT } from "@/lib/i18n/I18nProvider"
-import { bidiIsolate } from "@/lib/i18n/format"
+import { bidiIsolate, useFormat } from "@/lib/i18n/format"
 import { SegmentTabs } from "@/components/ui/tabs"
 import { SignedOutWorkspace } from "./SignedOutWorkspace"
 import { AnalysisReportDialog } from "@/components/analysis/AnalysisReportDialog"
@@ -319,6 +319,7 @@ function visibilitySaveRefusal(outcome: PatchOutcome, t: ReturnType<typeof useT>
 
 export function ProjectOverview() {
   const t = useT()
+  const format = useFormat()
   const { id = "" } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
@@ -2176,7 +2177,6 @@ export function ProjectOverview() {
                           value={deadlineDate}
                           onChange={setDeadlineDate}
                           disabled={busy}
-                          placeholder={t("org.projectOverview.deadlineDatePlaceholder")}
                         />
                       </Field>
                     </FieldGroup>
@@ -2514,7 +2514,7 @@ export function ProjectOverview() {
                     <p className="mt-3 text-xs text-muted-foreground">
                       {t("org.projectOverview.audioRecordedSummary", {
                         minutes: recordedMinutes(audio),
-                        percent: bidiIsolate(`${progressPercentOfFraction(audioPct(audio))}%`),
+                        percent: bidiIsolate(format.percent(progressPercentOfFraction(audioPct(audio)) / 100)),
                       })}
                     </p>
                   )}
@@ -2976,7 +2976,7 @@ export function ProjectOverview() {
                                   <span className="w-20 shrink-0 text-end text-xs tabular-nums text-muted-foreground">
                                     {t("org.projectOverview.openAssignmentsStat", {
                                       count: w.openAssignments,
-                                      percent: bidiIsolate(`${donePct}%`),
+                                      percent: bidiIsolate(format.percent(donePct / 100)),
                                     })}
                                   </span>
                                   {/* AQU-498: select a teammate to see their recent actions +

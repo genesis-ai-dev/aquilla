@@ -16,6 +16,8 @@ import { UserError } from "@/lib/errors/user-error"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { withOptimisticLane } from "@/components/org/project-lanes"
 import { useRereadWhenSettingsMayHaveMoved } from "@/hooks/useRereadWhenSettingsMayHaveMoved"
+import { compareNames } from "@/lib/i18n/format"
+import { activeLocale } from "@/lib/i18n/standalone"
 
 export type PortfolioProjectRow = PortfolioProject & {
   orgId?: number
@@ -200,7 +202,7 @@ export function useOrgPortfolio(
         }
       })
       .filter((row) => row.reasons.length > 0)
-      .sort((a, b) => b.score - a.score || a.project.name.localeCompare(b.project.name))
+      .sort((a, b) => b.score - a.score || compareNames(a.project.name, b.project.name, activeLocale()))
   }, [projectsWithPm, now])
 
   const filterByStatus = useCallback(

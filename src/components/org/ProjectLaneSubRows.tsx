@@ -29,6 +29,7 @@ import { laneChipLabel, safePct } from "./project-lanes"
 import { textProgressSegments } from "@/lib/progress/progress-palette"
 import { ProgressSplitBar } from "@/components/progress/ProgressSplitBar"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 
 export interface ProjectLaneSubRowsProps {
@@ -63,6 +64,7 @@ export function ProjectLaneSubRows({
   onStaffed,
 }: ProjectLaneSubRowsProps) {
   const t = useT()
+  const format = useFormat()
   return (
     <TableRow
       data-testid={`project-lanes-subrow-${projectId}`}
@@ -108,7 +110,7 @@ export function ProjectLaneSubRows({
                         : t("org.orgHome.pctTranslated", { pct: tpct })
                     }
                   >
-                    {tpct}%
+                    {format.percent(tpct / 100)}
                   </span>
                 </span>
 

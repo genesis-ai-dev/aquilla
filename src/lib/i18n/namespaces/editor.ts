@@ -3627,10 +3627,12 @@ export const editor = defineNamespace({
     "editor.characters.assignedSaving": plural({ one: "{count} character assigned — saving to the server…", other: "All {count} characters assigned — saving to the server…" }),
     "editor.characters.importFailed": "Couldn't import the characters: {reason}",
     "editor.characters.importedCastFailed": "Characters imported, but the cast list could not be updated.",
-    "editor.characters.linesImported": plural({ one: "{count} line now carries a character — {people} people.", other: "{count} lines now carry a character — {people} people." }),
-    "editor.characters.linesImportedNewVoices": plural({ one: "{count} line now carries a character — {people} people, {voices} added to the cast.", other: "{count} lines now carry a character — {people} people, {voices} added to the cast." }),
-    "editor.characters.cuesImported": plural({ one: "{count} cue now carries a character — {people} people.", other: "{count} cues now carry a character — {people} people." }),
-    "editor.characters.cuesImportedNewVoices": plural({ one: "{count} cue now carries a character — {people} people, {voices} added to the cast.", other: "{count} cues now carry a character — {people} people, {voices} added to the cast." }),
+    "editor.characters.peopleCount": plural({ one: "{count} person", other: "{count} people" }),
+    "editor.characters.castAdded": plural({ one: "{count} added to the cast", other: "{count} added to the cast" }),
+    "editor.characters.linesImported": plural({ one: "{count} line now carries a character — {people}.", other: "{count} lines now carry a character — {people}." }),
+    "editor.characters.linesImportedNewVoices": plural({ one: "{count} line now carries a character — {people}, {added}.", other: "{count} lines now carry a character — {people}, {added}." }),
+    "editor.characters.cuesImported": plural({ one: "{count} cue now carries a character — {people}.", other: "{count} cues now carry a character — {people}." }),
+    "editor.characters.cuesImportedNewVoices": plural({ one: "{count} cue now carries a character — {people}, {added}.", other: "{count} cues now carry a character — {people}, {added}." }),
     "editor.characters.rowsSkipped": plural({ one: "{count} row skipped as unspoken text.", other: "{count} rows skipped as unspoken text." }),
     "editor.characters.noneLines": "There were no characters on the subtitle lines to clear.",
     "editor.characters.clearingLines": plural({ one: "Clearing {count} subtitle line…", other: "Clearing {count} subtitle lines…" }),
@@ -14311,21 +14313,29 @@ export const editor = defineNamespace({
       "editor.characters.importedCastFailed": {
         description: "Warning toast in the editor. The lines have their characters, but the project's list of voices did not change.",
       },
+      "editor.characters.peopleCount": {
+        description: "Fills {people} in '12 lines now carry a character — {people}.' People are characters who speak. No capital, no full stop.",
+        placeholders: { count: "How many different characters there are." },
+      },
+      "editor.characters.castAdded": {
+        description: "Fills {added} in '12 lines now carry a character — 3 people, {added}.': characters that were not in the project's cast before. No capital, no full stop.",
+        placeholders: { count: "How many characters were new." },
+      },
       "editor.characters.linesImported": {
         description: "Success toast in the editor. A character sheet was applied to the file's lines. 'People' are characters.",
-        placeholders: { count: "How many lines or cues now have a character.", people: "How many different characters there are." },
+        placeholders: { count: "How many lines or cues now have a character.", people: "How many different characters, already translated, e.g. '3 people'." },
       },
       "editor.characters.linesImportedNewVoices": {
         description: "Success toast in the editor. A character sheet was applied to the file's lines, and some characters were new to the project's cast.",
-        placeholders: { count: "How many lines or cues now have a character.", people: "How many different characters there are.", voices: "How many of them were not in the cast before." },
+        placeholders: { count: "How many lines or cues now have a character.", people: "How many different characters, already translated, e.g. '3 people'.", added: "How many of them are new, already translated, e.g. '2 added to the cast'." },
       },
       "editor.characters.cuesImported": {
         description: "Success toast in the editor. A character sheet was applied to the file's audio cues (lines heard in the film's sound). 'People' are characters.",
-        placeholders: { count: "How many lines or cues now have a character.", people: "How many different characters there are." },
+        placeholders: { count: "How many lines or cues now have a character.", people: "How many different characters, already translated, e.g. '3 people'." },
       },
       "editor.characters.cuesImportedNewVoices": {
         description: "Success toast in the editor. A character sheet was applied to the file's audio cues (lines heard in the film's sound), and some characters were new to the project's cast.",
-        placeholders: { count: "How many lines or cues now have a character.", people: "How many different characters there are.", voices: "How many of them were not in the cast before." },
+        placeholders: { count: "How many lines or cues now have a character.", people: "How many different characters, already translated, e.g. '3 people'.", added: "How many of them are new, already translated, e.g. '2 added to the cast'." },
       },
       "editor.characters.rowsSkipped": {
         description: "A second sentence after the toast that says a character sheet was applied: rows of the sheet with no character, such as on-screen titles.",
@@ -14674,41 +14684,41 @@ export const editor = defineNamespace({
         placeholders: { cell: "The square's name without the warning, already translated, e.g. 'Cell 3: untranslated'." },
       },
       "editor.health.noteStandsOut": {
-        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop. ",
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
       },
       "editor.health.noteForeignScript": {
         description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop. Script means writing system, such as Latin or Arabic.",
       },
       "editor.health.noteUntranslated": {
-        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop. ",
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
       },
       "editor.health.noteNumberMismatch": {
-        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop. ",
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
       },
       "editor.health.notePossibleTypo": {
-        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop. ",
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
       },
       "editor.health.noteTermMismatch": {
-        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop. ",
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
       },
       "editor.health.noteRepeated": {
-        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop. ",
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
       },
       "editor.health.noteWordOrder": {
-        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop. ",
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
       },
       "editor.health.noteSpelling": {
-        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop. ",
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
       },
       "editor.health.notePhrasing": {
-        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop. ",
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
       },
       "editor.health.noteTypoFix": {
-        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop. ",
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
         placeholders: { fix: "The suggested spelling, unchanged." },
       },
       "editor.health.noteRepeatedFix": {
-        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop. ",
+        description: "A short reason an automatic check gives for a word, shown after the word: “casa”: … or “casa” (…). No capital, no full stop.",
       },
       "editor.health.wordNote": {
         description: "Tooltip on an underlined word in the translation: an automatic check found it unusual.",

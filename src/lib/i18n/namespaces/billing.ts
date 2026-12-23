@@ -639,15 +639,15 @@ export const billing = defineNamespace({
     "description": "Second sentence of the error shown when an AI action was refused because the weekly allowance is used up.",
     "placeholders": { "day": "Full weekday name, already localized (e.g. Monday)." }
   },
-      "billing.usage.fieldAllowance": {
-        description: "Text under the heading of the AI usage panel. Field Plan is the name of a plan.",
-      },
-      "billing.usage.enterpriseAllowance": {
-        description: "Text under the heading of the AI usage panel. Enterprise is the name of a plan; a language lane is one target language of a project.",
-      },
-      "billing.usage.exploreAllowance": {
-        description: "Text under the heading of the AI usage panel. Explore is the name of a plan.",
-      },
+  "billing.usage.fieldAllowance": {
+    description: "Text under the heading of the AI usage panel. Field Plan is the name of a plan.",
+  },
+  "billing.usage.enterpriseAllowance": {
+    description: "Text under the heading of the AI usage panel. Enterprise is the name of a plan; a language lane is one target language of a project.",
+  },
+  "billing.usage.exploreAllowance": {
+    description: "Text under the heading of the AI usage panel. Explore is the name of a plan.",
+  },
 },
     _context: {
       description: "Organization billing, agent-credit usage, plan controls, and the organization-settings navigation that exposes them.",

@@ -859,14 +859,14 @@ import {
   useTrackedCellRef as useEditorViewportTrackedCellRef,
 } from "@/hooks/useEditorViewportStore"
 
+/** The `{reason}` of an error toast. */
+const errorReason = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
 // Import runs inline in the workspace (upload + eBible corpus tabs). An
 // earlier AD-11 plan carved import out into a standalone import Worker; that
 // monorepo layout was abandoned (see CLAUDE.md), so there is nowhere to route
 // users to. The import pipeline (parsers + outbox + events-emit) is
 // workspace-internal and was never extracted into a shared package, so the
-/** The `{reason}` of an error toast. */
-const errorReason = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-
 // ImportDialog stays hosted here. Lazy-loaded because the eBible parser
 // bundles a ~2MB vref table.
 // Surfaces that only some files, lenses or actions open (timeline, transcribe,
@@ -6933,8 +6933,8 @@ export function ProjectWorkspace() {
       recordCastStep(step, plan.assignments.length)
       toast.update(toastId, { type: "success", title: [
         newVoices > 0
-          ? t("editor.characters.linesImportedNewVoices", { count: plan.assignments.length, people: plan.distinctCharacters, voices: newVoices })
-          : t("editor.characters.linesImported", { count: plan.assignments.length, people: plan.distinctCharacters }),
+          ? t("editor.characters.linesImportedNewVoices", { count: plan.assignments.length, people: t("editor.characters.peopleCount", { count: plan.distinctCharacters }), added: t("editor.characters.castAdded", { count: newVoices }) })
+          : t("editor.characters.linesImported", { count: plan.assignments.length, people: t("editor.characters.peopleCount", { count: plan.distinctCharacters }) }),
         ...(plan.blankRows > 0 ? [t("editor.characters.rowsSkipped", { count: plan.blankRows })] : []),
       ].join(" ") })
     },
@@ -7055,8 +7055,8 @@ export function ProjectWorkspace() {
       recordCastStep(step, plan.assignments.length)
       toast.update(toastId, { type: "success", title: [
         newVoices > 0
-          ? t("editor.characters.cuesImportedNewVoices", { count: plan.assignments.length, people: plan.distinctCharacters, voices: newVoices })
-          : t("editor.characters.cuesImported", { count: plan.assignments.length, people: plan.distinctCharacters }),
+          ? t("editor.characters.cuesImportedNewVoices", { count: plan.assignments.length, people: t("editor.characters.peopleCount", { count: plan.distinctCharacters }), added: t("editor.characters.castAdded", { count: newVoices }) })
+          : t("editor.characters.cuesImported", { count: plan.assignments.length, people: t("editor.characters.peopleCount", { count: plan.distinctCharacters }) }),
         ...(plan.blankRows > 0 ? [t("editor.characters.rowsSkipped", { count: plan.blankRows })] : []),
       ].join(" ") })
     },
@@ -17770,9 +17770,7 @@ export function ProjectWorkspace() {
       timelineText.refresh(contentFileId)
     }
   }, [project?.id, laneWriteFrozen, timingLocked, currentUsername, getTokenForProjectFile,
-    timelineText.cellsByFile, timelineText.patchTiming, timelineText.refresh,
-t,
-])
+    timelineText.cellsByFile, timelineText.patchTiming, timelineText.refresh, t])
   /**
    * A drag the server has not confirmed yet, as `trackId → new order`.
    *

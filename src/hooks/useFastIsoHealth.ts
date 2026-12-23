@@ -103,9 +103,6 @@ export function useFastIsoHealth(args: {
   // A ref, so that a language change does not run the checks again.
   const t = useT()
   const tRef = useRef(t)
-  useEffect(() => {
-    tRef.current = t
-  }, [t])
 
   const getTokenRef = useRef(getToken)
   useEffect(() => {
@@ -224,6 +221,21 @@ export function useFastIsoHealth(args: {
     Map<string, { isoReport?: SpanAnomalyReport; natReport?: NatSpanReport; spans: HealthDisplaySpan[] }>
   >(new Map())
   const runGenRef = useRef(0)
+
+  // After a language change, write the titles on screen again from the reports.
+  useEffect(() => {
+    if (tRef.current === t) return
+    tRef.current = t
+    localizedCacheRef.current.clear()
+    setSpansByCellId((prev) => {
+      const next = new Map(prev)
+      for (const id of prev.keys()) {
+        const cell = cellById.get(id)
+        if (cell) next.set(id, mergeDualSpanReports(t, cell.translated, spanReports.get(id), natSpanReports.get(id)))
+      }
+      return next
+    })
+  }, [t, cellById, spanReports, natSpanReports])
 
   const canIso = isoPairs.length >= FASTISO_MIN_CORPUS_PAIRS
   const canNat = natTexts.length >= FASTNAT_MIN_CORPUS_LINES

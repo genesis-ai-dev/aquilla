@@ -28,9 +28,8 @@ import { SettingsRow } from "@/components/ui/page"
 import {
   Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select"
-import { ROLE } from "@/lib/frontier/roles"
+import { resolveRoleName, ROLE } from "@/lib/frontier/roles"
 import { useT } from "@/lib/i18n/I18nProvider"
-import { FLOOR_LABEL } from "@/pages/settings/constants"
 import type { PatchOutcome } from "@/hooks/useProjectSettings"
 import type { VisibilityFloorView } from "@/lib/sync/project-org-policy"
 import type { ProjectWideSettings } from "@/lib/sync/project-settings"
@@ -67,8 +66,8 @@ export function ProjectImportFloorSection({ floor, canEdit, disabledTooltip, onP
     // reason on the option itself — the same stricter-only shape the Team card
     // uses for who sees the member list.
     label: level < floor.org
-      ? `${FLOOR_LABEL[level]} — ${t("projectSettings.importFloor.stricterOnly")}`
-      : FLOOR_LABEL[level] ?? String(level),
+      ? `${resolveRoleName(t, level)} — ${t("projectSettings.importFloor.stricterOnly")}`
+      : resolveRoleName(t, level),
     disabled: level < floor.org,
   }))
 
@@ -115,7 +114,7 @@ export function ProjectImportFloorSection({ floor, canEdit, disabledTooltip, onP
                 settingLabel={t("projectSettings.importFloor.label")}
                 inherited={inherited}
                 orgOptionLabel={t("projectSettings.mediaDefaults.orgValue", {
-                  value: FLOOR_LABEL[floor.org] ?? String(floor.org),
+                  value: resolveRoleName(t, floor.org),
                 })}
                 disabled={!canEdit || busy}
                 onChange={(inherit) => void chooseSource(inherit)}

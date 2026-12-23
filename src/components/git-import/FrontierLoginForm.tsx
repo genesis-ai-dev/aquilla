@@ -21,12 +21,9 @@ import { requiredString } from "@/lib/forms/schemas"
 import { useSubmitError } from "@/lib/forms/submit-error"
 import type { FrontierSession } from "@/lib/frontier/types"
 
-// requiredString() composes "<label> is required" inside lib/forms/schemas.ts,
-// which cannot call the t() hook (AQU-510, out of scope) — these labels stay
-// English there even though the visible FieldLabels below are translated.
 const loginSchema = z.object({
-  username: requiredString("Username or email"),
-  password: requiredString("Password"),
+  username: requiredString("auth.login.usernameLabel"),
+  password: requiredString("auth.login.passwordLabel"),
 })
 
 export function FrontierLoginForm({

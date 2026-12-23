@@ -3,6 +3,7 @@ import { defineNamespace, plural } from "./types"
 export const nav = defineNamespace({
   keys: {
     "nav.projects": "Projects",
+    "nav.homeLinkAria": "{brand} — home",
     "nav.settings": "Settings",
     "nav.search": "Search",
 
@@ -532,6 +533,13 @@ export const nav = defineNamespace({
         description:
           "Sidebar link to the list of translation projects the user belongs to. Plural " +
           "noun naming a destination, not an action.",
+      },
+      "nav.homeLinkAria": {
+        description:
+          "Accessible name of the logo link at the top of the sidebar, which goes to the home page.",
+        placeholders: {
+          brand: "The product's name, not translated.",
+        },
       },
       "nav.settings": {
         description:

@@ -14,9 +14,9 @@ export function OrgSettingsProviders() {
 
   return (
     <OrgSettingsDetailPage
-      title={ORG_SETTINGS_SECTION_TITLES.providers}
+      title={t(ORG_SETTINGS_SECTION_TITLES.providers)}
       page="providers"
-      description={ORG_SETTINGS_SECTION_DESCRIPTIONS.providers}
+      description={t(ORG_SETTINGS_SECTION_DESCRIPTIONS.providers)}
     >
       <OrgProviderSection orgSettings={orgSettings} />
       {/* Omnilingual ASR: which hosted models members may use. */}

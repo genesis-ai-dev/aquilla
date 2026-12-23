@@ -41,7 +41,7 @@ const EMPTY_CELL_STORE = new CellStore()
 const PREVIEW_DEBOUNCE_MS = 200
 
 const formSchema = z.object({
-  term: requiredString("Source term"),
+  term: requiredString("terminology.editor.sourceTermLabel"),
   rendering: z.string(),
   caseInsensitive: z.boolean(),
   approve: z.boolean(),

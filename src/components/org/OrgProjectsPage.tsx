@@ -285,7 +285,10 @@ export function OrgProjectsPage() {
             />
           </div>
           {portfolio.error || directory.error ? (
-            <p className="max-w-6xl shrink-0 text-sm text-destructive">{directory.error ?? portfolio.error}</p>
+            <div className="flex max-w-6xl shrink-0 flex-col items-start gap-3">
+              <p className="text-sm text-destructive">{directory.error ?? portfolio.error}</p>
+              <Button variant="outline" size="sm" onClick={handleLanesChanged}>{t("common.retry")}</Button>
+            </div>
           ) : (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               <OrgProjectsDataTable

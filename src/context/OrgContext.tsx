@@ -72,6 +72,9 @@ interface OrgContextValue {
    * `useOrgLookup`, which also asks.
    */
   lookedUpOrg: (id: number) => OrgSummary | null | undefined
+  /** The server answered that this org is not there, or not the caller's to
+   *  open. Never true of a read that merely failed, which `null` above covers too. */
+  orgRefused: (id: number) => boolean
   /** Ask for one such org. Repeat calls cost one request per id per load of the org list. */
   requestOrgLookup: (id: number) => void
 }
@@ -80,9 +83,10 @@ interface OrgContextValue {
 interface OrgLookups {
   jwt: string | null
   byId: ReadonlyMap<number, OrgSummary | null>
+  refused: ReadonlySet<number>
 }
 
-const NO_ORG_LOOKUPS: OrgLookups = { jwt: null, byId: new Map() }
+const NO_ORG_LOOKUPS: OrgLookups = { jwt: null, byId: new Map(), refused: new Set() }
 
 const OrgContext = createContext<OrgContextValue | null>(null)
 
@@ -309,12 +313,15 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       // the request was out.
       if (asked.get(id) !== ask || currentJwtRef.current !== jwt) return
       setOrgLookups((prev) => {
-        const known = prev.jwt === jwt ? prev.byId : NO_ORG_LOOKUPS.byId
+        const { byId: known, refused: refusedBefore } = prev.jwt === jwt ? prev : NO_ORG_LOOKUPS
         // A re-check that failed outright says nothing new: keep the last answer.
         const answer = org === undefined ? known.get(id) ?? null : org
         const byId = new Map(known)
         byId.set(id, answer)
-        return { jwt, byId }
+        const refused = new Set(refusedBefore)
+        if (org === null) refused.add(id)
+        else if (org) refused.delete(id)
+        return { jwt, byId, refused }
       })
     }
     void getOrg(jwt, id).then(settle, () => settle(undefined))
@@ -325,6 +332,11 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     if (!jwt) return null
     return orgLookups.jwt === jwt ? orgLookups.byId.get(id) : undefined
   }, [jwt, orgLookups])
+
+  const orgRefused = useCallback(
+    (id: number): boolean => orgLookups.jwt === jwt && orgLookups.refused.has(id),
+    [jwt, orgLookups],
+  )
 
   // When the URL names an org that is neither a membership nor a guest org
   // (platform-admin catalog), look it up so the switcher trigger can show the
@@ -444,6 +456,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       refreshAccessibleProjects,
       retryOrgLoad,
       lookedUpOrg,
+      orgRefused,
       requestOrgLookup,
     }}>
       {children}

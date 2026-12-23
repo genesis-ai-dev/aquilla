@@ -598,6 +598,13 @@ export const terminology = defineNamespace({
     "terminology.pronunciation.notAudio": "This file is not audio. Choose a sound file.",
     "terminology.pronunciation.saveFailed": "The recording was not saved. Try again.",
     "terminology.pronunciation.micFailed": "The microphone did not start. Allow microphone access and try again.",
+    // AQU-3025: InstructionsPane.tsx toasts.
+    "terminology.livingMemory.instructions.answersSavedNoProvider": "Answers saved — no AI provider configured",
+    "terminology.livingMemory.instructions.writeFailed": "Couldn't write the instructions",
+    "terminology.livingMemory.instructions.projectNoEndpoint": "Add an endpoint under Project settings → AI → AI model (advanced), or switch back to the default Aquilla provider.",
+    "terminology.livingMemory.instructions.projectNoKey": "Add the API key for your custom endpoint under Project settings → AI → AI model (advanced).",
+    "terminology.livingMemory.instructions.personalNoEndpoint": "Your personal AI provider has no endpoint. Fix or clear it under Settings → Personal AI provider.",
+    "terminology.livingMemory.instructions.personalNoKey": "Your personal AI provider needs an API key. Add or clear it under Settings → Personal AI provider.",
   },
   context: {
     _context: {
@@ -1327,6 +1334,24 @@ export const terminology = defineNamespace({
           "Accessible name of the button that stops a recording of how a term is said, " +
           "shown while it plays.",
         placeholders: { term: "The term itself, in the project's source language." },
+      },
+      "terminology.livingMemory.instructions.answersSavedNoProvider": {
+        description: "Title of a warning toast: the person's answers are kept, but no AI can turn them into instructions.",
+      },
+      "terminology.livingMemory.instructions.writeFailed": {
+        description: "Title of an error toast: the AI failed to turn the person's answers into instructions.",
+      },
+      "terminology.livingMemory.instructions.projectNoEndpoint": {
+        description: "Text of a warning toast. An endpoint is the web address of an AI service. Use the same names as the settings screens.",
+      },
+      "terminology.livingMemory.instructions.projectNoKey": {
+        description: "Text of a warning toast. Use the same names as the settings screens.",
+      },
+      "terminology.livingMemory.instructions.personalNoEndpoint": {
+        description: "Text of a warning toast. An endpoint is the web address of an AI service. Use the same names as the settings screens.",
+      },
+      "terminology.livingMemory.instructions.personalNoKey": {
+        description: "Text of a warning toast. Use the same names as the settings screens.",
       },
     },
   },

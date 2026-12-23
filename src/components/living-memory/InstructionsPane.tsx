@@ -54,16 +54,14 @@ import { errorText } from "@/lib/errors/user-error"
 // the screen that owns the provider that failed to resolve.
 const NO_PROVIDER_HINTS = {
   project: {
-    endpoint: "Add an endpoint under Project settings → AI → AI model (advanced), or switch back to the default Aquilla provider.",
-    apiKey: "Add the API key for your custom endpoint under Project settings → AI → AI model (advanced).",
+    endpoint: "terminology.livingMemory.instructions.projectNoEndpoint",
+    apiKey: "terminology.livingMemory.instructions.projectNoKey",
   },
   "personal-override": {
-    endpoint: "Your personal AI provider has no endpoint. Fix or clear it under Settings → Personal AI provider.",
-    apiKey: "Your personal AI provider needs an API key. Add or clear it under Settings → Personal AI provider.",
+    endpoint: "terminology.livingMemory.instructions.personalNoEndpoint",
+    apiKey: "terminology.livingMemory.instructions.personalNoKey",
   },
 } as const
-const ANSWERS_SAVED_NO_PROVIDER_TITLE = "Answers saved — no AI provider configured"
-const GENERATE_FAILED_TITLE = "Couldn't write the instructions"
 
 function errMessage(err: unknown): string {
   return errorText(err)
@@ -228,8 +226,8 @@ export function InstructionsPane({
     if (!aiConfigured) {
       toast.add({
         type: "warning",
-        title: ANSWERS_SAVED_NO_PROVIDER_TITLE,
-        description: NO_PROVIDER_HINTS[aiSource][aiGap ?? "endpoint"],
+        title: t("terminology.livingMemory.instructions.answersSavedNoProvider"),
+        description: t(NO_PROVIDER_HINTS[aiSource][aiGap ?? "endpoint"]),
       })
       return false
     }
@@ -243,7 +241,7 @@ export function InstructionsPane({
       }
       return true
     } catch (err) {
-      toast.add({ type: "error", title: GENERATE_FAILED_TITLE, description: errMessage(err) })
+      toast.add({ type: "error", title: t("terminology.livingMemory.instructions.writeFailed"), description: errMessage(err) })
       return false
     }
   }

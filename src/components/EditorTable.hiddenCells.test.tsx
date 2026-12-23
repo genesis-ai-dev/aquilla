@@ -31,7 +31,7 @@ import type { ReactNode } from "react"
 import { EditorTable } from "./EditorTable"
 import { EditorActionsProvider } from "@/context/EditorActionsContext"
 import { CellStore } from "@/hooks/useActiveCellStore"
-import { DCS_SOURCE_LOCK_REASON } from "@/hooks/useProjectPermissions"
+import { dcsSourceLockReason } from "@/hooks/useProjectPermissions"
 import { ROLE } from "@/lib/sync/role-policy"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import type { CellRow } from "@/lib/sync/cells-read-types"
@@ -278,7 +278,7 @@ describe("EditorTable — Hide cell / Show cell", () => {
       // drift into telling a lead different stories about one pin.
       expect(
         within(item).getByTestId("cell-menu-toggle-hidden-reason").textContent,
-      ).toBe(DCS_SOURCE_LOCK_REASON)
+      ).toBe(dcsSourceLockReason())
     } finally {
       dcsCursor.value = { cursor: null, loading: false }
     }

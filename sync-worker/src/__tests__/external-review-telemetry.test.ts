@@ -375,6 +375,13 @@ describe('review telemetry — EmitEvents commits', () => {
         events: [{ kind: 'cell.unvalidate', fileId: FILE, cellId: 'cell-1', laneId: 'deflane1' }, validate(UUID_CELL)],
       },
     ])
+    // cell.unvalidate always waits for a person's approval.
+    await tdb.pg.query(
+      `INSERT INTO changeset_confirmations (id, changeset_id, user_id, credential_id, digest, expires_at)
+       SELECT 'conf-1', id, created_by_user_id, credential_id, digest, now() + interval '1 minute'
+         FROM changesets WHERE id = $1`,
+      [prep.changeset.id],
+    )
     const { res } = await commit(env, reviewer.token, prep.changeset.id)
     expect(res.status).toBe(200)
 

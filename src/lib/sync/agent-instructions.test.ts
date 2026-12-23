@@ -33,6 +33,13 @@ describe("buildAgentInstructions", () => {
     expect(text).toContain("https://api.aquilla.app/sync/api/v1/external")
   })
 
+  it("keeps the screen's bidi isolates out of the copied prompt (AQU-3025)", () => {
+    // The Arabic scope label for a project that is no longer in the list.
+    const text = buildAgentInstructions({ syncOrigin: PROD, mode: "ask", scopeLabel: "مشروع \u2068p-1\u2069" })
+    expect(text).toContain("مشروع p-1")
+    expect(text).not.toMatch(/[\u2068\u2069]/)
+  })
+
   it("tolerates a trailing slash on the origin without doubling it", () => {
     const text = buildAgentInstructions({
       syncOrigin: "http://127.0.0.1:8787/",

@@ -17,6 +17,7 @@
 // least useful possible response to "one of these is broken".
 
 import { buildCellData, type CellData } from "@/hooks/useCells"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { buildCueLinkIndex, EMPTY_CUE_LINK_INDEX, type CueLink } from "@/lib/sync/cell-links-read"
 import type { CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
@@ -117,7 +118,7 @@ export async function runProjectReport(args: RunProjectReportArgs): Promise<Proj
     } catch (cause) {
       unreadable.push({
         fileName: file.name,
-        reason: cause instanceof Error ? cause.message : String(cause),
+        reason: stripBidiIsolates(cause instanceof Error ? cause.message : String(cause)),
       })
     }
     done += 1

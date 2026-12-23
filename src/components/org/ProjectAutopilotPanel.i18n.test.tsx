@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { bidiIsolate } from "@/lib/i18n/bidi"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { TVars } from "@/lib/i18n/translate"
@@ -116,7 +117,7 @@ describe("localized Autopilot overview and settings wiring", () => {
     await act(async () => { await Promise.resolve() })
 
     expect(screen.getByRole("button", { name: "مراجعة 0 اقتراحات" })).toBeInTheDocument()
-    expect(screen.getByText(`Checked ${localizedTime}`)).toBeInTheDocument()
+    expect(screen.getByText(`Checked ${bidiIsolate(localizedTime)}`)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole("button", { name: "Run Autopilot" }))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })

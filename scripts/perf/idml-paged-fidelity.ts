@@ -56,6 +56,33 @@ interface BrowserRun {
   pages: number
 }
 
+// `tsconfig.node.json` compiles `scripts/` without the DOM lib; these narrow
+// interfaces type the browser-side `document` accesses inside Playwright
+// `evaluate` callbacks without widening the Node project's lib.
+interface BrowserFrame {
+  id: string
+  srcdoc: string
+  contentDocument: unknown
+  setAttribute(name: string, value: string): void
+  addEventListener(type: string, listener: () => void, options?: { once?: boolean }): void
+}
+
+interface BrowserDocument {
+  createElement(tag: "iframe"): BrowserFrame
+  body: { appendChild(child: BrowserFrame): void }
+}
+
+interface BrowserElement {
+  offsetHeight: number
+  style: { top: string }
+  querySelector(selector: string): unknown
+}
+
+interface InnerDocument {
+  scrollingElement: { scrollTop: number } | null
+  querySelector(selector: string): BrowserElement | null
+}
+
 /** Set the package in a browser page of the dev server, the way the preview panel does, with no project behind it. */
 async function setInBrowser(idml: string, fontsDir: string | undefined, shots: string | undefined): Promise<BrowserRun> {
   const { chromium } = await import("@playwright/test")
@@ -87,12 +114,13 @@ async function setInBrowser(idml: string, fontsDir: string | undefined, shots: s
         const read = readFontNames(new Uint8Array(bytes))
         if (read.ok) library.push({ dto: { id: name, ...read.names, byteSize: bytes.byteLength, sha256: "", uploadedAt: "" }, bytes })
       }
-      const frame = document.createElement("iframe")
+      const doc = (globalThis as unknown as { document: BrowserDocument }).document
+      const frame = doc.createElement("iframe")
       frame.id = "fidelity-frame"
       frame.setAttribute("style", "position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483647;border:0;background:#e5e7eb")
       frame.srcdoc = "<!doctype html><html><head></head><body style=\"margin:0\"></body></html>"
-      document.body.appendChild(frame)
-      await new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }))
+      doc.body.appendChild(frame)
+      await new Promise<void>((resolve) => frame.addEventListener("load", () => resolve(), { once: true }))
       const timings: [string, Record<string, number>][] = []
       let status: { phase: string; pages: number; fonts: { face: { family: string; style: string }; source: string }[] } | undefined
       const controller = createPagedPreviewController({
@@ -132,10 +160,11 @@ async function setInBrowser(idml: string, fontsDir: string | undefined, shots: s
         if (only && !only.includes(index)) continue
         // Only the pages near the window have elements: go near the page, then to it, and wait for its drawing.
         await inner.evaluate(async ([at, count]) => {
-          const scroller = document.scrollingElement!
-          scroller.scrollTop = (document.querySelector<HTMLElement>(".pp")!.offsetHeight / count!) * at!
+          const doc = (globalThis as unknown as { document: InnerDocument }).document
+          const scroller = doc.scrollingElement!
+          scroller.scrollTop = (doc.querySelector(".pp")!.offsetHeight / count!) * at!
           for (let tries = 0; tries < 400; tries += 1) {
-            const element = document.querySelector<HTMLElement>(`.pp-page[data-page="${at}"]`)
+            const element = doc.querySelector(`.pp-page[data-page="${at}"]`)
             if (element) {
               scroller.scrollTop = Number.parseFloat(element.style.top) - 24
               if (element.querySelector("svg > *")) return
@@ -147,7 +176,7 @@ async function setInBrowser(idml: string, fontsDir: string | undefined, shots: s
         const file = path.join(shots, `page-${String(index + 1).padStart(4, "0")}`)
         await target.screenshot({ path: `${file}.png` })
         // The drawing itself: where every run starts and how its spaces were opened.
-        writeFileSync(`${file}.svg`, await target.locator("svg").evaluate((svg) => svg.outerHTML))
+        writeFileSync(`${file}.svg`, await target.locator("svg").evaluate((svg) => (svg as unknown as { outerHTML: string }).outerHTML))
       }
     }
     return run

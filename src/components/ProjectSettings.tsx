@@ -166,6 +166,7 @@ import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { ElevenLabsConnectCard } from "@/components/voice/elevenlabs/ElevenLabsConnectCard"
 import { PERMISSION_DOCS_URL } from "@/components/PermissionDeniedAlert"
 import { resolveRoleName, ROLE } from "@/lib/frontier/roles"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import { usePostEditMetrics } from "@/lib/metrics/use-post-edit-metrics"
@@ -1127,7 +1128,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
     ? ALL_SECTIONS.filter(
         (s) =>
           s.visible !== false &&
-          (s.label.toLowerCase().includes(lowerQuery) ||
+          (stripBidiIsolates(s.label).toLowerCase().includes(lowerQuery) ||
             s.keywords?.some((k) => k.toLowerCase().includes(lowerQuery))),
       )
     : ALL_SECTIONS.filter((s) => s.visible !== false)

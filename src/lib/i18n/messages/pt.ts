@@ -9762,7 +9762,7 @@ export const pt: Catalog = {
   "workspace.status.noAccess": "Ou este projeto não existe, ou você não tem acesso a ele. Se isso for inesperado, peça a um gerente de projeto para convidar você ou convidar de novo. {backLink}.",
   "workspace.backToDashboard": "Voltar ao painel",
   "workspace.projectSettingsHook.noSessionError": "Sem sessão ou sem projeto — faça login e tente de novo.",
-  "workspace.forms.requiredField": "{label} é obrigatório",
+  "workspace.forms.requiredField": "Preencha o campo “{label}”",
   "workspace.sidebar.collapse": "Recolher barra lateral",
   "workspace.readOnlyGitBanner": "Somente leitura — importado do Git. Ainda não é possível enviar alterações.",
   "workspace.loadingLanguagesBanner": "Carregando faixas de idioma… a edição começa em instantes.",

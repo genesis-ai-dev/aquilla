@@ -1,0 +1,1059 @@
+{
+  "locale": "ru",
+  "rules": [
+    "Write plain standard Russian and address the user as вы in lower case, never ты. Drop \"пожалуйста\", \"успешно\" and exclamation marks in errors. Always write ё (ещё, всё).",
+    "Avoid past-tense verbs that show a person's gender: \"Создатель проекта: {name}\", not \"Создал проект\".",
+    "Buttons and menu actions take the perfective infinitive (Сохранить, Скачать). Cancel, Done, Back and Next are Отмена, Готово, Назад, Далее. Titles and history entries are nouns. Help text takes the вы imperative (Выберите файл).",
+    "In progress is a verbal noun with … (Сохранение…), done is a short participle (Файл удалён), and a failure is \"Не удалось\" + infinitive.",
+    "Quotes are « » with „ “ inside, never English quotes, and a button name in a sentence goes in « ». The dash is an em dash with spaces, never a hyphen. Use the single character … with no space before it.",
+    "Use sentence case. Full sentences in body text end with a full stop; labels, titles and toasts do not. Do not type number separators by hand.",
+    "Plural forms: \"one\" also covers 21 and 31, so always show the number; \"few\" is 2–4; \"many\" is 0, 5–20; \"other\" is for fractions and takes the genitive singular (1,5 файла). Verbs and adjectives agree. After \"из\" use the genitive (3 из 10 файлов).",
+    "A name in a placeholder cannot change its ending, so put a noun before it: в проекте {name}, Файл {name} удалён.",
+    "Keep these acts apart: подтвердить (a person signs off a cell or recording), утвердить (terms and AI changes), проверка (a check or a review).",
+    "Keep these apart: download скачать and upload загрузить; отмена (closes a dialog) and отменить (undoes a step); тариф (what you pay for) and план (the work plan); срок (deadline) and целевая дата (a plan item's date)."
+  ],
+  "terms": [
+    {
+      "en": "cell",
+      "tr": "ячейка",
+      "avoid": [],
+      "note": "Feminine: подтверждённая ячейка. \"Строка\" is for row or line; history steps must not call a cell a строка.",
+      "evidence": "shipped; literal spreadsheet word, translation tools say сегмент or строка",
+      "status": "shipped"
+    },
+    {
+      "en": "project",
+      "tr": "проект",
+      "avoid": [],
+      "note": "Masculine: проект удалён.",
+      "evidence": "Weblate, GitLab ru",
+      "status": "attested"
+    },
+    {
+      "en": "file",
+      "tr": "файл",
+      "avoid": [],
+      "note": "2 файла, 5 файлов.",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "language lane",
+      "tr": "языковая дорожка",
+      "avoid": [
+        "полоса",
+        "линия"
+      ],
+      "note": "Always with \"языковая\". Bare \"дорожка\" means an audio track.",
+      "evidence": "Word for swimlane: Atlassian ru; no source for a language lane",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "source (column, label)",
+      "tr": "источник",
+      "avoid": [
+        "цель"
+      ],
+      "note": "Column and field label. For the text itself say \"исходный текст\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "source text",
+      "tr": "исходный текст",
+      "avoid": [
+        "оригинал"
+      ],
+      "note": "\"Оригинал\" in Bible work means Hebrew or Greek.",
+      "evidence": "Poedit, Virtaal, translatewiki, IBT",
+      "status": "attested"
+    },
+    {
+      "en": "source language",
+      "tr": "исходный язык",
+      "avoid": [],
+      "note": "Hebrew or Greek is \"язык оригинала\".",
+      "evidence": "Weblate ru",
+      "status": "attested"
+    },
+    {
+      "en": "target (column, text)",
+      "tr": "перевод",
+      "avoid": [
+        "цель",
+        "мишень"
+      ],
+      "note": "Column and field label.",
+      "evidence": "Desnitsky; Virtaal \"Целевой текст\" is more technical",
+      "status": "attested"
+    },
+    {
+      "en": "target language",
+      "tr": "язык перевода",
+      "avoid": [],
+      "note": "Not \"целевой язык\" in this app: one form only.",
+      "evidence": "Desnitsky; tStudio, Orature ru",
+      "status": "attested"
+    },
+    {
+      "en": "draft (noun)",
+      "tr": "черновик",
+      "avoid": [
+        "проект",
+        "драфт"
+      ],
+      "note": "2 черновика, 5 черновиков.",
+      "evidence": "GitLab, WordPress ru; IBT",
+      "status": "attested"
+    },
+    {
+      "en": "draft (verb)",
+      "tr": "создать черновик",
+      "avoid": [
+        "создать",
+        "проект"
+      ],
+      "note": "Button: \"Создать черновик\". Bare \"Создать\" does not say what is made.",
+      "evidence": "Inference from the noun; verb not attested",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "translate (verb)",
+      "tr": "перевести",
+      "avoid": [],
+      "note": "Button form. Agent text: \"Перевести с помощью ИИ\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "Translate all",
+      "tr": "перевести всё",
+      "avoid": [
+        "завершить всё"
+      ],
+      "note": "Button and feature name; quote it in sentences.",
+      "evidence": "Inference; standard Russian",
+      "status": "shipped"
+    },
+    {
+      "en": "validate (cell or recording)",
+      "tr": "подтвердить",
+      "avoid": [
+        "валидировать",
+        "проверить",
+        "одобрить",
+        "утвердить"
+      ],
+      "note": "A person confirms a cell. Noun: подтверждение. Checks are \"проверка\".",
+      "evidence": "shipped; GitLab \"Confirm\" = Подтвердить",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "validated",
+      "tr": "подтверждено",
+      "avoid": [
+        "проверено",
+        "одобрено"
+      ],
+      "note": "Agree with a noun: ячейка подтверждена, дубль подтверждён.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "unvalidated",
+      "tr": "не подтверждено",
+      "avoid": [
+        "непроверено"
+      ],
+      "note": "Adjective: неподтверждённая ячейка.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "approve",
+      "tr": "утвердить",
+      "avoid": [
+        "подтвердить"
+      ],
+      "note": "For terms, rules and AI changes, and a take only where the English says approve. Status \"утверждено\". \"Одобрить\" is equally correct; do not mix.",
+      "evidence": "translatewiki, Bloom, Weblate \"утверждение переводов\"; Одобрить: GitLab, Weblate, SIL APM",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "reject",
+      "tr": "отклонить",
+      "avoid": [],
+      "note": "Only for refusing a proposal. Status \"отклонено\".",
+      "evidence": "Nextcloud, Weblate, GitLab ru",
+      "status": "attested"
+    },
+    {
+      "en": "review (verb)",
+      "tr": "проверить",
+      "avoid": [
+        "обозреть"
+      ],
+      "note": "Look and then decide. If one only looks: \"просмотреть\".",
+      "evidence": "Poedit, Virtaal, SIL APM ru",
+      "status": "attested"
+    },
+    {
+      "en": "review (noun)",
+      "tr": "проверка",
+      "avoid": [
+        "обзор"
+      ],
+      "note": "\"Обзор\" means overview.",
+      "evidence": "SIL APM, Virtaal ru",
+      "status": "attested"
+    },
+    {
+      "en": "check (automatic)",
+      "tr": "проверка",
+      "avoid": [
+        "чек"
+      ],
+      "note": "Verb on a button: проверить.",
+      "evidence": "Weblate, WordPress ru",
+      "status": "attested"
+    },
+    {
+      "en": "issue (check finding)",
+      "tr": "замечание",
+      "avoid": [],
+      "note": "Not \"ошибка\": a finding may be harmless.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "waive (a finding)",
+      "tr": "игнорировать",
+      "avoid": [
+        "отклонить",
+        "отказаться"
+      ],
+      "note": "Status: \"Проигнорировано\". Undo: \"Вернуть замечание\". \"Отклонить\" is taken by reject.",
+      "evidence": "Weblate ru: \"Игнорировать все проверки\"; its docs \"проверки можно игнорировать\"",
+      "status": "attested"
+    },
+    {
+      "en": "dismiss (message, tip)",
+      "tr": "скрыть",
+      "avoid": [
+        "отклонить",
+        "уволить"
+      ],
+      "note": "For a proposal the action is really \"reject\": отклонить.",
+      "evidence": "WordPress, Weblate, Mattermost ru",
+      "status": "attested"
+    },
+    {
+      "en": "discard (unsaved edits)",
+      "tr": "отменить изменения",
+      "avoid": [
+        "отклонить"
+      ],
+      "note": "With an object. For a finished draft or package: \"отбросить\".",
+      "evidence": "GitLab ru \"Discard changes\"",
+      "status": "attested"
+    },
+    {
+      "en": "key term",
+      "tr": "ключевой термин",
+      "avoid": [],
+      "note": "Plural: ключевые термины.",
+      "evidence": "translationCore, SIL APM, Desnitsky",
+      "status": "attested"
+    },
+    {
+      "en": "term base",
+      "tr": "база терминов",
+      "avoid": [
+        "термбаза"
+      ],
+      "note": "Two words.",
+      "evidence": "shipped; Wikipedia ru \"терминологическая база\"",
+      "status": "shipped"
+    },
+    {
+      "en": "concept (term entry)",
+      "tr": "понятие",
+      "avoid": [
+        "концепция"
+      ],
+      "note": "\"Концепция перевода\" is the translation brief.",
+      "evidence": "Translation Academy ru (Door43)",
+      "status": "attested"
+    },
+    {
+      "en": "rendering (of a term)",
+      "tr": "вариант перевода",
+      "avoid": [
+        "рендеринг",
+        "отрисовка"
+      ],
+      "note": "2 варианта перевода.",
+      "evidence": "Desnitsky; OmegaT ru manual",
+      "status": "attested"
+    },
+    {
+      "en": "forbidden (rendering)",
+      "tr": "запрещённый",
+      "avoid": [],
+      "note": "Agree with \"вариант\": запрещённый вариант.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "gloss (word-for-word line)",
+      "tr": "подстрочник",
+      "avoid": [
+        "глоссарий",
+        "глянец"
+      ],
+      "note": "Line of word-for-word meanings under the text: \"пословный подстрочник\". One word in a lexicon: глосса.",
+      "evidence": "Wikipedia ru \"Подстрочный перевод\"; IBT \"подстрочники\"",
+      "status": "attested"
+    },
+    {
+      "en": "glossary",
+      "tr": "глоссарий",
+      "avoid": [
+        "глосса"
+      ],
+      "note": "A list of terms.",
+      "evidence": "OmegaT ru, Desnitsky",
+      "status": "attested"
+    },
+    {
+      "en": "word alignment",
+      "tr": "выравнивание слов",
+      "avoid": [],
+      "note": "Say \"слов\" where text layout could be meant.",
+      "evidence": "OmegaT, ClearDashboard; translationCore says \"сопоставление слов\"",
+      "status": "attested"
+    },
+    {
+      "en": "back-translation",
+      "tr": "обратный перевод",
+      "avoid": [],
+      "note": "Never abbreviate.",
+      "evidence": "Desnitsky, Translation Academy, SIL APM ru",
+      "status": "attested"
+    },
+    {
+      "en": "translation brief",
+      "tr": "переводческое задание",
+      "avoid": [
+        "бриф",
+        "краткое описание",
+        "сводка"
+      ],
+      "note": "Short form after first use: \"задание\". Use this everywhere for the brief.",
+      "evidence": "Desnitsky, ch. 2 and 3: \"переводческим заданием… brief\"",
+      "status": "attested"
+    },
+    {
+      "en": "instructions (for AI)",
+      "tr": "инструкции",
+      "avoid": [],
+      "note": "Plural.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "knowledge base",
+      "tr": "база знаний",
+      "avoid": [],
+      "note": "",
+      "evidence": "Bitrix24 help",
+      "status": "attested"
+    },
+    {
+      "en": "Living Memory",
+      "tr": "живая память",
+      "avoid": [],
+      "note": "Feature name; lower case except at the start.",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "verse",
+      "tr": "стих",
+      "avoid": [
+        "куплет"
+      ],
+      "note": "2 стиха, 5 стихов.",
+      "evidence": "AndBible, Xiphos, Scripture Forge ru",
+      "status": "attested"
+    },
+    {
+      "en": "book",
+      "tr": "книга",
+      "avoid": [],
+      "note": "",
+      "evidence": "all Bible apps read",
+      "status": "attested"
+    },
+    {
+      "en": "passage",
+      "tr": "отрывок",
+      "avoid": [
+        "пассаж",
+        "прохождение"
+      ],
+      "note": "Not \"фрагмент\": use that for a clip or snippet.",
+      "evidence": "AndBible, SIL APM, Desnitsky",
+      "status": "attested"
+    },
+    {
+      "en": "segment",
+      "tr": "сегмент",
+      "avoid": [
+        "отрывок",
+        "ломоть"
+      ],
+      "note": "\"Segmentation\" is \"разбиение на сегменты\".",
+      "evidence": "OmegaT, SIL APM ru",
+      "status": "attested"
+    },
+    {
+      "en": "footnote",
+      "tr": "сноска",
+      "avoid": [],
+      "note": "",
+      "evidence": "Scripture Forge, Xiphos ru; IBT",
+      "status": "attested"
+    },
+    {
+      "en": "note",
+      "tr": "примечание",
+      "avoid": [],
+      "note": "Any note. \"Заметка\" is for a personal note.",
+      "evidence": "AndBible ru",
+      "status": "attested"
+    },
+    {
+      "en": "cross-reference",
+      "tr": "перекрёстная ссылка",
+      "avoid": [],
+      "note": "",
+      "evidence": "Xiphos, BibleTime, AndBible ru",
+      "status": "attested"
+    },
+    {
+      "en": "Bible",
+      "tr": "Библия",
+      "avoid": [],
+      "note": "Capital, no quotes.",
+      "evidence": "mel.fm; all Bible apps",
+      "status": "attested"
+    },
+    {
+      "en": "Scripture",
+      "tr": "Писание",
+      "avoid": [
+        "писание"
+      ],
+      "note": "Capital. Formal: Священное Писание.",
+      "evidence": "Wikipedia ru; mel.fm",
+      "status": "attested"
+    },
+    {
+      "en": "Old / New Testament",
+      "tr": "Ветхий Завет / Новый Завет",
+      "avoid": [
+        "Ветхий завет",
+        "Новый завет"
+      ],
+      "note": "Both words capital.",
+      "evidence": "mel.fm; Desnitsky",
+      "status": "attested"
+    },
+    {
+      "en": "community checking",
+      "tr": "проверка сообществом",
+      "avoid": [
+        "проверка сообщества"
+      ],
+      "note": "Clearer if space allows: \"проверка с носителями языка\". Bible translators say \"апробация\".",
+      "evidence": "shipped; IBT and Translation Academy for the alternatives",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "recording (noun)",
+      "tr": "запись",
+      "avoid": [],
+      "note": "2 записи, 5 записей.",
+      "evidence": "Audacity, Ardour ru",
+      "status": "attested"
+    },
+    {
+      "en": "record (button)",
+      "tr": "записать",
+      "avoid": [
+        "запись"
+      ],
+      "note": "With an object: \"Записать главу\".",
+      "evidence": "Audacity 3 ru",
+      "status": "attested"
+    },
+    {
+      "en": "re-record",
+      "tr": "записать заново",
+      "avoid": [
+        "перезаписать"
+      ],
+      "note": "\"Перезаписать\" also means overwrite a file.",
+      "evidence": "Inference; Orature ships \"Перезапись\"",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "take",
+      "tr": "дубль",
+      "avoid": [
+        "взятие",
+        "взгляд"
+      ],
+      "note": "2 дубля, 5 дублей. Say \"дубль записи\" near talk of duplicates.",
+      "evidence": "Ardour ru \"Дубль\"",
+      "status": "attested"
+    },
+    {
+      "en": "track (audio, timeline)",
+      "tr": "дорожка",
+      "avoid": [
+        "трек"
+      ],
+      "note": "Звуковая дорожка.",
+      "evidence": "Kdenlive, Ardour, YouTube ru",
+      "status": "attested"
+    },
+    {
+      "en": "timeline",
+      "tr": "таймлайн",
+      "avoid": [
+        "монтажный стол",
+        "хронология"
+      ],
+      "note": "One word everywhere; replace the few \"временная шкала\".",
+      "evidence": "Filmora ru; Audacity 4 ru in part",
+      "status": "attested"
+    },
+    {
+      "en": "waveform",
+      "tr": "осциллограмма",
+      "avoid": [
+        "волноформа"
+      ],
+      "note": "",
+      "evidence": "Subtitle Edit ru",
+      "status": "attested"
+    },
+    {
+      "en": "transcribe",
+      "tr": "расшифровать",
+      "avoid": [
+        "транскрибировать"
+      ],
+      "note": "Button form.",
+      "evidence": "Subtitle Edit, Microsoft Word ru \"расшифровка\"",
+      "status": "attested"
+    },
+    {
+      "en": "transcription, transcript",
+      "tr": "расшифровка",
+      "avoid": [
+        "транскрипция",
+        "транскрипт"
+      ],
+      "note": "\"Транскрипция\" also means phonetic notation.",
+      "evidence": "Microsoft, YouTube, Subtitle Edit ru",
+      "status": "attested"
+    },
+    {
+      "en": "subtitle, caption",
+      "tr": "субтитры",
+      "avoid": [
+        "подзаголовок",
+        "титры"
+      ],
+      "note": "One item: субтитр.",
+      "evidence": "YouTube, Kdenlive, Aegisub ru",
+      "status": "attested"
+    },
+    {
+      "en": "cue (spoken line)",
+      "tr": "реплика",
+      "avoid": [
+        "очередь",
+        "кий"
+      ],
+      "note": "Subtitle cue: субтитр.",
+      "evidence": "Wikipedia ru, Дублирование",
+      "status": "attested"
+    },
+    {
+      "en": "film",
+      "tr": "фильм",
+      "avoid": [],
+      "note": "The linked video.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "voice (noun)",
+      "tr": "голос",
+      "avoid": [],
+      "note": "",
+      "evidence": "Subtitle Edit, SIL APM ru",
+      "status": "attested"
+    },
+    {
+      "en": "voice (verb, AI speech)",
+      "tr": "озвучить",
+      "avoid": [
+        "голосовать"
+      ],
+      "note": "Noun: озвучка.",
+      "evidence": "Subtitle Edit ru \"Озвучка\"",
+      "status": "attested"
+    },
+    {
+      "en": "speaker (person)",
+      "tr": "говорящий",
+      "avoid": [
+        "динамик"
+      ],
+      "note": "Declines like an adjective.",
+      "evidence": "Microsoft Word, Subtitle Edit ru",
+      "status": "attested"
+    },
+    {
+      "en": "character (role in script)",
+      "tr": "персонаж",
+      "avoid": [
+        "символ"
+      ],
+      "note": "\"Символ\" only for a typed character.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "play",
+      "tr": "воспроизвести",
+      "avoid": [
+        "играть"
+      ],
+      "note": "To try a voice: \"прослушать\".",
+      "evidence": "WordPress, Android ru",
+      "status": "attested"
+    },
+    {
+      "en": "mute",
+      "tr": "отключить звук",
+      "avoid": [
+        "выключить звук"
+      ],
+      "note": "Undo: \"Включить звук\". State: \"Без звука\".",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "AI",
+      "tr": "ИИ",
+      "avoid": [
+        "AI"
+      ],
+      "note": "Latin only in product names. ИИ-агент, модель ИИ.",
+      "evidence": "GitLab, Firefox, Kontur",
+      "status": "attested"
+    },
+    {
+      "en": "AI agent",
+      "tr": "ИИ-агент",
+      "avoid": [
+        "оператор"
+      ],
+      "note": "With a hyphen. Later just \"агент\".",
+      "evidence": "AndBible, Bitrix24",
+      "status": "attested"
+    },
+    {
+      "en": "Autopilot",
+      "tr": "автопилот",
+      "avoid": [],
+      "note": "Lower case inside a sentence.",
+      "evidence": "shipped; ordinary Russian word",
+      "status": "shipped"
+    },
+    {
+      "en": "credits (usage units)",
+      "tr": "кредиты",
+      "avoid": [
+        "авторы",
+        "благодарности"
+      ],
+      "note": "Say \"кредиты ИИ\" at first use so it is not a bank loan.",
+      "evidence": "SendPulse and Wix ru help",
+      "status": "attested"
+    },
+    {
+      "en": "plan (billing)",
+      "tr": "тариф",
+      "avoid": [
+        "план"
+      ],
+      "note": "План is only the work plan.",
+      "evidence": "Weblate, GitLab, Zulip, WordPress ru glossary",
+      "status": "attested"
+    },
+    {
+      "en": "billing",
+      "tr": "оплата",
+      "avoid": [
+        "биллинг"
+      ],
+      "note": "",
+      "evidence": "Inference; apps disagree (Zulip \"Платежи\", GitLab \"Тарифы\")",
+      "status": "shipped"
+    },
+    {
+      "en": "deadline",
+      "tr": "срок",
+      "avoid": [
+        "дедлайн"
+      ],
+      "note": "Project deadline: срок проекта.",
+      "evidence": "GitLab ru \"Срок выполнения\"",
+      "status": "attested"
+    },
+    {
+      "en": "target date",
+      "tr": "целевая дата",
+      "avoid": [
+        "срок"
+      ],
+      "note": "For a plan item only.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "Health",
+      "tr": "состояние",
+      "avoid": [
+        "здоровье"
+      ],
+      "note": "Confidence signal of a cell or project.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "changeset",
+      "tr": "набор изменений",
+      "avoid": [],
+      "note": "",
+      "evidence": "translatewiki ru",
+      "status": "attested"
+    },
+    {
+      "en": "proposal, suggestion",
+      "tr": "предложение",
+      "avoid": [],
+      "note": "A hint in help or typing is \"подсказка\".",
+      "evidence": "Weblate, Nextcloud ru",
+      "status": "attested"
+    },
+    {
+      "en": "pending changes",
+      "tr": "ожидающие изменения",
+      "avoid": [
+        "несохранённые изменения"
+      ],
+      "note": "They are saved on the device. In a sentence: \"ожидают отправки\".",
+      "evidence": "Weblate ru",
+      "status": "attested"
+    },
+    {
+      "en": "sync (verb)",
+      "tr": "синхронизировать",
+      "avoid": [],
+      "note": "Noun: синхронизация. Status: синхронизировано.",
+      "evidence": "Weblate, Firefox ru",
+      "status": "attested"
+    },
+    {
+      "en": "offline (status)",
+      "tr": "не в сети",
+      "avoid": [
+        "оффлайн"
+      ],
+      "note": "Attribute: \"офлайн\" with one ф, or \"без сети\".",
+      "evidence": "GitLab, Mattermost ru; Kontur for офлайн",
+      "status": "attested"
+    },
+    {
+      "en": "upload",
+      "tr": "загрузить",
+      "avoid": [],
+      "note": "Add the object: \"Загрузить файлы\".",
+      "evidence": "Nextcloud, WordPress ru",
+      "status": "attested"
+    },
+    {
+      "en": "download",
+      "tr": "скачать",
+      "avoid": [
+        "загрузить"
+      ],
+      "note": "Скачивание… while running. \"Загрузить\" is upload.",
+      "evidence": "WordPress ru glossary; Kontur; Telegram, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "import (button)",
+      "tr": "импортировать",
+      "avoid": [],
+      "note": "Menu and heading: импорт.",
+      "evidence": "GitLab, Telegram ru",
+      "status": "attested"
+    },
+    {
+      "en": "export (button)",
+      "tr": "экспортировать",
+      "avoid": [],
+      "note": "Menu and heading: экспорт.",
+      "evidence": "Firefox, Telegram ru",
+      "status": "attested"
+    },
+    {
+      "en": "save",
+      "tr": "сохранить",
+      "avoid": [],
+      "note": "Saving…: Сохранение…",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "cancel",
+      "tr": "отмена",
+      "avoid": [
+        "отменить"
+      ],
+      "note": "Dialog button. With an object: \"Отменить приглашение\".",
+      "evidence": "Nextcloud, GitLab, Firefox ru",
+      "status": "attested"
+    },
+    {
+      "en": "undo",
+      "tr": "отменить",
+      "avoid": [
+        "отмена"
+      ],
+      "note": "",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "redo",
+      "tr": "повторить",
+      "avoid": [],
+      "note": "Also \"retry\"; add an object where both show.",
+      "evidence": "Nextcloud, GNOME, WordPress ru",
+      "status": "attested"
+    },
+    {
+      "en": "retry, try again",
+      "tr": "повторить",
+      "avoid": [],
+      "note": "In a sentence: \"Повторите попытку\".",
+      "evidence": "14 sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "edit (button)",
+      "tr": "изменить",
+      "avoid": [],
+      "note": "Noun in history: правка.",
+      "evidence": "Firefox, GitLab ru",
+      "status": "attested"
+    },
+    {
+      "en": "delete",
+      "tr": "удалить",
+      "avoid": [],
+      "note": "Destroyed.",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "remove (from a list or view)",
+      "tr": "убрать",
+      "avoid": [],
+      "note": "The thing still exists. People: \"удалить из проекта\".",
+      "evidence": "shipped",
+      "status": "attested"
+    },
+    {
+      "en": "archive (verb)",
+      "tr": "архивировать",
+      "avoid": [],
+      "note": "Status: в архиве. One verb form on all buttons.",
+      "evidence": "Signal, Telegram ru",
+      "status": "attested"
+    },
+    {
+      "en": "restore",
+      "tr": "восстановить",
+      "avoid": [],
+      "note": "For a panel layout \"вернуть\" is fine.",
+      "evidence": "WordPress, Penpot ru",
+      "status": "attested"
+    },
+    {
+      "en": "resolve (a comment)",
+      "tr": "отметить как решённое",
+      "avoid": [
+        "решить"
+      ],
+      "note": "Status: решено. Undo: открыть снова.",
+      "evidence": "Zulip, WordPress ru",
+      "status": "attested"
+    },
+    {
+      "en": "assign",
+      "tr": "назначить",
+      "avoid": [],
+      "note": "Person: исполнитель. No bare \"Назначить\" as a field label: \"Кому\".",
+      "evidence": "GitLab, Nextcloud ru",
+      "status": "attested"
+    },
+    {
+      "en": "member",
+      "tr": "участник",
+      "avoid": [
+        "член"
+      ],
+      "note": "Anyone in a project, team or organization.",
+      "evidence": "GitLab, Zulip, Signal ru",
+      "status": "attested"
+    },
+    {
+      "en": "Contributor (role)",
+      "tr": "соавтор",
+      "avoid": [
+        "участник"
+      ],
+      "note": "Must differ from member. Can edit cells. \"Переводчик\" is a possible alternative.",
+      "evidence": "Microsoft Power BI ru help: \"повысить Наблюдателя до Соавтора\" (page looks partly machine-translated)",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "Viewer (role)",
+      "tr": "наблюдатель",
+      "avoid": [
+        "зритель"
+      ],
+      "note": "",
+      "evidence": "Microsoft Power BI, Penpot ru",
+      "status": "attested"
+    },
+    {
+      "en": "Reviewer (role)",
+      "tr": "рецензент",
+      "avoid": [
+        "редактор"
+      ],
+      "note": "Role name only. A person who validates is \"проверяющий\".",
+      "evidence": "GitLab, Weblate, SIL APM ru",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "Project lead (role)",
+      "tr": "руководитель проекта",
+      "avoid": [
+        "лидер"
+      ],
+      "note": "",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "Maintainer (role)",
+      "tr": "куратор",
+      "avoid": [
+        "сопровождающий"
+      ],
+      "note": "",
+      "evidence": "shipped; GitLab says \"мейнтейнер\"",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "Owner (role)",
+      "tr": "владелец",
+      "avoid": [
+        "собственник"
+      ],
+      "note": "",
+      "evidence": "GitLab, Nextcloud ru",
+      "status": "attested"
+    },
+    {
+      "en": "workspace",
+      "tr": "рабочее пространство",
+      "avoid": [
+        "воркспейс"
+      ],
+      "note": "",
+      "evidence": "Weblate, GitLab ru",
+      "status": "attested"
+    },
+    {
+      "en": "account",
+      "tr": "аккаунт",
+      "avoid": [],
+      "note": "One word everywhere, not mixed with \"учётная запись\".",
+      "evidence": "Firefox, Telegram ru; учётная запись is equally standard",
+      "status": "attested"
+    },
+    {
+      "en": "sign in",
+      "tr": "войти",
+      "avoid": [
+        "авторизоваться",
+        "залогиниться"
+      ],
+      "note": "Title: Вход. Sign out: выйти.",
+      "evidence": "GitLab, Firefox ru; Kontur",
+      "status": "attested"
+    },
+    {
+      "en": "settings",
+      "tr": "настройки",
+      "avoid": [
+        "предпочтения"
+      ],
+      "note": "One value inside is \"параметр\".",
+      "evidence": "Kontur; 13 sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "upstream project",
+      "tr": "вышестоящий проект",
+      "avoid": [
+        "восходящий"
+      ],
+      "note": "The project this one takes its source from.",
+      "evidence": "Microsoft WSUS and GitHub ru (\"вышестоящий сервер / репозиторий\")",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "stale, out of date",
+      "tr": "устарело",
+      "avoid": [],
+      "note": "Agree: перевод устарел, расшифровка устарела.",
+      "evidence": "GitLab, translatewiki ru",
+      "status": "attested"
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 // Project activity feed — the polling surface for "something happened" triggers
 // (Zapier and any other poller; plan workstream B).
 //
-//   GET /api/v1/external/projects/:projectId/activity?kinds=&fileId=&limit=&cursor=
+//   GET /api/v1/external/projects/:projectId/activity?kinds=&fileId=&since=&limit=&cursor=
 //
 // Newest first. A poller keeps the first page and dedupes on `id`, so the two
 // properties that matter are (1) the newest events are always on page 1 and
@@ -14,6 +14,10 @@
 // `server_seq` is unique per project (idx_events_project_seq_id) and allocated
 // under a per-project row lock, so a new event always sorts above every cursor
 // already handed out.
+//
+// `since=<serverSeq>` is an exclusive lower bound on the same walk. Pages stay
+// newest first, so a caller moves its bookmark only after following
+// `nextCursor` to the end.
 //
 // Scan window: each call reads at most ACTIVITY_SCAN_WINDOW events of the
 // project below the cursor. A filter on a rare kind therefore cannot turn into
@@ -28,6 +32,7 @@
 // mentions in comment bodies go through pii.ts like every other read.
 
 import { externalError } from "./errors"
+import { eventOrigin, type EventOrigin } from "./event-origin"
 import { mapHistoryRow, type EventRowRaw } from "./read-routes"
 import { authenticateAndScope, checkReadRateLimit, type ExternalReadsEnv } from "./read-auth"
 import { mapAuthor, recordAgentRead, resolveAuthorshipPolicy, scrubAuthorField, type AuthorshipPolicy } from "./pii"
@@ -55,6 +60,7 @@ export interface ActivityItem {
   cellId: string | null
   serverSeq: number
   serverTs: number
+  origin: EventOrigin
   author?: string | null
   data: Record<string, unknown>
 }
@@ -145,6 +151,12 @@ export function projectActivityData(kind: string, payload: unknown): Record<stri
       return pick(p, ["name", "fileType", "bookCode"])
     case "file.rename":
       return pick(p, ["name"])
+    case "term.create":
+    case "term.update":
+    case "term.delete":
+    case "term.approve":
+    case "term.reject":
+      return pick(p, ["conceptId"])
     default:
       return {}
   }
@@ -184,6 +196,7 @@ async function scrubMentions(
 interface ActivityRow extends EventRowRaw {
   file_id: string | null
   cell_id: string | null
+  provenance: unknown
 }
 
 async function handleExternalActivity(
@@ -213,6 +226,15 @@ async function handleExternalActivity(
     if (below === null) return externalError("validation_failed", "invalid cursor", 400)
   }
 
+  const sinceParam = url.searchParams.get("since")
+  let since: number | null = null
+  if (sinceParam !== null) {
+    since = /^\d+$/.test(sinceParam) ? Number(sinceParam) : NaN
+    if (!Number.isSafeInteger(since)) {
+      return externalError("validation_failed", "since must be a serverSeq: a whole number, 0 or more", 400)
+    }
+  }
+
   const kindsParam = url.searchParams.get("kinds")
   let kinds: string[] | null = null
   if (kindsParam) {
@@ -225,12 +247,12 @@ async function handleExternalActivity(
   }
   const fileId = url.searchParams.get("fileId")
 
-  const seqBound = below !== null ? " AND server_seq < ?" : ""
-  const seqBinds = below !== null ? [below] : []
+  const seqBound = (below !== null ? " AND server_seq < ?" : "") + (since !== null ? " AND server_seq > ?" : "")
+  const seqBinds = [below, since].filter((n): n is number => n !== null)
 
   // 1. The floor of this call's scan window: the WINDOW-th newest seq below the
-  //    cursor. Null = fewer events than that remain, so the window reaches the
-  //    start of the project.
+  //    cursor. Null = fewer events than that remain, so the window reaches
+  //    `since`, or the start of the project.
   const floorRow = await db
     .prepare(
       `SELECT server_seq FROM events WHERE project_id = ?${seqBound} ` +
@@ -257,7 +279,7 @@ async function handleExternalActivity(
   }
   const { results } = await db
     .prepare(
-      "SELECT id, parent_id, kind, author, payload, client_ts, server_ts, server_seq, file_id, cell_id " +
+      "SELECT id, parent_id, kind, author, payload, client_ts, server_ts, server_seq, file_id, cell_id, provenance " +
         `FROM events WHERE project_id = ?${seqBound}${filters} ` +
         "ORDER BY server_seq DESC LIMIT ?",
     )
@@ -295,6 +317,7 @@ async function handleExternalActivity(
       cellId: row.cell_id,
       serverSeq: Number(event.serverSeq),
       serverTs: Number(event.serverTs),
+      origin: eventOrigin(event.payload, row.provenance),
       author: event.author,
       data,
     })

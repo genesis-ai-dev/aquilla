@@ -75,7 +75,8 @@ import { prepareEmitEvents } from './emit-events-engine'
 import { prepareCellFields } from './cell-fields-engine'
 import { isCellFieldCommand, CELL_FIELDS_MAX_COMMANDS, type CellFieldCommand } from './commands-cell-fields'
 import { prepareStructure } from './structure-engine'
-import { resolveCellStates, type CellPrecondition } from './preconditions'
+import { resolveCellStates, resolveHumanOwnedCells, type CellPrecondition } from './preconditions'
+import { SESSION_CREDENTIAL_ID } from './session-routes'
 import { uuidv7 } from './uuid'
 import { stageAndRespond } from './stage'
 import { assertCredentialMayWrite, assertCredentialScope } from './token-bridge'
@@ -754,12 +755,19 @@ export async function prepareChangesetCore(
   // Resolve live per-(cell, lane) state and build committable preconditions +
   // summary.
   const states = await resolveCellStates(db, projectId, commands, env.SNAPSHOTS)
+  // A session changeset comes from a signed-in person, who may replace text.
+  const humanOwned = cred.credentialId === SESSION_CREDENTIAL_ID
+    ? new Set<string>()
+    : await resolveHumanOwnedCells(db, projectId, commands)
+  const skipped = new Set<SetTranslationCommand>()
   const preconditions: CellPrecondition[] = []
   let translationsAdded = 0
   let translationsModified = 0
+  let humanTranslationsReplaced = 0
 
   for (const c of commands) {
-    const s = states.get(laneCellKey(c.fileId, c.cellId, c.laneId))
+    const key = laneCellKey(c.fileId, c.cellId, c.laneId)
+    const s = states.get(key)
     if (!s || (!s.sourceExists && !s.targetExists)) {
       warnings.push({
         code: 'missing_cell',
@@ -768,6 +776,21 @@ export async function prepareChangesetCore(
         message: 'no source or target cell exists — command skipped',
       })
       continue
+    }
+    if (humanOwned.has(key)) {
+      if (!c.overwriteHuman) {
+        skipped.add(c)
+        warnings.push({
+          code: 'human_owned',
+          fileId: c.fileId,
+          cellId: c.cellId,
+          message:
+            'A person wrote, approved or cleared this translation, so it was skipped. To replace it, ' +
+            'send SetTranslation with overwriteHuman: true. A person must then approve the change.',
+        })
+        continue
+      }
+      humanTranslationsReplaced++
     }
     preconditions.push({
       fileId: c.fileId,
@@ -780,7 +803,21 @@ export async function prepareChangesetCore(
     else translationsModified++
   }
 
-  const summary: ChangesetSummary = { translationsAdded, translationsModified, warnings }
+  if (skipped.size > 0 && preconditions.length === 0) {
+    return errorResponse(
+      'validation_failed',
+      'Nothing was staged. A person wrote, approved or cleared every translation in this request that could be changed. ' +
+        'To replace them, send SetTranslation with overwriteHuman: true. A person must then approve the change.',
+      { ...(warnings.every((w) => w.code === 'human_owned') ? { reason: 'human_owned' } : {}), warnings },
+    )
+  }
+
+  const summary: ChangesetSummary = {
+    translationsAdded,
+    translationsModified,
+    ...(humanTranslationsReplaced > 0 ? { humanTranslationsReplaced } : {}),
+    warnings,
+  }
 
   // W1-B (§4): mint the compiled target.cell.commit event id for every resolved
   // precondition NOW and store it in the plan, so a crash-and-retry commit
@@ -801,8 +838,10 @@ export async function prepareChangesetCore(
     projectId,
     createdByUserId: String(cred.userId),
     credentialId: cred.credentialId,
-    autonomyMode,
-    commands,
+    autonomyMode: commands.some((c) => c.overwriteHuman) ? 'ask' : autonomyMode,
+    // The approval page lists every stored command as a change, so a skipped
+    // one must not be stored.
+    commands: commands.filter((c) => !skipped.has(c)),
     preconditions,
     summary,
     plannedIds,

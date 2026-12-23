@@ -222,12 +222,12 @@ describe('changesets — prepare → commit (act mode)', () => {
     const env = makeEnv(tdb.db)
     const token = await credToken(tdb, contributorCred())
 
-    // Give cell-2 an existing target head so it counts as "modified".
+    // Give cell-2 an existing AI-drafted target head so it counts as "modified".
     const seedTok = await makeTestToken(SECRET, { projectId: PROJECT, fileId: FILE, userId: 1, username: 'alice', role: 400 })
-    const create: RawEvent<'target.cell.create'> = {
-      id: 'pre-target-c2', schemaVersion: 1, kind: 'target.cell.create',
+    const create: RawEvent<'target.cell.commit'> = {
+      id: 'pre-target-c2', schemaVersion: 1, kind: 'target.cell.commit',
       projectId: PROJECT, fileId: FILE, cellId: 'cell-2', parentId: null,
-      author: 'alice', payload: { cellId: 'cell-2', value: 'existing' }, clientTs: 1,
+      author: 'alice', payload: { value: 'existing', ai_suggestion: true }, clientTs: 1,
     }
     await handleEventsWriteRequest(
       new Request('https://w/events', {
@@ -938,5 +938,255 @@ describe('changesets — approvalUrl', () => {
       { kind: 'SetTranslation', fileId: FILE, cellId: 'cell-1', value: 'hello' },
     ])
     expect(prep.approvalUrl).toBe(`https://aquilla.app/approve/${prep.changeset.id}`)
+  })
+})
+
+// ── cells a person owns ─────────────────────────────────────────────────────
+// An agent that reads a person's translation and then writes over it passes the
+// drift check, because nothing moved in between. The person's work must survive
+// unless someone asked for it to be replaced AND a person approved that.
+
+describe('changesets — cells a person owns', () => {
+  async function asPerson(...events: { id: string; kind?: string; parentId?: string | null; payload: Record<string, unknown> }[]) {
+    const auth = await makeTestToken(SECRET, { projectId: PROJECT, fileId: FILE, userId: 1, username: 'alice', role: 400 })
+    for (const e of events) {
+      const res = await handleEventsWriteRequest(
+        new Request('https://w/events', {
+          method: 'POST', headers: { Authorization: `Bearer ${auth}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ events: [{
+            schemaVersion: 1, kind: 'target.cell.commit', projectId: PROJECT, fileId: FILE, cellId: 'cell-1',
+            parentId: null, author: 'alice', clientTs: 1, ...e,
+          }] }),
+        }),
+        makeEnv(tdb.db),
+      )
+      const out = (await res!.json()) as { accepted: unknown[]; rejected: unknown[]; stale?: unknown[] }
+      expect(out.rejected).toEqual([])
+      expect(out.stale ?? []).toEqual([])
+      expect(out.accepted).toHaveLength(1)
+    }
+  }
+  const targetRow = async () =>
+    (await tdb.rows<{ side: string; cell_id: string; value: string; event_id: string }>('cells'))
+      .find((c) => c.side === 'target' && c.cell_id === 'cell-1')
+  const write = (over: Record<string, unknown> = {}) => ({
+    kind: 'SetTranslation', fileId: FILE, cellId: 'cell-1', value: 'agent text', ...over,
+  })
+  const aiDraft = { id: 'ai-1', payload: { value: 'ai text', ai_suggestion: true } }
+  const validateAi = { id: 'val-1', kind: 'cell.validate', payload: { editEventId: 'ai-1' } }
+
+  it.each<[string, boolean, () => Promise<unknown>]>([
+    ['text a person typed', true, () => asPerson({ id: 'h-1', payload: { value: 'human text' } })],
+    ['a person cleared their own text', true, () => asPerson(
+      { id: 'h-1', payload: { value: 'human text' } }, { id: 'h-2', parentId: 'h-1', payload: { value: '' } })],
+    ['a person cleared an AI draft', true, () => asPerson(
+      aiDraft, { id: 'h-2', parentId: 'ai-1', payload: { value: '', valueHtml: '<p></p>' } })],
+    ['an AI draft a person approved', true, () => asPerson(aiDraft, validateAi)],
+    ['an AI draft with one of two needed approvals', true, async () => {
+      await asPerson(aiDraft)
+      await tdb.pg.query(`UPDATE cells SET ai_drafted = 0, endorsement_count = 1 WHERE side = 'target'`)
+    }],
+    ['an AI draft nobody approved', false, () => asPerson(aiDraft)],
+    ['an AI draft whose approval was withdrawn', false, () => asPerson(
+      aiDraft, validateAi, { id: 'unval-1', kind: 'cell.unvalidate', payload: { editEventId: 'ai-1' } })],
+    ['text from an in-app agent run', false, () => asPerson({ id: 'r-1', payload: { value: 'run text', agent_run_id: 'run-1' } })],
+    ['a blank line a person imported', false, () => asPerson({ id: 'imp-1', parentId: 'src-evt-1', payload: { value: '' } })],
+    ['an untouched cell', false, async () => {}],
+  ])('%s: protected = %s', async (_name, isProtected, setup) => {
+    const env = makeEnv(tdb.db)
+    const token = await credToken(tdb, contributorCred())
+    await setup()
+    const before = await targetRow()
+
+    // cell-2 is always writable, so a protected cell-1 is a skip, not a refusal.
+    const { res, body: prep } = await prepare(env, token, [write(), write({ cellId: 'cell-2' })])
+    expect(res.status).toBe(200)
+    expect(prep.summary.warnings.map((w: any) => [w.code, w.cellId])).toEqual(isProtected ? [['human_owned', 'cell-1']] : [])
+    // The approval page shows every stored command as a change.
+    const stored = (await tdb.rows<{ commands: any }>('changesets'))[0].commands
+    expect((typeof stored === 'string' ? JSON.parse(stored) : stored).map((c: any) => c.cellId))
+      .toEqual(isProtected ? ['cell-2'] : ['cell-1', 'cell-2'])
+
+    const commit = (await handleExternalChangesetsRequest(commitReq(token, prep.changeset.id), env))!
+    expect(commit.status).toBe(200)
+    if (isProtected) expect(await targetRow()).toEqual(before)
+    else expect((await targetRow())?.value).toBe('agent text')
+  })
+
+  it("an agent may rewrite its own text, though it is stored under its owner's name", async () => {
+    const env = makeEnv(tdb.db)
+    const token = await credToken(tdb, contributorCred())
+    for (const value of ['first', 'second']) {
+      const { body: prep } = await prepare(env, token, [write({ value })])
+      expect(prep.summary.warnings).toEqual([])
+      expect((await handleExternalChangesetsRequest(commitReq(token, prep.changeset.id), env))!.status).toBe(200)
+    }
+    expect((await targetRow())?.value).toBe('second')
+  })
+
+  it('fails loudly when every cell was skipped', async () => {
+    const token = await credToken(tdb, contributorCred())
+    await asPerson({ id: 'h-1', payload: { value: 'human text' } })
+    const { res, body } = await prepare(makeEnv(tdb.db), token, [write()])
+    expect(res.status).toBe(400)
+    expect(body.error.code).toBe('validation_failed')
+    // Clients such as the Zapier app match on this to tell a skip from a fault.
+    expect(body.error.details.reason).toBe('human_owned')
+    expect(body.error.details.warnings[0]).toMatchObject({ code: 'human_owned', cellId: 'cell-1' })
+    expect(await tdb.rows('changesets')).toHaveLength(0)
+  })
+
+  it('overwriteHuman turns an act-mode plan into one a person must approve', async () => {
+    const env = makeEnv(tdb.db)
+    const token = await credToken(tdb, contributorCred({ mode: 'act' }))
+    await asPerson({ id: 'h-1', payload: { value: 'human text' } })
+    const { body: prep } = await prepare(env, token, [write({ overwriteHuman: true })], { autonomyMode: 'act' })
+    expect(prep.changeset.autonomyMode).toBe('ask')
+    expect(prep.summary.humanTranslationsReplaced).toBe(1)
+
+    const refused = (await handleExternalChangesetsRequest(commitReq(token, prep.changeset.id), env))!
+    expect(refused.status).toBe(428)
+    expect((await targetRow())?.value).toBe('human text')
+
+    await insertConfirmation(tdb.db, {
+      id: 'conf-ok', changesetId: prep.changeset.id, credentialId: CRED_1, digest: prep.digest,
+    })
+    const applied = (await handleExternalChangesetsRequest(commitReq(token, prep.changeset.id), env))!
+    expect(applied.status).toBe(200)
+    expect((await targetRow())?.value).toBe('agent text')
+  })
+
+  it('refuses an overwriteHuman that is not a boolean', async () => {
+    const token = await credToken(tdb, contributorCred())
+    const { res } = await prepare(makeEnv(tdb.db), token, [write({ overwriteHuman: 'yes' })])
+    expect(res.status).toBe(400)
+  })
+
+  it('catches an approval given after prepare, which does not move the chain head', async () => {
+    const env = makeEnv(tdb.db)
+    const token = await credToken(tdb, contributorCred())
+    await asPerson(aiDraft)
+    const { body: prep } = await prepare(env, token, [write()])
+    await asPerson(validateAi)
+    expect((await targetRow())?.event_id).toBe('ai-1')
+
+    const res = (await handleExternalChangesetsRequest(commitReq(token, prep.changeset.id), env))!
+    expect(res.status).toBe(409)
+    const body = (await res.json()) as any
+    expect(body.error.code).toBe('plan_stale')
+    expect(body.error.details.humanOwned).toEqual([{ fileId: FILE, cellId: 'cell-1' }])
+    expect((await targetRow())?.value).toBe('ai text')
+    expect((await tdb.rows<{ status: string }>('changesets'))[0].status).toBe('stale')
+  })
+
+  it('a crash retry still completes after a person approves what already landed', async () => {
+    const env = makeEnv(tdb.db)
+    const token = await credToken(tdb, contributorCred())
+    const { body: prep } = await prepare(env, token, [write()])
+    const first = (await (await handleExternalChangesetsRequest(commitReq(token, prep.changeset.id), env))!.json()) as any
+    await tdb.pg.query(`UPDATE changesets SET status = 'committing'`)
+    await asPerson({ id: 'val-1', kind: 'cell.validate', payload: { editEventId: first.receipt.eventIds[0] } })
+
+    const retry = (await handleExternalChangesetsRequest(commitReq(token, prep.changeset.id), env))!
+    expect(retry.status).toBe(200)
+    expect(((await retry.json()) as any).receipt.eventIds).toEqual(first.receipt.eventIds)
+  })
+
+  it('a retry of a commit that stopped partway keeps text a person approved in the meantime', async () => {
+    const env = makeEnv(tdb.db)
+    const token = await credToken(tdb, contributorCred())
+    await asPerson(aiDraft)
+    const { body: prep } = await prepare(env, token, [write(), write({ cellId: 'cell-2' })])
+    // The first attempt took the commit and stopped before either cell landed.
+    await tdb.pg.query(`UPDATE changesets SET status = 'committing'`)
+    await asPerson(validateAi)
+
+    const retry = (await handleExternalChangesetsRequest(commitReq(token, prep.changeset.id), env))!
+    expect(retry.status).toBe(200)
+    const { receipt } = (await retry.json()) as any
+    expect((await targetRow())?.value).toBe('ai text')
+    expect(receipt.appliedCount).toBe(1)
+    expect(receipt.warnings.map((w: any) => [w.code, w.cellId])).toEqual([['human_owned', 'cell-1']])
+  })
+
+  it('keeps text a person approves while a large commit is still writing', async () => {
+    const env = makeEnv(tdb.db)
+    const token = await credToken(tdb, contributorCred())
+    // One post carries 500 events, so cell-1, sent last, is in the second post.
+    const bulk = Array.from({ length: 500 }, (_, i) => `bulk-${i}`)
+    await tdb.pg.query(
+      `INSERT INTO cells (project_id, file_id, cell_id, side, value, event_id, last_edit_at)
+       SELECT $1, $2, id, 'source', 's', 'src-' || id, 1 FROM unnest($3::text[]) AS id`,
+      [PROJECT, FILE, bulk],
+    )
+    await asPerson(aiDraft)
+    const { body: prep } = await prepare(env, token, [...bulk.map((cellId) => write({ cellId })), write()])
+    let approved = false
+    const db = new Proxy(tdb.db, {
+      get(target, prop) {
+        const member = Reflect.get(target, prop) as unknown
+        if (typeof member !== 'function') return member
+        if (prop !== 'batch' && prop !== 'batchPipelined') return member.bind(target)
+        return async (stmts: AquillaStatement[]) => {
+          const out = await member.call(target, stmts)
+          if (!approved && (await tdb.rows<{ cell_id: string }>('events')).some((e) => e.cell_id === 'bulk-0')) {
+            approved = true
+            await asPerson(validateAi)
+          }
+          return out
+        }
+      },
+    })
+
+    const res = (await handleExternalChangesetsRequest(commitReq(token, prep.changeset.id), makeEnv(db)))!
+    expect(res.status).toBe(200)
+    expect(approved).toBe(true)
+    const { receipt } = (await res.json()) as any
+    expect((await targetRow())?.value).toBe('ai text')
+    expect(receipt.appliedCount).toBe(500)
+    expect(receipt.warnings.map((w: any) => [w.code, w.cellId])).toEqual([['human_owned', 'cell-1']])
+  })
+
+  it("a person's text in one language does not block the agent in another", async () => {
+    const env = makeEnv(tdb.db)
+    const token = await credToken(tdb, contributorCred())
+    await tdb.pg.query(
+      `INSERT INTO lanes (id, project_id, role, language, legacy_tag, position) VALUES ('frlane01', $1, 'target', 'fr', 'fr', 2)`,
+      [PROJECT],
+    )
+    await asPerson({ id: 'h-1', payload: { value: 'human text' } })
+    const { body: prep } = await prepare(env, token, [write({ laneId: 'frlane01' }), write()])
+    expect(prep.summary.warnings.map((w: any) => w.code)).toEqual(['human_owned'])
+    expect((await handleExternalChangesetsRequest(commitReq(token, prep.changeset.id), env))!.status).toBe(200)
+    const targets = (await tdb.rows<{ side: string; lane_id: string; value: string }>('cells')).filter((c) => c.side === 'target')
+    expect(Object.fromEntries(targets.map((c) => [c.lane_id, c.value]))).toEqual({
+      deflane1: 'human text', frlane01: 'agent text',
+    })
+  })
+
+  it('an agent event is never readable without its origin, not even mid-commit', async () => {
+    const token = await credToken(tdb, contributorCred())
+    const { body: prep } = await prepare(makeEnv(tdb.db), token, [write(), write({ cellId: 'cell-2' })])
+    const seen: unknown[] = []
+    // Reads the log as another request would, right after each transaction.
+    const observed = new Proxy(tdb.db, {
+      get(target, prop) {
+        const member = Reflect.get(target, prop) as unknown
+        if (typeof member !== 'function') return member
+        if (prop !== 'batch' && prop !== 'batchPipelined') return member.bind(target)
+        return async (stmts: AquillaStatement[]) => {
+          const out = await member.call(target, stmts)
+          for (const e of await tdb.rows<{ kind: string; provenance: any }>('events')) {
+            if (e.kind !== 'target.cell.commit') continue
+            seen.push((typeof e.provenance === 'string' ? JSON.parse(e.provenance) : e.provenance)?.origin ?? null)
+          }
+          return out
+        }
+      },
+    })
+    const res = (await handleExternalChangesetsRequest(commitReq(token, prep.changeset.id), makeEnv(observed)))!
+    expect(res.status).toBe(200)
+    expect(seen.length).toBeGreaterThan(0)
+    expect(new Set(seen)).toEqual(new Set(['agent']))
   })
 })

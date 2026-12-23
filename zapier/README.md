@@ -32,6 +32,13 @@ in **ask** mode, the commit answers `428`. The action then returns
 `{ status: "awaiting_approval", approvalUrl }` instead of failing, because a human
 approval is the expected next step, not an error.
 
+**Set Translation** and **AI-Draft Cells** do not replace text that a person wrote,
+approved or cleared. If a person owns every cell in the request, the action returns
+`{ status: "skipped", warnings }` instead of failing. The API marks that `400` with
+`details.reason: "human_owned"`. Set Translation has an optional field, **Replace text a
+person wrote or approved**. It sends `overwriteHuman: true`, and the change then waits for
+approval (`awaiting_approval`), even if the connection is in **act** mode.
+
 ## Environment
 
 | Variable | Purpose | Dev | Prod |

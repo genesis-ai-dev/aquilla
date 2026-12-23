@@ -300,6 +300,32 @@ describe("who is speaking, and whether the camera is on them", () => {
   })
 })
 
+// The first line opened used to keep its full size: the dialog's content mounts
+// after `open` turns true, so the fit ran with nothing to measure and never
+// ran again, and the end of a long verse was cut off with no sign of it.
+describe("a line too long for five lines at full size", () => {
+  beforeEach(() => localStorage.clear())
+
+  it("is made smaller until it fits as soon as the recorder opens", () => {
+    const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+      // Six lines at 26px, five from 22px down.
+      return this.dataset.testid === "rec-read-aloud"
+        ? parseFloat(this.style.lineHeight) * (parseFloat(this.style.fontSize) > 22 ? 6 : 5)
+        : 0
+    })
+    // A tall window: the room is the full five lines from the start, as on a
+    // laptop, so nothing else sets off a second fit.
+    const room = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800)
+    try {
+      renderModal(() => ({ text: "Come! Let us cast lots to find out who is responsible for this calamity." }))
+      expect(screen.getByTestId("rec-read-aloud").style.fontSize).toBe("22px")
+    } finally {
+      height.mockRestore()
+      room.mockRestore()
+    }
+  })
+})
+
 // Media redesign slice 2 (gap 8, P2.3): an Audio language has no translation,
 // so the performer reads the source and the recorder never says "not translated".
 describe("what the performer reads in an Audio language", () => {

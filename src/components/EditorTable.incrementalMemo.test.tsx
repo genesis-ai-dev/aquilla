@@ -298,9 +298,10 @@ describe("EditorTable — incremental per-cell memos (AQU-1146)", () => {
 
     await screen.findByText("target 0")
 
-    const buttons = await screen.findAllByRole("button", { name: /Draft paragraph \(\d+ cells\)/ })
+    // The row's new count can land a moment after the second button goes.
+    await screen.findByRole("button", { name: "Draft paragraph (4 cells)" })
+    const buttons = screen.getAllByRole("button", { name: /Draft paragraph \(\d+ cells\)/ })
     expect(buttons).toHaveLength(1)
-    expect(buttons[0]).toHaveAccessibleName("Draft paragraph (4 cells)")
     const row = buttons[0].closest("[data-cell-id]")
     expect(row).toHaveAttribute("data-cell-id", "cell-1")
 

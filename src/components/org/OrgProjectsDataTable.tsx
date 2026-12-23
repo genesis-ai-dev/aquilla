@@ -247,6 +247,8 @@ const NARROW_HIDDEN = new Set(["pm", "units"])
 const NARROW_HIDDEN_EMBEDDED = new Set(["org", "units"])
 /** Narrow tablets: Updated and the row ⋯ pinned together at the end (the md+ pair, from any width). */
 const NARROW_UPDATED_CLASS = "sticky end-10 z-[1] w-[6.75rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent"
+/** On an organization's Projects only the ⋯ is pinned: beside the open sidebar the table swipes, and a pinned Updated would cover Status. */
+const NARROW_UPDATED_UNPINNED_CLASS = "w-[6.75rem] whitespace-nowrap"
 const NARROW_ACTIONS_CLASS = "w-10 sticky end-0 z-[1] bg-card group-has-aria-expanded/row:bg-transparent"
 
 export function OrgProjectsDataTable({
@@ -778,8 +780,10 @@ export function OrgProjectsDataTable({
         // together at every narrow width (below md, Updated alone was pinned,
         // over the ⋯ and part of Status, on an iPad mini).
         for (const c of cols) {
-          if (c.id === "edited") c.meta = { ...(c.meta ?? {}), className: NARROW_UPDATED_CLASS }
-          if (c.id === "actions") c.meta = { ...(c.meta ?? {}), className: NARROW_ACTIONS_CLASS }
+          if (c.id === "edited") c.meta = { ...(c.meta ?? {}), className: embedded ? NARROW_UPDATED_CLASS : NARROW_UPDATED_UNPINNED_CLASS }
+          // -end-2: this table's scroller has 8px of padding, where the column
+          // under the pinned ⋯ would show.
+          if (c.id === "actions") c.meta = { ...(c.meta ?? {}), className: embedded ? NARROW_ACTIONS_CLASS : cn(NARROW_ACTIONS_CLASS, "-end-2") }
         }
       }
       return cols
@@ -969,7 +973,7 @@ export function OrgProjectsDataTable({
         }
         // q328: with PM and Done hidden the table fits a narrow tablet, so it
         // drops its 48rem floor there (the name column takes what is left).
-        tableClassName={embedded ? undefined : narrowTable ? "w-full table-fixed" : "min-w-[51.5rem] table-fixed"}
+        tableClassName={embedded ? undefined : narrowTable ? "w-full min-w-[40.5rem] table-fixed" : "min-w-[51.5rem] table-fixed"}
         dense
       />
       {assignTarget && assignProject && jwt && author != null && (

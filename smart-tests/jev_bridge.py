@@ -15,6 +15,12 @@ import jev_ultrafast.agent as agent_module
 import jev_ultrafast.browser as browser_module
 import jev_ultrafast.model as model_module
 
+from enter_submit import (
+    FOCUSED_SINGLE_LINE_INPUT_JS,
+    PRESS_ENTER_KIND,
+    dispatch_enter,
+    with_enter_action,
+)
 from text_fallback import post_valid_text
 
 
@@ -39,6 +45,9 @@ class OwnedBrowser(browser_module.Browser):
         self.target = None
         self.interrupted = False
 
+    def _has_focused_single_line_input(self):
+        return bool(self.evaluate(FOCUSED_SINGLE_LINE_INPUT_JS))
+
     def observe(self, screenshot=True):
         # Let public accessibility loading states settle before paying for a
         # decision. This supplies no route, selector target, or next action.
@@ -46,10 +55,19 @@ class OwnedBrowser(browser_module.Browser):
         # Waiting before that frame could miss a just-mounted loading region.
         super().observe(screenshot=False)
         exchange({"type": "ready"})
-        return super().observe(screenshot)
+        page = super().observe(screenshot)
+        return with_enter_action(page, self._has_focused_single_line_input(), browser_module.fingerprint)
 
     def act(self, action, page, text=None):
-        super().act(action, page, text)
+        if action["kind"] == PRESS_ENTER_KIND:
+            if not self.fresh(page, action):
+                raise browser_module.StalePage("Page changed since this decision. Observe again.")
+            if not self._has_focused_single_line_input():
+                raise browser_module.StalePage("Focused input changed since this decision. Observe again.")
+            dispatch_enter(self.call)
+            self.after_input = action
+        else:
+            super().act(action, page, text)
         # This checkpoint precedes Jev's post-action observation. The runner
         # can leave immediately after typing, before an idle-save timer fires.
         response = exchange({

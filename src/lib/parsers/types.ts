@@ -999,6 +999,9 @@ export interface ProjectRecord {
   /** Curly quotes as you type in the translation editor. Synced via
    *  ProjectWideSettings; on unless stored as false. */
   smartQuotes?: boolean
+  /** Uploaded documents are quoted in AI drafting prompts. Synced via
+   *  ProjectWideSettings; off unless stored as true (AQU-2022). */
+  knowledgeBaseEnabled?: boolean
 }
 
 /** A single authored guidance entry in the Living Memory page. */

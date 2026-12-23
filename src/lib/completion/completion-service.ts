@@ -391,6 +391,8 @@ export function buildBatchPrompt(options: {
   styleInstructions?: string[]
   /** The Language profile — its filled slots join the checks hint. */
   languageProfile?: import("../../../db/shared/language-profile").LanguageProfile | null
+  /** Passages of the project's uploaded documents for these cells (AQU-2022). */
+  knowledge?: readonly import("../../../db/shared/prompt-blocks").KnowledgeHint[]
   /** Pre-filtered validated pairs from the project — prepended as a passage example. */
   validatedPairs?: ValidatedPair[]
   /** How to render few-shot examples. Default "source-and-target". */
@@ -510,6 +512,8 @@ export function buildParagraphPrompt(options: {
   styleInstructions?: string[]
   /** The Language profile — its filled slots join the checks hint. */
   languageProfile?: import("../../../db/shared/language-profile").LanguageProfile | null
+  /** Passages of the project's uploaded documents for these cells (AQU-2022). */
+  knowledge?: readonly import("../../../db/shared/prompt-blocks").KnowledgeHint[]
   /** The project instructions — injected right after the role text. */
   instructions?: string
   /** Format-specific output contract appended after project rules. */

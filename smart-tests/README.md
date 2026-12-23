@@ -175,11 +175,12 @@ on and reports BLOCKED, which the suite records as inconclusive, not as a
 failure. Input observation covers `input`, `textarea` and `contenteditable`
 surfaces, since the comment composer is a contenteditable.
 
-Jev currently supports its observed click, fill, select, scroll, and wait
-actions. This suite does not establish coverage for drag gestures, keyboard
-shortcuts, canvas controls, audio quality, or every dialog. Native controls,
-meaningful names, accurate read-only states, and visible navigation help both
-agents and assistive technology.
+Jev currently supports its observed click, fill, select, scroll, wait, and
+press_enter (for focused single-line inputs) actions. This suite does not
+establish coverage for drag gestures, keyboard shortcuts, canvas controls,
+audio quality, or every dialog. Native controls, meaningful names, accurate
+read-only states, and visible navigation help both agents and assistive
+technology.
 
 Every completed test writes allowlisted evidence to
 `smart-tests/results/<run-id>/suite.json` and `summary.md`, including successes.

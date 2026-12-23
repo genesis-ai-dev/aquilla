@@ -2324,9 +2324,9 @@ export function ProjectOverview() {
                   a toggle that doesn't exist server-side. */}
               {audio && audio.totalCells > 0 && (
                 <div className="rounded-lg border bg-card p-5" data-testid="progress-card">
-                  <div className="mb-3 flex items-center justify-between gap-2">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-xs font-semibold text-muted-foreground">{t("org.projectOverview.translationProgress")}</h2>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       {/* AQU-593: hide stat widgets you don't find helpful. */}
                       {availableStatKeys.length > 0 && (
                         <DropdownMenu>
@@ -2800,14 +2800,14 @@ export function ProjectOverview() {
                     data-testid="overview-team-card"
                     data-expanded={teamOpen ? "true" : "false"}
                   >
-                    <div className={cn("flex items-center justify-between gap-2", teamOpen && teamMovedByMembers == null && "mb-3")}>
+                    <div className={cn("flex flex-wrap items-center justify-between gap-2", teamOpen && teamMovedByMembers == null && "mb-3")}>
                       {/* Heading wraps the button: a button may only contain
                           phrasing content, and an h2 inside it is invalid.
                           Same header treatment as the Members card (AQU-1171). */}
                       <h2 className="contents">
                         <button
                           type="button"
-                          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-start text-xs font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                          className="flex min-w-0 flex-auto items-center gap-1.5 rounded-sm text-start text-xs font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                           aria-expanded={teamOpen}
                           aria-controls="overview-team-panel"
                           data-testid="overview-team-toggle"
@@ -3073,13 +3073,13 @@ export function ProjectOverview() {
                     data-testid="overview-members-card"
                     data-expanded={membersOpen ? "true" : "false"}
                   >
-                    <div className={cn("flex items-center justify-between gap-2", membersOpen && "mb-3")}>
+                    <div className={cn("flex flex-wrap items-center justify-between gap-2", membersOpen && "mb-3")}>
                       {/* Heading wraps the button: a button may only contain
                           phrasing content, and an h2 inside it is invalid. */}
                       <h2 className="contents">
                         <button
                           type="button"
-                          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-start text-xs font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                          className="flex min-w-0 flex-auto items-center gap-1.5 rounded-sm text-start text-xs font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                           aria-expanded={membersOpen}
                           aria-controls="overview-members-panel"
                           data-testid="overview-members-toggle"

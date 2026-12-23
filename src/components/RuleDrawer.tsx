@@ -22,6 +22,7 @@ import {
   type FixProposal,
   type ProposalKind,
 } from "@/lib/rules/autofix"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 interface RuleDrawerProps {
   rule: TranslationRule | null
@@ -231,8 +232,8 @@ export function RuleDrawer({
                     aria-label={t("rules.drawer.openCellAriaLabel", { cellId: infraction.cellId })}
                     onClick={() => onNavigateToCell(infraction.cellId)}
                   >
-                    <div className="truncate text-muted-foreground">{cell!.original.slice(0, 60)}...</div>
-                    <div className="truncate font-medium">{cell!.translated.slice(0, 60)}...</div>
+                    <div className="truncate text-muted-foreground">{sliceGraphemes(cell!.original, 60)}...</div>
+                    <div className="truncate font-medium">{sliceGraphemes(cell!.translated, 60)}...</div>
                   </button>
                   <AppTooltip content={fixBlockedReason ?? t("rules.drawer.fixCellTooltip")}>
                     <Button
@@ -271,8 +272,8 @@ export function RuleDrawer({
                     aria-label={t("rules.drawer.openCellAriaLabel", { cellId: cell.id })}
                     onClick={() => onNavigateToCell(cell.id)}
                   >
-                    <div className="truncate text-muted-foreground">{cell.original.slice(0, 60)}...</div>
-                    <div className="truncate font-medium">{cell.translated.slice(0, 60)}...</div>
+                    <div className="truncate text-muted-foreground">{sliceGraphemes(cell.original, 60)}...</div>
+                    <div className="truncate font-medium">{sliceGraphemes(cell.translated, 60)}...</div>
                   </button>
                 </li>
               ))}

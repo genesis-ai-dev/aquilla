@@ -244,6 +244,9 @@ export const auth = defineNamespace({
     "auth.resetPassword.newPasswordLabel": "New password",
     "auth.resetPassword.checklistMinLength": "At least 8 characters",
     "auth.resetPassword.checklistStrengthPrefix": "Strength: {strength}",
+    "auth.resetPassword.strengthWeak": "Weak",
+    "auth.resetPassword.strengthMedium": "Medium",
+    "auth.resetPassword.strengthStrong": "Strong",
     "auth.resetPassword.submitSetting": "Setting password…",
     "auth.resetPassword.submitDefault": "Set new password",
     "auth.resetPassword.emailRequired": "Email is required",
@@ -768,13 +771,31 @@ export const auth = defineNamespace({
       },
       "auth.resetPassword.checklistStrengthPrefix": {
         description:
-          "Label before the live password-strength word, e.g. 'Strength: strong'. The " +
-          "{strength} value itself is produced by shared password-scoring code as an " +
-          "English word (weak/medium/strong) and is not translated by this key — only " +
-          "translate the 'Strength:' label text.",
+          "Label before the live password-strength word, e.g. 'Strength: Strong'. The " +
+          "{strength} value is one of auth.resetPassword.strengthWeak, .strengthMedium " +
+          "or .strengthStrong, already translated.",
         placeholders: {
-          strength: "English strength word from shared scoring code — do not translate.",
+          strength: "The strength word, already translated: Weak, Medium or Strong.",
         },
+      },
+      "auth.resetPassword.strengthWeak": {
+        description:
+          "How strong the password being typed is, shown after 'Strength:' under the new-password " +
+          "field and on the sign-up form. The lowest of three: Weak, Medium, Strong. Agree with " +
+          "the word used for 'Strength' or 'password' as your language needs.",
+        maxLength: 16,
+      },
+      "auth.resetPassword.strengthMedium": {
+        description:
+          "How strong the password being typed is, shown after 'Strength:'. The middle of three: " +
+          "Weak, Medium, Strong.",
+        maxLength: 16,
+      },
+      "auth.resetPassword.strengthStrong": {
+        description:
+          "How strong the password being typed is, shown after 'Strength:'. The highest of three: " +
+          "Weak, Medium, Strong.",
+        maxLength: 16,
       },
       "auth.resetPassword.submitSetting": {
         description:

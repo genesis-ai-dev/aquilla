@@ -67,7 +67,7 @@ export function CellTranscribeBadge({ audioId, hasTimings: _hasTimings, onJumpTo
     const pill = (
       <>
         <CheckCircle2 className="h-2.5 w-2.5" />
-        <span className="tabular-nums">{flashedDone.wordCount}w</span>
+        <span className="tabular-nums">{t("workspace.transcribeBadge.wordCountShort", { count: flashedDone.wordCount })}</span>
       </>
     )
     const pillClass = cn(badgeVariants({ variant: "secondary" }), PILL, "text-emerald-700 dark:text-emerald-400")

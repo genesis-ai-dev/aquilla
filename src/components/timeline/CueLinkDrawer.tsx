@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils"
 import { fmtClock } from "./format"
 import type { CueLinkReview, ReviewCandidate, ReviewPair } from "@/lib/timeline/cue-link-review"
 import type { LinkableCue } from "@/lib/timeline/cue-links"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 interface Props {
   review: CueLinkReview | null
@@ -63,7 +64,7 @@ interface Props {
 }
 
 const clip = (s: string | undefined, n = 70): string =>
-  !s ? "—" : s.length > n ? `${s.slice(0, n)}…` : s
+  !s ? "—" : s.length > n ? `${sliceGraphemes(s, n)}…` : s
 
 function TimeLabel({ cue }: { cue: LinkableCue | undefined }) {
   if (!cue || typeof cue.startTime !== "number") return null

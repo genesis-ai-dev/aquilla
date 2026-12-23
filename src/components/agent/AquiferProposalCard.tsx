@@ -17,6 +17,7 @@ import { useT } from "@/lib/i18n/I18nProvider"
 import type { AquiferPublishProposal } from "@/lib/agent/protocol"
 import { aquiferPublishAnswer } from "@/lib/aquifer/client"
 import { InlineAiError } from "@/components/InlineAiError"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 const TRUNCATE_AT = 280
 
@@ -38,7 +39,7 @@ export function AquiferProposalCard({ proposal, projectId, jwt }: AquiferProposa
 
   const answer = proposal.answer
   const needsTruncation = answer.length > TRUNCATE_AT
-  const shownAnswer = expanded || !needsTruncation ? answer : `${answer.slice(0, TRUNCATE_AT)}…`
+  const shownAnswer = expanded || !needsTruncation ? answer : `${sliceGraphemes(answer, TRUNCATE_AT)}…`
 
   async function handleApply() {
     if (state !== "idle" || !jwt) return

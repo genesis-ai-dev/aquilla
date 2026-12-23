@@ -1,0 +1,105 @@
+/*
+ * What each interface language's script needs from type (AQU-3025): faces that
+ * draw it, room for its marks, and no added letter-spacing. Everything here
+ * hangs off <html lang>, so an interface in Latin or Cyrillic is untouched.
+ * Class rules also check the element's own language, so an English passage
+ * marked lang="en" inside a Burmese interface keeps the normal metrics.
+ */
+
+/* Geist stays first, so Latin letters and digits look the same everywhere.
+   System faces only: nothing is downloaded. Order in each list: Apple,
+   Windows, then Android and Linux. */
+:root {
+  --app-font-sans: "Geist Variable", sans-serif;
+}
+/* Naskh for Urdu too: the interface is built from single-line controls, and
+   Nastaliq (what macOS picks unasked) needs about twice their height. */
+:root:lang(ar),
+:root:lang(ur) {
+  --app-font-sans: "Geist Variable", "Geeza Pro", "Segoe UI", "Noto Naskh Arabic UI", "Noto Naskh Arabic", "Noto Sans Arabic", sans-serif;
+}
+:root:lang(my) {
+  --app-font-sans: "Geist Variable", "Noto Sans Myanmar", "Myanmar Sangam MN", "Myanmar Text", "Noto Sans Myanmar UI", "Padauk", sans-serif;
+}
+:root:lang(th) {
+  --app-font-sans: "Geist Variable", "Thonburi", "Leelawadee UI", "Noto Sans Thai UI", "Noto Sans Thai", sans-serif;
+}
+:root:lang(hi) {
+  --app-font-sans: "Geist Variable", "Kohinoor Devanagari", "Nirmala UI", "Noto Sans Devanagari UI", "Noto Sans Devanagari", sans-serif;
+}
+:root:lang(bn) {
+  --app-font-sans: "Geist Variable", "Kohinoor Bangla", "Nirmala UI", "Noto Sans Bengali UI", "Noto Sans Bengali", sans-serif;
+}
+:root:lang(pa) {
+  --app-font-sans: "Geist Variable", "Mukta Mahee", "Gurmukhi MN", "Nirmala UI", "Noto Sans Gurmukhi UI", "Noto Sans Gurmukhi", sans-serif;
+}
+:root:lang(am) {
+  --app-font-sans: "Geist Variable", "Kefa", "Ebrima", "Nyala", "Noto Sans Ethiopic", sans-serif;
+}
+:root:lang(zh-Hans) {
+  --app-font-sans: "Geist Variable", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+}
+:root:lang(zh-Hant) {
+  --app-font-sans: "Geist Variable", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC", sans-serif;
+}
+/* Geist has no ɓ ɗ ƙ ƴ, so Hausa words would mix two faces. The system face
+   has them. */
+:root:lang(ha) {
+  --app-font-sans: system-ui, "Segoe UI", "Noto Sans", "Geist Variable", sans-serif;
+}
+
+@layer base {
+  /* The text being translated keeps the face it has under any other interface
+     language: Nastaliq where the system has it. */
+  :root:lang(ur) [lang]:lang(ur) {
+    font-family: "Geist Variable", sans-serif;
+  }
+
+  /* Line heights. `--leading-tight` is also the floor `leading-none` gets below. */
+  :root:is(:lang(ar), :lang(hi), :lang(bn), :lang(pa), :lang(am), :lang(th), :lang(ur)) {
+    --leading-tight: 1.5;
+    --leading-snug: 1.5;
+  }
+  :root:is(:lang(th), :lang(ur)) {
+    --text-xs--line-height: 1.5;
+    --text-sm--line-height: 1.5;
+  }
+  :root:lang(my) {
+    --leading-tight: 1.75;
+    --leading-snug: 1.75;
+    --leading-normal: 1.75;
+    --text-xs--line-height: 1.75;
+    --text-sm--line-height: 1.75;
+    --text-base--line-height: 1.75;
+    --text-lg--line-height: 1.75;
+    --text-xl--line-height: 1.75;
+    --text-2xl--line-height: 1.75;
+  }
+
+  /* `overflow: hidden` let a flex item shrink; `clip` below does not. In base,
+     so a `min-w-*` class still wins. */
+  :root:is(:lang(my), :lang(ur)) .truncate {
+    min-width: 0;
+  }
+}
+
+@layer utilities {
+  :root:is(:lang(ar), :lang(hi), :lang(bn), :lang(pa), :lang(am), :lang(th), :lang(ur), :lang(my))
+    .leading-none:is(:lang(ar), :lang(hi), :lang(bn), :lang(pa), :lang(am), :lang(th), :lang(ur), :lang(my)) {
+    --tw-leading: var(--leading-tight);
+    line-height: var(--leading-tight);
+  }
+
+  /* Cut long text at the side only, so stacked letters and marks that reach
+     past the line are still drawn. */
+  :root:is(:lang(my), :lang(ur)) :is(.truncate, [data-slot="badge"]):is(:lang(my), :lang(ur)) {
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  /* Letter-spacing splits words whose letters join or stack. */
+  :root:is(:lang(ar), :lang(hi), :lang(bn), :lang(pa), :lang(am), :lang(th), :lang(ur), :lang(my))
+    [class*="tracking-"]:is(:lang(ar), :lang(hi), :lang(bn), :lang(pa), :lang(am), :lang(th), :lang(ur), :lang(my)) {
+    letter-spacing: normal;
+  }
+}

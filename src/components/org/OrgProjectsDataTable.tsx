@@ -537,6 +537,7 @@ export function OrgProjectsDataTable({
           header: ({ column }) => (
             <DataTableColumnHeader
               column={column}
+              wrap
               title={t("org.orgHome.table.validatedHeaderLabel")}
               className="justify-end"
               data-testid="project-table-validated-header"
@@ -562,6 +563,7 @@ export function OrgProjectsDataTable({
           header: ({ column }) => (
             <DataTableColumnHeader
               column={column}
+              wrap
               title={t("nav.lens.audio")}
               className={embedded ? "justify-end" : undefined}
               data-testid="project-table-audio-header"
@@ -593,12 +595,13 @@ export function OrgProjectsDataTable({
           header: ({ column }) => (
             <DataTableColumnHeader
               column={column}
+              wrap
               title={t("org.orgProjectsDataTable.unitsColumn")}
               className="justify-end"
               data-testid="project-table-units-header"
             />
           ),
-          meta: { align: "right", className: embedded ? "w-[5rem] whitespace-nowrap" : "w-[4.75rem] whitespace-nowrap" },
+          meta: { align: "right", className: embedded ? "w-[5rem] whitespace-nowrap" : "w-[5.25rem] whitespace-nowrap" },
           cell: ({ row }) => {
             const p = row.original
             const total = p.unitsTotal ?? 0
@@ -653,12 +656,12 @@ export function OrgProjectsDataTable({
             id: "pm",
             accessorFn: (p) => missingLast(p.pm?.username?.toLowerCase()),
             sortUndefined: SORT_MISSING_LAST,
-            header: ({ column }) => <DataTableColumnHeader column={column} title="PM" />,
+            header: ({ column }) => <DataTableColumnHeader column={column} wrap title={t("org.orgProjectsDataTable.pmColumn")} />,
             meta: { className: "min-w-0 w-[7.25rem] whitespace-nowrap" },
             cell: ({ row }) => {
               const username = row.original.pm?.username
               if (!username) {
-                return <span className="text-sm text-muted-foreground">{t("org.projectOverview.unassigned")}</span>
+                return <span className="text-sm whitespace-normal text-muted-foreground">{t("org.projectOverview.unassigned")}</span>
               }
               return (
                 <UsernameWithAvatar
@@ -688,7 +691,7 @@ export function OrgProjectsDataTable({
       cols.push({
         id: "status",
         accessorFn: (p) => attentionRank(p, tableNow),
-        header: ({ column }) => <DataTableColumnHeader column={column} title={t("org.orgHome.projectsPanel.statusLabel")} />,
+        header: ({ column }) => <DataTableColumnHeader column={column} wrap title={t("org.orgHome.projectsPanel.statusLabel")} />,
         meta: { className: embedded ? "w-[6.75rem] whitespace-nowrap" : "w-[7.75rem] whitespace-nowrap" },
         cell: ({ row }) => {
           const p = row.original
@@ -717,7 +720,7 @@ export function OrgProjectsDataTable({
         id: "edited",
         accessorFn: (p) => missingLast(latestActivityAt(p) ?? undefined),
         sortUndefined: SORT_MISSING_LAST,
-        header: ({ column }) => <DataTableColumnHeader column={column} title={t("org.orgProjectsDataTable.updatedColumn")} />,
+        header: ({ column }) => <DataTableColumnHeader column={column} wrap title={t("org.orgProjectsDataTable.updatedColumn")} />,
         // Opaque so cells scrolling sideways pass under it. A row with a note
         // or menu open is washed on the <tr>, not on its cells as hover is,
         // so the cell steps aside there or it shows as a white block.

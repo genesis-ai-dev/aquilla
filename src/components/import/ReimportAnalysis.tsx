@@ -1,13 +1,14 @@
 import { CellNumberPill } from "@/components/cell/CellNumberPill"
 import type { ReimportChangeCell, ReimportChangeCounts } from "@/lib/import/reimport-diff"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 const SHOWN = 40
 
 function clip(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim()
   if (!flat) return "—"
-  return flat.length > 180 ? `${flat.slice(0, 177)}…` : flat
+  return flat.length > 180 ? `${sliceGraphemes(flat, 177)}…` : flat
 }
 
 function ChangeList({

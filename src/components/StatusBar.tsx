@@ -107,7 +107,7 @@ export function StatusBar({
 
   return (
     <footer className={cn(
-      "relative z-10 flex items-center gap-2 px-4 py-2 text-sm text-muted-foreground",
+      "relative z-10 flex items-center gap-2 px-4 py-2 max-md:flex-wrap text-sm text-muted-foreground",
       className,
     )}>
       <span className="flex items-center gap-2.5" data-testid="status-bar-counts">

@@ -242,7 +242,7 @@ export function BatchVoiceDialog({
             <p className="text-sm font-medium">
               {t("audio.batchVoice.estimate", {
                 count: plan.targets.length,
-                words: formatWordCount(plan.words),
+                words: formatWordCount(plan.displayWords),
                 credits: formatCredits(plan.credits, locale),
               })}
             </p>

@@ -75,6 +75,8 @@ import {
 } from "../../../db/shared/load-translation-instructions"
 import { customSystemPromptText } from "../../../db/shared/translation-instructions"
 import { listProjectLanes } from "../../../db/shared/lanes"
+import { retrieveKnowledgeForDrafting } from "../../../db/shared/knowledge"
+import { knowledgeBlock } from "../../../db/shared/prompt-blocks"
 import { styleInstructionsForCells } from "../../../db/shared/style-instructions"
 import { readLanguageProfile } from "../../../db/shared/language-profile"
 import { conceptsForLane, mapSubscribedConceptLanes } from "../../../src/lib/terminology/rendering-lane"
@@ -250,6 +252,10 @@ export interface PromptPreviewBody {
     /** AQU-2342: the Terminology block — only the glossary concepts that occur
      *  in this cell's source (`injectedTerms`), with their notes — or "". */
     terminology: string
+    /** AQU-2022: passages of the project's uploaded documents that share words
+     *  with this cell's source, or "" when `knowledgeBaseEnabled` is off or
+     *  nothing matches. Sits after `terminology`. */
+    knowledge: string
     injectedTerms: InjectedTerm[]
     examples: ValidatedPair[]
     precedingContext: { source: string; target: string }[]
@@ -607,6 +613,8 @@ export async function buildPromptPreview(
   // AQU-2342: the Language profile's filled slots join the checks hint.
   const languageProfile = readLanguageProfile(settings.languageProfile)
 
+  const knowledge = await retrieveKnowledgeForDrafting(db, projectId, [sourceText])
+
   const messages = buildPrompt({
     sourceLanguage,
     targetLanguage,
@@ -616,6 +624,7 @@ export async function buildPromptPreview(
     rules,
     styleInstructions,
     languageProfile,
+    knowledge,
     validatedPairs: examples,
     exampleFormat,
     instructions,
@@ -703,6 +712,9 @@ export async function buildPromptPreview(
         instructions: instructionsBlock,
         checks: buildChecksBlock(rules, styleInstructions, languageProfile),
         terminology: terminologyBlock,
+        knowledge: knowledgeBlock(knowledge)
+          .replace(/\{sourceLanguage\}/g, sourceLanguage)
+          .replace(/\{targetLanguage\}/g, targetLanguage),
         injectedTerms,
         examples,
         precedingContext,

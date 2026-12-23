@@ -3,6 +3,7 @@
 // gate sequence, the provenance envelope builder, and the committed-receipt
 // write, so the state machine and provenance shape can never fork per command.
 
+import { provenanceStmt } from '../events/event-insert'
 import { errorResponse } from './errors'
 import { loadChangeset } from './store'
 import type {
@@ -71,18 +72,16 @@ export function buildProvenance(
   }
 }
 
-/** Stamp the provenance envelope onto the applied events rows. */
+/** Stamp the provenance envelope onto the applied events rows. The insert
+ *  already carries it (EventsWriteInternalOpts.provenance); this covers a retry
+ *  of a commit whose earlier attempt did not. */
 export async function stampProvenance(
   db: AquillaDb,
   provenance: Record<string, unknown>,
   appliedIds: readonly string[],
 ): Promise<void> {
   if (appliedIds.length === 0) return
-  const placeholders = appliedIds.map(() => '?').join(', ')
-  await db
-    .prepare(`UPDATE events SET provenance = ?::text::jsonb WHERE id IN (${placeholders})`)
-    .bind(JSON.stringify(provenance), ...appliedIds)
-    .run()
+  await provenanceStmt(db, provenance, appliedIds).run()
 }
 
 /** Terminal committed write: receipt + consumed confirmation + committed_at. */

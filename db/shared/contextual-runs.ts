@@ -2332,7 +2332,8 @@ export async function listAutopilotCandidateFiles(
   const placeholders = NON_DISCOURSE_KINDS.map(() => "?").join(",")
   const { results } = await db
     .prepare(
-      `SELECT f.id, f.name, COALESCE(f.kind, '') AS kind,
+      `WITH work AS (
+       SELECT f.id, f.project_id, f.name, COALESCE(f.kind, '') AS kind,
               COUNT(*) FILTER (WHERE COALESCE(t.value, '') = '') AS untranslated,
               BOOL_OR(s.canonical_ref IS NOT NULL) AS has_refs
          FROM files f
@@ -2342,20 +2343,45 @@ export async function listAutopilotCandidateFiles(
          LEFT JOIN cells t
            ON t.project_id = s.project_id AND t.file_id = s.file_id
           AND t.cell_id = s.cell_id AND t.side = 'target' AND t.lane_id = ?
-        WHERE f.project_id = ? AND f.deleted_at IS NULL
+        WHERE f.project_id = ? AND f.deleted_at IS NULL AND NOT f.source_virtual
           AND COALESCE(f.kind, '') NOT IN (${placeholders})
-        GROUP BY f.id, f.name, f.kind
-       HAVING COUNT(*) FILTER (WHERE COALESCE(t.value, '') = '') > 0
+        GROUP BY f.id, f.project_id, f.name, f.kind
+       UNION ALL
+       -- AQU-2459: a virtual file's source text is in R2, so it has at most a
+       -- few source rows here. Its counts are already on its progress rows, and
+       -- reading them saves loading every file's manifest. A lane added since
+       -- the import has no progress row yet: nothing is written in it, so the
+       -- whole file is left.
+       SELECT f.id, f.project_id, f.name, COALESCE(f.kind, '') AS kind,
+              COALESCE(p.total_count - p.filled_count, f.cell_count) AS untranslated,
+              EXISTS (SELECT 1 FROM file_section_progress r
+                       WHERE r.project_id = f.project_id AND r.file_id = f.id
+                         -- 't:' sections are minutes of a recording, not references.
+                         AND r.scope = 'section' AND r.section_key NOT LIKE 't:%') AS has_refs
+         FROM files f
+         LEFT JOIN file_section_progress p
+           ON p.project_id = f.project_id AND p.file_id = f.id
+          AND p.scope = 'file' AND p.section_key = '' AND p.lane_id = ?
+        WHERE f.project_id = ? AND f.deleted_at IS NULL AND f.source_virtual
+          AND COALESCE(f.kind, '') NOT IN (${placeholders})
+       )
+       SELECT w.id, w.name, w.kind, w.untranslated, w.has_refs
+         FROM work w
+        WHERE w.untranslated > 0
         ORDER BY (
                    SELECT MAX(prior.created_at) FROM contextual_runs prior
-                    WHERE prior.project_id = f.project_id
-                      AND prior.file_id = f.id
+                    WHERE prior.project_id = w.project_id
+                      AND prior.file_id = w.id
                       AND prior.lane_id = ?
                  ) ASC NULLS FIRST,
-                 untranslated DESC,
-                 f.id ASC`,
+                 w.untranslated DESC,
+                 w.id ASC`,
     )
-    .bind(laneId, projectId, ...NON_DISCOURSE_KINDS, laneId)
+    .bind(
+      laneId, projectId, ...NON_DISCOURSE_KINDS,
+      laneId, projectId, ...NON_DISCOURSE_KINDS,
+      laneId,
+    )
     .all<{ id: string; name: string; kind: string; untranslated: number; has_refs: boolean | null }>()
 
   return results

@@ -607,6 +607,19 @@ export const workspace = defineNamespace({
     // AQU-2426: a mic take waiting out the hourly limit.
     "workspace.transcribeBadge.waitingForLimitPill": "Waiting at the limit",
     "workspace.transcribeBadge.waitingForLimitTooltip": "Transcription takes up to 60 requests every 15 minutes for each person. This take waits and transcribes by itself once the limit allows.",
+    // AQU-3025: GenerateOverwriteDialog.tsx and AnalysisReportDialog.tsx.
+    "workspace.generateOverwrite.validatedTitle": "Replace validated translation?",
+    "workspace.generateOverwrite.title": "Replace existing translation?",
+    "workspace.generateOverwrite.validatedBody": "This cell is validated — replacing it clears the validation. The current text is preserved in cell history and can be recovered.",
+    "workspace.generateOverwrite.body": "Replace the existing translation? The current text is preserved in cell history and can be recovered.",
+    "workspace.analysis.band.repetition": "Repetitions",
+    "workspace.analysis.band.internalFuzzy": "Internal fuzzy {range}",
+    "workspace.analysis.band.tmFuzzy": "TM fuzzy {range}",
+    "workspace.analysis.band.tmExact": "TM {percent}",
+    "workspace.analysis.band.inContext": "In-context exact ({percent})",
+    "workspace.analysis.band.mt": "Machine translation",
+    // AQU-3025: the word-count report's first band.
+    "workspace.analysis.band.new": "New",
   },
   context: {
     _context: {
@@ -2577,6 +2590,43 @@ export const workspace = defineNamespace({
       // AQU-2426: a mic take waiting out the hourly limit.
       "workspace.transcribeBadge.waitingForLimitPill": { description: "Short status on a take recorded with the mic whose transcription is waiting out the hourly transcription limit; it carries on by itself.", maxLength: 24 },
       "workspace.transcribeBadge.waitingForLimitTooltip": { description: "Text a click on the 'Waiting at the limit' status opens." },
+      "workspace.generateOverwrite.validatedTitle": {
+        description: "Title of the dialog before AI replaces a translation that someone marked as correct.",
+      },
+      "workspace.generateOverwrite.title": {
+        description: "Title of the dialog before AI replaces a translation.",
+      },
+      "workspace.generateOverwrite.validatedBody": {
+        description: "Text of the dialog before AI replaces a translation that someone marked as correct.",
+      },
+      "workspace.generateOverwrite.body": {
+        description: "Text of the dialog before AI replaces a translation.",
+      },
+      "workspace.analysis.band.repetition": {
+        description: "Text that occurs more than once in the project. Shown as a cell in the first column of the word-count report.",
+      },
+      "workspace.analysis.band.internalFuzzy": {
+        description: "Text nearly the same as other text in the project. Shown as a cell in the first column of the word-count report.",
+        placeholders: { range: "How alike, e.g. '75–99%'." },
+      },
+      "workspace.analysis.band.tmFuzzy": {
+        description: "Text nearly the same as text in the translation memory (TM). Shown as a cell in the first column of the word-count report.",
+        placeholders: { range: "How alike, e.g. '75–99%'." },
+      },
+      "workspace.analysis.band.tmExact": {
+        description: "Text exactly the same as text in the translation memory (TM). Shown as a cell in the first column of the word-count report.",
+        placeholders: { percent: "Always '100%'." },
+      },
+      "workspace.analysis.band.inContext": {
+        description: "Text exactly the same as text in the translation memory, with the same text around it. Shown as a cell in the first column of the word-count report.",
+        placeholders: { percent: "Always '101%'." },
+      },
+      "workspace.analysis.band.mt": {
+        description: "Text that a machine translated. Shown as a cell in the first column of the word-count report.",
+      },
+      "workspace.analysis.band.new": {
+        description: "Words with no earlier match in the project or the translation memory. Shown as a cell in the first column of the word-count report.",
+      },
     },
   },
   surfaces: [],

@@ -281,6 +281,7 @@ import { usePericopeSuggestions } from "@/hooks/usePericopeSuggestions"
 import { resolvePericopeResumeBy } from "@/lib/pericope/resume"
 import { compareAddresses, parseRef } from "@/lib/pericope/sections"
 import { cellIdsForMilestonePage } from "@/lib/milestone-navigation"
+import { milestoneDisplayLabel } from "@/lib/milestone-display-label"
 import { getMilestoneSplit, useMilestoneSplit } from "@/lib/store/milestone-split-pref"
 import { useUnresolvedCommentHighlight } from "@/lib/store/unresolved-comment-highlight-pref"
 import {
@@ -2806,20 +2807,19 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     readAtVersion(cellStoreVersion, () => {
       return milestoneNavigation.map((entry) => {
         const range = verseRangeLabel(entry.cellIds, (cellId) => cellStore.getCellView(cellId)?.group)
-        const unitName = entry.kind === "time-range" ? "segment" : "cell"
         const description = entry.kind === "story" && range
-          ? `Frames ${range}`
+          ? t("editor.milestone.frameRange", { range: bidiIsolate(range) })
           : (
             entry.kind === "chapter"
             || entry.kind === "chapter-range"
             || entry.kind === "preface"
           ) && range
-            ? `Verses ${range}`
-            : `${entry.total} ${unitName}${entry.total === 1 ? "" : "s"}`
+            ? t("bibleHelps.verseRange", { range: bidiIsolate(range) })
+            : t(entry.kind === "time-range" ? "editor.milestone.segmentCount" : "common.cellCount", { count: entry.total })
         return {
           key: entry.key,
           kind: entry.kind,
-          label: entry.label,
+          label: milestoneDisplayLabel(entry, t),
           shortLabel: entry.shortLabel,
           description,
           translated: entry.translated,
@@ -2848,7 +2848,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         }
       })
     }),
-  [cellStore, cellStoreVersion, idmlMilestoneNavigation, milestoneNavigation])
+  [cellStore, cellStoreVersion, idmlMilestoneNavigation, milestoneNavigation, t])
   // A file of chapters numbers its lines by verse; anything else counts them.
   const scriptureNumbering = useMemo(() => scriptureNumberingOf(milestoneNavigationItems), [milestoneNavigationItems])
 
@@ -7385,9 +7385,9 @@ function EditorRow({
       console.warn("[waive] emit failed:", err)
       // FRO-274: surface enqueue failure to the user so they know the waive
       // didn't persist locally — silent failure is the worst failure mode.
-      setWriteError("Couldn't save this change locally — copy your text and reload.")
+      setWriteError(t("editor.cell.saveFailed"))
     })
-  }, [project.id, cell.fileId, cell.id, username, onCellCommitted, activeLane])
+  }, [project.id, cell.fileId, cell.id, username, onCellCommitted, activeLane, t])
 
   const handleUnwaive = useCallback((ruleId: string, matchHash?: string) => {
     closeRuleCard(cell.id)
@@ -7405,9 +7405,9 @@ function EditorRow({
     }).catch((err) => {
       console.warn("[unwaive] emit failed:", err)
       // FRO-274: surface enqueue failure inline.
-      setWriteError("Couldn't save this change locally — copy your text and reload.")
+      setWriteError(t("editor.cell.saveFailed"))
     })
-  }, [project.id, cell.fileId, cell.id, username, onCellCommitted, activeLane])
+  }, [project.id, cell.fileId, cell.id, username, onCellCommitted, activeLane, t])
 
   const sourceRanges = useMemo<RangeHighlight[]>(() => {
     const out: RangeHighlight[] = []
@@ -8230,10 +8230,10 @@ function EditorRow({
       const err = attempted.error
       console.warn(`[${validated ? "validate" : "unvalidate"}] emit failed:`, err)
       // FRO-274: surface enqueue failure inline.
-      setWriteError("Couldn't save this change locally — copy your text and reload.")
+      setWriteError(t("editor.cell.saveFailed"))
       return false
     }
-  }, [cell.fileId, cell.id, cell.targetEventId, project.id, project.syncRole?.level, username, activeLane, myScopes, textBlock, onCellCommitted, onValidated, getPendingTargetEventId])
+  }, [cell.fileId, cell.id, cell.targetEventId, project.id, project.syncRole?.level, username, activeLane, myScopes, textBlock, onCellCommitted, onValidated, getPendingTargetEventId, t])
 
   // AQU-1333: close the activation window — always through here, so the row can
   // never be left as a stray editing host competing with the real editor.

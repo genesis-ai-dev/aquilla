@@ -310,7 +310,7 @@ describe("E2E backend-reset transport retry", () => {
       return specifier.split("/")[0]
     }
 
-    const importSpecifiers = /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g
+    const importSpecifiers = /\b(?:import|export)\s+(?:type\s+)?(?:[^"']*?\s+from\s+)?["']([^"']+)["']/g
     const e2eFiles = sourceFiles(path.join(REPO_ROOT, "e2e")).filter(
       (file) => !file.startsWith(path.join(REPO_ROOT, "e2e/tauri") + path.sep),
     )

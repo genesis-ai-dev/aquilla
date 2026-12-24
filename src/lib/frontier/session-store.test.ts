@@ -77,9 +77,12 @@ describe("multi-account envelope", () => {
   })
 
   it("removeSession removes the session and picks next-active when removing active", async () => {
+    const { rememberOrgDirectory, readOrgDirectory } = await import("@/lib/offline/org-directory-cache")
     await addSession(mkSession({ username: "ryder" }))
     await addSession(mkSession({ username: "ada" }))
+    rememberOrgDirectory("ryder", { orgs: [], guestOrgs: [] })
     await removeSession(sessionKey(mkSession({ username: "ryder" })))
+    expect(readOrgDirectory("ryder")).toBeNull()
     const list = await listSessions()
     expect(list).toHaveLength(1)
     const active = await loadActiveSession()
@@ -484,5 +487,31 @@ it("email-change cleanup removes only its revoked credential and preserves a new
   await addSession(mkSession({ username: "alice", jwt: "new-alice" }))
   await removeSessionByJwt("old-alice")
   expect((await listStoredSessions()).map(x => x.session.jwt).sort()).toEqual(["bob-token", "new-alice"])
+  await clearSession()
+})
+
+it("removeSessionByJwt forgets the org lists of an account it signs out, not of one still signed in", async () => {
+  const { _resetDbForTesting, addSession, clearSession } = await import("./session-store")
+  const { rememberOrgDirectory, readOrgDirectory } = await import("@/lib/offline/org-directory-cache")
+  await _resetDbForTesting()
+  if (typeof globalThis.localStorage === "undefined") {
+    const map = new Map<string, string>()
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
+        setItem: (k: string, v: string) => { map.set(k, String(v)) },
+        removeItem: (k: string) => { map.delete(k) },
+      },
+    })
+  }
+  const lists = { orgs: [], guestOrgs: [] }
+  rememberOrgDirectory("alice", lists)
+  rememberOrgDirectory("bob", lists)
+  await addSession(mkSession({ username: "alice", jwt: "old-alice" }))
+  await addSession(mkSession({ username: "bob", jwt: "bob-token" }))
+  await removeSessionByJwt("old-alice")
+  expect(readOrgDirectory("alice")).toBeNull()
+  expect(readOrgDirectory("bob")).not.toBeNull()
   await clearSession()
 })

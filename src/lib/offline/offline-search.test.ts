@@ -318,6 +318,16 @@ describe("searchOfflineProject", () => {
         })
       })
 
+      it("break ties within a cell by lane, as the server does, whatever order they were queued in", () => {
+        seed({ cellId: "c1", side: "source", value: "s", sequenceIndex: 0 })
+        const outbox = [
+          pending("o1", "target.cell.commit", "c1", { value: "light zz", targetLang: "zz" }, 1),
+          pending("o2", "target.cell.commit", "c1", { value: "light aa", targetLang: "aa" }, 2),
+        ]
+        const page = searchOfflineProject(store, "p1", "light", { side: "target", outbox })
+        expect(page.results.map((r) => r.value)).toEqual(["light aa", "light zz"])
+      })
+
       it("interleave with the store's queue by clientTs", () => {
         pair("c1", 0, "s", "start")
         queue("target.cell.commit", "c1", { value: "from store" }, 2)
@@ -359,13 +369,17 @@ describe("searchOfflineProject", () => {
     })
   })
 
-  it("orders hits across files by the files' place in the project, not their ids", () => {
+  it("breaks ties across files by file id, as the server does, not the files list's order", () => {
+    // The local sequenceIndex is only where the file sat in the files list
+    // (newest edit first) at download; the server orders by file id.
     store.commit(events.fileSynced({ id: "a-exo", projectId: "p1", name: "EXO", type: "usfm", sequenceIndex: 1 }))
     store.commit(events.fileSynced({ id: "z-gen", projectId: "p1", name: "GEN", type: "usfm", sequenceIndex: 0 }))
     seed({ fileId: "a-exo", cellId: "e1", side: "source", value: "light", sequenceIndex: 0 })
     seed({ fileId: "z-gen", cellId: "g1", side: "source", value: "light", sequenceIndex: 0 })
-    expect(ids(searchOfflineProject(store, "p1", "light", { useRegexp: true }))).toEqual(["g1:source", "e1:source"])
+    expect(ids(searchOfflineProject(store, "p1", "light", { useRegexp: true }))).toEqual(["e1:source", "g1:source"])
+    expect(ids(searchOfflineProject(store, "p1", "light"))).toEqual(["e1:source", "g1:source"])
   })
+
 
   it("leaves excluded files out before cutting the page, so they cannot crowd out real hits", () => {
     for (let i = 0; i < 5; i++) seed({ fileId: "cues", cellId: `q${i}`, side: "source", value: "light light light", sequenceIndex: i })
@@ -373,6 +387,16 @@ describe("searchOfflineProject", () => {
     const page = searchOfflineProject(store, "p1", "light", { limit: 2, excludeFileIds: new Set(["cues"]) })
     expect(ids(page)).toEqual(["c1:source"])
     expect(page.total).toBe(1)
+  })
+
+  it("finds nothing for a query of only AND / OR / NOT / NEAR, as the server's gate does", () => {
+    pair("c1", 0, "light and dark", "not near")
+    expect(searchOfflineProject(store, "p1", "and").results).toEqual([])
+    expect(searchOfflineProject(store, "p1", "Not (near)", { phrase: true }).results).toEqual([])
+    // Any other word lets the whole query through, those words included.
+    expect(ids(searchOfflineProject(store, "p1", "light and", { phrase: true }))).toEqual(["c1:source"])
+    // Find & Replace's own modes have no such gate on the server.
+    expect(ids(searchOfflineProject(store, "p1", "and", { wholeWord: true }))).toEqual(["c1:source"])
   })
 
   it("matches a phrase as one run of words", () => {

@@ -17,8 +17,8 @@
 //    whole query come first;
 //  - passages: the query's words in order as one phrase (`phraseto_tsquery`),
 //    whatever punctuation or spacing sits between them.
-// Ranking is simpler than `ts_rank`: more hits first, then document order
-// (file, place in it, then chapter and verse of the reference).
+// Ranking is simpler than `ts_rank`: more hits first, then the server's tie
+// order (file id, place in the file, then chapter and verse of the reference).
 //
 // Edits waiting to sync are not in `cells` yet, so they are laid over the rows
 // (offline-search-queue.ts), source and target alike, as useCells lays the
@@ -83,7 +83,6 @@ interface Hit {
   /** A text search of several pieces: the cell holds the whole query as typed. */
   whole?: boolean
   /** Sort keys, worked out once per hit rather than once per comparison. */
-  file: number
   place: number
   chapter?: number
   verse?: number
@@ -92,6 +91,18 @@ interface Hit {
 /** Words of a default search, split the way the server's sanitizer does. */
 function queryWords(q: string): string[] {
   return q.split(/[^\p{L}\p{M}\p{N}_]+/u).filter((w) => w.length > 0)
+}
+
+/**
+ * The server answers nothing to a default or passages search made only of
+ * the words AND, OR, NOT and NEAR, after dropping `"()*:+-`
+ * (`sanitizeFtsQuery` / `sanitizeFtsExactPhrase` in scoped-search.ts gate the
+ * query this way before any other path). Otherwise it searches the text as
+ * typed, those words included.
+ */
+function onlyReservedWords(q: string): boolean {
+  const reserved = new Set(["and", "or", "not", "near"])
+  return q.replace(/["()*:+-]/g, " ").split(/\s+/).every((t) => t === "" || reserved.has(t.toLowerCase()))
 }
 
 /** The server's cap on the pieces of a text search (MAX_TEXT_TERMS in scoped-search.ts). */
@@ -186,7 +197,7 @@ export function searchOfflineProject(
   const limit = Math.min(MAX_LIMIT, Math.max(1, opts.limit ?? DEFAULT_LIMIT))
   const words = queryWords(q)
   const patternMode = opts.matchCase || opts.wholeWord || opts.useRegexp
-  const matcher = compileMatcher(q, words, opts)
+  const matcher = patternMode || !onlyReservedWords(q) ? compileMatcher(q, words, opts) : null
   if (!matcher) return { results: [], total: 0, totalIsLowerBound: false }
 
   const where = opts.fileId ? { projectId, fileId: opts.fileId } : { projectId }
@@ -223,17 +234,14 @@ export function searchOfflineProject(
   const textSearch = !patternMode && !opts.phrase && needsSubstringSearch(q)
   const wholeQuery = textSearch && textSearchTerms(q).length > 1 ? q.trim().toLowerCase() : null
 
-  // Document order: by the file's place in the project (its id when the local
-  // copy has no place for it), then the source row's place, source before
-  // target. Then chapter and verse of the reference the hit shows (the source
-  // row's, else its own), as the server does: a project migrated from Codex
-  // has the same place on every cell, and its hits would otherwise come back
-  // in stored-row order (2 Kings 12:13 before 4:3).
-  const fileOrder = new Map<string, number>()
-  for (const f of store.query(tables.files.select("id", "sequenceIndex").where({ projectId }))) {
-    fileOrder.set(f.id, f.sequenceIndex)
-  }
-
+  // Hits that rank alike come back in the server's tie order (scoped-search.ts
+  // `TIE_ORDER`): by file id, then the source row's place, then chapter and
+  // verse of the reference the hit shows (the source row's, else its own),
+  // then cell id, source before target, then lane. A project migrated from
+  // Codex has the same place on every cell, and its hits would otherwise come
+  // back in stored-row order (2 Kings 12:13 before 4:3). The local copy's file
+  // `sequenceIndex` is only the files list's order at download, so it is not
+  // a key here.
   const hits: Hit[] = []
   for (const row of rows) {
     if (!row.value) continue
@@ -247,7 +255,6 @@ export function searchOfflineProject(
       row,
       matches,
       ...(wholeQuery ? { whole: row.value.toLowerCase().includes(wholeQuery) } : {}),
-      file: fileOrder.get(row.fileId) ?? Number.MAX_SAFE_INTEGER,
       place: source?.sequenceIndex ?? row.sequenceIndex,
       ...(ref ? { chapter: ref[0], verse: ref[1] } : {}),
     })
@@ -256,15 +263,13 @@ export function searchOfflineProject(
   hits.sort((a, b) => {
     if (a.whole !== b.whole) return a.whole ? -1 : 1
     if (!patternMode && b.matches.length !== a.matches.length) return b.matches.length - a.matches.length
-    if (a.row.fileId !== b.row.fileId) {
-      if (a.file !== b.file) return a.file - b.file
-      return a.row.fileId < b.row.fileId ? -1 : 1
-    }
+    if (a.row.fileId !== b.row.fileId) return a.row.fileId < b.row.fileId ? -1 : 1
     if (a.place !== b.place) return a.place < b.place ? -1 : 1
     const byRef = compareNullable(a.chapter, b.chapter) || compareNullable(a.verse, b.verse)
     if (byRef !== 0) return byRef
     if (a.row.cellId !== b.row.cellId) return a.row.cellId < b.row.cellId ? -1 : 1
-    return a.row.side === b.row.side ? 0 : a.row.side === "source" ? -1 : 1
+    if (a.row.side !== b.row.side) return a.row.side === "source" ? -1 : 1
+    return a.row.targetLang < b.row.targetLang ? -1 : a.row.targetLang > b.row.targetLang ? 1 : 0
   })
 
   // The server's passages search pairs by join, not by subselect: a source hit

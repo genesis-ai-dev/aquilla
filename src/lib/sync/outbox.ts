@@ -1002,6 +1002,43 @@ export async function getOutboxRecords(ids: readonly string[]): Promise<OutboxRe
 }
 
 /**
+ * The records among `ids` still waiting in this owner's outbox: `pending`, and
+ * not held by an enqueue that may yet take them back (`waiting: false`), or
+ * held (`waiting: true`). A refused (`failed`) record is not waiting. The
+ * flusher uses this to send a queued parent before its child when the parent
+ * sits outside its oldest-first window.
+ */
+export async function getWaitingOutboxRecords(
+  ids: readonly string[],
+  scope?: OutboxOwnerScope,
+): Promise<{ ready: OutboxRecord[]; held: string[] }> {
+  const ownerKey = ownerForScope(scope)
+  const uniqueIds = [...new Set(ids.filter(Boolean))]
+  const ready: OutboxRecord[] = []
+  const held: string[] = []
+  if (uniqueIds.length === 0) return { ready, held }
+  const db = await openDb()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, "readonly")
+    tx.onerror = () => reject(tx.error ?? new Error("outbox lookup failed"))
+    tx.onabort = () => reject(tx.error ?? new Error("outbox lookup aborted"))
+    tx.oncomplete = () => resolve()
+    const store = tx.objectStore(STORE)
+    for (const id of uniqueIds) {
+      const request = store.get(id)
+      request.onsuccess = () => {
+        const record = request.result as OutboxRecord | undefined
+        if (!record?.id || !record.event || !belongsToOwner(record, ownerKey)) return
+        if ((record.status ?? "pending") !== "pending") return
+        if (heldIds.has(record.id)) held.push(record.id)
+        else ready.push(record)
+      }
+    }
+  })
+  return { ready, held }
+}
+
+/**
  * Return every locally durable event for one cell, oldest first. History uses
  * this instead of a capped global peek so a busy project cannot push the
  * current cell's unflushed commit outside an arbitrary batch window.

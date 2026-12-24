@@ -34,6 +34,7 @@ import type { AiDraftProvenance } from "@/lib/sync/outbox-types"
 import { subscribeWindowRegainedFocus } from "@/lib/sync/window-focus-revalidate"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
 import { readOfflineFileCells, resolveOfflineStore, subscribeToOfflineFileCells } from "@/lib/offline/offline-reads"
+import { readQueuedTargetCommits, subscribeToQueuedTargetCommits } from "@/lib/offline/queued-edits"
 import { subscribeToDiscardedOfflineCommits } from "@/lib/offline/refused-writes"
 import {
   laneCountsAudio,
@@ -3795,6 +3796,7 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
       const all = await peekOutboxShared(2000)
       if (cancelled) return
       const next = new Map<string, PendingOverlay>()
+      const outboxEditAt = new Map<string, number>()
       const pendingProgressEventIds: string[] = []
       for (const record of all) {
         if (record.event.projectId !== activeProjectId || record.event.fileId !== activeFileId) continue
@@ -3836,16 +3838,42 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
           aiDraft: payload.ai_suggestion === true ? payload.ai_draft : undefined,
           targetLang: eventLane,
         })
+        outboxEditAt.set(cellId, record.event.clientTs)
+      }
+      // Desktop: edits to an offline-ready project wait in LiveStore's queue
+      // instead of the outbox. Without them a relaunch while offline shows
+      // blank or old text, and the next edit chains on a superseded head. Their
+      // ids stay out of pendingProgressEventIds: progress looks those up in the
+      // outbox, finds nothing, and takes them for already sent.
+      const queued = offlineStore ? readQueuedTargetCommits(offlineStore, activeProjectId, activeFileId) : []
+      for (const { id, cellId, clientTs, payload } of queued) {
+        const eventLane = payload.targetLang ?? ""
+        if (eventLane !== activeLane || typeof payload.value !== "string") continue
+        // The outbox can hold a later edit of the same cell.
+        if ((outboxEditAt.get(cellId) ?? -Infinity) > clientTs) continue
+        const aiDrafted = payload.ai_suggestion === true
+        next.set(cellId, {
+          value: payload.value,
+          valueHtml: payload.valueHtml,
+          eventId: id,
+          aiDrafted,
+          aiDraft: aiDrafted ? payload.ai_draft : undefined,
+          targetLang: eventLane,
+        })
       }
       store.setPendingState(next, pendingProgressEventIds)
     }
     void refresh()
     const unsub = subscribeToOutbox(refresh)
+    const unsubQueue = offlineStore
+      ? subscribeToQueuedTargetCommits(offlineStore, activeProjectId, activeFileId, () => { void refresh() })
+      : undefined
     return () => {
       cancelled = true
       unsub()
+      unsubQueue?.()
     }
-  }, [enabled, fileId, lane, projectId, store])
+  }, [enabled, fileId, lane, offlineStore, projectId, store])
 
   // Tauri offline reactivity: doFetch()/revalidateCell() only re-read the
   // local `cells` table when something calls them (mount, focus regain, a

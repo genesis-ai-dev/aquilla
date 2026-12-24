@@ -26,6 +26,7 @@ vi.mock("@/lib/sync/cells-cache", async (importOriginal) => ({
   flushCellsCacheWrites: vi.fn(async () => undefined),
 }))
 
+import { summarizeBatchValidate } from "@/lib/review/batch-validate-summary"
 import { resolveOpenCellCommitParent, shownTargetEventId } from "@/lib/sync/target-commit-parent"
 import { useActiveCellStore } from "./useActiveCellStore"
 
@@ -129,6 +130,27 @@ describe("useActiveCellStore with edits queued offline", () => {
     expect(parent([undefined, undefined])).toBe("q2")
     expect(parent([undefined, "just-drafted"])).toBe("just-drafted")
     expect(parent([], "es")).toBe("target-c2")
+  })
+
+  it("gives batch validate the queued edit, then the synced one once it lands", async () => {
+    store.commit(queued("q2", "c2", "Changed offline"))
+    const hook = relaunch()
+    await waitFor(() => expect(textOf(hook, "c2")).toBe("Changed offline"))
+
+    const voteOnC2 = () => {
+      const { validatable } = summarizeBatchValidate(hook.current.store.getAllSummaries(), {
+        username: "bob", myScopes: [], activeLane: "",
+      })
+      const c2 = validatable.find((c) => c.id === "c2")
+      return c2 && shownTargetEventId(c2)
+    }
+    expect(voteOnC2()).toBe("q2")
+
+    act(() => {
+      store.commit(cell("c2", "target", "Changed offline", "q2"), events.eventsDequeued({ ids: ["q2"] }))
+    })
+    await waitFor(() => expect(hook.current.store.getCellView("c2")?.targetEventId).toBe("q2"))
+    expect(voteOnC2()).toBe("q2")
   })
 
   it("keeps the text while the edit lands in the cells table", async () => {

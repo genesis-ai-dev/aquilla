@@ -146,6 +146,8 @@ export interface CellSummary {
   endorsementCount?: number
   sourceEventId?: string
   targetEventId?: string
+  /** The unsent edit `translated` shows (`CellData.pendingTargetEventId`). */
+  pendingTargetEventId?: string
   targetSourceEventId?: string | null
   aiDrafted?: boolean
   aiDraft?: AiDraftProvenance
@@ -1275,6 +1277,8 @@ export class CellStore {
       endorsementCount: view.endorsementCount,
       sourceEventId: view.sourceEventId,
       targetEventId: view.targetEventId,
+      // Batch validate votes from summaries, so it must know the unsent edit too.
+      pendingTargetEventId: view.pendingTargetEventId,
       targetSourceEventId: view.targetSourceEventId,
       aiDrafted: view.aiDrafted,
       aiDraft: view.aiDraft,

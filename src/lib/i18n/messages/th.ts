@@ -11756,6 +11756,8 @@ export const th: Catalog = {
   "parallels.related": "มีถ้อยคำร่วมกัน",
   "parallels.footer.ranked": "ข้อที่ใกล้เคียงที่สุดในโปรเจกต์นี้ เรียงตามถ้อยคำที่ร่วมกัน ข้อที่คล้ายกัน {percent}% ขึ้นไปสามารถนำกลับมาใช้ได้",
   "parallels.footer": "ระบบหาตอนคู่ขนานจากความคล้ายกันของข้อความต้นฉบับ: {percent}% ขึ้นไป",
+  "parallels.section.similar": "ข้อที่คล้ายกัน",
+  "parallels.chip.listed": "ตอนคู่ขนาน: {ref}",
   "parallels.section.project": "ในโปรเจกต์นี้",
   "parallels.reference.title": "พระคัมภีร์อ้างอิง",
   "parallels.reference.none": "ไม่บังคับ เพิ่มพระคัมภีร์ที่เผยแพร่แล้วเพื่ออ่านควบคู่กับข้อนี้",

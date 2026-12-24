@@ -213268,6 +213268,20 @@
     "org.files.settings.languageExample": "7458199fe97a1840",
     "org.files.settings.fileNameFallback": "879d92bdd5bb548f",
     "org.files.settings.adminsOnly": "bb855e12d4401d39",
-    "org.files.settings.saveFailed": "450868ec83a059b2"
+    "org.files.settings.saveFailed": "450868ec83a059b2",
+    "org.files.diff.title": "9f831f878571ead7",
+    "org.files.diff.fromVersion": "b75c8c201f5637aa",
+    "org.files.diff.toVersion": "76fa8cf4f6ce604c",
+    "org.files.diff.loading": "9c62462911355f01",
+    "org.files.diff.error": "57f5210534af226e",
+    "org.files.diff.changedCount": "db3cb1c116f0a410",
+    "org.files.diff.addedCount": "71dd2417be93e7ef",
+    "org.files.diff.removedCount": "f3bb0351b940d537",
+    "org.files.diff.sizeDelta": "c6bd2c5b551ed1ef",
+    "org.files.diff.binaryUnavailable": "08f63d51f3fb10a2",
+    "org.files.diff.noChanges": "445eda03dab1b351",
+    "org.files.diff.noTextChanges": "0cc478c38f885979",
+    "org.files.diff.unchangedShort": "da4d6c9880524da2",
+    "org.files.diff.noTextChangesShort": "08722a9ebb8d08b6"
   }
 }

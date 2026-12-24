@@ -43662,7 +43662,22 @@
     "documentPreview.fonts.installed": "3cc3767e7032c703",
     "documentPreview.fonts.missing": "6be36ca49ee85210",
     "documentPreview.fonts.forbidden": "664c4f8ddf09b517",
-    "documentPreview.fonts.error": "d524fe00819de787"
+    "documentPreview.fonts.error": "d524fe00819de787",
+    "editor.selection.deleteAudio": "5b7bf774c6e89f47",
+    "editor.selection.deleteAudioNoTakes": "cbe9570af4320461",
+    "editor.selection.deleteAudioConfirmTitle": "000c84d1263802c7",
+    "editor.selection.deleteAudioConfirmBody": "fd9e3f249e55e33c",
+    "editor.selection.deleteAudioConfirmValidated": "0945b57459886344",
+    "editor.selection.deleteAudioConfirmSkipped": "389c85cccf1561fd",
+    "editor.selection.deleteAudioConfirmAction": "e2d0a54968ead24e",
+    "editor.selection.deleteAudioDeletedToast": "9375293eab99cc4e",
+    "editor.selection.deleteAudioSkippedToast": "b25594536ba28147",
+    "editor.selection.deleteAudioNothingToast": "8c8b723031941ef5",
+    "editor.history.stepDeleteAudioMany": "8100ee2053f8591f",
+    "editor.characters.rowsSkipped": "f2f2c15fd5322918",
+    "editor.characters.noneLines": "585e9a2c2597776a",
+    "editor.audioCues.changeAdded": "6c4302d5d4abcd84",
+    "editor.audioCues.changeRemoved": "eb777992e07b303e"
   },
   "zh-Hans": {
     "common.save": "1509f561f2416598",
@@ -213268,6 +213283,20 @@
     "org.files.settings.languageExample": "7458199fe97a1840",
     "org.files.settings.fileNameFallback": "879d92bdd5bb548f",
     "org.files.settings.adminsOnly": "bb855e12d4401d39",
-    "org.files.settings.saveFailed": "450868ec83a059b2"
+    "org.files.settings.saveFailed": "450868ec83a059b2",
+    "org.files.diff.title": "9f831f878571ead7",
+    "org.files.diff.fromVersion": "b75c8c201f5637aa",
+    "org.files.diff.toVersion": "76fa8cf4f6ce604c",
+    "org.files.diff.loading": "9c62462911355f01",
+    "org.files.diff.error": "57f5210534af226e",
+    "org.files.diff.changedCount": "db3cb1c116f0a410",
+    "org.files.diff.addedCount": "71dd2417be93e7ef",
+    "org.files.diff.removedCount": "f3bb0351b940d537",
+    "org.files.diff.sizeDelta": "c6bd2c5b551ed1ef",
+    "org.files.diff.binaryUnavailable": "08f63d51f3fb10a2",
+    "org.files.diff.noChanges": "445eda03dab1b351",
+    "org.files.diff.noTextChanges": "0cc478c38f885979",
+    "org.files.diff.unchangedShort": "da4d6c9880524da2",
+    "org.files.diff.noTextChangesShort": "08722a9ebb8d08b6"
   }
 }

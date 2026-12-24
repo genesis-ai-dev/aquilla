@@ -1,6 +1,6 @@
 {
   "agent.alternatives.option": ["fr"],
-  "agent.headline.refRange": ["am","ar","bn","es","fr","ha","hi","id","ms","pt","sw","ur"],
+  "agent.headline.refRange": ["am","ar","bn","es","fr","ha","hi","id","ms","pt","sw","th","ur"],
   "agent.memory.provenanceSession": ["fr"],
   "agent.mode.preset.fullAutopilot": ["am","bn","es","ha","hi","id","ms","my","pa","pt","sw","ur"],
   "agent.mode.preset.off": ["es","id","ms","pt"],

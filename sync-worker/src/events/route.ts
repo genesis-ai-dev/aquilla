@@ -94,6 +94,7 @@ import type { WritePathSettings } from './write-path-settings'
 import {
   buildImportValidationStmts,
   importValidationRefusal,
+  isAiMarkedCommit,
   isValidatedOnImport,
   withoutImportValidation,
 } from './import-validation'
@@ -2146,8 +2147,12 @@ export async function handleEventsWriteRequest(
       // consulted (see events/import-validation.ts for why).
       let importValidated = isValidatedOnImport(candidate.payload)
       if (importValidated) {
-        const settings = await readProjectSettings(rawEvent.projectId)
-        if (importValidationRefusal(settings, callerRole, callerUsername) !== null) {
+        // An AI proposal is never an import (isAiMarkedCommit): refused before
+        // the settings are read, whatever the caller's role.
+        const refused =
+          isAiMarkedCommit(candidate.payload) ||
+          importValidationRefusal(await readProjectSettings(rawEvent.projectId), callerRole, callerUsername) !== null
+        if (refused) {
           importValidated = false
           const stripped = withoutImportValidation(authResult.event.event.payload)
           candidate.payload = stripped

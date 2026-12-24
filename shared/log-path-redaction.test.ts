@@ -56,6 +56,26 @@ describe("redactLogPath — the credential-bearing routes (OPS-42)", () => {
     expect(redactLogPath("/checking")).toBe("/checking")
   })
 
+  it("redacts a published Bible link token on every sub-route (2026-12-24)", () => {
+    const link = "cd".repeat(32)
+    const tails = [
+      "/revoke", "/upgrade", "/loads", "/review", "/notes",
+      "/api/available_translations.json", "/api/abc/books.json", "/api/abc/GEN/1.json",
+      // What a mistyped or probing request looks like: still a token, still a 404.
+      "", "/api/abc/GEN/999.json", "/nope",
+    ]
+    for (const tail of tails) {
+      for (const prefix of ["", "/sync"]) {
+        const redacted = redactLogPath(`${prefix}/published/${link}${tail}`)
+        expect(redacted).toBe(`${prefix}/published/${REDACTED_SEGMENT}${tail}`)
+        expect(redacted).not.toContain(link)
+      }
+    }
+    // The manage route (create / list links) carries no token.
+    expect(redactLogPath("/published")).toBe("/published")
+    expect(redactLogPath("/sync/published")).toBe("/sync/published")
+  })
+
   it("pins the sync-worker routers to the shapes that redact them", () => {
     // If either router's path pattern changes, the shape above must be
     // re-checked against it; this is the drift guard those routes have.
@@ -65,6 +85,9 @@ describe("redactLogPath — the credential-bearing routes (OPS-42)", () => {
     )
     expect(read("sync-worker/src/external/upload-tickets.ts")).toContain(
       String.raw`/^\/api\/v1\/external\/uploads\/([^/]+)$/`,
+    )
+    expect(read("sync-worker/src/published/route.ts")).toContain(
+      String.raw`/^\/published\/([a-f0-9]{64})\/(revoke|upgrade|loads|review|notes|api\/(.+)\.json)$/`,
     )
   })
 
@@ -198,9 +221,13 @@ describe("drift guard: no credential-bearing route path escapes redaction", () =
         route.fullPath,
       ),
     )
-    // sync-worker's two regex-routed capability paths; the test above pins
+    // sync-worker's regex-routed capability paths; the test above pins
     // each router's own pattern, so these stay real routes.
-    concrete.push(`/checking/${"ab".repeat(32)}/join`, `/api/v1/external/uploads/${TOKEN}`)
+    concrete.push(
+      `/checking/${"ab".repeat(32)}/join`,
+      `/api/v1/external/uploads/${TOKEN}`,
+      `/published/${"cd".repeat(32)}/api/available_translations.json`,
+    )
     for (const shape of CREDENTIAL_PATH_SHAPES) {
       expect(
         concrete.some((path) => shape.pattern.test(path)),

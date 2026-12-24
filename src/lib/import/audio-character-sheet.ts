@@ -21,7 +21,7 @@
 // this one has the line itself, which is strictly better evidence.
 
 import { normalizeCueText, alignPairs } from "./cue-reconcile"
-import type { CharacterRow, CameraState } from "./character-sheet"
+import { settleRowTimes, type CharacterRow, type CameraState } from "./character-sheet"
 
 /** The slice of an audio cue this needs. `CellData` satisfies it. */
 export interface AlignableCue {
@@ -94,10 +94,18 @@ export interface PlanAudioCharacterArgs {
  * times and our corrected ones costs nothing.
  */
 export function planAudioCharacterAssignments({
-  rows,
+  rows: sheetRows,
   cues,
 }: PlanAudioCharacterArgs): AudioCharacterPlan {
-  if (rows.length === 0 || cues.length === 0) return EMPTY
+  if (sheetRows.length === 0 || cues.length === 0) return EMPTY
+  // The times only break ties between identical lines, but a wrong clock
+  // breaks them wrongly, so they are read the way the subtitle sheet's are.
+  const { rows } = settleRowTimes(
+    sheetRows,
+    cues.flatMap((c) => (typeof c.startTime === "number" ? [Math.round(c.startTime * 1000)] : [])),
+    undefined,
+    cues.flatMap((c) => (typeof c.startTime === "number" ? [{ startMs: Math.round(c.startTime * 1000), text: c.original ?? "" }] : [])),
+  )
 
   const pairs = alignPairs(
     rows.map((r) => normalizeCueText(r.text)),
@@ -123,14 +131,27 @@ export function planAudioCharacterAssignments({
   let filledByPosition = 0
   for (let ri = 0; ri < rows.length; ri++) {
     if (rowToCue.has(ri) || rows[ri].castName === "") continue
-    let before: number | undefined
-    let after: number | undefined
-    for (let j = ri - 1; j >= 0; j--) if (rowToCue.has(j)) { before = rowToCue.get(j); break }
-    for (let j = ri + 1; j < rows.length; j++) if (rowToCue.has(j)) { after = rowToCue.get(j); break }
+    let above = ri - 1
+    let below = ri + 1
+    while (above >= 0 && !rowToCue.has(above)) above--
+    while (below < rows.length && !rowToCue.has(below)) below++
+    const before = rowToCue.get(above)
+    const after = rowToCue.get(below)
     if (before === undefined || after === undefined) continue
     const spare: number[] = []
     for (let ci = before + 1; ci < after; ci++) if (!matchedCues.has(ci)) spare.push(ci)
     if (spare.length !== 1) continue
+    // Not when a row with no character in the same gap stands closer: the line
+    // is that row's. The sheet's clock can run seconds off the file's, so the
+    // distance is measured from where the two neighbours put this line.
+    const late = (r: number, c: number) => (rows[r].startSec ?? NaN) - (cues[c].startTime ?? NaN)
+    const clock = (late(above, before) + late(below, after)) / 2
+    const off = (r: number) => Math.abs(late(r, spare[0]) - (Number.isNaN(clock) ? 0 : clock))
+    const own = off(ri)
+    if (rows.slice(above + 1, below).some((r, i) => {
+      const k = above + 1 + i
+      return r.castName === "" && !rowToCue.has(k) && (Number.isNaN(own) ? !Number.isNaN(off(k)) : off(k) < own)
+    })) continue
     rowToCue.set(ri, spare[0])
     matchedCues.add(spare[0])
     filledByPosition++

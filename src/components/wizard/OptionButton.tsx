@@ -28,7 +28,7 @@ export function OptionButton({ icon, title, hint, trailing, onClick, disabled, s
       aria-pressed={selected}
       data-testid={rest["data-testid"]}
       className={cn(
-        "flex w-full items-center gap-4 rounded-xl border bg-card px-4 py-3.5 text-left transition-colors",
+        "flex w-full items-center gap-4 rounded-xl border bg-card px-4 py-3.5 text-start transition-colors",
         "hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         "disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-card",
         selected && "border-primary bg-accent/40",
@@ -40,7 +40,7 @@ export function OptionButton({ icon, title, hint, trailing, onClick, disabled, s
         <span className="text-sm font-medium leading-tight">{title}</span>
         {hint && <span className="text-xs leading-snug text-muted-foreground">{hint}</span>}
       </span>
-      {trailing ?? <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+      {trailing ?? <ChevronRight className="size-4 shrink-0 text-muted-foreground rtl:-scale-x-100" aria-hidden />}
     </button>
   )
 }

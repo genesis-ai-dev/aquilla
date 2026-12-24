@@ -208,7 +208,7 @@
     },
     "cell_audio": {
       "rows": 80,
-      "sha256": "0a42bc30f2ffb284c853a206458eeade30315f8ba7db00f6b266e5d15394c327"
+      "sha256": "790352a839b4ebd2330923e1884c1219c6c1661c8218f752ba45c8cd17452f3f"
     },
     "cell_audio_validators": {
       "rows": 30,
@@ -766,7 +766,7 @@
     },
     "cell_audio": {
       "rows": 354,
-      "sha256": "43154c5389d98c8bf586189c4f46da2f4aef39a69327017fe150ed074aa41ce4"
+      "sha256": "8efc272f8038adcdb3cf9a0c2213f0fa1fdb20ea4be5b17e009e0e1496b6a1ab"
     },
     "cell_audio_validators": {
       "rows": 97,
@@ -952,7 +952,7 @@
     },
     "cell_audio": {
       "rows": 31,
-      "sha256": "d999531150773c65e597fb1a93b7f5e055df3a095fe52c162f15dbf7812d322a"
+      "sha256": "a9c29843ab63f51c22329e4eebea9c01d66ff048d8803d1b91f41d466a11b0d5"
     },
     "cell_audio_validators": {
       "rows": 10,

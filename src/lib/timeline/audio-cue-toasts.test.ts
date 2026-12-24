@@ -13,6 +13,6 @@ describe("the audio VTT import's finished toast", () => {
     expect(plans).toHaveLength(648)
     const { heardLines } = pairedLineCounts(plans)
     const text = `${t("editor.timeline.audioCuesImported", { count: 548 })} ${t("editor.timeline.audioCuesFoundLines", { count: heardLines })}`
-    expect(text).toBe("Imported 548 heard lines. 537 of them found their subtitle lines.")
+    expect(text).toBe("Imported 548 cues. 537 of them found their lines.")
   })
 })

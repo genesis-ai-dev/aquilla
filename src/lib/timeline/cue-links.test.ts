@@ -618,3 +618,30 @@ describe("pairedLineCounts (import map X-avtt-paired-count)", () => {
     expect(pairedLineCounts([])).toEqual({ heardLines: 0, subtitleLines: 0 })
   })
 })
+
+// Sam, Dec 11: a Dub file brought in on its own keeps its 24 fps times against
+// a 23.976 master, so short lines late in the episode no longer overlap their
+// subtitles. The pairing measures that by the words and compares corrected times.
+describe("planCueLinks — heard lines on another timebase", () => {
+  const WORDS = ["Get out.", "Better hope.", "Impressive.", "I'll pay you double.", "It can't wait.", "Don't worry, Rabbi.", "I see him.", "No.",
+    "Where are you going?", "Come with me.", "Not today.", "We need water.", "Who sent you?", "Listen to me.", "Stay here.", "Look at that."]
+  const subs = Array.from({ length: 160 }, (_, i) => {
+    const start = 30 + i * 6.25
+    return { id: `s${i}`, startTime: start, endTime: start + 0.7, original: `${WORDS[i % WORDS.length]} ${i}` }
+  })
+  // The same lines, authored at 24 fps: every time 1.001 too small.
+  const heard = subs.map((s, i) => ({ id: `h${i}`, startTime: Math.round((s.startTime / 1.001) * 1000) / 1000, endTime: Math.round((s.endTime / 1.001) * 1000) / 1000, original: s.original }))
+
+  it("pairs every line, late ones included, and moves no time", () => {
+    const plans = autoLinkable(planCueLinks({ textCells: subs, audioCues: heard }))
+    const paired = new Set(plans.map((p) => p.cueCellId))
+    expect(paired.size).toBe(heard.length)
+    for (const p of plans) expect(p.textCellId.slice(1)).toBe(p.cueCellId.slice(1))
+    expect(heard[159].startTime).toBe(Math.round((subs[159].startTime / 1.001) * 1000) / 1000)
+  })
+
+  it("lines already on the same timebase pair as before", () => {
+    const same = subs.map((s, i) => ({ ...s, id: `h${i}` }))
+    expect(new Set(autoLinkable(planCueLinks({ textCells: subs, audioCues: same })).map((p) => p.cueCellId)).size).toBe(subs.length)
+  })
+})

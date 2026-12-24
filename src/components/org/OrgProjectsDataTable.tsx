@@ -11,6 +11,7 @@ import { Check, UserPlus, Users, CloudDownload, CloudOff, HardDriveDownload } fr
 import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
+import { useActiveOrgOptional } from "@/context/OrgContext"
 import {
   downloadProjectOffline,
   removeOfflineProject,
@@ -59,12 +60,18 @@ import { assignLaneOptionsForPortfolio, displayLanes, resolveDefaultLaneLabel } 
 import { isManagedBy } from "./project-pm-filter"
 import { UsernameWithAvatar } from "@/components/UsernameWithAvatar"
 import { cn } from "@/lib/utils"
+import { useMediaQuery } from "@/hooks/useIsLgUp"
+import { useDockStrip } from "@/components/dock-strip-context"
+import { useIsPhone } from "@/hooks/useIsPhone"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat, formatDate, formatRelativeUnit } from "@/lib/i18n/format"
 import { canOpenAssignUi } from "@/lib/sync/role-policy"
 import { progressPercent, progressPercentOfFraction } from "@/lib/progress/progress-percent"
+import { errorText } from "@/lib/errors/user-error"
 
 function ProjectProgress({ project, medium }: { project: PortfolioProject; medium: "text" | "audio" }) {
   const { t } = useI18n()
+  const format = useFormat()
   const audio = medium === "audio"
   if (audio ? audioDenominator(project) <= 0 : !portfolioDeliversText(project)) {
     return <span className="text-muted-foreground">—</span>
@@ -83,7 +90,7 @@ function ProjectProgress({ project, medium }: { project: PortfolioProject; mediu
   return (
     <span className="block" onClick={(event) => event.stopPropagation()}>
       <NoteOnClick note={detail} label={detail} className="w-full gap-1.5 tabular-nums">
-        <span>{started}%</span>
+        <span>{format.percent(started / 100)}</span>
         <ProgressSplitBar segments={segments} height={6} className="min-w-5 flex-1" />
       </NoteOnClick>
     </span>
@@ -95,12 +102,12 @@ function projectUpdateLabel(at: number, now: number, locale: string): string {
   const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
   const delta = (day(new Date(at)) - day(new Date(now))) / 86_400_000
   if (delta <= 0 && delta > -7) {
-    return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(delta, "day")
+    return formatRelativeUnit(delta, "day", locale)
   }
-  return new Intl.DateTimeFormat(locale, {
+  return formatDate(at, locale, {
     month: "short", day: "numeric",
     year: new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : "numeric",
-  }).format(at)
+  })
 }
 
 export type OrgProjectRow = PortfolioProject & {
@@ -182,7 +189,7 @@ function OfflineRowMenuItems({ projectId, jwt }: { projectId: string; jwt: strin
     try {
       await downloadProjectOffline(store, projectId, jwt)
     } catch (e) {
-      toast.add({ type: "error", title: e instanceof Error ? e.message : String(e) })
+      toast.add({ type: "error", title: errorText(e) })
     }
   }
 
@@ -232,6 +239,18 @@ function OfflineRowMenuItems({ projectId, jwt }: { projectId: string; jwt: strin
  * - `page`: standalone card shell (org Projects list).
  * - `embedded`: in-card borderless table for Section panels (all-orgs overview).
  */
+/** q328: a touch screen under 900px wide (phones are excluded by useIsPhone). */
+const NARROW_TABLE_QUERY = "(max-width: 899.98px) and (pointer: coarse)"
+/** The same, with the 224px sidebar open beside the page. */
+const NARROW_TABLE_BESIDE_SIDEBAR_QUERY = "(max-width: 1123.98px) and (pointer: coarse)"
+const NARROW_HIDDEN = new Set(["pm", "units"])
+const NARROW_HIDDEN_EMBEDDED = new Set(["org", "units"])
+/** Narrow tablets: Updated and the row ⋯ pinned together at the end (the md+ pair, from any width). */
+const NARROW_UPDATED_CLASS = "sticky end-10 z-[1] w-[6.75rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent"
+/** On an organization's Projects only the ⋯ is pinned: beside the open sidebar the table swipes, and a pinned Updated would cover Status. */
+const NARROW_UPDATED_UNPINNED_CLASS = "w-[6.75rem] whitespace-nowrap"
+const NARROW_ACTIONS_CLASS = "w-10 sticky end-0 z-[1] bg-card group-has-aria-expanded/row:bg-transparent"
+
 export function OrgProjectsDataTable({
   projects,
   now,
@@ -316,6 +335,7 @@ export function OrgProjectsDataTable({
   loadingMore?: boolean
 }) {
   const { t, locale } = useI18n()
+  const format = useFormat()
   const navigate = useNavigate()
   const location = useLocation()
   const [tableNow] = useState(() => now)
@@ -355,6 +375,34 @@ export function OrgProjectsDataTable({
     [jwt, author, embedded, archivedProjectIds, roleByProjectId, allowSelfAssignment, assignmentMinRole],
   )
 
+  // q307: each org's own image beside its name, from the orgs already loaded
+  // (memberships). A project shared from a guest org, or one seen through the
+  // operator catalog, keeps its initials.
+  const memberOrgs = useActiveOrgOptional()?.orgs
+  const orgImageById = useMemo(
+    () => new Map((memberOrgs ?? []).map((o) => [o.id, o.imageUrl ?? null] as const)),
+    [memberOrgs],
+  )
+
+  // q328 (Sam, Dec 20): a tablet narrower than about 900px (an iPad upright,
+  // an iPad mini) hides the least-needed columns so the rest fit uncut and a
+  // row's ⋯ stays on screen: Org and Done on All organizations, PM and Done on
+  // an organization's Projects. A touch screen only: a narrow desktop window
+  // keeps every column, and so do phones (their table swipes sideways). The
+  // column the table is sorted by is never hidden, so the sort stays visible.
+  const narrowWindow = useMediaQuery(NARROW_TABLE_QUERY, false)
+  const narrowBesideSidebar = useMediaQuery(NARROW_TABLE_BESIDE_SIDEBAR_QUERY, false)
+  const sidebar = useDockStrip()
+  const coarseNarrow = narrowWindow || (narrowBesideSidebar && sidebar !== null && !sidebar.strip)
+  const phone = useIsPhone()
+  const narrowTable = coarseNarrow && !phone
+  // The column sorted by now: a header click, else the starting sort.
+  const [sortedBy, setSortedBy] = useState<{ for: unknown; id: string | null }>({ for: initialSort, id: null })
+  const startSortEarly = initialSort ?? (rememberSort ? readProjectSort() : DEFAULT_PROJECT_SORT)
+  const startColumn = !embedded && startSortEarly.column === "validated" ? "translated" : startSortEarly.column
+  // A new starting sort (the Sort by menu) replaces any header click.
+  const sortedColumn = (sortedBy.for === initialSort ? sortedBy.id : null) ?? startColumn
+
   const columns = useMemo<ColumnDef<OrgProjectRow>[]>(
     () => {
       const cols: ColumnDef<OrgProjectRow>[] = [
@@ -373,6 +421,7 @@ export function OrgProjectsDataTable({
                 <span
                   data-testid="project-table-name"
                   title={p.name}
+                  dir="auto"
                   className="min-w-0 truncate font-medium text-foreground"
                 >
                   {p.name}
@@ -411,6 +460,7 @@ export function OrgProjectsDataTable({
               >
                 <OrgWithAvatar
                   name={row.original.orgName}
+                  imageUrl={row.original.orgId != null ? orgImageById.get(row.original.orgId) : null}
                   size="xs"
                   className="w-full max-w-full"
                   nameClassName="font-normal"
@@ -436,7 +486,10 @@ export function OrgProjectsDataTable({
                   projectId={p.id}
                   lanes={displayLanes(p)}
                   defaultLaneLabel={resolveDefaultLaneLabel(p)}
-                  maxVisible={2}
+                  // q328: a narrow tablet shows the first language and "+N",
+                  // without the chip's bar so the name has room.
+                  maxVisible={narrowTable ? 1 : 2}
+                  compact={narrowTable && displayLanes(p).length > 1}
                   className="w-full flex-nowrap"
                 />
               </div>
@@ -454,6 +507,7 @@ export function OrgProjectsDataTable({
           header: ({ column }) => (
             <DataTableColumnHeader
               column={column}
+              wrap={!embedded}
               title={embedded ? t("org.orgHome.table.translatedHeaderLabel") : t("editor.lens.text")}
               className={embedded ? "justify-end" : undefined}
               data-testid="project-table-translated-header"
@@ -466,7 +520,7 @@ export function OrgProjectsDataTable({
               return (
                 <div
                   data-testid="project-table-translated-value"
-                  className="text-right text-muted-foreground"
+                  className="text-end text-muted-foreground"
                   aria-label={t("org.orgHome.table.noTextToTranslateAria")}
                 >
                   —
@@ -477,10 +531,10 @@ export function OrgProjectsDataTable({
             return (
               <div
                 data-testid="project-table-translated-value"
-                className="text-right tabular-nums text-muted-foreground"
+                className="text-end tabular-nums text-muted-foreground"
                 aria-label={t("org.orgHome.pctTranslated", { pct })}
               >
-                {pct}%
+                {format.percent(pct / 100)}
               </div>
             )
           },
@@ -502,10 +556,10 @@ export function OrgProjectsDataTable({
             return (
               <div
                 data-testid="project-table-validated-value"
-                className="text-right tabular-nums text-muted-foreground"
+                className="text-end tabular-nums text-muted-foreground"
                 aria-label={t("org.orgHome.pctValidated", { pct })}
               >
-                {pct}%
+                {format.percent(pct / 100)}
               </div>
             )
           },
@@ -516,6 +570,7 @@ export function OrgProjectsDataTable({
           header: ({ column }) => (
             <DataTableColumnHeader
               column={column}
+              wrap={!embedded}
               title={t("nav.lens.audio")}
               className={embedded ? "justify-end" : undefined}
               data-testid="project-table-audio-header"
@@ -528,10 +583,10 @@ export function OrgProjectsDataTable({
             return (
               <div
                 data-testid="project-table-audio-value"
-                className="text-right tabular-nums text-muted-foreground"
+                className="text-end tabular-nums text-muted-foreground"
                 aria-label={t("org.orgHome.table.audioPctAria", { pct })}
               >
-                {pct}%
+                {format.percent(pct / 100)}
               </div>
             )
           },
@@ -547,12 +602,13 @@ export function OrgProjectsDataTable({
           header: ({ column }) => (
             <DataTableColumnHeader
               column={column}
+              wrap={!embedded}
               title={t("org.orgProjectsDataTable.unitsColumn")}
               className="justify-end"
               data-testid="project-table-units-header"
             />
           ),
-          meta: { align: "right", className: embedded ? "w-[5rem] whitespace-nowrap" : "w-[4.75rem] whitespace-nowrap" },
+          meta: { align: "right", className: embedded ? "w-[5rem] whitespace-nowrap" : "w-[7rem] whitespace-nowrap" },
           cell: ({ row }) => {
             const p = row.original
             const total = p.unitsTotal ?? 0
@@ -560,7 +616,7 @@ export function OrgProjectsDataTable({
             // em dash is honest; "0 of 0" reads like a failure.
             if (total === 0) {
               return (
-                <div data-testid="project-table-units-value" className="text-right text-muted-foreground">
+                <div data-testid="project-table-units-value" className="text-end text-muted-foreground">
                   —
                 </div>
               )
@@ -571,7 +627,7 @@ export function OrgProjectsDataTable({
               <div
                 data-testid="project-table-units-value"
                 data-units-overdue={overdue > 0 ? "true" : undefined}
-                className="flex items-center justify-end gap-1.5 text-right tabular-nums text-muted-foreground"
+                className="flex items-center justify-end gap-1.5 text-end tabular-nums text-muted-foreground"
                 aria-label={t("org.orgProjectsDataTable.unitsDoneAria", { done, total })}
               >
                 {!embedded && done === total && <Check aria-hidden className="size-3.5 text-emerald-600" />}
@@ -607,12 +663,12 @@ export function OrgProjectsDataTable({
             id: "pm",
             accessorFn: (p) => missingLast(p.pm?.username?.toLowerCase()),
             sortUndefined: SORT_MISSING_LAST,
-            header: ({ column }) => <DataTableColumnHeader column={column} title="PM" />,
+            header: ({ column }) => <DataTableColumnHeader column={column} wrap title={t("org.orgProjectsDataTable.pmColumn")} />,
             meta: { className: "min-w-0 w-[7.25rem] whitespace-nowrap" },
             cell: ({ row }) => {
               const username = row.original.pm?.username
               if (!username) {
-                return <span className="text-sm text-muted-foreground">{t("org.projectOverview.unassigned")}</span>
+                return <span className="text-sm whitespace-normal text-muted-foreground">{t("org.projectOverview.unassigned")}</span>
               }
               return (
                 <UsernameWithAvatar
@@ -642,8 +698,8 @@ export function OrgProjectsDataTable({
       cols.push({
         id: "status",
         accessorFn: (p) => attentionRank(p, tableNow),
-        header: ({ column }) => <DataTableColumnHeader column={column} title={t("org.orgHome.projectsPanel.statusLabel")} />,
-        meta: { className: embedded ? "w-[6.75rem] whitespace-nowrap" : "w-[7.75rem] whitespace-nowrap" },
+        header: ({ column }) => <DataTableColumnHeader column={column} wrap={!embedded} title={t("org.orgHome.projectsPanel.statusLabel")} />,
+        meta: { className: embedded ? "w-[6.75rem] whitespace-nowrap" : "w-[8.25rem] whitespace-nowrap" },
         cell: ({ row }) => {
           const p = row.original
           const reasons = portfolioAttentionReasons(p, tableNow)
@@ -671,16 +727,16 @@ export function OrgProjectsDataTable({
         id: "edited",
         accessorFn: (p) => missingLast(latestActivityAt(p) ?? undefined),
         sortUndefined: SORT_MISSING_LAST,
-        header: ({ column }) => <DataTableColumnHeader column={column} title={t("org.orgProjectsDataTable.updatedColumn")} />,
+        header: ({ column }) => <DataTableColumnHeader column={column} wrap title={t("org.orgProjectsDataTable.updatedColumn")} />,
         // Opaque so cells scrolling sideways pass under it. A row with a note
         // or menu open is washed on the <tr>, not on its cells as hover is,
         // so the cell steps aside there or it shows as a white block.
-        meta: { className: "sticky end-0 z-[1] w-[6.75rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent", ...(embedded ? { hidden: true } : {}) },
+        meta: { className: "sticky end-0 md:end-10 z-[1] w-[7.5rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent", ...(embedded ? { hidden: true } : {}) },
         cell: ({ row }) => {
           const at = latestActivityAt(row.original)
           if (at == null) return <span className="text-muted-foreground">—</span>
           return (
-            <DateTooltip value={at} label={t("org.orgProjectsDataTable.updatedColumn")} className="text-muted-foreground">
+            <DateTooltip value={at} label={t("org.orgProjectsDataTable.updatedColumn")} className="block truncate text-muted-foreground">
               {projectUpdateLabel(at, tableNow, locale)}
             </DateTooltip>
           )
@@ -692,7 +748,12 @@ export function OrgProjectsDataTable({
           id: "actions",
           enableSorting: false,
           header: () => <span className="sr-only">{t("org.orgProjectsDataTable.actionsColumnSrOnly")}</span>,
-          meta: { align: "right" as const, className: "w-10" },
+          // Pinned to the right edge, with Updated just left of it, from `md` up: on
+          // an iPad in portrait (820) the table is a little wider than its card and
+          // the row's ⋯ sat past the card's edge, out of sight. Below `md` (iPad
+          // mini, phones) the table is far wider than the card and two pinned cells
+          // would cover Status, so there it keeps today's layout.
+          meta: { align: "right" as const, className: "w-10 md:sticky md:end-0 md:z-[1] md:bg-card md:group-has-aria-expanded/row:bg-transparent" },
           cell: ({ row }) => {
             const p = row.original
             // AQU-1070: an archived row has no menu (see renderRowMenuItems), so
@@ -710,14 +771,33 @@ export function OrgProjectsDataTable({
         })
       }
 
+      if (narrowTable) {
+        const hide = embedded ? NARROW_HIDDEN_EMBEDDED : NARROW_HIDDEN
+        for (const c of cols) {
+          if (c.id && hide.has(c.id) && c.id !== sortedColumn) c.meta = { ...(c.meta ?? {}), hidden: true }
+        }
+        // With those gone the table fits, so Updated and the ⋯ are pinned
+        // together at every narrow width (below md, Updated alone was pinned,
+        // over the ⋯ and part of Status, on an iPad mini).
+        for (const c of cols) {
+          if (c.id === "edited") c.meta = { ...(c.meta ?? {}), className: embedded ? NARROW_UPDATED_CLASS : NARROW_UPDATED_UNPINNED_CLASS }
+          // -end-2: this table's scroller has 8px of padding, where the column
+          // under the pinned ⋯ would show.
+          if (c.id === "actions") c.meta = { ...(c.meta ?? {}), className: embedded ? NARROW_ACTIONS_CLASS : cn(NARROW_ACTIONS_CLASS, "-end-2") }
+        }
+      }
       return cols
     },
     [
+      narrowTable,
+      format,
+      sortedColumn,
       showOrg,
       tableNow,
       locale,
       embedded,
       viewerUsername,
+      orgImageById,
       t,
     ],
   )
@@ -748,7 +828,10 @@ export function OrgProjectsDataTable({
         onRowClick={(p) => navigate(`/projects/${p.id}`)}
         rowLink={{ columnId: "name", to: (p) => `/projects/${p.id}` }}
         initialSorting={[{ id: !embedded && startSort.column === "validated" ? "translated" : startSort.column, desc: startSort.desc }]}
-        onSortingChange={rememberSort ? rememberProjectSort : undefined}
+        onSortingChange={(next) => {
+          setSortedBy({ for: initialSort, id: next[0]?.id ?? null })
+          if (rememberSort) rememberProjectSort(next)
+        }}
         searchPlaceholder={t("org.multiProjectInviteDialog.searchPlaceholder")}
         searchValue={searchValue}
         onSearchChange={onSearchChange}
@@ -888,7 +971,9 @@ export function OrgProjectsDataTable({
                 "has-[thead]:pt-0 [&_thead_th]:h-11 [&_thead_th]:pt-4!",
               )
         }
-        tableClassName={embedded ? undefined : "min-w-[48rem] table-fixed"}
+        // q328: with PM and Done hidden the table fits a narrow tablet, so it
+        // drops its 48rem floor there (the name column takes what is left).
+        tableClassName={embedded ? undefined : narrowTable ? "w-full min-w-[40.5rem] table-fixed" : "min-w-[51.5rem] table-fixed"}
         dense
       />
       {assignTarget && assignProject && jwt && author != null && (

@@ -137,6 +137,35 @@ describe("parallel passages in the editor", () => {
     expect(screen.queryByTestId("parallel-use")).toBeNull()
   })
 
+  // A quotation can read quite differently from the verse it quotes: it is
+  // named and shown, but its translation is not offered for this verse.
+  it("shows a listed parallel that is not a near-copy, credited and without reuse", async () => {
+    const [first, second] = RESPONSE.parallels["psa-18-6"]
+    fetchMock.mockImplementation(async () => Response.json({
+      parallels: {
+        "psa-18-6": [
+          { ...first, canonicalRef: "ROM 3:4", similarity: 0.4, sharedSpans: [[6, 14]], listed: true },
+          second,
+        ],
+      },
+    } satisfies ParallelsResponse))
+    renderRow("", vi.fn())
+    const chip = await screen.findByTestId("parallel-chip")
+    expect(chip).toHaveAttribute("data-parallel-state", "listed")
+    expect(chip).toHaveTextContent("Parallel: ROM 3:4")
+    expect(screen.queryByTestId("parallel-use")).toBeNull()
+
+    fireEvent.click(chip)
+    const card = await screen.findByTestId("parallel-card")
+    expect(card).toHaveTextContent("En mi angustia invoqué al SEÑOR")
+    expect(card).not.toHaveTextContent("%")
+    expect(screen.queryByTestId("parallel-card-use")).toBeNull()
+    expect(screen.getByText("Similar verses")).toBeInTheDocument()
+    const credit = screen.getByTestId("ubs-parallels-credit")
+    expect(credit).toHaveTextContent("UBS Parallel Passage Database, © 2023 United Bible Societies · CC BY-SA 4.0")
+    expect([...credit.querySelectorAll("a")]).toHaveLength(2)
+  })
+
   it("shows no button on a row that cannot take the write", async () => {
     renderRow("")
     await screen.findByTestId("parallel-chip")

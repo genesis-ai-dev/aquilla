@@ -500,6 +500,9 @@ export const org = defineNamespace({
     "org.orgHome.overdue": "Overdue",
     "org.orgHome.dueSoon": "Due soon",
     "org.orgHome.dueDate": "Due {date}",
+    "org.projectStatus.onTrack": "On track",
+    "org.projectStatus.behindPlan": "Behind plan",
+    "org.projectStatus.archived": "Archived",
     "org.orgHome.pctTranslated": "{pct}% translated",
     "org.orgHome.pctValidated": "{pct}% validated",
     "org.orgHome.pctRecorded": "{pct}% recorded",
@@ -973,6 +976,10 @@ export const org = defineNamespace({
     "org.projectOverview.hide": "Hide",
     "org.projectOverview.archiveForbidden": "Only owners can archive a project.",
     "org.projectOverview.restoreForbidden": "Only owners can restore a project.",
+    "org.projectOverview.archiveConfirmBody":
+      "Archive \"{name}\"? It will be hidden from the active projects list. Data is kept and maintainers can restore it anytime from Archived projects.",
+    "org.projectOverview.archiveConfirmBodyNoName":
+      "Archive this project? It will be hidden from the active projects list. Data is kept and maintainers can restore it anytime from Archived projects.",
     "org.projectOverview.loadingVerses": "Loading verses…",
     "org.projectOverview.versesAria": "{chapter} verses",
     "org.projectOverview.loadingChapterBreakdown": "Loading breakdown…",
@@ -1000,9 +1007,7 @@ export const org = defineNamespace({
 
     // -- lib/frontier/roles.ts: per-role capability blurb (ROLE_INFO), shown
     // under the role name in RoleSelect (AD-6/AQU-138), ProjectSettings/
-    // MembersSection, StaffLanePopover, and — composed with the role name and
-    // level via roleHelpText() — TeamDetail/OrgMembersTable's locked-role
-    // tooltip. Distinct from the shorter common.role.*Description blurbs used
+    // MembersSection and StaffLanePopover. Distinct from the shorter common.role.*Description blurbs used
     // by MembersMatrixCellEditor/ProjectMembersPage/SharePanel — both are
     // real, separately-live UI copy; see the ROLE_INFO doc comment. --
     "org.role.descriptionViewer": "Read-only access. No edit or management actions.",
@@ -1191,6 +1196,17 @@ export const org = defineNamespace({
     "org.membersPage.orgTable.copyEmailAriaLabel": "Copy {email}",
     "org.membersPage.orgTable.projectAccessAriaLabel": "Project access for {username}",
     "org.membersPage.orgTable.removeOwnersOnlyAriaLabel": "Remove {username} — owners only",
+    "org.membersPage.orgTable.removeRequiresOwner":
+      "Only org owners can remove members from the organization. Ask an owner to remove someone.",
+    "org.membersPage.orgTable.emailCopied": "Email copied to clipboard",
+    "org.membersPage.orgTable.noMembersOwnerHint":
+      "Add people by username, or invite someone by email.",
+    "org.membersPage.orgTable.noMembersHint": "An org owner can add members to this organization.",
+    "org.memberAdd.failed": "Could not add — please try again.",
+    "org.memberAdd.failedPeople": plural({
+      one: "Couldn't add {count} person: {people}.",
+      other: "Couldn't add {count} people: {people}.",
+    }),
 
     // -- Org settings: consolidated security and permission-floor controls --
     "org.settingsSecurity.groupLabel": "Permissions",
@@ -1367,6 +1383,19 @@ export const org = defineNamespace({
     // call sites reuse those two directly instead of duplicating them here.
     "org.joinOrgPage.roleLine": "you'll join as {role}.",
     "org.joinOrgPage.roleLineEmail": "you'll join as {role} — invitation sent to {email}.",
+    "org.joinOrgPage.joinTitle": "Join {orgName}",
+    "org.joinOrgPage.joinTitleNoName": "Join organization",
+    "org.joinOrgPage.joining": "Joining…",
+    "org.joinOrgPage.logInPrompt": "Log in to accept your invitation.",
+    "org.joinOrgPage.signUpPrompt": "Create an account to accept your invitation.",
+    "org.joinOrgPage.switchToSignUp": "Need an account? Sign up",
+    "org.joinOrgPage.switchToLogIn": "Already have an account? Log in",
+    "org.joinOrgPage.wrongAccount":
+      "This invite was sent to a different email address. Log in with the invited account.",
+    "org.joinOrgPage.expiredOrUsed":
+      "This invite link has expired or was already used. Ask the org owner for a fresh one.",
+    "org.joinOrgPage.invalidLink": "This invite link is invalid. Ask the org owner for a fresh one.",
+    "org.joinOrgPage.joinFailed": "Couldn't join the organization. Please try again.",
 
     // -- MemberAccessDrillDown: per-member project-access breakdown panel --
     "org.memberAccessDrillDown.heading": "Project access breakdown",
@@ -1611,6 +1640,12 @@ export const org = defineNamespace({
     "org.archivedProjects.noDeletedFilesDescription":
       "When you delete a file from a project, it shows up here until you restore it.",
     "org.archivedProjects.noDeletedFilesSearchMatch": "No deleted files match your search.",
+    "org.archivedProjects.filesDescription":
+      "Files deleted from projects in this organization. Restore one to put it back in its project.",
+    "org.archivedProjects.projectsDescription":
+      "Projects you've archived. Restore one to bring it back to the active list.",
+    "org.archivedProjects.restoreFileForbidden": "Only project leads and above can restore a file.",
+    "org.archivedProjects.restoreFileFailed": "Couldn't restore that file.",
 
     // -- AssignedToMe: assignee's open-assignments inbox table --
     "org.assignedToMe.assignmentColumnLabel": "Assignment",
@@ -3075,6 +3110,18 @@ export const org = defineNamespace({
           "Capitalised, standalone \"Due <date>\": the second line of the project-row deadline tooltip on OrgHome, and (AQU-2294) the visible due date on an assignment row in the org Overview's team-workload rollup, where it sits beside org.workloadRollup.assignedDate.",
         placeholders: { date: "Already-formatted deadline date (e.g. 'Jan 1, 2020')." },
       },
+      "org.projectStatus.onTrack": {
+        description:
+          "Status of a project with no late dates and recent work, in the Status column of the projects table.",
+      },
+      "org.projectStatus.behindPlan": {
+        description:
+          "Status of a project whose own deadline is still ahead, but some of whose planned books or chapters are past their target dates. Must differ from Overdue.",
+      },
+      "org.projectStatus.archived": {
+        description:
+          "Status of a project that was archived, in the Status column of the projects table. Describes a project.",
+      },
       "org.orgHome.table.noTextToTranslateAria": {
         description:
           "Accessible name of the em dash shown in a project row's Translated cell when every language of the project delivers audio, so there is no text to translate.",
@@ -3514,8 +3561,7 @@ export const org = defineNamespace({
           "Capability blurb under 'Viewer' in RoleSelect and similar role pickers — the " +
           "sentence explaining what this role can and can't do, distinct from the shorter " +
           "common.role.viewerDescription used elsewhere (see the ROLE_INFO doc comment in " +
-          "src/lib/frontier/roles.ts). Also composed into roleHelpText()'s 'Viewer (100) " +
-          "— …' tooltip form, lowercasing its own first letter there.",
+          "src/lib/frontier/roles.ts).",
       },
       "org.role.descriptionCommenter": {
         description: "Same shape as org.role.descriptionViewer, for the Commenter role.",
@@ -3731,6 +3777,28 @@ export const org = defineNamespace({
           "Accessible name for a disabled remove-member control, explaining that only org " +
           "owners may remove members — shown to a non-owner viewing the roster.",
         placeholders: { username: "The member's username — not translated." },
+      },
+      "org.membersPage.orgTable.removeRequiresOwner": {
+        description: "Reason shown on the disabled 'Remove from org' menu item.",
+      },
+      "org.membersPage.orgTable.emailCopied": {
+        description: "Toast after clicking a member's email address.",
+      },
+      "org.membersPage.orgTable.noMembersOwnerHint": {
+        description: "Under 'No members in this org yet.', for an owner.",
+      },
+      "org.membersPage.orgTable.noMembersHint": {
+        description: "Under 'No members in this org yet.', for someone who is not an owner.",
+      },
+      "org.memberAdd.failed": {
+        description: "Error under the add-people field when nobody could be added.",
+      },
+      "org.memberAdd.failedPeople": {
+        description: "Error under the add-people field naming everyone who could not be added.",
+        placeholders: {
+          count: "How many people could not be added.",
+          people: "List of usernames, each with its reason in brackets when there is one.",
+        },
       },
       "org.rowActionsAriaLabel": {
         description:
@@ -4018,6 +4086,43 @@ export const org = defineNamespace({
           role: "The invite's role name, already humanized — not translated, rendered in a styled span.",
           email: "The email address the invite was sent to — not translated, rendered in a monospace span.",
         },
+      },
+      "org.joinOrgPage.joinTitle": {
+        description: "Page heading on the organization invite page, before accepting.",
+        placeholders: {
+          orgName: "The organization's name, not translated.",
+        },
+      },
+      "org.joinOrgPage.joinTitleNoName": {
+        description: "Page heading on the organization invite page when the organization has no name.",
+      },
+      "org.joinOrgPage.joining": {
+        description: "Accept-invitation button while the person is being added to the organization.",
+      },
+      "org.joinOrgPage.logInPrompt": {
+        description: "Line above the log-in form on the organization invite page.",
+      },
+      "org.joinOrgPage.signUpPrompt": {
+        description: "Line above the sign-up form on the organization invite page.",
+      },
+      "org.joinOrgPage.switchToSignUp": {
+        description: "Text button under the log-in form that switches to the sign-up form.",
+      },
+      "org.joinOrgPage.switchToLogIn": {
+        description: "Text button under the sign-up form that switches to the log-in form.",
+      },
+      "org.joinOrgPage.wrongAccount": {
+        description:
+          "Error after accepting an organization invite with an account that was not the one invited.",
+      },
+      "org.joinOrgPage.expiredOrUsed": {
+        description: "Error after accepting an organization invite that is no longer usable.",
+      },
+      "org.joinOrgPage.invalidLink": {
+        description: "Error after accepting an organization invite the server does not know.",
+      },
+      "org.joinOrgPage.joinFailed": {
+        description: "Error after accepting an organization invite failed for another reason.",
       },
       "org.memberAccessDrillDown.projectsAccessibleCount": {
         description:
@@ -4389,6 +4494,19 @@ export const org = defineNamespace({
       "org.archivedProjects.viewsAriaLabel": {
         description:
           "Accessible name for the Projects/Recently deleted tab list on the org Archived page.",
+      },
+      "org.archivedProjects.filesDescription": {
+        description: "Line under the page heading on the deleted-files tab.",
+      },
+      "org.archivedProjects.projectsDescription": {
+        description: "Line under the page heading on the archived-projects tab.",
+      },
+      "org.archivedProjects.restoreFileForbidden": {
+        description:
+          "Error when the person's role is too low to restore a deleted file. Project Lead is a role name.",
+      },
+      "org.archivedProjects.restoreFileFailed": {
+        description: "Error when restoring a deleted file failed.",
       },
       "org.projectOverview.chapterAbbrevLabel": {
         description:
@@ -5208,6 +5326,16 @@ export const org = defineNamespace({
         placeholders: {
           count: "How many locally queued writes haven't synced yet.",
         },
+      },
+      "org.projectOverview.archiveConfirmBody": {
+        description:
+          "Body of the archive-project confirmation. 'Archived projects' is the page of that name (editor.navTitle.archivedProjects).",
+        placeholders: {
+          name: "The project's name, not translated.",
+        },
+      },
+      "org.projectOverview.archiveConfirmBodyNoName": {
+        description: "The same confirmation body when the project's name is not known.",
       },
       "org.access.person.title": {
         description: "AQU-2323: page title of the person inspector, which lists every place one person can open.",

@@ -44,6 +44,7 @@ import {
   ComboboxSeparator,
 } from "@/components/ui/combobox"
 import { SELECT_TRIGGER_CLASS } from "@/components/ui/select"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { cn } from "@/lib/utils"
 
@@ -175,7 +176,7 @@ export function SearchSelect<O extends SearchSelectOption = SearchSelectOption>(
         if (needle === "") return true
         // Anywhere in the name, ignoring case: a project or a person is as
         // likely to be known by a word in the middle as by its first.
-        return `${option.label} ${option.keywords ?? ""}`.toLocaleLowerCase().includes(needle)
+        return stripBidiIsolates(`${option.label} ${option.keywords ?? ""}`).toLocaleLowerCase().includes(needle)
       }}
     >
       <ComboboxPrimitive.Trigger

@@ -1,10 +1,13 @@
 import type { ReactNode } from "react"
 import { InitialsAvatar, type InitialsAvatarSize } from "@/components/InitialsAvatar"
+import { orgImageSrc } from "@/lib/frontier/org-image-src"
 import { cn } from "@/lib/utils"
 
 type OrgWithAvatarProps = {
   /** Organization display name (also drives avatar color/initials). */
   name: string
+  /** q307: the org's own image (OrgSummary.imageUrl); initials when absent. */
+  imageUrl?: string | null
   size?: InitialsAvatarSize
   className?: string
   nameClassName?: string
@@ -18,6 +21,7 @@ type OrgWithAvatarProps = {
  */
 export function OrgWithAvatar({
   name,
+  imageUrl,
   size = "sm",
   className,
   nameClassName,
@@ -27,7 +31,7 @@ export function OrgWithAvatar({
   return (
     <span className={cn("inline-flex min-w-0 items-center gap-2", className)}>
       <span aria-hidden className="shrink-0">
-        <InitialsAvatar name={name} size={size} />
+        <InitialsAvatar name={name} size={size} imageSrc={orgImageSrc(imageUrl)} />
       </span>
       <span
         data-slot="org-name"

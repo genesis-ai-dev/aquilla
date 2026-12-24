@@ -376,7 +376,7 @@ function disagreementsHtml(characters: ReportFileSection["characters"]): string 
   if (characters.sharedRows > 0) {
     notes.push(
       `Nothing to fix on ${plural(characters.sharedRows, "pairing", "pairings")}: ` +
-        "the subtitle row covers several heard lines, so no single name can describe them all.",
+        "the subtitle row covers several cues, so no single name can describe them all.",
     )
   }
   const note = notes.length > 0 ? `<p class="note">${esc(notes.join(" "))}</p>` : ""
@@ -412,7 +412,7 @@ function disagreementsHtml(characters: ReportFileSection["characters"]): string 
   return (
     `<p>${plural(characters.open.length, "line needs", "lines need")} a decision.</p>` +
     "<table><thead><tr>" +
-    "<th>What differs</th><th>Heard line</th><th>Subtitle sheet says</th><th>Audio sheet says</th>" +
+    "<th>What differs</th><th>Cue</th><th>Subtitle sheet says</th><th>Audio sheet says</th>" +
     "</tr></thead><tbody>" +
     rows +
     "</tbody></table>" +
@@ -483,8 +483,8 @@ function pairingHtml(pairing: ReportFileSection["pairing"]): string {
     .join("")
   return (
     `<p>${pairing.paired} of ${pairing.cues} audio cues are paired with a subtitle line. ` +
-    `${plural(pairing.orphans.length, "cue is", "cues are")} heard in the film with nothing in the script:</p>` +
-    "<table><thead><tr><th>At</th><th>What is heard</th></tr></thead><tbody>" +
+    `${plural(pairing.orphans.length, "cue is", "cues are")} in the film with nothing in the script:</p>` +
+    "<table><thead><tr><th>At</th><th>What is said</th></tr></thead><tbody>" +
     rows +
     "</tbody></table>"
   )

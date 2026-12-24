@@ -5,11 +5,11 @@ import type { DockTab } from "@/lib/dock-tab"
 export type { DockTab }
 
 /** Keep panel visibility separate from the last selected panel. */
-export function useDockTabs(initialTab: DockTab = "files") {
+export function useDockTabs(initialTab: DockTab = "files", initiallyOpen = true) {
   const [state, setState] = useState<{
     activeTab: DockTab | null
     lastOpenTab: DockTab
-  }>(() => ({ activeTab: initialTab, lastOpenTab: initialTab }))
+  }>(() => ({ activeTab: initiallyOpen ? initialTab : null, lastOpenTab: initialTab }))
 
   const setActiveTab = useCallback((update: SetStateAction<DockTab | null>) => {
     setState((current) => {
@@ -26,5 +26,10 @@ export function useDockTabs(initialTab: DockTab = "files") {
     })
   }, [])
 
-  return { ...state, setActiveTab, selectVisibleTab }
+  /** Another project's tab: shown if the dock is open, remembered if not. */
+  const switchTo = useCallback((tab: DockTab) => {
+    setState((current) => ({ activeTab: current.activeTab === null ? null : tab, lastOpenTab: tab }))
+  }, [])
+
+  return { ...state, setActiveTab, selectVisibleTab, switchTo }
 }

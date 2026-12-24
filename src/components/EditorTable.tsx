@@ -26,6 +26,8 @@ import {
   X,
   ArrowUp,
   ArrowDown,
+  ArrowDownToLine,
+  TriangleAlert,
   Clock,
   Copy,
   MoreHorizontal,
@@ -223,6 +225,7 @@ import {
 import { dragSelectionIndex, idsForDrag } from "@/lib/editor/selection-drag-index"
 import { claimsCellSelectAll } from "@/lib/editor/select-all-key"
 import { idsForSelectAll } from "@/lib/editor/select-all-ids"
+import { takeDisplayName } from "@/lib/audio/take-groups"
 import { ttsStatusKey, useTtsStatus } from "@/lib/audio/tts"
 import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { Input } from "@/components/ui/input"
@@ -234,6 +237,7 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
 import { AppTooltip } from "@/components/ui/tooltip"
@@ -278,6 +282,7 @@ import { usePericopeSuggestions } from "@/hooks/usePericopeSuggestions"
 import { resolvePericopeResumeBy } from "@/lib/pericope/resume"
 import { compareAddresses, parseRef } from "@/lib/pericope/sections"
 import { cellIdsForMilestonePage } from "@/lib/milestone-navigation"
+import { milestoneDisplayLabel } from "@/lib/milestone-display-label"
 import { getMilestoneSplit, useMilestoneSplit } from "@/lib/store/milestone-split-pref"
 import { useUnresolvedCommentHighlight } from "@/lib/store/unresolved-comment-highlight-pref"
 import {
@@ -398,6 +403,7 @@ import {
   type UsfmNoteSegment,
 } from "@/lib/parsers/usfm-display"
 import { extractUsfmFootnotes, type ExtractedFootnote } from "@/lib/footnotes/extract"
+import { lastVisibleWordBeforeFootnote } from "@/lib/footnotes/anchor-word"
 import {
   countLetteredFootnotes,
   countNumericFootnotes,
@@ -785,7 +791,7 @@ function TranscribeStatusBadge({
   if (onRetry) {
     // Same label and same dismiss-then-run order as the Recording tab's badge,
     // so the two surfaces offer one action, not two that differ.
-    actions.push({ label: "Retry", primary: true, onClick: () => { dismiss(); onRetry() } })
+    actions.push({ label: t("common.retry"), primary: true, onClick: () => { dismiss(); onRetry() } })
   }
   return (
     <CellAiStatusPopover
@@ -1280,6 +1286,9 @@ interface EditorTableProps {
   onFootnoteCreated?: () => void
   /** Optional controls on the right of the chapter navigation row. */
   chapterNavTrailing?: React.ReactNode
+  /** The row's left end: History, and References on a joined file
+   *  (question 279). Same context-outlet shape as `chapterNavTrailing`. */
+  chapterNavLeading?: React.ReactNode
   /**
    * AQU-2310: rename / edit range / remove a milestone from a navigator row,
    * and "New milestone…". Passed unconditionally, like `onSetMilestone`: the
@@ -1426,6 +1435,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   onVisibleFootnotesChange,
   onFootnoteCreated,
   chapterNavTrailing,
+  chapterNavLeading,
   milestoneEditing,
   onActiveChapterChange,
   onChapterPicked,
@@ -2798,20 +2808,19 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     readAtVersion(cellStoreVersion, () => {
       return milestoneNavigation.map((entry) => {
         const range = verseRangeLabel(entry.cellIds, (cellId) => cellStore.getCellView(cellId)?.group)
-        const unitName = entry.kind === "time-range" ? "segment" : "cell"
         const description = entry.kind === "story" && range
-          ? `Frames ${range}`
+          ? t("editor.milestone.frameRange", { range: bidiIsolate(range) })
           : (
             entry.kind === "chapter"
             || entry.kind === "chapter-range"
             || entry.kind === "preface"
           ) && range
-            ? `Verses ${range}`
-            : `${entry.total} ${unitName}${entry.total === 1 ? "" : "s"}`
+            ? t("bibleHelps.verseRange", { range: bidiIsolate(range) })
+            : t(entry.kind === "time-range" ? "editor.milestone.segmentCount" : "common.cellCount", { count: entry.total })
         return {
           key: entry.key,
           kind: entry.kind,
-          label: entry.label,
+          label: milestoneDisplayLabel(entry, t),
           shortLabel: entry.shortLabel,
           description,
           translated: entry.translated,
@@ -2840,7 +2849,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         }
       })
     }),
-  [cellStore, cellStoreVersion, idmlMilestoneNavigation, milestoneNavigation])
+  [cellStore, cellStoreVersion, idmlMilestoneNavigation, milestoneNavigation, t])
   // A file of chapters numbers its lines by verse; anything else counts them.
   const scriptureNumbering = useMemo(() => scriptureNumberingOf(milestoneNavigationItems), [milestoneNavigationItems])
 
@@ -3753,7 +3762,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   const stripNavSlot = useUiSlot("strip-nav")
 
   const renderChapterNavigation = () => {
-    if (!showMilestoneNav && !chapterNavTrailing) return null
+    if (!showMilestoneNav && !chapterNavTrailing && !chapterNavLeading) return null
 
     return (
       <div
@@ -3764,7 +3773,11 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         // typed in on a phone (AppShell's data-phone-typing) it steps aside.
         className={cn(EDITOR_SURFACE_TOOLBAR_CLASS, "phone:flex-wrap in-data-phone-typing:hidden")}
       >
-        {showMilestoneNav ? (
+        {chapterNavLeading ? (
+          <div data-testid="editor-chapter-row-leading" className="flex shrink-0 items-center lg:min-w-0 lg:flex-1">
+            {chapterNavLeading}
+          </div>
+        ) : showMilestoneNav ? (
           <div className="hidden min-w-0 flex-1 lg:block" aria-hidden="true" />
         ) : null}
         {showMilestoneNav ? (
@@ -4499,6 +4512,10 @@ function CellSourceMenu({
    *  same reason: a contributor must not learn that naming a range is a thing
    *  this file does, and the answer never changes while they are in the file. */
   onSetMilestone,
+  /** COMEANDSEE slice 1 (board 80 B): fill this Dub line from its linked
+   *  subtitles. Absent ⇒ no entry (not a Dub line, nothing to pull, or no
+   *  permission to write here). */
+  onPullLinked,
   rowElement,
 }: {
   /** The source column. It becomes the menu's trigger. */
@@ -4531,6 +4548,7 @@ function CellSourceMenu({
   onToggleHidden?: () => void
   hiddenDisabledReason?: string | null
   onSetMilestone?: () => void
+  onPullLinked?: () => void
   /** AQU-2503: the row this menu is on — where a click on its line leaves
    *  focus, and where Space plays and pauses. */
   rowElement?: () => HTMLElement | null
@@ -4638,6 +4656,9 @@ function CellSourceMenu({
           // label on the left, so the right corner is the free one whichever
           // way the source text runs.
           "absolute right-1 top-1 flex size-5 shrink-0 items-center justify-center rounded-md",
+          // Touch screens: drawn the same, but taps land on a 32px square around it
+          // (the hit-area pattern CellAudioPlayControl uses).
+          "pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5 pointer-coarse:after:content-['']",
           // AQU-1134: the term action rail pops up over this corner and must
           // render in FRONT of it. Both layers are owned by
           // source-cell-layers.ts — don't hand-edit this one.
@@ -4706,10 +4727,22 @@ function CellSourceMenu({
             return row?.isConnected ? row : true
           }}
         >
+          {/* Board 80 B2: "Pull linked text" first, then the line's own actions. */}
+          {onPullLinked && (
+            <>
+              <RowInsertItem
+                testId="cell-menu-pull-linked"
+                icon={<ArrowDownToLine className="me-2 h-3.5 w-3.5 shrink-0" />}
+                label={t("editor.dub.pullLinked")}
+                onSelect={onPullLinked}
+              />
+              <ContextMenuSeparator />
+            </>
+          )}
           {copyText ? (
             <RowInsertItem
               testId="cell-menu-copy-source"
-              icon={<Copy className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Copy className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={t("editor.cellMenu.copySource")}
               onSelect={onCopySource}
             />
@@ -4723,7 +4756,7 @@ function CellSourceMenu({
                 disabled
                 className="w-full"
               >
-                <Copy className="mr-2 h-3.5 w-3.5 shrink-0" />
+                <Copy className="me-2 h-3.5 w-3.5 shrink-0" />
                 <span>{t("editor.cellMenu.copySource")}</span>
               </ContextMenuItem>
             </AppTooltip>
@@ -4731,7 +4764,7 @@ function CellSourceMenu({
           {(onToggleSourceEdit || sourceEditDisabledReason) && (
             <RowInsertItem
               testId="cell-menu-edit-source"
-              icon={<Pencil className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Pencil className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={sourceEditing ? t("editor.source.doneEditing") : t("editor.source.editText")}
               reason={sourceEditDisabledReason}
               onSelect={onToggleSourceEdit}
@@ -4740,7 +4773,7 @@ function CellSourceMenu({
           {timestamps && (
             <RowInsertItem
               testId="cell-menu-edit-timestamps"
-              icon={<Clock className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Clock className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={t("editor.cellMenu.editTimestamps")}
               // A maintainer may OPEN it while the project is locked — the
               // form is what points them at the setting, so the entry must not
@@ -4757,7 +4790,7 @@ function CellSourceMenu({
           {onSetMilestone && (
             <RowInsertItem
               testId="cell-menu-set-milestone"
-              icon={<Flag className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Flag className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={t("editor.cellMenu.setMilestone")}
               onSelect={onSetMilestone}
             />
@@ -4766,8 +4799,8 @@ function CellSourceMenu({
             <RowInsertItem
               testId="cell-menu-toggle-hidden"
               icon={hidden
-                ? <Eye className="mr-2 h-3.5 w-3.5 shrink-0" />
-                : <EyeOff className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                ? <Eye className="me-2 h-3.5 w-3.5 shrink-0" />
+                : <EyeOff className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={hidden ? t("editor.row.showCell") : t("editor.row.hideCell")}
               reason={hiddenDisabledReason}
               onSelect={toggleHidden}
@@ -4776,7 +4809,7 @@ function CellSourceMenu({
           {!structural && (onSplitIntoLines || splitIntoLinesDisabledReason) && (
             <RowInsertItem
               testId="cell-menu-split-lines"
-              icon={<Rows3 className="mr-2 h-3.5 w-3.5 shrink-0" />}
+              icon={<Rows3 className="me-2 h-3.5 w-3.5 shrink-0" />}
               label={t("editor.splitLines.menuItem")}
               reason={splitIntoLinesDisabledReason}
               onSelect={onSplitIntoLines}
@@ -4786,14 +4819,14 @@ function CellSourceMenu({
             <>
               <RowInsertItem
                 testId="cell-menu-insert-above"
-                icon={<ArrowUp className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                icon={<ArrowUp className="me-2 h-3.5 w-3.5 shrink-0" />}
                 label={t("editor.row.insertAbove")}
                 reason={aboveDisabledReason}
                 onSelect={onInsertAbove}
               />
               <RowInsertItem
                 testId="cell-menu-insert-below"
-                icon={<ArrowDown className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                icon={<ArrowDown className="me-2 h-3.5 w-3.5 shrink-0" />}
                 label={t("editor.row.insertBelow")}
                 reason={belowDisabledReason}
                 onSelect={onInsertBelow}
@@ -4801,7 +4834,7 @@ function CellSourceMenu({
               {(onSplitAtQuotes || splitDisabledReason) && (
                 <RowInsertItem
                   testId="cell-menu-split-quotes"
-                  icon={<Quote className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                  icon={<Quote className="me-2 h-3.5 w-3.5 shrink-0" />}
                   label={t("editor.row.splitAtQuotes")}
                   reason={splitDisabledReason}
                   onSelect={onSplitAtQuotes}
@@ -4811,7 +4844,7 @@ function CellSourceMenu({
               {(onSplitIntoLines || splitIntoLinesDisabledReason) && (
                 <RowInsertItem
                   testId="cell-menu-split-lines"
-                  icon={<Rows3 className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                  icon={<Rows3 className="me-2 h-3.5 w-3.5 shrink-0" />}
                   label={t("editor.splitLines.menuItem")}
                   reason={splitIntoLinesDisabledReason}
                   onSelect={onSplitIntoLines}
@@ -4819,7 +4852,7 @@ function CellSourceMenu({
               )}
               <RowInsertItem
                 testId="cell-menu-remove"
-                icon={<X className="mr-2 h-3.5 w-3.5 shrink-0" />}
+                icon={<X className="me-2 h-3.5 w-3.5 shrink-0" />}
                 label={t("editor.row.removeLine")}
                 reason={removeDisabledReason}
                 onSelect={onRemove}
@@ -5963,17 +5996,6 @@ function footnoteAnchorText(anchor: FootnoteInsertionAnchor | null): string {
   return lastVisibleWordBeforeFootnote(anchor.previewBefore ?? "")
 }
 
-const FOOTNOTE_ANCHOR_RE = /\\f\s+[^\s\\]+[\s\S]*?\\f\*/g
-
-function lastVisibleWordBeforeFootnote(value: string): string {
-  const visible = value
-    .replace(FOOTNOTE_ANCHOR_RE, "")
-    .replace(/\\[a-z0-9*]+/gi, " ")
-    .trim()
-  const match = visible.match(/([\p{L}\p{N}][\p{L}\p{N}'’-]*)[^\p{L}\p{N}]*$/u)
-  return match?.[1] ?? ""
-}
-
 function UsfmSourceText(props: SourceWithTermLookupProps) {
   const segments = useMemo(() => segmentUsfmForDisplay(props.text), [props.text])
 
@@ -6637,7 +6659,19 @@ function EditorRow({
     cellStore: previewCellStore,
     onAddLineAt, onInsertCellBeside, onRemoveCell, onSetCellHidden, onSetMilestone, onRetimeCell, onSplitAtQuotes,
     timingLocked, canUnlockTiming, onOpenTimingSettings, followsRecordings, splitLines,
+    pullLinkedText,
   } = useEditorActions()
+  // COMEANDSEE slice 1 (board 80): on a Dub line, Pull linked text and the
+  // "pulled from <Subtitles>" mark. Both read the line's own current text.
+  const rowTargetText = cell.translated ?? ""
+  const onPullLinkedForCell = pullLinkedText && editable && pullLinkedText.offered(cell.id, rowTargetText)
+    ? () => pullLinkedText.pull(cell.id)
+    : undefined
+  // COMEANDSEE slice 2 (board 80 I): "subtitle changed · Pull again" takes the
+  // "pulled from" mark's place when the line's subtitle changed since its pull.
+  const subtitleChanged = pullLinkedText?.changedFor(cell.id, rowTargetText) ?? false
+  const pulledFromName = !subtitleChanged && pullLinkedText?.holdsLinked(cell.id, rowTargetText) ? pullLinkedText.subtitlesName : null
+  const onPullAgainForCell = subtitleChanged && pullLinkedText && editable ? () => pullLinkedText.pullAgain(cell.id) : undefined
   // AQU-2426: a line of source audio (never a take) can be split into lines,
   // and a whole recording over about a minute says it isn't split yet.
   // Not a hand-written memo: one narrower than `cell` needs a lint suppression,
@@ -7352,9 +7386,9 @@ function EditorRow({
       console.warn("[waive] emit failed:", err)
       // FRO-274: surface enqueue failure to the user so they know the waive
       // didn't persist locally — silent failure is the worst failure mode.
-      setWriteError("Couldn't save this change locally — copy your text and reload.")
+      setWriteError(t("editor.cell.saveFailed"))
     })
-  }, [project.id, cell.fileId, cell.id, username, onCellCommitted, activeLane])
+  }, [project.id, cell.fileId, cell.id, username, onCellCommitted, activeLane, t])
 
   const handleUnwaive = useCallback((ruleId: string, matchHash?: string) => {
     closeRuleCard(cell.id)
@@ -7372,9 +7406,9 @@ function EditorRow({
     }).catch((err) => {
       console.warn("[unwaive] emit failed:", err)
       // FRO-274: surface enqueue failure inline.
-      setWriteError("Couldn't save this change locally — copy your text and reload.")
+      setWriteError(t("editor.cell.saveFailed"))
     })
-  }, [project.id, cell.fileId, cell.id, username, onCellCommitted, activeLane])
+  }, [project.id, cell.fileId, cell.id, username, onCellCommitted, activeLane, t])
 
   const sourceRanges = useMemo<RangeHighlight[]>(() => {
     const out: RangeHighlight[] = []
@@ -7679,7 +7713,7 @@ function EditorRow({
       if (pendingTargetEventIdRef.current === reservedEventId) {
         pendingTargetEventIdRef.current = previousRowHead
       }
-      const msg = err instanceof Error ? err.message : t("editor.write.saveFailed")
+      const msg = errorText(err, t("editor.write.saveFailed"))
       setWriteError(msg)
       setLocalTargetDraft(null)
       if (idmlConfiguration) {
@@ -7826,7 +7860,7 @@ function EditorRow({
     if (attempted.ok) return attempted.value
     {
       const err = attempted.error
-      setWriteError(err instanceof Error ? err.message : t("editor.idml.alignStylesFailed"))
+      setWriteError(errorText(err, t("editor.idml.alignStylesFailed")))
     }
   }, [alignStylesAndReturn, cell, handleEditorCommit, noteSaved, t])
 
@@ -7882,7 +7916,7 @@ function EditorRow({
       return true
     }).catch((err) => {
       console.error("[source-edit] enqueue failed:", err)
-      const msg = err instanceof Error ? err.message : t("editor.write.saveSourceFailed")
+      const msg = errorText(err, t("editor.write.saveSourceFailed"))
       setWriteError(msg)
       setSourceDraft(null)
       return false
@@ -8197,10 +8231,10 @@ function EditorRow({
       const err = attempted.error
       console.warn(`[${validated ? "validate" : "unvalidate"}] emit failed:`, err)
       // FRO-274: surface enqueue failure inline.
-      setWriteError("Couldn't save this change locally — copy your text and reload.")
+      setWriteError(t("editor.cell.saveFailed"))
       return false
     }
-  }, [cell.fileId, cell.id, cell.targetEventId, project.id, project.syncRole?.level, username, activeLane, myScopes, textBlock, onCellCommitted, onValidated, getPendingTargetEventId])
+  }, [cell.fileId, cell.id, cell.targetEventId, project.id, project.syncRole?.level, username, activeLane, myScopes, textBlock, onCellCommitted, onValidated, getPendingTargetEventId, t])
 
   // AQU-1333: close the activation window — always through here, so the row can
   // never be left as a stray editing host competing with the real editor.
@@ -9196,6 +9230,7 @@ function EditorRow({
     // in the cue sibling, but the tracks are the timeline's.
     (_owner, slot) =>
       takeTrackName({ files: project.files, fileId: cell.fileId, slot }) ?? t("editor.recordingTab.addedTrack"),
+    (label) => takeDisplayName(label, t),
   )
   // AQU-490: the audio twin of emitValidationChange above. The vote itself is
   // shared across languages. AQU-1462 stamps the lane the member is in so an
@@ -9578,7 +9613,11 @@ function EditorRow({
               onPointerDown={onSelectionPointerDown}
               onClick={(e) => e.stopPropagation()}
               className={cn(
-                "grid h-5 w-5 place-items-center rounded-md border",
+                "relative grid h-5 w-5 place-items-center rounded-md border",
+                // Touch screens: drawn the same, taps land on a 32px square. Below `md`
+                // the gutter stacks the voice circle right above the dot, so there the
+                // area grows sideways only and never takes the circle's taps.
+                "pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1.5 pointer-coarse:after:inset-y-0 md:pointer-coarse:after:-inset-y-1.5 pointer-coarse:after:content-['']",
                 "touch-none cursor-ns-resize transition-[opacity,transform,color,background-color] duration-150 ease-out",
                 "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2",
                 isMultiSelected
@@ -9703,6 +9742,7 @@ function EditorRow({
           hiddenDisabledReason={mayParkCells && onSetCellHidden ? hiddenDisabledReason : null}
           // AQU-2308: absent ⇒ no entry, for the same reason park's is.
           onSetMilestone={onSetMilestoneForCell}
+          onPullLinked={onPullLinkedForCell}
           rowElement={() => rowRef.current}
         >
         <div
@@ -10095,6 +10135,37 @@ function EditorRow({
                   {labelText}
                 </span>
               </AppTooltip>
+            )}
+            {pulledFromName && (
+              <span
+                data-testid={`dub-pulled-mark-${cell.id}`}
+                className="inline-flex min-w-0 items-center gap-1 text-[11.5px] leading-none text-muted-foreground"
+              >
+                <ArrowDownToLine className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">{t("editor.dub.pulledMark", { name: pulledFromName })}</span>
+              </span>
+            )}
+            {subtitleChanged && (
+              <span
+                data-testid={`dub-changed-mark-${cell.id}`}
+                className="inline-flex min-w-0 items-center gap-1 text-[11.5px] leading-none text-amber-700 dark:text-amber-400"
+              >
+                <TriangleAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">{t("editor.dub.changedMark", { file: pullLinkedText?.subtitlesName ?? "" })}</span>
+                {onPullAgainForCell && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      data-testid={`dub-pull-again-${cell.id}`}
+                      onClick={(e) => { e.stopPropagation(); onPullAgainForCell() }}
+                      className="shrink-0 rounded-sm text-sky-700 underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-sky-300"
+                    >
+                      {t("editor.dub.pullAgain")}
+                    </button>
+                  </>
+                )}
+              </span>
             )}
             <CellPresenceBadges peers={remoteCellPresence} />
             {/* AQU-1191: low-memory mode drops the presence badges above, which
@@ -10737,10 +10808,8 @@ function EditorRow({
                     const isUnsupported = unsupportedReason !== null
                     const micTooltip = micDenied
                       ? t("editor.audio.micBlockedTooltip")
-                      : isUnsupported
-                        // Browser-capability diagnostic from outside any component:
-                        // stays English (AQU-510).
-                        ? `Recording unavailable — ${unsupportedReason}`
+                      : unsupportedReason
+                        ? t(unsupportedReason)
                         : t("editor.audio.record")
                     return (
                       <div ref={micHelpAnchorRef} className="relative">
@@ -11293,6 +11362,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog"
+import { errorText } from "@/lib/errors/user-error"
 
 // ---------------------------------------------------------------------------
 // p1-paragraph-ui-wiring (Task 3) — ParagraphDraftConfirmDialog

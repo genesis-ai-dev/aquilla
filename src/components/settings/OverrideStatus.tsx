@@ -148,7 +148,7 @@ export function OverrideStatus({
                     className="flex items-center justify-between gap-3 px-3 py-1.5 text-foreground hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
                   >
                     <span className="min-w-0 truncate">{project.name}</span>
-                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground rtl:-scale-x-100" aria-hidden />
                   </Link>
                 </span>
               ))}

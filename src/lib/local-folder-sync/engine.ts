@@ -6,6 +6,7 @@
  * DOM/network mocks.
  */
 
+import { t } from "@/lib/i18n/standalone"
 import { detectFileType, isMediaFileType } from "@/lib/parsers/types"
 import type { LocalFolderAdapter } from "./adapter"
 import {
@@ -13,6 +14,7 @@ import {
   normalizeRelPath,
   resolveOutputPath,
   splitRelPath,
+  outputTemplateErrorText,
   validateOutputTemplate,
 } from "./path-template"
 import type {
@@ -264,7 +266,7 @@ export async function runLocalFolderSyncPass(
       sourceRelPaths: [...trackedSources],
     })
     if (!templateCheck.ok) {
-      stats.errors.push(`Invalid output path template: ${templateCheck.error}`)
+      stats.errors.push(t("importExport.localFolder.invalidTemplate", { reason: outputTemplateErrorText(templateCheck.error, t) }))
     } else {
       const lanes = resolveLanesForWriteBack(link, opts.projectTargetLanes)
       const exportFileFilter: ReadonlySet<string> | null = opts.skipWriteBack

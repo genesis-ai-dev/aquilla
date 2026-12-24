@@ -217,6 +217,9 @@ export interface SetTranslationCommand {
    *  server-minted `ai_suggestion` + `ai_draft` (mode = 'agent') from these
    *  two bounded strings only so external pipelines can still mark AI drafts. */
   externalAiDraft?: ExternalAiDraftInput
+  /** Replace the text even when a person owns the cell. Forces ask mode, so a
+   *  person approves the changeset before it is applied. */
+  overwriteHuman?: true
 }
 
 export const EXTERNAL_AI_MODEL_MAX = 120
@@ -586,6 +589,10 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
         }
         externalAiDraft = parsed
       }
+      if (c.overwriteHuman !== undefined && typeof c.overwriteHuman !== 'boolean') {
+        issues.push({ index, message: 'SetTranslation.overwriteHuman must be true or false when present' })
+        return
+      }
       commands.push({
         kind: 'SetTranslation',
         fileId: c.fileId,
@@ -595,6 +602,7 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
         laneId: c.laneId,
         ...(importOrigin ? { importOrigin } : {}),
         ...(externalAiDraft ? { externalAiDraft } : {}),
+        ...(c.overwriteHuman ? { overwriteHuman: true as const } : {}),
       })
       return
     }

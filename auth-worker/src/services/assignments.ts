@@ -49,7 +49,7 @@ import { AUDIO_CTE_SQL, cellAudioVotesSql } from "../../../db/shared/audio-progr
 import { laneDisplayNameSql } from "../../../db/shared/lanes"
 import { wireLegacyTagSql } from "../../../db/shared/lane-sql"
 import { effectiveThresholdSql, loadEffectiveThreshold } from "../../../db/shared/validation-threshold"
-import { parseLaneDelivers, type LaneDelivers } from "../../../src/lib/lanes/lane-delivers"
+import { fileDeliversSql, fileOwnDeliversSql, parseLaneDelivers, type LaneDelivers } from "../../../src/lib/lanes/lane-delivers"
 import {
   assignmentKind,
   compareValidationBehind,
@@ -125,8 +125,8 @@ const CELLS_TOTAL_SUBQUERY = byStructuralPolicy(
 )
 
 /**
- * The numerator: assigned cells whose TARGET row is validated — in the lane the
- * assignment is pinned to.
+ * One assigned line's TARGET row is validated — in the lane the assignment is
+ * pinned to. (The text half of the numerator, CELLS_DONE_SUBQUERY.)
  *
  * AQU-1278 fixed the lane predicate. `cells` keys on (project, file, cell,
  * lane_id), so a multi-lane project holds one target row per lane; without a
@@ -152,23 +152,11 @@ const CELLS_TOTAL_SUBQUERY = byStructuralPolicy(
  * read from each cell's SOURCE row, the only side that carries one — which
  * the view already carries as `ac.type`, so no second join to `cells`.
  */
-const TEXT_CELLS_DONE_SUBQUERY = byStructuralPolicy(
-  `(
-  SELECT COUNT(*) FROM ${ASSIGNMENT_MEMBER_CELLS_SQL} ac
-    JOIN cells c ON c.project_id = ac.project_id AND ${sameFileSql("c", "ac")}
-                 AND c.cell_id = ac.cell_id AND c.side = 'target'
-                 AND c.lane_id = a.lane_id AND c.validated = 1
-   WHERE ac.assignment_id = a.assignment_id
-)`,
-  `(
-  SELECT COUNT(*) FROM ${ASSIGNMENT_MEMBER_CELLS_SQL} ac
-    JOIN cells c ON c.project_id = ac.project_id AND ${sameFileSql("c", "ac")}
-                 AND c.cell_id = ac.cell_id AND c.side = 'target'
-                 AND c.lane_id = a.lane_id AND c.validated = 1
-   WHERE ac.assignment_id = a.assignment_id
-     AND NOT ${isStructuralSql("ac")}
-)`,
-)
+const TEXT_VALIDATED_SQL = `EXISTS (
+     SELECT 1 FROM cells c
+      WHERE c.project_id = ac.project_id AND ${sameFileSql("c", "ac")}
+        AND c.cell_id = ac.cell_id AND c.side = 'target'
+        AND c.lane_id = a.lane_id AND c.validated = 1)`
 
 /** The assignment's language as the legacy tag a take's lane is read by (`audioLaneTagSql`). */
 const ASSIGNMENT_LANE_TAG_SQL = `(SELECT COALESCE(tl.legacy_tag, '') FROM lanes tl
@@ -183,13 +171,6 @@ const AUDIO_THRESHOLD_SQL = `(SELECT ${effectiveThresholdSql("tps.validation_cou
 
 /** One assigned line's recording is approved in the assignment's language. */
 const AUDIO_APPROVED_SQL = `${cellAudioVotesSql("ac", ASSIGNMENT_LANE_TAG_SQL)} >= ${AUDIO_THRESHOLD_SQL}`
-
-/** The same, with its text validated too — on the same line, in the same language. */
-const TEXT_VALIDATED_SQL = `EXISTS (
-     SELECT 1 FROM cells c
-      WHERE c.project_id = ac.project_id AND ${sameFileSql("c", "ac")}
-        AND c.cell_id = ac.cell_id AND c.side = 'target'
-        AND c.lane_id = a.lane_id AND c.validated = 1)`
 
 const assignedCellsWhereSql = (predicate: string) => byStructuralPolicy(
   `(
@@ -209,16 +190,24 @@ const assignedCellsWhereSql = (predicate: string) => byStructuralPolicy(
  * Media redesign slice 1: an assignment's done lines are counted by what its
  * language DELIVERS (src/lib/lanes/lane-delivers.ts) — the rule the dashboard,
  * the plan board and Monday follow, so "2 of 23" here is the figure they show.
- * A Text language, and one nobody has chosen for, is the validated-text count
- * above, byte for byte; an Audio language counts approved recordings at the
- * project's audio threshold; Text and audio needs both on the same line.
+ * A Text language, and one nobody has chosen for, counts validated text; an
+ * Audio language counts approved recordings at the project's audio threshold;
+ * Text and audio needs both on the same line.
+ *
+ * Question 276 (Sam, Dec 10): a file with a Delivers of its own (files.meta,
+ * file.delivers.set) counts its lines by that instead, so the choice is read
+ * per line, from the line's file, falling back to the language's.
  */
-const CELLS_DONE_SUBQUERY = `(CASE (SELECT dl.delivers FROM lanes dl
-              WHERE dl.project_id = a.project_id AND dl.id = a.lane_id)
-  WHEN 'audio' THEN ${assignedCellsWhereSql(AUDIO_APPROVED_SQL)}
-  WHEN 'text_and_audio' THEN ${assignedCellsWhereSql(`${TEXT_VALIDATED_SQL} AND ${AUDIO_APPROVED_SQL}`)}
-  ELSE ${TEXT_CELLS_DONE_SUBQUERY}
-END)`
+const LINE_DELIVERS_SQL = `COALESCE(
+     (SELECT ${fileOwnDeliversSql("df.meta")} FROM files df
+       WHERE df.project_id = ac.project_id AND df.id = ac.file_id),
+     (SELECT dl.delivers FROM lanes dl
+       WHERE dl.project_id = a.project_id AND dl.id = a.lane_id))`
+const CELLS_DONE_SUBQUERY = assignedCellsWhereSql(`(CASE ${LINE_DELIVERS_SQL}
+  WHEN 'audio' THEN ${AUDIO_APPROVED_SQL}
+  WHEN 'text_and_audio' THEN (${TEXT_VALIDATED_SQL} AND ${AUDIO_APPROVED_SQL})
+  ELSE ${TEXT_VALIDATED_SQL}
+END)`)
 
 /**
  * AQU-1969: attach a Validate assignment's own-approval progress to the rows
@@ -1134,9 +1123,10 @@ export async function getAssignmentsGivenBy(
 export interface MyOrgAssignment extends MyAssignment {
   projectName: string
   /**
-   * Media redesign slice 2: what the assignment's language delivers, so the
-   * inbox's link lands on the first line still lacking what that language
-   * owes. Null when nobody has chosen (counts as Text).
+   * Media redesign slice 2: what the assignment's file delivers (its own over
+   * its language's, question 276), so the inbox's link lands on the first line
+   * still lacking what that file owes. Null when nobody has chosen (counts as
+   * Text).
    */
   laneDelivers: LaneDelivers | null
 }
@@ -1164,7 +1154,12 @@ export async function getMyAssignmentsAcrossOrg(
             ${CELLS_TOTAL_SUBQUERY} AS cells_total, a.created_at AS created_at,
             ${CELLS_DONE_SUBQUERY} AS cells_done,
             a.kind AS kind,
-            ln.delivers AS lane_delivers,
+            -- Question 276: what the landing FILE delivers (its own over the
+            -- language's), so the link lands on the line that file still owes.
+            ${fileDeliversSql(`(SELECT lf.meta FROM files lf
+               WHERE lf.project_id = a.project_id
+                 AND lf.id = (SELECT ac.file_id FROM ${ASSIGNMENT_MEMBER_CELLS_SQL} ac
+                               WHERE ac.assignment_id = a.assignment_id LIMIT 1))`, "ln.delivers")} AS lane_delivers,
             (SELECT ac.file_id FROM ${ASSIGNMENT_MEMBER_CELLS_SQL} ac
               WHERE ac.assignment_id = a.assignment_id LIMIT 1) AS file_id,
             (SELECT f.name FROM ${ASSIGNMENT_MEMBER_CELLS_SQL} ac

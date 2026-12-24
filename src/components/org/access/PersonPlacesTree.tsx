@@ -108,9 +108,9 @@ function NoAccessBucket({ data, onGiveAt }: { data: PersonAccessPayload; onGiveA
           type="button"
           aria-expanded={open}
           data-testid="no-access-toggle"
-          className="flex w-full min-w-0 items-start gap-2 px-3 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex w-full min-w-0 items-start gap-2 px-3 py-2 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Chevron className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <Chevron className="mt-0.5 size-4 shrink-0 text-muted-foreground rtl:-scale-x-100" aria-hidden />
           <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
           <span className="flex min-w-0 flex-col">
             <span className="font-medium">{t("org.access.person.noAccessTitle")}</span>
@@ -134,7 +134,7 @@ function NoAccessBucket({ data, onGiveAt }: { data: PersonAccessPayload; onGiveA
               <li key={placeParam(scope)} data-testid="no-access-place" data-place={placeParam(scope)} className="group flex min-w-0 items-center gap-2 px-3 py-1.5 text-sm hover:bg-accent/50">
                 {onGiveAt ? (
                   <>
-                    <button type="button" aria-label={label} onClick={() => onGiveAt(scope)} className="min-w-0 flex-1 text-left outline-none focus-visible:underline">
+                    <button type="button" aria-label={label} onClick={() => onGiveAt(scope)} className="min-w-0 flex-1 text-start outline-none focus-visible:underline">
                       {body}
                     </button>
                     <Button

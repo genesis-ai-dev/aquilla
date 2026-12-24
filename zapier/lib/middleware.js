@@ -27,6 +27,8 @@ const errorBody = (response) => {
 const errorMessage = (response) =>
   String(errorBody(response).message || response.content || `HTTP ${response.status}`);
 
+const errorDetails = (response) => errorBody(response).details || {};
+
 const errorCode = (response) => String(errorBody(response).code || 'error');
 
 // An expired, revoked or unknown token. The API answers 401, or 403 permission_denied
@@ -60,4 +62,4 @@ const handleErrors = (response, z) => {
   return response;
 };
 
-module.exports = { isAquillaUrl, addBearerHeader, handleErrors, errorMessage, errorCode };
+module.exports = { isAquillaUrl, addBearerHeader, handleErrors, errorMessage, errorCode, errorDetails };

@@ -110,7 +110,7 @@ const cue = {
 
 type ReadAloudFor = ComponentProps<typeof AudioRecordingModal>["readAloudFor"]
 
-function renderModal(readAloudFor?: ReadAloudFor) {
+function renderModal(readAloudFor?: ReadAloudFor, onGenerate?: ComponentProps<typeof AudioRecordingModal>["onGenerate"]) {
   renderWithTooltips(
     <AudioRecordingModal
       open
@@ -120,6 +120,7 @@ function renderModal(readAloudFor?: ReadAloudFor) {
       username="sam"
       onActiveCellChange={() => {}}
       readAloudFor={readAloudFor}
+      onGenerate={onGenerate}
       onClose={() => {}}
     />,
   )
@@ -299,6 +300,32 @@ describe("who is speaking, and whether the camera is on them", () => {
   })
 })
 
+// The first line opened used to keep its full size: the dialog's content mounts
+// after `open` turns true, so the fit ran with nothing to measure and never
+// ran again, and the end of a long verse was cut off with no sign of it.
+describe("a line too long for five lines at full size", () => {
+  beforeEach(() => localStorage.clear())
+
+  it("is made smaller until it fits as soon as the recorder opens", () => {
+    const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+      // Six lines at 26px, five from 22px down.
+      return this.dataset.testid === "rec-read-aloud"
+        ? parseFloat(this.style.lineHeight) * (parseFloat(this.style.fontSize) > 22 ? 6 : 5)
+        : 0
+    })
+    // A tall window: the room is the full five lines from the start, as on a
+    // laptop, so nothing else sets off a second fit.
+    const room = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800)
+    try {
+      renderModal(() => ({ text: "Come! Let us cast lots to find out who is responsible for this calamity." }))
+      expect(screen.getByTestId("rec-read-aloud").style.fontSize).toBe("22px")
+    } finally {
+      height.mockRestore()
+      room.mockRestore()
+    }
+  })
+})
+
 // Media redesign slice 2 (gap 8, P2.3): an Audio language has no translation,
 // so the performer reads the source and the recorder never says "not translated".
 describe("what the performer reads in an Audio language", () => {
@@ -400,5 +427,35 @@ describe("the edit-text pencil", () => {
     renderModal(() => ({ text: "Paie-moi" }))
     expect(screen.getByTestId("rec-read-aloud")).toHaveTextContent("Paie-moi")
     expect(screen.queryByTestId("rec-edit-text")).toBeNull()
+  })
+})
+
+// COMEANDSEE batch 2 (board 81 A/B): the window on a line paired with a
+// reference — the same on every file.
+describe("on a line with a reference", () => {
+  beforeEach(() => localStorage.clear())
+
+  it("says when the line's own words were pulled from a reference, then trimmed (M6)", () => {
+    renderModal(() => ({ text: "لا أريدك أن توقظ الآخرين.", origin: "trimmed" }))
+    expect(screen.getByTestId("rec-text-origin")).toHaveTextContent("pulled from a reference, then trimmed")
+  })
+
+  it("adds no note for a paired line's words", () => {
+    renderModal(() => ({ text: "يا معلّم؟" }))
+    expect(screen.queryByTestId("rec-text-origin")).toBeNull()
+  })
+
+  it("offers Generate with the line's voice, reading the words shown (D6)", () => {
+    const onGenerate = vi.fn(async () => true)
+    renderModal(() => ({ text: "يا معلّم؟", generateVoice: "Hadi" }), onGenerate)
+    const button = screen.getByTestId("rec-generate")
+    expect(button).toHaveTextContent("Generate with Hadi")
+    fireEvent.click(button)
+    expect(onGenerate).toHaveBeenCalledWith("cue-1", "يا معلّم؟")
+  })
+
+  it("offers no Generate on a line with nothing to read", () => {
+    renderModal(() => ({ text: "", generateVoice: "Hadi" }), vi.fn(async () => true))
+    expect(screen.queryByTestId("rec-generate")).toBeNull()
   })
 })

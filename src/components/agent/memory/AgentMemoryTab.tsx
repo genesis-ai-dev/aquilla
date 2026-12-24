@@ -58,6 +58,7 @@ import {
 } from "@/lib/agent/memory-api"
 import { ApprovedMemoryList } from "./ApprovedMemoryList"
 import { ProposedMemoryList } from "./ProposedMemoryList"
+import { errorText } from "@/lib/errors/user-error"
 
 interface SupersedePrompt {
   memory: AgentMemory
@@ -109,10 +110,10 @@ export default function AgentMemoryTab({ projectId, roleLevel }: AgentMemoryTabP
       setMemories(withPendingVerdicts(await listAgentMemories(jwt, projectId)))
       setState("loaded")
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load agent memory.")
+      setError(errorText(err))
       setState("error")
     }
-  }, [jwt, projectId, withPendingVerdicts])
+  }, [jwt, projectId, withPendingVerdicts, t])
 
   useEffect(() => {
     void load()
@@ -183,11 +184,11 @@ export default function AgentMemoryTab({ projectId, roleLevel }: AgentMemoryTabP
             setSupersedePrompt({ memory: original, path: err.path ?? original.path, existingId: err.existingId })
             return
           }
-          setError(err instanceof Error ? err.message : "Failed to review memory.")
+          setError(errorText(err))
         }
       })
     },
-    [jwt, projectId, withBusyMemory],
+    [jwt, projectId, withBusyMemory, t],
   )
 
   const confirmSupersede = useCallback(() => {
@@ -199,11 +200,11 @@ export default function AgentMemoryTab({ projectId, roleLevel }: AgentMemoryTabP
 
   const editMemory = useCallback(
     async (memory: AgentMemory, content: string) => {
-      if (!jwt) throw new Error("Not signed in.")
+      if (!jwt) throw new Error(t("audio.error.notSignedIn"))
       const updated = await editAgentMemory(jwt, projectId, memory.id, content)
       setMemories((cur) => cur.map((m) => (m.id === updated.id ? updated : m)))
     },
-    [jwt, projectId],
+    [jwt, projectId, t],
   )
 
   if (!jwt) {

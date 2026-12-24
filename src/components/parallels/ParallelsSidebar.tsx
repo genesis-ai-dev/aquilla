@@ -17,6 +17,7 @@ import type { ParallelMatch } from "@/lib/sync/parallels-read"
 import { useParallelsTranslatedOnly, writeParallelsTranslatedOnly } from "@/lib/parallels/open-state"
 import {
   comparableTranslation,
+  isNearCopy,
   parallelRefLabel,
   similarityPercent,
   splitParallels,
@@ -29,6 +30,7 @@ import {
 } from "@/lib/parallels/parallels-store"
 import { ParallelDiff } from "./ParallelDiff"
 import { SharedWords } from "./SharedWords"
+import { UbsParallelsCredit } from "./UbsParallelsCredit"
 
 export interface ParallelsSidebarProps {
   onClose: () => void
@@ -66,7 +68,7 @@ export function ParallelsSidebar({
       className={cn("hidden sm:flex", className)}
       resizeLabel={t("parallels.resize")}
     >
-      <div className="flex h-full w-full flex-col border-l bg-card text-sm" data-testid="parallels-panel">
+      <div className="flex h-full w-full flex-col border-s bg-card text-sm" data-testid="parallels-panel">
         <div className="flex items-center justify-between border-b p-2">
           <div className="flex min-w-0 items-center gap-1.5 font-medium">
             <ArrowLeftRight className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -121,19 +123,24 @@ export function ParallelsSidebar({
               {parallels.map((match) => {
                 const ref = parallelRefLabel(match, fileNameFor, t("parallels.elsewhere"))
                 const translated = comparableTranslation(match.targetText) !== ""
-                const canUse = translated && active.writable
+                const copy = isNearCopy(match)
+                const canUse = copy && translated && active.writable
                   && comparableTranslation(active.target) !== comparableTranslation(match.targetText)
                 return (
                   <div key={`${match.fileId}:${match.cellId}`} className="px-3 py-3" data-testid="parallel-card">
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate font-medium">{ref}</span>
-                      <span className="shrink-0 rounded border border-emerald-600/60 px-1.5 py-0.5 text-[11px] leading-none text-emerald-700 dark:text-emerald-400">
-                        {t("parallels.match", { percent: similarityPercent(match.similarity) })}
-                      </span>
+                      {copy && (
+                        <span className="shrink-0 rounded border border-emerald-600/60 px-1.5 py-0.5 text-[11px] leading-none text-emerald-700 dark:text-emerald-400">
+                          {t("parallels.match", { percent: similarityPercent(match.similarity) })}
+                        </span>
+                      )}
                     </div>
                     <div className="mt-2 text-[11px] text-muted-foreground/80">{t("editor.column.source")}</div>
                     <p className="text-muted-foreground">
-                      <ParallelDiff text={match.sourceText} against={active.source} />
+                      {copy
+                        ? <ParallelDiff text={match.sourceText} against={active.source} />
+                        : <SharedWords text={match.sourceText} spans={match.sharedSpans ?? []} />}
                     </p>
                     <div className="mt-2 text-[11px] text-muted-foreground/80">{t("editor.column.target")}</div>
                     {translated ? (
@@ -165,6 +172,12 @@ export function ParallelsSidebar({
                   </div>
                 )
               })}
+              {parallels.some((match) => match.listed) && <UbsParallelsCredit />}
+              {parallels.length > 0 && similar.length > 0 && (
+                <h3 className="px-3 pt-3 pb-1 text-xs font-semibold text-muted-foreground">
+                  {t("parallels.section.similar")}
+                </h3>
+              )}
               {similar.map((match) => {
                 const translated = comparableTranslation(match.targetText) !== ""
                 return (

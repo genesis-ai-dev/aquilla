@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, Play, RotateCcw, Square } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
@@ -43,6 +44,7 @@ import {
 import type { VoiceBlocker } from "@/lib/audio/voice-usable"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { LineDelivery, Voice } from "@/lib/parsers/types"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface MakeSpeechLine {
   cellId: string
@@ -111,6 +113,7 @@ export function MakeSpeechPanel({
   projectId, voices, lines, selectedCellIds, picked, actions, onSaveDelivery, onLineState, blockerOf, projectModelId, onBack,
 }: MakeSpeechPanelProps) {
   const t = useT()
+  const format = useFormat()
   const { locale } = useI18n()
   const [recipe, setRecipe] = useState<MakeSpeechRecipe>(() => loadMakeSpeechRecipe(projectId))
   const update = (patch: Partial<MakeSpeechRecipe>) => setRecipe((cur) => {
@@ -224,7 +227,7 @@ export function MakeSpeechPanel({
           try {
             await actions.saveText(cellId, text.trim())
           } catch (e) {
-            setLine(cellId, { kind: "failed", step: "translate", reason: e instanceof Error ? e.message : String(e) })
+            setLine(cellId, { kind: "failed", step: "translate", reason: errorText(e) })
           }
         }
       }
@@ -243,7 +246,7 @@ export function MakeSpeechPanel({
     <div ref={panelRef} className="flex h-full min-h-0 flex-col overflow-y-auto overflow-x-hidden" data-testid="make-speech-panel" data-showcase="voice.make-speech">
       <div className="flex items-center gap-2 border-b p-3">
         <Button type="button" variant="outline" size="icon-sm" aria-label={t("audio.inspector.backToVoices")} onClick={onBack}>
-          <ArrowLeft />
+          <ArrowLeft className="rtl:-scale-x-100" />
         </Button>
         <h2 className="text-sm font-semibold">{t("audio.makeSpeech.title")}</h2>
       </div>
@@ -337,7 +340,7 @@ export function MakeSpeechPanel({
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-medium">{t("audio.elevenLabs.speed")}</span>
                   <span className="flex items-center gap-1 tabular-nums text-muted-foreground">
-                    {speed == null ? t("audio.makeSpeech.speedOwn") : `${speed.toFixed(2)}×`}
+                    {speed == null ? t("audio.makeSpeech.speedOwn") : `${format.number(speed, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}×`}
                     {speed != null && (
                       <button
                         type="button" disabled={running} aria-label={t("audio.makeSpeech.speedReset")}

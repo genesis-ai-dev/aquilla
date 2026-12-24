@@ -11,7 +11,7 @@ import { X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useI18n } from "@/lib/i18n/I18nProvider"
 
 export interface CellExpansionTab {
   value: string
@@ -49,7 +49,7 @@ interface Props {
 export function CellExpansion({
   open, tab, onTabChange, tabs, onClose, className, presentation = "inline",
 }: Props) {
-  const t = useT()
+  const { t, dir } = useI18n()
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const activeTab = tabs.find((t) => t.value === tab && !t.disabled)
     ?? tabs.find((t) => !t.disabled)
@@ -66,8 +66,10 @@ export function CellExpansion({
     const currentValue = focusedValue ?? renderedTab
     const currentIndex = Math.max(0, enabledTabs.findIndex((t) => t.value === currentValue))
     let nextIndex: number | null = null
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") nextIndex = (currentIndex + 1) % enabledTabs.length
-    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") nextIndex = (currentIndex - 1 + enabledTabs.length) % enabledTabs.length
+    const forwardKey = dir === "rtl" ? "ArrowLeft" : "ArrowRight"
+    const backKey = dir === "rtl" ? "ArrowRight" : "ArrowLeft"
+    if (e.key === forwardKey || e.key === "ArrowDown") nextIndex = (currentIndex + 1) % enabledTabs.length
+    else if (e.key === backKey || e.key === "ArrowUp") nextIndex = (currentIndex - 1 + enabledTabs.length) % enabledTabs.length
     else if (e.key === "Home") nextIndex = 0
     else if (e.key === "End") nextIndex = enabledTabs.length - 1
     if (nextIndex == null) return

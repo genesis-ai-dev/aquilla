@@ -28,6 +28,7 @@ import { UserChip } from "@/components/UserChip"
 import { formatDateTime } from "@/lib/i18n/format"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useProjectMembers } from "@/hooks/useProjectMembers"
+import { changesetHeadline } from "@/lib/agent/approval-headline"
 import type { ChangesetItem } from "@/lib/agent/run-state"
 import {
   approveChangeset,
@@ -101,13 +102,13 @@ export function LiveChangesetCard({
           message:
             err instanceof ChangesetApiError
               ? err.message
-              : "Couldn't reach the server. Check your connection and try again.",
+              : t("auth.join.networkError"),
         })
       })
     return () => {
       cancelled = true
     }
-  }, [jwt, item.changesetId, reloadNonce])
+  }, [jwt, item.changesetId, reloadNonce, t])
 
   const approval = load.phase === "loaded" ? load.data : null
   const testimony = useMemo(() => testimonyEntriesFor(item, approval), [item, approval])
@@ -157,7 +158,7 @@ export function LiveChangesetCard({
         setOfferRefresh(err.status === 409 || err.status === 428)
         if (err.code === "plan_stale") setStatus("stale")
       } else {
-        setActionError("Couldn't reach the server. Check your connection and try again.")
+        setActionError(t("auth.join.networkError"))
       }
     } finally {
       setCommitting(false)
@@ -176,7 +177,7 @@ export function LiveChangesetCard({
         setActionError(err.message)
         setOfferRefresh(err.status === 409)
       } else {
-        setActionError("Couldn't reach the server. Check your connection and try again.")
+        setActionError(t("auth.join.networkError"))
       }
     } finally {
       setCommitting(false)
@@ -217,7 +218,7 @@ export function LiveChangesetCard({
     >
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         <FileDiff className="h-3.5 w-3.5 shrink-0 text-sky-500" />
-        <span className="min-w-0 flex-1 truncate font-medium">{item.summary}</span>
+        <span className="min-w-0 flex-1 truncate font-medium">{changesetHeadline(t, approval?.summary) ?? item.summary}</span>
         <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
           {t("common.cellCount", { count: item.cellCount })}
         </Badge>

@@ -15,6 +15,7 @@
 import { EqualApproximately } from "lucide-react"
 import { useId, useState } from "react"
 import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
+import { takeDisplayName } from "@/lib/audio/take-groups"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { raiseShortfallDb, takeGain } from "@/lib/audio/take-gain"
 import { formatOwnVolume } from "@/lib/audio/track-volume"
@@ -61,7 +62,7 @@ export function StationEvenLine({ host, take, target, ownDb, editable }: {
     try {
       if (host.clearEvenOutTake) {
         await host.clearEvenOutTake(target.cellId, target.audioId, {
-          take: take.att.label ?? t("audio.takesStrip.takeFallback"),
+          take: takeDisplayName(take.att.label, t) ?? t("audio.takesStrip.takeFallback"),
           line: host.lineName(target.cellId),
           volume,
         })

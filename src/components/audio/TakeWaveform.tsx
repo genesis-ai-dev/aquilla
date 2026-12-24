@@ -25,7 +25,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { AlertCircle, CloudDownload, CloudOff, Download, RotateCw } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import { useT } from "@/lib/i18n/I18nProvider"
-import { MISSING_AUDIO_MESSAGE } from "@/lib/audio/play-queue"
 import { WAVEFORM_BINS, autoLoadsPeaks } from "@/lib/audio/peaks-loader"
 import {
   formatTrimTime,
@@ -242,7 +241,7 @@ export function TakeWaveform({
     </span>
   ) : peaksState === "missing" ? (
     missingAction ?? (
-      <span role="status" className="text-[10px] font-medium text-muted-foreground">{MISSING_AUDIO_MESSAGE}</span>
+      <span role="status" className="text-[10px] font-medium text-muted-foreground">{t("audio.error.clipMissing")}</span>
     )
   ) : peaksState === "error" ? (
     <button

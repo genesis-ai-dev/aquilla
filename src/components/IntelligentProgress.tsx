@@ -100,12 +100,12 @@ export function IntelligentProgress({
       data-phase={frame.phase}
     >
       <div
-        className="absolute inset-y-0 left-0 w-full origin-left rounded-full bg-violet-400/50"
+        className="absolute inset-y-0 left-0 w-full origin-left rtl:origin-right rounded-full bg-violet-400/50"
         style={{ transform: `scaleX(${frame.first})`, transition: transition(frame.phase === "first" ? FIRST_MS : FINISH_MS) }}
       />
       <div
         className={cn(
-          "absolute inset-y-0 left-0 w-full origin-left rounded-full bg-violet-600",
+          "absolute inset-y-0 left-0 w-full origin-left rtl:origin-right rounded-full bg-violet-600",
           holding && !reduced && "animate-pulse",
         )}
         style={{ transform: `scaleX(${frame.second})`, transition: transition(frame.phase === "second" ? SECOND_MS : FINISH_MS) }}

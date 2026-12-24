@@ -113,7 +113,7 @@ export function RepetitionValidatedDialog({
                   <li key={row.cellId}>
                     <button
                       type="button"
-                      className="flex w-full flex-col items-start gap-0.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent/40"
+                      className="flex w-full flex-col items-start gap-0.5 rounded-lg px-2 py-1.5 text-start transition-colors hover:bg-accent/40"
                       onClick={() => exit(() => onGoToRow(row.cellId))}
                     >
                       <span className="flex items-baseline gap-2 text-xs text-muted-foreground">
@@ -136,7 +136,7 @@ export function RepetitionValidatedDialog({
           {report.viaMemory && !asked && (
             <Button
               variant="ghost"
-              className="sm:mr-auto"
+              className="sm:me-auto"
               onClick={() => { setAsked(true); onAskEachTime() }}
             >
               {t("editor.repetition.askEachTime")}

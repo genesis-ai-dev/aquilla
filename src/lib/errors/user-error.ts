@@ -10,9 +10,12 @@
 // can't call useT(); it uses the standalone `t()` instead — see AQU-832.
 
 import { formatDenialScope } from "../access/scope-path"
-import { t, tIfLocalized } from "../i18n/standalone"
+import { DEFAULT_LOCALE } from "../i18n/locales"
+import { activeLocale, t, tIfLocalized } from "../i18n/standalone"
 import type { MessageKey } from "../i18n/messages/en"
 import { resolveRoleName } from "../frontier/roles"
+import { isNetworkFailureMessage } from "../net/online"
+import { KeyedError, LocalizedError } from "./localized-error"
 
 /**
  * AQU-1821: the closed vocabulary of nouns an error sentence may name.
@@ -260,6 +263,7 @@ export function roleRequiredMessage(raw: string): string | null {
  */
 export function isNetworkFailure(err: unknown): boolean {
   if (!(err instanceof Error)) return false
+  if (isNetworkFailureMessage(err.message)) return true
   const m = err.message.toLowerCase()
   return (
     m.includes("failed to fetch") ||
@@ -272,9 +276,10 @@ export function isNetworkFailure(err: unknown): boolean {
 }
 
 /**
- * Convert any caught error into a UserFacingError. Network failures map to the
- * offline message; HTTP-status errors (thrown by our fetch helpers) are parsed
- * by status; everything else falls through to "unknown".
+ * Convert any caught error into a UserFacingError. An error that carries its
+ * own words for the reader keeps them; network failures map to the offline
+ * message; HTTP-status errors (thrown by our fetch helpers) are parsed by
+ * status; everything else falls through to "unknown".
  *
  * @param err     The raw caught value.
  * @param context Optional `ERROR_CONTEXT_NOUNS` key naming what was being
@@ -282,6 +287,33 @@ export function isNetworkFailure(err: unknown): boolean {
  *                word; see AQU-1821.
  */
 export function toUserFacingError(err: unknown, context?: ErrorContext): UserFacingError {
+  return mapError(err, context) ?? {
+    message: t("error.network.genericFailure"),
+    raw: err instanceof Error ? err.message : String(err),
+    category: "unknown",
+  }
+}
+
+/** `toUserFacingError`, or null when nothing better than a fallback is known. */
+function mapError(err: unknown, context?: ErrorContext): UserFacingError | null {
+  if (err instanceof UserError) {
+    return { message: err.message, raw: err.raw, category: err.category, status: err.status }
+  }
+  if (err instanceof LocalizedError && err.message) {
+    return { message: err.message, raw: err.message, category: "unknown" }
+  }
+  // Read by property, so an error class of its own can carry a key too.
+  const keyed = err as Partial<KeyedError> | null | undefined
+  if (err instanceof Error && keyed?.messageKey) {
+    // English readers see the thrown sentence, which can name more detail.
+    const message = readsEnglish() ? err.message : t(keyed.messageKey, keyed.messageVars)
+    return { message, raw: err.message, category: "unknown" }
+  }
+
+  if (err instanceof Error && (err.name === "RequestTimeoutError" || err.name === "TimeoutError")) {
+    return { message: t("auth.join.networkError"), raw: err.message, category: "server-error" }
+  }
+
   if (isNetworkFailure(err)) {
     const raw = err instanceof Error ? err.message : String(err)
     return {
@@ -291,24 +323,47 @@ export function toUserFacingError(err: unknown, context?: ErrorContext): UserFac
     }
   }
 
-  if (err instanceof UserError) {
-    return { message: err.message, raw: err.raw, category: err.category, status: err.status }
+  if (!(err instanceof Error)) return null
+  // Parse "... failed: HTTP 403 — <body>" patterns emitted by our fetch helpers.
+  const match = err.message.match(/HTTP (\d{3})(?:\s*[—-]\s*(.*))?$/s)
+  if (match) {
+    const status = parseInt(match[1], 10)
+    const body = (match[2] ?? "").trim()
+    return messageForStatus(status, body || err.message, context)
   }
-
-  if (err instanceof Error) {
-    // Parse "... failed: HTTP 403 — <body>" patterns emitted by our fetch helpers.
-    const match = err.message.match(/HTTP (\d{3})(?:\s*[—-]\s*(.*))?$/s)
-    if (match) {
-      const status = parseInt(match[1], 10)
-      const body = (match[2] ?? "").trim()
-      return messageForStatus(status, body || err.message, context)
-    }
-    // Raw message that isn't an HTTP pattern — pass through as-is.
-    return { message: err.message, raw: err.message, category: "unknown" }
+  // Text someone wrote in English: right for a reader of English, and for
+  // nobody else (AQU-3025).
+  if (readsEnglish()) {
+    return err.message ? { message: err.message, raw: err.message, category: "unknown" } : null
   }
+  const status = (err as { status?: unknown }).status
+  return typeof status === "number" && status >= 400 ? messageForStatus(status, err.message, context) : null
+}
 
-  const raw = String(err)
-  return { message: t("error.network.genericFailure"), raw, category: "unknown" }
+function readsEnglish(): boolean {
+  return activeLocale() === DEFAULT_LOCALE
+}
+
+/**
+ * AQU-3025: the one way to put a caught error on screen. Known failures (a
+ * refused or failed request, no connection, an error that carries its own
+ * translated words) say what happened. Anything else shows `fallback`, which
+ * the caller has already translated. Whenever the words shown are not the
+ * error's own, the error goes to the console for whoever is debugging. Only
+ * someone using Aquilla in English is shown an unrecognised message as thrown.
+ */
+export function errorText(err: unknown, fallback?: string): string {
+  const mapped = mapError(err)
+  // A bare 400 or an odd status says less than the caller's own sentence.
+  const vague = mapped !== null && mapped.category === "unknown" && mapped.status !== undefined && !(err instanceof UserError)
+  if (mapped && !(vague && fallback)) {
+    // The offline sentence promises a later sync, which is only true of edits.
+    const text = mapped.category === "offline" ? t("auth.join.networkError") : mapped.message
+    if (!(err instanceof Error) || text !== err.message || err.cause !== undefined) console.warn("[error]", err)
+    return text
+  }
+  console.warn("[error]", err)
+  return fallback ?? toUserFacingError(err).message
 }
 
 /**

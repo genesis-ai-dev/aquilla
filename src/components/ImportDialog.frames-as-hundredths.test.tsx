@@ -92,16 +92,16 @@ describe("Upload files: times written as frame numbers in hundredths (AQU-2197)"
   })
 
   it("the parse flags their kind of file (sanity)", () => {
-    expect(parseTextFormat({ fileType: "vtt", text: VTT, name: "x.vtt" })[0].framesAsHundredths?.suggested).toBe("24")
+    expect(parseTextFormat({ fileType: "vtt", text: VTT, name: "x.vtt" })[0].framesAsHundredths?.suggested).toBe("23.976")
   })
 
-  it("a new file: warns in the preview and imports the times converted at 24", async () => {
+  it("a new file: warns in the preview and imports the times converted at 23.976", async () => {
     render(<ImportDialog {...baseProps} />)
     await drop()
     expect(await screen.findByTestId("frames-as-hundredths")).toBeInTheDocument()
     await confirm()
     await waitFor(() => expect(importFile).toHaveBeenCalledOnce())
-    expect(sampleStartWritten()).toBeCloseTo(SAMPLE_CUE.startAt24, 6)
+    expect(sampleStartWritten()).toBeCloseTo(SAMPLE_CUE.startAt23976, 6)
   })
 
   it("Update existing: the re-import gets the same warning and writes the converted times", async () => {
@@ -116,7 +116,7 @@ describe("Upload files: times written as frame numbers in hundredths (AQU-2197)"
     await confirm()
     await waitFor(() => expect(importFile).toHaveBeenCalledOnce())
     expect(vi.mocked(importFile).mock.calls[0][1].reimportFileIds?.get("ep101.vtt")).toBe("existing-101")
-    expect(sampleStartWritten()).toBeCloseTo(SAMPLE_CUE.startAt24, 6)
+    expect(sampleStartWritten()).toBeCloseTo(SAMPLE_CUE.startAt23976, 6)
   })
 
   it("Update existing, into a file with a linked film: converts at the film's own rate", async () => {
@@ -169,7 +169,7 @@ describe("Upload files: times written as frame numbers in hundredths (AQU-2197)"
     render(<ImportDialog {...baseProps} />)
     await drop()
     expect(await screen.findByTestId("frames-as-hundredths-rate-source"))
-      .toHaveTextContent("Converted at 24 frames a second, from the frame numbers.")
+      .toHaveTextContent("Converted at 23.976 frames a second, from the frame numbers.")
   })
 
   it("keeping the times writes them as delivered", async () => {

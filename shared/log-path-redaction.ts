@@ -102,6 +102,18 @@ export const CREDENTIAL_PATH_SHAPES: readonly CredentialPathShape[] = [
     pattern: new RegExp(`^(${MOUNT}/api/v1/external/uploads/)[^/]+$`),
     replacement: `$1${REDACTED_SEGMENT}`,
   },
+  // [Pen test] API security & data exposure (2026-12-24). Published Bibles
+  // went live in production and development without a shape here: the same
+  // gap as the two above, for the same reason (a regex router).
+  {
+    // /published/:token/(revoke|upgrade|loads|review|notes|api/<path>.json).
+    // The token alone reads the published translation until the link is
+    // revoked. A chapter the link does not hold answers 404, and a first
+    // whole-Bible manifest can take over 5s: both logged the token.
+    name: "published Bible link token",
+    pattern: new RegExp(`^(${MOUNT}/published/)[^/]+((?:/.*)?)$`),
+    replacement: `$1${REDACTED_SEGMENT}$2`,
+  },
 ]
 
 /**

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import type { OrgSummary } from "@/lib/frontier/orgs"
 import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
 import {
@@ -78,7 +78,7 @@ describe("decideOrgFailure", () => {
 
   it("returns the error without a cache, flagging an expired session", () => {
     expect(decideOrgFailure(offline, null, false)).toEqual({
-      kind: "error", message: "Failed to fetch", sessionExpired: false,
+      kind: "error", message: errorText(offline), sessionExpired: false,
     })
     const outcome = decideOrgFailure(new UserError(401, ""), [org(1)], true)
     expect(outcome.kind).toBe("error")

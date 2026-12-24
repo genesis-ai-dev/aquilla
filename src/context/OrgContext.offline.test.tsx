@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react"
 import { render, screen, waitFor, act } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { OrgProvider, useActiveOrg } from "./OrgContext"
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import { readOrgDirectory, rememberOrgDirectory } from "@/lib/offline/org-directory-cache"
 import { CONNECTIVITY_UNKNOWN_WAIT_MS, resetConnectivityWaitForTests } from "@/lib/offline/connectivity-wait"
 import { OFFLINE_CONFIRM_MS } from "@/hooks/useOfflineOrgSync"
@@ -190,7 +190,10 @@ describe("OrgProvider offline fallback (desktop)", () => {
     listMyOrgs.mockRejectedValue(new TypeError("Failed to fetch"))
     fetchAccessibleProjects.mockResolvedValue({ ok: false, reason: "unreachable" })
     renderProvider()
-    await waitFor(() => expect(screen.getByTestId("error").textContent).toBe("Failed to fetch"))
+    // AQU-3025: shown in words, not as thrown.
+    const shown = errorText(new TypeError("Failed to fetch"))
+    expect(shown).not.toBe("Failed to fetch")
+    await waitFor(() => expect(screen.getByTestId("error").textContent).toBe(shown))
     expect(screen.getByTestId("offline").textContent).toBe("no")
   })
 

@@ -12,7 +12,9 @@
 // the way.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, Mic, Pause, Play, Plus, RefreshCw } from "lucide-react"
+import { takeDisplayName } from "@/lib/audio/take-groups"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat, type LocaleFormatters } from "@/lib/i18n/format"
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
 import { Spinner } from "@/components/ui/spinner"
@@ -57,7 +59,8 @@ const KNOBS: readonly { key: Knob; labelKey: MessageKey; min: number; max: numbe
   { key: "similarityBoost", labelKey: "audio.inspector.closeness", min: 0, max: 1 },
 ]
 
-const formatKnob = (key: Knob, v: number) => (key === "speed" ? `${v.toFixed(2)}×` : `${Math.round(v * 100)}%`)
+const formatKnob = (format: LocaleFormatters, key: Knob, v: number) =>
+  key === "speed" ? `${format.number(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}×` : format.percent(v)
 const clock = (ms: number | null | undefined) => {
   const s = Math.max(0, Math.round((ms ?? 0) / 1000))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`
@@ -106,6 +109,7 @@ export function ClipInspector({
   onBack, onSaveSettings, loadTake, onRegenerate, onPickVoice, onTrainFromTake, onAddVoice,
 }: ClipInspectorProps) {
   const t = useT()
+  const format = useFormat()
   const att = cell.attachments?.[audioId]
   const story = useMemo(() => takeStory(cell, audioId, settings), [cell, audioId, settings])
   const lineVoice = resolveCastVoice(settings, cell, cell.ttsSettings?.voiceId)
@@ -223,7 +227,7 @@ export function ClipInspector({
   }
 
   const takeVoice = story.character ?? story.reader
-  const title = att.label?.trim() || t("audio.takesStrip.takeFallback")
+  const title = takeDisplayName(att.label?.trim(), t) || t("audio.takesStrip.takeFallback")
   const otherVoices = voices.filter((v) => v.id !== lineVoice.id)
 
   return (
@@ -297,7 +301,7 @@ export function ClipInspector({
               <div key={knob.key} className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-medium">{t(knob.labelKey)}</span>
-                  <span className="tabular-nums text-muted-foreground">{formatKnob(knob.key, shown[knob.key])}</span>
+                  <span className="tabular-nums text-muted-foreground">{formatKnob(format, knob.key, shown[knob.key])}</span>
                 </div>
                 <Slider
                   min={knob.min} max={knob.max} step={0.05} disabled={!canEdit}
@@ -391,7 +395,7 @@ function BackRow({ onBack, label }: { onBack: () => void; label: string }) {
   return (
     <div className="flex items-center gap-2">
       <Button type="button" variant="outline" size="icon-sm" aria-label={t("audio.inspector.backToVoices")} onClick={onBack}>
-        <ArrowLeft />
+        <ArrowLeft className="rtl:-scale-x-100" />
       </Button>
       <span className="text-xs text-muted-foreground">{label}</span>
     </div>

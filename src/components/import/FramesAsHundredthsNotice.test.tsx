@@ -40,9 +40,9 @@ describe("the rate the fix converts at (AQU-2197)", () => {
   it("without a film: the rate the frame numbers imply, said so", () => {
     render(<Harness cues={FLAGGED} />)
     expect(screen.getByTestId("frames-as-hundredths-rate-source"))
-      .toHaveTextContent("Converted at 24 frames a second, from the frame numbers.")
+      .toHaveTextContent("Converted at 23.976 frames a second, from the frame numbers.")
     expect(screen.getByTestId("frames-as-hundredths-fix")).toHaveAttribute("aria-checked", "true")
-    expect(sampleStart()).toBeCloseTo(SAMPLE_CUE.startAt24, 6)
+    expect(sampleStart()).toBeCloseTo(SAMPLE_CUE.startAt23976, 6)
   })
 
   it("with a linked film: the film's own rate wins, said so", async () => {
@@ -60,8 +60,8 @@ describe("the rate the fix converts at (AQU-2197)", () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch") }))
     render(<Harness cues={FLAGGED} filmUrl={filmUrl()} />)
     await waitFor(() => expect(screen.getByTestId("frames-as-hundredths-rate-source"))
-      .toHaveTextContent("Converted at 24 frames a second, from the frame numbers."))
-    expect(sampleStart()).toBeCloseTo(SAMPLE_CUE.startAt24, 6)
+      .toHaveTextContent("Converted at 23.976 frames a second, from the frame numbers."))
+    expect(sampleStart()).toBeCloseTo(SAMPLE_CUE.startAt23976, 6)
   })
 
   it("a properly timed file never reads its film", () => {

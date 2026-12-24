@@ -22,10 +22,11 @@ export const AGENT_GUIDE_URL = `${DOCS_URL}/automation/using-the-agent/`
 
 const DISMISS_KEY = "aq.agent-guide-dismissed.v1"
 
-export const EXAMPLE_PROMPTS = [
-  "Draft the untranslated cells in this chapter",
-  "Find places where a key term is translated inconsistently",
-]
+/** Each example's button, and the message it puts in the composer. */
+const EXAMPLE_PROMPTS = [
+  { labelKey: "agentWorkspace.draftSuggestion", promptKey: "agent.emptyState.draftPrompt" },
+  { labelKey: "agentWorkspace.checkSuggestion", promptKey: "agent.emptyState.consistencyPrompt" },
+] as const
 
 function readDismissed(): boolean {
   try {
@@ -91,9 +92,9 @@ export function AgentEmptyState({ onPromptSelect, projectId }: AgentEmptyStatePr
       </EmptyHeader>
       <EmptyContent>
         <div className="flex w-full flex-wrap justify-center gap-2">
-          {EXAMPLE_PROMPTS.map((prompt, index) => (
-            <Button key={prompt} type="button" variant="outline" size="sm" onClick={() => onPromptSelect(prompt)}>
-              {t(index === 0 ? "agentWorkspace.draftSuggestion" : "agentWorkspace.checkSuggestion")}
+          {EXAMPLE_PROMPTS.map(({ labelKey, promptKey }) => (
+            <Button key={promptKey} type="button" variant="outline" size="sm" onClick={() => onPromptSelect(t(promptKey))}>
+              {t(labelKey)}
             </Button>
           ))}
         </div>

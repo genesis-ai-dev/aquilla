@@ -1,5 +1,6 @@
 import type { SegmentMedium } from "@/lib/sync/cells-read-types"
 import { semanticSourceText } from "@/lib/semantic-source-text"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 /**
  * Extract human-readable plain text from a stored cell value.
@@ -30,7 +31,7 @@ export function cellTextForDisplay(raw: string | undefined | null): string {
 /** Truncate display text with an ellipsis when it exceeds `maxLen`. */
 export function truncateCellText(text: string, maxLen: number): string {
   if (text.length <= maxLen) return text
-  return text.slice(0, maxLen) + "…"
+  return sliceGraphemes(text, maxLen) + "…"
 }
 
 /** Minimal structural shape — several consumers (completion corpus, discourse

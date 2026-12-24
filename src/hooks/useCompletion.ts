@@ -55,6 +55,7 @@ function dropLaneEntryIfPresent<T>(set: LaneMapSetter<T>, key: string): void {
 }
 import type { CompletionSettings } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
+import type { KnowledgeHint } from "../../db/shared/prompt-blocks"
 import type { ScoredPair } from "@/lib/search/dual-index"
 import { useUserProviderOverride } from "@/lib/store/user-provider-override"
 import { useUserApiKey } from "@/lib/store/user-api-keys"
@@ -220,7 +221,7 @@ export type CommitCompletedCells = (
   drafts: CompletedCellDraft[],
 ) => Promise<CommitCompletedCellsResult>
 
-const PROMPT_VERSION = "translation-draft-v2"
+const PROMPT_VERSION = "translation-draft-v3"
 
 function promptFingerprint(prompt: string): string {
   let hash = 0x811c9dc5
@@ -392,6 +393,9 @@ export function useCompletion(
    *  run keeps the callbacks, and so the id, it started with). Omitted →
    *  complete() falls back to the URL. */
   batchProject?: CompletionBatchProject | null,
+  /** AQU-2022: passages of the project's uploaded documents for the cells one
+   *  prompt drafts. Omitted while the project has not turned that on. */
+  fetchKnowledge?: (sourceTexts: string[]) => Promise<KnowledgeHint[]>,
 ) {
   const batchProjectId = batchProject?.id
   // Read at run start only, so a refreshed project object (new `files`
@@ -507,6 +511,17 @@ export function useCompletion(
     }
   }, [draftContext.precedingTargetCells, getAllCells, search, searchKey])
 
+  /** Never rejects: like the examples, documents help a draft but do not gate it. */
+  const knowledgeFor = useCallback(async (cells: CellData[]): Promise<KnowledgeHint[]> => {
+    if (!fetchKnowledge) return []
+    try {
+      return await fetchKnowledge(cells.map((cell) => effectiveSourceText(cell)))
+    } catch (err) {
+      console.warn("[useCompletion] knowledge retrieval failed:", err)
+      return []
+    }
+  }, [fetchKnowledge])
+
   const draftProvenance = useCallback((
     mode: AiDraftProvenance["mode"],
     approvedExamples: readonly ValidatedPair[],
@@ -596,7 +611,10 @@ export function useCompletion(
     // forever (nothing ever deleted from the errors map).
     dropLaneEntryIfPresent(setErrors, lk(cell.id))
     putLaneEntry(setCompleting, lk(cell.id), "searching")
-    const evidence = opts?.preparedEvidence ?? await prepareSingleEvidence(cell)
+    const [evidence, knowledge] = await Promise.all([
+      opts?.preparedEvidence ?? prepareSingleEvidence(cell),
+      knowledgeFor([cell]),
+    ])
     const { found, approvedExamples, precedingContext } = evidence
     putLaneEntry(setExamples, lk(cell.id), found)
     putLaneEntry(setCompleting, lk(cell.id), "generating")
@@ -635,6 +653,7 @@ export function useCompletion(
         rules,
         ...(styleInstructionsFor && { styleInstructions: styleInstructionsFor(cell) }),
         ...(languageProfile && { languageProfile }),
+        knowledge,
         validatedPairs: approvedExamples,
         exampleFormat: effectiveSettings.fewShotExampleFormat,
         instructions,
@@ -808,7 +827,7 @@ export function useCompletion(
       putLaneEntry(setErrors, lk(cell.id), err instanceof Error ? err.message : "Failed")
       return false
     }
-  }, [effectiveSettings, isConfigured, isAvailable, sourceLanguage, targetLanguage, session, provider, modelName, commitCompletedCell, rules, styleInstructionsFor, instructions, draftProvenance, prepareSingleEvidence, lk, recordModelCall, languageProfile, analytics, batchProjectId])
+  }, [effectiveSettings, isConfigured, isAvailable, sourceLanguage, targetLanguage, session, provider, modelName, commitCompletedCell, rules, styleInstructionsFor, instructions, draftProvenance, prepareSingleEvidence, lk, recordModelCall, languageProfile, analytics, batchProjectId, knowledgeFor])
 
   // Move an existing translation into the source cell's style runs. The model
   // does not rewrite the words; a placement that would change them is refused.
@@ -1104,6 +1123,7 @@ export function useCompletion(
         })
         for (const c of chunk) putLaneEntry(setCompleting, lk(c.id), "searching")
         const concatenated = chunk.map((c) => effectiveSourceText(c)).join(" ")
+        const knowledgeRequest = knowledgeFor(chunk)
         let passages: PassageHit[] = []
         try {
           passages = await settleWithin(
@@ -1114,6 +1134,7 @@ export function useCompletion(
         } catch (err) {
           console.warn("[useCompletion] passage retrieval failed:", err)
         }
+        const knowledge = await knowledgeRequest
         noteBatchCompletionActivity(runId)
 
         // If we were superseded while awaiting searchPassages, bail out cleanly.
@@ -1221,6 +1242,7 @@ export function useCompletion(
           ...(styleInstructionsFor && {
             styleInstructions: unionStyleInstructions(chunk, styleInstructionsFor),
           }),
+          knowledge,
           validatedPairs: batchApprovedExamples,
           exampleFormat: effectiveSettings.fewShotExampleFormat,
           instructions,
@@ -1587,7 +1609,7 @@ export function useCompletion(
       finishBatchCompletion(runId, runError !== undefined ? { error: runError } : {})
       memMark(`completeBatch.end(${cells.length}c)`)
     }
-  }, [effectiveSettings, isConfigured, isAvailable, sourceLanguage, targetLanguage, searchPassages, session, provider, modelName, completeSingle, commitCompletedCell, commitCompletedCells, rules, styleInstructionsFor, getAllCells, instructions, draftContext, draftProvenance, lk, recordModelCall, languageProfile, analytics, batchProjectId])
+  }, [effectiveSettings, isConfigured, isAvailable, sourceLanguage, targetLanguage, searchPassages, session, provider, modelName, completeSingle, commitCompletedCell, commitCompletedCells, rules, styleInstructionsFor, getAllCells, instructions, draftContext, draftProvenance, lk, recordModelCall, languageProfile, analytics, batchProjectId, knowledgeFor])
 
   // AQU-2654: "retry the remainder" / "resume" run through the driver of the
   // workspace that is mounted NOW. The status surface only knows cell ids; the
@@ -1662,6 +1684,7 @@ export function useCompletion(
       const concatenated = draftCells.map((c) => effectiveSourceText(c)).join(" ")
 
       // Retrieve passage examples for the paragraph's source text.
+      const knowledgeRequest = knowledgeFor(draftCells)
       let passages: import("./useSearchIndex").PassageHit[] = []
       try {
         passages = await searchPassages(concatenated, 3, 2)
@@ -1718,6 +1741,7 @@ export function useCompletion(
           }
         }),
         examples: [],
+        knowledge: await knowledgeRequest,
         validatedPairs: approvedExamples,
         rules,
         ...(languageProfile && { languageProfile }),
@@ -1910,7 +1934,7 @@ export function useCompletion(
         putLaneEntry(setErrors, lk(c.id), msg)
       }
     }
-  }, [effectiveSettings, isConfigured, isAvailable, sourceLanguage, targetLanguage, searchPassages, session, provider, modelName, commitCompletedCell, rules, styleInstructionsFor, getAllCells, instructions, draftContext, draftProvenance, lk, recordModelCall, languageProfile, analytics, batchProjectId])
+  }, [effectiveSettings, isConfigured, isAvailable, sourceLanguage, targetLanguage, searchPassages, session, provider, modelName, commitCompletedCell, rules, styleInstructionsFor, getAllCells, instructions, draftContext, draftProvenance, lk, recordModelCall, languageProfile, analytics, batchProjectId, knowledgeFor])
 
   /**
    * AQU-913: forget a cell's failure entirely — the visible message AND the

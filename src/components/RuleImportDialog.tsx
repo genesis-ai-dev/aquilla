@@ -36,8 +36,9 @@ import type { RuleSuggestion } from "@/lib/rules/rule-suggester"
 import { isPdfFile, parseDocumentFile } from "@/lib/frontier/parse-document"
 import { MAX_DOCX_BYTES } from "../../shared/docx-limit"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
-import { formatFileSize } from "@/lib/i18n/format"
+import { formatFileSize, useFormat } from "@/lib/i18n/format"
 import { RichMessage } from "@/lib/i18n/RichMessage"
+import { errorText } from "@/lib/errors/user-error"
 
 const ACCEPTED_TEXT_TYPES = [".txt", ".md"]
 const ACCEPTED_MIME = ["text/plain", "text/markdown"]
@@ -76,6 +77,7 @@ type Stage = "idle" | "extracting" | "review"
 export function RuleImportDialog({ completionSettings, onAdd, projectId, open: controlledOpen, onOpenChange }: Props) {
   const t = useT()
   const { locale } = useI18n()
+  const format = useFormat()
   const { session } = useFrontierSession()
   const { available: frontierAvailable } = useFrontierHealth()
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
@@ -152,7 +154,7 @@ export function RuleImportDialog({ completionSettings, onAdd, projectId, open: c
       setDrafts(rules)
       setStage("review")
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("rules.importDialog.extractionFailed"))
+      setError(errorText(err, t("rules.importDialog.extractionFailed")))
       setStage("idle")
     }
   }
@@ -190,7 +192,7 @@ export function RuleImportDialog({ completionSettings, onAdd, projectId, open: c
       // Client-side size cap before upload
       if (!pdf && file.size > MAX_DOCX_BYTES) {
         setError(
-          t("rules.importDialog.binaryFileTooLarge", { size: (file.size / 1024 / 1024).toFixed(1) }),
+          t("rules.importDialog.binaryFileTooLarge", { size: format.number(file.size / 1024 / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }),
         )
         return
       }
@@ -211,7 +213,7 @@ export function RuleImportDialog({ completionSettings, onAdd, projectId, open: c
         })
         .catch((err) => {
           setPdfPage(null)
-          setError(err instanceof Error ? err.message : t("rules.importDialog.couldNotParseFile"))
+          setError(errorText(err, t("rules.importDialog.couldNotParseFile")))
           setStage("idle")
         })
       return
@@ -220,7 +222,7 @@ export function RuleImportDialog({ completionSettings, onAdd, projectId, open: c
     // Plain text / markdown: existing path
     if (file.size > MAX_TEXT_BYTES) {
       setError(
-        t("rules.importDialog.textFileTooLarge", { size: (file.size / 1024).toFixed(0) }),
+        t("rules.importDialog.textFileTooLarge", { size: format.number(file.size / 1024, { maximumFractionDigits: 0 }) }),
       )
       return
     }

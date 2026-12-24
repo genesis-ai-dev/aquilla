@@ -27,17 +27,22 @@ import { ChevronRight, Link2, RefreshCw, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { cn } from "@/lib/utils"
 import { fmtClock } from "./format"
 import type { CueLinkReview, ReviewCandidate, ReviewPair } from "@/lib/timeline/cue-link-review"
 import type { LinkableCue } from "@/lib/timeline/cue-links"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 interface Props {
   review: CueLinkReview | null
   /** The matcher is writing pairings right now. */
   pending?: boolean
   textById: Pick<ReadonlyMap<string, LinkableCue>, "get">
-  cueById: ReadonlyMap<string, LinkableCue>
+  cueById: Pick<ReadonlyMap<string, LinkableCue>, "get">
+  /** COMEANDSEE batch 1 (D4, board 79 C): the heading when the drawer pairs
+   *  two files — "Pairings · 207 · Dub ← 207 · Subtitles". Absent: "Pairings". */
+  title?: string
   onClose(): void
   /**
    * Show this pairing in context: the cue on the timeline, and the subtitle
@@ -60,7 +65,7 @@ interface Props {
 }
 
 const clip = (s: string | undefined, n = 70): string =>
-  !s ? "—" : s.length > n ? `${s.slice(0, n)}…` : s
+  !s ? "—" : s.length > n ? `${sliceGraphemes(s, n)}…` : s
 
 function TimeLabel({ cue }: { cue: LinkableCue | undefined }) {
   if (!cue || typeof cue.startTime !== "number") return null
@@ -83,6 +88,7 @@ function CandidateRow({
   row: ReviewCandidate
 } & Pick<Props, "textById" | "cueById" | "onNavigate" | "onPair" | "onReject">) {
   const t = useT()
+  const format = useFormat()
   const cue = cueById.get(row.cueCellId)
   const text = textById.get(row.textCellId)
   return (
@@ -132,7 +138,7 @@ function CandidateRow({
           {t("editor.timeline.cueLinkNotAPair")}
         </Button>
         <span className="ml-auto font-mono text-[10px] text-muted-foreground">
-          {Math.round(row.similarity * 100)}% · {row.gapSec.toFixed(1)}s
+          {format.percent(row.similarity)} · {format.duration(row.gapSec, "second", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
         </span>
       </div>
     </div>
@@ -205,7 +211,7 @@ function CollapsedGroup({
         className="flex w-full items-center gap-1 py-1 text-left text-muted-foreground hover:text-foreground"
         onClick={() => setOpen((o) => !o)}
       >
-        <ChevronRight className={cn("h-3 w-3", open && "rotate-90")} />
+        <ChevronRight className={cn("h-3 w-3", open ? "rotate-90" : "rtl:rotate-180")} />
         {label(ids.length)}
       </button>
       {open && (
@@ -245,6 +251,7 @@ export function CueLinkDrawer({
   pending = false,
   textById,
   cueById,
+  title,
   onClose,
   onNavigate,
   onNavigateText,
@@ -267,14 +274,14 @@ export function CueLinkDrawer({
     >
       <header className="flex items-center gap-2 border-b border-border px-3 py-2">
         <Link2 className="h-4 w-4 text-violet-600 dark:text-violet-400" />
-        <span className="text-sm font-medium">{t("editor.timeline.cueLinkTitle")}</span>
+        <span data-testid="cue-link-title" title={title} className="min-w-0 truncate text-sm font-medium">{title ?? t("editor.timeline.cueLinkTitle")}</span>
         {pending ? (
-          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+          <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
             <Spinner className="h-3 w-3" /> {t("editor.timeline.cueLinkWorking")}
           </span>
         ) : (
           review && (
-            <span data-testid="cue-link-actionable" className="text-xs text-muted-foreground">
+            <span data-testid="cue-link-actionable" className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
               {review.actionable === 0
                 ? t("editor.timeline.cueLinkNothingToReview")
                 : t("editor.timeline.cueLinkToReview", { count: review.actionable })}
@@ -291,19 +298,6 @@ export function CueLinkDrawer({
           <X className="h-4 w-4" />
         </Button>
       </header>
-
-      {/* SAYS THE MODE IS ON. (Sam, 2026-08-18.) Opening this drawer also arms
-          linking — one state, deliberately — but it is now reached from a menu
-          item, which reads like "show me a list" rather than "put me in a
-          mode". A line here is present exactly while the mode is, which a
-          toast cannot be; the confusing state was one where nothing on screen
-          said which way it was set. */}
-      <p
-        data-testid="cue-link-mode-note"
-        className="border-b border-border bg-violet-50 px-3 py-1.5 text-[11px] text-violet-700 dark:bg-violet-950/40 dark:text-violet-300"
-      >
-        {t("editor.timeline.cueLinkModeNote")}
-      </p>
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
         {/* Its natural home: this is where you are when you decide the pairings

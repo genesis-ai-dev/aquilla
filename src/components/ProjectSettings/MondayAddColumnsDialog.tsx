@@ -34,6 +34,7 @@ import {
   type ColumnProfile,
 } from "@/lib/integrations/sync-ui"
 import { MONDAY_COLUMN_PROFILE } from "@/lib/monday/types"
+import { errorText } from "@/lib/errors/user-error"
 
 export function MondayAddColumnsDialog({
   open,
@@ -100,7 +101,7 @@ export function MondayAddColumnsDialog({
       }
       if (saved) onOpenChange(false)
     } catch (e) {
-      setError(t(copy.failed, { reason: e instanceof Error ? e.message : String(e) }))
+      setError(t(copy.failed, { reason: errorText(e) }))
     } finally {
       setBusy(false)
     }
@@ -113,7 +114,7 @@ export function MondayAddColumnsDialog({
           <DialogTitle>{t(copy.title)}</DialogTitle>
           <DialogDescription>{t(chooserCopy.intro)}</DialogDescription>
         </DialogHeader>
-        <div className="max-h-[60vh] overflow-y-auto pr-1">
+        <div className="max-h-[60vh] overflow-y-auto pe-1">
           <MondayColumnChooser
             rows={rows}
             boardColumns={boardColumns}

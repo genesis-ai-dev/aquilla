@@ -3,7 +3,7 @@
 //
 // Pure decisions for OrgContext. Each fetch there asks one of these and applies
 // the answer; none of them touches React state or storage.
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { serverReachability } from "@/lib/offline/server-reachability"
 import { isConnectivityWaitOver } from "@/lib/offline/connectivity-wait"
@@ -79,7 +79,7 @@ export function decideOrgFailure(
   if (cachedOrgs && keepsCachedView(error, retryingFromCache)) return { kind: "cache", orgs: cachedOrgs }
   return {
     kind: "error",
-    message: error instanceof Error ? error.message : String(error),
+    message: errorText(error),
     sessionExpired: error instanceof UserError && error.category === "session-expired",
   }
 }

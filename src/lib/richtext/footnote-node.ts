@@ -19,6 +19,7 @@
 // plugin (footnote-decoration-plugin.ts) so it can react to the chapter-level
 // numbering offset; this NodeView just renders whatever that plugin computed.
 
+import { t } from "@/lib/i18n/standalone"
 import { Node, mergeAttributes } from "@tiptap/core"
 import type { Decoration } from "@tiptap/pm/view"
 import { extractUsfmFootnotes } from "@/lib/footnotes/extract"
@@ -50,7 +51,9 @@ function fallbackInfo(raw: string): FootnoteMarkerInfo {
   const explicit = caller && caller !== "+" && caller !== "-"
   const ref = parsed?.ref ?? ""
   const text = parsed?.text ?? ""
-  const ariaLabel = `Footnote${ref ? ` ${ref}` : ""}${text ? `: ${text}` : ""}`
+  const ariaLabel = text
+    ? ref ? t("editor.note.footnoteTooltipRef", { ref, text }) : t("editor.note.footnoteTooltip", { text })
+    : ref ? t("editor.note.footnoteRef", { ref }) : t("editor.note.footnote")
   return {
     label: explicit ? caller : "*",
     tooltip: text || ref || ariaLabel,

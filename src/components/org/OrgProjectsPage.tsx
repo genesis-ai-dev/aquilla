@@ -209,7 +209,7 @@ function OrgProjectsOnline({ holdOnline }: { holdOnline: (held: boolean) => void
     return (
       <AppShell
         sidebar={<OrgSidebar />}
-        header={<OrgBreadcrumb section="Projects" />}
+        header={<OrgBreadcrumb section={t("nav.projects")} />}
         statusBar={null}
         main={
           <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
@@ -285,7 +285,7 @@ function OrgProjectsOnline({ holdOnline }: { holdOnline: (held: boolean) => void
   return (
     <AppShell
       sidebar={<OrgSidebar />}
-      header={<OrgBreadcrumb section="Projects" />}
+      header={<OrgBreadcrumb section={t("nav.projects")} />}
       statusBar={null}
       main={
         <Page size="full" fill>
@@ -365,7 +365,7 @@ function OrgProjectsOnline({ holdOnline }: { holdOnline: (held: boolean) => void
                 }
                 toolbarTrailing={
                   !isGuestOrg && activeOrgId != null ? (
-                    <div className="ml-auto shrink-0">
+                    <div className="ms-auto shrink-0">
                       <ProjectCreateDialog
                         orgId={activeOrgId}
                         onCreated={handleCreated}

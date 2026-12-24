@@ -1053,6 +1053,11 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "archived glossary terms. A file, a lane and a term are unrelated referents, " +
     "and where 'archived' agrees with the noun it describes the three cannot " +
     "share one form.",
+  "org.projectStatus.archived":
+    "Status of a whole PROJECT in the Status column of the projects table. " +
+    "org.orgSidebar.archived heads a date column, and the other 'Archived' keys " +
+    "describe a file, a language lane or an evidence item. A participle that agrees " +
+    "with its noun takes a different form for each.",
   "org.files.archivedBadge":
     "Inline status badge on one archived FILE row in the org Files tree, shown " +
     "while 'Show archived' is on. autopilot.evidence.status.archived is one value " +
@@ -1061,4 +1066,37 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "lane, and org.orgSidebar.archived heads a date column. A participle that " +
     "agrees with its noun takes a different gender for a file than for a lane or " +
     "an evidence item.",
+  "editor.timeline.filmOwnSound":
+    "The object of a verb: it fills {name} in 'Mute {name}' and 'Solo {name}'. " +
+    "editor.timeline.soundSourceVideo is the same words standing alone as a menu " +
+    "option. A language with cases needs a different form after the verb.",
+  "workspace.analysis.band.new":
+    "Names a band of WORDS in the word-count report: text with no earlier match. " +
+    "org.guestOrgHome.newBadge is a badge on one newly shared PROJECT. The " +
+    "adjective agrees with a different noun, in number too.",
+  "agent.changeset.statusApproved":
+    "Status chip on a SET OF CHANGES the agent proposed, after a person approved " +
+    "it. autopilot.evidence.status.approved badges a piece of AI-gathered EVIDENCE. " +
+    "A participle that agrees with its noun differs between the two.",
+  "agentWorkspace.cellStatusEmpty":
+    "Status of a LINE with no translation yet, beside 'validated' and 'unvalidated'. " +
+    "audio.recordingModal.emptySource stands in for missing source text in the " +
+    "recording window. A status adjective agrees with 'line', the other with 'text'.",
+  "agent.changeset.statusExpired":
+    "Status chip on a SET OF CHANGES the agent proposed that nobody decided in " +
+    "time. onboarding.apiTokens.expiredBadge badges an API TOKEN. A participle that " +
+    "agrees with its noun differs between the two.",
+  "documentPreview.mode.text":
+    "Second option of the Pages / Text switch in the InDesign preview panel: " +
+    "show the file's running text in reading order without page layout, beside " +
+    "documentPreview.mode.pages. editor.lens.text names the editor's Text lens " +
+    "(written text as opposed to audio/media) and sits on screen at the same time; " +
+    "reusing it would tie the preview's layout-vs-flow toggle to the editor's medium switch.",
+  "documentPreview.fonts.missing":
+    "Badge beside a font face an InDesign file uses that the organization has not " +
+    "uploaded yet, paired with documentPreview.fonts.installed ('Uploaded'). " +
+    "autopilot.readiness.level.missing is a checklist item's readiness state in the " +
+    "autopilot setup inspector, and terminology.violations.kindMissing tags an " +
+    "unrendered glossary term. A missing font file agrees with a different noun " +
+    "and takes a different word from checklist readiness in many languages.",
 }

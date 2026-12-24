@@ -5,7 +5,7 @@ import { getOrg } from "@/lib/frontier/get-org"
 import { fetchAccessibleProjectsResult, type CloudProjectSummary } from "@/lib/sync/cloud-projects"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { isJwtExpired } from "@/lib/frontier/auth"
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { rememberListedProjects } from "@/lib/sync/project-record-seed"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
@@ -384,7 +384,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
           setAccessibleProjects([])
           if (!keepsCachedView(e, true)) setLastOnlineProjects(null)
           setCachedGuestOrgs(decideGuestOrgsOnFailure(e, cached?.guestOrgs ?? null))
-          setAccessibleProjectsError(e instanceof Error ? e.message : String(e))
+          setAccessibleProjectsError(errorText(e))
         }
         return []
       } finally {

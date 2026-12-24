@@ -276,6 +276,11 @@ describe("changed-file E2E impact selection", () => {
       "src/lib/parsers/usfm.ts",
       "src/partner-integrations/biblica/parsers/biblica-ebl.ts",
       "src/partner-integrations/biblica/ebl/notes.ts",
+      // The document preview and the fonts it sets pages in have no smoke of their own.
+      "src/lib/document-preview/paged/engine.ts",
+      "src/components/document-preview/PagedIdmlPreview.tsx",
+      "shared/org-fonts.ts",
+      "auth-worker/src/routes/org-fonts.ts",
     ]) {
       expect(selectAffectedE2E([file], specs).specs, file).toContain(
         "e2e/specs/editor/import-and-edit.smoke.spec.ts",

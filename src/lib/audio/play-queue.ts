@@ -104,7 +104,8 @@ export function isMissingAudioError(e: unknown): boolean {
   return e instanceof Error && e.message.includes("audio not found (404)")
 }
 
-/** User-facing copy for the "this clip has no bytes to play" state. */
+/** Marks the "this clip has no bytes to play" state in `QueueState.message`.
+ *  Screens show `audio.error.clipMissing` for it, never this English text. */
 export const MISSING_AUDIO_MESSAGE = "This clip's audio is missing."
 
 function subscribe(listener: () => void): () => void {

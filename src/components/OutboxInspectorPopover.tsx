@@ -14,6 +14,7 @@ import type { CqrsEventKind } from "@/lib/sync/outbox-types"
 import { useT } from "@/lib/i18n/I18nProvider"
 import type { TFunction } from "@/lib/i18n/I18nProvider"
 import { RichMessage } from "@/lib/i18n/RichMessage"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 /** The bold, tabular-figure numeral inside one outbox summary item. It is a node
  *  rather than inline JSX around the noun so the translated string decides where
@@ -197,7 +198,7 @@ function plainText(s: string): string {
 
 function truncate(s: string, n: number): string {
   if (s.length <= n) return s
-  return `${s.slice(0, n - 1).trimEnd()}…`
+  return `${sliceGraphemes(s, n - 1).trimEnd()}…`
 }
 
 /** Best-effort, human-readable preview of what the event will do. */
@@ -486,7 +487,7 @@ export function OutboxInspectorPopover({ trigger, records, pendingCount, onRetry
                           aria-hidden
                           className={cn(
                             "mt-0.5 size-3.5 shrink-0 text-muted-foreground",
-                            isOpen && "rotate-90",
+                            isOpen ? "rotate-90" : "rtl:rotate-180",
                             !hasMore && "opacity-0",
                           )}
                         />

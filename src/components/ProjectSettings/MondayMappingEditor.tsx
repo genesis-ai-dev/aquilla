@@ -261,6 +261,7 @@ export function MondayMappingEditor({
   readOnlyTypes?: ReadonlySet<string>
   testId?: string
 }) {
+  const t = useT()
   const [rows, setRows] = useState<MondayColumnMapping[]>(initialColumns)
   // "Map it" adds the column's row once per click. Adjusting state while
   // rendering (not in an effect) so the row is there on the same paint.
@@ -293,7 +294,7 @@ export function MondayMappingEditor({
         disabled={disabled || saving || !isDirty || !complete}
         onClick={() => onSave(rows.filter((r) => r.columnId))}
       >
-        {saving ? "Saving…" : "Save mapping"}
+        {t(saving ? "common.saving" : "projectSettings.monday.saveMapping")}
       </Button>
     </div>
   )

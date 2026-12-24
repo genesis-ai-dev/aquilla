@@ -10,6 +10,8 @@ import { Dialog, DialogBody, DialogContent, DialogDescription,
 import { useT } from "@/lib/i18n/I18nProvider"
 import { scriptAlignmentCues, type ScriptAlignmentResult } from "@/lib/audio/script-alignment"
 import type { TranslatableString } from "@/lib/parsers/core-types"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface ScriptAlignmentConfirmation {
   script: string
@@ -88,16 +90,16 @@ export function ScriptAlignmentDialog({
     setBusy(true)
     setError(undefined)
     try {
-      if (file.size > 800_000) throw new Error(t("importExport.scriptAlignment.fileLimit"))
+      if (file.size > 800_000) throw new LocalizedError(t("importExport.scriptAlignment.fileLimit"))
       const bytes = await file.arrayBuffer()
       operation.signal.throwIfAborted()
       const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
-      if (text.length > 200_000) throw new Error(t("importExport.scriptAlignment.fileLimit"))
+      if (text.length > 200_000) throw new LocalizedError(t("importExport.scriptAlignment.fileLimit"))
       setScript(text.replace(/\r\n?/g, "\n"))
       setScriptArtifact({ name: file.name, bytes })
     } catch (failure) {
       if (!operation.signal.aborted) {
-        setError(failure instanceof Error ? failure.message : String(failure))
+        setError(errorText(failure))
       }
     } finally {
       if (!operation.signal.aborted) setBusy(false)
@@ -113,12 +115,12 @@ export function ScriptAlignmentDialog({
       const result = await align(script, operation.signal)
       if (operation.signal.aborted) return
       const next = scriptAlignmentCues(result)
-      if (!next.length) throw new Error(t("importExport.scriptAlignment.empty"))
+      if (!next.length) throw new LocalizedError(t("importExport.scriptAlignment.empty"))
       setCues(next)
       setReviewed({})
     } catch (failure) {
       if (!operation.signal.aborted) {
-        setError(failure instanceof Error ? failure.message : String(failure))
+        setError(errorText(failure))
       }
     } finally {
       if (!operation.signal.aborted) setBusy(false)
@@ -146,7 +148,7 @@ export function ScriptAlignmentDialog({
       })
     } catch (failure) {
       if (!operation.signal.aborted) {
-        setError(failure instanceof Error ? failure.message : String(failure))
+        setError(errorText(failure))
       }
     } finally {
       if (!operation.signal.aborted) setBusy(false)

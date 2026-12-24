@@ -10,34 +10,23 @@ import { AGENT_SKILLS } from "../../../../db/shared/agent-skills"
 
 const DRAFTING = `# Drafting cookbook — the canonical draft loop
 
-1. Find untranslated cells in the working file (empty target value):
-SELECT c.cell_id, s.canonical_ref, s.value AS source_text
-FROM cells c JOIN cells s
-  ON s.project_id = c.project_id AND s.cell_id = c.cell_id AND s.side = 'source'
-WHERE c.project_id = :project AND c.file_id = :file AND c.side = 'target'
-  AND c.value = ''
-ORDER BY s.canonical_ref LIMIT 40
-(Note: source and target rows can live in different files but share cell_id;
-the join above works when both sides are in the same file. If it returns
-0 rows, find the paired file first — see files-and-refs.)
+1. Find untranslated cells in the working file, with their source text:
+read({fileId:':file', filter:'untranslated', limit:40})
+Do not write this as SQL: many files keep their source text outside the cells
+table, and a join on side = 'source' rows finds no work in them. read clips
+long lines; draft({ref:'<BOOK> 4'}) works from the full text.
 
-2. Pull nearby VALIDATED pairs as primary style/term evidence (these are the
-ground truth for this language — imitate them, not general knowledge):
-SELECT s.value AS source_text, t.value AS target_text, s.canonical_ref
-FROM cells t JOIN cells s
-  ON s.project_id = t.project_id AND s.cell_id = t.cell_id AND s.side = 'source'
-WHERE t.project_id = :project AND t.side = 'target' AND t.validated = 1
-  AND s.value_tsv @@ to_tsquery('simple', 'word1 | word2')
-LIMIT 20
-Build the tsquery from content words of the verse you are drafting
-(OR-joined with |). Also check the termbase (docs: terminology).
+2. Pull VALIDATED pairs as primary style/term evidence (these are the ground
+truth for this language — imitate them, not general knowledge):
+examples({text:'<the source text you are drafting>', n:20})
+Also check the termbase (docs: terminology).
 
 3. Draft each cell, then stage:
 emit: [{kind:'target.cell.commit', fileId:':file', cellId:'#c1',
         payload:{value:'drafted text'}}]
 The server resolves parentId + sourceEventId, injects ai_suggestion +
 agent_run_id, and pre-checks staleness. A 'stale' verdict means the cell
-changed under you: re-read it (step 1 query with AND c.cell_id = '#c1')
+changed under you: read its passage again (read({ref:'<BOOK> 4:12'}))
 and redraft from the current text.
 
 4. Summarise for the user: how many staged, which refs, what evidence you used.`
@@ -52,20 +41,11 @@ SELECT count(*) FILTER (WHERE value <> '') AS filled,
 FROM cells WHERE project_id = :project AND file_id = :file AND side = 'target'
 
 2. Read source/target side by side for a chapter (scripture):
-SELECT s.canonical_ref, s.value AS source_text, t.value AS target_text,
-       t.validated, t.ai_drafted, t.cell_id
-FROM cells s JOIN cells t
-  ON t.project_id = s.project_id AND t.cell_id = s.cell_id AND t.side = 'target'
-WHERE s.project_id = :project AND s.side = 'source'
-  AND s.canonical_ref LIKE '<BOOK> 4:%'
-ORDER BY s.canonical_ref
+read({ref:'<BOOK> 4'})
+Not as SQL: many files keep their source text outside the cells table.
 
 3. Stale cells (source changed after the target was committed — AD-9):
-SELECT t.cell_id, s.canonical_ref, t.value AS target_text
-FROM cells t JOIN cells s
-  ON s.project_id = t.project_id AND s.cell_id = t.cell_id AND s.side = 'source'
-WHERE t.project_id = :project AND t.file_id = :file AND t.side = 'target'
-  AND t.source_event_id IS NOT NULL AND t.source_event_id <> s.event_id
+read({fileId:':file', filter:'stale'})
 
 4. Find parallel passages / consistency checks via full-text search:
 SELECT file_id, cell_id, canonical_ref, value
@@ -123,12 +103,11 @@ LIMIT 30
 
 Original-language morphology (Macula Hebrew/Greek files), e.g. all surface
 forms of a lemma:
-SELECT m.surface, m.lemma, m.morph_code, c.canonical_ref
-FROM cell_word_morph m JOIN cells c
-  ON c.project_id = m.project_id AND c.file_id = m.file_id
- AND c.cell_id = m.cell_id AND c.side = 'source'
+SELECT m.surface, m.lemma, m.morph_code, m.file_id, m.cell_id
+FROM cell_word_morph m
 WHERE m.project_id = :project AND m.lemma = 'λόγος'
 LIMIT 50
+read({fileId:'#f1'}) gives the references and text for a file you cite.
 
 Strong's lookups: cell_word_morph.strongs_h (Hebrew, 'H1234') / strongs_g
 (Greek, 'G1234').

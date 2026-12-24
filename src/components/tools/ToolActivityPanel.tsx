@@ -9,11 +9,12 @@ import { Spinner } from "@/components/ui/spinner"
 import { SegmentTabs } from "@/components/ui/tabs"
 import { InfoNote } from "@/components/ui/info-note"
 import { useOutbox } from "@/context/OutboxContext"
-import { useT } from "@/lib/i18n/I18nProvider"
-import { fmtShortCalendarDate } from "@/lib/format-date"
+import { useI18n } from "@/lib/i18n/I18nProvider"
+import { fmtShortCalendarDateTime } from "@/lib/format-date"
 import { executeToolRevert, planFromActivity, type RevertOutcome } from "@/lib/tools/revert-run"
 import type { RevertPlan } from "../../../shared/tools/revert"
 import { fetchToolActivity, type ToolActivity, type ToolSummary } from "@/lib/tools/tools-api"
+import { errorText } from "@/lib/errors/user-error"
 
 const HOUR = 60 * 60 * 1000
 const RANGES = ["hour", "day", "week", "custom"] as const
@@ -36,7 +37,7 @@ export function ToolActivityPanel({
   jwt: string
   author: string
 }) {
-  const t = useT()
+  const { t, locale } = useI18n()
   const { flushNow } = useOutbox()
   const [range, setRange] = useState<Range>("day")
   const [sinceMs, setSinceMs] = useState(() => Date.now() - RANGE_MS.day)
@@ -57,7 +58,7 @@ export function ToolActivityPanel({
       setActivity(await fetchToolActivity(jwt, projectId, tool.id, sinceMs))
       setError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     } finally {
       setLoading(false)
     }
@@ -85,7 +86,7 @@ export function ToolActivityPanel({
       setOutcome(await executeToolRevert({ projectId, toolId: tool.id, sinceMs, author, plan: pendingPlan, flush: flushNow }))
       setPendingPlan(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     } finally {
       setReverting(false)
     }
@@ -142,7 +143,7 @@ export function ToolActivityPanel({
                 </span>
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">{e.value ?? ""}</span>
                 <span className="text-xs text-muted-foreground">{e.author}</span>
-                <span className="text-xs text-muted-foreground">{fmtShortCalendarDate(e.serverTs)} {new Date(e.serverTs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                <span className="text-xs text-muted-foreground">{fmtShortCalendarDateTime(e.serverTs, undefined, locale)}</span>
                 {e.verified ? (
                   <span className="inline-flex items-center gap-1 text-xs text-emerald-600">
                     <BadgeCheck className="size-3.5" aria-hidden />
@@ -196,7 +197,7 @@ export function ToolActivityPanel({
       {outcome && outcome.plan.skipped.length > 0 && (
         <div className="mt-2 text-xs" role="status">
           <p>{t("extensions.revert.skippedHeading", { count: outcome.plan.skipped.length })}</p>
-          <ul className="ml-4 list-disc">
+          <ul className="ms-4 list-disc">
             {outcome.plan.skipped.map((s) => (
               <li key={`${s.fileId}:${s.cellId}:${s.targetLang}`}>
                 {t("extensions.revert.skippedRow", { cell: s.cellId.slice(0, 8), by: s.by ?? "?" })}

@@ -162,10 +162,11 @@ ARM64 install the x64 app. It runs under emulation and updates normally, because
 the updater asks for the architecture the app was compiled for
 (`windows-x86_64`), not the machine's.
 
-Only an app built from source for ARM64 asks for `windows-aarch64`. It logs that
-there are no releases for its platform and never updates itself
-(`src-tauri/src/app_update.rs`). On every platform that is
-released, a missing entry is still an error.
+Only an app built from source for ARM64 asks for `windows-aarch64`. It never
+updates itself. A debug build logs that there are no releases for its platform;
+a release build has no logger, so it says nothing
+(`src-tauri/src/app_update.rs`). On every platform that is released, a missing
+entry is still an error.
 
 Do not add a `windows-aarch64` entry that points at the x64 installer: it would
 replace a native app with the emulated one, which then stays on x64. To release

@@ -60,6 +60,8 @@ export interface BatchValidateCandidate {
   fileId: string
   translated: string
   targetEventId?: string | null
+  /** An unsent edit the cell is showing; see `shownTargetEventId`. */
+  pendingTargetEventId?: string | null
   /** `cells.ai_drafted`. Carried, never an eligibility input (AQU-1703). */
   aiDrafted?: boolean
   activeValidators?: string[]

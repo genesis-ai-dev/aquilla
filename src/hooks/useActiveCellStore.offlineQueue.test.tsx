@@ -26,7 +26,7 @@ vi.mock("@/lib/sync/cells-cache", async (importOriginal) => ({
   flushCellsCacheWrites: vi.fn(async () => undefined),
 }))
 
-import { resolveOpenCellCommitParent } from "@/lib/sync/target-commit-parent"
+import { resolveOpenCellCommitParent, shownTargetEventId } from "@/lib/sync/target-commit-parent"
 import { useActiveCellStore } from "./useActiveCellStore"
 
 let store: Store<typeof schema>
@@ -122,6 +122,8 @@ describe("useActiveCellStore with edits queued offline", () => {
 
     const cell = hook.current.store.getCellView("c2")!
     expect(cell.targetEventId).toBe("target-c2")
+    // What an approval of the text on screen names.
+    expect(shownTargetEventId(cell)).toBe("q2")
     const parent = (tabHeads: (string | undefined)[], lane = "") =>
       resolveOpenCellCommitParent({ cell, lane, tabHeads, overlay: hook.current.store })
     expect(parent([undefined, undefined])).toBe("q2")

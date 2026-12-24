@@ -65,3 +65,14 @@ export function resolveOpenCellCommitParent({ cell, lane, tabHeads, overlay }: {
     sourceEventId: cell.sourceEventId,
   })
 }
+
+/**
+ * The edit whose text a cell shows, for an approval to name: the unsent one
+ * when there is one, else the synced head. A vote on any other edit is dropped
+ * by the server once the shown one lands.
+ */
+export function shownTargetEventId(
+  cell: { targetEventId?: MaybeEventId; pendingTargetEventId?: MaybeEventId },
+): string | null {
+  return firstEventId(cell.pendingTargetEventId, cell.targetEventId)
+}

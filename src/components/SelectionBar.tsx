@@ -46,6 +46,7 @@ import { isBulkValidationEligible } from "@/lib/review/review-eligibility"
 import { isBulkValidatableByMe } from "@/lib/review/bulk-validation"
 import { isOwnTextEdit, textValidationScope } from "@/lib/review/text-validation-policy"
 import { isInMemberScope, type MemberScope } from "@/lib/sync/member-scopes"
+import { shownTargetEventId } from "@/lib/sync/target-commit-parent"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { categorizeAiError, type ErrorCategory } from "@/lib/audio/ai-error"
 import type { MessageKey } from "@/lib/i18n/messages/en"
@@ -943,7 +944,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         fileId: cell.fileId,
         cellId: cell.id,
         author: username,
-        editEventId: cell.targetEventId!,
+        editEventId: shownTargetEventId(cell)!,
         targetLang: activeLane, // AQU-633: '' omitted on the wire by the emit
         surface: "selection", // AQU-1572
       }).catch((err) => console.warn("[validate] enqueue failed:", err)))
@@ -954,7 +955,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         repetitions = await repetitionRun.apply(summary.validatable.map((cell) => ({
           cellId: cell.id,
           fileId: cell.fileId,
-          editEventId: cell.targetEventId!,
+          editEventId: shownTargetEventId(cell)!,
         })))
       }
       // AQU-1767 phase 2: the whole selection is ONE history step.
@@ -962,7 +963,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         { labelKey: "editor.history.stepValidateMany", labelParams: { count: summary.validatable.length }, fileId: summary.validatable[0]?.fileId ?? null },
         summary.validatable.map((cell) => ({
           kind: "vote.text",
-          data: { cellId: cell.id, lane: activeLane, voted: true, editEventId: cell.targetEventId! },
+          data: { cellId: cell.id, lane: activeLane, voted: true, editEventId: shownTargetEventId(cell)! },
           labelKey: "editor.history.stepValidate",
           fileId: cell.fileId,
         })),
@@ -999,14 +1000,14 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
           fileId: cell.fileId,
           cellId: cell.id,
           author: username,
-          editEventId: cell.targetEventId,
+          editEventId: shownTargetEventId(cell)!,
           targetLang: activeLane, // AQU-633: '' omitted on the wire by the emit
           surface: "selection", // AQU-1572
         }).catch((err) => console.warn("[unvalidate] enqueue failed:", err))
         removed++
         parts.push({
           kind: "vote.text",
-          data: { cellId: cell.id, lane: activeLane, voted: false, editEventId: cell.targetEventId },
+          data: { cellId: cell.id, lane: activeLane, voted: false, editEventId: shownTargetEventId(cell)! },
           labelKey: "editor.history.stepUnvalidate",
           fileId: cell.fileId,
         })

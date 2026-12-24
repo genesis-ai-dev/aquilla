@@ -2699,6 +2699,7 @@ export class CellStore {
       // Cleared when the edit is plain text, as for the optimistic one below:
       // the editor hydrates from html first and would open on the old text.
       cell.translatedHtml = activePending.valueHtml
+      cell.pendingTargetEventId = activePending.eventId
       cell.status = deriveStatus(activePending.value, false)
       cell.aiDrafted = activePending.aiDrafted ?? false
       cell.aiDraft = activePending.aiDrafted ? activePending.aiDraft : undefined

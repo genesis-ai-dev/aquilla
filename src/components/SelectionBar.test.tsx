@@ -523,6 +523,32 @@ describe("SelectionBar — AQU-616 immediate flush on bulk validate", () => {
     vi.restoreAllMocks()
   })
 
+  it("validates the unsent edit a line is showing, not the synced one under it", () => {
+    vi.mocked(emitCellValidate).mockClear()
+    vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1", "cell-2"]))
+    const store = makeStore([
+      makeCell({ id: "cell-1", translated: "bonjour" }),
+      makeCell({ id: "cell-2", translated: "salut" }),
+    ])
+    store.setPendingOverlay(new Map([["cell-1", { value: "bonsoir", eventId: "queued-1" }]]))
+    render(
+      <SelectionBar
+        project={makeProject(ROLE.CONTRIBUTOR)}
+        cellStore={store}
+        session={null}
+        username="alice"
+        activeLane=""
+        myScopes={[]}
+        completeBatch={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: /^Validate text cells/i }))
+
+    expect(vi.mocked(emitCellValidate).mock.calls.map(([v]) => v.editEventId)).toEqual(["queued-1", "cell-2-target"])
+    vi.restoreAllMocks()
+  })
+
   it("fires onValidationCommitted after a bulk 'Remove my text validations'", () => {
     vi.mocked(emitCellUnvalidate).mockClear()
     vi.spyOn(selectionModule, "useSelectedIds").mockReturnValue(new Set(["cell-1"]))

@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import ts from "typescript"
 import { describe, expect, it } from "vitest"
 import {
   authStateFile,
@@ -310,7 +311,10 @@ describe("E2E backend-reset transport retry", () => {
       return specifier.split("/")[0]
     }
 
-    const importSpecifiers = /\b(?:import|export)\s+(?:type\s+)?(?:[^"']*?\s+from\s+)?["']([^"']+)["']/g
+    // TypeScript's own scanner: a regex over import syntax trips on quotes in
+    // comments and on side-effect imports, and skips the import without a word.
+    const importSpecifiers = (source: string): string[] =>
+      ts.preProcessFile(source).importedFiles.map((imported) => imported.fileName)
     const e2eFiles = sourceFiles(path.join(REPO_ROOT, "e2e")).filter(
       (file) => !file.startsWith(path.join(REPO_ROOT, "e2e/tauri") + path.sep),
     )
@@ -319,8 +323,7 @@ describe("E2E backend-reset transport retry", () => {
     const queue: string[] = []
     for (const file of e2eFiles) {
       const source = readFileSync(file, "utf8")
-      for (const match of source.matchAll(importSpecifiers)) {
-        const spec = match[1]
+      for (const spec of importSpecifiers(source)) {
         if (!spec.startsWith(".")) continue
         const target = resolveRelative(file, spec)
         if (target && isWorkerFile(target) && !visitedWorkerFiles.has(target)) {
@@ -334,8 +337,7 @@ describe("E2E backend-reset transport retry", () => {
     while (queue.length > 0) {
       const file = queue.shift()!
       const source = readFileSync(file, "utf8")
-      for (const match of source.matchAll(importSpecifiers)) {
-        const spec = match[1]
+      for (const spec of importSpecifiers(source)) {
         if (spec.startsWith(".")) {
           const target = resolveRelative(file, spec)
           if (target && isWorkerFile(target) && !visitedWorkerFiles.has(target)) {

@@ -45,3 +45,23 @@ export function resolveTargetCommitParent({
 }: TargetCommitParentCandidates): string | null {
   return firstEventId(...pending, targetEventId, sourceEventId)
 }
+
+/**
+ * `resolveTargetCommitParent` for a cell of the open file. The overlay head
+ * comes last of the pending ones: this tab's own maps are written
+ * synchronously and so are newer, but they start empty after a relaunch, when
+ * the overlay is all that knows about a commit still queued on the device.
+ */
+export function resolveOpenCellCommitParent({ cell, lane, tabHeads, overlay }: {
+  cell: { id: string; targetEventId?: MaybeEventId; sourceEventId?: MaybeEventId }
+  lane: string
+  /** Heads this tab recorded itself, highest priority first. */
+  tabHeads: readonly MaybeEventId[]
+  overlay: { getPendingTargetEventId(cellId: string, lane: string): string | null }
+}): string | null {
+  return resolveTargetCommitParent({
+    pending: [...tabHeads, overlay.getPendingTargetEventId(cell.id, lane)],
+    targetEventId: cell.targetEventId,
+    sourceEventId: cell.sourceEventId,
+  })
+}

@@ -2696,7 +2696,9 @@ export class CellStore {
     const activePending = pending?.targetLang === activeLane ? pending : undefined
     if (activePending) {
       cell.translated = activePending.value
-      if (activePending.valueHtml !== undefined) cell.translatedHtml = activePending.valueHtml
+      // Cleared when the edit is plain text, as for the optimistic one below:
+      // the editor hydrates from html first and would open on the old text.
+      cell.translatedHtml = activePending.valueHtml
       cell.status = deriveStatus(activePending.value, false)
       cell.aiDrafted = activePending.aiDrafted ?? false
       cell.aiDraft = activePending.aiDrafted ? activePending.aiDraft : undefined

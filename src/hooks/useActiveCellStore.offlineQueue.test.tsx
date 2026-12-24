@@ -26,6 +26,7 @@ vi.mock("@/lib/sync/cells-cache", async (importOriginal) => ({
   flushCellsCacheWrites: vi.fn(async () => undefined),
 }))
 
+import { resolveOpenCellCommitParent } from "@/lib/sync/target-commit-parent"
 import { useActiveCellStore } from "./useActiveCellStore"
 
 let store: Store<typeof schema>
@@ -92,6 +93,40 @@ describe("useActiveCellStore with edits queued offline", () => {
     expect(hook.current.store.getPendingTargetEventId("c1", "")).toBe("q2")
     // Progress resolves these against the outbox, where a queued id never is.
     expect(hook.current.store.getPendingProgressEventIds()).toEqual([])
+  })
+
+  it("drops the saved html under a plain-text edit, so the editor opens on the new text", async () => {
+    store.commit(
+      events.cellSynced({
+        projectId: "p1", fileId, cellId: "c2", side: "target", targetLang: "", laneId: null,
+        value: "Synced text", valueHtml: "<p>Synced text</p>", eventId: "target-c2", sourceEventId: null,
+        validated: false, aiDrafted: false, sequenceIndex: 0, canonicalRef: null, hidden: false,
+      }),
+      // What an AI draft, a replace or a copied passage queues: no valueHtml.
+      events.eventQueued({
+        id: "q1", projectId: "p1", fileId, cellId: "c2", kind: "target.cell.commit",
+        payload: { value: "AI draft", ai_suggestion: true }, parentId: "target-c2", author: "alice",
+        schemaVersion: 1, clientTs: new Date(1_000), createdAt: new Date(1_000),
+      }),
+    )
+    const hook = relaunch()
+
+    await waitFor(() => expect(textOf(hook, "c2")).toBe("AI draft"))
+    expect(hook.current.store.getCellView("c2")?.translatedHtml).toBeUndefined()
+  })
+
+  it("chains a draft or replace on the queued edit, unless this tab knows a newer one", async () => {
+    store.commit(queued("q2", "c2", "Changed offline"))
+    const hook = relaunch()
+    await waitFor(() => expect(textOf(hook, "c2")).toBe("Changed offline"))
+
+    const cell = hook.current.store.getCellView("c2")!
+    expect(cell.targetEventId).toBe("target-c2")
+    const parent = (tabHeads: (string | undefined)[], lane = "") =>
+      resolveOpenCellCommitParent({ cell, lane, tabHeads, overlay: hook.current.store })
+    expect(parent([undefined, undefined])).toBe("q2")
+    expect(parent([undefined, "just-drafted"])).toBe("just-drafted")
+    expect(parent([], "es")).toBe("target-c2")
   })
 
   it("keeps the text while the edit lands in the cells table", async () => {

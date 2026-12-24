@@ -16,7 +16,7 @@ import { useShowExtensionDataFiles } from "@/lib/tools/show-data-files"
 import { recordModelCall, type RecordModelCall } from "@/lib/ai-interventions/client"
 import { useCharacterSheetCells } from "@/hooks/useCharacterSheetCells"
 import { confirmedTargetHeadKeys } from "@/lib/sync/confirmed-target-heads"
-import { resolveTargetCommitParent } from "@/lib/sync/target-commit-parent"
+import { resolveOpenCellCommitParent, resolveTargetCommitParent } from "@/lib/sync/target-commit-parent"
 import { Suspense, cloneElement, isValidElement, lazy, memo, useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
 import { useParams, useNavigate, useSearchParams, useLocation } from "react-router-dom"
@@ -3001,15 +3001,16 @@ export function ProjectWorkspace() {
   // commit ever leaves with an empty parentId.
   const resolveTargetCommitParentId = useCallback((cell: Pick<CellData, "id" | "targetEventId" | "sourceEventId">) => {
     const key = laneCellKey(cell.id)
-    return resolveTargetCommitParent({
-      pending: [
+    return resolveOpenCellCommitParent({
+      cell,
+      lane: activeLane,
+      tabHeads: [
         pendingTargetCommitHeadsRef.current.get(key)?.eventId,
         pendingCompletionEventIdRef.current.get(key),
       ],
-      targetEventId: cell.targetEventId,
-      sourceEventId: cell.sourceEventId,
+      overlay: cellStore,
     })
-  }, [laneCellKey])
+  }, [activeLane, cellStore, laneCellKey])
 
   const rememberPendingTargetCommit = useCallback((cellId: string, eventId: string, parentId: string | null) => {
     pendingTargetCommitHeadsRef.current.set(laneCellKey(cellId), { eventId, parentId })

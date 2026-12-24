@@ -359,6 +359,17 @@ function deriveStatus(
  * undefined — source-only cells produce a CellData with empty `translated`;
  * target-only cells produce one with empty `original`.
  */
+/**
+ * Whether the approvals in `stats` make the line validated. When other people's
+ * are unknown, the reader's own queued vote adds to what the row already says
+ * instead of replacing it, provided both are about the same edit.
+ */
+export function statsMeetThreshold(stats: CellAuditStats, target: CellRow | undefined, required: number): boolean {
+  if (stats.activeValidators.length >= required) return true
+  return Boolean(stats.othersUnknown && stats.activeValidators.length > 0
+    && target?.validated && target.eventId === stats.lastEditEventId)
+}
+
 export function buildCellData(
   cellId: string,
   source: CellRow | undefined,
@@ -403,14 +414,14 @@ export function buildCellData(
     ? activeValidators.length
     : Math.max(0, target?.endorsementCount ?? source?.endorsementCount ?? 0)
   const validatedForStatus = stats
-    ? activeValidators.length >= requiredValidations
+    ? statsMeetThreshold(stats, target, requiredValidations)
     : (target?.validated ?? activeValidators.length >= requiredValidations)
 
   const validationStatus: ValidationStatus =
     !translated.trim()
       ? "empty"
       : activeValidators.length > 0
-        ? classifyValidators(activeValidators, username, requiredValidations)
+        ? classifyValidators(activeValidators, username, validatedForStatus ? 1 : requiredValidations)
         : stats
           ? "none"
           : target?.validated

@@ -39,6 +39,9 @@ export interface CellAuditStats {
   /** Active QA rule waivers on this cell (one per dismissed rule). Empty when
    *  no rule is currently waived. */
   waivers: RuleWaiver[]
+  /** Built only from queued votes, before the server's list was read (offline
+   *  after a relaunch): other people's approvals may be missing from it. */
+  othersUnknown?: boolean
 }
 
 interface UseCellsAuditStatsOptions {

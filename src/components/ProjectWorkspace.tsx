@@ -2530,6 +2530,7 @@ export function ProjectWorkspace() {
     applyValidationCellStats,
   } = useCellsAuditStatsWithOverlay({
     enabled: auditStatsEnabled,
+    projectId: project?.id,
     fileId: activeFileId,
     getTokenForFile,
     lane: activeLane,

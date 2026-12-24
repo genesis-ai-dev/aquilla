@@ -180,3 +180,24 @@ describe("AQU-1364 — audit stats outrank the stale row after an unvalidate", (
     expect(cellHealth(cell.endorsementCount ?? 0, 2)).toBe(50)
   })
 })
+
+describe("a vote queued offline, before the server's approvals were read", () => {
+  const queuedVote = (validators: string[], editId = "head"): CellAuditStats =>
+    ({ ...makeStats(validators), lastEditEventId: editId, othersUnknown: true })
+  const synced = (validated: boolean) => ({ ...makeTarget("Hola", validated), eventId: "head" })
+  const build = (validated: boolean, stats: CellAuditStats) => {
+    const { status, validationStatus } = buildCellData("c1", makeSource("Hello"), synced(validated), FILE_ID, "alice", REQUIRED, stats)
+    return [status, validationStatus]
+  }
+
+  it("keeps a line two other people validated as validated", () => {
+    expect(build(true, queuedVote(["alice"]))).toEqual(["validated", "full-self"])
+  })
+
+  it("does not carry that over to another edit, a withdrawn vote, or a list that was read", () => {
+    expect(build(true, queuedVote(["alice"], "newer"))).toEqual(["unvalidated", "self"])
+    expect(build(true, queuedVote([]))).toEqual(["unvalidated", "none"])
+    expect(build(true, { ...queuedVote(["alice"]), othersUnknown: undefined })).toEqual(["unvalidated", "self"])
+    expect(build(false, queuedVote(["alice"]))).toEqual(["unvalidated", "self"])
+  })
+})

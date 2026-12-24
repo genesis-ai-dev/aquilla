@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { CellData } from "./useCells"
-import { buildCellData, PAINT_COALESCE_MS } from "./useCells"
+import { buildCellData, PAINT_COALESCE_MS, statsMeetThreshold } from "./useCells"
 import type { CellAuditStats } from "./useCellsAuditStats"
 import { streamFileCells, fetchCellsByIds, fetchCellsDelta } from "@/lib/sync/cells-read"
 import type { CellRow } from "@/lib/sync/cells-read-types"
@@ -2984,10 +2984,7 @@ export class CellStore {
       // that counts headings also start counting parked ones.
       if (source && !isHiddenCell(source)
         && (this.ctx.countStructural !== false || !isStructuralCell(source.type))) {
-        const audit = this.auditOf(id)
-        const endorsements = audit ? audit.activeValidators.length : Math.max(0, target?.endorsementCount ?? 0)
-        const authoritative = audit !== undefined || target?.endorsementCount !== undefined
-        const validated = authoritative ? endorsements >= progressThreshold : Boolean(target?.validated)
+        const { endorsements, validated } = validationContribution(this.auditOf(id), target, progressThreshold)
         const activeLane = this.ctx.lane ?? ""
         const pending = this.pendingOverlay.get(id)
         const targetValue = this.optimisticEdits.get(targetOverlayKey(id, activeLane))?.value
@@ -4223,6 +4220,7 @@ function auditStatsEqual(a: CellAuditStats | undefined, b: CellAuditStats | unde
     // `decided_ts` forward without changing the name set, so the stamps have
     // to be compared or the popover would keep showing the older date.
     sameStampRecord(a.validatorDecidedTs, b.validatorDecidedTs) &&
+    a.othersUnknown === b.othersUnknown &&
     waiversEqual(a.waivers, b.waivers)
   )
 }
@@ -4272,7 +4270,8 @@ function navigationStartMs(source: CellRow | undefined, target: CellRow | undefi
 
 function validationContribution(audit: CellAuditStats | undefined, target: CellRow | undefined, threshold: number) {
   const endorsements = audit ? audit.activeValidators.length : Math.max(0, target?.endorsementCount ?? 0)
-  const authoritative = audit !== undefined || target?.endorsementCount !== undefined
+  if (audit) return { endorsements, validated: statsMeetThreshold(audit, target, threshold) }
+  const authoritative = target?.endorsementCount !== undefined
   return { endorsements, validated: authoritative ? endorsements >= threshold : Boolean(target?.validated) }
 }
 

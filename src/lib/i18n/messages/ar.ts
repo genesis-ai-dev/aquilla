@@ -5118,6 +5118,8 @@ export const ar: Catalog = {
   "org.projectOverview.offlineDownloading": "جارٍ التنزيل…",
   "org.projectOverview.offlineDownloadingProgress": "جارٍ التنزيل… (الملفات: {done}/{total})",
   "org.projectOverview.offlineReadyBadge": "متاح دون اتصال",
+  "org.offlineProjects.storeErrorTitle": "تعذّر فتح المشاريع المنزّلة",
+  "org.offlineProjects.storeErrorDescription": "لم يبدأ التخزين غير المتصل على هذا الكمبيوتر. أعد تشغيل التطبيق لإعادة المحاولة — المشاريع المنزّلة والتغييرات غير المزامنة محفوظة.",
   "org.projectOverview.saveMediaOffline": "حفظ الصوت للاستخدام دون اتصال",
   "org.projectOverview.offlineMediaSaving": "جارٍ حفظ الصوت {done}/{total}",
   "org.projectOverview.offlineMediaSaved": {"forms":{"zero":"لا مقاطع محفوظة على هذا الجهاز ({failed} غير متاح)","one":"مقطع واحد محفوظ على هذا الجهاز ({failed} غير متاح)","two":"مقطعان محفوظان على هذا الجهاز ({failed} غير متاح)","few":"{count} مقاطع محفوظة على هذا الجهاز ({failed} غير متاح)","many":"{count} مقطعًا محفوظًا على هذا الجهاز ({failed} غير متاح)","other":"{count} مقطع محفوظ على هذا الجهاز ({failed} غير متاح)"},"countVar":"count"},

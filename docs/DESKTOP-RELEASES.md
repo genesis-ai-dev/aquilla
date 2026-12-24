@@ -154,6 +154,28 @@ To finish a release whose build failed for an outside reason (Apple, a
 runner): re-run the failed jobs of the `tauri-release` run. The later jobs
 then run by themselves.
 
+### Windows on ARM64
+
+There is no native ARM64 Windows release, so `windows-aarch64` is not in
+`REQUIRED_PLATFORMS` and `latest.json` has no entry for it. People on Windows 11
+ARM64 install the x64 app. It runs under emulation and updates normally, because
+the updater asks for the architecture the app was compiled for
+(`windows-x86_64`), not the machine's.
+
+Only an app built from source for ARM64 asks for `windows-aarch64`. It never
+updates itself. A debug build logs that there are no releases for its platform;
+a release build has no logger, so it says nothing
+(`src-tauri/src/app_update.rs`). On every platform that is released, a missing
+entry is still an error.
+
+Do not add a `windows-aarch64` entry that points at the x64 installer: it would
+replace a native app with the emulated one, which then stays on x64. To release
+ARM64, add the target to `tauri-build.yml`, `tauri-release.yml` and
+`desktop-release-verify.yml`, install and start it in
+`scripts/desktop-release-verify.ts`, require it from that version on (older
+releases, which the verifier also checks, lack it), and drop the exception in
+`app_update.rs`.
+
 ## What verification does not prove
 
 - **That the previous version can update itself to this one.** The update

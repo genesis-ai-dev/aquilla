@@ -46,6 +46,25 @@ export function isValidatedOnImport(payload: unknown): boolean {
   )
 }
 
+/**
+ * True when a commit payload carries the marks agent staging stamps on every
+ * proposal (`ai_suggestion`, `agent_run_id`; auth-worker emit-stage.ts).
+ *
+ * [Pen test 2026-12-24] Such a commit may not claim the flag. A staged
+ * proposal's payload is written by the model and applied verbatim by the
+ * person who approves it, so a model (or text injected into what it read) could
+ * add `validatedOnImport: true` and have AI text land already validated in the
+ * approver's name. No `cell.validate` event exists for that vote, so nothing
+ * marks it as an agent's, and a published "approved only" link would serve the
+ * text as human-reviewed. Imported text is somebody's finished work; an AI
+ * proposal is not, and approving a changeset is not validating its cells.
+ */
+export function isAiMarkedCommit(payload: unknown): boolean {
+  if (payload === null || typeof payload !== 'object') return false
+  const p = payload as Record<string, unknown>
+  return p.ai_suggestion === true || (p.agent_run_id !== undefined && p.agent_run_id !== null)
+}
+
 /** The payload without the flag. Returns the same object when it has none. */
 export function withoutImportValidation<T>(payload: T): T {
   if (!isValidatedOnImport(payload)) return payload

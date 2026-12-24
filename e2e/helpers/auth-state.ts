@@ -62,10 +62,11 @@ export async function writePersistedSession(
  * gives up in about half a second, which is not long enough while the pre-push
  * hook is busy. Keep retrying, yielding so the readers can close the file.
  * The rename either replaces the file whole or has not happened, so a reader
- * never sees a partial write.
+ * never sees a partial write. The deadline is a stall watchdog, not a speed limit:
+ * 10 readers can hold the file for over 4s on a Windows laptop.
  */
 async function publishAtomically(temporary: string, file: string): Promise<void> {
-  const deadline = Date.now() + 4_000
+  const deadline = Date.now() + 30_000
   for (let attempt = 0; ; attempt += 1) {
     try {
       await fs.rename(temporary, file)

@@ -618,6 +618,20 @@ describe("ruleAppliesToCell — does the rule reach this cell at all (AQU-2350)"
     expect(checkRulesForCell(cell, "f1", [rule])).toEqual([])
   })
 
+  it("does not flag an IDML forced line break as extra whitespace", () => {
+    const html = `<p data-idml-version="2"><span data-idml-slot="0" data-idml-protected="slot">Hi</span><br data-idml-token="0" data-idml-token-kind="br" data-idml-protected="token" contenteditable="false"></p>`
+    const rule = makeRule({ id: "builtin:double-space", check: { type: "builtin", checkId: "double-space" } })
+    const cell = makeCell({
+      id: "c1",
+      original: "Hello",
+      originalHtml: html,
+      translated: "สวัสดี\n",
+      translatedHtml: html.replace("Hi", "สวัสดี"),
+      status: "validated",
+    })
+    expect(checkRulesForCell(cell, "f1", [rule])).toEqual([])
+  })
+
   it("does not leave the cached /g regex advanced between cells", () => {
     const rule = makeRule({
       id: "term:christian",

@@ -6,6 +6,7 @@ import { isBibleCheckId } from "../../../db/shared/bible-checks/types"
 import { bibleCheckInfraction, type BibleCellCheckInput } from "./bible-check-rules"
 import type { BuiltinCheckRunContext } from "@/lib/lqa/builtin-run-context"
 import { suggestionFor } from "@/lib/lqa/check-functions/old-orthography"
+import { withoutIdmlBreakNewlines } from "@/lib/lqa/check-functions/double-space"
 import { compiledPattern, prefilterForPattern } from "@/lib/terminology/match"
 import { catastrophicPatternReason } from "../../../db/shared/regex-safety"
 import { AnchorIndex, prefilterMode, verifyRejected } from "@/lib/terminology/prefilter"
@@ -493,7 +494,13 @@ function checkRule(
               ...(check.orthography ? { orthography: check.orthography } : {}),
             }
           : undefined
-      const spans = runContext ? def.run(source, cell.translated, runContext) : def.run(source, cell.translated)
+      const checkSource = check.checkId === "double-space"
+        ? withoutIdmlBreakNewlines(source, cell.originalHtml)
+        : source
+      const checkTarget = check.checkId === "double-space"
+        ? withoutIdmlBreakNewlines(cell.translated, cell.translatedHtml)
+        : cell.translated
+      const spans = runContext ? def.run(checkSource, checkTarget, runContext) : def.run(checkSource, checkTarget)
       if (!spans || spans.length === 0) return null
       return {
         ruleId: rule.id,

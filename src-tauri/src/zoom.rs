@@ -1,11 +1,16 @@
 //! Browser-style page zoom for the main window: View › Zoom In / Zoom Out / Actual Size
 //! on Cmd/Ctrl + `=` / `-` / `0`, the same steps Chrome uses, remembered across launches.
 //!
-//! The menu accelerators are the primary path: the OS menu sees the key before the
-//! webview, so they work while the caret is in the editor. A menu item takes one
-//! accelerator, so `KEY_FALLBACK_SCRIPT` catches the spellings it can't (`Cmd/Ctrl +
-//! Shift + =`, i.e. "+", and the numpad keys) and calls `zoom_step`. A key the menu
-//! handled never reaches the page, so nothing zooms twice.
+//! A menu item takes one accelerator, so `KEY_FALLBACK_SCRIPT` catches the spellings it
+//! can't (`Cmd/Ctrl + Shift + =`, i.e. "+", and the numpad keys) and calls `zoom_step`.
+//!
+//! Each key press must reach exactly one of the two:
+//! - macOS and Linux: the OS menu sees the key before the webview, so `=` / `-` / `0` work
+//!   while the caret is in the editor and never reach the page.
+//! - Windows: accelerators are translated in this process's message loop, but WebView2 takes
+//!   keyboard input in its own process. While the page has focus the menu never sees the key,
+//!   so there the script handles `=` / `-` / `0` too. When a native window has focus instead,
+//!   the menu gets the key and the page doesn't.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -177,24 +182,12 @@ pub fn add_to_menu(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Runs before page scripts on every load: the spellings of zoom-in/out/reset the
-/// menu accelerators can't also claim.
-pub const KEY_FALLBACK_SCRIPT: &str = r#"
-(() => {
-  window.addEventListener("keydown", (event) => {
-    if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-    let step = null;
-    if (event.key === "+" || event.code === "NumpadAdd") step = "in";
-    else if (event.code === "NumpadSubtract") step = "out";
-    else if (event.code === "Numpad0") step = "reset";
-    if (!step) return;
-    const invoke = window.__TAURI_INTERNALS__?.invoke;
-    if (!invoke) return;
-    event.preventDefault();
-    invoke("zoom_step", { step }).catch(() => {});
-  }, true);
-})();
-"#;
+/// Runs before page scripts on every load: the zoom keys the menu accelerators don't get
+/// (see the module docs). The argument is `menuMissesItsKeys`.
+#[cfg(windows)]
+pub const KEY_FALLBACK_SCRIPT: &str = concat!("(", include_str!("zoom_keys.js"), ")(true);");
+#[cfg(not(windows))]
+pub const KEY_FALLBACK_SCRIPT: &str = concat!("(", include_str!("zoom_keys.js"), ")(false);");
 
 #[cfg(test)]
 mod tests {
@@ -226,5 +219,16 @@ mod tests {
         assert_eq!(parse_level("NaN"), None);
         assert_eq!(parse_level("9"), None);
         assert_eq!(parse_level("0.1"), None);
+    }
+
+    // What the script does with each key: src/lib/offline/desktop-zoom-keys.test.ts.
+    #[test]
+    fn the_page_takes_the_menu_keys_only_on_windows() {
+        let expected = if cfg!(windows) {
+            ")(true);"
+        } else {
+            ")(false);"
+        };
+        assert!(KEY_FALLBACK_SCRIPT.ends_with(expected));
     }
 }

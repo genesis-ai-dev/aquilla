@@ -403,7 +403,7 @@
   "terminology.renameSuggestions.corpusChange": ["es","pt"],
   "transcribe.pause": ["fr"],
   "workspace.aiModelToast.modelProgress": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
-  "workspace.analysis.band.tmExact": ["bn","es","fr","ha","hi","id","ms","pt","th","ur","zh-Hans","zh-Hant"],
+  "workspace.analysis.band.tmExact": ["am","bn","es","fr","ha","hi","id","ms","pt","th","ur","zh-Hans","zh-Hant"],
   "workspace.analysis.band.tmFuzzy": ["id"],
   "workspace.analysis.col.segments": ["fr"],
   "workspace.analysis.totalSegments": ["fr"],

@@ -132,7 +132,8 @@ export class Scheduler {
 
   async detectDeps(): Promise<DetectDeps> {
     const { db, sync, gitlab, creds, log } = this.ctx
-    if (!this.placement) this.placement = await buildPlacementIndex(creds, sync, log)
+    if (!this.placement) this.placement = await buildPlacementIndex(creds, sync, log,
+      this.ctx.config.dryRun ? undefined : (namespace) => sync.provisionSubgroup(creds, namespace))
     return { db, sync, gitlab, creds, placement: this.placement, log }
   }
 

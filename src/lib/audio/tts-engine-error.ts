@@ -13,16 +13,8 @@ export const SIGN_IN_TO_CHANGE_VOICE = "Not signed in — sign in again to chang
 export const HOSTED_TTS_NOT_CONFIGURED_BODY =
   "This line uses Inworld TTS, not Gemini. Hosted TTS isn't wired on this server, so a Gemini API key will not fix it."
 
-export const HOSTED_TTS_FAILED_BODY =
-  "Inworld TTS couldn't generate this line. This is not a Gemini key problem."
-
 export const VOICE_CONVERT_NOT_CONFIGURED_BODY =
   "Voice conversion isn't set up on this server, so character and trained voices can't re-voice this line. This is not a Gemini key problem."
-
-// Engine-neutral: Change voice runs on the voice forge (RVC) for character and
-// trained voices (AQU-2212, AQU-2291).
-export const VOICE_CONVERT_FAILED_BODY =
-  "Voice conversion couldn't re-voice this line. This is not a Gemini key problem."
 
 /** The worker gave up waiting: almost always a GPU container starting cold. */
 export const VOICE_CONVERT_SLOW_MESSAGE =

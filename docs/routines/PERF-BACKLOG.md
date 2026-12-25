@@ -274,6 +274,27 @@ From `scripts/perf/surfaces-probe.ts` (4× throttle, 2 files / 400 cells unless 
     changed, so the first thing to check is whether its context value changes identity when the
     stored session is the same. Trace it before fixing: the two fixtures should not differ here.
 
+44. **The table shell renders in a commit of its own after the workspace, and telling the two
+    together is not the fix.** `subscribeAllCoalesced` (`src/hooks/useActiveCellStore.ts`) gives
+    each whole-file subscriber its own 32 ms timer, so `ProjectWorkspace`, `EditorTable` and
+    `SelectionBar` are told in consecutive tasks: a tab return is `ProjectWorkspace` 106, then
+    `EditorTable` 32, then `SelectionBar` 1, twice. *Tried 2026-12-25, not kept:* one timer per
+    store, every subscriber told in the same task. Counts: `plain.tabReturn.reactCommits`
+    13, 14, 13 → 10, 9, 10 (`glossary` 13 → 9) and renders unchanged, because the same
+    components still render. Cost: the merged render is one task of about 138 components and
+    crosses the 50 ms long-task line that the two smaller ones stayed under, so
+    `plain.tabReturn.longTaskTotalMs` went 85, 170, 151 → 352, 323, 251 (three alternating
+    `plain` pairs, 4× throttle, max 218) with three long tasks per return instead of one or two.
+    Fewer commits of the same tree is not a gain here; the tree has to get smaller first
+    (items 8 and 12). In `commit` the change saved one commit of 23 only: there the workspace
+    renders early, for its own state (`setRuntime` in its layout effect, item 2; `setData` on
+    the echo), reads the live version, and does not re-render the table, which is then told
+    by its timer and renders alone (`EditorTable` 32, then `Container2` 50, twice per commit).
+    Also traced: the fifth workspace render of a commit (104 components) is
+    `applyValidationCellStats` from the `POST /events` response, about 100 ms after the commit
+    frame's echo rendered, and it changes no cell (the pending overlay already showed the
+    validation). It renders only because the audit map is workspace state, which is item 2.
+
 ## Needs a person, not the routine
 
 - **Batch drafting dies with the tab.** It is now honest and resumable, but a closed laptop stops

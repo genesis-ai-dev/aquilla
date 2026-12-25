@@ -722,6 +722,21 @@ describe("POST /api/v1/ai/agent/run — PostHog telemetry", () => {
     expect(raw).not.toContain("zzzz-no-such-thing")
   })
 
+  // AQU-2022
+  it("offers search_knowledge and dispatches it", async () => {
+    const { batches, frames } = await runWithPosthog(
+      [namedCall("t1", "search_knowledge", { q: "zzzz-no-such-document" }), { role: "assistant", content: "done" }],
+      "ok",
+    )
+    const run = batches[0].batch.find((e) => e.event === "agent_tool_run")
+    expect(run?.properties).toMatchObject({ tool: "search_knowledge" })
+    expect(run?.properties.outcome).not.toBe("error")
+    expect(frames.find((f) => f.type === "code_result")).toMatchObject({ ok: true, summary: "No uploaded document mentions that." })
+    const [, init] = vi.mocked(globalThis.fetch).mock.calls.find(([url]) => !String(url).endsWith("/batch/"))!
+    const offered = JSON.parse(String(init?.body)).tools.map((tool: { function: { name: string } }) => tool.function.name)
+    expect(offered).toContain("search_knowledge")
+  })
+
   it("returns the same frames when the PostHog request throws", async () => {
     const { frames } = await runWithPosthog(SCRIPT(), "throws")
     const types = frames.map((f) => f.type).filter((t) => t !== "budget")

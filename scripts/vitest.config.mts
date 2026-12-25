@@ -33,6 +33,13 @@ export default defineConfig({
       // node:crypto generateKeyPairSync (ed25519) — the browser shim has none.
       "lib/desktop-bundle.test.ts",
       "lib/desktop-release.test.ts",
+      // These find the repo root from import.meta.url, which the app project's
+      // path shim collapses to "." or a parent directory on Windows.
+      "e2e-determinism.test.ts",
+      "hetzner-ci/hetzner-ci.test.ts",
+      "lib/seed-tables.test.ts",
+      "lib/tauri-csp.test.ts",
+      "perf/structure-ratchet.test.ts",
     ],
     passWithNoTests: false,
     // Stall watchdogs, not speed limits (AGENTS.md rule 15), the same ceilings

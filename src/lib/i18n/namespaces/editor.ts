@@ -890,6 +890,36 @@ export const editor = defineNamespace({
       other: "Removed your validation from {count} cells",
     }),
 
+    // -- AQU-3006: bulk audio delete --
+    "editor.selection.deleteAudio": "Delete audio",
+    "editor.selection.deleteAudioNoTakes": "None of the selected cells has a recorded take",
+    "editor.selection.deleteAudioConfirmTitle": plural({
+      one: "Delete audio from {count} cell?",
+      other: "Delete audio from {count} cells?",
+    }),
+    "editor.selection.deleteAudioConfirmBody": plural({
+      one: "This will permanently remove {takes} take. Text and text validations are not affected.",
+      other: "This will permanently remove {takes} takes. Text and text validations are not affected.",
+    }),
+    "editor.selection.deleteAudioConfirmValidated": plural({
+      one: "Warning: {count} of these takes has been approved or validated.",
+      other: "Warning: {count} of these takes have been approved or validated.",
+    }),
+    "editor.selection.deleteAudioConfirmSkipped": plural({
+      one: "{count} cell will be skipped (no permission).",
+      other: "{count} cells will be skipped (no permission).",
+    }),
+    "editor.selection.deleteAudioConfirmAction": "Delete",
+    "editor.selection.deleteAudioDeletedToast": plural({
+      one: "Deleted audio from {count} cell",
+      other: "Deleted audio from {count} cells",
+    }),
+    "editor.selection.deleteAudioSkippedToast": plural({
+      one: "Deleted audio from {count} cell ({skipped} skipped — no permission)",
+      other: "Deleted audio from {count} cells ({skipped} skipped — no permission)",
+    }),
+    "editor.selection.deleteAudioNothingToast": "Nothing to delete — no takes in the selection",
+
     // -- AQU-1503: batch text validation, shared by the selection toolbar's
     // "Validate text cells" button and the "Batch validate text…" workspace action.
     // Every one of these exists because that surface used to say NOTHING: it
@@ -1514,6 +1544,10 @@ export const editor = defineNamespace({
     }),
     "editor.history.stepChooseTake": "Choose take",
     "editor.history.stepDeleteTake": "Delete take",
+    "editor.history.stepDeleteAudioMany": plural({
+      one: "Delete audio from {count} cell",
+      other: "Delete audio from {count} cells",
+    }),
     "editor.history.stepRenameTake": "Rename take",
     "editor.history.stepCellLabel": "Change cell label",
     "editor.history.stepAddTrack": "Add track",
@@ -8614,6 +8648,69 @@ export const editor = defineNamespace({
             "The number the sentence counts; it also selects which plural form is used.",
         },
       },
+      // AQU-3006: bulk audio delete
+      "editor.selection.deleteAudio": {
+        description:
+          "Button on the selection toolbar (audio mode). Deletes the active take from each "
+          + "selected cell in one action. A short imperative phrase. Visible only on files with audio.",
+        maxLength: 24,
+      },
+      "editor.selection.deleteAudioNoTakes": {
+        description:
+          "Tooltip or disabled-reason when the Delete audio button is greyed out because none "
+          + "of the selected cells has an active take to remove.",
+      },
+      "editor.selection.deleteAudioConfirmTitle": {
+        description:
+          "Title of the confirmation dialog before bulk audio deletion. {count} is how many "
+          + "cells have a take to delete.",
+        placeholders: { count: "Number of cells. Selects the plural form." },
+      },
+      "editor.selection.deleteAudioConfirmBody": {
+        description:
+          "Body of the confirmation dialog. {takes} is the total number of individual takes "
+          + "(a split take counts its pieces) that will be removed.",
+        placeholders: { takes: "Total number of takes being deleted. Selects the plural form." },
+      },
+      "editor.selection.deleteAudioConfirmValidated": {
+        description:
+          "Warning sentence added to the confirmation body when one or more of the targeted "
+          + "takes has been approved or validated. Approved audio represents completed work, so "
+          + "the user should notice this before confirming.",
+        placeholders: { count: "Number of validated/approved takes. Selects the plural form." },
+      },
+      "editor.selection.deleteAudioConfirmSkipped": {
+        description:
+          "Line added to the confirmation body when some selected cells will be skipped because "
+          + "the user does not have permission to delete audio on them (role too low or lane out of scope).",
+        placeholders: { count: "Number of cells that will be skipped. Selects the plural form." },
+      },
+      "editor.selection.deleteAudioConfirmAction": {
+        description:
+          "Label of the destructive confirm button in the bulk-audio-delete dialog. "
+          + "Short imperative, e.g. 'Delete'. The cancel button uses the shared dialog.cancel key.",
+        maxLength: 20,
+      },
+      "editor.selection.deleteAudioDeletedToast": {
+        description:
+          "Success toast after bulk audio delete, all targeted cells processed. {count} is how "
+          + "many cells had their active take removed.",
+        placeholders: { count: "Number of cells. Selects the plural form." },
+      },
+      "editor.selection.deleteAudioSkippedToast": {
+        description:
+          "Success toast when some cells were skipped (no permission) during bulk audio delete. "
+          + "{count} is how many cells had their active take removed; {skipped} is how many were skipped.",
+        placeholders: {
+          count: "Number of cells whose audio was deleted. Selects the plural form.",
+          skipped: "Number of cells skipped.",
+        },
+      },
+      "editor.selection.deleteAudioNothingToast": {
+        description:
+          "Toast when Delete audio was confirmed but nothing was actually deleted — all targeted "
+          + "cells had already had their audio removed or no take was found.",
+      },
       // AQU-1503 — the batch-validate reporting set. These strings are the
       // difference between a click that did nothing and a click that SAYS it
       // did nothing and why, so they are reported even on the branches where
@@ -10501,6 +10598,7 @@ export const editor = defineNamespace({
       "editor.history.stepUnvalidateAudio": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user took back their own validation of one recording. A short verb phrase.", maxLength: 40 },
       "editor.history.stepChooseTake": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user chose which take (recording) plays for a line. A short verb phrase.", maxLength: 40 },
       "editor.history.stepDeleteTake": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a take (recording or generated voice) was deleted. A short verb phrase.", maxLength: 40 },
+      "editor.history.stepDeleteAudioMany": { description: "Name of one history step: the user deleted the active take (recording or generated voice) from many cells at once. {count} is the number of cells.", placeholders: { count: "A number." } },
       "editor.history.stepRenameTake": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a take (recording) was renamed. A short verb phrase.", maxLength: 40 },
       "editor.history.stepCellLabel": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a cell's label (a short note typed on the line) was set, changed or cleared. A short verb phrase.", maxLength: 40 },
       "editor.history.stepAddTrack": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): an audio track was added to the timeline. A short verb phrase.", maxLength: 40 },

@@ -113,18 +113,6 @@ export function EgressFileTable({
         cell: ({ row }) => <span className="tabular-nums">{row.original.cellCount}</span>,
       },
       {
-        id: "translated",
-        accessorFn: (r) => r.filledCount ?? -1,
-        header: ({ column }) => <DataTableColumnHeader column={column} title={t("org.orgHome.table.translatedHeaderLabel")} />,
-        meta: { align: "right" },
-        cell: ({ row }) =>
-          row.original.filledCount != null ? (
-            <span className="tabular-nums">{row.original.filledCount}</span>
-          ) : (
-            <span className="text-muted-foreground">—</span>
-          ),
-      },
-      {
         id: "lanes",
         enableSorting: false,
         header: () => <span>{t("org.egress.column.lanes")}</span>,

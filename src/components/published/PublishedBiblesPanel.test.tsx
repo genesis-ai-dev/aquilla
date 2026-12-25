@@ -20,7 +20,7 @@ vi.mock("@/lib/published/api", () => ({
     id: "id", fileId: "mark", cellId: "v1", ref: "MRK 1:1", html: "<p>Check</p>", replyTo: null,
   }],
   seedBibleUrl: () => "https://seedbible.org",
-  publishFile: vi.fn(async () => ({ name: "Test", selection: ["mark"], token: "abc", reviewEnabled: true })),
+  publishFile: vi.fn(async () => ({ name: "Test", selection: ["mark"], token: "abc", reviewEnabled: true, approvedOnly: true, license: null })),
 }))
 
 beforeEach(() => {
@@ -60,7 +60,7 @@ describe("PublishedBiblesPanel", () => {
 
     await waitFor(() => {
       expect(publishFile).toHaveBeenCalledTimes(1)
-      expect(publishFile).toHaveBeenCalledWith("test-jwt", "p1", { selection: ["mark"], laneId: "en", name: "Test" })
+      expect(publishFile).toHaveBeenCalledWith("test-jwt", "p1", { selection: ["mark"], laneId: "en", name: "Test", approvedOnly: true, license: null })
     })
     fireEvent.click(await screen.findByRole("button", { name: /show review link/i }))
     const optIn = await screen.findByRole("checkbox", { name: /Import new verse notes/ })
@@ -73,5 +73,15 @@ describe("PublishedBiblesPanel", () => {
       }),
     ]))
     fireEvent.click(optIn)
+  })
+
+  it("publishes unapproved verses only after the publisher unticks the box", async () => {
+    vi.mocked(publishFile).mockClear()
+    render(<PublishedBiblesPanel projectId="p1" />)
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Approved verses only" }))
+    fireEvent.change(screen.getByLabelText("Bible name"), { target: { value: "Test" } })
+    fireEvent.click(screen.getByRole("button", { name: /publish/i }))
+    await waitFor(() => expect(publishFile).toHaveBeenCalledWith("test-jwt", "p1",
+      { selection: null, laneId: "en", name: "Test", approvedOnly: false, license: null }))
   })
 })

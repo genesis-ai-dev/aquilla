@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url"
 import { test, expect } from "../../helpers/multi-user"
+import { updateProjectSettings } from "../../helpers/frontier-api"
 import { applyUserProviderOverride } from "../../helpers/mock-llm-server"
 import { jwtFor, openSeededProject, readProjectedCells, seedProjectWithFile } from "../../helpers/seed-project"
 
@@ -113,4 +114,65 @@ test("Draft all persists one ten-cell model package in one events request", asyn
     const cells = await readProjectedCells(await jwtFor("alice"), seeded, "target")
     return cells.filter((cell) => cell.aiDrafted).length
   }, { timeout: 30_000, intervals: [500, 1_000] }).toBe(10)
+})
+
+test("sparkle button sends matching knowledge-base passages to the model when enabled", async ({ alice }) => {
+  test.setTimeout(90_000)
+  const jwt = await jwtFor("alice")
+  const seeded = await seedProjectWithFile(jwt, { name: `AI KB ${Date.now()}` })
+  const frontierBase = process.env.VITE_FRONTIER_BASE ?? "http://127.0.0.1:8787"
+
+  const upload = await fetch(
+    `${frontierBase}/api/v2/projects/${encodeURIComponent(seeded.projectId)}/knowledge`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${jwt}`,
+        "x-doc-name": encodeURIComponent("guide.md"),
+      },
+      body: "Always render Heading as ASSEMBLYX.",
+    },
+  )
+  expect(upload.status).toBe(201)
+  await updateProjectSettings(jwt, seeded.projectId, { knowledgeBaseEnabled: true })
+
+  const ws = await openSeededProject(alice, seeded)
+  const llmBase = process.env.VITE_LLM_BASE_URL ?? ""
+  expect(llmBase).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+  await applyUserProviderOverride(alice, alice.username, `${llmBase}/v1`)
+
+  await alice.reload()
+  await ws.waitForEditor()
+
+  const draftingContextResponse = alice.waitForResponse(
+    (res) =>
+      res.request().method() === "POST"
+      && new URL(res.url()).pathname.endsWith("/knowledge/drafting-context"),
+    { timeout: 15_000 },
+  )
+  const completionRequest = alice.waitForRequest(
+    (req) =>
+      req.method() === "POST"
+      && new URL(req.url()).pathname.endsWith("/v1/chat/completions"),
+    { timeout: 15_000 },
+  )
+
+  await ws.clickSparkleOnFirstCell()
+
+  const kbRes = await draftingContextResponse
+  expect(kbRes.status()).toBe(200)
+  const kbBody = (await kbRes.json()) as { snippets: Array<{ docName: string; snippet: string }> }
+  expect(kbBody.snippets).toEqual([
+    expect.objectContaining({ docName: "guide.md", snippet: expect.stringContaining("ASSEMBLYX") }),
+  ])
+
+  const llmReq = await completionRequest
+  const llmBody = llmReq.postDataJSON() as { messages: Array<{ role: string; content: string }> }
+  const systemMessage = llmBody.messages.find((m) => m.role === "system")?.content ?? ""
+  expect(systemMessage).toContain("Reference passages from this project's uploaded documents")
+  expect(systemMessage).toContain("ASSEMBLYX")
+
+  await expect(
+    ws.cellRow(0).locator('[data-cell-type="target"]'),
+  ).toContainText("Traducción de prueba", { timeout: 15_000 })
 })

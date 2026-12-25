@@ -15,8 +15,10 @@ import { instructionsPromptBlock } from "../../../../db/shared/translation-instr
 import {
   assemblePromptSections,
   checksHintBlock,
+  knowledgeBlock,
   runDirectionsBlock,
   terminologyBlock,
+  type KnowledgeHint,
 } from "../../../../db/shared/prompt-blocks"
 import type { LanguageProfile } from "../../../../db/shared/language-profile"
 import { chargeBudget, type AmbiguityEntry, type LlmCall, type RunBudget, type SpanDraft } from "./types"
@@ -27,7 +29,8 @@ import { chargeBudget, type AmbiguityEntry, type LlmCall, type RunBudget, type S
 // (db/shared/prompt-blocks.ts) — examples and preceding context move into the
 // system prompt; decisions fold into the instructions; the Language profile,
 // style rules and org rules ride in the shared checks hint.
-export const CONTEXTUAL_PROMPT_VERSION = "contextual-draft-v5"
+// v6 (AQU-2022): passages from the project's uploaded documents.
+export const CONTEXTUAL_PROMPT_VERSION = "contextual-draft-v6"
 
 export interface ExamplePair {
   cellId?: string
@@ -53,6 +56,8 @@ export interface PerformSpanDeps {
   translationInstructions?: string
   /** Approved/forbidden renderings for the key terms that appear in THIS span. */
   terms?: TermGuidance[]
+  /** AQU-2022: passages of the project's uploaded documents for THIS span. */
+  knowledge?: readonly KnowledgeHint[]
   /** AQU-2342: the Language profile — data the Bible data checks verify; its
    *  filled slots join the checks hint. (The decision log is folded into the
    *  instructions.) */
@@ -129,6 +134,7 @@ function performerSystemPrompt(deps: PerformSpanDeps): string {
       languageProfile: deps.languageProfile ?? null,
     }),
     terminology: terminologyBlock(termHints(deps.terms ?? [])),
+    knowledge: knowledgeBlock(deps.knowledge ?? []),
     examples,
     context: [`Scene brief: ${deps.sceneBrief.l1Summary}`, register, preceding, factsNote].filter(Boolean).join("\n\n"),
     directions: runDirectionsBlock(deps.steeringDirections),

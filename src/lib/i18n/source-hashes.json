@@ -141528,7 +141528,14 @@
     "documentPreview.fonts.installed": "3cc3767e7032c703",
     "documentPreview.fonts.missing": "6be36ca49ee85210",
     "documentPreview.fonts.forbidden": "664c4f8ddf09b517",
-    "documentPreview.fonts.error": "d524fe00819de787"
+    "documentPreview.fonts.error": "d524fe00819de787",
+    "org.offlineProjects.description": "492de4b5b478260c",
+    "org.offlineProjects.banner": "4add05e73d376eae",
+    "org.offlineProjects.emptyTitle": "eff15277c91e6403",
+    "org.offlineProjects.emptyDescription": "948ec7b0351218cc",
+    "org.offlineProjects.syncedAt": "9e1b70e3f4abbe8e",
+    "org.offlineProjects.storeErrorTitle": "234eeb31eeb7e8da",
+    "org.offlineProjects.storeErrorDescription": "5a6a2f3e9bab95a6"
   },
   "hi": {
     "common.save": "1509f561f2416598",

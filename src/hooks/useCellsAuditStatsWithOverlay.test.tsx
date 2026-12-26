@@ -15,6 +15,7 @@ import {
 import type { CqrsRawEvent } from "@/lib/sync/outbox-types"
 import { CQRS_SCHEMA_VERSION } from "@/lib/sync/outbox-types"
 import { useCellsAuditStatsWithOverlay } from "./useCellsAuditStatsWithOverlay"
+import { CellStore } from "./useActiveCellStore"
 
 vi.mock("@/lib/sync/sync-worker-url", () => ({
   syncWorkerHttpOrigin: () => "https://sync.example.com",
@@ -132,5 +133,49 @@ describe("useCellsAuditStatsWithOverlay — post-flush shadow", () => {
     // Acked: gone from the list, and the shadow still holds the vote.
     rerender([])
     expect(result.current.byCellId.get("cell-1")?.activeValidators).toEqual(["ann"])
+  })
+
+  // AQU-2655: the cell store holds an outbox scan before React has rendered
+  // it. Given the stats that render will produce, the store changes once, in
+  // that task; the render's own hand-off then finds nothing to announce.
+  // Without this the stats reached the store one render late and woke the
+  // whole workspace a second time for every commit.
+  it("says what the next outbox scan will make the stats, and the store then has nothing left to announce", async () => {
+    installFetch({ current: [] })
+    const record = (event: CqrsRawEvent) =>
+      ({ id: event.id, enqueuedAt: 1, event, attempts: 0, lastAttemptAt: null, lastError: null, status: "pending" as const })
+    const { result, rerender } = renderHook(
+      (outboxRecords: OutboxRecord[]) =>
+        useCellsAuditStatsWithOverlay({ enabled: true, fileId: "file-x", getTokenForFile: TOKEN_FN, outboxRecords }),
+      { initialProps: [] as OutboxRecord[] },
+    )
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+    const runtime = { projectId: "proj-a", fileId: "file-x", username: "ann", requiredValidations: 1 }
+    const store = new CellStore()
+    store.setRuntime({ ...runtime, auditStats: result.current.byCellId })
+    const announced = vi.fn()
+    store.subscribeAll(announced)
+
+    // Enqueue: the scan arrives at the store first.
+    const scan = [record(validateEvent("v1")), record({ ...validateEvent("other"), fileId: "file-y" })]
+    const ahead = result.current.auditStatsForOutbox(scan)
+    expect(ahead?.get("cell-1")?.activeValidators).toEqual(["ann"])
+    store.applyAuditStats(ahead!)
+    expect(announced).toHaveBeenCalledTimes(1)
+    rerender(scan)
+    expect(result.current.byCellId).toEqual(ahead)
+    store.setRuntime({ ...runtime, auditStats: result.current.byCellId })
+    expect(announced).toHaveBeenCalledTimes(1)
+    // A scan that holds what was already rendered has no answer to give.
+    expect(result.current.auditStatsForOutbox(scan)).toBeNull()
+
+    // Ack: the shadow keeps the vote, so neither step announces anything.
+    const acked = result.current.auditStatsForOutbox([])
+    expect(acked?.get("cell-1")?.activeValidators).toEqual(["ann"])
+    store.applyAuditStats(acked!)
+    rerender([])
+    expect(result.current.byCellId).toEqual(acked)
+    store.setRuntime({ ...runtime, auditStats: result.current.byCellId })
+    expect(announced).toHaveBeenCalledTimes(1)
   })
 })

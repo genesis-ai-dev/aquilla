@@ -2528,6 +2528,7 @@ export function ProjectWorkspace() {
     revalidateCellStats,
     applyCommittedCellStats,
     applyValidationCellStats,
+    auditStatsForOutbox,
   } = useCellsAuditStatsWithOverlay({
     enabled: auditStatsEnabled,
     fileId: activeFileId,
@@ -2639,6 +2640,7 @@ export function ProjectWorkspace() {
     requiredValidations: validationCount,
     auditStats: auditStatsByCellId,
     auditStatsComplete,
+    auditStatsForOutbox,
     getToken: getTokenForFile,
     enabled: Boolean(project?.id && activeFileId && frontierSession?.jwt),
     lane: activeLane,

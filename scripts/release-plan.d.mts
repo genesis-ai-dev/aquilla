@@ -33,6 +33,12 @@ export interface UnreleasedPr extends FileClassification {
    */
   walk: string
   /**
+   * Set when every path is a locale catalog but a file is not what the
+   * importer writes (code under a catalog's name): the file and the reason.
+   * Such an entry is not catalog-only: a direct commit holds, a PR is walked.
+   */
+  catalogIssue?: string
+  /**
    * True when production already runs a dev commit newer than this PR (a
    * hotfix picked ahead of it), so the smallest cut that ships it is at the
    * floor. Such PRs are always a prefix of the list.
@@ -77,7 +83,7 @@ export function walkHolds(walk: string, policy?: WalkPolicy): boolean
  * A direct commit holds unless every file it touches is a generated locale
  * catalog; no walk, gate or label is read for it.
  */
-export function prHolds(pr: Pick<UnreleasedPr, "areas" | "walk" | "approved" | "gates" | "direct" | "files">, policy?: WalkPolicy): boolean
+export function prHolds(pr: Pick<UnreleasedPr, "areas" | "walk" | "approved" | "gates" | "direct" | "files" | "catalogIssue">, policy?: WalkPolicy): boolean
 
 /** The hold reason of a direct commit the line does not pick by itself. */
 export const NOT_A_PR: string
@@ -117,6 +123,14 @@ export function isDocsOrTestOnly(files: string[]): boolean
  * release line picks without a person.
  */
 export function isLocaleCatalogOnly(files: string[]): boolean
+
+/**
+ * Why a catalog-only entry is not only data: the first file that is not
+ * exactly what the importer writes (`catalogFileIssue`), with the reason, or
+ * undefined when every file is. `read` returns a file's text at the commit
+ * and throws when the commit does not hold it.
+ */
+export function catalogContentIssue(files: string[], read: (file: string) => string): string | undefined
 
 /** How an entry is named to a person: `#N` for a PR, the short dev sha for a direct commit. */
 export function entryLabel(entry: Pick<UnreleasedPr, "number" | "direct"> & { sha?: string }): string

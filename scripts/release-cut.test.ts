@@ -467,9 +467,17 @@ describe("buildReleaseBranch against a scratch repo", () => {
   it("cuts what the planner plans for direct commits, and the next plan reads the picks back", () => {
     const catalog = "src/lib/i18n/messages/fr.ts"
     const shell = "src-tauri/tauri.conf.json"
-    mergePr(1, catalog, "k1\n")
-    const catalogs = directCommit("chore(i18n): localize labels", catalog, "k1\nk2\n")
-    const m2 = mergePr(2, catalog, "k1\nk2\nk3\n")
+    // Catalogs as the importer writes them: the planner reads the bytes, and
+    // anything else under a catalog's name is code to it, not a catalog.
+    const fr = (...keys: string[]) => catalogModuleText("fr", keys.map((key) => `  ${JSON.stringify(key)}: "fr",`))
+    // Their English is on the release line already, so the cut leaves no key out.
+    write("src/lib/i18n/namespaces/a.ts", ["export const a = defineNamespace({", "  keys: {", '    "a.k1": "one",', '    "a.k2": "two",', '    "a.k3": "three",', "  },", "})", ""].join("\n"))
+    git("add", "-A")
+    git("commit", "-qm", "i18n base")
+    git("tag", "-f", "2026.09.28.01")
+    mergePr(1, catalog, fr("a.k1"))
+    const catalogs = directCommit("chore(i18n): localize labels", catalog, fr("a.k1", "a.k2"))
+    const m2 = mergePr(2, catalog, fr("a.k1", "a.k2", "a.k3"))
     const bump = directCommit("chore(desktop): bump shell", shell, "0.2.3\n")
     mergePr(3, shell, "0.2.4\n")
     git("update-ref", "refs/remotes/origin/dev", "dev")
@@ -486,7 +494,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
     // #2 appends below the direct commit's line. It lands because the commit
     // was picked first, in dev order, as is (one parent, so no -m 1).
     expect(built.picked.map((p) => p.number ?? p.sha)).toEqual([1, catalogs, 2])
-    expect(git("show", `${built.sha}:${catalog}`)).toBe("k1\nk2\nk3")
+    expect(`${git("show", `${built.sha}:${catalog}`)}\n`).toBe(fr("a.k1", "a.k2", "a.k3"))
     expect(git("log", "--format=%b", `${base}..${built.sha}`)).toContain(`(cherry picked from commit ${catalogs})`)
     // #3 was built on the held commit, and its reason says which one.
     const short = bump.slice(0, 9)

@@ -28,6 +28,7 @@ export function isReleaseBranch(name) {
 // same table). Re-exported so the plan's consumers have one import.
 import { classifyFiles, holdingAreas } from "./release-risk.mjs"
 import { catalogWaitReason, partialPicks } from "./release-catalog-keys.mjs"
+import { catalogFileIssue } from "./locale-catalog-shape.mjs"
 
 export { classifyFiles }
 
@@ -95,7 +96,7 @@ export function walkHolds(walk, policy = DEFAULT_WALK_POLICY) {
 // only when every file it touches is a generated locale catalog, and held
 // otherwise until a person picks it onto a release branch by hand.
 export function prHolds(pr, policy = DEFAULT_WALK_POLICY) {
-  if (pr.direct) return !isLocaleCatalogOnly(pr.files ?? [])
+  if (pr.direct) return !isLocaleCatalogOnly(pr.files ?? []) || Boolean(pr.catalogIssue)
   const riskHolds = !pr.approved && holdingAreas(pr.areas ?? [], pr.gates).length > 0
   return riskHolds || walkHolds(pr.walk, policy)
 }
@@ -113,6 +114,7 @@ export const DESKTOP_HOLD_REASON = "walk desktop, waits for a person to check th
 // ride along so the person picking it by hand sees them.
 export function holdReason(pr) {
   const areas = holdingAreas(pr.areas ?? [], pr.gates)
+  if (pr.direct && pr.catalogIssue) return `${NOT_A_PR}; ${pr.catalogIssue}`
   if (pr.direct) return areas.length ? `${NOT_A_PR}; touches ${areas.join(", ")}` : NOT_A_PR
   if (!pr.approved && areas.length) return `touches ${areas.join(", ")}`
   if (pr.walk === "desktop") return DESKTOP_HOLD_REASON
@@ -173,6 +175,31 @@ const LOCALE_CATALOG_FILE = /^src\/lib\/i18n\/(source-hashes\.json$|translation-
 
 export function isLocaleCatalogOnly(files) {
   return files.length > 0 && files.every((file) => LOCALE_CATALOG_FILE.test(file))
+}
+
+// The path says where a file is, not what it is: `messages/<locale>.ts` is a
+// TypeScript module the app loads, so a commit that puts code in one is
+// catalog-only by the check above. That check is what lets a commit onto the
+// release line with no walk and, for a direct commit, with no PR at all, so
+// a catalog-only entry must also hold nothing but data: each file, as the
+// commit left it, is exactly what the importer writes (catalogFileIssue, the
+// same rule i18n-fill.yml's land job applies before it pushes). The first
+// file that is not, with the reason, or undefined when every one is. A file
+// the commit deleted is not a catalog the importer wrote either.
+//
+// `read(file)` returns the file's text at the commit, or throws.
+export function catalogContentIssue(files, read) {
+  for (const file of files) {
+    let text
+    try {
+      text = read(file)
+    } catch {
+      return `${file} is not in the commit`
+    }
+    const issue = catalogFileIssue(file, text)
+    if (issue) return `${file} ${issue}`
+  }
+  return undefined
 }
 
 // How a planned entry is named to a person: `#N` for a PR, the short dev sha
@@ -323,6 +350,8 @@ export function splitReleased({ devEntries, marks, cutPoint }) {
 
 const git = (args, opts = {}) => execFileSync("git", args, { encoding: "utf8", ...opts }).trim()
 const lines = (text) => text.split("\n").filter(Boolean)
+// A file's exact bytes at a commit (no trim: the catalog check is byte for byte).
+const readAt = (sha, cwd) => (file) => execFileSync("git", ["show", `${sha}:${file}`], { encoding: "utf8", cwd, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] })
 
 function releaseRefs() {
   return lines(git(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/release/"]))
@@ -393,8 +422,11 @@ export function unreleasedPrs({ cwd } = {}) {
       // No PR, so no walk comment and no label will ever exist: `walk` is
       // "none" for the catalog-only commit the line picks and "unknown" for
       // the rest, and prHolds decides from the files alone.
-      const walk = isLocaleCatalogOnly(files) ? "none" : "unknown"
-      prs.push({ sha, subject, direct: true, mergedAt, walk, behindFloor, files, ...leftOut, ...classifyFiles(files) })
+      // "Catalog-only" is the paths and the bytes: a catalog that is not
+      // what the importer writes is code nobody read, and holds like the rest.
+      const catalogIssue = isLocaleCatalogOnly(files) ? catalogContentIssue(files, readAt(sha, cwd)) : undefined
+      const walk = isLocaleCatalogOnly(files) && !catalogIssue ? "none" : "unknown"
+      prs.push({ sha, subject, direct: true, mergedAt, walk, behindFloor, files, ...(catalogIssue ? { catalogIssue } : {}), ...leftOut, ...classifyFiles(files) })
       continue
     }
     const parent = subject.startsWith("Merge pull request") ? `${sha}^1` : `${sha}^`
@@ -405,7 +437,10 @@ export function unreleasedPrs({ cwd } = {}) {
     // release-plan-walk.mjs) to fill in walk; the git-only command here
     // always leaves those unknown, which holds. Docs/test-only PRs and
     // generated locale-catalog-only PRs (i18n-fill.yml) have no walk to wait for.
-    const walk = isDocsOrTestOnly(files) || isLocaleCatalogOnly(files) ? "none" : "unknown"
+    // A catalog path holding anything but generated data is code, and is
+    // walked like code (catalogContentIssue).
+    const catalogData = isLocaleCatalogOnly(files) && !catalogContentIssue(files, readAt(sha, cwd))
+    const walk = isDocsOrTestOnly(files) || catalogData ? "none" : "unknown"
     // files rides along so the cut can say which held PR a pick that did
     // not land was built on, without a GitHub call of its own.
     prs.push({ number, sha, mergedAt, walk, behindFloor, files, ...leftOut, ...classifyFiles(files) })

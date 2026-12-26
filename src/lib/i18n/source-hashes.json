@@ -11038,7 +11038,14 @@
     "editor.backTranslation.saveFailed": "868d84f8cde7622a",
     "editor.backTranslation.glossSaveFailed": "63e93d399d3e528b",
     "editor.backTranslation.empty": "777d13858d3c37c9",
-    "editor.cell.saveFailed": "d7c75498911495aa"
+    "editor.cell.saveFailed": "d7c75498911495aa",
+    "documentPreview.fonts.deleteFailed": "0353b55643abcf8f",
+    "documentPreview.fonts.needed": "6910240fe58a65dc",
+    "documentPreview.fonts.neededHint": "f669373a7f1d75ae",
+    "documentPreview.fonts.installed": "3cc3767e7032c703",
+    "documentPreview.fonts.missing": "6be36ca49ee85210",
+    "documentPreview.fonts.forbidden": "664c4f8ddf09b517",
+    "documentPreview.fonts.error": "d524fe00819de787"
   },
   "my": {
     "knowledgeBase.title": "f56819a30de2c139",

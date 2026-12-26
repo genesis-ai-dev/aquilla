@@ -73,7 +73,7 @@ async function memberToken(tdb: TestDb, level: number): Promise<{ token: string;
 
 interface JsonBody {
   changeset?: { id: string; status: string }
-  summary?: { translationsAdded?: number; translationsModified?: number }
+  summary?: { translationsAdded?: number; translationsModified?: number; warnings?: { code: string; cellId: string; fileId: string; message: string }[] }
   error?: { code: string; message: string; details?: Record<string, unknown> }
   applied?: unknown
 }
@@ -562,5 +562,89 @@ describe('DraftCells — the lane orthography (AQU-2642)', () => {
 
     const target = (await tdb.rows<{ side: string; value: string }>('cells')).find((c) => c.side === 'target')!
     expect(target.value).toBe('çiroq')
+  })
+})
+
+// ── AQU-2791: a model refusal must never land as a cell's translation ─────────
+//
+// When the AI produces a bracketed meta-message ("[Translation unavailable: …]")
+// instead of a translation (a low-resource-language signal when no evidence
+// exists), the changeset must NOT stage it as target text. The cell must remain
+// empty, and the summary must carry a `rejected` warning for it rather than
+// counting it toward `translationsAdded`.
+
+describe('DraftCells — refusal / meta-message guard (AQU-2791)', () => {
+  it('does not stage a bracketed Translation-unavailable meta-message as a draft', async () => {
+    tdb = await seed(2, null)
+    const env = makeEnv(tdb.db)
+    const { token } = await memberToken(tdb, 400)
+    // The bridge returns a real draft for c1 and a refusal meta-message for c2.
+    stubBridge((body) => {
+      const cellIds = (body.cellIds ?? []) as string[]
+      return Response.json({
+        fileId: body.fileId,
+        model: 'test/model',
+        drafts: cellIds.map((cellId) => ({
+          cellId,
+          value: cellId === 'c1'
+            ? 'draft:c1'
+            : '[Translation unavailable: no evidence or terminology list was provided.]',
+          aiDraft: provenance(),
+        })),
+        missed: [],
+        remaining: 0,
+      })
+    })
+
+    const { res, body } = await prepare(env, token, draftCmd(['c1', 'c2']))
+
+    // The changeset is staged with only the real draft.
+    expect(res.status).toBe(200)
+    expect(body.summary?.translationsAdded).toBe(1)
+    // The refused cell appears in warnings, not in the draft count.
+    expect(body.summary?.warnings).toHaveLength(1)
+    expect(body.summary?.warnings?.[0]).toMatchObject({
+      code: 'rejected',
+      cellId: 'c2',
+    })
+
+    // Commit and confirm the refusal never reached the cells table.
+    const { res: commitRes } = await commit(env, token, body.changeset!.id)
+    expect(commitRes.status).toBe(200)
+
+    const targets = (await tdb.rows<{ side: string; cell_id: string; value: string }>('cells'))
+      .filter((c) => c.side === 'target')
+    expect(targets).toHaveLength(1)
+    expect(targets[0].cell_id).toBe('c1')
+    expect(targets[0].value).toBe('draft:c1')
+  })
+
+  it('fails cleanly when every cell was refused (all meta-messages)', async () => {
+    tdb = await seed(2, null)
+    const env = makeEnv(tdb.db)
+    const { token } = await memberToken(tdb, 400)
+    // Every cell comes back as a refusal.
+    stubBridge((body) => {
+      const cellIds = (body.cellIds ?? []) as string[]
+      return Response.json({
+        fileId: body.fileId,
+        model: 'test/model',
+        drafts: cellIds.map((cellId) => ({
+          cellId,
+          value: '[Translation unavailable: no Kosraean evidence was provided.]',
+          aiDraft: provenance(),
+        })),
+        missed: [],
+        remaining: 0,
+      })
+    })
+
+    const { res, body } = await prepare(env, token, draftCmd(['c1', 'c2']))
+
+    // Should fail — no usable draft was returned.
+    expect(res.status).toBe(500)
+    expect(body.error?.code).toBe('job_failed')
+    expect(body.error?.message).toMatch(/nothing was staged/)
+    expect(await tdb.rows('changesets')).toHaveLength(0)
   })
 })

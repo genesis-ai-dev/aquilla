@@ -5,7 +5,7 @@ import { recordsEqual } from "@/hooks/usePendingOutboxRecords"
 /** Rows read per notification. A longer queue is counted with a second read. */
 const READ_LIMIT = 1000
 /** Cap on each list handed to the UI (the same cap usePendingOutboxRecords uses). */
-const VIEW_LIMIT = 500
+export const OUTBOX_VIEW_LIMIT = 500
 
 export interface OutboxSnapshot {
   /** Total records in the outbox (pending + failed). */
@@ -80,8 +80,8 @@ export function useOutboxSnapshot(options: Options): OutboxSnapshot {
             ? { projectId: held.event.projectId, ownerKey: held.ownerKey }
             : "verificationHold" in counts ? counts.verificationHold : undefined
           const prev = publishedRef.current
-          const records = all.filter((r) => (r.status ?? "pending") !== "failed").slice(0, VIEW_LIMIT)
-          const inspectorRecords = all.slice(0, VIEW_LIMIT)
+          const records = all.filter((r) => (r.status ?? "pending") !== "failed").slice(0, OUTBOX_VIEW_LIMIT)
+          const inspectorRecords = all.slice(0, OUTBOX_VIEW_LIMIT)
           const next: OutboxSnapshot = {
             verificationHold,
             pendingCount: counts.count,

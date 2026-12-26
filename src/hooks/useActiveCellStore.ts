@@ -12,7 +12,7 @@ import {
   scheduleCellsCacheWrite,
   walkAnchorChain,
 } from "@/lib/sync/cells-cache"
-import { peekOutboxShared, subscribeToOutbox } from "@/lib/sync/outbox"
+import { peekOutboxShared, subscribeToOutbox, type OutboxRecord } from "@/lib/sync/outbox"
 import { isStructuralCell } from "@/lib/cells/structural"
 import { isHiddenCell } from "@/lib/cells/hidden"
 import { extractUsfmFootnotes, type ExtractedFootnote } from "@/lib/footnotes/extract"
@@ -808,6 +808,14 @@ export class CellStore {
       this.updateAuditProgress(prevStats, next.auditStats, changed)
       this.emit(changed) // per-cell + list + all listeners
     }
+  }
+
+  /**
+   * Audit stats ahead of the render that will hand the same map to
+   * `setRuntime`: see `UseActiveCellStoreOptions.auditStatsForOutbox`.
+   */
+  applyAuditStats(auditStats: ReadonlyMap<string, CellAuditStats>): void {
+    this.setRuntime({ ...this.ctx, auditStats })
   }
 
   reset(projectId: string | null, fileId: string | null): void {
@@ -3306,6 +3314,16 @@ export interface UseActiveCellStoreOptions {
   /** AQU-2308: the file's hand-set milestones (`useFileMilestones`). Must be a
    *  stable array — see RuntimeContext.userMilestones. */
   userMilestones?: readonly FileMilestone[]
+  /**
+   * The `auditStats` the caller will pass once it has rendered this scan of
+   * the outbox, or null when the scan does not change them
+   * (`useCellsAuditStatsWithOverlay`). The store applies the answer together
+   * with the pending overlay it derives from the same scan, as one
+   * announcement. Without it the stats arrive a render later, through
+   * `setRuntime`, and every whole-file subscriber is woken again for one
+   * outbox change (AQU-2655).
+   */
+  auditStatsForOutbox?: (all: readonly OutboxRecord[]) => ReadonlyMap<string, CellAuditStats> | null
 }
 
 export interface UseActiveCellStoreResult {
@@ -3406,12 +3424,14 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
   // this holds the LiveStore instance under a distinct name throughout.
   const { store: offlineStore } = useOfflineStore()
   const offlineStoreRef = useRef(offlineStore)
+  const auditStatsForOutboxRef = useRef(opts.auditStatsForOutbox)
 
   projectRef.current = projectId
   fileRef.current = fileId
   enabledRef.current = enabled
   tokenFetcherRef.current = getToken
   offlineStoreRef.current = offlineStore
+  auditStatsForOutboxRef.current = opts.auditStatsForOutbox
 
   useLayoutEffect(() => {
     // AQU-538: `lane` flows through here; setRuntime re-partitions the loaded
@@ -3837,7 +3857,11 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
           targetLang: eventLane,
         })
       }
-      store.setPendingState(next, pendingProgressEventIds)
+      const auditStats = auditStatsForOutboxRef.current?.(all) ?? null
+      store.batch(() => {
+        store.setPendingState(next, pendingProgressEventIds)
+        if (auditStats) store.applyAuditStats(auditStats)
+      })
     }
     void refresh()
     const unsub = subscribeToOutbox(refresh)

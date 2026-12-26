@@ -1,4 +1,5 @@
 import { fetchIdentity, type IdentityTransport } from './identity-bridge'
+import { isRefusalReply } from '../../../src/lib/completion/refusal'
 // DraftCells (AQU-1186, parity epic AQU-1181 item 7) — invoke the PROJECT'S
 // OWN copilot over named cells and stage the results as one changeset.
 //
@@ -296,9 +297,19 @@ export async function requestDrafts(
     throw new ExternalError('job_failed', 'drafting backend returned an unreadable response')
   }
   const drafts: GeneratedDraft[] = []
+  const bridgeRefused: string[] = []
   for (const d of body.drafts ?? []) {
     if (!isNonEmptyString(d?.cellId)) continue
     if (typeof d.value !== 'string' || d.value.trim() === '') continue
+    // AQU-2791: a bracketed meta-message ("[Translation unavailable: …]") is
+    // NOT a translation — the auth-worker pipeline's own refusal guard catches
+    // most vendor boilerplate, but new patterns (e.g. model-generated
+    // availability notices) can slip through. Filter them here as a second
+    // line of defence so they can never land as a cell's target text.
+    if (isRefusalReply(d.value)) {
+      bridgeRefused.push(d.cellId)
+      continue
+    }
     const provenance = toProvenance(d.aiDraft)
     drafts.push({
       cellId: d.cellId,
@@ -306,5 +317,5 @@ export async function requestDrafts(
       ...(provenance ? { aiDraft: provenance } : {}),
     })
   }
-  return { drafts, missed: body.missed ?? [] }
+  return { drafts, missed: [...(body.missed ?? []), ...bridgeRefused] }
 }

@@ -13,6 +13,11 @@
 // translation and must pass through. The flip side is that this only catches
 // the English vendor boilerplate (OpenAI/Anthropic/Gemini variants) — a
 // refusal phrased in the target language is not detectable here.
+//
+// AQU-2791: a second class of non-translation is a bracketed meta-message
+// the model writes instead of translating — "[Translation unavailable: …]"
+// — when it has insufficient evidence for a low-resource language. These are
+// also caught here so they never land as a cell's target text.
 
 /** Refusal verbs: "I cannot", "I can't", "I'm unable to", "I won't", … */
 const CANT = String.raw`(?:cannot|can ?not|can't|am unable to|am not able to|won't|will not|must not)`
@@ -40,6 +45,10 @@ const REFUSAL_PATTERNS: readonly RegExp[] = [
   new RegExp(String.raw`^i\s+(?:must|have to|need to)\s+(?:decline|refuse)\b`),
   // "That request violates my guidelines."
   /^(?:that|this|your)\s+(?:request|content|prompt|text)\s+(?:violates|goes against|is against|conflicts with)\b/,
+  // AQU-2791: "[Translation unavailable: …]" — a meta-message the model writes
+  // instead of a translation when it has no evidence for the target language.
+  // The bracket anchors to the start and the keyword must follow immediately.
+  /^\[(?:translation|no translation|translat(?:ion is)?)\b/,
 ]
 
 /**

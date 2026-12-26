@@ -471,12 +471,17 @@ export async function prepareChangesetCore(
     (c): c is DraftCellsCommand => c.kind === 'DraftCells',
   )
   let pending: Command[] = validated.commands
+  // AQU-2791: warnings from the DraftCells expansion (refused/missed cells)
+  // are merged into the SetTranslation path's warnings below.
+  let draftExpansionWarnings: ChangesetWarning[] = []
   if (draftCells) {
     if (validated.commands.length !== 1) {
       return errorResponse('validation_failed', 'DraftCells must be the only command in a changeset')
     }
     try {
-      pending = await expandDraftCells(db, env, cred, projectId, draftCells, resolvedRole.level)
+      const expanded = await expandDraftCells(db, env, cred, projectId, draftCells, resolvedRole.level)
+      pending = expanded.commands
+      draftExpansionWarnings = expanded.draftWarnings
     } catch (err) {
       return toErrorResponse(err)
     }
@@ -736,7 +741,8 @@ export async function prepareChangesetCore(
   // De-dupe commands by target (cell, lane) — the same cell in two lanes is two
   // independent slots (last write wins per lane); a dropped duplicate is a
   // warning, never a silent drop.
-  const warnings: ChangesetWarning[] = []
+  // AQU-2791: seed with any refused/missed cells from the DraftCells expansion.
+  const warnings: ChangesetWarning[] = [...draftExpansionWarnings]
   const byCell = new Map<string, SetTranslationCommand>()
   for (const c of setCommands) {
     const key = laneCellKey(c.fileId, c.cellId, c.laneId)
@@ -869,7 +875,7 @@ async function expandDraftCells(
   projectId: string,
   cmd: DraftCellsCommand,
   callerRoleLevel: number,
-): Promise<Command[]> {
+): Promise<{ commands: Command[]; draftWarnings: ChangesetWarning[] }> {
   const projectSettings = await loadProjectSettings(db, projectId)
   assertWithinBatchCap(cmd, completionBatchSizeFromSettings(projectSettings.settings))
   const { visible: visibleLaneIds } = await visibleTagsForMember(
@@ -920,14 +926,30 @@ async function expandDraftCells(
     readLanguageProfile(projectSettings.settings.languageProfile).orthography,
   )
 
-  return written.map((d) => ({
-    kind: 'SetTranslation' as const,
-    fileId: cmd.fileId,
-    cellId: d.cellId,
-    value: d.value,
-    laneId,
-    ...(d.aiDraft !== undefined && d.aiDraft !== null ? { aiDraft: d.aiDraft } : {}),
-  }))
+  // AQU-2791: cells the copilot declined to draft (refusal or no usable text)
+  // must NOT be counted as translations-added. Surface them as warnings so the
+  // caller can see which cells were skipped.
+  const draftedIds = new Set(scoped.map((d) => d.cellId))
+  const draftWarnings: ChangesetWarning[] = cmd.cellIds
+    .filter((cellId) => !draftedIds.has(cellId))
+    .map((cellId) => ({
+      code: 'rejected' as const,
+      fileId: cmd.fileId,
+      cellId,
+      message: 'the AI could not draft this cell — it was left empty and not counted as a translation',
+    }))
+
+  return {
+    commands: written.map((d) => ({
+      kind: 'SetTranslation' as const,
+      fileId: cmd.fileId,
+      cellId: d.cellId,
+      value: d.value,
+      laneId,
+      ...(d.aiDraft !== undefined && d.aiDraft !== null ? { aiDraft: d.aiDraft } : {}),
+    })),
+    draftWarnings,
+  }
 }
 
 /**

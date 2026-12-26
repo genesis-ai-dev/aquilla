@@ -31,25 +31,19 @@ Measured after the pass: one cell commit is 8 workspace renders (target 3); one 
    from run to run (7, 7, 6, 5 → 6, 5, 6, 5). *Left:* each hook still keeps its own
    subscription and its own state; the workspace still subscribes to the whole outbox context.
    The two `store#` version bumps that remain on this path are item 2.
-2. **Audit stats are workspace state pushed into the store by an effect** (`store.setRuntime`),
-   and `useSyncExternalStore`'s consistency check forces a second render. Apply them in the same
-   task as their cause, or keep them out of workspace state.
-   *Traced 2026-11-21 (nightly, `plain.commit`, 4× throttle; probe hooked to
-   `window.__cellStore.emitAll` and diffing `ProjectWorkspace`'s hook state per React commit).*
-   One cell commit makes 6 workspace renders, in this order: (1) `applyOptimisticTargetEdit`;
-   (2) the outbox enqueue, which reaches the workspace through `OutboxProvider` and, in the same
-   render, through the store's own `setPendingState` refresh; (3) **`setRuntime` from the
-   passive effect in `useActiveCellStore`, because render 2 recomputed the audit overlay in
-   `useCellsAuditStatsWithOverlay`. This is the render this item removes: about 220 of the
-   commit's 2,100 component renders**; (4) the socket echo (`liveApplier` batch) plus
-   `applyCommittedCellStats`; (5) `applyValidationCellStats`, alone in its own task once
-   `onOwnEcho`'s outbox lookup resolves (`src/lib/sync/flush-applied.ts`), which is a second
-   avoidable render of about 100 components; (6) the outbox draining. The store and the audit
-   overlay read the same outbox notification through two separate pipelines (the store's
-   pending refresh, and React state through `OutboxProvider`). That is why their updates land
-   in separate tasks and `WHOLE_FILE_NOTIFY_MS` cannot merge them. The fix is one pipeline: the
-   store computes the audit overlay from the pending records it already reads. That interacts
-   with item 1's remaining step, so design the two together.
+2. **The validation stats of the client's own commit render the workspace in a task of their
+   own.** `applyValidationCellStats` runs once `onOwnEcho`'s outbox lookup resolves
+   (`src/lib/sync/flush-applied.ts`), after the socket echo has already rendered: one
+   workspace render of about 104 components per commit (`[…,104,"ProjectWorkspace"]` in
+   `plain.commit`'s `commitLog`, 2026-12-26). Apply it in the task that lands the echo.
+   *Done (2026-12-26):* the render this item used to lead with. The audit overlay is still
+   computed in the workspace's render (`useCellsAuditStatsWithOverlay`) and handed to the
+   store by `setRuntime` in a layout effect, but the store now applies the same map ahead of
+   that render, from the outbox scan it already reads for the pending overlay
+   (`auditStatsForOutbox`), so the layout effect finds nothing to announce:
+   `commit.workspaceRenders` 6 → 5. *Left of the larger design:* the store and the overlay
+   are still two readers of one notification (item 1's remaining step); the hand-off only
+   makes them agree in the same task.
 3. ~~**Commit and self-validation are two outbox transactions.**~~ *Done (2026-11-20, AQU-2655):*
    the editor queues both through `emitTargetCellCommitAndValidate` — one IndexedDB transaction,
    one journal entry (a crash can no longer keep the edit and lose its validation), one

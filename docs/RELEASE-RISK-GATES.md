@@ -244,7 +244,16 @@ and a title). It has no walk, no gate run and no PR to carry
 `release:approved`, so its files decide. A commit that touches only the
 generated locale catalogs (`src/lib/i18n/messages/<locale>.ts`, never
 `en.ts`, `index.ts` or `all.ts`, and `src/lib/i18n/source-hashes.json`) is
-ready and is picked like a PR. Any other direct commit is held as `not a
+ready and is picked like a PR. The paths are not enough for that: a
+catalog is a TypeScript module the app loads, so each file must also be,
+byte for byte at that commit, what the importer writes, and each sidecar
+must parse as JSON (`release-plan.mjs`, `catalogContentIssue`; the same
+rule the fill's land job applies before it pushes). A commit that fails it
+is held as `not a PR; <file> <reason>`, and a PR that fails it is not
+"no UI claim": its walk is `unknown`, like any PR that changes code. Until
+2026-12-25 the planner read the paths alone, so code committed under a
+catalog's name went to production with no PR, no walk and no risk area.
+Any other direct commit is held as `not a
 PR` until a person picks it by hand (Cut, below). Only a direct commit
 that changes no file (a merge that brought nothing in) is left out.
 Until 2026-11-20 the planner skipped every commit without a PR number and

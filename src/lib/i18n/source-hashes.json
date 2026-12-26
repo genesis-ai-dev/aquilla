@@ -213849,6 +213849,19 @@
     "org.files.diff.noChanges": "445eda03dab1b351",
     "org.files.diff.noTextChanges": "0cc478c38f885979",
     "org.files.diff.unchangedShort": "da4d6c9880524da2",
-    "org.files.diff.noTextChangesShort": "08722a9ebb8d08b6"
+    "org.files.diff.noTextChangesShort": "08722a9ebb8d08b6",
+    "org.files.details.uploadedByWhen": "e13f8be060a8fb6d",
+    "org.files.details.previewSource": "99e15fdbef0da441",
+    "org.files.details.replaceFile": "68ec54a908b7682e",
+    "org.files.details.archive": "66f4804ee23ddc09",
+    "org.files.details.projectExportsHeading": "4d472557b5b896df",
+    "org.files.details.noProjectExports": "e5e4e84b39d31579",
+    "org.files.details.previewExport": "11574a4293bccbfb",
+    "org.files.details.versionHistoryHeading": "a6df11e706c514f1",
+    "org.files.details.versionsError": "03b6d270c7b865f1",
+    "org.files.details.noVersions": "c2ad4a7b82885354",
+    "org.files.details.currentVersion": "e0d1b68224bf0b31",
+    "org.files.details.initialVersion": "74216ae82364a29a",
+    "org.files.details.viewDiff": "0e5d6873018e6c69"
   }
 }

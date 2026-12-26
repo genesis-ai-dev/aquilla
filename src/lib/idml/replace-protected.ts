@@ -17,6 +17,7 @@ import {
   type ProtectedIdmlSnapshot,
 } from "./protected-html"
 import { idmlTargetIsPreview } from "./preview-segment"
+import { repairInvalidIdmlTargetHtml } from "./repair-invalid-target"
 import { rebuiltIdmlTargetHtml } from "./repetition-fill"
 
 export interface ReplaceableIdmlCell {
@@ -63,7 +64,8 @@ function replaceAfterRebuild(
   expectedPlain: string | undefined,
   initialError?: unknown,
 ): ProtectedIdmlSnapshot | undefined {
-  const repaired = rebuiltIdmlTargetHtml(cell, cell.translated)
+  const repaired = repairInvalidIdmlTargetHtml(cell)?.valueHtml
+    ?? rebuiltIdmlTargetHtml(cell, cell.translated)
   if (!repaired || repaired === cell.translatedHtml) {
     console.warn("[idml] replacement blocked for", cell.id, initialError ?? "unplaced preview cannot be rebuilt")
     return undefined

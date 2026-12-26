@@ -13,6 +13,7 @@ import {
   idmlParagraphStyleFromMetadata,
   idmlStyleCatalogFromMetadata,
 } from "@/lib/idml/style-catalog"
+import { repairInvalidIdmlTargetHtml } from "@/lib/idml/repair-invalid-target"
 import { sanitizeIdmlEditorHtml } from "@/lib/richtext/editor-content"
 import { decorateIdmlStyleElement, syncIdmlStyleSegmentEmpty } from "@/lib/richtext/idml-style-display"
 import { t } from "@/lib/i18n/standalone"
@@ -605,9 +606,11 @@ function emptyEditableSlots(sourceHtml: string, metadata: IdmlFormatMetadataV2):
 }
 
 /**
- * Hydrates only already-valid canonical target HTML. A genuinely untranslated
- * cell receives an empty copy of its source slots. Plain-only translated data
- * is never redistributed across formatting slots.
+ * Hydrates canonical target HTML. A genuinely untranslated cell receives an
+ * empty copy of its source slots. Plain-only translated data is never
+ * redistributed across formatting slots. A target whose slots still hold the
+ * translation but whose protected tokens belong to another paragraph is
+ * restitched onto this cell's source shell so the editor can open it.
  */
 export function prepareIdmlEditorContent(
   configuration: IdmlEditorConfiguration,
@@ -636,6 +639,14 @@ export function prepareIdmlEditorContent(
 
   const result = validateIdmlTranslation(context.sourceHtml, candidate, context.metadata)
   if (!result.valid) {
+    const repaired = repairInvalidIdmlTargetHtml({
+      id: "editor",
+      originalHtml: context.sourceHtml,
+      translatedHtml: candidate,
+      translated: targetPlain,
+      metadata: { idml: context.metadata },
+    })
+    if (repaired) return { html: repaired.valueHtml, error: null }
     return {
       html: emptyEditableSlots(safeSource, context.metadata),
       error: diagnosticMessage(result.diagnostics[0]),

@@ -105,6 +105,7 @@ import { shouldAutoValidateHumanEdit } from "@/lib/review/auto-validation"
 import { useDcsUpstreamCursor } from "@/hooks/useDcsUpstreamCursor"
 import { v7 as uuidv7 } from "uuid"
 import { firstEventId, resolveTargetCommitParent } from "@/lib/sync/target-commit-parent"
+import { useRepairInvalidIdmlTargets } from "@/hooks/useRepairInvalidIdmlTargets"
 import { emitTargetCellCommit, emitTargetCellCommitAndValidate, emitSourceCellCommit, emitCellValidate, emitCellUnvalidate, emitCellWaive, emitCellUnwaive, emitCellAudioValidate, emitCellAudioUnvalidate } from "@/lib/sync/events-emit"
 import { resolveSourceCommitParent, reconcilePendingSourceCommit } from "@/lib/sync/source-commit-chain"
 import { ExamplePanel, SavedDraftExamples, type ExampleOrigin } from "./ExamplePanel"
@@ -1637,6 +1638,18 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   const fileCellIds = useCellIds(cellStore, orderedBy)
   const cellStoreVersion = useCellStoreVersion(cellStore)
   const audioFileId = readAtVersion(cellStoreVersion, () => cellStore.getFileId())
+  useRepairInvalidIdmlTargets({
+    enabled: !isAnonymous && !audioOnlyLane,
+    projectId: project.id,
+    fileId: audioFileId ?? "",
+    author: username,
+    targetLang: activeLane,
+    laneId: activeLaneId,
+    store: cellStore,
+    version: cellStoreVersion,
+    getPendingTargetEventId,
+    onOptimisticEdit,
+  })
   // AQU-1687, AQU-1689: Bible data. Voices (chips, rails), Who's Who (mention
   // tints, the Context tab) and the cell filter ("Show every line by …",
   // "Show cells that mention …"). Nothing unless the project's enrichments

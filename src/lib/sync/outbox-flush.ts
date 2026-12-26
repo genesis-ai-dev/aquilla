@@ -7,6 +7,7 @@ import {
   markOutboxAttempt,
   getActiveOutboxOwnerVersion,
   getOutboxRecords,
+  getWaitingOutboxRecords,
   peekPendingOutboxBatch,
   quarantineOutboxEvents,
   removeOutboxEvents,
@@ -17,6 +18,7 @@ import {
 } from "./outbox"
 import { sanitizeStoredEvents } from "./outbox-sanitize"
 import { dependencyIds, offlineQueueWaitingIds } from "./offline-routing"
+import { orderDependenciesFirst } from "./dependency-order"
 import { noteRescuedOutcomes } from "./offline-stall-rescue"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { syncWorkerHttpOrigin } from "./sync-worker-url"
@@ -279,6 +281,76 @@ function isPlatformViewToken(mint: TokenMintResult): boolean {
   return mint.role?.source === "platform" && mint.role.level < ROLE.CONTRIBUTOR
 }
 
+/**
+ * The peeked window with every queued parent ahead of its children.
+ *
+ * The window is oldest first by `enqueuedAt`, a device clock. When that clock
+ * jumps backwards between two edits of one cell, the child is stamped older
+ * than its parent: sent first, it is not the cell's head's child and the
+ * server logs it stale, then applies the parent. The user's newest text loses
+ * to their older text. So a parent still waiting outside the window is pulled
+ * in, and the window is put in dependency order (dependency-order.ts) before
+ * it is cut into a batch. A record whose parent is held (by an unsettled
+ * enqueue, or by `holdBack`) waits a tick, with its own dependents. A record whose dependency is
+ * not waiting here (sent, refused, or in the offline queue, which
+ * `holdBackFor` already covers) goes as before.
+ */
+async function withParentsFirst(
+  peeked: OutboxRecord[],
+  scope: OutboxOwnerScope | undefined,
+  holdBack: (record: OutboxRecord) => boolean,
+): Promise<OutboxRecord[]> {
+  const byId = new Map(peeked.map((r) => [r.id, r]))
+  const looked = new Set<string>()
+  const held = new Set<string>()
+  // Each round fetches the parents the last round brought in; a chain is as
+  // deep as one cell's unsent edits, and a missing id ends it.
+  let wanted = missingDependencies([...byId.values()], byId, looked, held)
+  while (wanted.length > 0) {
+    let found: Awaited<ReturnType<typeof getWaitingOutboxRecords>>
+    try {
+      found = await getWaitingOutboxRecords(wanted, scope)
+    } catch {
+      break
+    }
+    for (const id of wanted) looked.add(id)
+    for (const id of found.held) held.add(id)
+    const pulled = found.ready.filter((r) => {
+      if (!holdBack(r)) return true
+      held.add(r.id)
+      return false
+    })
+    for (const r of pulled) byId.set(r.id, r)
+    wanted = missingDependencies(pulled, byId, looked, held)
+  }
+  const ordered = orderDependenciesFirst([...byId.values()], (r) => r.id, (r) => dependencyIds(r.event))
+  if (held.size === 0) return ordered
+  // Leave out whatever chains on a held parent, directly or through another.
+  const blocked = new Set(held)
+  return ordered.filter((r) => {
+    if (dependencyIds(r.event).some((id) => blocked.has(id))) {
+      blocked.add(r.id)
+      return false
+    }
+    return true
+  })
+}
+
+function missingDependencies(
+  records: readonly OutboxRecord[],
+  have: ReadonlyMap<string, OutboxRecord>,
+  looked: ReadonlySet<string>,
+  held: ReadonlySet<string>,
+): string[] {
+  const out = new Set<string>()
+  for (const r of records) {
+    for (const id of dependencyIds(r.event)) {
+      if (!have.has(id) && !looked.has(id) && !held.has(id)) out.add(id)
+    }
+  }
+  return [...out]
+}
+
 function groupOldestFileFirst(records: OutboxRecord[]): OutboxRecord[] {
   if (records.length === 0) return []
   // AQU-1368: ISOLATE A HEAD THE SERVER HAS ALREADY REFUSED.
@@ -506,7 +578,9 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
   const shouldSurface = (): boolean => deps.ownerScope?.shouldSurface?.() ?? true
   const fetchFn = deps.fetchImpl ?? fetch
   const offlineWaiting = isTauriRuntime() ? await offlineQueueWaitingIds() : null
-  const records = await peekPendingOutboxBatch(MAX_BATCH * 2, outboxScope, holdBackFor(offlineWaiting))
+  const holdBack = holdBackFor(offlineWaiting)
+  const peeked = await peekPendingOutboxBatch(MAX_BATCH * 2, outboxScope, holdBack)
+  const records = await withParentsFirst(peeked, outboxScope, holdBack)
   if (records.length === 0 || !(await isCredentialCurrent())) {
     return { posted: 0, accepted: 0, networkError: false, authError: false, quarantined: 0, staleSiblingCount: 0, staleSourceCount: 0 }
   }

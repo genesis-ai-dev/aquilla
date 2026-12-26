@@ -412,7 +412,7 @@ import { useOutbox } from "@/context/OutboxContext"
 import { useReconcileOnDrain } from "@/hooks/useReconcileOnDrain"
 import {
   setCqrsOutboxBridge,
-  buildFileScopedTokenFetcher,
+  buildFileScopedTokenMinter,
   buildProjectAwareMinter,
 } from "@/lib/sync/cqrs-bridge"
 import { canHarmonize, emitCastAssign, emitCellLabelSet, emitSourceCellCommit, emitCellHarmonize, emitSourceCellVisibilitySet, emitTargetCellCommit, emitTargetCellCommits, emitCellBacktranslationSet, emitCellGlossSet, emitFileRename, emitFileCorpusSet, emitFileReorder, emitFileDelete, emitFileRestore, emitCellValidate, emitCellAudioValidate, emitCellUnvalidate, emitCellAudioUnvalidate, emitCellAudioSelect, emitCellAudioDeselect, emitSourceCellRestore, emitCellRetime, emitCellLaneRetime, emitCellAudioTrim, emitCellAudioGain, emitCellAudioEven, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioCut, emitCellAudioUncut, emitCellAudioRemove, emitCellAudioRename, emitCellLinkSet, emitFileVideoSet, emitFileDeliversSet, emitFileReferencesSet, emitFileTimebaseSet, emitFileTimingSet, emitFileTrackSet, emitFileMilestoneSet, emitFileMilestoneRemove, emitTermCreate, emitTermUpdate, enqueueEvents } from "@/lib/sync/events-emit"
@@ -2118,11 +2118,24 @@ export function ProjectWorkspace() {
   // Prefer the Frontier session username (authenticated identity) over the
   // project-level username setting. Validation entries and edit history
   // should attribute to the actual signed-in user.
-  const { session: frontierSession } = useFrontierSession()
+  const { session: frontierSession, loading: sessionLoading } = useFrontierSession()
   // AQU-2259: signed out, the name set in Preferences (it used to be a
   // per-project field in Project settings, which still counts when unset).
   const localAuthorName = useLocalAuthorName()
   const currentUsername = authorNameFor(frontierSession?.username, project?.username, localAuthorName)
+  // Offline Find & Replace lays this account's unsent edits over the
+  // downloaded copy, by the outbox owner and the session's username. Signed
+  // out, `currentUsername` is the name of the moment: it counts, beside every
+  // name no stored account holds (search-fallback.ts).
+  // Unset while the session loads, so the copy cannot answer for the wrong one.
+  const searchAccount = useMemo(
+    () => sessionLoading
+      ? undefined
+      : frontierSession
+        ? { ownerKey: sessionKey(frontierSession), username: frontierSession.username }
+        : { ownerKey: null, username: null, localAuthor: currentUsername },
+    [sessionLoading, frontierSession, currentUsername],
+  )
   // Desktop: lets an offline launch reopen this project (OfflineLaunchResume).
   useRememberLastWorkspace(projectId, frontierSession?.username)
   // Smart Extensions: an installed `editor` extension may replace the
@@ -2191,17 +2204,18 @@ export function ProjectWorkspace() {
     [projectId],
   )
 
-  const getTokenForFile = useMemo(() => {
-    if (!project?.id) {
-      return async (_fileId: string) => null as string | null
-    }
+  // One minter, so the string fetcher and the status-keeping one share a
+  // token cache. Search needs the status: a refused mint must not fall back
+  // to the downloaded copy (useWorkspaceSearch).
+  const mintTokenForFile = useMemo(() => {
+    if (!project?.id) return undefined
     const pid = project.id
     const bootstrap = {
       projectName: project.name ?? undefined,
       gitlabProjectId:
         project.origin?.kind === "git" ? project.origin.gitlabProjectId : undefined,
     }
-    return buildFileScopedTokenFetcher(
+    return buildFileScopedTokenMinter(
       () => jwtRef.current,
       pid,
       bootstrap,
@@ -2220,6 +2234,12 @@ export function ProjectWorkspace() {
     onSyncTokenRole,
     onSyncTokenUnauthorized,
   ])
+  const getTokenForFile = useMemo(
+    () => mintTokenForFile
+      ? async (fileId: string) => (await mintTokenForFile(fileId)).token
+      : async (_fileId: string) => null as string | null,
+    [mintTokenForFile],
+  )
 
   // AQU-2079: a fetcher scoped to the ROUTE's project id, so a read that needs
   // nothing but the id does not queue behind the project-details response.
@@ -7715,7 +7735,7 @@ export function ProjectWorkspace() {
     // transcripts in it whether or not this client lists the files, so the
     // hook has to be able to RECOGNISE a sibling to drop its hits — hand it
     // the already-hidden list and it would only see an unknown file id.
-  } = useWorkspaceSearchController({ projectId: project?.id ?? null, getToken: getTokenForFile, files: hydratedProject?.files || [] })
+  } = useWorkspaceSearchController({ projectId: project?.id ?? null, getToken: getTokenForFile, mintToken: mintTokenForFile, files: hydratedProject?.files || [], account: searchAccount })
 
   // Merge: AD-14 (this branch) retired the composite-health `penalties` path.
   // Comments handlers take main's Phase 2c-gamma rip — threads/messages lived

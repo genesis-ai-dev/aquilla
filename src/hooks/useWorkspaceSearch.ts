@@ -1,17 +1,32 @@
-// Phase 2b: project-wide search hits the sync-worker's FTS5-backed
-// `cells_fts` index. Pre-Phase 2b this hook owned a JS-side substring index
-// (`WorkspaceIndex`) built by walking every cell off each file's Y.Doc —
-// that path is dead now that cells live on the server. The shape callers
-// consume is preserved (results, search, clear, ready, loading) so the
-// search UI compiles unchanged; new server-only fields (rank, snippet) are
-// exposed alongside.
+// Project-wide search, answered by the sync-worker (Postgres); in the desktop
+// app, by the downloaded copy when the server cannot be asked (search-fallback.ts).
 
 import { fileDisplayName } from "@/lib/file-display-name"
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { fetchProjectSearch, fetchParallelPassages } from "@/lib/sync/search-read"
 import type { ParallelPassageResult, SearchResult } from "@/lib/sync/search-read-types"
 import type { MatchField } from "@/lib/search/workspace-index"
 import { isHiddenTimelineFile, type FileReference } from "@/lib/parsers/types"
+import type { SearchPage } from "@/lib/sync/search-read-types"
+import { useOfflineStore } from "@/context/OfflineStoreContext"
+import { desktopConnectivity } from "@/lib/offline/connectivity"
+import {
+  isServerRefusal,
+  offlineSearchRunner,
+  tokenOrRefusal,
+  type SearchAccount,
+  type TokenMinter,
+} from "@/lib/offline/search-fallback"
+import {
+  EMPTY,
+  createSearchStore,
+  totalAfterDrops,
+  useWorkspaceSearchState,
+  type WorkspaceSearchSnapshot,
+  type WorkspaceSearchStore,
+} from "./workspace-search-store"
+
+export { useWorkspaceSearchState, type WorkspaceSearchSnapshot, type WorkspaceSearchStore }
 
 export type { WorkspaceSearchResult } from "@/lib/search/workspace-index"
 import type { WorkspaceSearchResult } from "@/lib/search/workspace-index"
@@ -23,6 +38,11 @@ export interface UseWorkspaceSearchOptions {
    *  the project works for project-scoped reads, but we keep the signature
    *  consistent with the rest of the migrated hooks). */
   getToken?: (fileId: string) => Promise<string | null>
+  /** `getToken` that keeps the mint's HTTP status; used in its place when
+   *  given. Desktop app: a refused mint (removed from the project) must not
+   *  fall back to the downloaded copy, and only the status tells a refusal
+   *  from a server that could not be reached. */
+  mintToken?: TokenMinter
   /** Files in the project. Used to (a) provide a stable fallback fileId for
    *  token minting, (b) resolve fileName -> human label on matched results and
    *  (c) recognise the audio-cue siblings so their hits can be dropped — which
@@ -30,6 +50,12 @@ export interface UseWorkspaceSearchOptions {
    *  site in ProjectWorkspace). */
   files?: FileReference[]
   enabled?: boolean
+  /**
+   * Whose unsent edits the downloaded copy lays over its rows: the device's
+   * queues hold every account's. Unset while the session is still loading:
+   * the copy then gives no answer.
+   */
+  account?: SearchAccount
 }
 
 interface SearchOptionsApi {
@@ -92,88 +118,14 @@ function audioCueFileIds(files: FileReference[] | undefined): ReadonlySet<string
   return ids
 }
 
+const NO_PAGE: SearchPage<ParallelPassageResult> = { results: [], total: 0, totalIsLowerBound: false }
+
 function makePassageResult(
   row: ParallelPassageResult,
   files: FileReference[] | undefined,
 ): WorkspaceSearchResult {
   const base = makeResult(row, files)
   return { ...base, paired: row.pairedValue }
-}
-
-/** What a search surface draws: the hits, whether a fetch is in flight, and the "ready" sentinel. */
-export interface WorkspaceSearchSnapshot {
-  results: WorkspaceSearchResult[]
-  /**
-   * How many the search matched before the server cut `results` at the limit
-   * asked for (AQU-2732). Equal to `results.length` when nothing was cut.
-   */
-  total: number
-  /** `total` is a floor: there are at least that many, and may be more. */
-  totalIsLowerBound: boolean
-  loading: boolean
-  ready: boolean
-}
-
-/**
- * Where the search state lives (AQU-2654). It is a store rather than React
- * state of the component that owns the search, because that component is the
- * project workspace: as `useState` there, every keystroke in the search box
- * re-rendered the whole workspace twice (once for `loading`, once for the
- * results). The surfaces that draw results subscribe with
- * {@link useWorkspaceSearchState}; the owner only holds the handle.
- */
-export interface WorkspaceSearchStore {
-  getSnapshot: () => WorkspaceSearchSnapshot
-  subscribe: (listener: () => void) => () => void
-}
-
-interface WritableSearchStore extends WorkspaceSearchStore {
-  /** One transition, announced once — and not at all when nothing changed. */
-  set: (patch: Partial<WorkspaceSearchSnapshot>) => void
-}
-
-const NO_RESULTS: WorkspaceSearchResult[] = []
-/** An emptied list: the hits and the count of them go together. */
-const EMPTY = { results: NO_RESULTS, total: 0, totalIsLowerBound: false } as const
-
-/**
- * The total for the list a surface is handed. Rows this client dropped from
- * the page were counted by the server, so they come off the total; and it is
- * never less than the list.
- */
-function totalAfterDrops(serverTotal: number, received: number, kept: number): number {
-  return Math.max(kept, serverTotal - (received - kept))
-}
-
-function createSearchStore(): WritableSearchStore {
-  let snapshot: WorkspaceSearchSnapshot = { ...EMPTY, loading: false, ready: false }
-  const listeners = new Set<() => void>()
-  return {
-    getSnapshot: () => snapshot,
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    set(patch) {
-      const next = { ...snapshot, ...patch }
-      if (
-        next.results === snapshot.results
-        && next.total === snapshot.total
-        && next.totalIsLowerBound === snapshot.totalIsLowerBound
-        && next.loading === snapshot.loading
-        && next.ready === snapshot.ready
-      ) return
-      snapshot = next
-      for (const listener of [...listeners]) listener()
-    },
-  }
-}
-
-/** Subscribe a search surface to the store it was handed. */
-export function useWorkspaceSearchState(store: WorkspaceSearchStore): WorkspaceSearchSnapshot {
-  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
 }
 
 export interface WorkspaceSearchController {
@@ -210,14 +162,18 @@ export function useWorkspaceSearchController(
   const options: UseWorkspaceSearchOptions = Array.isArray(filesOrOpts)
     ? { files: filesOrOpts, projectId: optsLegacy.projectId ?? null, getToken: optsLegacy.getToken }
     : filesOrOpts ?? { projectId: null }
-  const { projectId, getToken, files, enabled = true } = options
+  const { projectId, getToken, mintToken, files, enabled = true, account } = options
 
   const [store] = useState(createSearchStore)
+  const { store: offlineStore } = useOfflineStore()
+  const offlineStoreRef = useRef(offlineStore)
 
   const projectRef = useRef(projectId)
   const filesRef = useRef(files)
   const tokenFetcherRef = useRef(getToken)
+  const minterRef = useRef(mintToken)
   const enabledRef = useRef(enabled)
+  const accountRef = useRef(account)
   const generationRef = useRef(0)
 
   // Mirror props into refs inside an effect so `search()` (called later from
@@ -228,20 +184,35 @@ export function useWorkspaceSearchController(
     projectRef.current = projectId
     filesRef.current = files
     tokenFetcherRef.current = getToken
+    minterRef.current = mintToken
     enabledRef.current = enabled
-  }, [projectId, files, getToken, enabled])
+    offlineStoreRef.current = offlineStore
+    accountRef.current = account
+  }, [projectId, files, getToken, mintToken, enabled, offlineStore, account])
+
+  /**
+   * Desktop app: a project with a downloaded copy can be searched without the
+   * server. Returns a runner when it can, else null. Online the server stays
+   * the answer (its ranking, virtual source files); the local copy is used
+   * when the app knows it is offline, or when the server could not be asked.
+   */
+  const localSearch = useCallback((pid: string) => offlineSearchRunner(offlineStoreRef.current, pid, accountRef.current), [])
 
   // Reset ready when the project changes — switching projects requires a
   // fresh first-search to mark ready again. A layout effect, so the previous
   // project's hits are gone before the new project's first paint; on mount it
-  // finds the store already empty and announces nothing.
+  // finds the store already empty and announces nothing. It also retires any
+  // search still in flight, so the old project's answer (from the server or
+  // its downloaded copy) cannot land in the new project's panel.
   useLayoutEffect(() => {
+    generationRef.current += 1
     store.set({ ready: false, ...EMPTY })
-  }, [projectId, store])
+  }, [projectId, store, account?.ownerKey, account?.username, account?.localAuthor])
 
   const search = useCallback(async (query: string, opts: SearchOptionsApi = {}) => {
     const pid = projectRef.current
     const fetchToken = tokenFetcherRef.current
+    const mint = minterRef.current
     if (!enabledRef.current || !pid) {
       store.set(EMPTY)
       return
@@ -253,33 +224,65 @@ export function useWorkspaceSearchController(
     }
     const gen = ++generationRef.current
     store.set({ loading: true })
+    const sideParam = opts.side === "both" ? undefined : opts.side
+    const local = localSearch(pid)
+    const stale = () => generationRef.current !== gen
+    // The scan reads every row of the project on the main thread: never run
+    // it for a search a newer one has already replaced.
+    const runLocal = async () => {
+      if (!local || stale()) return null
+      return local(cleaned, {
+        side: sideParam,
+        fileId: opts.fileId,
+        limit: opts.limit,
+        matchCase: opts.caseSensitive,
+        wholeWord: opts.matchWord,
+        useRegexp: opts.useRegexp,
+        excludeFileIds: audioCueFileIds(filesRef.current),
+      }, stale)
+    }
     try {
-      // The project-scope sync-token is minted per file; pick any file in
-      // the project as the scope target. When `files` is empty we fall
-      // back to a sentinel — identity mints project-scoped tokens off
-      // the projectId; the fileId in the token is unused on these reads.
-      const scopeFile = opts.fileId ?? filesRef.current?.[0]?.id ?? "any"
-      const token = fetchToken ? await fetchToken(scopeFile) : null
-      if (!token) {
-        if (generationRef.current !== gen) return
+      let page: SearchPage | null = null
+      if (local && desktopConnectivity.current() === false) {
+        page = await runLocal()
+      } else {
+        try {
+          // The project-scope sync-token is minted per file; pick any file in
+          // the project as the scope target. When `files` is empty we fall
+          // back to a sentinel — identity mints project-scoped tokens off
+          // the projectId; the fileId in the token is unused on these reads.
+          const scopeFile = opts.fileId ?? filesRef.current?.[0]?.id ?? "any"
+          // A refused mint throws (tokenOrRefusal), so it is not mistaken
+          // for an unreachable server below. Null: the mint could not reach
+          // the server, or no session to mint with (signed out, expired);
+          // the rest of the desktop app reads the copy then too.
+          const token = await tokenOrRefusal(scopeFile, mint, fetchToken)
+          if (token) {
+            page = await fetchProjectSearch(
+              pid,
+              cleaned,
+              {
+                side: sideParam,
+                fileId: opts.fileId,
+                limit: opts.limit,
+                matchCase: opts.caseSensitive,
+                wholeWord: opts.matchWord,
+                useRegexp: opts.useRegexp,
+              },
+              token,
+            )
+          }
+        } catch (err) {
+          if (!local || isServerRefusal(err)) throw err
+          console.warn("[useWorkspaceSearch] server search failed; searching the offline copy:", err)
+        }
+        page ??= await runLocal()
+      }
+      if (generationRef.current !== gen) return
+      if (!page) {
         store.set({ ...EMPTY, loading: false })
         return
       }
-      const sideParam = opts.side === "both" ? undefined : opts.side
-      const page = await fetchProjectSearch(
-        pid,
-        cleaned,
-        {
-          side: sideParam,
-          fileId: opts.fileId,
-          limit: opts.limit,
-          matchCase: opts.caseSensitive,
-          wholeWord: opts.matchWord,
-          useRegexp: opts.useRegexp,
-        },
-        token,
-      )
-      if (generationRef.current !== gen) return
       const hidden = audioCueFileIds(filesRef.current)
       const mapped = page.results
         .filter((r) => !hidden.has(r.fileId))
@@ -301,7 +304,7 @@ export function useWorkspaceSearchController(
       console.warn("[useWorkspaceSearch] search failed:", err)
       store.set({ ...EMPTY, loading: false })
     }
-  }, [store])
+  }, [store, localSearch])
 
   const searchParallelPassages = useCallback(
     async (
@@ -310,6 +313,7 @@ export function useWorkspaceSearchController(
     ) => {
       const pid = projectRef.current
       const fetchToken = tokenFetcherRef.current
+      const mint = minterRef.current
       if (!enabledRef.current || !pid) {
         store.set(EMPTY)
         return
@@ -325,28 +329,67 @@ export function useWorkspaceSearchController(
 
       const gen = ++generationRef.current
       store.set({ loading: true })
+      // Desktop app: the current project's downloaded copy answers when the
+      // app knows it is offline, or when the server could not be asked for
+      // it, as in `search()`. Only this project is on disk: other projects in
+      // the list go unanswered offline, and the total then says so.
+      const local = projectIds.includes(pid) ? localSearch(pid) : null
+      const stale = () => generationRef.current !== gen
+      const runLocal = async (): Promise<SearchPage<ParallelPassageResult>> => {
+        // As in `search()`: no scan for a search already replaced.
+        const own = local && !stale()
+          ? await local(cleaned, {
+            side: opts.side,
+            limit: opts.limit,
+            phrase: true,
+            excludeFileIds: audioCueFileIds(filesRef.current),
+          }, stale)
+          : null
+        if (!own) return NO_PAGE
+        return { ...own, results: own.results.map((r) => ({ ...r, pairedValue: r.pairedValue ?? null, projectId: pid })) }
+      }
       try {
-        // Build a token getter that uses the first file in the project as the
-        // scope target (consistent with `search()`). For multi-project use,
-        // callers are expected to pass a fetcher that handles each projectId.
-        const tokenGetter = fetchToken
-          ? async (targetProjectId: string) => {
-              // For the current project, mint via an arbitrary file scope.
-              if (targetProjectId === pid) {
-                const scopeFile = filesRef.current?.[0]?.id ?? "any"
-                return fetchToken(scopeFile)
+        let page: SearchPage<ParallelPassageResult>
+        if (local && desktopConnectivity.current() === false) {
+          const own = await runLocal()
+          page = { ...own, totalIsLowerBound: own.totalIsLowerBound || projectIds.some((id) => id !== pid) }
+        } else {
+          // Build a token getter that uses the first file in the project as the
+          // scope target (consistent with `search()`). For multi-project use,
+          // callers are expected to pass a fetcher that handles each projectId.
+          // A refused mint for the current project throws (tokenOrRefusal),
+          // so `onProjectFailure` sees a refusal, not "no token".
+          const tokenGetter = fetchToken || mint
+            ? async (targetProjectId: string) => {
+                // For the current project, mint via an arbitrary file scope.
+                if (targetProjectId === pid) {
+                  const scopeFile = filesRef.current?.[0]?.id ?? "any"
+                  return tokenOrRefusal(scopeFile, mint, fetchToken)
+                }
+                // For foreign projects we have no file list — attempt with a
+                // sentinel. Both `fetchToken` and `mint` are bound to the
+                // current project (ProjectWorkspace), so this token is for
+                // `pid`, and a foreign project refuses it unless the caller
+                // passed a project-aware fetcher. Not the minter: its
+                // refusal would read as this project's.
+                return fetchToken ? fetchToken("any") : null
               }
-              // For foreign projects we have no file list — attempt with a
-              // sentinel; the server mints project-scoped tokens off projectId.
-              return fetchToken("any")
-            }
-          : async (_id: string) => null as string | null
+            : async (_id: string) => null as string | null
 
-        const page = await fetchParallelPassages(
-          cleaned,
-          { projectIds, side: opts.side, limit: opts.limit },
-          tokenGetter,
-        )
+          // This project's copy answers in its place in the fan-out, so the
+          // page keeps the order (and per-project limit) the server's has; a
+          // copy that cannot be read leaves this project out, not the others.
+          page = await fetchParallelPassages(
+            cleaned,
+            { projectIds, side: opts.side, limit: opts.limit },
+            tokenGetter,
+            async (id, err) => {
+              if (id !== pid || !local || isServerRefusal(err)) return null
+              console.warn("[useWorkspaceSearch] passages search failed for this project; searching the offline copy")
+              return runLocal()
+            },
+          )
+        }
         if (generationRef.current !== gen) return
         // Cross-project, so `files` only knows the current one — but that is
         // the only project whose siblings this client has fetched, and the
@@ -368,7 +411,7 @@ export function useWorkspaceSearchController(
         store.set({ ...EMPTY, loading: false })
       }
     },
-    [store],
+    [store, localSearch],
   )
 
   // Clearing also retires any search still in flight, so a slow answer to an

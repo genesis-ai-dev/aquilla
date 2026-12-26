@@ -15,12 +15,15 @@
 
 import { isLeaderStalled, watchLeaderPersisted } from "@/lib/offline/leader-watchdog"
 import type { CqrsRawEvent, OutboxEventKind } from "./outbox-types"
+import { dependencyIds } from "./dependency-order"
 import {
   cannotConfirmPersist,
   isInOutboxInstead,
   nothingToPersist,
   type WhenPersisted,
 } from "./offline-stall-rescue"
+
+export { dependencyIds }
 
 /**
  * The three event kinds that make sense to keep working entirely offline.
@@ -156,16 +159,6 @@ export interface OfflineRouting {
 /** Which of `ids` are in the IndexedDB outbox, in any status. */
 export type OutboxLookup = (ids: readonly string[]) => Promise<ReadonlySet<string>>
 
-/** The events `event` chains on, validates or is guarded by, by id. */
-export function dependencyIds(event: Pick<CqrsRawEvent, "parentId" | "payload">): string[] {
-  const ids: string[] = []
-  if (event.parentId) ids.push(event.parentId)
-  const payload = event.payload as { editEventId?: unknown; expectedTargetEventId?: unknown } | null
-  if (typeof payload?.editEventId === "string") ids.push(payload.editEventId)
-  // A repin is refused unless this is still the cell's target head.
-  if (typeof payload?.expectedTargetEventId === "string") ids.push(payload.expectedTargetEventId)
-  return ids
-}
 
 /**
  * Ids still waiting in LiveStore's offline queue, or null when the store

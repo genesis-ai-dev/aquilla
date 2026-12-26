@@ -122,18 +122,35 @@ export async function fetchProjectParallelPassages(
  * caught and warned — a single bad project does not poison the whole fan-out.
  *
  * `limit` is per project, so the total is the sum of each project's.
+ *
+ * `answerUnanswered` hears of each project the server could not answer: `err`
+ * is null when no token could be had, else what the fetch threw. The page it
+ * gives takes that project's place, in the same order the fan-out keeps; null
+ * (or a throw) leaves the project unanswered. The desktop app uses it to
+ * answer the current project from its downloaded copy.
  */
 export async function fetchParallelPassages(
   q: string,
   opts: { projectIds: string[]; side?: "source" | "target"; limit?: number },
   getToken: (projectId: string) => Promise<string | null>,
+  answerUnanswered?: (projectId: string, err: unknown) => Promise<SearchPage<ParallelPassageResult> | null>,
 ): Promise<SearchPage<ParallelPassageResult>> {
   const none: SearchPage<ParallelPassageResult> = { results: [], total: 0, totalIsLowerBound: false }
+
+  const unanswered = async (projectId: string, err: unknown): Promise<SearchPage<ParallelPassageResult>> => {
+    if (!answerUnanswered) return none
+    try {
+      return (await answerUnanswered(projectId, err)) ?? none
+    } catch (fallbackErr) {
+      console.warn(`[fetchParallelPassages] fallback failed for project ${projectId}:`, fallbackErr)
+      return none
+    }
+  }
 
   const perProject = opts.projectIds.map(async (projectId) => {
     try {
       const token = await getToken(projectId)
-      if (!token) return none
+      if (!token) return await unanswered(projectId, null)
       return await fetchProjectParallelPassages(
         projectId,
         q,
@@ -142,7 +159,7 @@ export async function fetchParallelPassages(
       )
     } catch (err) {
       console.warn(`[fetchParallelPassages] fetch failed for project ${projectId}:`, err)
-      return none
+      return unanswered(projectId, err)
     }
   })
 

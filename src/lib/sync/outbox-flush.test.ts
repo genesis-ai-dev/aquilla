@@ -728,6 +728,52 @@ describe("flushOutboxBatch", () => {
     expect(await outboxPendingCount()).toBe(2)
   })
 
+  // -- Parents before children ---------------------------------------------
+
+  describe("a device clock that ran backwards", () => {
+    afterEach(() => vi.restoreAllMocks())
+
+    const enqueueAt = async (at: number, event: CqrsRawEvent) => {
+      const now = vi.spyOn(Date, "now").mockReturnValue(at)
+      await enqueueOutboxEvent(event)
+      now.mockRestore()
+    }
+    const postedIds = (fetchMock: ReturnType<typeof vi.fn>) =>
+      (JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string).events as CqrsRawEvent[])
+        .map((e) => e.id)
+
+    it("still sends a parent before the child stamped older than it", async () => {
+      await enqueueAt(2_000, makeEvent("parent", "f1", { parentId: "head" }))
+      await enqueueAt(1_000, makeEvent("child", "f1", { parentId: "parent" }))
+      await enqueueAt(1_500, makeEvent("other", "f1", { cellId: "cell-2", parentId: "head-2" }))
+      const fetchMock = vi.fn().mockResolvedValue(
+        jsonResponse({ accepted: [{ id: "parent" }, { id: "child" }, { id: "other" }], rejected: [] }),
+      )
+      await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch })
+      expect(postedIds(fetchMock)).toEqual(["parent", "child", "other"])
+    })
+
+    it("pulls in a parent that sits outside the oldest-first window", async () => {
+      await enqueueAt(1, makeEvent("child", "f1", { parentId: "parent" }))
+      for (let i = 0; i < 200; i++) {
+        await enqueueAt(10 + i, makeEvent(`filler-${i}`, "f2", { cellId: `c${i}`, parentId: null }))
+      }
+      await enqueueAt(10_000, makeEvent("parent", "f1", { parentId: "head" }))
+      const fetchMock = vi.fn().mockResolvedValue(
+        jsonResponse({ accepted: [{ id: "parent" }, { id: "child" }], rejected: [] }),
+      )
+      await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch })
+      expect(postedIds(fetchMock)).toEqual(["parent", "child"])
+    })
+
+    it("sends a child whose parent is no longer waiting, as before", async () => {
+      await enqueueAt(1_000, makeEvent("child", "f1", { parentId: "already-sent" }))
+      const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ accepted: [{ id: "child" }], rejected: [] }))
+      await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch })
+      expect(postedIds(fetchMock)).toEqual(["child"])
+    })
+  })
+
   // -- Starvation: document current "oldest file wins" behavior --------------
 
   it(

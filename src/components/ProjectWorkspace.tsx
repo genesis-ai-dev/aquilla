@@ -16,7 +16,7 @@ import { useShowExtensionDataFiles } from "@/lib/tools/show-data-files"
 import { recordModelCall, type RecordModelCall } from "@/lib/ai-interventions/client"
 import { useCharacterSheetCells } from "@/hooks/useCharacterSheetCells"
 import { confirmedTargetHeadKeys } from "@/lib/sync/confirmed-target-heads"
-import { resolveTargetCommitParent } from "@/lib/sync/target-commit-parent"
+import { resolveOpenCellCommitParent, resolveTargetCommitParent, shownTargetEventId } from "@/lib/sync/target-commit-parent"
 import { Suspense, cloneElement, isValidElement, lazy, memo, useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
 import { useParams, useNavigate, useSearchParams, useLocation } from "react-router-dom"
@@ -3001,15 +3001,16 @@ export function ProjectWorkspace() {
   // commit ever leaves with an empty parentId.
   const resolveTargetCommitParentId = useCallback((cell: Pick<CellData, "id" | "targetEventId" | "sourceEventId">) => {
     const key = laneCellKey(cell.id)
-    return resolveTargetCommitParent({
-      pending: [
+    return resolveOpenCellCommitParent({
+      cell,
+      lane: activeLane,
+      tabHeads: [
         pendingTargetCommitHeadsRef.current.get(key)?.eventId,
         pendingCompletionEventIdRef.current.get(key),
       ],
-      targetEventId: cell.targetEventId,
-      sourceEventId: cell.sourceEventId,
+      overlay: cellStore,
     })
-  }, [laneCellKey])
+  }, [activeLane, cellStore, laneCellKey])
 
   const rememberPendingTargetCommit = useCallback((cellId: string, eventId: string, parentId: string | null) => {
     pendingTargetCommitHeadsRef.current.set(laneCellKey(cellId), { eventId, parentId })
@@ -15260,14 +15261,14 @@ export function ProjectWorkspace() {
                     projectId,
                     fileId: cell.fileId,
                     cellId: cell.id,
-                    editEventId: cell.targetEventId!,
+                    editEventId: shownTargetEventId(cell)!,
                     author: currentUsername,
                     targetLang: activeLane, // AQU-538: '' omitted on the wire by the emit
                     surface: "batch", // AQU-1572
                   })
                   recordStep({
                     kind: "vote.text",
-                    data: { cellId: cell.id, lane: activeLane, voted: true, editEventId: cell.targetEventId! },
+                    data: { cellId: cell.id, lane: activeLane, voted: true, editEventId: shownTargetEventId(cell)! },
                     labelKey: "editor.history.stepValidate",
                     fileId: cell.fileId,
                   })
@@ -15293,7 +15294,7 @@ export function ProjectWorkspace() {
             ? await repetitionRun.apply(summary.validatable.map((cell) => ({
               cellId: cell.id,
               fileId: cell.fileId,
-              editEventId: cell.targetEventId!,
+              editEventId: shownTargetEventId(cell)!,
             })))
             : null
           await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
@@ -20455,7 +20456,7 @@ export function ProjectWorkspace() {
           if (lane !== activeLane) return null
           const cell = getActiveCell(cellId)
           if (!cell) return null
-          return { editEventId: cell.targetEventId ?? null, voted: cell.activeValidators.includes(currentUsername) }
+          return { editEventId: shownTargetEventId(cell), voted: cell.activeValidators.includes(currentUsername) }
         },
         setTextVote: async (cellId, _lane, editEventId, voted) => {
           if (!project?.id) return
@@ -21370,7 +21371,7 @@ export function ProjectWorkspace() {
         projectId: project.id,
         fileId: cell.fileId,
         cellId: cell.id,
-        editEventId: cell.targetEventId,
+        editEventId: shownTargetEventId(cell)!,
         author: currentUsername,
         targetLang: activeLane,
         // AQU-1572: a person clicking the agent pane's control; the agent

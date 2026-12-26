@@ -104,7 +104,7 @@ import { notifyElevationRequired } from "@/lib/errors/elevation-required-signal"
 import { shouldAutoValidateHumanEdit } from "@/lib/review/auto-validation"
 import { useDcsUpstreamCursor } from "@/hooks/useDcsUpstreamCursor"
 import { v7 as uuidv7 } from "uuid"
-import { firstEventId, resolveTargetCommitParent } from "@/lib/sync/target-commit-parent"
+import { firstEventId, resolveTargetCommitParent, shownTargetEventId } from "@/lib/sync/target-commit-parent"
 import { emitTargetCellCommit, emitTargetCellCommitAndValidate, emitSourceCellCommit, emitCellValidate, emitCellUnvalidate, emitCellWaive, emitCellUnwaive, emitCellAudioValidate, emitCellAudioUnvalidate } from "@/lib/sync/events-emit"
 import { resolveSourceCommitParent, reconcilePendingSourceCommit } from "@/lib/sync/source-commit-chain"
 import { ExamplePanel, SavedDraftExamples, type ExampleOrigin } from "./ExamplePanel"
@@ -8196,7 +8196,7 @@ function EditorRow({
     // the empty commit exists to prevent.
     // AQU-1578: firstEventId skips the optimistic placeholder `""`.
     const editEventId =
-      firstEventId(cell.targetEventId, pendingTargetEventIdRef.current, getPendingTargetEventId?.(cell.id))
+      firstEventId(shownTargetEventId(cell), pendingTargetEventIdRef.current, getPendingTargetEventId?.(cell.id))
     if (!project.id || !editEventId) return false
     // AQU-538: scope the validation to the active lane. emitCellValidate/
     // emitCellUnvalidate omit `''` (default lane) on the wire, so N=1 is
@@ -8234,7 +8234,7 @@ function EditorRow({
       setWriteError(t("editor.cell.saveFailed"))
       return false
     }
-  }, [cell.fileId, cell.id, cell.targetEventId, project.id, project.syncRole?.level, username, activeLane, myScopes, textBlock, onCellCommitted, onValidated, getPendingTargetEventId, t])
+  }, [cell.fileId, cell.id, cell.targetEventId, cell.pendingTargetEventId, project.id, project.syncRole?.level, username, activeLane, myScopes, textBlock, onCellCommitted, onValidated, getPendingTargetEventId, t])
 
   // AQU-1333: close the activation window — always through here, so the row can
   // never be left as a stray editing host competing with the real editor.

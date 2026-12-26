@@ -14,6 +14,8 @@
  * SPA's write path (the vast majority of real traffic) is unaffected.
  */
 
+import { monotonicNow, monotonicStamps } from "./monotonic-clock"
+import { dependencyIds, orderDependenciesFirst } from "./dependency-order"
 import { ELEVATION_HOLD_REASON, type CqrsRawEvent } from "./outbox-types"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import {
@@ -400,6 +402,41 @@ export async function lookupOutboxIds(ids: readonly string[]): Promise<ReadonlyS
  */
 const writeDestinations = new Map<string, Promise<ReadonlySet<string>>>()
 
+// A destination can be known before an IndexedDB fallback lands, and
+// between runs of a split batch there may be no destination at all.
+// Track the public enqueue through the last run for the quit handshake.
+const pendingEnqueues = new Set<Promise<void>>()
+
+async function trackEnqueue(write: Promise<void>): Promise<void> {
+  pendingEnqueues.add(write)
+  try {
+    await write
+  } finally {
+    pendingEnqueues.delete(write)
+  }
+}
+
+/**
+ * True only if every write already started in this page reached its queue
+ * (the offline store's, or IndexedDB) before the timeout.
+ * The desktop quit handshake waits on this between flushing open editors and
+ * draining the offline store, so an edit typed just before quitting is in the
+ * store before the store is asked whether it has persisted everything.
+ */
+export async function whenOutboxWritesSettled(timeoutMs = 2_000): Promise<boolean> {
+  const inFlight = [...pendingEnqueues]
+  if (inFlight.length === 0) return true
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const complete = await Promise.race([
+    Promise.allSettled(inFlight).then((results) => results.every((r) => r.status === "fulfilled")),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), timeoutMs)
+    }),
+  ])
+  clearTimeout(timer)
+  return complete
+}
+
 /** `lookupOutboxIds` on an already-open database (recovery runs before openDb resolves). */
 async function lookupOutboxIdsIn(db: IDBDatabase, ids: readonly string[]): Promise<ReadonlySet<string>> {
   const found = new Set<string>()
@@ -557,7 +594,7 @@ export async function enqueueOutboxEvent(event: CqrsRawEvent, scope?: OutboxOwne
   // Capture before any await. A transition that lands during one must not
   // reclassify an edit initiated by the previous account.
   const ownerKey = ownerForScope(scope)
-  const rec = toOutboxRecord(event, ownerKey, Date.now())
+  const rec = toOutboxRecord(event, ownerKey, monotonicNow())
   // pagehide cannot await the offline store, openDb or a transaction. Persist
   // the same event synchronously first, preserving the account that
   // initiated this write.
@@ -571,10 +608,10 @@ export async function enqueueOutboxEvent(event: CqrsRawEvent, scope?: OutboxOwne
   // Same write as a batch of one, so both entry points share idempotency (an
   // already-queued id keeps its attempts and quarantine state) and failure
   // handling (the journal entry goes either way: a refusal means not queued).
-  await writeOutboxRecords([rec], {
+  await trackEnqueue(writeOutboxRecords([rec], {
     routeOffline: !scope && isTauriRuntime(),
     clearJournal: () => clearJournalRecord(event.id),
-  })
+  }))
 }
 
 /** Enqueue many events in ONE transaction and fire a SINGLE change
@@ -593,13 +630,18 @@ export async function enqueueOutboxEvents(
   options: EnqueueBatchOptions = {},
 ): Promise<void> {
   if (events.length === 0) return
+  await trackEnqueue(enqueueBatch(events, options))
+}
 
+async function enqueueBatch(events: CqrsRawEvent[], options: EnqueueBatchOptions): Promise<void> {
   // Capture before any await, as enqueueOutboxEvent does: routing can wait
   // seconds for the offline store, and an account switch in that window must
   // not reassign these edits to the next account.
   const ownerKey = activeOwnerKey
-  const now = Date.now()
-  const records = events.map((event) => toOutboxRecord(event, ownerKey, now))
+  // One stamp per record, increasing: queue order is batch order even if the
+  // device clock later runs backwards (monotonic-clock.ts).
+  const stamps = monotonicStamps(events.length)
+  const records = events.map((event, i) => toOutboxRecord(event, ownerKey, stamps[i]))
   // Journal the whole batch as one entry, so pagehide recovery restores all of
   // it or none (a commit is never replayed without its create). Too big a
   // batch (replace-all, import) stays out of localStorage, which it could fill.
@@ -1081,11 +1123,13 @@ export async function getOutboxRecordsForCell(
 /** Oldest-first rows with status `pending` only, at most `limit`. Used by the flusher.
  *  `skip` drops rows the caller is deliberately holding back (OPS-44) before
  *  they count toward `limit`, so a large held backlog cannot fill the window
- *  and hide the rows behind it. */
+ *  and hide the rows behind it. The flusher can also request the pending
+ *  ancestors of those rows, even when they lie outside the window. */
 export async function peekPendingOutboxBatch(
   limit: number,
   scope?: OutboxOwnerScope,
   skip?: (record: OutboxRecord) => boolean,
+  includeAncestors = false,
 ): Promise<OutboxRecord[]> {
   const ownerKey = ownerForScope(scope)
   try {
@@ -1094,22 +1138,51 @@ export async function peekPendingOutboxBatch(
       const pending: OutboxRecord[] = []
       const tx = db.transaction(STORE, "readonly")
       tx.onerror = () => reject(tx.error ?? new Error("pending outbox peek failed"))
-      const request = tx.objectStore(STORE).index("enqueuedAt").openCursor()
+      const store = tx.objectStore(STORE)
+      const blocked = new Set<string>()
+      const consider = (record: OutboxRecord): boolean => {
+        if (!belongsToOwner(record, ownerKey) || (record.status ?? "pending") !== "pending") return false
+        if (heldIds.has(record.id) || skip?.(record)) {
+          if (includeAncestors) blocked.add(record.id)
+          return false
+        }
+        pending.push(record)
+        return true
+      }
+      tx.oncomplete = () => {
+        if (!includeAncestors || !blocked.size) return resolve(pending)
+        // A rollback can also put the child before a held parent. Propagate
+        // the hold in dependency order, preserving original refusal priority.
+        for (const row of orderDependenciesFirst(pending, (r) => r.id, (r) => dependencyIds(r.event))) {
+          if (dependencyIds(row.event).some((id) => blocked.has(id))) blocked.add(row.id)
+        }
+        resolve(pending.filter((row) => !blocked.has(row.id)))
+      }
+      const request = store.index("enqueuedAt").openCursor()
       request.onsuccess = () => {
         const cursor = request.result
-        if (!cursor || pending.length >= limit) {
-          resolve(pending)
+        if (!cursor) return
+        if (pending.length >= limit) {
+          if (!includeAncestors) return
+          // Follow just the missing keys, in this same read transaction.
+          // Already delivered parents have no record. Never borrow another
+          // account's writes or revive a quarantined one.
+          const seen = new Set(pending.map((row) => row.id))
+          const follow = (row: OutboxRecord) => {
+            for (const id of dependencyIds(row.event)) {
+              if (seen.has(id) || blocked.has(id)) continue
+              seen.add(id)
+              const parent = store.get(id)
+              parent.onsuccess = () => {
+                const record = parent.result as OutboxRecord | undefined
+                if (record && consider(record)) follow(record)
+              }
+            }
+          }
+          pending.forEach(follow)
           return
         }
-        const record = cursor.value as OutboxRecord
-        if (
-          belongsToOwner(record, ownerKey) &&
-          (record.status ?? "pending") === "pending" &&
-          !heldIds.has(record.id) &&
-          !skip?.(record)
-        ) {
-          pending.push(record)
-        }
+        consider(cursor.value as OutboxRecord)
         cursor.continue()
       }
     })

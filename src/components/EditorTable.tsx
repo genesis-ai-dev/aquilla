@@ -121,6 +121,7 @@ import { useHealthScoreColorCoding } from "@/lib/store/health-score-color-coding
 import { needsAttentionFromConfidence, resolveDecayConfig } from "@/lib/health/decay-engine"
 import { readValidationCount, readValidationCountAudio } from "@/lib/progress/read-validation-count"
 import { StaleSourceIndicator } from "./StaleSourceIndicator"
+import { ConflictIndicator } from "./ConflictIndicator"
 import { HealthRibbon } from "./HealthRibbon"
 import { CellHealthTab } from "@/components/cell/CellHealthTab"
 import type { CellHealthBreakdown } from "@/lib/health/fastiso-mapping"
@@ -9643,6 +9644,19 @@ function EditorRow({
             >
               <div className="mb-1 hidden h-4 shrink-0 md:block" aria-hidden />
               <div className="flex flex-col items-center gap-0.5">
+                {/* An edit made offline that lost to someone else's on
+                    reconnect: the row now shows their text, so this is
+                    the way back to the user's own (desktop only). */}
+                {project.id && (
+                  <ConflictIndicator
+                    projectId={project.id}
+                    fileId={cell.fileId}
+                    cellId={cell.id}
+                    targetLang={activeLane}
+                    onOpenHistory={onOpenHistory}
+                    className={gutterIconShell}
+                  />
+                )}
                 {(isStaleSource || isUpstreamStaleSource) && hasContent && (
                   <StaleSourceIndicator
                     cellId={cell.id}

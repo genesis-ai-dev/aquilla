@@ -71,6 +71,7 @@ vi.mock("@/lib/offline/store", () => ({
 const {
   enqueueOutboxEvent,
   enqueueOutboxEvents,
+  whenOutboxWritesSettled,
   peekOutboxBatch,
   rescueUnpersistedOfflineWrites,
   resetOutboxConnectionForTests,
@@ -295,7 +296,13 @@ describe("offline queue fail-safe when the leader stalls", () => {
     const big = (id: string, parentId: string): CqrsRawEvent =>
       ({ ...base, id, kind: "target.cell.commit", parentId, payload: { value: id + "x".repeat(150_000) } }) as CqrsRawEvent
     const started = Date.now()
-    await enqueueOutboxEvents([big("tc1", "p0"), big("tc2", "tc1"), big("tc3", "tc2")], { splitToJournal: true })
+    const writing = enqueueOutboxEvents([big("tc1", "p0"), big("tc2", "tc1"), big("tc3", "tc2")], { splitToJournal: true })
+    // A quit can arrive between runs. The first destination is known then,
+    // but the remaining edits have not yet reached either queue.
+    await whenOutboxWritesSettled()
+    const atShutdown = await inIndexedDb()
+    await writing
+    expect(atShutdown).toEqual(["tc2", "tc3"])
 
     // Waited once, briefly — not until a stall is reported, with tc2 and tc3
     // journaled nowhere meanwhile.

@@ -73,6 +73,9 @@ jobs:
           WF_SHA: ${{ github.event.workflow_run.head_sha }}
           CR_PR: ${{ github.event.check_run.pull_requests[0].number }}
           CR_SHA: ${{ github.event.check_run.head_sha }}
+          # Who may post a walk: the planner's rule (isTrustedWalkAuthor in
+          # scripts/release-plan-walk.mjs), with the same repository variable.
+          WALK_TRUSTED_LOGINS: ${{ vars.WALK_TRUSTED_LOGINS }}
         run: |
           set -euo pipefail
           pr=""
@@ -160,9 +163,19 @@ jobs:
             exit 0
           fi
 
+          # Only a walk the planner would believe counts as "already walked".
+          # Anyone with a GitHub account can comment here, and the marker is
+          # public: counted from any author, one stranger's comment per push
+          # kept the bot from ever walking a PR (2026-12-25 pen test). Keep
+          # this rule equal to isTrustedWalkAuthor (release-plan-walk.mjs).
           already_walked="$(gh api --paginate "repos/${REPO}/issues/${pr}/comments?per_page=100" --slurp \
-            | jq -r --arg sha "$(printf '%s' "$head_sha" | tr '[:upper:]' '[:lower:]')" '
-              add // []
+            | jq -r --arg sha "$(printf '%s' "$head_sha" | tr '[:upper:]' '[:lower:]')" --arg trusted "${WALK_TRUSTED_LOGINS:-}" '
+              ($trusted | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $logins
+              | add // []
+              | map(select(
+                  ((.author_association // "") as $a | ["OWNER", "MEMBER", "COLLABORATOR"] | index($a) != null) or
+                  ((.user.login // "") as $l | $logins | index($l) != null)
+                ))
               | any(
                   (.body // "") as $b
                   | [

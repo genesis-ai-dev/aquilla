@@ -213869,6 +213869,15 @@
     "org.files.details.noVersions": "c2ad4a7b82885354",
     "org.files.details.currentVersion": "e0d1b68224bf0b31",
     "org.files.details.initialVersion": "74216ae82364a29a",
-    "org.files.details.viewDiff": "0e5d6873018e6c69"
+    "org.files.details.viewDiff": "0e5d6873018e6c69",
+    "org.files.preview.targetLabel": "52301dc4311186db",
+    "org.files.preview.sourceVersion": "ca1c19158fa19262",
+    "org.files.preview.modeLabel": "481bc90fc7d18615",
+    "org.files.preview.roundTrip": "34e675e32242e1ea",
+    "org.files.preview.plain": "5bd2f92954ce7772",
+    "org.files.preview.translatedProgress": "36f203950a75fa70",
+    "org.files.preview.notLinkedYet": "0bcfa20694485468",
+    "org.files.preview.error": "43bdf07d8dfd23d3",
+    "org.files.preview.unsupported": "50a967167cd3a2a2"
   }
 }

@@ -993,8 +993,8 @@ export const importExport = defineNamespace({
       other: "This browser could not read any of the {count} recordings. Untick Convert to WAV to get them as they were saved, or try another browser.",
     }),
     "importExport.status.audioNoneExportable": plural({
-      one: "The {count} recording cannot be exported. Not approved: {withheld}. Could not be read: {unreadable}. With no place in this file: {unplaced}.",
-      other: "None of the {count} recordings can be exported. Not approved: {withheld}. Could not be read: {unreadable}. With no place in this file: {unplaced}.",
+      one: "The {count} recording cannot be exported. Not validated: {withheld}. Could not be read: {unreadable}. With no place in this file: {unplaced}.",
+      other: "None of the {count} recordings can be exported. Not validated: {withheld}. Could not be read: {unreadable}. With no place in this file: {unplaced}.",
     }),
     // AQU-2488 (review, Nov 9): recordings that could not be read, by name.
     // Nothing is put in their place.
@@ -1025,8 +1025,8 @@ export const importExport = defineNamespace({
     }),
     // AQU-2488: "Validated translations only" left no recording to write.
     "importExport.status.audioNothingApproved": plural({
-      one: "The {count} recording in this export isn't approved yet, so there is nothing to export.",
-      other: "None of the {count} recordings in this export are approved yet, so there is nothing to export.",
+      one: "The {count} recording in this export isn't validated yet, so there is nothing to export.",
+      other: "None of the {count} recordings in this export are validated yet, so there is nothing to export.",
     }),
     "importExport.format.characterSheets.label": "Character sheets (corrected)",
     "importExport.format.characterSheets.description":
@@ -3494,10 +3494,10 @@ export const importExport = defineNamespace({
       },
       "importExport.status.audioNoneExportable": {
         description:
-          "Error-status message when an audio export has nothing to write for more than one reason: some recordings are not approved, some could not be read, some are on lines that have no place in the file.",
+          "Error-status message when an audio export has nothing to write for more than one reason: some recordings are not validated, some could not be read, some are on lines that have no place in the file.",
         placeholders: {
           count: "Number of recordings in the file.",
-          withheld: "How many are not approved (with Validated translations only chosen).",
+          withheld: "How many are not validated (with Validated translations only chosen).",
           unreadable: "How many could not be read.",
           unplaced: "How many are on lines with no place in the file: lines with no time, or lines that are not sections of the file's recording.",
         },
@@ -3554,8 +3554,8 @@ export const importExport = defineNamespace({
       },
       "importExport.status.audioNothingApproved": {
         description:
-          "Error-status message when an audio export was asked for validated (approved) recordings only and none of the file's recordings is approved, so no file is written.",
-        placeholders: { count: "Number of recordings in the export, none of them approved." },
+          "Error-status message when an audio export was asked for validated recordings only and none of the file's recordings is validated, so no file is written.",
+        placeholders: { count: "Number of recordings in the export, none of them validated." },
       },
       "importExport.status.couldNotLoadProject": {
         description: "Error-status message when loading all project files for a project-scope export fails.",

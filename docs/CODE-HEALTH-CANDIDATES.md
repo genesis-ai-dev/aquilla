@@ -14,7 +14,7 @@ a later run completes.
   - [`runs/2026-09.md`](code-health/runs/2026-09.md) — 5 runs: 09-18, 09-21, 09-23, 09-25, 09-28
   - [`runs/2026-10.md`](code-health/runs/2026-10.md) — 13 runs: 10-02, 10-05, 10-07, 10-09, 10-12, 10-14, 10-16, 10-19, 10-21, 10-23, 10-26, 10-28, 10-30
   - [`runs/2026-11.md`](code-health/runs/2026-11.md) — 13 runs: 11-02, 11-04, 11-06, 11-09, 11-11, 11-13, 11-16, 11-18, 11-20, 11-23, 11-25, 11-27, 11-30
-  - [`runs/2026-12.md`](code-health/runs/2026-12.md) — 9 runs: 12-02, 12-04, 12-07, 12-09, 12-11, 12-14, 12-18, 12-21, 12-25
+  - [`runs/2026-12.md`](code-health/runs/2026-12.md) — 10 runs: 12-02, 12-04, 12-07, 12-09, 12-11, 12-14, 12-18, 12-21, 12-25, 12-28
 
   A run appends its own record to the current month's file rather than to this one. That keeps
   this page short enough to read at the start of every run, and keeps a repo-wide sweep from
@@ -55,6 +55,41 @@ and `grep` otherwise reports "binary file matches" instead of their contents.
 identifier sweep reports a string constant as unreferenced precisely when its callers inlined
 the literal — the opposite of dead. Two of 2026-12-25's seven candidates were saved this way;
 see that run's "Live by value, dead by name" section.
+
+## Redundant `]!` index assertions — 217 lines left, and the queue keeps refilling
+
+- **Found**: running candidate of the type-tightening theme (slices shipped 2026-11-30,
+  2026-12-11, 2026-12-28). Promoted to this page on 2026-12-28 because three runs in a row
+  re-derived the inventory from an older run's prose and two of them inherited a wrong number.
+- **Friction**: `arr[i]!` asserts what the checker already concluded —
+  `noUncheckedIndexedAccess` is **not** set in `tsconfig.app.json`, so `arr[i]` is already `T`.
+  The assertion is erased at emit, so removing a redundant one is provably a no-op
+  (byte-identical `dist/`), which makes this the cheapest-to-prove theme in the rotation.
+- **Where it stands, measured 2026-12-28** (after that run deleted 48 in
+  `src/partner-integrations/biblica/*`): **217 lines**, not the 125 the 2026-12-11 run
+  projected. The axis **grew**, because `src/lib/document-preview/paged/` (**72** sites) landed
+  2026-12-22 as one commit. Remaining concentrations: `document-preview/paged` 72,
+  `export/audio-format` 29, rest of `src/lib` ~30, the two workers ~20, `src/components` ~10.
+- **Recommended next slice**: **`src/lib/export/audio-format/*`** (29 — `m4a-muxer.ts` 12,
+  `wav-writer.ts` 9, `encoder.ts` 8). Stable since 2026-11-09, one coherent subsystem, fits a
+  budget. **Not** `document-preview/paged` despite its size: six days old at time of writing,
+  still settling.
+- **Why it keeps exceeding a budget**: 217 lines is 5–8 runs at one subsystem each, and the
+  worker slices (`sync-worker`, `auth-worker`) each need that package's own `npm test`
+  baselined *and* lose the bundle-hash proof (no `vite build`), so they are strictly
+  weaker-proved than an SPA slice. Finish the SPA first.
+- **Proof needed, per slice**: (a) `grep -v ']!='` over the target files *before* substituting;
+  (b) `git diff -U0` parsed to assert `old.replace("]!","]") == new` on every changed line;
+  (c) `pnpm build` green — this is the only check that a given `!` was not load-bearing on a
+  `(T | undefined)[]`; (d) `dist/` manifest byte-identical.
+- **Use the corrected enumeration** — 2026-12-11's filter says `__tests__` and so misses
+  `src/lib/export/audio-format/__test__/helpers.ts` (singular, 33 sites, a frozen test helper):
+
+  ```
+  grep -rn ']!' src auth-worker/src sync-worker/src agent-worker/src worker \
+    --include=*.ts --include=*.tsx \
+    | grep -v "\.test\.\|\.spec\.\|__tests\?__\|\.fixtures\." | grep -v ']!='
+  ```
 
 ## `src/components/ExportDialog.tsx` — `fmt === "..."` export-format ladder, ~930-1330+
 

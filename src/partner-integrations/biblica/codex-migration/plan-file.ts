@@ -145,7 +145,7 @@ export function copiesOfOneFile(
   const parent = pairs.map((_, index) => index)
   const rootOf = (index: number): number => {
     let at = index
-    while (parent[at] !== at) at = parent[at]!
+    while (parent[at] !== at) at = parent[at]
     return at
   }
   const firstWith = new Map<string, number>()
@@ -211,17 +211,17 @@ export async function planFile({ pair, original, parsed }: PlanFileArgs): Promis
   // audio still find their cell. The export addresses paragraphs by locator,
   // not by id, so this costs nothing.
   const strings = parsed.strings.map((string, index) => {
-    const codexIndex = pairing.codexIndexByParsed[index]!
-    return codexIndex >= 0 ? { ...string, id: live[codexIndex]!.metadata.id } : string
+    const codexIndex = pairing.codexIndexByParsed[index]
+    return codexIndex >= 0 ? { ...string, id: live[codexIndex].metadata.id } : string
   })
   const sources = buildBulkCells(strings, { normalizedFile: normalized })
 
   const planCell = (index: number): PlannedCell => {
-    const string = strings[index]!
-    const codexIndex = pairing.codexIndexByParsed[index]!
-    const base = { cellId: string.id, source: sources[index]! }
+    const string = strings[index]
+    const codexIndex = pairing.codexIndexByParsed[index]
+    const base = { cellId: string.id, source: sources[index] }
     if (codexIndex < 0) return { ...base, commits: [], validations: [] }
-    const codexId = live[codexIndex]!.metadata.id
+    const codexId = live[codexIndex].metadata.id
     const sourceCell = sourceById.get(codexId)
     const targetCell = targetById.get(codexId)
     const hidden = codexHiddenDecision(live[codexIndex], sourceCell, targetCell)
@@ -229,14 +229,14 @@ export async function planFile({ pair, original, parsed }: PlanFileArgs): Promis
     const planned: PlannedCell = {
       ...base,
       codexCellId: codexId,
-      pairing: pairing.quality[index]!,
+      pairing: pairing.quality[index],
       ...(earliest !== undefined ? { earliestEditTs: earliest } : {}),
       ...(hidden ? { hidden } : {}),
       commits: [],
       validations: [],
     }
     if (!targetCell) return planned
-    return planTarget(planned, placementCell(string), sourceShapes[codexIndex]!.segments, targetCell)
+    return planTarget(planned, placementCell(string), sourceShapes[codexIndex].segments, targetCell)
   }
 
   const cells: PlannedCell[] = []
@@ -248,11 +248,11 @@ export async function planFile({ pair, original, parsed }: PlanFileArgs): Promis
   }
 
   const unpairedCodex = pairing.unpairedCodex.map((index) => {
-    const cell = live[index]!
+    const cell = live[index]
     const target = targetById.get(cell.metadata.id)
     return {
       cellId: cell.metadata.id,
-      source: sourceShapes[index]!.plain,
+      source: sourceShapes[index].plain,
       translation: target ? readCodexCellShape(target.value ?? "").plain : "",
     }
   })
@@ -301,7 +301,7 @@ function planTarget(
   const firstWritten = history.findIndex((entry) => shapeOf(entry.html).plain !== "")
   if (firstWritten < 0) return planned
   const kept = history.slice(firstWritten)
-  const head = kept[kept.length - 1]!
+  const head = kept[kept.length - 1]
   const headShape = shapeOf(head.html)
   const headEdit = edits.find((entry) => entry.ledgerIndex === head.ledgerIndex)?.edit
 
@@ -380,9 +380,9 @@ export async function alignPendingCells(
       cursor += 1
       if (!item) return
       const { cell, index } = item
-      const head = cell.commits[cell.commits.length - 1]!
+      const head = cell.commits[cell.commits.length - 1]
       const aligned = await alignCodexTarget(
-        placementCell(parsed.strings[index]!),
+        placementCell(parsed.strings[index]),
         cell.codexWording ?? head.value,
         options.ask,
       )
@@ -447,7 +447,7 @@ export async function proveExport(plan: FilePlan): Promise<ExportProof> {
     const wrong: string[] = []
     cells.forEach((cell, index) => {
       const expected = cell.translated.trim() ? cell.translated : cell.original
-      if (exportedWording(exported.strings[index]!.original) === exportedWording(expected)) {
+      if (exportedWording(exported.strings[index].original) === exportedWording(expected)) {
         if (cell.translated.trim()) applied += 1
       } else {
         wrong.push(cell.id)

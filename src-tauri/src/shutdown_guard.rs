@@ -19,6 +19,7 @@ use tokio::sync::Notify;
 
 const PREPARE_SHUTDOWN_EVENT: &str = "offline://prepare-shutdown";
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(6);
+pub const QUIT_MENU_ID: &str = "aquilla-quit";
 
 pub struct ShutdownGuardState {
     notify: Arc<Notify>,
@@ -123,8 +124,30 @@ pub fn handle_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
-/// Register as `App::run`'s callback. Covers Cmd+Q / app-level quit, which
-/// doesn't always route through a window's `CloseRequested` first.
+/// Handles the custom macOS Quit menu item (`Cmd+Q` / App menu → Quit).
+///
+/// `PredefinedMenuItem::quit` binds directly to Cocoa's `terminate:` via
+/// `muda`, which `tao` does not intercept with `applicationShouldTerminate:`:
+/// pressing `Cmd+Q` kills the process without firing `CloseRequested` or
+/// `ExitRequested`. A custom `MenuItem` with `CmdOrCtrl+Q` routes through
+/// `on_menu_event` so `Cmd+Q` runs the same graceful shutdown handshake.
+pub fn handle_menu_event(app: &AppHandle, id: &str) -> bool {
+    if !is_quit_menu_id(id) {
+        return false;
+    }
+    let state = app.state::<ShutdownGuardState>();
+    exit_after_handshake(app, &state, |_| {});
+    true
+}
+
+fn is_quit_menu_id(id: &str) -> bool {
+    id == QUIT_MENU_ID
+}
+
+/// Register as `App::run`'s callback. Covers app-level exit requests
+/// (`app.exit()` / last window destroyed) that do not route through a
+/// window's `CloseRequested` first. macOS `Cmd+Q` / Quit menu is handled via
+/// `handle_menu_event`.
 pub fn handle_run_event(app: &AppHandle, event: RunEvent) {
     if let RunEvent::ExitRequested { api, .. } = event {
         let state = app.state::<ShutdownGuardState>();
@@ -152,5 +175,12 @@ mod tests {
     fn claim_shutdown_on_already_exiting_flag_never_claims() {
         let exiting = AtomicBool::new(true);
         assert!(!claim_shutdown(&exiting));
+    }
+
+    #[test]
+    fn quit_menu_id_matches_only_aquilla_quit() {
+        assert!(is_quit_menu_id(QUIT_MENU_ID));
+        assert!(!is_quit_menu_id("aquilla-about"));
+        assert!(!is_quit_menu_id("quit"));
     }
 }

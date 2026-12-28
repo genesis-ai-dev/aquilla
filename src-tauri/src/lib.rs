@@ -62,7 +62,10 @@ pub fn run() {
     builder
         .menu(about::build_menu)
         .on_menu_event(|app, event| {
-            if !zoom::handle_menu_event(app, event.id().as_ref()) {
+            let id = event.id().as_ref();
+            if !shutdown_guard::handle_menu_event(app, id)
+                && !zoom::handle_menu_event(app, id)
+            {
                 about::handle_menu_event(app, event);
             }
         })

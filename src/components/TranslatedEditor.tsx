@@ -17,6 +17,7 @@
 // and passes `heldByLabel` here. When that's set the editor is read-only;
 // collaborator identity is rendered on the live remote caret by the parent.
 
+import { FLUSH_PENDING_EDITS_EVENT } from "@/lib/sync/pending-edits"
 import { useEditor, EditorContent, type Editor as TiptapEditor } from "@tiptap/react"
 import { BubbleMenu } from "@tiptap/react/menus"
 import { Fragment, type Node as ProseMirrorNode, type ResolvedPos } from "@tiptap/pm/model"
@@ -2178,9 +2179,12 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
       if (document.visibilityState === "hidden") flushPendingCommit()
     }
     window.addEventListener("pagehide", flushPendingCommit)
+    // The desktop quit keeps the window visible until the process exits.
+    window.addEventListener(FLUSH_PENDING_EDITS_EVENT, flushPendingCommit)
     document.addEventListener("visibilitychange", onVisibilityChange)
     return () => {
       window.removeEventListener("pagehide", flushPendingCommit)
+      window.removeEventListener(FLUSH_PENDING_EDITS_EVENT, flushPendingCommit)
       document.removeEventListener("visibilitychange", onVisibilityChange)
     }
   }, [flushPendingCommit])

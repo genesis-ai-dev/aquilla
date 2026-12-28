@@ -8,6 +8,7 @@
 
 import { audioIdSeededWith, isDenoisedAudioId } from "@/lib/audio/upload"
 import { pieceGroupOf, slotSelections, type AudioAttachmentOut, type CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
+import { inTakeOrder } from "@/lib/sync/piece-order"
 import type { TFunction } from "@/lib/i18n/I18nProvider"
 import { DEFAULT_TARGET_TRACK_ID, slotForTrack, trackIdForSlot } from "@/lib/timeline/track-slots"
 
@@ -95,8 +96,9 @@ export interface TakeRow {
   pieces: AudioAttachmentOut[]
 }
 
-const clipOrder = (a: AudioAttachmentOut, b: AudioAttachmentOut) =>
-  (a.trimStartMs ?? 0) - (b.trimStartMs ?? 0) || a.audioId.localeCompare(b.audioId)
+/** Clip order, or card order for a LangQuest version (AQU-2266). */
+const inOrder = (pieces: readonly AudioAttachmentOut[]): AudioAttachmentOut[] =>
+  inTakeOrder(pieces.map((p) => [p.audioId, p] as const), ([a], [b]) => a.localeCompare(b)).map(([, p]) => p)
 
 /** `takes` as takes: each split take once, in the order its first piece came. */
 export function takeRows(takes: readonly AudioAttachmentOut[]): TakeRow[] {
@@ -108,7 +110,7 @@ export function takeRows(takes: readonly AudioAttachmentOut[]): TakeRow[] {
     if (list) list.push(att)
     else byGroup.set(group, [att])
   }
-  return [...byGroup.entries()].map(([group, pieces]) => ({ group, pieces: pieces.sort(clipOrder) }))
+  return [...byGroup.entries()].map(([group, pieces]) => ({ group, pieces: inOrder(pieces) }))
 }
 
 /** The live pieces of the take `audioId` belongs to, in clip order (just it, if never split). */

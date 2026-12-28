@@ -21,7 +21,7 @@
 
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import { audioIdSeededWith } from "@/lib/audio/upload"
-import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
+import { recordingPieceIds } from "@/lib/sync/cell-audio-read-types"
 
 export interface KeptWindow {
   /** Seconds into the clip, or null for the clip's start. */
@@ -121,15 +121,18 @@ export function piecesWindowSec(
  * gaps. Null when the whole clip plays. Every player of the take applies the
  * same, so the line's own play button, the Recording tab and the recorder
  * all sound alike — and only then count as copies of one another.
+ *
+ * AQU-2266: a LangQuest version has no such window: its cards are separate
+ * recordings (hooks/useCardTakeAudio plays them). This answers for one card.
  */
 export function takePlayWindow(
   attachments:
-    | Record<string, { pieceOf?: string | null; slot?: string; trimStartMs?: number | null; trimEndMs?: number | null; isDeleted?: boolean }>
+    | Record<string, { pieceOf?: string | null; slot?: string; trimStartMs?: number | null; trimEndMs?: number | null; isDeleted?: boolean; url?: string; referenceAudioId?: string | null }>
     | undefined,
   audioId: string | null | undefined,
 ): { start: number | null; end: number | null; gaps?: { start: number; end: number }[] } | null {
   if (!audioId || !attachments?.[audioId]) return null
-  const ids = selectedPieceIds(attachments, audioId)
+  const ids = recordingPieceIds(attachments, audioId)
   if (ids.length > 1) {
     const w = piecesWindowSec(ids.map((id) => attachments[id] ?? {}))
     return { start: w.start, end: w.end, gaps: w.gaps }

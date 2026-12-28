@@ -171,6 +171,7 @@ export function attachmentOutFrom(audioId: string, att: CodexCellAttachment, slo
     ...(att.role ? { role: att.role } : {}),
     ...(att.recordedBy != null ? { recordedBy: att.recordedBy } : {}),
     ...(att.pieceOf ? { pieceOf: att.pieceOf } : {}),
+    ...(att.cardTs != null ? { cardTs: att.cardTs } : {}),
     // AQU-2733: what ASR heard, so a take with a write in flight still knows
     // whether a person corrected its transcript.
     ...(att.asrText != null ? { asrText: att.asrText } : {}),

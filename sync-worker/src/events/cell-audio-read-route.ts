@@ -29,7 +29,7 @@ export interface CellAudioReadEnv {
   LANE_READ_WALL?: string
 }
 
-import { collapseCellAudioRows, type AudioRowRaw } from "./cell-audio-collapse"
+import { cardGroupsNeedingLineage, collapseCellAudioRows, type AudioRowRaw, type CardLineageRow } from "./cell-audio-collapse"
 import { audioLaneDualReadBinds, audioLaneDualReadSql } from "./lane-id-sql"
 import {
   canReadRequestedLane,
@@ -151,7 +151,20 @@ export async function handleCellAudioReadRequest(
     .bind(projectId, fileId, ...laneFilterBinds, ...(wall?.binds ?? []))
     .all<AudioRowRaw>()
 
-  const cells = collapseCellAudioRows(res.results ?? [])
+  const rows = res.results ?? []
+  // AQU-2266: a LangQuest version with a card cut or replaced since: its
+  // removed rows say where that card plays. No other file asks this.
+  const versions = cardGroupsNeedingLineage(rows)
+  const lineage = versions.length === 0
+    ? []
+    : (await env.AQUILLA_PG.prepare(
+        `SELECT cell_id, audio_id, url, reference_audio_id, piece_of, created_ts
+           FROM cell_audio
+          WHERE project_id = ? AND file_id = ?
+            AND COALESCE(piece_of, audio_id) IN (SELECT jsonb_array_elements_text(?::jsonb))`,
+      ).bind(projectId, fileId, JSON.stringify(versions)).all<CardLineageRow>()).results ?? []
+
+  const cells = collapseCellAudioRows(rows, lineage)
 
   return Response.json({ cells })
 }

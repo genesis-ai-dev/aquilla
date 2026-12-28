@@ -113,6 +113,8 @@ export interface CodexCellAttachment {
    * timing reads `targetOffsetMs` as it always has (every take before AQU-2267).
    */
   recordingsOffsetMs?: number | null;
+  /** AQU-2266: a LangQuest card's place in its version (piece-order.ts). */
+  cardTs?: number;
   /** AQU-2327: the clip's volume (dB) and fades (ms) — how it plays, never the recording. */
   gainDb?: number | null;
   fadeInMs?: number | null;

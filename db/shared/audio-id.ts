@@ -44,3 +44,13 @@ export function audioIdSeededWith(audioId: string | undefined, id: string): bool
   if (!audioId || !id) return false
   return audioId.includes(`-${normaliseAudioIdSeed(id)}-`)
 }
+
+/**
+ * AQU-2266: is this one CARD of a LangQuest version (`langquestAudioId`), or
+ * does it stand for one? LangQuest writes a version as one take whose pieces
+ * are its cards, and each card is its own recording — so a card's trim says
+ * nothing about where it comes in the take, and its place in the version does.
+ */
+export function isCardAudioId(audioId: string | null | undefined): boolean {
+  return audioId?.startsWith("lq-") ?? false
+}

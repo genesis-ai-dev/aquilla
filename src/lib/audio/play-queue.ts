@@ -5598,7 +5598,12 @@ async function progPlaySlot(
     progQuiet(currentAudio)
     // AQU-2252: …but a layer sounds here — hold the line in silence under it.
     // AQU-2432: or the line's own take comes in at its end.
-    if (progLineKeepsTime(slot, at, leftOut)) {
+    const keepsTime = progLineKeepsTime(slot, at, leftOut)
+    // AQU-2266: …once what sounds here is in memory: until then it waits at
+    // the gate below like any side. (Held without one, the sync found the
+    // take missing, held mid-line, opened the line again here, and so on
+    // without end: a jump into a LangQuest version's second card.)
+    if (keepsTime && progLayerNeeds(at, ctx).length === 0) {
       progEnsureClock(at) // AQU-2501
       setState({ kind: "playing", ...progStateCell() })
       progHoldLine(slot, at, explicit)
@@ -5606,12 +5611,14 @@ async function progPlaySlot(
       progPrepareAhead() // AQU-2501
       return
     }
-    // Nothing in this verse can sound from here (both sides already spent,
-    // or neither loadable) — don't sit in silence.
-    // AQU-2253 (review 2, Nov 9): …but under the film the film plays there.
-    if (progCrossRestWithFilm(slot, at, explicit)) return
-    progAdvance(true)
-    return
+    if (!keepsTime) {
+      // Nothing in this verse can sound from here (both sides already spent,
+      // or neither loadable) — don't sit in silence.
+      // AQU-2253 (review 2, Nov 9): …but under the film the film plays there.
+      if (progCrossRestWithFilm(slot, at, explicit)) return
+      progAdvance(true)
+      return
+    }
   }
 
   // The readiness gate: cue every due side, start them TOGETHER when the

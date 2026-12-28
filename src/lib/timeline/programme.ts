@@ -29,7 +29,7 @@ import { effectiveAttachmentDurationMs, MIN_TARGET_LEN_SEC, targetChipGeom } fro
 import type { CellData } from "@/hooks/useCells"
 import { isVisibleCell } from "@/lib/cells/hidden"
 import { standInEstimator, STAND_IN_MIN_SEC } from "./stand-in"
-import { isDefaultTrackSlot } from "./track-slots"
+import { isDefaultTrackSlot, RECORDING_SLOT } from "./track-slots"
 import { primaryAudioHome } from "@/lib/audio/linked-takes"
 import { roomMsToStore, storedRoomSec, type LineRoomChange } from "./line-room"
 
@@ -80,6 +80,16 @@ export interface ProgrammeSlot {
    * never split.
    */
   targetPieces?: ProgrammePiece[]
+  /**
+   * AQU-2266: the pieces of a take whose pieces are NOT one recording (a
+   * LangQuest version's cards; a cut take with a piece the Station saved over),
+   * placed exactly as `targetPieces` are. There is no one clip to join them
+   * into, so the first plays as the line's own take (`targetWindow` is its
+   * window) and the others as `layers` on the main track, each from its own
+   * recording, loaded ahead as every layer is. For whoever draws or moves the
+   * pieces; never set with `targetPieces`.
+   */
+  ownPieces?: ProgrammePiece[]
   /**
    * AQU-2204: the line has no times of its own and no recording, so its
    * length is a STAND-IN from its text (lib/timeline/stand-in). It is drawn
@@ -311,6 +321,12 @@ function pieceAtSec(asked: { sec: number; own: boolean }, heardBeforeSec: number
   return prevEndSec
 }
 
+/** The pieces of a line's own take where they sit in its slot, whether they
+ *  share a recording or not; undefined for a take in one piece. */
+export function slotPieces(slot: ProgrammeSlot): ProgrammePiece[] | undefined {
+  return slot.targetPieces ?? slot.ownPieces
+}
+
 /**
  * AQU-2432: the start of the last clip on `track` (null: the main track) in
  * `slot`, on the programme clock — a take, or a split take's last piece. Null
@@ -319,7 +335,7 @@ function pieceAtSec(asked: { sec: number; own: boolean }, heardBeforeSec: number
 function lastClipStartSec(slot: ProgrammeSlot, track: string | null): number | null {
   if (track == null) {
     if (!slot.targetWindow) return null
-    const pieces = slot.targetPieces
+    const pieces = slotPieces(slot)
     return slot.startSec + (pieces ? pieces[pieces.length - 1].atSec : (slot.targetLeadSec ?? 0))
   }
   let last: number | null = null
@@ -688,8 +704,13 @@ export function buildProgramme(cells: readonly CellData[], opts?: BuildProgramme
     // A dub whose length genuinely isn't known borrows the section's, which is
     // what its chip already draws at (targetChipGeom's `usingFallback`). It
     // gets no playback window — there's no honest trim to play.
-    const targetLenSec = target ? (main.lenSec ?? nominalLenSec) : 0
-    const targetWindow = main.window
+    let targetLenSec = target ? (main.lenSec ?? nominalLenSec) : 0
+    // AQU-2266: pieces that are separate recordings: the first is the line's
+    // own take, the rest play beside it (`ownPieces`).
+    const separate = main.pieces != null && main.pieces.some((p) => cell.attachments?.[p.audioId]?.url !== cell.attachments?.[main.pieces![0].audioId]?.url)
+    const firstPiece = separate ? main.pieces![0] : null
+    const targetWindow = firstPiece ? { start: firstPiece.start, end: firstPiece.end } : main.window
+    if (firstPiece) targetLenSec = firstPiece.end - firstPiece.start
     const layerTracks = new Set(opts?.layerTrackSlots ?? [])
     const extraSlots = [...new Set(opts?.layerSlots ?? Object.keys(cell.selectedBySlot ?? {}))]
       .filter((slot) => !isDefaultTrackSlot(slot))
@@ -725,6 +746,7 @@ export function buildProgramme(cells: readonly CellData[], opts?: BuildProgramme
     const targetLeadSec = main.leadSec + pulledBackSec
     const placedPieces = main.pieces?.map((p) => ({ ...p, atSec: p.atSec + pulledBackSec })) ?? null
     const layers: ProgrammeLayer[] = []
+    if (separate) layers.push(...lengthSettingLayers(RECORDING_SLOT, cell, main, pulledBackSec).slice(1))
     for (const [slot, placed] of lengthTracks) layers.push(...lengthSettingLayers(slot, cell, placed, pulledBackSec))
     // AQU-2204 (Sam, Oct 27): FOLLOWING THE RECORDINGS, ONLY THE RECORDINGS
     // SET A LINE'S LENGTH. Today's Free timing followed both (each line the
@@ -803,7 +825,7 @@ export function buildProgramme(cells: readonly CellData[], opts?: BuildProgramme
       clock,
       sourceWindow,
       targetWindow,
-      ...(placedPieces ? { targetPieces: placedPieces } : {}),
+      ...(placedPieces ? (separate ? { ownPieces: placedPieces } : { targetPieces: placedPieces }) : {}),
       ...(usesStandIn ? { standIn: true as const } : {}),
       ...(targetLeadSec > 0 ? { targetLeadSec } : {}),
       ...(pulledBackSec > 0 ? { pulledBackSec } : {}),
@@ -1316,7 +1338,7 @@ export function pieceLeadSecForMove(
   slot: ProgrammeSlot,
   at: number,
   audibleStartSec: number,
-  pieces: readonly Pick<ProgrammePiece, "start" | "end" | "atSec">[] = slot.targetPieces ?? [],
+  pieces: readonly Pick<ProgrammePiece, "start" | "end" | "atSec">[] = slotPieces(slot) ?? [],
 ): number {
   let heard = 0
   for (let i = 0; i < at; i++) heard += pieces[i].end - pieces[i].start

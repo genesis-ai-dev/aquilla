@@ -81,6 +81,7 @@ import {
   layOutProgramme,
   pullFloorSec,
   slotIndex,
+  slotPieces,
   type BuildProgrammeOptions,
   type Programme,
   type ProgrammeSlot,
@@ -298,7 +299,7 @@ function shown(lines: readonly CellData[], cellId: string): CellData[] {
  */
 function soundStartSec(slot: ProgrammeSlot): number | null {
   let at = Infinity
-  if (slot.targetWindow) at = Math.min(at, slot.startSec + (slot.targetPieces ? slot.targetPieces[0].atSec : (slot.targetLeadSec ?? 0)))
+  if (slot.targetWindow) at = Math.min(at, slot.startSec + (slotPieces(slot) ? slotPieces(slot)![0].atSec : (slot.targetLeadSec ?? 0)))
   if (slot.sourceWindow) at = Math.min(at, slot.startSec)
   for (const l of slot.layers ?? []) if (l.window) at = Math.min(at, slot.startSec + l.atSec)
   return Number.isFinite(at) ? at : null
@@ -342,12 +343,12 @@ function movesAfter(before: Programme, trial: Programme, at: number): { cellIds:
 function pullRoomSec(prev: ProgrammeSlot, next: ProgrammeSlot): number {
   let room = Infinity
   if (next.targetWindow) {
-    const start = next.startSec + (next.targetPieces ? next.targetPieces[0].atSec : (next.targetLeadSec ?? 0))
+    const start = next.startSec + (slotPieces(next) ? slotPieces(next)![0].atSec : (next.targetLeadSec ?? 0))
     room = Math.min(room, start - pullFloorSec(prev, null))
   }
   const firstOnTrack = new Map<string, number>()
   for (const l of next.layers ?? []) {
-    if (!l.setsLength || !l.window) continue
+    if (!l.setsLength || !l.window || isDefaultTrackSlot(l.slot)) continue
     const at = next.startSec + l.atSec
     firstOnTrack.set(l.slot, Math.min(firstOnTrack.get(l.slot) ?? Infinity, at))
   }
@@ -369,9 +370,10 @@ function placesAsLaidOut(slot: ProgrammeSlot, cell: CellData): { audioId: string
   const pb = slot.pulledBackSec ?? 0
   const ms = (sec: number) => Math.round(sec * 1000)
   const out: { audioId: string; placeMs: number }[] = []
-  if (slot.targetPieces) {
+  const pieces = slotPieces(slot)
+  if (pieces) {
     let heard = 0
-    for (const p of slot.targetPieces) {
+    for (const p of pieces) {
       out.push({ audioId: p.audioId, placeMs: ms(p.atSec - pb - heard) })
       heard += p.end - p.start
     }
@@ -380,7 +382,8 @@ function placesAsLaidOut(slot: ProgrammeSlot, cell: CellData): { audioId: string
     if (main && slot.targetLenSec > 0) out.push({ audioId: main.audioId, placeMs: ms((slot.targetLeadSec ?? 0) - pb) })
   }
   const byTrack = new Map<string, NonNullable<ProgrammeSlot["layers"]>>()
-  for (const l of slot.layers ?? []) byTrack.set(l.slot, [...(byTrack.get(l.slot) ?? []), l])
+  // (A layer on the main track is one of `pieces`, placed above.)
+  for (const l of slot.layers ?? []) if (!isDefaultTrackSlot(l.slot)) byTrack.set(l.slot, [...(byTrack.get(l.slot) ?? []), l])
   for (const layers of byTrack.values()) {
     let heard = 0
     for (const l of layers) {

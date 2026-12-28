@@ -94,10 +94,11 @@ import { formatCellIssueLine, summarizeCellIssues, type CellIssueLine } from "@/
 import { formatInfractionReason } from "@/lib/rules/format-infraction"
 import { CellIssueLines } from "@/components/cell/CellIssueLines"
 import { isPartnerScriptureCell } from "@/lib/partners/registry"
-import { createEditorStructureCache } from "@/lib/editor-structure-cache"
+import { createEditorStructureCache, type ParagraphGroupInfo } from "@/lib/editor-structure-cache"
 import { hasTiming } from "@/lib/timeline/derive"
 import { timestampNeighbours } from "@/lib/timeline/timestamp-neighbours"
 import { crossRowKey } from "@/components/editor-cross-row-key"
+import { createRowSliceStore, type RowSliceStore } from "@/components/editor-row-slices"
 import { mayEditSourceText, sourceTextAuthority, useEditorCapabilities } from "@/hooks/useProjectPermissions"
 import { canPerform, canSwitchLanes } from "@/lib/sync/role-policy"
 import { canSetMilestones } from "@/lib/milestone-gate"
@@ -828,6 +829,7 @@ const HEALTH_DISABLED_POINT: HealthRibbonPoint = { id: "health-disabled", stage:
 const EMPTY_INFRACTIONS: RuleInfraction[] = []
 const NO_LIVE_TERM_RULES: TranslationRule[] = []
 const EMPTY_INFRACTION_MAP: Map<string, RuleInfraction[]> = new Map()
+const EMPTY_PARAGRAPH_GROUPS: Map<string, ParagraphGroupInfo> = new Map()
 // AQU-2654: the table's column-heading row. The table function is not compiled
 // by the React Compiler, so each of its renders (one per cell activation, one
 // per store emit) re-ran these although their props had not changed.
@@ -2876,6 +2878,23 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     readAtVersion(cellStoreVersion, () => structureCache.read(fileCellIds, cellStore)),
   [cellStore, cellStoreVersion, fileCellIds, structureCache])
 
+  // AQU-2655: rows follow their own entry of the two per-cell maps a cell
+  // commit rebuilds — the committed cell's infractions, and the paragraph
+  // groups (whose draftable counts follow validation). Neither is a
+  // dependency of `renderListItem`, for the reason the health ribbon is not
+  // (see `ribbonPoints`): a new map would hand LegendList a new `extraData`
+  // and re-run every mounted row's container for the one entry that changed.
+  const rowSlices = useMemo<RowSlices>(() => ({
+    infractions: createRowSliceStore(EMPTY_INFRACTION_MAP),
+    paragraphGroups: createRowSliceStore(EMPTY_PARAGRAPH_GROUPS),
+  }), [])
+  useLayoutEffect(() => {
+    rowSlices.infractions.set(infractions)
+  }, [rowSlices, infractions])
+  useLayoutEffect(() => {
+    rowSlices.paragraphGroups.set(paragraphGroupInfoByCellId)
+  }, [rowSlices, paragraphGroupInfoByCellId])
+
   // Grid layout: [gutter] [source] [target]. The gutter is one fixed track
   // holding select + status-badges (flex-col) + verse number in a tight
   // flex row (gap-0.5) — tighter than three gap-2 grid tracks, while the
@@ -3354,19 +3373,8 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           // the same shape the untimed rows use, and the reference pill already
           // carries the verse ("GEN 1:1") from the cell's globalReferences.
           const isScriptureRow = isPartnerScriptureCell(cell.metadata)
-          // p1-paragraph-ui-wiring (Task 3): only paragraph-start cells carry
-          // group info; every other row gets undefined so its rail button
-          // gate (paragraphGroupSize !== undefined) resolves false.
-          const paragraphGroupInfo = cell.paragraphStart === true
-            ? paragraphGroupInfoByCellId.get(cell.id)
-            : undefined
-          // AQU-1146: resolved here (once per rendered row) instead of inside
-          // MemoizedRow so the row's props stay per-cell scalars — see
-          // `MemoizedRowProps.paragraphGroupInFlight`.
-          const paragraphGroupInFlight = paragraphGroupInfo?.memberIds?.some((id) => {
-            const state = completing.get(id)
-            return state === "searching" || state === "generating" || state === "aligning"
-          }) ?? false
+          // The row's paragraph group and its infractions are resolved by
+          // `RowWithUiState`, from the row's own entry of each map.
           // AQU-646 / AQU-1068: the row's STRUCTURAL controls — add a cell
           // here, take one back. One map lookup and one predicate call per
           // row; no scans.
@@ -3531,14 +3539,11 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           fastIsoSpans={fastIsoSpansByCellId?.get(cell.id)}
           fastIsoIssues={fastIsoIssuesByCellId?.get(cell.id)}
           fastIsoBreakdown={fastIsoBreakdownByCellId?.get(cell.id)}
-          cellInfractions={infractions.get(cell.id) ?? EMPTY_INFRACTIONS}
+          completing={completing}
           ruleMap={ruleMap}
           onCompleteSingle={onCompleteSingle}
           onCompleteParagraph={onCompleteParagraph}
           onAlignStyles={onAlignStyles}
-          paragraphGroupSize={paragraphGroupInfo?.size}
-          paragraphDraftableCount={paragraphGroupInfo?.draftableCount}
-          paragraphGroupInFlight={paragraphGroupInFlight}
           insertAboveReason={rowActions?.above ?? null}
           insertBelowReason={rowActions?.below ?? null}
           removeReason={rowActions?.remove ?? null}
@@ -3699,7 +3704,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     // every store version, so a row follows its own point through
     // `HealthRibbonContext` (see `RowWithUiState`) instead of this callback,
     // and with it every mounted row's list container, being new per version.
-    infractions,
+    // The same goes for `infractions` and the paragraph groups (`rowSlices`).
     isAnonymous,
     isBacktranslationConfigured,
     isCompletionAvailable,
@@ -3722,7 +3727,6 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     onCompleteSingle,
     onCompleteParagraph,
     onAlignStyles,
-    paragraphGroupInfoByCellId,
     onFootnoteCreated,
     onJumpToCell,
     onOpenAudioSetup,
@@ -4146,6 +4150,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           <BibleDataProvider data={bibleData} termActions={bibleTermActions}>
             <RowUiStateContext.Provider value={rowUiState}>
             <HealthRibbonContext.Provider value={ribbonPoints}>
+            <RowSliceContext.Provider value={rowSlices}>
             <LegendList
               ref={listRef}
               refScrollView={setListScrollElement}
@@ -4171,6 +4176,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
               style={LIST_STYLE}
               contentContainerStyle={LIST_CONTENT_CONTAINER_STYLE}
             />
+            </RowSliceContext.Provider>
             </HealthRibbonContext.Provider>
             </RowUiStateContext.Provider>
           </BibleDataProvider>
@@ -5354,35 +5360,65 @@ interface RibbonPointStore {
 }
 
 function createRibbonPointStore(initial: RibbonReader): RibbonPointStore {
-  let reader = initial
-  const listeners = new Set<() => void>()
-  return {
-    get: (cellId) => reader.get(cellId) ?? HEALTH_DISABLED_POINT,
-    set(next) {
-      if (next === reader) return
-      reader = next
-      for (const listener of [...listeners]) listener()
-    },
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-  }
+  const points = createRowSliceStore(initial)
+  return { ...points, get: (cellId) => points.get(cellId) ?? HEALTH_DISABLED_POINT }
 }
 
 const HealthRibbonContext = React.createContext<RibbonPointStore>(createRibbonPointStore(EMPTY_RIBBON))
 
-function RowWithUiState(props: Omit<MemoizedRowProps, "isEditorActive" | "isRowFocused" | "detailOpen" | "healthRibbonPoint">) {
+interface RowSlices {
+  infractions: RowSliceStore<RuleInfraction[]>
+  paragraphGroups: RowSliceStore<ParagraphGroupInfo>
+}
+
+const RowSliceContext = React.createContext<RowSlices>({
+  infractions: createRowSliceStore(EMPTY_INFRACTION_MAP),
+  paragraphGroups: createRowSliceStore(EMPTY_PARAGRAPH_GROUPS),
+})
+
+type RowWithUiStateProps = Omit<
+  MemoizedRowProps,
+  | "isEditorActive" | "isRowFocused" | "detailOpen" | "healthRibbonPoint"
+  | "cellInfractions" | "paragraphGroupSize" | "paragraphDraftableCount" | "paragraphGroupInFlight"
+> & {
+  /** The table's map of cells being drafted, for the paragraph group's
+   *  in-flight flag. Not handed on to the row. */
+  completing: Map<string, string>
+}
+
+function RowWithUiState({ completing, ...props }: RowWithUiStateProps) {
   const ui = React.useContext(RowUiStateContext)
   const cellId = props.cell.id
   const ribbonPoints = React.useContext(HealthRibbonContext)
   const healthRibbonPoint = useSyncExternalStore(ribbonPoints.subscribe, () => ribbonPoints.get(cellId))
+  const slices = React.useContext(RowSliceContext)
+  const cellInfractions = useSyncExternalStore(
+    slices.infractions.subscribe,
+    () => slices.infractions.get(cellId) ?? EMPTY_INFRACTIONS,
+  )
+  // p1-paragraph-ui-wiring (Task 3): only paragraph-start cells carry group
+  // info; every other row gets undefined so its rail button gate
+  // (paragraphGroupSize !== undefined) resolves false.
+  const isParagraphStart = props.cell.paragraphStart === true
+  const paragraphGroup = useSyncExternalStore(
+    slices.paragraphGroups.subscribe,
+    () => (isParagraphStart ? slices.paragraphGroups.get(cellId) : undefined),
+  )
+  // AQU-1146: resolved here (once per rendered row) instead of inside
+  // MemoizedRow so the row's props stay per-cell scalars — see
+  // `MemoizedRowProps.paragraphGroupInFlight`.
+  const paragraphGroupInFlight = paragraphGroup?.memberIds?.some((id) => {
+    const state = completing.get(id)
+    return state === "searching" || state === "generating" || state === "aligning"
+  }) ?? false
   return (
     <MemoizedRow
       {...props}
       healthRibbonPoint={healthRibbonPoint}
+      cellInfractions={cellInfractions}
+      paragraphGroupSize={paragraphGroup?.size}
+      paragraphDraftableCount={paragraphGroup?.draftableCount}
+      paragraphGroupInFlight={paragraphGroupInFlight}
       isEditorActive={ui.activeEditorCellId === cellId}
       isRowFocused={isRailFocusPinned(ui.focusedRailCellId, cellId)}
       detailOpen={ui.detailCellId === cellId}

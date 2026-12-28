@@ -61,7 +61,8 @@ function versePartsFor(ids: readonly string[], entries: ReadonlyMap<string, Entr
   return parts
 }
 
-interface Group { size: number; draftableCount: number; memberIds: string[] }
+/** A paragraph of more than one cell, keyed by its first cell. */
+export interface ParagraphGroupInfo { size: number; draftableCount: number; memberIds: string[] }
 
 /** One instance per store. Save metadata/text changes preserve the published
  * maps; structural changes and validation still update them synchronously. */
@@ -69,7 +70,7 @@ export function createEditorStructureCache() {
   const entries = new Map<string, Entry>()
   let order: string[] = []
   let sequential = new Map<string, number>()
-  let paragraphs = new Map<string, Group>()
+  let paragraphs = new Map<string, ParagraphGroupInfo>()
   let verseParts = new Map<string, string>()
   return {
     read(ids: readonly string[], readers: {

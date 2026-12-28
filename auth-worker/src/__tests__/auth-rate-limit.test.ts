@@ -2,6 +2,7 @@ import { env } from "cloudflare:test"
 import { describe, it, expect } from "vitest"
 import app from "../index"
 import { sha256Hex } from "../../../db/shared/api-credentials"
+import { withoutPoolGuard } from "../../../db/shared/test-pool-guard"
 import {
   LOGIN_MAX_FAILURES_PER_IDENTIFIER,
   PASSWORD_RESET_ATTEMPT_MAX_FAILURES,
@@ -64,6 +65,41 @@ describe("login attempt throttling", () => {
 
     // A different account, same test run — unaffected.
     expect((await login("rl3b", "correct-password-1")).status).toBe(200)
+  })
+})
+
+// [Pen test] Auth & session (2026-12-28): the failure count was read before
+// the password hash and written after it, so guesses sent together were all
+// compared. Each attempt is now charged atomically first and refunded on
+// success.
+describe("login lockout holds against guesses sent together", () => {
+  it("compares no more than the limit, and does not charge correct sign-ins", async () => {
+    await register("rlburst", "rlburst@example.com", "correct-password-1")
+
+    // More successful sign-ins than the limit: a right password is refunded.
+    for (let i = 0; i <= LOGIN_MAX_FAILURES_PER_IDENTIFIER; i++) {
+      expect((await login("rlburst", "correct-password-1")).status).toBe(200)
+    }
+
+    // Many requests at once on purpose: the guard models one request's pool.
+    const burst = await withoutPoolGuard(() =>
+      Promise.all(
+        Array.from({ length: LOGIN_MAX_FAILURES_PER_IDENTIFIER * 2 }, (_, i) =>
+          app.request(
+            "/api/v2/auth/token",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "CF-Connecting-IP": `10.8.0.${i}` },
+              body: JSON.stringify({ username: "rlburst", password: `wrong-password-${i}` }),
+            },
+            env,
+          ),
+        ),
+      ),
+    )
+    const statuses = burst.map((r) => r.status)
+    expect(statuses.filter((s) => s === 401)).toHaveLength(LOGIN_MAX_FAILURES_PER_IDENTIFIER)
+    expect(statuses.filter((s) => s === 429)).toHaveLength(LOGIN_MAX_FAILURES_PER_IDENTIFIER)
   })
 })
 

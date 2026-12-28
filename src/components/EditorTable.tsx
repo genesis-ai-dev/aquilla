@@ -1,6 +1,6 @@
 import { showCellExamplesPref } from "@/lib/prefs/person-pref-list"
 import { usePersonPref } from "@/lib/prefs/person-prefs"
-import React, { useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState, forwardRef, useImperativeHandle } from "react"
+import React, { useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState, useSyncExternalStore, forwardRef, useImperativeHandle } from "react"
 import { useStableCallback, useChangeSignal, useChangeSignalVersion, type ChangeSignal } from "@/hooks/useStableCallback"
 import { memoizedRowPropsEqual } from "@/components/editor-row-memo"
 import { mountOnFirstOpen } from "@/components/memoWhileClosed"
@@ -75,6 +75,7 @@ import {
   type CellNavigationEntry,
   type CellStore,
   readAtVersion,
+  subscribeAllCoalesced,
   useCellIds,
   useCellStoreVersion,
   useCellView,
@@ -93,9 +94,11 @@ import { formatCellIssueLine, summarizeCellIssues, type CellIssueLine } from "@/
 import { formatInfractionReason } from "@/lib/rules/format-infraction"
 import { CellIssueLines } from "@/components/cell/CellIssueLines"
 import { isPartnerScriptureCell } from "@/lib/partners/registry"
-import { createEditorStructureCache } from "@/lib/editor-structure-cache"
+import { createEditorStructureCache, type ParagraphGroupInfo } from "@/lib/editor-structure-cache"
 import { hasTiming } from "@/lib/timeline/derive"
 import { timestampNeighbours } from "@/lib/timeline/timestamp-neighbours"
+import { crossRowKey } from "@/components/editor-cross-row-key"
+import { createRowSliceStore, type RowSliceStore } from "@/components/editor-row-slices"
 import { mayEditSourceText, sourceTextAuthority, useEditorCapabilities } from "@/hooks/useProjectPermissions"
 import { canPerform, canSwitchLanes } from "@/lib/sync/role-policy"
 import { canSetMilestones } from "@/lib/milestone-gate"
@@ -105,6 +108,7 @@ import { shouldAutoValidateHumanEdit } from "@/lib/review/auto-validation"
 import { useDcsUpstreamCursor } from "@/hooks/useDcsUpstreamCursor"
 import { v7 as uuidv7 } from "uuid"
 import { firstEventId, resolveTargetCommitParent, shownTargetEventId } from "@/lib/sync/target-commit-parent"
+import { useRepairInvalidIdmlTargets } from "@/hooks/useRepairInvalidIdmlTargets"
 import { emitTargetCellCommit, emitTargetCellCommitAndValidate, emitSourceCellCommit, emitCellValidate, emitCellUnvalidate, emitCellWaive, emitCellUnwaive, emitCellAudioValidate, emitCellAudioUnvalidate } from "@/lib/sync/events-emit"
 import { resolveSourceCommitParent, reconcilePendingSourceCommit } from "@/lib/sync/source-commit-chain"
 import { ExamplePanel, SavedDraftExamples, type ExampleOrigin } from "./ExamplePanel"
@@ -121,6 +125,7 @@ import { useHealthScoreColorCoding } from "@/lib/store/health-score-color-coding
 import { needsAttentionFromConfidence, resolveDecayConfig } from "@/lib/health/decay-engine"
 import { readValidationCount, readValidationCountAudio } from "@/lib/progress/read-validation-count"
 import { StaleSourceIndicator } from "./StaleSourceIndicator"
+import { ConflictIndicator } from "./ConflictIndicator"
 import { HealthRibbon } from "./HealthRibbon"
 import { CellHealthTab } from "@/components/cell/CellHealthTab"
 import type { CellHealthBreakdown } from "@/lib/health/fastiso-mapping"
@@ -826,6 +831,7 @@ const HEALTH_DISABLED_POINT: HealthRibbonPoint = { id: "health-disabled", stage:
 const EMPTY_INFRACTIONS: RuleInfraction[] = []
 const NO_LIVE_TERM_RULES: TranslationRule[] = []
 const EMPTY_INFRACTION_MAP: Map<string, RuleInfraction[]> = new Map()
+const EMPTY_PARAGRAPH_GROUPS: Map<string, ParagraphGroupInfo> = new Map()
 // AQU-2654: the table's column-heading row. The table function is not compiled
 // by the React Compiler, so each of its renders (one per cell activation, one
 // per store emit) re-ran these although their props had not changed.
@@ -1637,6 +1643,18 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   const fileCellIds = useCellIds(cellStore, orderedBy)
   const cellStoreVersion = useCellStoreVersion(cellStore)
   const audioFileId = readAtVersion(cellStoreVersion, () => cellStore.getFileId())
+  useRepairInvalidIdmlTargets({
+    enabled: !isAnonymous && !audioOnlyLane,
+    projectId: project.id,
+    fileId: audioFileId ?? "",
+    author: username,
+    targetLang: activeLane,
+    laneId: activeLaneId,
+    store: cellStore,
+    version: cellStoreVersion,
+    getPendingTargetEventId,
+    onOptimisticEdit,
+  })
   // AQU-1687, AQU-1689: Bible data. Voices (chips, rails), Who's Who (mention
   // tints, the Context tab) and the cell filter ("Show every line by …",
   // "Show cells that mention …"). Nothing unless the project's enrichments
@@ -2069,6 +2087,19 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
       examples: (id) => examples.get(id) ?? EMPTY_EXAMPLES,
     })),
   [cellStore, cellStoreVersion, displayCellIds, examples, healthCalculationsEnabled, healthMap, ribbonInputCache, ribbonIndexById])
+
+  // AQU-2655: rows follow their own ribbon point. The reader above is new on
+  // every store version, so it is handed over after the render that made it,
+  // in the same layout pass in which LegendList hands its containers a new
+  // `extraData`. A row whose point and whose other props both changed then
+  // draws once, and a row whose point is the same does not draw at all.
+  // It starts empty rather than from the first reader: LegendList assigns
+  // items to its containers in a layout effect of its own, which runs before
+  // this one, so no row draws before the first hand-over.
+  const ribbonPoints = useMemo(() => createRibbonPointStore(EMPTY_RIBBON), [])
+  useLayoutEffect(() => {
+    ribbonPoints.set(healthRibbonByCellId)
+  }, [ribbonPoints, healthRibbonByCellId])
 
   // FRO-251: per-file, per-side font size. Persisted in localStorage keyed by
   // fileId; adjusted from the View settings (eye) menu in the header.
@@ -2861,6 +2892,23 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     readAtVersion(cellStoreVersion, () => structureCache.read(fileCellIds, cellStore)),
   [cellStore, cellStoreVersion, fileCellIds, structureCache])
 
+  // AQU-2655: rows follow their own entry of the two per-cell maps a cell
+  // commit rebuilds — the committed cell's infractions, and the paragraph
+  // groups (whose draftable counts follow validation). Neither is a
+  // dependency of `renderListItem`, for the reason the health ribbon is not
+  // (see `ribbonPoints`): a new map would hand LegendList a new `extraData`
+  // and re-run every mounted row's container for the one entry that changed.
+  const rowSlices = useMemo<RowSlices>(() => ({
+    infractions: createRowSliceStore(EMPTY_INFRACTION_MAP),
+    paragraphGroups: createRowSliceStore(EMPTY_PARAGRAPH_GROUPS),
+  }), [])
+  useLayoutEffect(() => {
+    rowSlices.infractions.set(infractions)
+  }, [rowSlices, infractions])
+  useLayoutEffect(() => {
+    rowSlices.paragraphGroups.set(paragraphGroupInfoByCellId)
+  }, [rowSlices, paragraphGroupInfoByCellId])
+
   // Grid layout: [gutter] [source] [target]. The gutter is one fixed track
   // holding select + status-badges (flex-col) + verse number in a tight
   // flex row (gap-0.5) — tighter than three gap-2 grid tracks, while the
@@ -3315,6 +3363,9 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         backtranslation={backtranslation}
         projectId={project.id}
         lane={activeLane}
+        index={index}
+        displayCellIds={displayCellIds}
+        timeOrdered={isTimeOrdered}
       >
         {(cell) => {
           const untimedInTimeLens = isTimeOrdered && !hasTiming(cell)
@@ -3336,19 +3387,8 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           // the same shape the untimed rows use, and the reference pill already
           // carries the verse ("GEN 1:1") from the cell's globalReferences.
           const isScriptureRow = isPartnerScriptureCell(cell.metadata)
-          // p1-paragraph-ui-wiring (Task 3): only paragraph-start cells carry
-          // group info; every other row gets undefined so its rail button
-          // gate (paragraphGroupSize !== undefined) resolves false.
-          const paragraphGroupInfo = cell.paragraphStart === true
-            ? paragraphGroupInfoByCellId.get(cell.id)
-            : undefined
-          // AQU-1146: resolved here (once per rendered row) instead of inside
-          // MemoizedRow so the row's props stay per-cell scalars — see
-          // `MemoizedRowProps.paragraphGroupInFlight`.
-          const paragraphGroupInFlight = paragraphGroupInfo?.memberIds?.some((id) => {
-            const state = completing.get(id)
-            return state === "searching" || state === "generating" || state === "aligning"
-          }) ?? false
+          // The row's paragraph group and its infractions are resolved by
+          // `RowWithUiState`, from the row's own entry of each map.
           // AQU-646 / AQU-1068: the row's STRUCTURAL controls — add a cell
           // here, take one back. One map lookup and one predicate call per
           // row; no scans.
@@ -3510,18 +3550,14 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           completingState={completing.get(cell.id)}
           cellError={errors.get(cell.id)}
           previewText={markedPreviewText(cell, previews.get(cell.id))}
-          healthRibbonPoint={healthRibbonByCellId.get(cell.id) ?? HEALTH_DISABLED_POINT}
           fastIsoSpans={fastIsoSpansByCellId?.get(cell.id)}
           fastIsoIssues={fastIsoIssuesByCellId?.get(cell.id)}
           fastIsoBreakdown={fastIsoBreakdownByCellId?.get(cell.id)}
-          cellInfractions={infractions.get(cell.id) ?? EMPTY_INFRACTIONS}
+          completing={completing}
           ruleMap={ruleMap}
           onCompleteSingle={onCompleteSingle}
           onCompleteParagraph={onCompleteParagraph}
           onAlignStyles={onAlignStyles}
-          paragraphGroupSize={paragraphGroupInfo?.size}
-          paragraphDraftableCount={paragraphGroupInfo?.draftableCount}
-          paragraphGroupInFlight={paragraphGroupInFlight}
           insertAboveReason={rowActions?.above ?? null}
           insertBelowReason={rowActions?.below ?? null}
           removeReason={rowActions?.remove ?? null}
@@ -3678,14 +3714,16 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     handleGridRowKeyNav,
     handleNavigateCell,
     handleSelectionPointerDown,
-    healthRibbonByCellId,
-    infractions,
+    // AQU-2655: the health ribbon is NOT a dependency. Its reader is new on
+    // every store version, so a row follows its own point through
+    // `HealthRibbonContext` (see `RowWithUiState`) instead of this callback,
+    // and with it every mounted row's list container, being new per version.
+    // The same goes for `infractions` and the paragraph groups (`rowSlices`).
     isAnonymous,
     isBacktranslationConfigured,
     isCompletionAvailable,
     isCompletionConfigured,
     isTimeOrdered,
-    milestoneNavigationItems,
     scriptureNumbering,
     sequentialNumberByCellId,
     versePartByCellId,
@@ -3703,7 +3741,6 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     onCompleteSingle,
     onCompleteParagraph,
     onAlignStyles,
-    paragraphGroupInfoByCellId,
     onFootnoteCreated,
     onJumpToCell,
     onOpenAudioSetup,
@@ -3746,10 +3783,6 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     fastIsoIssuesByCellId,
     fastIsoBreakdownByCellId,
   ])
-  const listExtraData = useMemo(
-    () => ({ cellStoreVersion, renderListItem }),
-    [cellStoreVersion, renderListItem],
-  )
 
   const showMilestoneNav = !castGutter && milestoneNavigationItems.length > 0 && Boolean(activeChapterLabel)
   const showStripNav = castGutter && milestoneNavigationItems.length > 0 && Boolean(activeChapterLabel)
@@ -4130,13 +4163,19 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           )}
           <BibleDataProvider data={bibleData} termActions={bibleTermActions}>
             <RowUiStateContext.Provider value={rowUiState}>
+            <HealthRibbonContext.Provider value={ribbonPoints}>
+            <RowSliceContext.Provider value={rowSlices}>
             <LegendList
               ref={listRef}
               refScrollView={setListScrollElement}
               data={displayCellIds}
               dataVersion={cellStoreVersion}
               renderItem={renderListItem}
-              extraData={listExtraData}
+              // AQU-2655: the store version is not part of this. LegendList
+              // re-renders every mounted container, in a commit of its own,
+              // when `extraData` changes; what an item reads from OTHER rows
+              // re-renders the one row whose answer changed (`useCrossRowKey`).
+              extraData={renderListItem}
               keyExtractor={cellIdKeyExtractor}
               estimatedItemSize={ESTIMATED_ROW_HEIGHT_PX}
               drawDistance={lowMemoryActive ? LOW_MEMORY_DRAW_DISTANCE_PX : LEGEND_LIST_DRAW_DISTANCE_PX}
@@ -4151,6 +4190,8 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
               style={LIST_STYLE}
               contentContainerStyle={LIST_CONTENT_CONTAINER_STYLE}
             />
+            </RowSliceContext.Provider>
+            </HealthRibbonContext.Provider>
             </RowUiStateContext.Provider>
           </BibleDataProvider>
           {/* AQU-2678: the draggable line before Target (with a grip in the
@@ -4915,7 +4956,28 @@ interface CellStoreRowProps {
   backtranslation?: BacktranslationRecord
   projectId?: string | null
   lane?: string
+  /** The row's place in the list, for what `children` reads from other rows. */
+  index: number
+  displayCellIds: readonly string[]
+  timeOrdered: boolean
   children: (cell: CellData) => React.ReactNode
+}
+
+function useCrossRowKey(
+  cellStore: CellStore,
+  cellId: string,
+  index: number,
+  displayCellIds: readonly string[],
+  timeOrdered: boolean,
+): string {
+  // Told on the table shell's own cadence, so a row whose answer changed
+  // draws in the same wake-up the version in `extraData` used to give it.
+  const subscribe = useCallback((listener: () => void) => subscribeAllCoalesced(cellStore, listener), [cellStore])
+  const getSnapshot = useCallback(
+    () => crossRowKey(cellStore, cellId, index, displayCellIds, timeOrdered),
+    [cellStore, cellId, index, displayCellIds, timeOrdered],
+  )
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
 function CellStoreRow({
@@ -4925,16 +4987,32 @@ function CellStoreRow({
   backtranslation,
   projectId,
   lane,
+  index,
+  displayCellIds,
+  timeOrdered,
   children,
 }: CellStoreRowProps) {
   const cell = useCellView(cellStore, cellId)
+  const crossRow = useCrossRowKey(cellStore, cellId, index, displayCellIds, timeOrdered)
   const hydratedCell = useMemo(() => {
     if (!cell) return null
     return applyRowOverlays(cell, { audioEntry, backtranslation, projectId, lane })
   }, [audioEntry, backtranslation, cell, lane, projectId])
+  // `children` reads the store for other rows when it is called. The key is
+  // a dependency so that a change in those answers calls it again (the React
+  // Compiler would otherwise keep the last result for the same cell).
+  const rendered = useMemo(
+    () => (hydratedCell ? readAtKey(crossRow, () => children(hydratedCell)) : null),
+    [children, crossRow, hydratedCell],
+  )
 
   if (!hydratedCell) return null
-  return <>{children(hydratedCell)}</>
+  return <>{rendered}</>
+}
+
+function readAtKey<T>(key: string, read: () => T): T {
+  if (typeof key !== "string") throw new Error("unreachable: a cross-row key is a string")
+  return read()
 }
 
 /**
@@ -5280,12 +5358,81 @@ function onAnimationFrameUntil(step: () => boolean, retries: number): () => void
 const NO_ROW_UI_STATE: RowUiState = { activeEditorCellId: null, focusedRailCellId: null, detailCellId: null }
 const RowUiStateContext = React.createContext<RowUiState>(NO_ROW_UI_STATE)
 
-function RowWithUiState(props: Omit<MemoizedRowProps, "isEditorActive" | "isRowFocused" | "detailOpen">) {
+type RibbonReader = Pick<ReadonlyMap<string, HealthRibbonPoint>, "get">
+
+/**
+ * AQU-2655: the newest health ribbon reader, for rows to follow their own
+ * point. The reader is rebuilt on every store version and its points keep
+ * their identity while their values are the same
+ * (`src/lib/health/ribbon-inputs.ts::stabilizeRibbonPoints`), so a
+ * subscriber re-renders only when its own point changed.
+ */
+interface RibbonPointStore {
+  get(cellId: string): HealthRibbonPoint
+  set(reader: RibbonReader): void
+  subscribe(listener: () => void): () => void
+}
+
+function createRibbonPointStore(initial: RibbonReader): RibbonPointStore {
+  const points = createRowSliceStore(initial)
+  return { ...points, get: (cellId) => points.get(cellId) ?? HEALTH_DISABLED_POINT }
+}
+
+const HealthRibbonContext = React.createContext<RibbonPointStore>(createRibbonPointStore(EMPTY_RIBBON))
+
+interface RowSlices {
+  infractions: RowSliceStore<RuleInfraction[]>
+  paragraphGroups: RowSliceStore<ParagraphGroupInfo>
+}
+
+const RowSliceContext = React.createContext<RowSlices>({
+  infractions: createRowSliceStore(EMPTY_INFRACTION_MAP),
+  paragraphGroups: createRowSliceStore(EMPTY_PARAGRAPH_GROUPS),
+})
+
+type RowWithUiStateProps = Omit<
+  MemoizedRowProps,
+  | "isEditorActive" | "isRowFocused" | "detailOpen" | "healthRibbonPoint"
+  | "cellInfractions" | "paragraphGroupSize" | "paragraphDraftableCount" | "paragraphGroupInFlight"
+> & {
+  /** The table's map of cells being drafted, for the paragraph group's
+   *  in-flight flag. Not handed on to the row. */
+  completing: Map<string, string>
+}
+
+function RowWithUiState({ completing, ...props }: RowWithUiStateProps) {
   const ui = React.useContext(RowUiStateContext)
   const cellId = props.cell.id
+  const ribbonPoints = React.useContext(HealthRibbonContext)
+  const healthRibbonPoint = useSyncExternalStore(ribbonPoints.subscribe, () => ribbonPoints.get(cellId))
+  const slices = React.useContext(RowSliceContext)
+  const cellInfractions = useSyncExternalStore(
+    slices.infractions.subscribe,
+    () => slices.infractions.get(cellId) ?? EMPTY_INFRACTIONS,
+  )
+  // p1-paragraph-ui-wiring (Task 3): only paragraph-start cells carry group
+  // info; every other row gets undefined so its rail button gate
+  // (paragraphGroupSize !== undefined) resolves false.
+  const isParagraphStart = props.cell.paragraphStart === true
+  const paragraphGroup = useSyncExternalStore(
+    slices.paragraphGroups.subscribe,
+    () => (isParagraphStart ? slices.paragraphGroups.get(cellId) : undefined),
+  )
+  // AQU-1146: resolved here (once per rendered row) instead of inside
+  // MemoizedRow so the row's props stay per-cell scalars — see
+  // `MemoizedRowProps.paragraphGroupInFlight`.
+  const paragraphGroupInFlight = paragraphGroup?.memberIds?.some((id) => {
+    const state = completing.get(id)
+    return state === "searching" || state === "generating" || state === "aligning"
+  }) ?? false
   return (
     <MemoizedRow
       {...props}
+      healthRibbonPoint={healthRibbonPoint}
+      cellInfractions={cellInfractions}
+      paragraphGroupSize={paragraphGroup?.size}
+      paragraphDraftableCount={paragraphGroup?.draftableCount}
+      paragraphGroupInFlight={paragraphGroupInFlight}
       isEditorActive={ui.activeEditorCellId === cellId}
       isRowFocused={isRailFocusPinned(ui.focusedRailCellId, cellId)}
       detailOpen={ui.detailCellId === cellId}
@@ -9643,6 +9790,19 @@ function EditorRow({
             >
               <div className="mb-1 hidden h-4 shrink-0 md:block" aria-hidden />
               <div className="flex flex-col items-center gap-0.5">
+                {/* An edit made offline that lost to someone else's on
+                    reconnect: the row now shows their text, so this is
+                    the way back to the user's own (desktop only). */}
+                {project.id && (
+                  <ConflictIndicator
+                    projectId={project.id}
+                    fileId={cell.fileId}
+                    cellId={cell.id}
+                    targetLang={activeLane}
+                    onOpenHistory={onOpenHistory}
+                    className={gutterIconShell}
+                  />
+                )}
                 {(isStaleSource || isUpstreamStaleSource) && hasContent && (
                   <StaleSourceIndicator
                     cellId={cell.id}

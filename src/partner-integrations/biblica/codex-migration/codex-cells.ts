@@ -67,10 +67,10 @@ export function readCodexCellShape(html: string): CodexCellShape {
   if (clean) {
     // Every span is a direct child of the paragraph, in ascending index
     // order, and holds nothing but text and line breaks.
-    const paragraph = paragraphs[0]!
+    const paragraph = paragraphs[0]
     clean = spans.every((span, position) => (
       span.parentElement === paragraph
-      && (position === 0 || segments[position]!.index > segments[position - 1]!.index)
+      && (position === 0 || segments[position].index > segments[position - 1].index)
       && [...span.querySelectorAll("*")].every((child) => child.tagName === "BR")
     ))
   }

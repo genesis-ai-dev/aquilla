@@ -31,25 +31,26 @@ Measured after the pass: one cell commit is 8 workspace renders (target 3); one 
    from run to run (7, 7, 6, 5 → 6, 5, 6, 5). *Left:* each hook still keeps its own
    subscription and its own state; the workspace still subscribes to the whole outbox context.
    The two `store#` version bumps that remain on this path are item 2.
-2. **Audit stats are workspace state pushed into the store by an effect** (`store.setRuntime`),
-   and `useSyncExternalStore`'s consistency check forces a second render. Apply them in the same
-   task as their cause, or keep them out of workspace state.
-   *Traced 2026-11-21 (nightly, `plain.commit`, 4× throttle; probe hooked to
-   `window.__cellStore.emitAll` and diffing `ProjectWorkspace`'s hook state per React commit).*
-   One cell commit makes 6 workspace renders, in this order: (1) `applyOptimisticTargetEdit`;
-   (2) the outbox enqueue, which reaches the workspace through `OutboxProvider` and, in the same
-   render, through the store's own `setPendingState` refresh; (3) **`setRuntime` from the
-   passive effect in `useActiveCellStore`, because render 2 recomputed the audit overlay in
-   `useCellsAuditStatsWithOverlay`. This is the render this item removes: about 220 of the
-   commit's 2,100 component renders**; (4) the socket echo (`liveApplier` batch) plus
-   `applyCommittedCellStats`; (5) `applyValidationCellStats`, alone in its own task once
-   `onOwnEcho`'s outbox lookup resolves (`src/lib/sync/flush-applied.ts`), which is a second
-   avoidable render of about 100 components; (6) the outbox draining. The store and the audit
-   overlay read the same outbox notification through two separate pipelines (the store's
-   pending refresh, and React state through `OutboxProvider`). That is why their updates land
-   in separate tasks and `WHOLE_FILE_NOTIFY_MS` cannot merge them. The fix is one pipeline: the
-   store computes the audit overlay from the pending records it already reads. That interacts
-   with item 1's remaining step, so design the two together.
+2. **The validation stats of the client's own commit render the workspace in a task of their
+   own.** `applyValidationCellStats` runs once `onOwnEcho`'s outbox lookup resolves
+   (`src/lib/sync/flush-applied.ts`), after the socket echo has already rendered: one
+   workspace render of about 104 components per commit (`[…,104,"ProjectWorkspace"]` in
+   `plain.commit`'s `commitLog`, 2026-12-26). *Tried 2026-12-27, not kept:* settling the
+   validation in the echo's own task, from the pending records the workspace already holds
+   (no IndexedDB lookup), does not remove the render. The validation is its own socket
+   message, after the commit's, and its echo changes nothing else, so the stats update
+   (workspace state, `useCellsAuditStats`) renders the workspace whichever task it runs in:
+   `commit.workspaceRenders` 5 → 5, `componentRenders` 1,411 → 1,411, and one commit of 21
+   merged at 4× (none at 1×). What would remove it: the commit's frame and its validation's
+   landing in one task, or the stats living in the cell store instead of workspace state.
+   *Done (2026-12-26):* the render this item used to lead with. The audit overlay is still
+   computed in the workspace's render (`useCellsAuditStatsWithOverlay`) and handed to the
+   store by `setRuntime` in a layout effect, but the store now applies the same map ahead of
+   that render, from the outbox scan it already reads for the pending overlay
+   (`auditStatsForOutbox`), so the layout effect finds nothing to announce:
+   `commit.workspaceRenders` 6 → 5. *Left of the larger design:* the store and the overlay
+   are still two readers of one notification (item 1's remaining step); the hand-off only
+   makes them agree in the same task.
 3. ~~**Commit and self-validation are two outbox transactions.**~~ *Done (2026-11-20, AQU-2655):*
    the editor queues both through `emitTargetCellCommitAndValidate` — one IndexedDB transaction,
    one journal entry (a crash can no longer keep the edit and lose its validation), one
@@ -123,18 +124,32 @@ render is about 98.
     One instance per table, or mount on hover. `AppTooltip` documents that remounting its trigger
     flashes popovers, and a delegated tooltip changes the accessibility wiring — decide the
     design first.
-12. **List wrappers:** every whole-file store version re-runs `renderListItem` in each mounted
-    row's LegendList container, which renders five wrappers (`Container`, `PositionView`,
-    `CellStoreRow`, `PlayingCueRow`, `RowWithUiState`) before `MemoizedRow`'s compare stops it —
-    about 200 wrapper renders per cell commit (2026-11-20, compiled table: `Container2` 36,
-    `CellStoreRow` 40 in `plain.commit`). Why the version is in `extraData` by design: the item
-    body reads the store across rows at call time (`getFootnoteOffsets`, the previous row's
-    `fileId`, `timestampNeighbours`), and those answers change without the row's own cell
-    changing. Dropping it alone would save nothing, by reading: `renderListItem` itself depends
-    on `healthRibbonByCellId`, whose cache hands out fresh readers on every version, so its
-    identity changes per version anyway. A fix needs both: the row subscribes to its own
-    cross-row answers (a `useSyncExternalStore` over `subscribeAll` returning a primitive key),
-    and per-version maps leave `renderListItem`'s deps (the row reads its ribbon point itself).
+12. **List wrappers:** a new `renderListItem` re-runs every mounted row's LegendList
+    container, which renders five wrappers (`Container`, `PositionView`, `CellStoreRow`,
+    `PlayingCueRow`, `RowWithUiState`) before `MemoizedRow`'s compare stops it, in a commit of
+    its own (LegendList copies `extraData` into its store in a layout effect).
+    *Done (2026-12-27) for the store version:* the whole-file store version is no longer in
+    `extraData`, and the two values that made `renderListItem` new on every version are out
+    of its deps (the health ribbon reader, which rows now follow through
+    `HealthRibbonContext`; `milestoneNavigationItems`, which the item body never read). What
+    the item body reads from other rows (`getFootnoteOffsets`, the file's footnote style, the
+    previous row's `fileId`, `timestampNeighbours`) re-renders the one row whose answer
+    changed (`src/components/editor-cross-row-key.ts::crossRowKey`). A wake-up of the table
+    alone is now 32 components in one commit, where it was 32 + 50 + 1 in three:
+    `commit.reactCommits` 21 → 17. *Done (2026-12-28) for the two maps a cell commit
+    rebuilds:* `infractions` (a workspace prop) and `paragraphGroupInfoByCellId` are out of
+    `renderListItem`'s deps. The table hands each to a store after the render that made it,
+    and a row reads its own entry (`src/components/editor-row-slices.ts`, `RowWithUiState`):
+    the two `[…,108,"Container2"]` commits of `plain.commit` (146 in `glossary`) are now
+    `[…,59,"RowWithUiState"]` (97), the committed row alone, and the
+    `ContainerLayoutCoordinatorComponent` commit that followed each is gone:
+    `commit.reactCommits` 18 → 15. *Left:* the other per-cell maps in that dependency list
+    (`examples`, `errors`, `previews`, `completing`, the fast-iso maps, `repetitionCounts`,
+    `staleCellIds`, `cellLockHolders`, `cellOpenCommentCount`, the audio and
+    back-translation maps) still make `renderListItem` new when one entry changes. None of
+    them changes in the benchmark's scenarios; drafting, a comment and a lock by another
+    user are where they would show. The same move applies, and what remains of the
+    committed row's two renders is item 45.
 13. **Left dock, file-options menu, header, resizable panels, side rail** re-render with every
     workspace render (inline callbacks; menu items rebuilt from `actionCtx`). *Traced
     2026-11-20*: `FileChapterToolbar` gets new `historyControl`, `layoutSwitch`,
@@ -244,23 +259,20 @@ From `scripts/perf/surfaces-probe.ts` (4× throttle, 2 files / 400 cells unless 
     the load starts, so the load lands in the commit window. A commit itself costs one request
     (the `POST /events`). Either load the corpus in a phase of its own, or exclude it from the
     commit's count, before the commit request budget is next lowered (traced 2026-11-21).
-41. **Container commits after every whole-file store wake-up.** About 40 ms after each
-    workspace render that a store emit started, a separate React commit renders every mounted
-    Legend List `Container` (163, 50, 50 and 153 components in one `plain.commit`, about a
-    fifth of the commit's renders). *Traced 2026-12-12:* each `Container`'s `useArr$` read of
-    the list's own store changes, which is item 12's whole-file store version in `extraData`,
-    so the fix is item 12's. The two `ComboboxTrigger`s that shared the commit
-    (`MilestoneNavigator`, `LaneCombobox`) were a separate cause and are fixed: they were
-    handed a new-but-equal value on every render, and Base UI copies `value` into its store in
-    a layout effect keyed on identity. Both now keep the previous value while it is equal
-    (`useStableValue`), which took `activate.reactCommits` from 10 to 8.
+41. ~~**Container commits after a wake-up that changes `renderListItem`.**~~ *Done:* the
+    commits that followed a wake-up of the table alone went on 2026-12-27 (the store version
+    in `extraData`), the two that followed a new `infractions` or paragraph-group map on
+    2026-12-28 (item 12), and the two `ComboboxTrigger`s that shared the commit
+    (`MilestoneNavigator`, `LaneCombobox`) on 2026-12-12 (`useStableValue`). A cell commit
+    in the benchmark no longer has a `Container2` commit; one coming back means a per-cell
+    map in `renderListItem`'s deps changed (item 12, what is left).
 
 42. **A tab return still renders the workspace once for a delta that changed nothing.** Since
     2026-12-13 a delta that re-delivers rows the store already holds bumps no cell, but
     `replaceRows` still emits to list and all subscribers, because the file progress snapshot's
     `revision` follows the new watermark and the workspace passes it to `setLocalFileProgress`
-    (`src/components/ProjectWorkspace.tsx`). That is `ProjectWorkspace` 98 + `EditorTable` 43 +
-    `Container2` 50 per tab return. Skipping the emit when only the revision moved needs a
+    (`src/components/ProjectWorkspace.tsx`). That is `ProjectWorkspace` 98 + `EditorTable` 43
+    per tab return (the `Container2` 50 that followed went on 2026-12-27, item 12). Skipping the emit when only the revision moved needs a
     decision on whether the local progress record may lag the watermark. The audit-stats
     refetch on the same return also re-emits the cells this tab committed, because the server's
     `validatorDecidedTs` stamps differ from the locally derived ones by about 0.6 s
@@ -273,6 +285,29 @@ From `scripts/perf/surfaces-probe.ts` (4× throttle, 2 files / 400 cells unless 
     `setAnalyticsRevision(value => value + 1)` on every refresh whether or not the session
     changed, so the first thing to check is whether its context value changes identity when the
     stored session is the same. Trace it before fixing: the two fixtures should not differ here.
+
+44. **The first keystroke after a page load sets up link detection.** The first character
+    typed into any cell runs the one-time scanner setup of linkifyjs, which
+    `@tiptap/starter-kit` brings in with its Link extension (`StarterKit.configure` in
+    `src/components/TranslatedEditor.tsx`; `fastts`, `decodeTlds`, `init`: about 15 ms of self time at
+    4× in a two-keystroke CPU profile, 2026-12-27) inside the keypress handler, which makes
+    that one keystroke a 45–75 ms task, on the 50 ms long-task line. It is why
+    `plain.typing.longTaskTotalMs` reads 0 on some runs and 58–130 on others of the same
+    build, and `inputToPaintP95Ms` 38 or 54. Every later keystroke is about 12 ms of handler
+    time. Set the scanner up when the editor mounts or the page is idle, not on the first
+    key; check first whether the extension is wanted in a cell editor at all.
+
+45. **The committed row renders twice more for its infractions entry.** Since 2026-12-28 a
+    row follows its own entry of the table's `infractions` map, and a cell commit hands the
+    committed row a new entry twice: `[…,59,"RowWithUiState"]` twice in `plain.commit`'s
+    `commitLog` (97 in `glossary`), once after the commit's workspace render and once after
+    its validation's. `checkedEntry` (`src/hooks/useHealth.ts`) builds a new array whenever
+    the cell's text or status changes, and `mapsEqual` in the workspace compares entries by
+    identity. Not traced: whether either array differs in content from the one before it.
+    The validation changes the cell's status and not its text, so the second is the likely
+    duplicate; `infractionMapsEqual` in the same file already compares two lists by content.
+    If one is equal, keep the previous array for that cell (in `useHealth`'s cache, so every
+    reader gains) and the row does not draw: about 59 components and one commit each.
 
 ## Needs a person, not the routine
 

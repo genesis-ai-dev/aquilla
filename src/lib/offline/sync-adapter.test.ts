@@ -254,6 +254,67 @@ describe("flushNow", () => {
     adapter.close()
   })
 
+  it("sends a parent before its child when the clock ran backwards between them", async () => {
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    const now = Date.now()
+    const queue = (id: string, parentId: string, value: string, at: number) =>
+      store.commit(
+        events.eventQueued({
+          id,
+          projectId: "proj1",
+          fileId: "file1",
+          cellId: "GEN 1:1",
+          kind: "target.cell.commit",
+          payload: { value },
+          parentId,
+          author: "dev@local.test",
+          schemaVersion: 1,
+          clientTs: new Date(at),
+          createdAt: new Date(at),
+        }),
+      )
+    // The child is stamped a minute before its parent; an unrelated cell's
+    // write sits between them and keeps its place.
+    queue("parent", "head-1", "first", now)
+    queue("child", "parent", "second", now - 60_000)
+    store.commit(
+      events.eventQueued({
+        id: "other",
+        projectId: "proj1",
+        fileId: "file1",
+        cellId: "GEN 1:2",
+        kind: "target.cell.commit",
+        payload: { value: "x" },
+        parentId: "head-2",
+        author: "dev@local.test",
+        schemaVersion: 1,
+        clientTs: new Date(now - 30_000),
+        createdAt: new Date(now - 30_000),
+      }),
+    )
+
+    const fetchImpl = vi.fn(async () =>
+      new Response(JSON.stringify({ accepted: [{ id: "parent" }, { id: "child" }, { id: "other" }], rejected: [], stale: [] }), { status: 200 }),
+    )
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1",
+      store,
+      mintToken: okMint,
+      baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    })
+    await drainMicrotasks()
+
+    await adapter.flushNow()
+
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
+    const body = JSON.parse(init.body as string) as { events: Array<{ id: string }> }
+    expect(body.events.map((e) => e.id)).toEqual(["parent", "child", "other"])
+
+    adapter.close()
+  })
+
   it.each([
     [403, "role too low for target.cell.commit"],
     [422, 'unknown lane "fr"; name an existing lane with laneId, or create the lane first'],

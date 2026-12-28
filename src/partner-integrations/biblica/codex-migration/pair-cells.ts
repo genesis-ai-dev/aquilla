@@ -55,8 +55,8 @@ export function pairCodexCells(
   for (let row = rows - 1; row >= 0; row -= 1) {
     for (let column = columns - 1; column >= 0; column -= 1) {
       table[row * width + column] = parsed[row] === codex[column] && parsed[row] !== ""
-        ? table[(row + 1) * width + column + 1]! + 1
-        : Math.max(table[(row + 1) * width + column]!, table[row * width + column + 1]!)
+        ? table[(row + 1) * width + column + 1] + 1
+        : Math.max(table[(row + 1) * width + column], table[row * width + column + 1])
     }
   }
   const codexIndexByParsed = new Array<number>(rows).fill(-1)
@@ -67,11 +67,11 @@ export function pairCodexCells(
   while (row < rows && column < columns) {
     if (parsed[row] === codex[column] && parsed[row] !== "") {
       codexIndexByParsed[row] = column
-      quality[row] = exactKey(parsedTexts[row]!) === exactKey(codexTexts[column]!) ? "exact" : "folded"
+      quality[row] = exactKey(parsedTexts[row]) === exactKey(codexTexts[column]) ? "exact" : "folded"
       claimed.add(column)
       row += 1
       column += 1
-    } else if (table[(row + 1) * width + column]! >= table[row * width + column + 1]!) {
+    } else if (table[(row + 1) * width + column] >= table[row * width + column + 1]) {
       row += 1
     } else {
       column += 1
@@ -92,15 +92,15 @@ export function pairCodexCells(
     })
     return byKey
   }
-  const parsedLeft = leftover(parsed, (index) => codexIndexByParsed[index]! >= 0)
+  const parsedLeft = leftover(parsed, (index) => codexIndexByParsed[index] >= 0)
   const codexLeft = leftover(codex, (index) => claimed.has(index))
   for (const [key, parsedRows] of parsedLeft) {
     const codexRows = codexLeft.get(key)
     if (!codexRows || codexRows.length !== parsedRows.length) continue
     parsedRows.forEach((parsedRow, position) => {
-      codexIndexByParsed[parsedRow] = codexRows[position]!
+      codexIndexByParsed[parsedRow] = codexRows[position]
       quality[parsedRow] = "moved"
-      claimed.add(codexRows[position]!)
+      claimed.add(codexRows[position])
     })
   }
 

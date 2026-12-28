@@ -3757,16 +3757,16 @@ export const editor = defineNamespace({
     "editor.bookHealth.cellAiDraft": "Cell {number}: AI draft, not validated yet",
     "editor.bookHealth.cellTranslated": "Cell {number}: translated, not validated yet",
     "editor.bookHealth.cellUntranslated": "Cell {number}: untranslated",
-    "editor.bookHealth.cellTextValidatedRecordingApproved": "Cell {number}: text validated; recording approved",
+    "editor.bookHealth.cellTextValidatedRecordingApproved": "Cell {number}: text validated; recording validated",
     "editor.bookHealth.cellTextValidatedRecorded": "Cell {number}: text validated; recorded, not validated yet",
     "editor.bookHealth.cellTextValidatedNotRecorded": "Cell {number}: text validated; not recorded yet",
-    "editor.bookHealth.cellAiDraftRecordingApproved": "Cell {number}: AI draft, not validated yet; recording approved",
+    "editor.bookHealth.cellAiDraftRecordingApproved": "Cell {number}: AI draft, not validated yet; recording validated",
     "editor.bookHealth.cellAiDraftRecorded": "Cell {number}: AI draft, not validated yet; recorded, not validated yet",
     "editor.bookHealth.cellAiDraftNotRecorded": "Cell {number}: AI draft, not validated yet; not recorded yet",
-    "editor.bookHealth.cellTranslatedRecordingApproved": "Cell {number}: translated, not validated yet; recording approved",
+    "editor.bookHealth.cellTranslatedRecordingApproved": "Cell {number}: translated, not validated yet; recording validated",
     "editor.bookHealth.cellTranslatedRecorded": "Cell {number}: translated, not validated yet; recorded, not validated yet",
     "editor.bookHealth.cellTranslatedNotRecorded": "Cell {number}: translated, not validated yet; not recorded yet",
-    "editor.bookHealth.cellNoTextRecordingApproved": "Cell {number}: recording approved; no text yet",
+    "editor.bookHealth.cellNoTextRecordingApproved": "Cell {number}: recording validated; no text yet",
     "editor.bookHealth.cellNoTextRecorded": "Cell {number}: recorded, not validated yet; no text yet",
     "editor.bookHealth.cellNoTextNotRecorded": "Cell {number}: not recorded yet; no text yet",
     "editor.bookHealth.cellWithWarning": "{cell} · automatic warning",
@@ -14749,11 +14749,11 @@ export const editor = defineNamespace({
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellTextValidatedRecordingApproved": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is checked and the recording is approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is checked and the recording is validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellTextValidatedRecorded": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is checked and the recording is not approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is checked and the recording is not validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellTextValidatedNotRecorded": {
@@ -14761,11 +14761,11 @@ export const editor = defineNamespace({
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellAiDraftRecordingApproved": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is an unchecked AI draft and the recording is approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is an unchecked AI draft and the recording is validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellAiDraftRecorded": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is an unchecked AI draft and the recording is not approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is an unchecked AI draft and the recording is not validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellAiDraftNotRecorded": {
@@ -14773,11 +14773,11 @@ export const editor = defineNamespace({
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellTranslatedRecordingApproved": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is not checked and the recording is approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is not checked and the recording is validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellTranslatedRecorded": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is not checked and the recording is not approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is not checked and the recording is not validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellTranslatedNotRecorded": {
@@ -14785,11 +14785,11 @@ export const editor = defineNamespace({
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellNoTextRecordingApproved": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. There is no text and the recording is approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. There is no text and the recording is validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellNoTextRecorded": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. There is no text and the recording is not approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. There is no text and the recording is not validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellNoTextNotRecorded": {

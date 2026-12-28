@@ -2234,7 +2234,7 @@ export const workspace = defineNamespace({
         description:
           "Main status line in the bottom footer for a language that delivers text and " +
           "audio: how many lines the file has and how many are done (text validated AND " +
-          "recording approved). Values arrive formatted and bidi-isolated.",
+          "recording validated). Values arrive formatted and bidi-isolated.",
         placeholders: {
           total: "Already-formatted line count.",
           done: "Already-formatted count of lines done on both halves.",

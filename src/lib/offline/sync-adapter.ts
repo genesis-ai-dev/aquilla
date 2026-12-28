@@ -48,6 +48,7 @@ import {
 } from "@/lib/sync/ws-reconciler"
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { anyRescuedFromOfflineQueue, isRescuedFromOfflineQueue } from "@/lib/sync/offline-stall-rescue"
+import { dependencyIds, orderDependenciesFirst } from "@/lib/sync/dependency-order"
 import type { OutboxEventKind, OutboxPayloadFor, OutboxRawEvent } from "@/lib/sync/outbox-types"
 import { cellRowId, events, localLaneKey, tables, type schema } from "./schema"
 import { markConflict } from "./conflicts"
@@ -382,9 +383,18 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     // A row rescued into IndexedDB when the leader stalled is the HTTP
     // flusher's to send (offline-stall-rescue.ts); sending it here too would
     // upload it twice and handle its result twice.
-    const pending = (
-      store.query(tables.eventQueue.select().where({ projectId, status: "pending" })) as readonly EventQueueRow[]
-    ).filter((row) => !isRescuedFromOfflineQueue(row.id)).toSorted(byQueueOrder)
+    // `clientTs` is a device clock: one that jumped backwards between two
+    // edits of a cell stamps the child older than its parent, and sent first
+    // the child is logged stale and the user's newest text lost. So parents
+    // go first whatever their stamps (dependency-order.ts), as search lays
+    // them; unrelated rows keep queue order.
+    const pending = orderDependenciesFirst(
+      (
+        store.query(tables.eventQueue.select().where({ projectId, status: "pending" })) as readonly EventQueueRow[]
+      ).filter((row) => !isRescuedFromOfflineQueue(row.id)).toSorted(byQueueOrder),
+      (row) => row.id,
+      dependencyIds,
+    )
     if (pending.length === 0) return "idle"
 
     const file = store.query(tables.files.select().where({ projectId }).first())

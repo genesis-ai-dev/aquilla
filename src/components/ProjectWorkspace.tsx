@@ -2552,6 +2552,7 @@ export function ProjectWorkspace() {
     auditStatsForOutbox,
   } = useCellsAuditStatsWithOverlay({
     enabled: auditStatsEnabled,
+    projectId: project?.id,
     fileId: activeFileId,
     getTokenForFile,
     lane: activeLane,

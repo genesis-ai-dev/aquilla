@@ -49,6 +49,9 @@ export interface OverlayInput {
    *  Waivers are deliberately exempt: `cell_waivers` has no lane column, so a
    *  waiver is per cell and applies in every lane. */
   lane?: string
+  /** False when `base` has not been read in full, so a cell missing from it may
+   *  still have approvals. */
+  baseComplete?: boolean
 }
 
 /** Event kinds whose outbox record describes ONE lane's target row. */
@@ -58,6 +61,20 @@ const LANE_SCOPED_KINDS: ReadonlySet<string> = new Set([
   "cell.validate",
   "cell.unvalidate",
 ])
+
+/**
+ * Order for records gathered from more than one queue: every edit, then every
+ * vote, each by its own clock. An edit and its automatic vote can share a
+ * timestamp, and a vote counts only on the edit it names, so putting the edits
+ * first can never credit a vote to the wrong text.
+ */
+export function editsBeforeVotes(records: readonly OutboxRecord[]): OutboxRecord[] {
+  const isEdit = (r: OutboxRecord) => r.event.kind === "target.cell.commit" || r.event.kind === "target.cell.create"
+  return [...records].sort((a, b) =>
+    Number(isEdit(b)) - Number(isEdit(a))
+    || a.event.clientTs - b.event.clientTs
+    || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
 
 export function applyOutboxOverlay(
   input: OverlayInput,
@@ -106,6 +123,7 @@ export function applyOutboxOverlay(
         activeValidators: [],
         validatorDecidedTs: {},
         waivers: [],
+        ...(input.baseComplete === false ? { othersUnknown: true } : {}),
       }
       out.set(cellId, stats)
     }

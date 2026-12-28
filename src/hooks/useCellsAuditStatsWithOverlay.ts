@@ -2,10 +2,12 @@ import { useCallback, useMemo, useState } from "react"
 import { useCellsAuditStats, type CellAuditStats } from "./useCellsAuditStats"
 import type { CellRow } from "@/lib/sync/cells-read-types"
 import { recordsEqual, usePendingOutboxRecords } from "./usePendingOutboxRecords"
+import { useQueuedOfflineRecords } from "./useQueuedOfflineRecords"
 import type { OutboxRecord } from "@/lib/sync/outbox"
 import { OUTBOX_VIEW_LIMIT } from "./useOutboxSnapshot"
 import {
   applyOutboxOverlay,
+  editsBeforeVotes,
   pendingCellIds,
   reconcileFlushShadows,
   type FlushShadowState,
@@ -13,6 +15,8 @@ import {
 
 interface UseCellsAuditStatsWithOverlayOptions {
   enabled: boolean
+  /** Needed on desktop to find what waits in the offline queue. */
+  projectId?: string | null
   fileId: string | null
   getTokenForFile: (fileId: string) => Promise<string | null>
   lane?: string
@@ -40,6 +44,7 @@ interface OverlaySnapshot {
   pending: ReadonlyArray<OutboxRecord>
   failedCellIds: ReadonlySet<string>
   lane: string
+  complete: boolean
   fileId: string
   shadows: FlushShadowState
   prevPendingCellIds: ReadonlySet<string>
@@ -56,13 +61,17 @@ function splitByStatus(records: readonly OutboxRecord[]): { pending: OutboxRecor
   return { pending, failedCellIds }
 }
 
+/** The outbox's records plus those waiting in the desktop queue, in replay order. */
+const withQueued = (outbox: readonly OutboxRecord[], queued: readonly OutboxRecord[]) =>
+  queued.length === 0 ? outbox : editsBeforeVotes([...outbox, ...queued])
+
 /** The overlaid map for these inputs, with the shadows carried over from `snap`. */
 function overlayFrom(
   snap: OverlaySnapshot | null,
-  input: Pick<OverlaySnapshot, "base" | "pending" | "failedCellIds" | "lane" | "fileId">,
+  input: Pick<OverlaySnapshot, "base" | "pending" | "failedCellIds" | "lane" | "complete" | "fileId">,
 ): OverlaySnapshot {
-  const { base, pending, failedCellIds, lane, fileId } = input
-  const overlaid = pending.length === 0 ? base : applyOutboxOverlay({ base, pending, lane })
+  const { base, pending, failedCellIds, lane, complete, fileId } = input
+  const overlaid = pending.length === 0 ? base : applyOutboxOverlay({ base, pending, lane, baseComplete: complete })
   // A view switch (file or lane) drops every shadow: the map it was pinned
   // against is gone.
   const sameView = !!snap && snap.fileId === fileId && snap.lane === lane
@@ -76,7 +85,7 @@ function overlayFrom(
     prev: sameView ? snap.shadows : EMPTY_SHADOWS,
   })
   return {
-    base, pending, failedCellIds, lane, fileId,
+    base, pending, failedCellIds, lane, complete, fileId,
     shadows: r.shadows, prevPendingCellIds: pendingCellIds(pending), prevOverlaid: r.out, out: r.out,
   }
 }
@@ -136,8 +145,14 @@ export function useCellsAuditStatsWithOverlay(
     sharedRecords = recordsEqual(scoped.records, next) ? scoped.records : next
     setScoped({ from: shared, fileId: opts.fileId, records: sharedRecords })
   }
-  const records = shared ? sharedRecords : ownRecords
-  const { pending, failedCellIds } = useMemo(() => splitByStatus(records), [records])
+  const outboxRecords = shared ? sharedRecords : ownRecords
+  // Without these, an approval made offline did not count as the reader's own:
+  // Undo refused it, and it read "Not validated" once its row was redrawn.
+  const queuedRecords = useQueuedOfflineRecords(opts.projectId ?? null, opts.fileId)
+  const { pending, failedCellIds } = useMemo(
+    () => splitByStatus(withQueued(outboxRecords, queuedRecords)),
+    [outboxRecords, queuedRecords],
+  )
 
   const lane = opts.lane ?? ""
 
@@ -151,11 +166,11 @@ export function useCellsAuditStatsWithOverlay(
   if (
     snap &&
     snap.base === base && snap.pending === pending && snap.failedCellIds === failedCellIds &&
-    snap.lane === lane && snap.fileId === fileId
+    snap.lane === lane && snap.complete === complete && snap.fileId === fileId
   ) {
     out = snap.out
   } else {
-    const next = overlayFrom(snap, { base, pending, failedCellIds, lane, fileId })
+    const next = overlayFrom(snap, { base, pending, failedCellIds, lane, complete, fileId })
     out = next.out
     setSnap(next)
   }
@@ -165,10 +180,10 @@ export function useCellsAuditStatsWithOverlay(
       if (!usesSharedList || !fileId) return null
       // The same slice of the scan that OutboxProvider publishes as `inspectorRecords`.
       const next = all.slice(0, OUTBOX_VIEW_LIMIT).filter((r) => r.event.fileId === fileId)
-      if (recordsEqual(records, next)) return null
-      return overlayFrom(snap, { base, ...splitByStatus(next), lane, fileId }).out
+      if (recordsEqual(outboxRecords, next)) return null
+      return overlayFrom(snap, { base, ...splitByStatus(withQueued(next, queuedRecords)), lane, complete, fileId }).out
     },
-    [base, fileId, lane, records, snap, usesSharedList],
+    [base, complete, fileId, lane, outboxRecords, queuedRecords, snap, usesSharedList],
   )
   const byCellId = out as Map<string, CellAuditStats>
 

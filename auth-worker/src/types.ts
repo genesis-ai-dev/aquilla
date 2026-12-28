@@ -451,6 +451,8 @@ export interface Env {
    * expose admin routes.
    */
   WRANGLER_LOCAL?: string
+  /** Local stacks only (with WRANGLER_LOCAL=1): "1" adds the demo's second file, Mark. */
+  MARKETING_DEMO_EXTRAS?: string
 }
 
 export type Variables = {

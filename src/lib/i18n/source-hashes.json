@@ -213966,6 +213966,21 @@
     "org.files.preview.translatedProgress": "36f203950a75fa70",
     "org.files.preview.notLinkedYet": "0bcfa20694485468",
     "org.files.preview.error": "43bdf07d8dfd23d3",
-    "org.files.preview.unsupported": "50a967167cd3a2a2"
+    "org.files.preview.unsupported": "50a967167cd3a2a2",
+    "org.files.connectDialog.body": "860aecfe47502836",
+    "org.files.showArchived": "751b2b0cdb1ee012",
+    "org.files.archivedBadge": "bdb86505f8062d15",
+    "org.files.archivedToast": "42d8e866b7a42209",
+    "org.files.restoredToast": "03d9a4af1acb49bf",
+    "org.files.archiveFailed": "6414c32d2ca8e7d8",
+    "org.files.replaceSuccess": "608e57e23673028b",
+    "org.files.replaceSuccessSummary": "0f27865639df4521",
+    "org.files.replaceFailed": "b5a5527b454bb171",
+    "org.files.versionOption": "7a61c005fd231cb9",
+    "org.files.download": "d6eafe8235910042",
+    "org.files.searchProjects": "2d9cbd0b3a7599b2",
+    "org.files.linkedToProject": "20210730c0ad9799",
+    "org.files.linkedManyToProject": "36a1181136c82ee3",
+    "org.files.linkToProjectFailed": "fd45921184787d73"
   }
 }

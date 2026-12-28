@@ -136,13 +136,20 @@ render is about 98.
     previous row's `fileId`, `timestampNeighbours`) re-renders the one row whose answer
     changed (`src/components/editor-cross-row-key.ts::crossRowKey`). A wake-up of the table
     alone is now 32 components in one commit, where it was 32 + 50 + 1 in three:
-    `commit.reactCommits` 21 → 17. *Left:* two of a cell commit's four wake-ups still hand
-    the list a new `renderListItem`, because `infractions` (a workspace prop) and
-    `paragraphGroupInfoByCellId` change identity when the committed cell's content does
-    (dep probe, 2026-12-27): `[…,108,"Container2"]` twice in `plain.commit`'s `commitLog`,
-    146 in `glossary`. Both are per-cell maps of which one entry changed, so the same move
-    applies (the row reads its own entry from a store or context; the map leaves the deps),
-    as it does for the other per-cell maps in that dependency list.
+    `commit.reactCommits` 21 → 17. *Done (2026-12-28) for the two maps a cell commit
+    rebuilds:* `infractions` (a workspace prop) and `paragraphGroupInfoByCellId` are out of
+    `renderListItem`'s deps. The table hands each to a store after the render that made it,
+    and a row reads its own entry (`src/components/editor-row-slices.ts`, `RowWithUiState`):
+    the two `[…,108,"Container2"]` commits of `plain.commit` (146 in `glossary`) are now
+    `[…,59,"RowWithUiState"]` (97), the committed row alone, and the
+    `ContainerLayoutCoordinatorComponent` commit that followed each is gone:
+    `commit.reactCommits` 18 → 15. *Left:* the other per-cell maps in that dependency list
+    (`examples`, `errors`, `previews`, `completing`, the fast-iso maps, `repetitionCounts`,
+    `staleCellIds`, `cellLockHolders`, `cellOpenCommentCount`, the audio and
+    back-translation maps) still make `renderListItem` new when one entry changes. None of
+    them changes in the benchmark's scenarios; drafting, a comment and a lock by another
+    user are where they would show. The same move applies, and what remains of the
+    committed row's two renders is item 45.
 13. **Left dock, file-options menu, header, resizable panels, side rail** re-render with every
     workspace render (inline callbacks; menu items rebuilt from `actionCtx`). *Traced
     2026-11-20*: `FileChapterToolbar` gets new `historyControl`, `layoutSwitch`,
@@ -252,14 +259,13 @@ From `scripts/perf/surfaces-probe.ts` (4× throttle, 2 files / 400 cells unless 
     the load starts, so the load lands in the commit window. A commit itself costs one request
     (the `POST /events`). Either load the corpus in a phase of its own, or exclude it from the
     commit's count, before the commit request budget is next lowered (traced 2026-11-21).
-41. **Container commits after a wake-up that changes `renderListItem`.** About 40 ms after
-    a workspace render that hands `EditorTable` a new per-cell map, a separate React commit
-    renders every mounted Legend List `Container` (108 and 108 components in one
-    `plain.commit`). *2026-12-27:* the commits that followed a wake-up of the table alone
-    (50 and 50) are gone with the store version in `extraData` (item 12); the two that are
-    left are item 12's remaining step. The two `ComboboxTrigger`s that shared the commit
-    (`MilestoneNavigator`, `LaneCombobox`) were a separate cause, fixed on 2026-12-12
-    (`useStableValue`).
+41. ~~**Container commits after a wake-up that changes `renderListItem`.**~~ *Done:* the
+    commits that followed a wake-up of the table alone went on 2026-12-27 (the store version
+    in `extraData`), the two that followed a new `infractions` or paragraph-group map on
+    2026-12-28 (item 12), and the two `ComboboxTrigger`s that shared the commit
+    (`MilestoneNavigator`, `LaneCombobox`) on 2026-12-12 (`useStableValue`). A cell commit
+    in the benchmark no longer has a `Container2` commit; one coming back means a per-cell
+    map in `renderListItem`'s deps changed (item 12, what is left).
 
 42. **A tab return still renders the workspace once for a delta that changed nothing.** Since
     2026-12-13 a delta that re-delivers rows the store already holds bumps no cell, but
@@ -290,6 +296,18 @@ From `scripts/perf/surfaces-probe.ts` (4× throttle, 2 files / 400 cells unless 
     build, and `inputToPaintP95Ms` 38 or 54. Every later keystroke is about 12 ms of handler
     time. Set the scanner up when the editor mounts or the page is idle, not on the first
     key; check first whether the extension is wanted in a cell editor at all.
+
+45. **The committed row renders twice more for its infractions entry.** Since 2026-12-28 a
+    row follows its own entry of the table's `infractions` map, and a cell commit hands the
+    committed row a new entry twice: `[…,59,"RowWithUiState"]` twice in `plain.commit`'s
+    `commitLog` (97 in `glossary`), once after the commit's workspace render and once after
+    its validation's. `checkedEntry` (`src/hooks/useHealth.ts`) builds a new array whenever
+    the cell's text or status changes, and `mapsEqual` in the workspace compares entries by
+    identity. Not traced: whether either array differs in content from the one before it.
+    The validation changes the cell's status and not its text, so the second is the likely
+    duplicate; `infractionMapsEqual` in the same file already compares two lists by content.
+    If one is equal, keep the previous array for that cell (in `useHealth`'s cache, so every
+    reader gains) and the row does not draw: about 59 components and one commit each.
 
 ## Needs a person, not the routine
 

@@ -315,6 +315,16 @@ describe("auth-worker /api/v2/orgs/:orgId/files", () => {
     expect(v1Content.headers.get("X-Org-File-Version")).toBe("1")
     expect(await v1Content.text()).toBe("version one")
 
+    // OPS-68: the content route never hands these bytes to a browser as active
+    // content, whatever the uploader labelled them.
+    for (const res of [headContent, v1Content]) {
+      expect(res.headers.get("Content-Type")).toBe("text/plain")
+      expect(res.headers.get("Content-Disposition")).toBe(
+        "attachment; filename*=UTF-8''Study-Guide.txt",
+      )
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    }
+
     // Archive hides file from default listing, updates archivedCount, blocks version replace, and restores cleanly.
     const archRes = await reqJson<{ node: OrgFileNodeDto }>(
       "owner",
@@ -501,5 +511,44 @@ describe("auth-worker /api/v2/orgs/:orgId/files", () => {
       env,
     )
     expect(secretLeadRes.status).toBe(403)
+  })
+  it("never serves an upload as the content type its uploader declared (OPS-68)", async () => {
+    // The uploader controls the multipart part's own Content-Type, and it is
+    // what `mime_type` stores. Before this fix the route put it straight back
+    // on the wire beside `Content-Disposition: inline`, so a `.txt` labelled
+    // `text/html` was stored XSS on the identity-worker origin for any member
+    // who opened it. Reproduced against the pre-fix route; this is the guard.
+    const form = new FormData()
+    form.set(
+      "file",
+      new File(["<script>alert(document.domain)</script>"], "notes.txt", {
+        type: "text/html",
+      }),
+    )
+    const up = await app.request(
+      `/api/v2/orgs/${FIXTURE_ORG_ID}/files/upload`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${await jwtFor("owner")}` },
+        body: form,
+      },
+      env,
+    )
+    expect(up.status).toBe(201)
+    const node = ((await up.json()) as { node: OrgFileNodeDto }).node
+
+    const res = await app.request(
+      `/api/v2/orgs/${FIXTURE_ORG_ID}/files/${node.id}/content`,
+      { headers: authHeader(await jwtFor("owner")) },
+      env,
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.get("Content-Type")).toBe("application/octet-stream")
+    expect(res.headers.get("Content-Disposition")).toBe(
+      "attachment; filename*=UTF-8''notes.txt",
+    )
+    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    // The bytes themselves are untouched — the SPA still reads the file.
+    expect(await res.text()).toBe("<script>alert(document.domain)</script>")
   })
 })

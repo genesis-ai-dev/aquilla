@@ -29,6 +29,11 @@ vi.mock("./bytes-cache", () => ({
   audioCachePut: async () => {},
 }))
 
+vi.mock("./decode-mono", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  decodeToMono48k: async (bytes: Uint8Array) => new Float32Array(Math.round((lengths.get(nameOf(new TextDecoder().decode(bytes))) ?? 2) * 48_000)),
+}))
+
 import { getQueueProgress, getQueueState, setQueueAudibility, setQueueTimingMode, startQueue, startQueueAtTime, stopQueue, useQueueWordTime, type PlayContext } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
 import { langquestAudioId } from "@/lib/langquest/plan"
@@ -131,6 +136,26 @@ describe("following the recordings, a LangQuest version", () => {
     for (let i = 0; i < 150 && heardQueueSources("aa").length === 0; i++) await run(0.1)
     expect(heardQueueSources("aa")).toHaveLength(1)
   }, 25_000)
+
+  it("plays every card too when a take in the file has no known length, as one clip", async () => {
+    // The file then plays line by line on one player (`playedProgramme`).
+    const clips: Blob[] = []
+    vi.spyOn(URL, "createObjectURL").mockImplementation((b) => `blob:test/${clips.push(b as Blob)}`)
+    const [version, next] = book()
+    const [nextId] = Object.keys(next.attachments!)
+    const unmeasured = { ...next, attachments: { [nextId]: { ...next.attachments![nextId], durationMs: undefined } } } as CellData
+    startQueue(ctx([version, unmeasured]), 0)
+    await vi.waitFor(() => expect(clips).toHaveLength(1))
+    const seconds = (i: number) => (clips[i].size - 44) / 2 / 48_000
+    expect(seconds(0)).toBeCloseTo(4.5, 1)
+    // One card gone: the rest still play.
+    stopQueue()
+    missing.add("mm")
+    startQueue(ctx([version, unmeasured]), 0)
+    await vi.waitFor(() => expect(clips).toHaveLength(2))
+    expect(seconds(1)).toBeCloseTo(3, 1)
+    vi.restoreAllMocks()
+  })
 
   it("tells the word highlight where the version is, on the version's own clock", async () => {
     const [version, next] = book()

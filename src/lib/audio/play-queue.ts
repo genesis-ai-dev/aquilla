@@ -28,6 +28,9 @@ import { t } from "@/lib/i18n/standalone"
 import { clipLevelOf, isMixed, joinedLevelsOf, mixElement, type ClipLevels, mixerWakeWait, mixIfAwake, playUnmixed, setMixerVolume, setPlayerMuted, setPlayerVolume, wakeMixer } from "./mixer"
 import { createMemoryVoice, DECODE_AHEAD_SEC, decodeSoundAhead, MEMORY_CLIP_MAX_SEC, memoryBytesFree, memoryFailedAt, memoryMayHold, memoryPlaybackReady, memorySound, WHOLE_RECORDING, type ClipSource, type MemorySound, type MemoryVoice, type SoundSpan } from "./memory-clips"
 import { getOutputContext, peekOutputContext } from "./output-context"
+import { getTakeBytes } from "./take-bytes"
+import { selectedTakeParts } from "./take-parts"
+import { encodeWavPcm16 } from "./wav-encode"
 import { micIsHeld } from "./mic-hold"
 import { SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
 import { takeLevelsOf } from "./take-level"
@@ -1489,6 +1492,15 @@ export function setQueueVolume(vol: number): void {
   setProgress({ volume: v })
 }
 
+/** The main player's level for a take: AQU-2266, each card of a LangQuest
+ *  version at its own, where `resolveLineSrc` put it in the one clip. */
+function lineLevels(attachments: CellData["attachments"], audioId: string): ClipLevels | null {
+  const parts = selectedTakeParts(attachments, audioId)
+  if (!parts) return takeLevelsOf(attachments, audioId, 0)
+  if (parts.some((p) => !(p.lenSec > 0))) return null
+  return joinedLevelsOf(parts.map((p) => ({ start: p.startSec, end: p.startSec + p.lenSec, att: attachments![p.audioId] })))
+}
+
 /**
  * AQU-2327: send a line's player through the app's one mixer, with its take's
  * volume and fades (cell.audio.gain). The source clip is mixed as recorded.
@@ -1513,7 +1525,7 @@ function mixLineElement(audio: HTMLAudioElement, cell: CellData | undefined, url
   // the take is levelled with all its pieces, each at its own volume and
   // fades on the recording's clock (take-level.ts) — not by whichever piece
   // is listed first.
-  const level = found ? takeLevelsOf(cell?.attachments, found[0], 0) : null
+  const level = found ? lineLevels(cell?.attachments, found[0]) : null
   if (mixElement(audio, slot ?? att?.slot ?? (att ? RECORDING_SLOT : "source"), level, { unlessAsleep: true })) {
     audio.volume = 1
     watchMixerSleep()
@@ -1831,6 +1843,36 @@ async function resolveJoinedSrc(
   if (!joined) throw new Error("Couldn't play this take's pieces")
   const objectUrl = URL.createObjectURL(joined)
   return { src: objectUrl, objectUrl, streaming: false, frontier, swapped: false }
+}
+
+/**
+ * AQU-2266: a line's take for the plain line-by-line path. One whose pieces are
+ * separate recordings (a LangQuest version's cards) is made into one clip, as
+ * one player plays the line; its first card alone was heard. A card that
+ * cannot be had is passed over. Any other take is its own recording.
+ */
+async function resolveLineSrc(
+  take: { audioId: string; url: string },
+  cell: CellData,
+  ctx: PlayContext,
+): Promise<ResolvedAudioSrc> {
+  const own = () => resolveAudioSrc(take.url, ctx.projectId, cell.fileId, ctx.session, cell)
+  const parts = selectedTakeParts(cell.attachments, take.audioId)
+  const clips = parts?.map((p) => parseFrontierAudioUrl(p.url)) ?? []
+  if (!parts || clips.some((c) => !c) || !ctx.session.jwt) return own()
+  const { decodeToMono48k, concatPcm, TARGET_RATE } = await import("@/lib/audio/decode-mono")
+  const got = await Promise.allSettled(parts.map(async (part, i) => {
+    const { audioId, ext } = clips[i]!
+    const pcm = await decodeToMono48k(await getTakeBytes({
+      projectId: ctx.projectId, fileId: cell.fileId, audioId, ext,
+      getSyncToken: audioSyncTokenFetcherForSession(ctx.session),
+    }))
+    return pcm.subarray(Math.round(part.startSec * TARGET_RATE), part.endSec == null ? undefined : Math.round(part.endSec * TARGET_RATE))
+  }))
+  const heard = got.flatMap((g) => (g.status === "fulfilled" ? [g.value] : []))
+  if (heard.length === 0) return own()
+  const objectUrl = URL.createObjectURL(encodeWavPcm16(concatPcm(heard), TARGET_RATE))
+  return { src: objectUrl, objectUrl, streaming: false, frontier: null, swapped: false }
 }
 
 // ── Programme transport (SUB-53, audio-first only) ──────────────────────────
@@ -8988,7 +9030,7 @@ async function playAt(index: number, opts: { atSeconds?: number; autoplay?: bool
 
   let resolved: ResolvedAudioSrc
   try {
-    resolved = await resolveAudioSrc(playable.url, ctx.projectId, cell.fileId, ctx.session, cell)
+    resolved = await resolveLineSrc(playable, cell, ctx)
   } catch (e) {
     if (seq !== currentSeq) return // superseded
     if (isMissingAudioError(e)) { skipMissingFrom(cell.id); return }
@@ -10069,7 +10111,7 @@ function refreshMemoryLevels(): void {
     for (const cell of activeContext?.cells ?? []) {
       const found = Object.entries(cell.attachments ?? {}).find(([, a]) => a.url === url && !a.isDeleted && a.role !== "source")
       if (!found) continue
-      relevel(master, found[1].slot ?? RECORDING_SLOT, takeLevelsOf(cell.attachments, found[0], 0))
+      relevel(master, found[1].slot ?? RECORDING_SLOT, lineLevels(cell.attachments, found[0]))
       break
     }
   }

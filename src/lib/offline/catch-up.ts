@@ -211,6 +211,53 @@ function replaceCells(
   return { rowsChanged: upserts.length + removals.length, skipped }
 }
 
+/**
+ * Lands the server's current rows for a few cells under the same rules as a
+ * delta (a lane with a queued write is left alone; a row the server no longer
+ * has goes), without moving the file's cursor: the next delta still covers
+ * these cells and finds them unchanged. For a targeted read outside the pull,
+ * such as the winners of writes that came back stale (sync-adapter.ts).
+ */
+export function landCellRows(
+  store: OfflineStore,
+  projectId: string,
+  fileId: string,
+  cellIds: readonly string[],
+  serverRows: readonly CellRow[],
+): number {
+  return replaceCells(store, projectId, fileId, cellIds, serverRows).rowsChanged
+}
+
+/**
+ * Which of `writes` still have a write queued in the same cell and lane —
+ * the lanes `landCellRows` leaves alone, so their winner has not landed.
+ * Returned as `cellId|lane` keys (`heldKey`).
+ */
+export function heldByQueuedWrites(
+  store: OfflineStore,
+  projectId: string,
+  fileId: string,
+  writes: readonly { cellId: string; payload: unknown }[],
+): Set<string> {
+  if (writes.length === 0) return new Set()
+  const queued = new Set(
+    store.query(tables.eventQueue.select("cellId", "payload").where({ projectId, fileId }))
+      .filter((r): r is typeof r & { cellId: string } => r.cellId !== null)
+      .map((r) => protectionKey(r.cellId, queuedLaneTag(r.payload))),
+  )
+  const held = new Set<string>()
+  for (const write of writes) {
+    const key = heldKey(write.cellId, write.payload)
+    if (queued.has(key)) held.add(key)
+  }
+  return held
+}
+
+/** The key `heldByQueuedWrites` reports a queued write's cell and lane under. */
+export function heldKey(cellId: string, payload: unknown): string {
+  return protectionKey(cellId, queuedLaneTag(payload))
+}
+
 function readCursor(store: OfflineStore, projectId: string, fileId: string) {
   return store.query(tables.syncCursors.select().where({ id: syncCursorId(projectId, fileId) }).first())
 }

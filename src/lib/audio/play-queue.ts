@@ -3695,6 +3695,9 @@ interface ProgGate {
   /** AQU-2204: a pause left before the take is waited out once it opens —
    *  never while it holds (`progArmLead`). */
   lead?: true
+  /** AQU-2266: that pause has nothing of the line's own in it: the gate waits
+   *  only for a take on another track, and opens into the pause. */
+  silentLead?: true
   /** AQU-2501: the original's other player was taken at this line change —
    *  or, moving on from a line that has gone, the one that played it, sought
    *  here then (`progSeekSourceHere`) — never waited for: it is put where the
@@ -4059,7 +4062,10 @@ function progClockNeed(cellId: string): HoldNeed | null {
 function progLayerNeeds(atSec: number, ctx: PlayContext): HoldNeed[] {
   const out: HoldNeed[] = []
   for (const l of layersDueAt(progLayers, atSec, TIMER_SLACK_SEC)) {
-    if (l.tail || progLeftOut.has(layerKey(l))) continue
+    if (progLeftOut.has(layerKey(l))) continue
+    // A take's tail is waited for only where `progLayersSync` would start it: a
+    // jump into it. Played on into, its line's own player or voice carries it.
+    if (l.tail && (progMainEntry(l.cellId) || overlayPool.some((e) => e.layer && layerKey(e) === layerKey(l)))) continue
     const plan = layerFire(l, Math.max(0, atSec - l.startSec))
     if (memorySoundFor(plan, l.cell) || !memoryHolds(plan, l.cell)) continue
     out.push({
@@ -4373,6 +4379,15 @@ function progStartSides(gate: ProgGate): void {
   // is decided now, once (`progLineKeepsTime`) — so a mute afterwards, of the
   // original carrying it above all, never moves the playhead.
   if (ownLeftOut) progLineKeepsTime(slot, slot.startSec + into, true, srcEl != null)
+  if (gate.silentLead) {
+    const at = slot.startSec + into
+    progEnsureClock(at)
+    setState({ kind: "playing", ...progStateCell() })
+    progArmLead(slot, at, gate.explicit)
+    progLayersSync(at)
+    progPrepareAhead()
+    return
+  }
   if (!dubEl && !dubMem && !srcEl) {
     // (Stage 2 review, findings 5 and 13): what did not come is left out, and
     // everything else keeps its place: a take on another track that sounds in
@@ -5563,7 +5578,15 @@ async function progPlaySlot(
   // the first take is waited for in memory, not given a player for want of one.
   if (!peekOutputContext() && !micIsHeld()) getOutputContext()
 
-  if (leadAhead && !sourceDue) {
+  // AQU-2266: what sounds here on other tracks and is not in memory yet. While
+  // there is any, no silence below is entered: the line waits at the gate, as
+  // for any side. (Entered without it, the sync found the take missing, held
+  // mid-line, opened the line again here, and so on without end: a jump into a
+  // LangQuest version's second card, into the pause before a take with music
+  // under it, or into a take still ringing on.)
+  const layerNeeds = progLayerNeeds(at, ctx)
+  const silenceReady = layerNeeds.length === 0
+  if (leadAhead && !sourceDue && silenceReady) {
     // AQU-2204: nothing sounds during the pause — hold the clock in silence
     // for it, then the take comes in.
     progQuiet(currentAudio)
@@ -5574,7 +5597,7 @@ async function progPlaySlot(
     progPrepareAhead() // AQU-2501: the take after the pause, on its sample
     return
   }
-  if (progPlaysThroughSilence(slot)) {
+  if (progPlaysThroughSilence(slot) && silenceReady) {
     // AQU-2251: a verse with nothing to hear, and the person wants it played
     // through: it is the verse playing, the clock runs across it in silence,
     // and the next verse follows at its end. Its take-to-come is stocked now.
@@ -5599,11 +5622,7 @@ async function progPlaySlot(
     // AQU-2252: …but a layer sounds here — hold the line in silence under it.
     // AQU-2432: or the line's own take comes in at its end.
     const keepsTime = progLineKeepsTime(slot, at, leftOut)
-    // AQU-2266: …once what sounds here is in memory: until then it waits at
-    // the gate below like any side. (Held without one, the sync found the
-    // take missing, held mid-line, opened the line again here, and so on
-    // without end: a jump into a LangQuest version's second card.)
-    if (keepsTime && progLayerNeeds(at, ctx).length === 0) {
+    if (keepsTime && silenceReady) {
       progEnsureClock(at) // AQU-2501
       setState({ kind: "playing", ...progStateCell() })
       progHoldLine(slot, at, explicit)
@@ -5636,9 +5655,10 @@ async function progPlaySlot(
     explicit,
     // AQU-2501 (stage 2): the audio clock running, and the takes on other
     // tracks due here in memory — asked for once its own take is.
-    needs: [progClockNeed(slot.cellId), ...progLayerNeeds(at, ctx)].filter((n): n is HoldNeed => n != null),
+    needs: [progClockNeed(slot.cellId), ...layerNeeds].filter((n): n is HoldNeed => n != null),
     since: performance.now(),
     ...(leadAhead ? { lead: true as const } : {}),
+    ...(leadAhead && !sourceDue ? { silentLead: true as const } : {}),
     ...(spareTaken ? { spare: true as const } : {}),
   }
   if (dubDue) gate.pending.add("target")

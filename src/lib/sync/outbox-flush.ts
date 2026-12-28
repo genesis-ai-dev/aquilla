@@ -7,7 +7,6 @@ import {
   markOutboxAttempt,
   getActiveOutboxOwnerVersion,
   getOutboxRecords,
-  getWaitingOutboxRecords,
   peekPendingOutboxBatch,
   quarantineOutboxEvents,
   removeOutboxEvents,
@@ -19,7 +18,10 @@ import {
 import { sanitizeStoredEvents } from "./outbox-sanitize"
 import { dependencyIds, offlineQueueWaitingIds } from "./offline-routing"
 import { orderDependenciesFirst } from "./dependency-order"
-import { noteRescuedOutcomes } from "./offline-stall-rescue"
+import { notifyStaleSiblings, subscribeStaleSiblings, type StaleSiblingEntry } from "./stale-siblings"
+
+export type { StaleSiblingEntry }
+import { isRescuedFromOfflineQueue, noteRescuedOutcomes } from "./offline-stall-rescue"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { syncWorkerHttpOrigin } from "./sync-worker-url"
 import { parseAppliedEventFrame } from "./ws-reconciler"
@@ -80,11 +82,6 @@ interface PostBody {
   applied?: unknown[]
 }
 
-export interface StaleSiblingEntry {
-  id: string
-  fileId: string | null
-  cellId: string | null
-}
 
 /** AQU-633: an event the server refused with a 403 (non-retryable) and that the
  *  flusher quarantined. Carries the server's `reason` so the UI can tell the
@@ -282,73 +279,22 @@ function isPlatformViewToken(mint: TokenMintResult): boolean {
 }
 
 /**
- * The peeked window with every queued parent ahead of its children.
- *
- * The window is oldest first by `enqueuedAt`, a device clock. When that clock
- * jumps backwards between two edits of one cell, the child is stamped older
- * than its parent: sent first, it is not the cell's head's child and the
- * server logs it stale, then applies the parent. The user's newest text loses
- * to their older text. So a parent still waiting outside the window is pulled
- * in, and the window is put in dependency order (dependency-order.ts) before
- * it is cut into a batch. A record whose parent is held (by an unsettled
- * enqueue, or by `holdBack`) waits a tick, with its own dependents. A record whose dependency is
- * not waiting here (sent, refused, or in the offline queue, which
- * `holdBackFor` already covers) goes as before.
+ * The write the head (`records[0]`) chains on, transitively, that has no
+ * queued dependency of its own in `records` — the head itself when it chains
+ * on nothing queued here.
  */
-async function withParentsFirst(
-  peeked: OutboxRecord[],
-  scope: OutboxOwnerScope | undefined,
-  holdBack: (record: OutboxRecord) => boolean,
-): Promise<OutboxRecord[]> {
-  const byId = new Map(peeked.map((r) => [r.id, r]))
-  const looked = new Set<string>()
-  const held = new Set<string>()
-  // Each round fetches the parents the last round brought in; a chain is as
-  // deep as one cell's unsent edits, and a missing id ends it.
-  let wanted = missingDependencies([...byId.values()], byId, looked, held)
-  while (wanted.length > 0) {
-    let found: Awaited<ReturnType<typeof getWaitingOutboxRecords>>
-    try {
-      found = await getWaitingOutboxRecords(wanted, scope)
-    } catch {
-      break
-    }
-    for (const id of wanted) looked.add(id)
-    for (const id of found.held) held.add(id)
-    const pulled = found.ready.filter((r) => {
-      if (!holdBack(r)) return true
-      held.add(r.id)
-      return false
-    })
-    for (const r of pulled) byId.set(r.id, r)
-    wanted = missingDependencies(pulled, byId, looked, held)
+function oldestQueuedAncestor(records: readonly OutboxRecord[]): OutboxRecord {
+  const byId = new Map(records.map((r) => [r.id, r]))
+  const seen = new Set<string>()
+  let current = records[0]
+  for (;;) {
+    seen.add(current.id)
+    const parent = dependencyIds(current.event)
+      .map((id) => byId.get(id))
+      .find((r): r is OutboxRecord => r !== undefined && !seen.has(r.id))
+    if (!parent) return current
+    current = parent
   }
-  const ordered = orderDependenciesFirst([...byId.values()], (r) => r.id, (r) => dependencyIds(r.event))
-  if (held.size === 0) return ordered
-  // Leave out whatever chains on a held parent, directly or through another.
-  const blocked = new Set(held)
-  return ordered.filter((r) => {
-    if (dependencyIds(r.event).some((id) => blocked.has(id))) {
-      blocked.add(r.id)
-      return false
-    }
-    return true
-  })
-}
-
-function missingDependencies(
-  records: readonly OutboxRecord[],
-  have: ReadonlyMap<string, OutboxRecord>,
-  looked: ReadonlySet<string>,
-  held: ReadonlySet<string>,
-): string[] {
-  const out = new Set<string>()
-  for (const r of records) {
-    for (const id of dependencyIds(r.event)) {
-      if (!have.has(id) && !looked.has(id) && !held.has(id)) out.add(id)
-    }
-  }
-  return [...out]
 }
 
 function groupOldestFileFirst(records: OutboxRecord[]): OutboxRecord[] {
@@ -417,7 +363,6 @@ export type FlushOutboxResult = {
   staleSourceCount: number
 }
 
-type StaleSiblingsListener = (entries: StaleSiblingEntry[]) => void
 /** `sent` is the batch the flush posted, by event id — what a frame alone
  *  does not say about its event (a validation's author and `editEventId`). */
 type AppliedListener = (frames: AppliedEventFrame[], sent: ReadonlyMap<string, OutboxRecord>) => void
@@ -436,7 +381,6 @@ export function subscribeAppliedEvents(listener: AppliedListener): () => void {
   appliedListeners.add(listener)
   return () => { appliedListeners.delete(listener) }
 }
-const staleSiblingsListeners = new Set<StaleSiblingsListener>()
 
 /**
  * Tab-wide stale-sibling notification. `deps.onStaleSiblings` only reaches
@@ -447,10 +391,7 @@ const staleSiblingsListeners = new Set<StaleSiblingsListener>()
  * listeners (subject to the same `shouldSurface` gate) so the workspace can
  * treat stale as a rejection regardless of which caller posted the batch.
  */
-export function subscribeStaleSiblings(listener: StaleSiblingsListener): () => void {
-  staleSiblingsListeners.add(listener)
-  return () => { staleSiblingsListeners.delete(listener) }
-}
+export { subscribeStaleSiblings }
 
 type RejectedListener = (entries: RejectedEntry[]) => void
 const rejectedListeners = new Set<RejectedListener>()
@@ -578,13 +519,24 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
   const shouldSurface = (): boolean => deps.ownerScope?.shouldSurface?.() ?? true
   const fetchFn = deps.fetchImpl ?? fetch
   const offlineWaiting = isTauriRuntime() ? await offlineQueueWaitingIds() : null
-  const holdBack = holdBackFor(offlineWaiting)
-  const peeked = await peekPendingOutboxBatch(MAX_BATCH * 2, outboxScope, holdBack)
-  const records = await withParentsFirst(peeked, outboxScope, holdBack)
+  const records = await peekPendingOutboxBatch(MAX_BATCH * 2, outboxScope, holdBackFor(offlineWaiting), true)
   if (records.length === 0 || !(await isCredentialCurrent())) {
     return { posted: 0, accepted: 0, networkError: false, authError: false, quarantined: 0, staleSiblingCount: 0, staleSourceCount: 0 }
   }
-  const batch = groupOldestFileFirst(records)
+  // Records queued before monotonic stamps (or by another device clock) can
+  // still sit ahead of the write they chain on. The peek includes pending
+  // ancestors beyond the timestamp window so we can send parents first.
+  //
+  // The AQU-1368 check comes first: a head the server already refused is
+  // posted alone. Reordering first could put another record ahead of it,
+  // and then the refused one would go out inside a full batch again. Alone,
+  // but not ahead of a queued write it chains on: a batch refused whole
+  // bumps attempts on innocent children too, and posting one before its
+  // parent would only come back stale. Its oldest queued ancestor goes
+  // alone instead; the head follows in a later round.
+  const batch = (records[0].attempts ?? 0) > 0
+    ? [oldestQueuedAncestor(records)]
+    : groupOldestFileFirst(orderDependenciesFirst(records, (r) => r.id, (r) => dependencyIds(r.event)))
   const fileId = batch[0].event.fileId
   if (!fileId) {
     // AQU-228: comment.* events with project scope carry no fileId in the
@@ -858,7 +810,11 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
       // caller can deep-link to the affected cells.
       if (shouldSurface()) {
         deps.onStaleSiblings?.(body.stale)
-        for (const listener of staleSiblingsListeners) listener(body.stale)
+        // A copy rescued from the desktop offline queue is announced by the
+        // offline adapter once its winner is in the local copy (rescued-rows.ts):
+        // told now, the editor would re-read a row that queued write still
+        // protects, show the pre-offline text and chain the next edit on it.
+        notifyStaleSiblings(body.stale.filter((s) => !isRescuedFromOfflineQueue(s.id)))
       }
     }
     // F5: surface stale-source pins to the caller so a "source changed" hint can appear.

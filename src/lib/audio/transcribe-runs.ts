@@ -39,6 +39,8 @@
 // And the heartbeat runs only where Web Locks are missing: with them, the
 // lock alone says whether a run is still going.
 
+import { FLUSH_PENDING_EDITS_EVENT } from "@/lib/sync/pending-edits"
+
 const STORAGE_KEY = "aquilla.transcribeRuns.v1"
 const LOCK_PREFIX = "aquilla-transcribe-run:"
 /** How often a running page stamps its record when there are no Web Locks. */
@@ -394,9 +396,16 @@ function makeHandle(id: string, lock: { release: () => void }): TranscribeRunHan
     if (flushTimer !== null) clearTimeout(flushTimer)
     flush()
   }
-  if (typeof window !== "undefined") window.addEventListener("pagehide", onPageHide)
+  // A desktop quit keeps the window visible until the process exits, so it
+  // asks for the same flush (pending-edits.ts).
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", onPageHide)
+    window.addEventListener(FLUSH_PENDING_EDITS_EVENT, onPageHide)
+  }
   const unhook = () => {
-    if (typeof window !== "undefined") window.removeEventListener("pagehide", onPageHide)
+    if (typeof window === "undefined") return
+    window.removeEventListener("pagehide", onPageHide)
+    window.removeEventListener(FLUSH_PENDING_EDITS_EVENT, onPageHide)
   }
   return {
     id,

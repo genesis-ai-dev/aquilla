@@ -32,6 +32,17 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
     #[cfg(target_os = "macos")]
     {
+        // Custom Quit item instead of `PredefinedMenuItem::quit`: muda wires
+        // the predefined item to Cocoa's `terminate:`, which tao does not
+        // intercept — bypassing `shutdown_guard` on Cmd+Q and dropping edits
+        // still in the editor's idle debounce or LiveStore's write hop.
+        let quit = MenuItem::with_id(
+            app,
+            crate::shutdown_guard::QUIT_MENU_ID,
+            format!("Quit {}", app.package_info().name),
+            true,
+            Some("CmdOrCtrl+Q"),
+        )?;
         let app_menu = Submenu::with_items(
             app,
             app.package_info().name.clone(),
@@ -44,7 +55,7 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 &PredefinedMenuItem::hide(app, None)?,
                 &PredefinedMenuItem::hide_others(app, None)?,
                 &PredefinedMenuItem::separator(app)?,
-                &PredefinedMenuItem::quit(app, None)?,
+                &quit,
             ],
         )?;
         menu.remove_at(0)?;

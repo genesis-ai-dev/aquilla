@@ -224,6 +224,27 @@ describe("DenoiseButton", () => {
     expect(steps[0]).toMatchObject({ data: { cellId: "c1", slot: "track-narrator", before: "dn-audio-t.webm", after: "audio-t.webm" } })
   })
 
+  it("a whole take's original is painted as it reads, with its trims and place", async () => {
+    const originalTake = {
+      audioId: "gen-a.wav", url: "frontier-audio://gen-a.wav", slot: "generatedVoice", mimeType: null, voiceId: "v1",
+      referenceAudioId: null, durationMs: 9000, trimStartMs: 3000, trimEndMs: 5000, targetOffsetMs: 200,
+    }
+    render(
+      <DenoiseButton
+        {...base}
+        selectedAudioId="dn-gen-a.wav"
+        selectedUrl="frontier-audio://dn-gen-a.wav"
+        referenceAudioId="gen-a.wav"
+        originalUrl="frontier-audio://gen-a.wav"
+        originalDurationMs={9000}
+        originalTake={originalTake as never}
+        source={{ slot: "generatedVoice", voiceId: "v1" }}
+      />,
+    )
+    fireEvent.click(screen.getByText("Revert"))
+    await waitFor(() => expect(inject).toHaveBeenCalledWith("f1", "c1", originalTake, expect.anything()))
+  })
+
   it("a refused revert records nothing", async () => {
     emitSelect.mockRejectedValueOnce(new Error("offline"))
     render(

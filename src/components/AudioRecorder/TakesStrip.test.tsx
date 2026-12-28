@@ -623,6 +623,28 @@ describe("TakesStrip — generated (TTS) takes (round 8c)", () => {
       source: expect.objectContaining({ slot: "generatedVoice", voiceId: "v1" }),
     }))
   })
+
+  it("Undo of cleaning an AI voice kept under a recording chooses that voice again in its own slot", async () => {
+    denoiseTake.mockClear()
+    render(
+      <TakesStrip
+        {...common}
+        takes={[namedTake("audio-c1-1-t.webm", "Take 1"), genTake("audio-c1-2-g.wav", 3000, "Take 2")]}
+        selectedAudioId="audio-c1-1-t.webm"
+        selectedGeneratedAudioId="audio-c1-2-g.wav"
+      />,
+    )
+    for (const n of [0, 1]) {
+      await waitFor(() => expect(screen.getAllByRole("button", { name: /Remove noise/ })[n]).toBeEnabled())
+      fireEvent.click(screen.getAllByRole("button", { name: /Remove noise/ })[n])
+      await waitFor(() => expect(denoiseTake).toHaveBeenCalledTimes(n + 1))
+    }
+    const before = Object.fromEntries(denoiseTake.mock.calls.map(([a]) => {
+      const call = a as { sourceAudioId: string; history: { selectedBefore: string | null } }
+      return [call.sourceAudioId, call.history.selectedBefore]
+    }))
+    expect(before).toEqual({ "audio-c1-1-t.webm": "audio-c1-1-t.webm", "audio-c1-2-g.wav": "audio-c1-2-g.wav" })
+  })
 })
 
 // AQU-646: a recording is target content, so its removal has to be able to take

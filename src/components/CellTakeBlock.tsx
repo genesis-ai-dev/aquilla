@@ -270,11 +270,12 @@ function CellTakeBlockView({
   // TakeWaveform applies it to the player; this block used to play the whole
   // file (an untrimmed take, and on a source section the entire reading).
   const piecesWindow = useMemo(() => (split ? piecesWindowSec(split) : null), [split])
-  // A cleaned split take's original, for Revert to paint at once.
-  const originalId = split?.[0]?.referenceAudioId ?? null
+  // A cleaned take's original, for Revert to paint at once.
+  const originalId = (split ? split[0].referenceAudioId : attachment?.referenceAudioId) ?? null
   const originalAtt = originalId ? owner.attachments?.[originalId] : undefined
-  const originalTake = originalId && originalAtt && split
-    ? attachmentOutFrom(originalId, originalAtt, originalAtt.slot ?? split[0].slot)
+  const originalTake = originalId && originalAtt
+    ? attachmentOutFrom(originalId, originalAtt, originalAtt.slot ?? split?.[0].slot ?? attachment?.slot
+      ?? (isGeneratedTake(owner, selectedAudioId, attachment) ? GENERATED_VOICE_SLOT : "recording"))
     : null
   const kept: KeptWindow = piecesWindow
     ? { start: piecesWindow.start, end: piecesWindow.end, kind: "trim" }

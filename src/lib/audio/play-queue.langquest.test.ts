@@ -29,7 +29,7 @@ vi.mock("./bytes-cache", () => ({
   audioCachePut: async () => {},
 }))
 
-import { getQueueProgress, getQueueState, setQueueAudibility, setQueueTimingMode, startQueue, startQueueAtTime, stopQueue, useQueueCellPlayhead, type PlayContext } from "./play-queue"
+import { getQueueProgress, getQueueState, setQueueAudibility, setQueueTimingMode, startQueue, startQueueAtTime, stopQueue, useQueueWordTime, type PlayContext } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
 import { langquestAudioId } from "@/lib/langquest/plan"
 import { advanceQueueAudioClock, heardQueueSources, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
@@ -137,9 +137,38 @@ describe("following the recordings, a LangQuest version", () => {
     // The version second: the programme's clock is 2 s ahead of its own.
     startQueueAtTime(ctx([next, version]), 2 + 1.2)
     await heard("mm")
-    const { result } = renderHook(() => useQueueCellPlayhead(version.id))
+    const { result } = renderHook(() => useQueueWordTime(version))
     expect(getQueueProgress().currentTime).toBeGreaterThan(3)
     expect(result.current).toBeGreaterThan(1.1)
     expect(result.current).toBeLessThan(1.6)
+  })
+
+  it("tells the word highlight where an ordinary take is, on any line, by its own recording", async () => {
+    const [, first] = book()
+    const line = (id: string, atts: Record<string, object>) => {
+      const [main] = Object.keys(atts)
+      return {
+        id, fileId: "f1", original: "more", translated: "", medium: "text", selectedAudioId: main,
+        attachments: Object.fromEntries(Object.entries(atts).map(([a, more]) => [a, { type: "audio", url: `frontier-audio://${main}`, slot: "recording", durationMs: 4000, ...more }])),
+      } as unknown as CellData
+    }
+    lengths.set("trim", 4)
+    lengths.set("cut", 4)
+    // Heard from 1 s in; and cut in two with the middle second taken out.
+    const trimmed = line("trim", { "audio-trim-1700000000-main.wav": { trimStartMs: 1000, trimEndMs: 3000 } })
+    const cut = line("cut", { "audio-cut-1700000000-a.wav": { trimEndMs: 1000 }, "audio-cut-1700000001-b.wav": { trimStartMs: 2000, pieceOf: "audio-cut-1700000000-a.wav" } })
+    const wordTimeAt = async (cell: CellData, sec: number) => {
+      const { result, unmount } = renderHook(() => useQueueWordTime(cell))
+      startQueueAtTime(ctx([first, trimmed, cut]), sec)
+      await vi.waitFor(() => expect(result.current).not.toBeNull())
+      const at = result.current!
+      unmount()
+      stopQueue()
+      return at
+    }
+    expect(Math.abs((await wordTimeAt(first, 0.6)) - 0.6)).toBeLessThan(0.2)
+    expect(Math.abs((await wordTimeAt(trimmed, 2 + 0.6)) - 1.6)).toBeLessThan(0.2)
+    expect(Math.abs((await wordTimeAt(cut, 4 + 0.5)) - 0.5)).toBeLessThan(0.2)
+    expect(Math.abs((await wordTimeAt(cut, 4 + 1.5)) - 2.5)).toBeLessThan(0.2)
   })
 })

@@ -191,7 +191,7 @@ import { CastGutterVoice } from "@/components/voice/CastGutterVoice"
 import { CellLabelField } from "@/components/CellLabelField"
 import { canEditCellLabel } from "@/lib/cell-label-gate"
 import { projectTargetLaneLanguages, showVoiceLanguageBadge } from "@/lib/audio/inworld-voices"
-import { queueClockIsFileTime, useIsQueueCurrentCell, useQueueCellPlayhead, useQueueCurrentCellId } from "@/lib/audio/play-queue"
+import { useIsQueueCurrentCell, useQueueCurrentCellId, useQueueWordTime } from "@/lib/audio/play-queue"
 import { useVideoClockPlaying, useVideoSoundingCellId } from "@/lib/timeline/video-clock"
 import { useRailIdleHide } from "@/hooks/useRailIdleHide"
 import {
@@ -8705,14 +8705,8 @@ function EditorRow({
     [targetHasRichFormatting, visibleTranslated],
   )
   // Play All sounds a queue element, not this row's player. While it is on
-  // this line, follow that clock. A take's clock already matches word timings;
-  // a shared source clip reports file time, so subtract the section start.
-  const queuePlayhead = useQueueCellPlayhead(cell.id)
-  const queueWordTime = queuePlayhead == null
-    ? null
-    : queueClockIsFileTime(cell) && typeof cell.startTime === "number" && Number.isFinite(cell.startTime)
-      ? queuePlayhead - cell.startTime
-      : queuePlayhead
+  // this line, follow it, on the clock the words are timed on.
+  const queueWordTime = useQueueWordTime(cell)
   const highlightTime = audioController.isPlaying
     ? audioController.currentTime
     : generatedVoiceController.isPlaying

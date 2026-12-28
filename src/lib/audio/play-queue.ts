@@ -11,7 +11,7 @@ import { activeTargetForCell, missingTakeKey, resolveTargetAudio, resolveTargetP
 import { isDefaultTrackSlot, RECORDING_SLOT, slotAudible, sourceHeard } from "@/lib/timeline/track-slots"
 import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
 import { effectiveAttachmentDurationMs, targetChipGeom, targetDueSec } from "@/lib/timeline/lane-timing"
-import { filmIsBehindSlot, filmOverRun, playedProgramme, slotAtProgrammeSec, whatSlotPlays, type ProgrammeTrackOptions, type Programme, type ProgrammeFilm, type ProgrammePiece, type ProgrammeSlot } from "@/lib/timeline/programme"
+import { filmIsBehindSlot, filmOverRun, playedProgramme, slotAtProgrammeSec, slotPieces, whatSlotPlays, type ProgrammeTrackOptions, type Programme, type ProgrammeFilm, type ProgrammePiece, type ProgrammeSlot } from "@/lib/timeline/programme"
 import { buildLayerSchedule, layerIndexAfter, layersDueAt, layersSoundIn, lineTailAt, NO_LAYERS, type LayerSchedule, type ProgLayerRef } from "./play-queue-layers"
 import type { AudioTimingMode } from "@/lib/parsers/types"
 import { audioSyncTokenFetcherForSession } from "./sync-token-fetcher"
@@ -158,35 +158,46 @@ function subscribeClock(listener: () => void): () => void {
   return () => { unsubState(); unsubProgress() }
 }
 
-/** Clip seconds while Play All is sounding this cell, otherwise null.
- *  Other rows keep a stable null so the transport tick does not repaint them. */
-export function useQueueCellPlayhead(cellId: string | undefined): number | null {
+/** Where Play is on this line, on the clock its words are timed on: its own
+ *  recording's, from the section's start for a shared source clip. Null while
+ *  Play is not sounding this line: other rows keep a stable null, so the
+ *  transport tick does not repaint them. */
+export function useQueueWordTime(cell: CellData | undefined): number | null {
   return useSyncExternalStore(
     subscribeClock,
     () => {
-      if (!cellId || state.kind !== "playing" || state.cellId !== cellId) return null
+      if (!cell || state.kind !== "playing" || state.cellId !== cell.id) return null
       // AQU-2253 (review, Nov 9): over a linked film's tail no line is sounding.
       if (progress.filmTail) return null
-      return cardTakeSec(cellId, progress.currentTime)
+      const sec = progress.currentTime
+      const lineSec = queueClockIsFileTime(cell) && typeof cell.startTime === "number" && Number.isFinite(cell.startTime) ? cell.startTime : 0
+      const slot = timingMode === "audioFirst" ? programme?.byCellId.get(cell.id) : undefined
+      return slot ? programmeWordSec(slot, sec - slot.startSec, lineSec) : sec - lineSec
     },
     () => null,
   )
 }
 
-/** AQU-2266: programme second `sec` on the clock of line `cellId`'s take, when
- *  that take is several recordings (take-parts.ts), whose words are timed in
- *  each; -1 between two of them. Any other line: `sec` as it is. */
-function cardTakeSec(cellId: string, sec: number): number {
-  const slot = timingMode === "audioFirst" ? programme?.byCellId.get(cellId) : undefined
-  if (!slot?.ownPieces) return sec
+/**
+ * AQU-2266: `into` seconds into a line, on the clock its words are timed on.
+ * Following the recordings the queue's clock runs over the whole file, so it
+ * read right on the first line alone. A take in several recordings
+ * (take-parts.ts) is timed on the take's own clock, its pieces end to end; -1
+ * where nothing of the line's own is said (a pause, between two pieces).
+ */
+function programmeWordSec(slot: ProgrammeSlot, into: number, sectionStartSec: number): number {
+  const win = slot.targetWindow
+  if (!win) return slot.sourceWindow && into < slot.sourceLenSec ? slot.sourceWindow.start + into - sectionStartSec : -1
+  const pieces = slotPieces(slot) ?? [{ ...win, atSec: slot.targetLeadSec ?? 0 }]
   let before = 0
-  for (const p of slot.ownPieces) {
-    const into = sec - slot.startSec - p.atSec
-    if (into < 0) return -1
-    if (into < p.end - p.start) return before + into
+  let at = -1
+  for (const p of pieces) {
+    const heard = into - p.atSec
+    // Where one lies over another, the later one.
+    if (heard >= 0 && heard < p.end - p.start) at = (slot.ownPieces ? before : p.start) + heard
     before += p.end - p.start
   }
-  return -1
+  return at
 }
 
 /** What the transport is doing on this cell, or null when it is on another
@@ -204,7 +215,7 @@ export function useQueueCellKind(cellId: string | undefined): "playing" | "loadi
 }
 
 /** Clip seconds where the transport is on this cell — playing, opening it, or
- *  paused there — otherwise null. Unlike useQueueCellPlayhead it holds the
+ *  paused there — otherwise null. Unlike useQueueWordTime it holds the
  *  place while paused, which is what the Audio view's card draws. */
 export function useQueueCellPosition(cellId: string | undefined): number | null {
   return useSyncExternalStore(

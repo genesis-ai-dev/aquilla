@@ -325,7 +325,9 @@ describe("the bulk audio actions leave hidden lines out (review, finding 3)", ()
     has("const batchAudioCells = useMemo(() => withoutHiddenLines(batchAudioCellsAll), [batchAudioCellsAll])")
     has("resolveSynthTargets(textViewAudioCells, cueLinkArgs)")
     has(": withoutHiddenLines(linesWithRecordings(readAtVersion(cellStoreVersion, getActiveCells), workspaceAudioByCellId, audioValidationByCellId)),")
-    has("const holders = audioCueCells ?? batchAudioCells")
+    // AQU-2523: the two counts, each in its own memo.
+    has("for (const c of audioCueCells ?? batchAudioCells) if (needsTranscription(c, queuedTranscripts)) untranscribed++")
+    has("const plan = planChangeVoiceAll(audioCueCells ?? batchAudioCells, tts.laneSettings)")
     has("return planChangeVoiceAll(audioCueCells ?? batchAudioCells, tts.laneSettings)")
   })
 

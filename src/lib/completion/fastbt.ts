@@ -1,16 +1,30 @@
 import type { BtSeed, RankedReading, TrainPair } from "fast-backtranslation"
 import type { GlossReading } from "./gloss-record"
 
+export interface FastBtOption {
+  positions: number[]
+  output: string
+  support: number
+}
+
+export interface FastBtWord {
+  input: string
+  positions: number[]
+  selected: string
+  /** FastBT's relative support for this choice. Absent for abstentions. */
+  support: number | null
+  alternatives: FastBtOption[]
+}
+
 export interface FastBtReading {
   text: string
-  words: { input: string; selected: string; alternatives: string[] }[]
-  phrases: {
+  words: FastBtWord[]
+  phrases: (FastBtOption & {
     input: string
-    output: string
     pairedRows: number
     inputRows: number
     state: RankedReading["state"]
-  }[]
+  })[]
   semantic: string
   sentences: string[]
 }

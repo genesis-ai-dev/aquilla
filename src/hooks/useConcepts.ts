@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { fetchConcepts } from "@/lib/sync/concepts-read"
 import { subscribeAppliedEvents } from "@/lib/sync/outbox-flush"
 import type { Concept } from "@/lib/terminology/types"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface UseConceptsOptions {
   projectId: string | null
@@ -110,7 +111,7 @@ export function useConcepts(opts: UseConceptsOptions): UseConcepts {
         setError(null)
       })
     } catch (e) {
-      settle(() => setError(e instanceof Error ? e.message : String(e)))
+      settle(() => setError(errorText(e)))
     } finally {
       settle(() => setLoading(false))
     }

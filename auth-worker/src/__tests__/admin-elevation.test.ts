@@ -182,6 +182,21 @@ describe("step-up elevation flow", () => {
     }
     expect(sawRateLimited).toBe(true)
   })
+
+  it("holds the cap before the failures have been written", async () => {
+    // [Pen test] Auth & session (2026-12-28): the failure rows are written
+    // only after the scrypt compare, so guesses sent together all read a
+    // count without each other in it. Removing the rows stands in for that:
+    // the attempt counter, charged before the compare, still refuses.
+    await seedUser(7, "root")
+    const jwt = await jwtFor("root")
+    await requestCode(jwt)
+    for (let i = 0; i < 10; i++) expect((await verifyCode(jwt, "111111")).status).toBe(400)
+    await env.AQUILLA_PG.prepare(
+      "DELETE FROM auth_rate_limit_events WHERE kind IN ('admin_elevation_verify','second_factor_code')",
+    ).run()
+    expect((await verifyCode(jwt, "111111")).status).toBe(429)
+  })
 })
 
 // [Pen test] Auth & session (2026-12-07): ten wrong codes per fifteen minutes
@@ -198,10 +213,18 @@ describe("day-long cap on wrong emailed codes", () => {
         await env.AQUILLA_PG.prepare(
           "UPDATE auth_rate_limit_events SET created_at=now()-interval '20 minutes' WHERE kind='admin_elevation_verify'",
         ).run()
+      // The atomic attempt counter's window passes with it.
+      if (i % 5 === 0)
+        await env.AQUILLA_PG.prepare(
+          "DELETE FROM rate_limit_counters WHERE kind='admin_elevation_verify_attempt'",
+        ).run()
       expect((await verifyCode(jwt, wrong)).status).toBe(400)
     }
     await env.AQUILLA_PG.prepare(
       "UPDATE auth_rate_limit_events SET created_at=now()-interval '20 minutes' WHERE kind='admin_elevation_verify'",
+    ).run()
+    await env.AQUILLA_PG.prepare(
+      "DELETE FROM rate_limit_counters WHERE kind='admin_elevation_verify_attempt'",
     ).run()
     const right = await verifyCode(jwt, devCode)
     expect(right.status).toBe(429)

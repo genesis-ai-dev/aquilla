@@ -14,6 +14,8 @@ import {
 import { assertImportCellsWithinSizeLimit } from "./cell-size"
 import { createMediaCueSpecs, type MediaTextSource } from "./media-cues"
 import { normalizeTranslatableStrings, summarizeNormalizedImport } from "./normalized-manifest"
+import { LocalizedError } from "../errors/localized-error"
+import { t } from "../i18n/standalone"
 
 const CAPTION_FORMATS = ["vtt", "srt", "sbv"] as const
 type CaptionFormat = typeof CAPTION_FORMATS[number]
@@ -28,7 +30,7 @@ function isCaptionFormat(format: SourceArtifactFormat): format is CaptionFormat 
 /** The caption format of the artifact the person chose, or the refusal the
  *  dialog shows for anything else. */
 function captionFormatOf(format: SourceArtifactFormat): CaptionFormat {
-  if (!isCaptionFormat(format)) throw new Error("Choose a VTT, SRT or SBV caption file.")
+  if (!isCaptionFormat(format)) throw new LocalizedError(t("importExport.errors.captionFileNeeded"))
   return format
 }
 
@@ -93,8 +95,8 @@ export interface ImportTimelineTextTrackArgs {
  * Align script's track (AQU-1480). Keeps publication identity across user
  * retries and concurrent confirmations. */
 export function createTimelineTextTrackImporter(args: ImportTimelineTextTrackArgs) {
-  if (!args.name.trim() || args.name.length > 120) throw new Error("Enter a track name.")
-  if (args.overwrite && !args.trackId) throw new Error("Choose the track to overwrite.")
+  if (!args.name.trim() || args.name.length > 120) throw new LocalizedError(t("importExport.errors.trackNameNeeded"))
+  if (args.overwrite && !args.trackId) throw new LocalizedError(t("importExport.errors.trackNeeded"))
   const specs = createMediaCueSpecs(args.source.cues, args.durationMs)
   const fileId = uuidv7()
   const trackId = args.trackId ?? uuidv7()

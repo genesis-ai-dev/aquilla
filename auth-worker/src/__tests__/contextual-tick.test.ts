@@ -12,6 +12,7 @@
 // mock ↔ node-parser contract the e2e stack depends on.
 
 import { env } from "cloudflare:test"
+import { createDoc } from "../../../db/shared/knowledge"
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import {
   createRun,
@@ -864,5 +865,24 @@ describe("runOneTick — lane language in the draft prompt", () => {
     expect(draft?.system).toContain("into Spanish")
     expect(draft?.system).not.toContain(laneId)
     expect(draft?.system).not.toContain("Swahili")
+  })
+})
+
+// AQU-2022: Autopilot drafts read uploaded documents like every other path.
+describe("runOneTick — uploaded documents", () => {
+  it.each([[true], [false]])("quotes a matching document to the performer only when the setting is on (%s)", async (enabled) => {
+    await db.prepare("INSERT INTO projects (id, name, created_by) VALUES (?, 'Tick', 1)").bind(PROJECT).run()
+    await seedFile()
+    await db.prepare("INSERT INTO project_settings (project_id, settings, version, updated_by) VALUES (?, ?, 1, 1)")
+      .bind(PROJECT, JSON.stringify({ knowledgeBaseEnabled: enabled })).run()
+    await createDoc(db, {
+      id: "12121212-1212-1212-1212-121212121212", scope: { projectId: PROJECT }, name: "logos.md",
+      contentType: "text/markdown", sizeBytes: 1, sha256: "x", r2Key: "kb/x", extractedText: "Logos: render word as Palabra.", createdBy: "u",
+    })
+    const run = await startRun()
+    await runOneTick({ db, runId: run.id, llm: llm() })
+    const performer = captured.filter((c) => c.system.includes("You are the PERFORMER"))
+    expect(performer.length).toBeGreaterThan(0)
+    for (const call of performer) expect(call.system.includes('From "logos.md"')).toBe(enabled)
   })
 })

@@ -209,6 +209,9 @@ export function MentionTextarea({
         aria-multiline="true"
         contentEditable
         suppressContentEditableWarning
+        // Not while empty: "auto" with no text is left to right, and the hint
+        // is in the interface language.
+        dir={value ? "auto" : undefined}
         data-empty={value.length === 0 ? "true" : "false"}
         // The empty hint is a real placeholder attribute. Div typings omit it.
         {...{ placeholder } as React.HTMLAttributes<HTMLDivElement>}

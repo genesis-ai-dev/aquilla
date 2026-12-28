@@ -194,10 +194,6 @@ export function sameSetting(
   return JSON.stringify(left[key]) === JSON.stringify(right[key])
 }
 
-export function copiedSettingsKeys(): string[] {
-  return INHERIT_FIELD_IDS.flatMap((id) => [...INHERIT_FIELD_KEYS[id]])
-}
-
 /**
  * The downstream blob after an upstream save, or null when nothing this
  * downstream still receives actually changed. The downstream's own

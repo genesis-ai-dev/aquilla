@@ -16,13 +16,11 @@
 // `mediaOverLimitMessage` first, before anything is measured or uploaded.
 
 import { formatByteLimit } from "@/lib/i18n/format"
-import { normalizeLocale } from "@/lib/i18n/locales"
-import { t } from "@/lib/i18n/standalone"
-import { readStoredLocale } from "@/lib/i18n/store"
+import { activeLocale, t } from "@/lib/i18n/standalone"
 import { MAX_AUDIO_OBJECT_BYTES } from "./upload"
 
 export function mediaFileTooLargeMessage(fileName: string): string {
-  const locale = normalizeLocale(readStoredLocale())
+  const locale = activeLocale()
   return t("importExport.errors.mediaFileTooLarge", {
     fileName, limit: formatByteLimit(MAX_AUDIO_OBJECT_BYTES, locale),
   })

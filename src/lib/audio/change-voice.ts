@@ -30,6 +30,7 @@ import { keptTakePlace, placeNewTake, placedFields } from "./new-take-place"
 import { audioCachePutBlob } from "./bytes-cache"
 import { audioSyncTokenFetcherForSession } from "./sync-token-fetcher"
 import { setTtsStatus, ttsStatusKey } from "./tts"
+import { SIGN_IN_TO_CHANGE_VOICE } from "./tts-engine-error"
 import { fetchCellAudio, audioIdSeededWith, parseFrontierAudioUrl } from "./upload"
 import { newPieceAudioId } from "./cut-take"
 import { convertToLibraryVoice, type ConvertToLibraryVoiceResult } from "./voice-clone"
@@ -264,7 +265,7 @@ export interface ChangeVoiceResult {
 /** Convert, attach and select. Throws on failure; see `changeCellVoice`. */
 export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeVoiceResult> {
   const { projectId, cell, voice, session, author } = args
-  if (!session?.jwt) throw new Error("Not signed in — sign in again to change the voice.")
+  if (!session?.jwt) throw new Error(SIGN_IN_TO_CHANGE_VOICE)
   const take = changeVoiceSourceTake(cell, args.audioId)
   if (!take) throw new Error("This line has no take to change.")
   const elevenLabs = isElevenLabsVoice(voice) ? voice.elevenLabs : undefined

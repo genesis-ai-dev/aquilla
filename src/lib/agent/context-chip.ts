@@ -9,6 +9,8 @@
  * read-only SQL tool keyed by file_id/cell_id. No protocol/server change.
  */
 
+import { sliceGraphemes } from "../text/graphemes"
+
 export interface ContextChip {
   chipId: string
   fileId: string
@@ -41,7 +43,7 @@ export function chipLabel(chip: Pick<ContextChip, "selection" | "canonicalRef">)
   let label = words.slice(0, LABEL_WORDS).join(" ")
   let cut = words.length > LABEL_WORDS
   if (label.length > LABEL_CHARS) {
-    label = label.slice(0, LABEL_CHARS).trimEnd()
+    label = sliceGraphemes(label, LABEL_CHARS).trimEnd()
     cut = true
   }
   return cut ? `${label}…` : label
@@ -49,7 +51,7 @@ export function chipLabel(chip: Pick<ContextChip, "selection" | "canonicalRef">)
 
 function capPreview(selection: string): string {
   const s = selection.replace(/\s+/g, " ").trim()
-  return s.length <= PREVIEW_MAX ? s : s.slice(0, PREVIEW_MAX) + "…"
+  return s.length <= PREVIEW_MAX ? s : sliceGraphemes(s, PREVIEW_MAX) + "…"
 }
 
 export function buildSourceChip(input: {

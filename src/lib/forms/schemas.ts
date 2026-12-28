@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { MessageKey } from "@/lib/i18n/messages/en"
 import { t } from "@/lib/i18n/standalone"
 
 /**
@@ -9,15 +10,15 @@ import { t } from "@/lib/i18n/standalone"
  * resulting field error after a re-submit (empty source/name fields then
  * look valid while sibling superRefine errors still show).
  *
- * `requiredString(label)` itself is typically called at module scope
- * (`const schema = z.object({ name: requiredString("Team name") })`), so the
- * error text must NOT be resolved eagerly there — `error` accepts a function
+ * It takes the KEY of the field's label, not its text: it is typically called
+ * at module scope (`z.object({ name: requiredString("org.teamForm.nameLabel") })`),
+ * so nothing may be resolved eagerly there — `error` accepts a function
  * (zod v4), evaluated lazily on each validation run, so the standalone `t()`
  * call happens at validation time and reflects the locale active then.
  */
-export const requiredString = (label: string) =>
+export const requiredString = (labelKey: MessageKey) =>
   z.string().refine((val) => val.trim().length > 0, {
-    error: () => t("workspace.forms.requiredField", { label }),
+    error: () => t("workspace.forms.requiredField", { label: t(labelKey) }),
   })
 
 export const optionalString = z.string()

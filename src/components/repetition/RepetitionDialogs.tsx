@@ -159,7 +159,7 @@ function ConflictDialog({
             {t("editor.repetition.conflictBody", { count: prompt.targetCount })}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <blockquote className="line-clamp-3 border-l-2 pl-3 text-sm text-muted-foreground">
+        <blockquote className="line-clamp-3 border-s-2 ps-3 text-sm text-muted-foreground">
           {prompt.source}
         </blockquote>
         <RadioGroup value={pick} onValueChange={(value) => setPick(String(value))} className="gap-1">

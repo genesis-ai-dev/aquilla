@@ -2,6 +2,7 @@ import { CellIssueLines } from "@/components/cell/CellIssueLines"
 import type { CellHealthBreakdown } from "@/lib/health/fastiso-mapping"
 import type { HealthRibbonPoint } from "@/lib/health/health-ribbon"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { cn } from "@/lib/utils"
 
 interface CellHealthTabProps {
@@ -34,13 +35,14 @@ function SubScoreCard({
   score: number
   help: string
 }) {
+  const format = useFormat()
   const clamped = Math.max(0, Math.min(100, Math.round(score)))
   return (
     <div className="space-y-1.5 rounded-md border border-border/60 bg-muted/30 p-2.5">
       <div className="flex items-baseline justify-between gap-2">
         <span className="font-medium text-foreground">{label}</span>
         <span className={cn("font-semibold tabular-nums", scoreTextColor(clamped))}>
-          {clamped}%
+          {format.percent(clamped / 100)}
         </span>
       </div>
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
@@ -63,6 +65,7 @@ export function CellHealthTab({
   breakdown,
 }: CellHealthTabProps) {
   const t = useT()
+  const format = useFormat()
 
   if (point.stage === "validated") {
     return (
@@ -96,14 +99,14 @@ export function CellHealthTab({
           <p>
             {t("agentWorkspace.cellEstimate")}{" "}
             <span className="font-medium tabular-nums text-foreground">
-              {Math.round(healthValue)}%
+              {format.percent(Math.round(healthValue) / 100)}
             </span>
             {smoothedHealthValue !== undefined && Math.round(smoothedHealthValue) !== Math.round(healthValue) && (
               <>
                 {" "}
                 {t("agentWorkspace.localTrend")}{" "}
                 <span className="font-medium tabular-nums text-foreground">
-                  {Math.round(smoothedHealthValue)}%
+                  {format.percent(Math.round(smoothedHealthValue) / 100)}
                 </span>
               </>
             )}
@@ -167,14 +170,14 @@ export function CellHealthTab({
       <p>
         {t("agentWorkspace.sourceEvidence")}{" "}
         <span className="font-medium tabular-nums text-foreground">
-          {Math.round(healthValue)}%
+          {format.percent(Math.round(healthValue) / 100)}
         </span>
         {smoothedHealthValue !== undefined && Math.round(smoothedHealthValue) !== Math.round(healthValue) && (
           <>
             {" "}
             {t("agentWorkspace.localTrend")}{" "}
             <span className="font-medium tabular-nums text-foreground">
-              {Math.round(smoothedHealthValue)}%
+              {format.percent(Math.round(smoothedHealthValue) / 100)}
             </span>
           </>
         )}

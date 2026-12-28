@@ -4,6 +4,7 @@ import { effectiveSourceText } from "@/lib/cell-text"
 import { complete } from "@/lib/completion/completion-service"
 import type { CompletionSettings, TranslationRule } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { t } from "@/lib/i18n/standalone"
 import {
   findOldOrthography,
@@ -298,9 +299,9 @@ function buildBatchUserMessage(rule: TranslationRule, breaking: CellData[], pass
   const fmt = (cs: CellData[]) =>
     cs.map((c, i) => `${i + 1}. Source: "${effectiveSourceText(c)}"\n   Target: "${c.translated}"`).join("\n\n") || "(none)"
   return [
-    `Rule name: ${rule.name}`,
+    `Rule name: ${stripBidiIsolates(rule.name)}`,
     `Severity: ${rule.severity}`,
-    `Description: ${rule.description || "(none)"}`,
+    `Description: ${stripBidiIsolates(rule.description || "(none)")}`,
     `Check: ${describeCheck(rule)}`,
     ``,
     `Cells FOLLOWING the rule:`,
@@ -318,8 +319,8 @@ function buildPerCellUserMessage(rule: TranslationRule, breaking: CellData[]): s
     .map((c) => `- cellId: ${c.id}\n  source: "${effectiveSourceText(c)}"\n  translated: "${c.translated}"`)
     .join("\n")
   return [
-    `Rule name: ${rule.name}`,
-    `Description: ${rule.description || "(none)"}`,
+    `Rule name: ${stripBidiIsolates(rule.name)}`,
+    `Description: ${stripBidiIsolates(rule.description || "(none)")}`,
     `Check: ${describeCheck(rule)}`,
     ``,
     `Cells to fix:`,

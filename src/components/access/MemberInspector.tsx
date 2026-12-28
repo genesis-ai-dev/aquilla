@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button"
 import { formatScopePath, scopePathKey, viaTeamName } from "@/lib/access/scope-path"
 import type { AccessChainEntry, MemberAccess, ScopePath, ScopeType } from "@/lib/access/types"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { formatDate } from "@/lib/i18n/format"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 
 import { UserChip } from "@/components/UserChip"
@@ -43,7 +44,7 @@ export function MemberInspector({
   const { t, locale } = useI18n()
   const fmtDate = (iso: string) => {
     const d = new Date(iso)
-    return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(locale, { month: "short", day: "numeric" })
+    return Number.isNaN(d.getTime()) ? iso : formatDate(d, locale, { month: "short", day: "numeric" })
   }
   const meta = (e: AccessChainEntry) =>
     [originLabel(t, e.origin), e.grantedAt ? fmtDate(e.grantedAt) : null].filter(Boolean).join(", ")

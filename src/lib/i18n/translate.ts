@@ -4,7 +4,9 @@
  * `translate` resolves a key against a locale catalog and falls back to the
  * English base when the catalog omits it, so an untranslated key renders real
  * English text — never a raw key (AQU-511 acceptance criterion). `{name}`
- * placeholders are filled from `vars`; unknown placeholders are left intact.
+ * placeholders are filled from `vars`; unknown placeholders are left intact. In
+ * a right-to-left locale each value is bidi isolated (`./bidi`), so text that
+ * leaves the screen needs `stripBidiIsolates`.
  *
  * Count-governed keys (`plural({ one, other, … })` in the base catalog) resolve
  * through `Intl.PluralRules` for `locale`, which is why `translate` takes a
@@ -13,16 +15,17 @@
  * `plurals.ts` for the fallback chain.
  */
 
+import { isolateFor } from "./bidi"
 import { en, type Catalog, type MessageKey } from "./messages/en"
 import { DEFAULT_LOCALE } from "./locales"
 import { isPluralMessage, selectPluralForm } from "./plurals"
 
 export type TVars = Record<string, string | number>
 
-export function interpolate(template: string, vars?: TVars): string {
+export function interpolate(template: string, vars?: TVars, locale: string = DEFAULT_LOCALE): string {
   if (!vars) return template
   return template.replace(/\{(\w+)\}/g, (match, name: string) =>
-    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match,
+    Object.prototype.hasOwnProperty.call(vars, name) ? isolateFor(locale, vars[name]) : match,
   )
 }
 
@@ -68,5 +71,5 @@ export function translate(
   vars?: TVars,
   locale: string = DEFAULT_LOCALE,
 ): string {
-  return interpolate(selectTemplate(catalog, key, vars, locale), vars)
+  return interpolate(selectTemplate(catalog, key, vars, locale), vars, locale)
 }

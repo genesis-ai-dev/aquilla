@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { Eye, EyeOff } from "lucide-react"
+import { useT } from "@/lib/i18n/I18nProvider"
 import {
   InputGroup,
   InputGroupAddon,
@@ -19,12 +20,16 @@ export function RevealableInput({
   ...props
 }: RevealableInputProps) {
   const [visible, setVisible] = useState(false)
-  const noun = revealKind === "key" ? "key" : "password"
+  const t = useT()
+  const toggleLabel = revealKind === "key"
+    ? t(visible ? "common.hideKeyAria" : "common.showKeyAria")
+    : t(visible ? "common.hidePasswordAria" : "common.showPasswordAria")
 
   return (
     <InputGroup className={className}>
       <InputGroupInput
         type={visible ? "text" : "password"}
+        dir={revealKind === "key" ? "ltr" : undefined}
         disabled={disabled}
         {...props}
       />
@@ -34,7 +39,7 @@ export function RevealableInput({
           size="icon-sm"
           variant="ghost"
           onClick={() => setVisible((v) => !v)}
-          aria-label={visible ? `Hide ${noun}` : `Show ${noun}`}
+          aria-label={toggleLabel}
           disabled={disabled}
         >
           {visible ? <EyeOff /> : <Eye />}

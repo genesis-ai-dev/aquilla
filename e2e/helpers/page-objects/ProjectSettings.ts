@@ -23,6 +23,8 @@ export class ProjectSettings {
     await expect(toggle).toBeVisible({ timeout: 30000 })
     await toggle.click()
     await expect(page.getByRole("radio", { name: "Entire Bible" })).toBeChecked()
+    // The journey publishes text nobody has approved.
+    await page.getByRole("checkbox", { name: "Approved verses only" }).uncheck()
     await page.getByLabel("Bible name", { exact: true }).fill(name)
     await page.getByRole("button", { name: "Publish", exact: true }).click()
     const link = page.getByLabel("Seed Bible link for " + name)

@@ -542,6 +542,10 @@ export interface EventPayloads {
      * why (unlike `ai_draft`) the caller may set it.
      */
     imported_origin?: ImportedOriginProvenance
+    /** Server-minted by the Agent API's SplitCell: an agent moved these words,
+     *  but a person wrote or approved them. Ignored without the server's agent
+     *  provenance stamp (external/event-origin.ts `carriesHumanText`). */
+    human_text?: true
     harmonize_origin?: {
       /** Stable id of the built-in check or custom rule that drove the sweep. */
       rule_or_check_id: string

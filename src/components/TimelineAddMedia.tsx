@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { detectFileType, isMediaFileType } from "@/lib/parsers/types"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 /** Same audio/video extensions the Import dialog accepts. */
 const MEDIA_FILE_ACCEPT = ".mp3,.wav,.m4a,.aac,.flac,.ogg,.oga,.opus,.mp4,.m4v,.mov,.webm,.mkv"
@@ -32,7 +33,7 @@ export function TimelineAddMedia({ onAttachFile, onAttachUrl }: TimelineAddMedia
   const attachFile = async (file: File) => {
     const type = detectFileType(file.name)
     if (!type || !isMediaFileType(type)) {
-      setError(`"${file.name}" isn't a supported audio/video format.`)
+      setError(t("workspace.timelineAddMedia.unsupportedFormat", { name: file.name }))
       return
     }
     setBusy("file")
@@ -40,7 +41,7 @@ export function TimelineAddMedia({ onAttachFile, onAttachUrl }: TimelineAddMedia
     try {
       await onAttachFile(file)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setBusy(null)
     }
@@ -54,7 +55,7 @@ export function TimelineAddMedia({ onAttachFile, onAttachUrl }: TimelineAddMedia
       await onAttachUrl(url)
       setUrl("")
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setBusy(null)
     }

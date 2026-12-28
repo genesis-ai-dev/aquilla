@@ -590,7 +590,7 @@ function PreferencesIndex({ modal = false, backgroundLocation }: { modal?: boole
   return (
     <AppShell
       sidebar={<OrgSidebar />}
-      header={<OrgBreadcrumb section="Preferences" />}
+      header={<OrgBreadcrumb section={t("nav.account.preferences")} />}
       statusBar={null}
       main={content}
     />
@@ -624,7 +624,7 @@ function PreferencesDetail({ slug, modal = false }: { slug: string; modal?: bool
         />}
     </div>
     return modal ? content : <AppShell sidebar={<OrgSidebar />}
-      header={<OrgBreadcrumb parent={{ label: "Preferences", to: "/preferences" }} section={t(section.titleKey)} />}
+      header={<OrgBreadcrumb parent={{ label: t("nav.account.preferences"), to: "/preferences" }} section={t(section.titleKey)} />}
       statusBar={null} main={content} />
   }
   if (modal) {
@@ -646,7 +646,7 @@ function PreferencesDetail({ slug, modal = false }: { slug: string; modal?: bool
   return (
     <AppShell
       sidebar={<OrgSidebar />}
-      header={<OrgBreadcrumb parent={{ label: "Preferences", to: "/preferences" }} section={t(section.titleKey)} />}
+      header={<OrgBreadcrumb parent={{ label: t("nav.account.preferences"), to: "/preferences" }} section={t(section.titleKey)} />}
       statusBar={null}
       main={
         <Page>

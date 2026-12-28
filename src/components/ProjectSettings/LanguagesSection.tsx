@@ -78,6 +78,7 @@ import { useFormat } from "@/lib/i18n/format"
 import { cn } from "@/lib/utils"
 import { NewLaneGrantPicker } from "./NewLaneGrantPicker"
 import type { NewLaneGrantCandidates, NewLaneGrantPicks } from "@/lib/sync/project-settings"
+import { errorText } from "@/lib/errors/user-error"
 
 const MAX_LANE_LENGTH = 64
 
@@ -1115,7 +1116,7 @@ export function LanguagesSection({
             >
               <CollapsibleTrigger className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">
                 <ChevronRight
-                  className={cn("size-4 transition-transform", archivedOpen && "rotate-90")}
+                  className={cn("size-4 transition-transform", archivedOpen ? "rotate-90" : "rtl:rotate-180")}
                   aria-hidden="true"
                 />
                 <span data-testid="archived-lanes-toggle">
@@ -1378,7 +1379,7 @@ function LaneLastChangeNote({
       try {
         result = await load(laneId)
       } catch (e) {
-        result = { kind: "error", message: e instanceof Error ? e.message : String(e) }
+        result = { kind: "error", message: errorText(e) }
       }
       if (cancelled) return
       if (result.kind !== "ok") {

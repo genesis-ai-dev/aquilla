@@ -1,5 +1,4 @@
 import { formatDate, formatDateTime } from "./i18n/format"
-import { DEFAULT_LOCALE } from "./i18n/locales"
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000
 const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})/
@@ -38,14 +37,14 @@ function isOlderThanOneYear(t: number, now: number): boolean {
 /**
  * Compact calendar label — "July 3" within the last year, else "Aug 2024".
  *
- * Locale-aware (WS-09): renders against `locale` (defaulting to the base `en`
- * catalog locale, not the browser's) instead of the bare `toLocaleDateString`
+ * Locale-aware (WS-09): renders against `locale`, the app's and not the
+ * browser's, instead of the bare `toLocaleDateString`
  * this used to call directly.
  */
 export function fmtShortCalendarDate(
   value: number | string | null | undefined,
   now: number = Date.now(),
-  locale: string = DEFAULT_LOCALE,
+  locale: string,
 ): string {
   const t = parseTimestamp(value)
   if (t == null) return "—"
@@ -82,7 +81,7 @@ const OLDER_DATETIME_OPTS: Intl.DateTimeFormatOptions = {
 export function fmtShortCalendarDateTime(
   value: number | string | null | undefined,
   now: number = Date.now(),
-  locale: string = DEFAULT_LOCALE,
+  locale: string,
 ): string {
   const t = parseTimestamp(value)
   if (t == null) return "—"
@@ -116,7 +115,7 @@ export function fmtLabeledDateTime(
   value: number | string,
   label: string,
   now: number = Date.now(),
-  locale: string = DEFAULT_LOCALE,
+  locale: string,
 ): string {
   const t = parseTimestamp(value)
   if (t == null) return label
@@ -146,7 +145,7 @@ const DEADLINE_OTHER_YEAR_OPTS: Intl.DateTimeFormatOptions = {
 export function fmtDeadlineDate(
   value: number | string | Date | null | undefined,
   now: number = Date.now(),
-  locale: string = DEFAULT_LOCALE,
+  locale: string,
 ): string {
   const t = parseDeadlineValue(value)
   if (t == null) return "—"
@@ -162,7 +161,7 @@ export function fmtDeadlineDate(
 export function fmtLabeledDeadlineDate(
   value: number | string | Date | null | undefined,
   label: string,
-  locale: string = DEFAULT_LOCALE,
+  locale: string,
 ): string {
   const t = parseDeadlineValue(value)
   if (t == null) return label

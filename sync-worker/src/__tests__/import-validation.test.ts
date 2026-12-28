@@ -318,6 +318,53 @@ describe('POST /events — an import into an existing file validates what it com
     expect(stored.every((event) => !('validatedOnImport' in JSON.parse(event.payload)))).toBe(true)
   })
 
+  // [Pen test 2026-12-24] A staged agent proposal is applied verbatim by the
+  // person who approves it, and its payload is the model's. One that added the
+  // flag would land as AI text the approver had already validated.
+  it('refuses the flag on an AI proposal: the text saves, unvalidated, for a lead too', async () => {
+    const { db } = await makeTestDb()
+    await importBook(db, { targets: [null, null, null] })
+    const ai = (id: string, cellId: string, marks: Record<string, unknown>) => {
+      const event = commit(id, cellId, `src-${cellId.slice(1)}`, 'Borrador')
+      return { ...event, payload: { ...event.payload, ...marks } }
+    }
+
+    // A batch (the bulk statements) and a single commit (the per-event path).
+    const batch = await postEvents(db, [
+      ai('ai-0', 'v0', { ai_suggestion: true, agent_run_id: 'run-1' }),
+      ai('ai-1', 'v1', { agent_run_id: 'run-1' }),
+    ], 500, 'lead')
+    const single = await postEvents(db, [ai('ai-2', 'v2', { ai_suggestion: true })], 500, 'lead')
+    expect(batch.rejected).toEqual([])
+    expect(single.rejected).toEqual([])
+
+    expect(await targetRows(db)).toEqual([
+      { cell_id: 'v0', validated: 0, endorsement_count: 0, event_id: 'ai-0' },
+      { cell_id: 'v1', validated: 0, endorsement_count: 0, event_id: 'ai-1' },
+      { cell_id: 'v2', validated: 0, endorsement_count: 0, event_id: 'ai-2' },
+    ])
+    expect(await validators(db)).toEqual([])
+    // Dropped before the event is stored, so a rebuild cannot replay it.
+    const stored = await eventsOfKind(db, 'target.cell.commit')
+    expect(stored.filter((event) => event.id.startsWith('ai-'))).toHaveLength(3)
+    expect(stored.every((event) => !('validatedOnImport' in JSON.parse(event.payload)))).toBe(true)
+  })
+
+  it('still validates an unmarked import beside a refused AI proposal in one batch', async () => {
+    const { db } = await makeTestDb()
+    await importBook(db, { targets: [null, null] })
+    const proposal = commit('ai-0', 'v0', 'src-0', 'Borrador')
+
+    await postEvents(db, [
+      { ...proposal, payload: { ...proposal.payload, ai_suggestion: true, agent_run_id: 'run-1' } },
+      commit('imp-1', 'v1', 'src-1', 'Dos'),
+    ])
+    expect(await targetRows(db)).toEqual([
+      { cell_id: 'v0', validated: 0, endorsement_count: 0, event_id: 'ai-0' },
+      { cell_id: 'v1', validated: 1, endorsement_count: 1, event_id: 'imp-1' },
+    ])
+  })
+
   it('is exempt from the self-validation rule, which still binds an ordinary validation', async () => {
     const { db } = await makeTestDb()
     await importBook(db, { targets: [null, null] })

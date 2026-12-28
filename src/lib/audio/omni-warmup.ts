@@ -5,6 +5,7 @@
 
 import { AUTH_BASE } from "@/lib/frontier/auth"
 import { t } from "@/lib/i18n/standalone"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 export type ZsState = "cold" | "starting" | "ready"
 export interface ZsStatus {
@@ -29,7 +30,7 @@ export interface WarmupUi {
 /** "ready", or the person asked to transcribe with the automatic model instead. */
 export type WarmupOutcome = { kind: "ready"; status: ZsStatus } | { kind: "use-auto" }
 
-export class ZsWarmupError extends Error {
+export class ZsWarmupError extends LocalizedError {
   constructor() {
     super(t("settings.transcription.zeroShot.warmupFailed"))
     this.name = "ZsWarmupError"

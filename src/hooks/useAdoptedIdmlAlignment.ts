@@ -17,7 +17,7 @@
 
 import { useEffect, useRef } from "react"
 import { toast } from "@/components/ui/toast"
-import { t } from "@/lib/i18n/standalone"
+import { activeLocale, t } from "@/lib/i18n/standalone"
 import {
   alignReimportedIdmlFile,
   type IdmlReimportAlignHost,
@@ -27,6 +27,7 @@ import {
   useAdoptedFilesAwaitingIdmlAlignment,
 } from "@/lib/idml/link-adopted-align"
 import { triggerLinkSync } from "@/lib/sync/archive"
+import { formatCount } from "@/lib/i18n/format"
 
 export interface AdoptedIdmlAlignmentFile {
   id: string
@@ -119,8 +120,8 @@ async function runAlignment(
             type: "loading",
             title: t("importExport.upload.aligningIdmlStyles", {
               fileName: file.name,
-              count: done.toLocaleString(),
-              total: total.toLocaleString(),
+              count: formatCount(done, activeLocale()),
+              total: formatCount(total, activeLocale()),
             }),
           })
         },

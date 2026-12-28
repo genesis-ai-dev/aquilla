@@ -1,0 +1,970 @@
+{
+  "locale": "hi",
+  "rules": [
+    "Write Modern Standard Hindi in Devanagari and address the user as आप, never तुम or तू. Use अपना, not आपका, when the owner is the subject. Do not assume a man or a woman: avoid चाहते/चाहती.",
+    "Keep the formal software words that ship (सहेजें, साझा करें, खाता) and do not mix in सेव करें or शेयर करें. For newer ideas take the known loanword, not a coined Sanskrit word.",
+    "Buttons and menu actions take the polite command in -एँ or -ें (हटाएँ, रद्द करें), never the infinitive, a bare noun or -इए. Headings, tabs and columns are nouns.",
+    "In progress is हो रहा है… or जा रहा है… (सहेजा जा रहा है…). Done is हो गया or किया गया, without सफलतापूर्वक. Failed is … नहीं जा सकी। and not possible is … नहीं जा सकती।, agreeing with the object.",
+    "End a full sentence with । and no space before it. Buttons and labels take no end mark. Quotes are “ ” with ‘ ’ inside, and … is one character with no space before it.",
+    "Digits are 0-9, never ०-९, with no space before %. Write seconds in full as सेकंड, because से is also the word \"from\".",
+    "The plural form \"one\" covers 0 and 1, so keep {count} in it. Feminine nouns change (2 फ़ाइलें), masculine nouns in -ा change (2 मसौदे), others do not (2 कक्ष). Before a postposition the plural ends in -ओं (5 फ़ाइलों को). The verb agrees too.",
+    "Postpositions stand apart after nouns and placeholders ({name} को). For a placeholder of unknown gender, attach the verb to a fixed noun: फ़ाइल “{name}” हटाई गई.",
+    "Keep four acts apart: validate a cell सत्यापित करें, check जाँचें, approve a term स्वीकृत करें, confirm पुष्टि करें.",
+    "Keep these apart: cancel रद्द करें, reject अस्वीकार करें, dismiss खारिज करें and discard छोड़ें; a paid plan प्लान and a work plan योजना; source text स्रोत and the original Hebrew or Greek मूल."
+  ],
+  "terms": [
+    {
+      "en": "cell",
+      "tr": "कक्ष",
+      "avoid": [
+        "पंक्ति"
+      ],
+      "note": "Masculine, same in plural; oblique कक्षों. Do not mix in सेल. पंक्ति is a row or line",
+      "evidence": "Microsoft Learn Hindi (Excel actions); Google Sheets, GTK and Open WebUI use सेल",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "project",
+      "tr": "परियोजना",
+      "avoid": [],
+      "note": "Feminine: नई परियोजना, परियोजनाएँ, oblique परियोजनाओं. Do not mix in प्रोजेक्ट",
+      "evidence": "MediaWiki, Tenacity (Odoo and Google use प्रोजेक्ट)",
+      "status": "attested"
+    },
+    {
+      "en": "file",
+      "tr": "फ़ाइल",
+      "avoid": [],
+      "note": "Feminine: फ़ाइलें, oblique फ़ाइलों. With nukta",
+      "evidence": "WordPress, Nextcloud, Android, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "source",
+      "tr": "स्रोत",
+      "avoid": [],
+      "note": "Masculine. Do not mix in सोर्स",
+      "evidence": "MediaWiki Translate, LibreOffice",
+      "status": "attested"
+    },
+    {
+      "en": "source text",
+      "tr": "स्रोत पाठ",
+      "avoid": [],
+      "note": "मूल is for original Hebrew or Greek",
+      "evidence": "MediaWiki Translate",
+      "status": "attested"
+    },
+    {
+      "en": "source language",
+      "tr": "स्रोत भाषा",
+      "avoid": [],
+      "note": "Feminine",
+      "evidence": "shipped; MediaWiki Translate for स्रोत",
+      "status": "shipped"
+    },
+    {
+      "en": "target language",
+      "tr": "लक्ष्य भाषा",
+      "avoid": [],
+      "note": "Feminine",
+      "evidence": "MediaWiki Translate, Anuvad Vigyan",
+      "status": "attested"
+    },
+    {
+      "en": "translation (noun)",
+      "tr": "अनुवाद",
+      "avoid": [],
+      "note": "Masculine",
+      "evidence": "MediaWiki",
+      "status": "attested"
+    },
+    {
+      "en": "language lane",
+      "tr": "भाषा लेन",
+      "avoid": [],
+      "note": "Feminine as shipped, same in plural. No other app has this idea",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "team",
+      "tr": "टीम",
+      "avoid": [],
+      "note": "Feminine: टीमें, oblique टीमों",
+      "evidence": "Odoo, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "workspace",
+      "tr": "कार्यक्षेत्र",
+      "avoid": [],
+      "note": "Masculine",
+      "evidence": "AndBible; Open WebUI uses वर्कस्पेस",
+      "status": "attested"
+    },
+    {
+      "en": "draft (noun)",
+      "tr": "मसौदा",
+      "avoid": [
+        "प्रारूप"
+      ],
+      "note": "Masculine: मसौदे. प्रारूप means format",
+      "evidence": "Odoo Project",
+      "status": "attested"
+    },
+    {
+      "en": "draft (verb)",
+      "tr": "मसौदा बनाएँ",
+      "avoid": [],
+      "note": "Button. With an object: अगले बैच का मसौदा बनाएँ",
+      "evidence": "shipped; Odoo for the noun",
+      "status": "shipped"
+    },
+    {
+      "en": "validate",
+      "tr": "सत्यापित करें",
+      "avoid": [
+        "जाँचें"
+      ],
+      "note": "A person confirms a cell. जाँचें is kept for \"check\"",
+      "evidence": "MediaWiki, GTK, Open WebUI; unfoldingWord checking manual",
+      "status": "attested"
+    },
+    {
+      "en": "validated",
+      "tr": "सत्यापित",
+      "avoid": [
+        "जाँचा"
+      ],
+      "note": "Adjective, no agreement: सत्यापित कक्ष",
+      "evidence": "Open WebUI; unfoldingWord",
+      "status": "attested"
+    },
+    {
+      "en": "unvalidated",
+      "tr": "असत्यापित",
+      "avoid": [
+        "न जाँचा",
+        "अनजाँचा"
+      ],
+      "note": "Adjective. Not अमान्य (invalid). Remove a validation: सत्यापन हटाएँ",
+      "evidence": "shipped elsewhere in the app for \"unverified\"",
+      "status": "shipped"
+    },
+    {
+      "en": "validation",
+      "tr": "सत्यापन",
+      "avoid": [
+        "जाँच"
+      ],
+      "note": "Masculine",
+      "evidence": "unfoldingWord checking manual (सत्यापित करना)",
+      "status": "attested"
+    },
+    {
+      "en": "check (verb)",
+      "tr": "जाँचें",
+      "avoid": [],
+      "note": "Automatic checks and \"look at this\". Never for validating a cell",
+      "evidence": "MediaWiki Translate, unfoldingWord",
+      "status": "attested"
+    },
+    {
+      "en": "check (noun)",
+      "tr": "जाँच",
+      "avoid": [],
+      "note": "Feminine: जाँचें. The plural noun looks like the verb, so add a word where unclear",
+      "evidence": "unfoldingWord",
+      "status": "attested"
+    },
+    {
+      "en": "approve",
+      "tr": "स्वीकृत करें",
+      "avoid": [
+        "अनुमति दें"
+      ],
+      "note": "Key terms and AI changes only, not cells",
+      "evidence": "WordPress, Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "approved",
+      "tr": "स्वीकृत",
+      "avoid": [],
+      "note": "\"Not yet approved\" is अभी स्वीकृत नहीं, not अस्वीकृत",
+      "evidence": "WordPress, Odoo",
+      "status": "attested"
+    },
+    {
+      "en": "reject",
+      "tr": "अस्वीकार करें",
+      "avoid": [],
+      "note": "State: अस्वीकृत",
+      "evidence": "Google Docs, Nextcloud, Mastodon",
+      "status": "attested"
+    },
+    {
+      "en": "confirm",
+      "tr": "पुष्टि करें",
+      "avoid": [
+        "जाँचें"
+      ],
+      "note": "Dialogs and word pairs: संरेखण की पुष्टि करें",
+      "evidence": "Android, Nextcloud",
+      "status": "attested"
+    },
+    {
+      "en": "review (verb)",
+      "tr": "समीक्षा करें",
+      "avoid": [],
+      "note": "Takes की: बदलावों की समीक्षा करें",
+      "evidence": "Google Docs, Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "reviewer",
+      "tr": "समीक्षक",
+      "avoid": [
+        "आलोचक"
+      ],
+      "note": "Masculine. आलोचक is a critic",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "commit",
+      "tr": "लागू करें",
+      "avoid": [
+        "प्रतिबद्ध करें"
+      ],
+      "note": "Agent applies changes. \"Committed text\" is सहेजा गया पाठ. प्रतिबद्ध means \"devoted\"",
+      "evidence": "judgement; लागू करें is attested for \"apply\" in Android and WordPress",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "sync",
+      "tr": "सिंक करें",
+      "avoid": [
+        "समन्वयन"
+      ],
+      "note": "Status: सिंक हो रहा है…, सिंक हो गया",
+      "evidence": "Firefox, Bitwarden, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "import (verb)",
+      "tr": "आयात करें",
+      "avoid": [],
+      "note": "Noun आयात, masculine",
+      "evidence": "Firefox, MediaWiki, Bitwarden",
+      "status": "attested"
+    },
+    {
+      "en": "export (verb)",
+      "tr": "निर्यात करें",
+      "avoid": [],
+      "note": "Noun निर्यात. \"Export progress\" is निर्यात की प्रगति",
+      "evidence": "Firefox, Bitwarden",
+      "status": "attested"
+    },
+    {
+      "en": "download",
+      "tr": "डाउनलोड करें",
+      "avoid": [],
+      "note": "Add करें on every button",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "save",
+      "tr": "सहेजें",
+      "avoid": [
+        "बचाएँ"
+      ],
+      "note": "Do not mix in सेव करें. State: सहेजा गया",
+      "evidence": "Firefox, LibreOffice, WordPress, Nextcloud",
+      "status": "attested"
+    },
+    {
+      "en": "cancel",
+      "tr": "रद्द करें",
+      "avoid": [],
+      "note": "Button",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "discard",
+      "tr": "छोड़ें",
+      "avoid": [],
+      "note": "Throw away unsaved work. One word everywhere, replacing त्यागें. Open WebUI and Odoo use खारिज करें, kept here for dismiss",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "delete",
+      "tr": "हटाएँ",
+      "avoid": [],
+      "note": "Say स्थायी रूप से हटाएँ when it cannot be undone",
+      "evidence": "WordPress, Nextcloud, MediaWiki",
+      "status": "attested"
+    },
+    {
+      "en": "remove",
+      "tr": "हटाएँ",
+      "avoid": [],
+      "note": "Same word as delete, so name what is lost in the dialog text",
+      "evidence": "WordPress, Google",
+      "status": "attested"
+    },
+    {
+      "en": "archive",
+      "tr": "संग्रहित करें",
+      "avoid": [],
+      "note": "State संग्रहित. One spelling; do not mix in संग्रहीत",
+      "evidence": "Gmail, Bitwarden",
+      "status": "attested"
+    },
+    {
+      "en": "restore",
+      "tr": "बहाल करें",
+      "avoid": [],
+      "note": "Not वापस लाएँ, which sits too near वापस लें (revoke)",
+      "evidence": "Open WebUI, Tenacity, Android",
+      "status": "attested"
+    },
+    {
+      "en": "revoke",
+      "tr": "वापस लें",
+      "avoid": [],
+      "note": "Invitations and access",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "settings",
+      "tr": "सेटिंग",
+      "avoid": [],
+      "note": "Feminine, same in plural. Not सेटिंग्स",
+      "evidence": "Android, Signal, Firefox, GNOME",
+      "status": "attested"
+    },
+    {
+      "en": "search (button)",
+      "tr": "खोजें",
+      "avoid": [],
+      "note": "Noun: खोज",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "replace",
+      "tr": "बदलें",
+      "avoid": [],
+      "note": "Replace all: सभी बदलें",
+      "evidence": "WordPress, GNOME, Google Docs",
+      "status": "attested"
+    },
+    {
+      "en": "edit",
+      "tr": "संपादित करें",
+      "avoid": [],
+      "note": "Noun for history: संपादन",
+      "evidence": "WordPress, Firefox, Nextcloud",
+      "status": "attested"
+    },
+    {
+      "en": "comment",
+      "tr": "टिप्पणी",
+      "avoid": [],
+      "note": "Feminine: टिप्पणियाँ. Oblique टिप्पणियों",
+      "evidence": "all sampled apps",
+      "status": "attested"
+    },
+    {
+      "en": "resolve",
+      "tr": "हल करें",
+      "avoid": [
+        "संकल्प",
+        "निर्णीत"
+      ],
+      "note": "Comments. State: हल हो गई for टिप्पणी. Replaces सुलझाएँ and निर्णीत",
+      "evidence": "MediaWiki Translate, Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "assign",
+      "tr": "सौंपें",
+      "avoid": [],
+      "note": "Assigned to: किसे सौंपा गया. Do not mix in असाइन",
+      "evidence": "MediaWiki, Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "member",
+      "tr": "सदस्य",
+      "avoid": [
+        "सदस्यों"
+      ],
+      "note": "Label is सदस्य for one or many. सदस्यों only before a postposition",
+      "evidence": "Signal, Nextcloud, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "role",
+      "tr": "भूमिका",
+      "avoid": [],
+      "note": "Feminine",
+      "evidence": "WordPress, Nextcloud, Google Drive",
+      "status": "attested"
+    },
+    {
+      "en": "project lead",
+      "tr": "परियोजना प्रमुख",
+      "avoid": [],
+      "note": "Same for all genders",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "owner",
+      "tr": "स्वामी",
+      "avoid": [],
+      "note": "Same in plural",
+      "evidence": "Nextcloud, Bitwarden, Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "maintainer",
+      "tr": "अनुरक्षक",
+      "avoid": [],
+      "note": "A role name. Rare word in general use",
+      "evidence": "AndBible, Kdenlive",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "admin",
+      "tr": "व्यवस्थापक",
+      "avoid": [],
+      "note": "Do not mix in एडमिन",
+      "evidence": "Nextcloud, Bitwarden, Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "translator",
+      "tr": "अनुवादक",
+      "avoid": [],
+      "note": "Masculine form used for all",
+      "evidence": "MediaWiki Translate, Bloom",
+      "status": "attested"
+    },
+    {
+      "en": "invite (verb)",
+      "tr": "आमंत्रित करें",
+      "avoid": [],
+      "note": "Send invite: आमंत्रण भेजें",
+      "evidence": "Jitsi, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "invitation",
+      "tr": "आमंत्रण",
+      "avoid": [],
+      "note": "Masculine. Invite link: आमंत्रण लिंक",
+      "evidence": "Jitsi, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "editor (screen)",
+      "tr": "संपादक",
+      "avoid": [],
+      "note": "No role in the app is called Editor",
+      "evidence": "WordPress, Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "segment",
+      "tr": "खंड",
+      "avoid": [],
+      "note": "Masculine, same in plural. Also used for \"section\", so avoid both on one screen",
+      "evidence": "Kdenlive, CSTT glossary",
+      "status": "attested"
+    },
+    {
+      "en": "line / row",
+      "tr": "पंक्ति",
+      "avoid": [],
+      "note": "Feminine: पंक्तियाँ. Do not mix in लाइन",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "verse",
+      "tr": "आयत",
+      "avoid": [
+        "छंद",
+        "पद्य",
+        "श्लोक"
+      ],
+      "note": "Feminine: आयतें, oblique आयतों. छंद is poetic metre",
+      "evidence": "jw.org, translationCore; others use पद or वचन",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "chapter",
+      "tr": "अध्याय",
+      "avoid": [],
+      "note": "Masculine, same in plural",
+      "evidence": "all Bible sources",
+      "status": "attested"
+    },
+    {
+      "en": "passage",
+      "tr": "अंश",
+      "avoid": [
+        "गद्यांश"
+      ],
+      "note": "Masculine. गद्यांश is prose only",
+      "evidence": "YouVersion, AndBible",
+      "status": "attested"
+    },
+    {
+      "en": "Bible",
+      "tr": "बाइबल",
+      "avoid": [],
+      "note": "Feminine, same in plural here. Do not mix in बाइबिल",
+      "evidence": "ERV and HCV titles, unfoldingWord, BibleProject",
+      "status": "attested"
+    },
+    {
+      "en": "Scripture",
+      "tr": "पवित्रशास्त्र",
+      "avoid": [
+        "शास्त्र"
+      ],
+      "note": "One word. Bare शास्त्र suggests Hindu treatises",
+      "evidence": "unfoldingWord, jw.org",
+      "status": "attested"
+    },
+    {
+      "en": "Old Testament",
+      "tr": "पुराना नियम",
+      "avoid": [],
+      "note": "Catholic usage: पुराना विधान",
+      "evidence": "unfoldingWord, Hindi Wikipedia",
+      "status": "attested"
+    },
+    {
+      "en": "New Testament",
+      "tr": "नया नियम",
+      "avoid": [],
+      "note": "Catholic usage: नया विधान",
+      "evidence": "unfoldingWord, Hindi Wikipedia",
+      "status": "attested"
+    },
+    {
+      "en": "footnote",
+      "tr": "पादटिप्पणी",
+      "avoid": [],
+      "note": "Feminine: पादटिप्पणियाँ. One word",
+      "evidence": "unfoldingWord and Anuvad Vigyan (पाद टिप्पणी); jw.org uses फुटनोट",
+      "status": "attested"
+    },
+    {
+      "en": "cross-reference",
+      "tr": "प्रति-संदर्भ",
+      "avoid": [],
+      "note": "Masculine. One spelling, with hyphen",
+      "evidence": "shipped; AndBible uses क्रॉस-रेफरेंस",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "term base",
+      "tr": "शब्दावली",
+      "avoid": [
+        "शब्दावली आधार"
+      ],
+      "note": "Feminine. The literal calque with आधार was found nowhere",
+      "evidence": "Wikidata labels, jw.org",
+      "status": "attested"
+    },
+    {
+      "en": "key term",
+      "tr": "मुख्य शब्द",
+      "avoid": [],
+      "note": "Masculine, same in plural",
+      "evidence": "translationCore, CSTT",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "concept",
+      "tr": "अवधारणा",
+      "avoid": [],
+      "note": "Feminine: अवधारणाएँ",
+      "evidence": "unfoldingWord",
+      "status": "attested"
+    },
+    {
+      "en": "rendering",
+      "tr": "रूप",
+      "avoid": [
+        "प्रतिपादन"
+      ],
+      "note": "How a term is translated. Say अनुवाद रूप where \"appearance\" is possible",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "back-translation",
+      "tr": "प्रतिअनुवाद",
+      "avoid": [
+        "पिछला अनुवाद"
+      ],
+      "note": "Masculine. One word everywhere, replacing पश्च-अनुवाद. पिछला अनुवाद reads as \"previous translation\"",
+      "evidence": "shipped; not found in outside use",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "alignment (words)",
+      "tr": "संरेखण",
+      "avoid": [],
+      "note": "Masculine. In help: शब्दों को मिलाना",
+      "evidence": "translationCore",
+      "status": "attested"
+    },
+    {
+      "en": "transcribe",
+      "tr": "ट्रांसक्राइब करें",
+      "avoid": [
+        "लिप्यंतरण करें"
+      ],
+      "note": "लिप्यंतरण is transliteration, a change of script",
+      "evidence": "Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "transcription",
+      "tr": "ट्रांसक्रिप्शन",
+      "avoid": [
+        "लिप्यंतरण"
+      ],
+      "note": "Masculine. The process or feature",
+      "evidence": "Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "transcript",
+      "tr": "ट्रांसक्रिप्ट",
+      "avoid": [
+        "लिप्यंतरण"
+      ],
+      "note": "Feminine, as in Google Help: नई ट्रांसक्रिप्ट. Replaces प्रतिलेख",
+      "evidence": "Google Help (Recorder, Meet), ElevenLabs, Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "transliterate",
+      "tr": "लिप्यंतरण करें",
+      "avoid": [],
+      "note": "Only for changing script",
+      "evidence": "Hindi Wikipedia",
+      "status": "attested"
+    },
+    {
+      "en": "record (verb)",
+      "tr": "रिकॉर्ड करें",
+      "avoid": [
+        "अभिलेख"
+      ],
+      "note": "Button",
+      "evidence": "Jitsi, OBS, Bloom",
+      "status": "attested"
+    },
+    {
+      "en": "recording",
+      "tr": "रिकॉर्डिंग",
+      "avoid": [],
+      "note": "Feminine, same in plural",
+      "evidence": "Jitsi, WordPress, Google",
+      "status": "attested"
+    },
+    {
+      "en": "take",
+      "tr": "टेक",
+      "avoid": [
+        "लेना"
+      ],
+      "note": "Masculine: नया टेक, इसका टेक. Same in plural",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "track",
+      "tr": "ट्रैक",
+      "avoid": [
+        "रास्ता",
+        "पटरी"
+      ],
+      "note": "Masculine, same in plural",
+      "evidence": "Tenacity, ElevenLabs",
+      "status": "attested"
+    },
+    {
+      "en": "timeline",
+      "tr": "समयरेखा",
+      "avoid": [],
+      "note": "Feminine. Do not mix in टाइमलाइन",
+      "evidence": "Tenacity, Kdenlive, Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "play",
+      "tr": "चलाएँ",
+      "avoid": [
+        "खेल"
+      ],
+      "note": "Button. Playback: प्लेबैक",
+      "evidence": "Android, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "pause",
+      "tr": "ठहराएँ",
+      "avoid": [],
+      "note": "Always distinct from Stop. State: ठहरा. Do not use रोकें for pause",
+      "evidence": "shipped; Tenacity ठहरें, WordPress ठहरा हुआ",
+      "status": "attested"
+    },
+    {
+      "en": "stop",
+      "tr": "रोकें",
+      "avoid": [],
+      "note": "State: रुका",
+      "evidence": "GTK, LibreOffice, Tenacity, Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "speech",
+      "tr": "बोली",
+      "avoid": [
+        "भाषण"
+      ],
+      "note": "Spoken sound in a recording. भाषण is a public address. \"No speech here\": यहाँ कोई नहीं बोल रहा",
+      "evidence": "shipped in part",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "voice",
+      "tr": "आवाज़",
+      "avoid": [],
+      "note": "Feminine: आवाज़ें",
+      "evidence": "Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "speaker (person)",
+      "tr": "वक्ता",
+      "avoid": [],
+      "note": "Never the loudspeaker",
+      "evidence": "unfoldingWord",
+      "status": "attested"
+    },
+    {
+      "en": "caption",
+      "tr": "कैप्शन",
+      "avoid": [],
+      "note": "Masculine, same in plural",
+      "evidence": "YouTube Help",
+      "status": "attested"
+    },
+    {
+      "en": "subtitle",
+      "tr": "उपशीर्षक",
+      "avoid": [],
+      "note": "Masculine, same in plural. Do not mix in सबटाइटल",
+      "evidence": "MediaWiki TimedMediaHandler, Hindi Wikipedia, VLC",
+      "status": "attested"
+    },
+    {
+      "en": "cue",
+      "tr": "संकेत",
+      "avoid": [],
+      "note": "Also means \"hint\" or \"signal\"",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "AI",
+      "tr": "एआई",
+      "avoid": [],
+      "note": "One script throughout; do not mix in AI except inside a product name",
+      "evidence": "Google Help",
+      "status": "attested"
+    },
+    {
+      "en": "agent",
+      "tr": "एजेंट",
+      "avoid": [
+        "अभिकर्ता"
+      ],
+      "note": "Masculine, same in plural",
+      "evidence": "Google Help, Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "run (noun)",
+      "tr": "रन",
+      "avoid": [],
+      "note": "Masculine, same in plural. Also a cricket run",
+      "evidence": "GTK, Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "change",
+      "tr": "बदलाव",
+      "avoid": [],
+      "note": "Masculine, same in plural. Pending changes: लंबित बदलाव",
+      "evidence": "Google Docs and Drive Help",
+      "status": "attested"
+    },
+    {
+      "en": "changeset",
+      "tr": "बदलावों का समूह",
+      "avoid": [],
+      "note": "Matches बदलाव; replaces परिवर्तन-समूह",
+      "evidence": "MediaWiki Translate has बदलाव-सेट",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "upstream project",
+      "tr": "स्रोत परियोजना",
+      "avoid": [
+        "ऊर्ध्व परियोजना"
+      ],
+      "note": "ऊर्ध्व means \"vertical, upward\". Upstream changes: स्रोत परियोजना के बदलाव",
+      "evidence": "judgement; no outside term found",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "credits",
+      "tr": "क्रेडिट",
+      "avoid": [
+        "श्रेय"
+      ],
+      "note": "Masculine, same in plural. श्रेय is for acknowledgements",
+      "evidence": "ERPNext (weak)",
+      "status": "attested"
+    },
+    {
+      "en": "billing",
+      "tr": "बिलिंग",
+      "avoid": [],
+      "note": "Feminine",
+      "evidence": "Google One, Google Play",
+      "status": "attested"
+    },
+    {
+      "en": "plan (subscription)",
+      "tr": "प्लान",
+      "avoid": [
+        "योजना"
+      ],
+      "note": "Masculine. योजना stays for a work plan such as Field Plan",
+      "evidence": "Google One, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "deadline",
+      "tr": "समय सीमा",
+      "avoid": [],
+      "note": "Feminine. Two words, no hyphen",
+      "evidence": "Odoo Project",
+      "status": "attested"
+    },
+    {
+      "en": "target date",
+      "tr": "लक्ष्य तिथि",
+      "avoid": [],
+      "note": "Feminine: तिथियाँ. Never swap with deadline",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "overdue",
+      "tr": "समय निकल गया",
+      "avoid": [
+        "अतिदेय"
+      ],
+      "note": "अतिदेय is accounting language",
+      "evidence": "Odoo help text (आखिरी तारीख निकल गई)",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "progress",
+      "tr": "प्रगति",
+      "avoid": [],
+      "note": "Feminine. In progress: जारी",
+      "evidence": "LibreOffice, Tenacity",
+      "status": "attested"
+    },
+    {
+      "en": "translation brief",
+      "tr": "अनुवाद संक्षेप",
+      "avoid": [],
+      "note": "संक्षेप means \"summary\", so meaning is unclear. Do not mix in ब्रीफ़",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "health",
+      "tr": "स्वास्थ्य",
+      "avoid": [],
+      "note": "Masculine. A confidence score, not medical",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "undo",
+      "tr": "पूर्ववत करें",
+      "avoid": [],
+      "note": "Always with करें on a button",
+      "evidence": "GTK, MediaWiki, Open WebUI",
+      "status": "attested"
+    },
+    {
+      "en": "redo",
+      "tr": "फिर से करें",
+      "avoid": [],
+      "note": "Button",
+      "evidence": "Android, Google Docs",
+      "status": "attested"
+    },
+    {
+      "en": "retry",
+      "tr": "फिर कोशिश करें",
+      "avoid": [],
+      "note": "Always with करें",
+      "evidence": "LibreOffice; Android and Signal have फिर से",
+      "status": "attested"
+    },
+    {
+      "en": "dismiss",
+      "tr": "खारिज करें",
+      "avoid": [],
+      "note": "For suggestions. For a plain notice use बंद करें",
+      "evidence": "WordPress, Android, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "preview",
+      "tr": "पूर्वावलोकन",
+      "avoid": [
+        "पूर्व दर्शन"
+      ],
+      "note": "Masculine. For sound only, सुनें",
+      "evidence": "Firefox, LibreOffice, MediaWiki",
+      "status": "attested"
+    }
+  ]
+}

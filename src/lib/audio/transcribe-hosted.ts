@@ -10,6 +10,7 @@ import { ensureZsReady, type WarmupUi } from "./omni-warmup"
 import { promptZeroShotNoExamples, toastWarmupUi, toastZeroShotDisabled } from "./omni-warmup-toast"
 import type { SyncTokenForFile } from "./upload"
 import type { TranscriptionResult } from "./transcribe"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 export interface HostedTranscriptionOptions {
   /** The lane's raw language tag; the server maps it for each model. */
@@ -49,7 +50,7 @@ function retryAfterSeconds(response: Response): number {
 const GRANULARITY_RANK = { word: 0, none: 1, segment: 2 } as const
 
 /** The server answered 403 `zero_shot_disabled`: the org turned ZS off. */
-export class ZeroShotDisabledError extends Error {
+export class ZeroShotDisabledError extends LocalizedError {
   constructor() {
     super(t("settings.transcription.zeroShot.disabledByOrg"))
     this.name = "ZeroShotDisabledError"
@@ -57,7 +58,7 @@ export class ZeroShotDisabledError extends Error {
 }
 
 /** ZS has nothing to learn from: no examples in this project's lane. */
-export class ZeroShotNoExamplesError extends Error {
+export class ZeroShotNoExamplesError extends LocalizedError {
   constructor() {
     super(t("settings.transcription.zeroShot.noExamples"))
     this.name = "ZeroShotNoExamplesError"
@@ -65,7 +66,7 @@ export class ZeroShotNoExamplesError extends Error {
 }
 
 /** The server answered 503 `asr_warming`: the model is still starting. */
-export class AsrWarmingError extends Error {
+export class AsrWarmingError extends LocalizedError {
   constructor() {
     super(t("settings.transcription.zeroShot.warmupTitle"))
     this.name = "AsrWarmingError"

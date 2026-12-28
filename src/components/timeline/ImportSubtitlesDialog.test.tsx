@@ -156,15 +156,15 @@ untimed
 })
 
 describe("times written as frame numbers in hundredths (AQU-2197)", () => {
-  it("warns, and imports the times converted at the suggested 24 fps", async () => {
+  it("warns, and imports the times converted at the suggested 23.976 fps", async () => {
     const { onConfirm } = open()
     pick(framesAsHundredthsVtt(), "ep101.vtt")
     await waitFor(() => expect(screen.getByTestId("frames-as-hundredths")).toBeInTheDocument())
     fireEvent.click(screen.getByTestId("import-subtitles-confirm"))
     const parsed = onConfirm.mock.calls[0][0]
     const cue = parsed.cues.find((c: { original: string }) => c.original === SAMPLE_CUE.text)
-    expect(cue.start).toBeCloseTo(SAMPLE_CUE.startAt24, 6)
-    expect(parsed.report.spanStartMs).toBe(60000)
+    expect(cue.start).toBeCloseTo(SAMPLE_CUE.startAt23976, 6)
+    expect(parsed.report.spanStartMs).toBe(60060)
   })
 
   it("keeps them when asked", async () => {

@@ -40,30 +40,28 @@ describe("LoadingOverlay", () => {
     ).toBeInTheDocument()
   })
 
-  it("uses a supplied destination template instead of the neutral fallback", () => {
-    render(
-      <LoadingOverlay>
-        <div data-testid="custom-loading-template" />
-      </LoadingOverlay>,
-    )
+  it("shows one loading line for the whole screen, with a quiet sidebar and header", () => {
+    render(<LoadingOverlay label="Loading project" />)
 
-    expect(screen.getByTestId("custom-loading-template")).toBeInTheDocument()
-    expect(screen.queryByTestId("loading-neutral-template")).not.toBeInTheDocument()
-    expect(screen.getByTestId("custom-loading-template").parentElement).toHaveAttribute("inert")
+    const frame = screen.getByTestId("loading-neutral-template")
+    expect(frame.querySelectorAll("[data-slot='loading-cursor']")).toHaveLength(1)
+    expect(frame.textContent).toBe("Loading project…")
   })
 
-  it("supports container-sized destination templates", () => {
-    render(
-      <LoadingTemplate label="Loading project details" className="min-h-64">
-        <div data-testid="project-details-template" />
-      </LoadingTemplate>,
-    )
+  it("puts the line at the same spot and size in every page-level state", () => {
+    const lines = [<LoadingOverlay />, <LoadingPanel />, <LoadingTemplate />, <BlockingLoadingOverlay />].map((ui) => {
+      const { baseElement, unmount } = render(ui)
+      const line = baseElement.querySelector("[data-slot='loading-line']")!.className
+      unmount()
+      return line
+    })
+    expect(new Set(lines).size).toBe(1)
+  })
 
-    expect(
-      screen.getByRole("status", { name: "Loading project details" }),
-    ).toHaveClass("min-h-64")
-    expect(screen.getByTestId("project-details-template").parentElement).toHaveAttribute("inert")
-    expect(screen.getByText("Loading project details…")).toBeInTheDocument()
+  it("never doubles the dots of a label that already has them", () => {
+    render(<LoadingPanel label="Loading…" />)
+
+    expect(screen.getByRole("status", { name: "Loading" })).toHaveTextContent(/^Loading…$/)
   })
 
   it("provides a value-free fallback for major panels", () => {
@@ -72,7 +70,6 @@ describe("LoadingOverlay", () => {
     expect(
       screen.getByRole("status", { name: "Loading terminology" }),
     ).toBeInTheDocument()
-    expect(screen.getByTestId("loading-panel-template")).toBeInTheDocument()
     expect(screen.getByText("Loading terminology…")).toBeInTheDocument()
   })
 })
@@ -109,6 +106,21 @@ describe("BlockingLoadingOverlay (AQU-737)", () => {
     expect(status.querySelector("[data-slot='spinner']")).toBeNull()
     expect(status.querySelector("[data-slot='loading-cursor']")).not.toBeNull()
     expect(screen.getByText("Opening project…")).toBeInTheDocument()
+  })
+
+  // It used to print in the window's corner, over the page being left.
+  it("empties the main card and draws the line there, not over the page", () => {
+    const card = document.createElement("div")
+    card.dataset.slot = "app-shell-main"
+    card.getBoundingClientRect = () => ({ top: 52, left: 240, width: 900, height: 700 }) as DOMRect
+    document.body.appendChild(card)
+    try {
+      render(<BlockingLoadingOverlay label="Opening project" />)
+      const cover = screen.getByText("Opening project…").closest<HTMLElement>(".bg-background")!
+      expect(cover.style).toMatchObject({ top: "52px", left: "240px", width: "900px", height: "700px" })
+    } finally {
+      card.remove()
+    }
   })
 
   // AQU-1332: the scrim only blocks the pointer. React keeps the source screen

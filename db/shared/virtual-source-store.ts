@@ -552,18 +552,37 @@ export async function loadVirtualSourceFile(
   }
   if (extras.length > 0) {
     // Insert extras right after their anchor (or at the tail if anchor not found).
-    for (const extra of extras) {
-      const anchorIdx = extra.anchor_cell_id
-        ? rows.findIndex((r) => r.cell_id === extra.anchor_cell_id)
-        : -1
-      if (anchorIdx >= 0) {
-        rows.splice(anchorIdx + 1, 0, extra)
-      } else if (extra.anchor_cell_id === null) {
-        rows.unshift(extra)
-      } else {
-        rows.push(extra)
+    // An extra can be anchored at another extra, and SQL returns them in no
+    // particular order, so one whose anchor is still waiting waits as well.
+    let pending = extras
+    while (pending.length > 0) {
+      const pendingIds = new Set(pending.map((e) => e.cell_id))
+      const waiting: VirtualSourceRow[] = []
+      for (const extra of pending) {
+        const anchorIdx = extra.anchor_cell_id
+          ? rows.findIndex((r) => r.cell_id === extra.anchor_cell_id)
+          : -1
+        if (anchorIdx >= 0) {
+          rows.splice(anchorIdx + 1, 0, extra)
+        } else if (extra.anchor_cell_id === null) {
+          rows.unshift(extra)
+        } else if (pendingIds.has(extra.anchor_cell_id)) {
+          waiting.push(extra)
+          continue
+        } else {
+          rows.push(extra)
+        }
+        byCellId.set(extra.cell_id, extra)
       }
-      byCellId.set(extra.cell_id, extra)
+      if (waiting.length === pending.length) {
+        // Anchored at each other in a loop: keep them, at the tail.
+        for (const extra of waiting) {
+          rows.push(extra)
+          byCellId.set(extra.cell_id, extra)
+        }
+        break
+      }
+      pending = waiting
     }
   }
 

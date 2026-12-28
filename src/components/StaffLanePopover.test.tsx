@@ -825,7 +825,7 @@ describe("StaffLanePopover", () => {
 
       await waitFor(() =>
         expect(screen.getByTestId("staff-lane-remove-error-10")).toHaveTextContent(
-          /failed to fetch/i,
+          /couldn't reach the server/i,
         ),
       )
       // Nothing half-applied: she is still on the lane and still removable.

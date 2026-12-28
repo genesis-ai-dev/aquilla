@@ -56,8 +56,8 @@ export function VideoAudioPicker({ tracks, activeLang, onChange, onOpenChange }:
   // onto a single item is worse than no control. Plain files land here too.
   if (tracks.length < 2) return null
 
-  const active = tracks.find((t) => (t.lang ?? "") === (activeLang ?? ""))
-  const label = active ? `Film audio: ${active.name}` : "Film audio"
+  const active = tracks.find((track) => (track.lang ?? "") === (activeLang ?? ""))
+  const label = active ? t("editor.timeline.filmAudioNamed", { name: active.name }) : t("editor.timeline.audioTrackFilmAudio")
 
   return (
     <Popover open={open} onOpenChange={setOpenState}>

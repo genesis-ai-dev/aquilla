@@ -26,6 +26,7 @@ import type {
 } from "@/lib/contextual/transport"
 import { humanPassageLabel } from "../../../shared/span-label"
 import { personaForRegion, type AgentPersonaId } from "./personas"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 export type TeamFeedBody =
   | { kind: "started"; spanLabel: string | null }
@@ -88,7 +89,7 @@ function briefExcerpt(
   const text = brief?.l1Summary ?? brief?.construal ?? null
   if (typeof text !== "string" || !text.trim()) return null
   const trimmed = text.trim()
-  return trimmed.length > EXCERPT_MAX ? `${trimmed.slice(0, EXCERPT_MAX - 1)}…` : trimmed
+  return trimmed.length > EXCERPT_MAX ? `${sliceGraphemes(trimmed, EXCERPT_MAX - 1)}…` : trimmed
 }
 
 function messageFor(

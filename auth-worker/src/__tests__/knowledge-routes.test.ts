@@ -8,7 +8,7 @@ import { zipSync, strToU8 } from "fflate"
 import app from "../index"
 import { seedUser, jwtFor, authHeader } from "./helpers/db"
 import { ROLE } from "../types"
-import { MAX_KB_ORIGINAL_BYTES, MAX_KB_TEXT_CHARS } from "../../../db/shared/knowledge"
+import { createDoc, MAX_KB_ORIGINAL_BYTES, MAX_KB_TEXT_CHARS } from "../../../db/shared/knowledge"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -309,6 +309,35 @@ describe("knowledge routes — viewer reads", () => {
       const res = await app.request(path, { headers: authHeader(strangerJwt) }, testEnvWith(bucket))
       expect(res.status).toBe(403)
     }
+  })
+})
+
+describe("POST /knowledge/drafting-context", () => {
+  it("serves passages to a project reader only while the project's setting is on; others 403; bad body 400", async () => {
+    await seedUser(1, "owner")
+    await seedUser(2, "viewer")
+    await seedUser(3, "stranger")
+    await seedProject("draft-ctx", 1)
+    await grant("draft-ctx", 2, ROLE.VIEWER)
+    await createDoc(env.AQUILLA_PG, {
+      id: "99999999-9999-9999-9999-999999999999", scope: { projectId: "draft-ctx" }, name: "guide.md",
+      contentType: "text/markdown", sizeBytes: 1, sha256: "x", r2Key: "kb/x", extractedText: "A shepherd leads.", createdBy: "u",
+    })
+    const post = async (username: string, body: unknown) =>
+      app.request("/api/v2/projects/draft-ctx/knowledge/drafting-context", {
+        method: "POST",
+        headers: { ...authHeader(await jwtFor(username)), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }, env)
+    const ask = { sourceTexts: ["The shepherd came"] }
+
+    expect(await (await post("viewer", ask)).json()).toEqual({ snippets: [] })
+    await env.AQUILLA_PG.prepare(
+      "INSERT INTO project_settings (project_id, settings, version, updated_by) VALUES ('draft-ctx', ?, 1, 1)",
+    ).bind(JSON.stringify({ knowledgeBaseEnabled: true })).run()
+    expect(await (await post("viewer", ask)).json()).toMatchObject({ snippets: [{ docName: "guide.md" }] })
+    expect((await post("stranger", ask)).status).toBe(403)
+    expect((await post("viewer", { sourceTexts: "x" })).status).toBe(400)
   })
 })
 

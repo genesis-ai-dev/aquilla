@@ -24,6 +24,7 @@ import { LoadingPanel } from "@/components/ui/loading-overlay"
 import { EmptyState, Page, PageHeader } from "@/components/ui/page"
 import { AlertTriangle, Building2, Lock } from "lucide-react"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 export function OrgDataEgress() {
   const t = useT()
@@ -116,16 +117,23 @@ function EgressBody({
   }, [data.loading, data.rows])
 
   const [options, setOptions] = useState<EgressOptions>(
-    () => getEgressPrefs(orgId) ?? DEFAULT_EGRESS_OPTIONS,
+    () => {
+      const saved = getEgressPrefs(orgId)
+      return { ...DEFAULT_EGRESS_OPTIONS, ...saved, lanes: saved?.lanes ?? DEFAULT_EGRESS_OPTIONS.lanes }
+    },
   )
+  // Until the person picks languages, every one is exported and none is saved,
+  // so a language added later is exported too.
+  const lanesChosenRef = useRef(getEgressPrefs(orgId)?.lanes !== undefined)
   // Persist outside the setState updater (updaters may be double-invoked).
   const optionsRef = useRef(options)
   optionsRef.current = options
   const updateOptions = useCallback(
     (patch: Partial<EgressOptions>) => {
       const next = { ...optionsRef.current, ...patch }
+      if (patch.lanes) lanesChosenRef.current = true
       setOptions(next)
-      setEgressPrefs(orgId, next)
+      setEgressPrefs(orgId, lanesChosenRef.current ? next : { ...next, lanes: undefined })
     },
     [orgId],
   )
@@ -133,13 +141,15 @@ function EgressBody({
   // Prune persisted lanes that no longer exist in the org (renamed/deleted
   // lanes would silently produce empty exports). Only against the FULL lane
   // list: when the portfolio failed, laneOptions is degraded (default lane
-  // only) and pruning would erase legitimate preferences. The "" default lane
-  // is always in laneOptions, so it always survives.
+  // only) and pruning would erase legitimate preferences. When none of the
+  // chosen languages is left, it is as if none had been chosen: every one is
+  // ticked. Unticking all of them by hand is kept.
   useEffect(() => {
     if (data.loading || data.portfolioUnavailable || data.laneOptions.length === 0) return
-    const valid = new Set(data.laneOptions.map((o) => o.lane))
-    const pruned = optionsRef.current.lanes.filter((l) => valid.has(l))
-    if (pruned.length !== optionsRef.current.lanes.length) updateOptions({ lanes: pruned })
+    const all = data.laneOptions.map((o) => o.lane)
+    const pruned = optionsRef.current.lanes.filter((l) => all.includes(l))
+    if (!lanesChosenRef.current) setOptions((o) => ({ ...o, lanes: all }))
+    else if (pruned.length !== optionsRef.current.lanes.length) updateOptions({ lanes: pruned.length > 0 ? pruned : all })
   }, [data.loading, data.portfolioUnavailable, data.laneOptions, updateOptions])
 
   const [run, setRun] = useState<EgressRunState>({ kind: "idle" })
@@ -193,7 +203,7 @@ function EgressBody({
     } catch (e) {
       // A user cancel is not a failure — return to idle quietly.
       if (controller.signal.aborted) setRun({ kind: "idle" })
-      else setRun({ kind: "error", message: e instanceof Error ? e.message : String(e) })
+      else setRun({ kind: "error", message: errorText(e) })
     } finally {
       abortRef.current = null
     }
@@ -225,7 +235,7 @@ function EgressBody({
         </div>
       )}
       {data.loading ? (
-        <LoadingPanel label={t("org.egress.loading")} className="min-h-80" />
+        <LoadingPanel label={t("org.egress.loading")} className="min-h-80" lineClassName="p-0" />
       ) : data.error ? (
         <EmptyState
           title={t("org.egress.loadFailed")}
@@ -246,7 +256,9 @@ function EgressBody({
             )}
             <EgressFileTable rows={data.rows} selected={selected} onSelectedChange={setSelected} />
           </div>
-          <div className="w-full shrink-0 xl:w-96">
+          {/* Beside the list on a wide screen; above it where they stack, or the
+              choices sit under every file, out of sight of Export. */}
+          <div className="w-full shrink-0 max-xl:order-first xl:w-96">
             {canExport ? (
               <EgressOptionsPanel
                 options={options}

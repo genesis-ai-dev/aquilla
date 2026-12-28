@@ -5,6 +5,8 @@
 // lint path as a hand emit) is one the model can no longer get wrong.
 
 import { env } from "cloudflare:test"
+import { createDoc } from "../../../db/shared/knowledge"
+import { knowledgeBlock } from "../../../db/shared/prompt-blocks"
 import { describe, it, expect, afterEach, vi } from "vitest"
 import { seedUser } from "./helpers/db"
 import { AliasMap } from "../lib/agent/compress"
@@ -964,6 +966,42 @@ describe("executeDraft", () => {
     }
   })
 
+  it("quotes a matching uploaded document in both passes only while the project's setting is on", async () => {
+    await seedWorld()
+    await createDoc(env.AQUILLA_PG, {
+      id: "77777777-7777-7777-7777-777777777777", scope: { projectId: PROJECT }, name: "farming.md",
+      contentType: "text/markdown", sizeBytes: 1, sha256: "x", r2Key: "kb/x", createdBy: "u",
+      extractedText: "A sower casts seed by hand.",
+    })
+    const run = async (settings: object) => {
+      await env.AQUILLA_PG.prepare(
+        `INSERT INTO project_settings (project_id, settings) VALUES (?, ?)
+         ON CONFLICT (project_id) DO UPDATE SET settings = EXCLUDED.settings`,
+      ).bind(PROJECT, JSON.stringify(settings)).run()
+      const systems: string[] = []
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+        systems.push(JSON.parse(String(init?.body)).messages[0].content)
+        const content = systems.length === 1 ? "evidence" : '[{"i":1,"t":"uno"},{"i":2,"t":"dos"}]'
+        return new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+          status: 200, headers: { "Content-Type": "application/json" },
+        })
+      })
+      await executeDraft(env.AQUILLA_PG, { ref: "MRK 4" }, draftCtx().ctx, {
+        model: "test/drafter", apiKey: "k", url: "https://mock/chat/completions",
+      })
+      return systems
+    }
+    const off = await run({})
+    const on = await run({ knowledgeBaseEnabled: true })
+    const block = knowledgeBlock([{ docName: "farming.md", snippet: "A sower casts seed by hand." }])
+    expect(off).toHaveLength(2)
+    expect(on).toHaveLength(2)
+    on.forEach((system, i) => {
+      expect(system).toContain(block)
+      expect(system.replace(`${block}\n\n`, "")).toBe(off[i])
+    })
+  })
+
   it("drafts untranslated cells via the model and stages them through emit-stage", async () => {
     await seedWorld()
     const draftRequests: { messages: { role: string; content: string }[] }[] = []
@@ -1007,7 +1045,7 @@ describe("executeDraft", () => {
         ai_draft: {
           model: "test/drafter",
           provider: "platform",
-          promptVersion: "agent-draft-v5-guidance",
+          promptVersion: "agent-draft-v6-knowledge",
           mode: "agent",
           projectState: {
             sourceLanguage: "English",

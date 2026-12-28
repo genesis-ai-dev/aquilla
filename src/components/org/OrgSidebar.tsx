@@ -20,7 +20,6 @@ import { NAV_PAGE_ICONS } from "@/lib/navigation/page-icons"
 import { OrgSwitcher } from "./OrgSwitcher"
 import { AccountSwitcher } from "@/components/AccountSwitcher"
 import { useT } from "@/lib/i18n/I18nProvider"
-import { LoadingCursor } from "@/components/ui/loading-cursor"
 
 const link = ({ isActive }: { isActive: boolean }) =>
   `flex items-center gap-2 rounded-md px-2 py-1.5 text-sm font-normal ${isActive ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`
@@ -271,9 +270,7 @@ export const OrgSidebar = memo(function OrgSidebar({ loading = false }: { loadin
           </OrgNavLink>
         </>}
         {!gatedReady && (
-          <div className="flex h-8 items-center px-2" data-testid="org-sidebar-pending" aria-hidden="true">
-            <LoadingCursor plain />
-          </div>
+          <div className="h-8" data-testid="org-sidebar-pending" aria-hidden="true" />
         )}
       </nav>
       <div inert={loading} className="mt-auto pt-2" data-tour="account-switcher">

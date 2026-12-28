@@ -13,6 +13,7 @@ import { DateTooltip } from "@/components/ui/date-tooltip"
 import { renderCommentHtml } from "@/lib/comments/comment-helpers"
 import type { CommentRecord } from "@/lib/sync/comments-read-types"
 import { useI18n, type TFunction } from "@/lib/i18n/I18nProvider"
+import { formatList } from "@/lib/i18n/format"
 import { resolveFileName } from "./comments-page-filters"
 import { formatScriptureRef } from "./comments-cell-preview"
 
@@ -142,9 +143,7 @@ export function CommentThreadCard({
   const { t, locale } = useI18n()
 
   const messages = [root, ...replies]
-  const authors = new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(
-    [...new Set(messages.map((message) => message.authorLabel ?? message.authorId))],
-  )
+  const authors = formatList([...new Set(messages.map((message) => message.authorLabel ?? message.authorId))], locale, { type: "conjunction" })
   const resolvedSummary = t("comments.thread.resolvedSummary", {
     count: messages.length,
     authors,

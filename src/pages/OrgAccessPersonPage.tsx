@@ -27,7 +27,7 @@ import { useOrgAccess } from "@/hooks/useOrgAccess"
 import { usePersonAccess } from "@/hooks/usePersonAccess"
 import type { GrantRef } from "@/lib/access/edit-access"
 import type { ScopeRef } from "@/lib/access/types"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useI18n } from "@/lib/i18n/I18nProvider"
 import { orgPath } from "@/lib/navigation/org-paths"
 import { formatRelativeTime } from "@/lib/time/relative"
 
@@ -35,7 +35,7 @@ type Giving = { place?: { type: ScopeRef["type"]; id: string } }
 type Removing = { grants: GrantRef[]; all: boolean }
 
 export function OrgAccessPersonPage() {
-  const t = useT()
+  const { t, locale } = useI18n()
   const navigate = useNavigate()
   const { userId } = useParams<{ userId: string }>()
   const { activeOrg } = useActiveOrg()
@@ -49,7 +49,7 @@ export function OrgAccessPersonPage() {
   const pageTitle = t("org.access.page.title")
 
   const main = (() => {
-    if (state.status === "loading") return <LoadingPanel label={t("common.loading")} />
+    if (state.status === "loading") return <LoadingPanel label={t("common.loading")} lineClassName="p-0" />
     if (state.status === "error" || orgId == null) {
       return <p role="alert" className="text-sm text-muted-foreground">{t("org.access.page.loadError")}</p>
     }
@@ -62,7 +62,7 @@ export function OrgAccessPersonPage() {
       if (lens.status === "ready") lens.reload()
     }
     const removable = data.grants.filter((g) => g.source === "direct").map((g) => g.grant)
-    const lastActive = formatRelativeTime(person.lastActiveAt)
+    const lastActive = formatRelativeTime(person.lastActiveAt, locale, t)
     return (
       <div className="flex min-w-0 flex-col gap-6">
         <header
@@ -155,7 +155,7 @@ export function OrgAccessPersonPage() {
         <Page size="full">
           <div className="flex min-w-0 flex-col gap-4">
             <Link to={`${accessPath}?lens=people`} className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:underline">
-              <ArrowLeft className="size-4" aria-hidden />
+              <ArrowLeft className="size-4 rtl:-scale-x-100" aria-hidden />
               {t("org.access.person.back")}
             </Link>
             {main}

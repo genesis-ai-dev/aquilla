@@ -181,7 +181,7 @@ export function LaneCombobox({
                 data-testid={row.testId !== undefined ? `lane-option-${row.testId}` : undefined}
                 data-active={row.value === value ? "true" : undefined}
                 data-archived={row.archived ? "true" : undefined}
-                className={row.archived ? "pl-6 text-muted-foreground" : undefined}
+                className={row.archived ? "ps-6 text-muted-foreground" : undefined}
               >
                 {row.archived && <Archive className="h-3 w-3 shrink-0" />}
                 <span className="min-w-0 truncate">{row.label}</span>

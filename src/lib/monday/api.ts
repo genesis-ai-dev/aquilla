@@ -13,6 +13,7 @@ import { AUTH_BASE } from "../frontier/auth"
 import type { MessageKey } from "../i18n/messages/en"
 import { t } from "../i18n/standalone"
 import type { MondayMapping, MondayMetricKey } from "./types"
+import { LocalizedError } from "../errors/localized-error"
 
 function authHeaders(jwt: string): HeadersInit {
   return {
@@ -22,7 +23,7 @@ function authHeaders(jwt: string): HeadersInit {
 }
 
 /** Thrown when a Monday API call returns a non-2xx the caller should surface. */
-export class MondayApiError extends Error {
+export class MondayApiError extends LocalizedError {
   readonly status: number
   constructor(message: string, status: number) {
     super(message)

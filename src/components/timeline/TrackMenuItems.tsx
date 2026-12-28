@@ -44,6 +44,7 @@ import {
 } from "@/lib/timeline/track-colors"
 import { DEFAULT_TRACK_IDS, type TimelineTrack } from "@/lib/timeline/tracks"
 import { TrackColorSwatches } from "./TrackColorSwatches"
+import { trackDisplayName } from "@/lib/timeline/track-display-name"
 import type { useT } from "@/lib/i18n/I18nProvider"
 
 /**
@@ -425,7 +426,7 @@ export function trackMenuItems({
                 onClick={() => editing.onMoveToFolder?.(ids(moveTo.tracks), folder.id)}
               >
                 <Folder className="h-3.5 w-3.5" />
-                {folder.name}
+                {trackDisplayName(folder, t)}
               </ContextMenuItem>
             ))}
           </ContextMenuSubContent>

@@ -275,6 +275,7 @@ import { CellAudioPlayControl } from "./cell/CellAudioPlayControl"
 import { audioBlockedReason, lineValidationTakes, myTakeVote } from "@/lib/audio/audio-validation-permissions"
 import { slotSelections } from "@/lib/sync/cell-audio-read-types"
 import { takePlayWindow } from "@/lib/audio/kept-window"
+import { takeWordTimes } from "@/lib/audio/take-parts"
 import {
   MilestoneNavigator,
   type MilestoneNavigationItem,
@@ -8600,7 +8601,11 @@ function EditorRow({
     }
     return false
   }, [cell.selectedBySlot, cell.selectedAudioId, cell.selectedGeneratedVoiceAudioId, cell.attachments])
-  const cellAudioTimings = cell.selectedAudioId ? cell.audioTimings?.[cell.selectedAudioId] : undefined
+  // AQU-2266: on the clock the take's player reports.
+  const cellAudioTimings = useMemo(
+    () => takeWordTimes(cell.attachments, cell.selectedAudioId, cell.selectedAudioId ? cell.audioTimings?.[cell.selectedAudioId] : undefined),
+    [cell.attachments, cell.selectedAudioId, cell.audioTimings],
+  )
   // Nothing to show in the Recording tab: no take of this line's own (the
   // imported programme clip is not one), no programme section selected, and
   // no heard line performing it.

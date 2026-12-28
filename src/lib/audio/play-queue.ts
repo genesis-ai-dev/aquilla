@@ -167,10 +167,26 @@ export function useQueueCellPlayhead(cellId: string | undefined): number | null 
       if (!cellId || state.kind !== "playing" || state.cellId !== cellId) return null
       // AQU-2253 (review, Nov 9): over a linked film's tail no line is sounding.
       if (progress.filmTail) return null
-      return progress.currentTime
+      return cardTakeSec(cellId, progress.currentTime)
     },
     () => null,
   )
+}
+
+/** AQU-2266: programme second `sec` on the clock of line `cellId`'s take, when
+ *  that take is several recordings (take-parts.ts), whose words are timed in
+ *  each; -1 between two of them. Any other line: `sec` as it is. */
+function cardTakeSec(cellId: string, sec: number): number {
+  const slot = timingMode === "audioFirst" ? programme?.byCellId.get(cellId) : undefined
+  if (!slot?.ownPieces) return sec
+  let before = 0
+  for (const p of slot.ownPieces) {
+    const into = sec - slot.startSec - p.atSec
+    if (into < 0) return -1
+    if (into < p.end - p.start) return before + into
+    before += p.end - p.start
+  }
+  return -1
 }
 
 /** What the transport is doing on this cell, or null when it is on another

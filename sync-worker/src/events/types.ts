@@ -697,7 +697,7 @@ export interface EventPayloads {
      */
     trimStartMs?: number
     trimEndMs?: number
-    timings?: { word: string; t0: number; t1: number; start: number; end: number }[]
+    timings?: { word: string; t0: number; t1: number; start: number; end: number; clip?: string }[]
     /**
      * AQU-646: ASR transcript of this clip (its trim window). Only sent for
      * `medium:"media"` source segments — the projection writes it to the

@@ -197,6 +197,10 @@ export interface WordTiming {
   t1: number;
   start: number; // inclusive char offset in cell plain text
   end: number;   // exclusive char offset
+  /** AQU-2266: which recording `t0`/`t1` are on, when the take is several (a
+   *  LangQuest version's cards): `clipTag` of its url. Absent: the clip the
+   *  words are stored on. */
+  clip?: string;
 }
 
 export interface CodexCellMetadata {

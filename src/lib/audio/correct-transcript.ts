@@ -47,7 +47,24 @@ export function remapTranscriptTimings(
       end: opts.reindexOffsets ? w.end : timings[i].end,
       t0: timings[i].t0,
       t1: timings[i].t1,
+      ...(timings[i].clip ? { clip: timings[i].clip } : {}),
     }))
+  }
+
+  // AQU-2266: words said in several recordings have no one span to spread over:
+  // each new word takes its share of the old word in its place.
+  if (timings.some((w) => w.clip)) {
+    const ratio = timings.length / words.length
+    return words.map((w, i) => {
+      const from = i * ratio
+      const old = timings[Math.floor(from)]
+      const [a, b] = [from - Math.floor(from), Math.min(1, from - Math.floor(from) + ratio)]
+      return {
+        word: w.word, start: w.start, end: w.end,
+        t0: old.t0 + a * (old.t1 - old.t0), t1: old.t0 + b * (old.t1 - old.t0),
+        ...(old.clip ? { clip: old.clip } : {}),
+      }
+    })
   }
 
   const tStart = timings[0]?.t0 ?? 0

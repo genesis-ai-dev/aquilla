@@ -3,6 +3,7 @@
 // the first at once, the next loaded ahead and started where it ends, the
 // line held for one still on its way, and the next line only after the last.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { renderHook } from "@testing-library/react"
 
 /** Which clip an id names: a card by its hash, a take by its line. */
 const nameOf = vi.hoisted(() => (s: string): string => /lq-[^-]+-[^-]+-([a-z0-9]+)/.exec(s)?.[1] ?? /audio-([a-z0-9]+)-/.exec(s)?.[1] ?? "")
@@ -28,7 +29,7 @@ vi.mock("./bytes-cache", () => ({
   audioCachePut: async () => {},
 }))
 
-import { getQueueProgress, getQueueState, setQueueAudibility, setQueueTimingMode, startQueue, startQueueAtTime, stopQueue, type PlayContext } from "./play-queue"
+import { getQueueProgress, getQueueState, setQueueAudibility, setQueueTimingMode, startQueue, startQueueAtTime, stopQueue, useQueueCellPlayhead, type PlayContext } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
 import { langquestAudioId } from "@/lib/langquest/plan"
 import { advanceQueueAudioClock, heardQueueSources, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
@@ -130,4 +131,15 @@ describe("following the recordings, a LangQuest version", () => {
     for (let i = 0; i < 150 && heardQueueSources("aa").length === 0; i++) await run(0.1)
     expect(heardQueueSources("aa")).toHaveLength(1)
   }, 25_000)
+
+  it("tells the word highlight where the version is, on the version's own clock", async () => {
+    const [version, next] = book()
+    // The version second: the programme's clock is 2 s ahead of its own.
+    startQueueAtTime(ctx([next, version]), 2 + 1.2)
+    await heard("mm")
+    const { result } = renderHook(() => useQueueCellPlayhead(version.id))
+    expect(getQueueProgress().currentTime).toBeGreaterThan(3)
+    expect(result.current).toBeGreaterThan(1.1)
+    expect(result.current).toBeLessThan(1.6)
+  })
 })

@@ -829,7 +829,7 @@ export interface CellAudioAttachInput {
   /** Non-destructive playback trim window into the clip, in ms. */
   trimStartMs?: number
   trimEndMs?: number
-  timings?: { word: string; t0: number; t1: number; start: number; end: number }[]
+  timings?: { word: string; t0: number; t1: number; start: number; end: number; clip?: string }[]
   /**
    * AQU-646: ASR transcript of this clip's trim window. Only pass for
    * `medium:"media"` source segments — the server writes it to the SOURCE

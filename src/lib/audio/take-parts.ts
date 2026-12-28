@@ -7,7 +7,8 @@
 
 import { effectiveAttachmentDurationMs } from "@/lib/timeline/lane-timing"
 import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
-import type { CodexCellAttachment } from "@/lib/codex-editor/types"
+import { isCardTake } from "@/lib/sync/piece-order"
+import type { CodexCellAttachment, WordTiming } from "@/lib/codex-editor/types"
 
 export interface TakePart {
   audioId: string
@@ -57,6 +58,17 @@ export function selectedTakeParts(
   return pieces.length > 1 && inSeparateRecordings(pieces) ? takePartsOf(pieces) : null
 }
 
+/** The cards of the LangQuest version `audioId` belongs to; null for any other take. */
+export function cardPiecesOf(
+  attachments: Record<string, CodexCellAttachment> | undefined,
+  audioId: string | null | undefined,
+): TakePart[] | null {
+  if (!attachments || !audioId) return null
+  return isCardTake(selectedPieceIds(attachments, audioId).map((id) => [id, attachments[id]] as const))
+    ? selectedTakeParts(attachments, audioId)
+    : null
+}
+
 /** How long the whole take plays. */
 export function partsTotalSec(parts: readonly TakePart[]): number {
   const last = parts[parts.length - 1]
@@ -67,4 +79,38 @@ export function partsTotalSec(parts: readonly TakePart[]): number {
 export function partIndexAt(parts: readonly TakePart[], sec: number): number {
   for (let i = 0; i < parts.length - 1; i++) if (sec < parts[i].atSec + parts[i].lenSec) return i
   return parts.length - 1
+}
+
+/** A short name for a recording, for the words said in it (`WordTiming.clip`). */
+export function clipTag(url: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < url.length; i++) h = Math.imul(h ^ url.charCodeAt(i), 0x01000193) >>> 0
+  return h.toString(16).padStart(8, "0")
+}
+
+/**
+ * A take's word timings on the clock its player reports. Each word is stored
+ * on its own recording's clock, so a card trimmed, or taken away, since it was
+ * transcribed never shifts another card's words. A word no part plays (it was
+ * trimmed off, or its card is gone) is left out: nothing says it now.
+ */
+export function takeWordTimes(
+  attachments: Record<string, CodexCellAttachment> | undefined,
+  audioId: string | null | undefined,
+  timings: WordTiming[] | undefined,
+): WordTiming[] | undefined {
+  if (!timings?.length || !audioId) return timings
+  const parts = selectedTakeParts(attachments, audioId)
+  const own = clipTag(attachments?.[audioId]?.url ?? "")
+  if (!parts) return timings.some((w) => w.clip) ? timings.filter((w) => (w.clip ?? own) === own) : timings
+  return parts.flatMap((part) => {
+    const tag = clipTag(part.url)
+    const endSec = part.endSec ?? Infinity
+    return timings.flatMap((w) => {
+      const mid = (w.t0 + w.t1) / 2
+      if ((w.clip ?? own) !== tag || mid < part.startSec || mid >= endSec) return []
+      const at = (sec: number) => part.atSec + Math.min(endSec, Math.max(part.startSec, sec)) - part.startSec
+      return [{ ...w, t0: at(w.t0), t1: at(w.t1) }]
+    })
+  })
 }

@@ -10363,7 +10363,9 @@ function EditorRow({
               <span
                 data-ai-draft-label
                 className={cn(
-                  "inline-flex shrink-0 items-center text-[10px] leading-none text-muted-foreground",
+                  // The row's ⋯ button starts inside this lane's end; without
+                  // the margin the two read as "AI draft…".
+                  "inline-flex shrink-0 items-center text-[10px] leading-none text-muted-foreground md:me-3",
                   !(lowMemoryActive && lockHolderLabel) && remoteCellPresence.length === 0 && "ms-auto",
                 )}
               >

@@ -128,6 +128,8 @@ describe("EditorTable — AQU-2863 quiet AI-draft word on the line", () => {
     // Quiet: no badge, capsule, border or fill (AQU-1041's amber tag stays gone).
     expect(label.className).not.toMatch(/\b(bg-|border|rounded)/)
     expect(document.body.textContent).not.toMatch(/review required/i)
+    // Clear of the row's ⋯ button, or it reads "AI draft…".
+    expect(label).toHaveClass("md:me-3")
   })
 
   it("keeps the aiDrafted provenance that bulk-validate and the org stats read", async () => {

@@ -161,7 +161,7 @@ export async function handleCellAudioReadRequest(
         `SELECT cell_id, audio_id, url, reference_audio_id, piece_of, created_ts
            FROM cell_audio
           WHERE project_id = ? AND file_id = ?
-            AND COALESCE(piece_of, audio_id) IN (SELECT jsonb_array_elements_text(?::jsonb))`,
+            AND COALESCE(piece_of, audio_id) IN (SELECT jsonb_array_elements_text(?::text::jsonb))`,
       ).bind(projectId, fileId, JSON.stringify(versions)).all<CardLineageRow>()).results ?? []
 
   const cells = collapseCellAudioRows(rows, lineage)

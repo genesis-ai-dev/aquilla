@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
+import "@/test-utils/all-catalogs"
+import { I18nProvider, useI18n } from "@/lib/i18n/I18nProvider"
 import { CheckingPage } from "./CheckingPage"
 const request = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/checking/api", () => ({ checkingRequest: request }))
@@ -12,6 +14,10 @@ beforeEach(() => {
   request.mockReset()
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
+function SwitchToFrench() {
+  const { setLocale } = useI18n()
+  return <button onClick={() => setLocale("fr")}>switch</button>
+}
 function mount(role: string, audio: Array<{ cellId: string; audioId: string }> = []) {
   localStorage.setItem("aquilla:checking:link", JSON.stringify({ session: "s", guestId: "g", name: "Kathryn", title: "Listen", role, projectId: "p" }))
   request.mockResolvedValue({ rows: [
@@ -19,7 +25,7 @@ function mount(role: string, audio: Array<{ cellId: string; audioId: string }> =
     { fileId: "f", cellId: "2", fileName: "Mark", label: "MRK 1:2", text: "Second passage", side: "source" },
     { fileId: "f", cellId: "3", fileName: "Mark", label: "MRK 1:3", text: "Third passage", side: "source", paragraphStart: true },
   ], audio: audio.map(clip => ({ fileId: "f", url: "frontier-audio://x", trimStartMs: null, trimEndMs: null, ...clip })) })
-  render(<MemoryRouter initialEntries={["/check/link"]}><Routes><Route path="/check/:token" element={<CheckingPage />} /></Routes></MemoryRouter>)
+  render(<I18nProvider><SwitchToFrench /><MemoryRouter initialEntries={["/check/link"]}><Routes><Route path="/check/:token" element={<CheckingPage />} /></Routes></MemoryRouter></I18nProvider>)
 }
 describe("checking guest page", () => {
   it("keeps feedback drafts attached to their passage when navigating", async () => {
@@ -71,6 +77,20 @@ describe("checking guest page", () => {
     // The second clip is served from the prefetch, not downloaded again.
     await waitFor(() => expect(screen.getByLabelText("Passage recording")).toHaveAttribute("src", "blob:clip"))
     expect(fetched).toEqual(["a1", "a2"])
+    vi.unstubAllGlobals()
+  })
+  it("keeps the recording going when a listener switches the page's language", async () => {
+    // AQU-3025: restarting the clip would send them back to the start of it.
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:clip", revokeObjectURL: () => {} }))
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob(["clip"]))))
+    mount("viewer", [{ cellId: "1", audioId: "a1" }])
+    await waitFor(() => expect(screen.getByLabelText("Passage recording")).toHaveAttribute("src", "blob:clip"))
+    const requests = request.mock.calls.length
+    vi.mocked(HTMLMediaElement.prototype.load).mockClear()
+    fireEvent.click(screen.getByRole("button", { name: "switch" }))
+    await waitFor(() => expect(request.mock.calls.length).toBeGreaterThan(requests))
+    await act(async () => {})
+    expect(HTMLMediaElement.prototype.load).not.toHaveBeenCalled()
     vi.unstubAllGlobals()
   })
 })

@@ -197,6 +197,22 @@ export type EventKind =
   // with is per-file too. Non-chain-mutating; maintainer floor (structural,
   // same clearance as project settings).
   | 'file.timing.set'
+  // A file's own Delivers, over its language's (question 276, Sam, Dec 10),
+  // stored in files.meta JSON. Non-chain-mutating; project lead floor, like the
+  // language's Delivers choice and the file's timing.
+  | 'file.delivers.set'
+  // The other files of the project this file shows beside its own lines, as
+  // read-only reference rows (References panel, "Add a reference"), stored in
+  // files.meta JSON as the whole list. One-way; the import-made anchor
+  // (anchorFileId) is separate. Non-chain-mutating; project lead floor.
+  | 'file.references.set'
+  // The timebase correction a file's line times carry (Sam, Dec 11): the
+  // 24-against-23.976 fix "Import an audio VTT" recorded at import, now also
+  // made when a file is linked with a reference. Stored at
+  // files.meta.aquillaImport.audioVtt.timebase, the same place the import
+  // wrote it; null removes it (Undo). Non-chain-mutating; the floor of a line
+  // retime, raised with it while the timings are locked (timing-authority).
+  | 'file.timebase.set'
   // Sidebar folder / corpus group for a file, stored in files.meta JSON.
   // Non-chain-mutating; contributor-level — same class as file.rename (label
   // cleanup), not track structure. Null clears the file back to Ungrouped.
@@ -489,6 +505,16 @@ export interface EventPayloads {
      */
     propagated_from_cell_id?: string
     /**
+     * COMEANDSEE slice 2 (board 80 I) / pull provenance: set on the commits a
+     * Dub's "Pull linked text" (and its Redo, and "Pull again") emits — the
+     * Subtitles file pulled from and the exact text pulled. The projection
+     * keeps `text` in `cells.pulled_text` (migration 0221); a commit whose
+     * value is empty after trim clears it, and any other commit leaves it as
+     * it was. Not enforced by the perimeter: a pull is an ordinary target
+     * commit that already passed the contributor floor.
+     */
+    pulled_from?: { fileId: string; text: string }
+    /**
      * AQU-186 / harmonization: when present, tags this commit as a harmonize
      * sweep event (cell.commit.harmonize variant per AD-2). The route layer
      * uses this field to enforce harmonize_min_role and to trigger the AD-14
@@ -516,6 +542,10 @@ export interface EventPayloads {
      * why (unlike `ai_draft`) the caller may set it.
      */
     imported_origin?: ImportedOriginProvenance
+    /** Server-minted by the Agent API's SplitCell: an agent moved these words,
+     *  but a person wrote or approved them. Ignored without the server's agent
+     *  provenance stamp (external/event-origin.ts `carriesHumanText`). */
+    human_text?: true
     harmonize_origin?: {
       /** Stable id of the built-in check or custom rule that drove the sweep. */
       rule_or_check_id: string
@@ -1401,6 +1431,20 @@ export interface EventPayloads {
   // ProjectWideSettings.audioTimingMode, else "dubbing").
   'file.timing.set': {
     timingMode: 'dubbing' | 'audioFirst' | null
+  }
+  // COMEANDSEE slice 2: set/clear the file's own Delivers, stored in
+  // files.meta JSON; null clears it (the file follows its language again).
+  'file.delivers.set': {
+    delivers: 'text' | 'audio' | 'text_and_audio' | null
+  }
+  // The file's added references: the whole list of file ids, in the order
+  // they were added, stored in files.meta.references; [] removes the key.
+  'file.references.set': {
+    references: string[]
+  }
+  // The file's recorded timebase correction; null removes it.
+  'file.timebase.set': {
+    timebase: { fromFps?: string; toFps?: string; scale: number } | null
   }
   // Stage 1: ONE track's presentation delta, merged per-field into
   // files.meta.trackOverrides[trackId]. `patch: null` deletes the entry —

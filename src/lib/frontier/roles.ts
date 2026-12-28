@@ -152,7 +152,7 @@ export const VALIDATION_FLOOR_ROLES: readonly RoleLevel[] = [
  * `common.role.*Description` blurbs `ROLE_NAME_KEY`'s sibling
  * `ROLE_DESCRIPTION_KEY` map resolves below; both are genuine, separately
  * live UI copy for different surfaces (RoleSelect/MembersSection/
- * StaffLanePopover/roleHelpText here vs. MembersMatrixCellEditor/
+ * StaffLanePopover here vs. MembersMatrixCellEditor/
  * ProjectMembersPage/SharePanel there).
  */
 const ROLE_INFO: Record<number, { name: string; descriptionKey: MessageKey }> = {
@@ -263,23 +263,14 @@ const ROLE_DESCRIPTION_KEY: Partial<Record<number, MessageKey>> = {
  * Name + level stay on the label line — this is the "what it does" copy only.
  *
  * Called at render/event time from every current call site (RoleSelect's
- * `resolveOption`/`roleSelectOptionFromLevel`, MembersSection, StaffLanePopover,
- * and — via `roleHelpText` below — TeamDetail/OrgMembersTable's locked-role
- * tooltip), never at module scope, so resolving the catalog key here via the
+ * `resolveOption`/`roleSelectOptionFromLevel`, MembersSection, StaffLanePopover),
+ * never at module scope, so resolving the catalog key here via the
  * standalone `t()` is safe (AQU-832 wave-3 pattern 2) — it is NOT called
  * inside any module-scope `const`.
  */
 export function roleDescription(level: number): string {
   const key = ROLE_INFO[level]?.descriptionKey
   return key ? tStandalone(key) : ""
-}
-
-/** Full "Viewer — …" string for tooltips and help affordances (no level number, AQU-2261). */
-export function roleHelpText(level: number): string {
-  const description = roleDescription(level)
-  if (!description) return ""
-  const blurb = description.charAt(0).toLowerCase() + description.slice(1)
-  return `${roleDisplayLabel(level)} — ${blurb}`
 }
 
 /**

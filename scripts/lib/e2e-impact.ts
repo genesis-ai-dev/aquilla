@@ -7,7 +7,7 @@ const CORE_SENTINELS = [
 
 const DOMAIN_RULES: Array<{ source: RegExp; sentinels: string[] }> = [
   {
-    source: /^(?:src\/(?:components|lib)\/published\/|sync-worker\/src\/published\/|db\/postgres\/migrations\/0234_published)/,
+    source: /^(?:src\/(?:components|lib)\/published\/|sync-worker\/src\/published\/|db\/postgres\/migrations\/(?:0234|0238)_published)/,
     sentinels: ["e2e/specs/projects/published-bible.smoke.spec.ts"],
   },
   { source: /(?:account-security|AccountSecurity|LoginMethodsSection|0206_login_method_security|auth-worker\/src\/routes\/(?:auth|email-change|oauth-google)\.ts)/, sentinels: ["e2e/specs/auth/account-security.spec.ts"] },
@@ -159,6 +159,15 @@ const DOMAIN_RULES: Array<{ source: RegExp; sentinels: string[] }> = [
     sentinels: ["e2e/specs/editor/import-and-edit.smoke.spec.ts"],
   },
   {
+    // The document preview (the flow view, and the paged view of an InDesign file set
+    // with the organization's fonts) is drawn from an imported file's cells beside the
+    // editor. It has no smoke of its own: it is one surface, covered by RTL and the
+    // composer's suites (docs/decisions/0024-idml-pages-are-composed-in-the-browser.md).
+    // A change there rides the journey that opens an imported file in the editor.
+    source: /^(?:src\/(?:components|lib)\/document-preview\/|src\/(?:lib\/org-fonts|hooks\/useOrgFonts|components\/org\/fonts|pages\/settings\/OrgSettingsFonts)|shared\/org-fonts|auth-worker\/src\/routes\/org-fonts)/i,
+    sentinels: ["e2e/specs/editor/import-and-edit.smoke.spec.ts"],
+  },
+  {
     // `parsers` and the partner integrations are the importer's own reading layer
     // — a change there only reaches a user through an import, so it selects the
     // import sentinel rather than falling through to the generic shared-runtime
@@ -179,7 +188,7 @@ const NON_RUNTIME = /^(?:docs\/|\.github\/|\.claude\/|\.agents\/|test-results|pl
 const UNIT_TEST =
   /(?:^|\/)(?:__tests__\/.*|[^/]+\.(?:test|spec)\.[cm]?[jt]sx?)$|^src\/lib\/sync\/offline-gate\/|^sync-worker\/replay-corpus\/|^(?:auth-worker|sync-worker)\/permission-matrix\//i
 const E2E_INFRA = /^(?:e2e\/(?:config|helpers|reporters)\/|scripts\/(?:e2e-|lib\/spawn-worker)|package\.json$|pnpm-lock\.yaml$|vite\.config|tsconfig)/i
-const PRODUCT_RUNTIME = /^(?:db\/postgres\/migrations\/0206_login_method_security\.sql$|plugins\/aquilla\/|db\/shared\/api-credentials|db\/postgres\/migrations\/.*mcp_oauth|src\/|auth-worker\/|sync-worker\/|packages\/|shared\/timeline-import|index\.html$|config\/pricing\/|db\/shared\/(?:billing|workspace-access)|db\/postgres\/migrations\/.*(?:workspace_(?:billing|checkout|subscription|plan_change|usage)|weekly_allowance|live_workspace_checkout))/
+const PRODUCT_RUNTIME = /^(?:db\/postgres\/migrations\/0206_login_method_security\.sql$|plugins\/aquilla\/|db\/shared\/api-credentials|db\/postgres\/migrations\/.*mcp_oauth|src\/|auth-worker\/|sync-worker\/|packages\/|shared\/(?:timeline-import|org-fonts)|index\.html$|config\/pricing\/|db\/shared\/(?:billing|workspace-access)|db\/postgres\/migrations\/.*(?:workspace_(?:billing|checkout|subscription|plan_change|usage)|weekly_allowance|live_workspace_checkout))/
 
 function normalize(file: string): string {
   return file.trim().replaceAll("\\", "/").replace(/^\.\//, "")

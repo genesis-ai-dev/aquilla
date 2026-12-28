@@ -108,7 +108,7 @@ export function CellIssuesTab({
                   </span>
                 )}
               </span>
-              <ArrowRight className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground/50" />
+              <ArrowRight className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground/50 rtl:-scale-x-100" />
             </button>
             <Button
               variant="ghost"

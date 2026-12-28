@@ -34,16 +34,21 @@ import {
 } from "../../../src/lib/lanes/read-wall"
 import {
   emptyPortfolioAggregate,
+  laneCountedByFile,
   summarizePortfoliosByOrg,
+  type LaneFileCounted,
   type OrgPortfolioAggregate,
   type PortfolioAggregate,
 } from "../../../src/lib/frontier/portfolio-metrics"
 import { effectiveThresholdSql } from "../../../db/shared/validation-threshold"
 import {
   bothApprovedFromHistogram,
+  effectiveDelivers,
+  fileOwnDeliversSql,
   laneCountsAudio,
   parseLaneDelivers,
   type LaneDelivers,
+  type LaneTallies,
 } from "../../../src/lib/lanes/lane-delivers"
 import {
   loadOrgProjectVisibilityOverrides,
@@ -1354,6 +1359,12 @@ export interface PortfolioLane {
    * `validatedCells`.
    */
   bothValidatedCells: number
+  /**
+   * Question 276: the language counted file by file, each file by its own
+   * Delivers over the language's. Sent only when one of its files counts
+   * differently; the client reads it through `laneFigures`.
+   */
+  byFile?: LaneFileCounted
 }
 
 export interface PortfolioRow { id: string; name: string; totalCells: number; validatedCells: number; filledCells: number; lastEditAt: number | null; audioTotalCells: number; recordsAudio: boolean; audioCells: number; validatedAudioCells: number; recordedMs: number; deadlineAt: string | null; aiDraftedCells: number; lanes: PortfolioLane[]; unitsTotal: number; unitsDone: number; unitsOverdue: number; /** AQU-2105: set on a LangQuest-linked project — the followed language and whether its sync is healthy. */ langquest?: ProjectLangQuestState | null }
@@ -1519,6 +1530,8 @@ interface LaneDbRow {
   file_id: string
   file_role: string | null
   anchor_file_id: string | null
+  /** Question 276: the row's file's own Delivers (files.meta), or null. */
+  file_delivers: string | null
 }
 
 interface PortfolioSettingsDbRow {
@@ -1603,7 +1616,8 @@ async function fetchPortfolioLanes(
               fsp.text_audio_validator_histogram AS text_audio_validator_histogram,
               fsp.structural_text_audio_validator_histogram AS structural_text_audio_validator_histogram,
               CASE WHEN ${inCountedFileSql('fsp')} THEN 1 ELSE 0 END AS text_counted,
-              fsp.file_id AS file_id, fr.role AS file_role, fr.anchor_file_id AS anchor_file_id
+              fsp.file_id AS file_id, fr.role AS file_role, fr.anchor_file_id AS anchor_file_id,
+              ${fileOwnDeliversSql("fr.meta")} AS file_delivers
          FROM file_section_progress fsp
          JOIN projects p ON p.id = fsp.project_id
          JOIN lanes l ON l.project_id = fsp.project_id AND l.id = fsp.lane_id
@@ -1689,6 +1703,33 @@ async function fetchPortfolioLanes(
   // sheet, and per language the files it has recorded in. A recording on a cue
   // sheet belongs to the file the sheet is anchored to.
   const fileCells = new Map<string, Map<string, number>>()
+  // Question 276: each file's own Delivers, per project, read before the loop
+  // so a cue sheet's row (which may come first) knows its anchor's.
+  const fileOwn = new Map<string, Map<string, LaneDelivers>>()
+  for (const row of laneRows.results ?? []) {
+    const own = parseLaneDelivers(row.file_delivers)
+    if (!own) continue
+    let files = fileOwn.get(row.project_id)
+    if (!files) { files = new Map(); fileOwn.set(row.project_id, files) }
+    files.set(row.file_id, own)
+  }
+  /** What a file delivers in a language: its own over the language's. */
+  const deliversIn = (projectId: string, lane: string, fileId: string): LaneDelivers | null =>
+    effectiveDelivers(fileOwn.get(projectId)?.get(fileId), deliversOf.get(`${projectId}\u0000${lane}`))
+  // Question 276: each language's tallies per file (a cue sheet's recordings on
+  // the file it is anchored to), for the languages a file delivers differently in.
+  const fileTallies = new Map<string, Map<string, Omit<LaneTallies, "audioTotal">>>()
+  const fileTally = (projectId: string, lane: string, fileId: string): Omit<LaneTallies, "audioTotal"> => {
+    const key = `${projectId}\u0000${lane}`
+    let files = fileTallies.get(key)
+    if (!files) { files = new Map(); fileTallies.set(key, files) }
+    let tally = files.get(fileId)
+    if (!tally) {
+      tally = { total: 0, filled: 0, validated: 0, recorded: 0, audioApproved: 0, bothApproved: 0 }
+      files.set(fileId, tally)
+    }
+    return tally
+  }
   const cueSheetOf = new Map<string, Map<string, string>>()
   const audioFiles = new Map<string, Set<string>>()
   const recordedIn = new Map<string, Map<string, Set<string>>>()
@@ -1775,7 +1816,8 @@ async function fetchPortfolioLanes(
     const structuralAudioValidated = drop
       ? validatedFromHistogram(row.structural_audio_validator_histogram, audioThreshold)
       : 0
-    audioEntry.audioCells += Math.max(0, (Number(row.audio_count) || 0) - structuralAudio)
+    const recordedHere = Math.max(0, (Number(row.audio_count) || 0) - structuralAudio)
+    audioEntry.audioCells += recordedHere
     if ((Number(row.audio_count) || 0) > 0) {
       let homes = recordedIn.get(row.project_id)
       if (!homes) { homes = new Map(); recordedIn.set(row.project_id, homes) }
@@ -1783,15 +1825,21 @@ async function fetchPortfolioLanes(
       if (!recorded) { recorded = new Set(); homes.set(lane, recorded) }
       recorded.add(audioHome)
     }
-    audioEntry.validatedAudioCells += Math.max(
+    const approvedHere = Math.max(
       0,
       validatedFromHistogram(row.audio_validator_histogram, audioThreshold) - structuralAudioValidated,
     )
+    audioEntry.validatedAudioCells += approvedHere
+    {
+      const tally = fileTally(row.project_id, lane, audioHome)
+      tally.recorded += recordedHere
+      tally.audioApproved += approvedHere
+    }
     // Media redesign slice 1: recording and approving are activity. A dubbing
     // project records on its cue sheet, whose rows the text clock below never
-    // reads, so a language that counts its recordings reads them here. A Text
-    // language's clock is exactly what it was.
-    if (laneCountsAudio(deliversOf.get(`${row.project_id}\u0000${lane}`))) {
+    // reads, so a file that counts its recordings reads them here (question
+    // 276: by what the FILE delivers). A Text file's clock is exactly what it was.
+    if (laneCountsAudio(deliversIn(row.project_id, lane, audioHome))) {
       const audioUpdated = row.updated_at == null ? null : Number(row.updated_at)
       if (audioUpdated != null && Number.isFinite(audioUpdated)) {
         audioEntry.lastEditAt = audioEntry.lastEditAt == null ? audioUpdated : Math.max(audioEntry.lastEditAt, audioUpdated)
@@ -1814,19 +1862,30 @@ async function fetchPortfolioLanes(
     const structuralValidated = drop
       ? validatedFromHistogram(row.structural_validator_histogram, threshold)
       : 0
-    entry.totalCells += Math.max(0, (Number(row.total_count) || 0) - structuralTotal)
-    entry.filledCells += Math.max(0, (Number(row.filled_count) || 0) - structuralFilled)
-    entry.validatedCells += Math.max(
+    const totalHere = Math.max(0, (Number(row.total_count) || 0) - structuralTotal)
+    const filledHere = Math.max(0, (Number(row.filled_count) || 0) - structuralFilled)
+    const validatedHere = Math.max(
       0,
       validatedFromHistogram(row.validator_histogram, threshold) - structuralValidated,
     )
     const structuralBoth = drop
       ? bothApprovedFromHistogram(row.structural_text_audio_validator_histogram, threshold, audioThreshold)
       : 0
-    entry.bothValidatedCells += Math.max(
+    const bothHere = Math.max(
       0,
       bothApprovedFromHistogram(row.text_audio_validator_histogram, threshold, audioThreshold) - structuralBoth,
     )
+    entry.totalCells += totalHere
+    entry.filledCells += filledHere
+    entry.validatedCells += validatedHere
+    entry.bothValidatedCells += bothHere
+    {
+      const tally = fileTally(row.project_id, lane, row.file_id)
+      tally.total += totalHere
+      tally.filled += filledHere
+      tally.validated += validatedHere
+      tally.bothApproved += bothHere
+    }
     const updatedAt = row.updated_at == null ? null : Number(row.updated_at)
     if (updatedAt != null && Number.isFinite(updatedAt)) {
       entry.lastEditAt = entry.lastEditAt == null ? updatedAt : Math.max(entry.lastEditAt, updatedAt)
@@ -1866,6 +1925,21 @@ async function fetchPortfolioLanes(
     const borrowed = role === "target" && !progress ? laneIndependentTotal(row.project_id) : 0
     const delivers = role === "target" ? parseLaneDelivers(row.delivers) : null
     const recordings = role === "target" ? audioAcc.get(row.project_id)?.get(tag) : undefined
+    // Question 276: counted file by file when a file delivers differently. A
+    // file's recordings are measured against its cue sheet where it has one.
+    const byFile = role === "target" && fileOwn.has(row.project_id)
+      ? laneCountedByFile(
+          delivers,
+          [...(fileTallies.get(`${row.project_id}\u0000${tag}`) ?? new Map<string, Omit<LaneTallies, "audioTotal">>())]
+            .map(([fileId, tally]) => ({
+              own: fileOwn.get(row.project_id)?.get(fileId),
+              tallies: {
+                ...tally,
+                audioTotal: fileCells.get(row.project_id)?.get(cueSheetOf.get(row.project_id)?.get(fileId) ?? fileId) ?? tally.total,
+              },
+            })),
+        )
+      : null
     const entry: PortfolioLane = {
       lane: tag,
       role,
@@ -1875,15 +1949,15 @@ async function fetchPortfolioLanes(
       totalCells: progress?.totalCells ?? borrowed,
       filledCells: progress?.filledCells ?? 0,
       validatedCells: progress?.validatedCells ?? 0,
-      lastEditAt: laneCountsAudio(delivers)
-        ? laterEdit(progress?.lastEditAt ?? null, recordings?.lastEditAt ?? null)
-        : progress?.lastEditAt ?? null,
+      // The recordings' clock is only set where a file counts its recordings.
+      lastEditAt: laterEdit(progress?.lastEditAt ?? null, recordings?.lastEditAt ?? null),
       delivers,
       bothValidatedCells: progress?.bothValidatedCells ?? 0,
       audioCells: role === "target" ? audioAcc.get(row.project_id)?.get(tag)?.audioCells ?? 0 : 0,
       validatedAudioCells: role === "target" ? audioAcc.get(row.project_id)?.get(tag)?.validatedAudioCells ?? 0 : 0,
       audioTotalCells: role === "target" ? laneAudioTotal(row.project_id, tag, row.records_audio === true) : 0,
       recordsAudio: role === "target" && row.records_audio === true,
+      ...(byFile ? { byFile } : {}),
       ...(row.archived_at != null && row.archived_at !== "" ? { archived: true } : {}),
     }
     let lanes = listed.get(row.project_id)
@@ -2086,7 +2160,37 @@ const portfolioCtes = (candidates: string, planFileScope: string, summary: boole
          LEFT JOIN org_settings os ON os.org_id = p.org_id
         WHERE p.id IN (SELECT id FROM candidates)
      ), ${uncountedAudioFilesCteSql('SELECT project_id FROM policy')},
-     structural_cells AS (
+     virtual_files AS MATERIALIZED (
+       -- AQU-2459: files whose source text is in R2. The cells table has a source row
+       -- only for their edited lines, so the two sets below cannot find their
+       -- headings there. The projection already counted those headings' takes on
+       -- the file's progress row, and virtual_structural_audio reads them.
+       SELECT f.project_id, f.id AS file_id
+         FROM files f
+        WHERE f.project_id = ANY(ARRAY(
+                SELECT pol.project_id FROM policy pol WHERE pol.excluded))
+          AND f.source_virtual
+     ), virtual_structural_audio AS MATERIALIZED (
+       SELECT v.project_id, SUM(v.cells) AS cells, SUM(v.validated) AS validated
+         FROM (
+           -- One lane's count per file, the largest: a take is counted once
+           -- here however many languages the project has. A project with two or
+           -- more shows its languages' own audio instead of this number.
+           SELECT fsp.project_id, fsp.file_id,
+                  MAX(fsp.structural_audio_count) AS cells,
+                  MAX((SELECT COALESCE(SUM(h.value::int), 0)
+                         FROM jsonb_each_text(fsp.structural_audio_validator_histogram) h
+                        WHERE h.key::int >= pol.audio_threshold)) AS validated
+             FROM virtual_files vf
+             JOIN policy pol ON pol.project_id = vf.project_id
+             JOIN file_section_progress fsp
+               ON fsp.project_id = vf.project_id AND fsp.file_id = vf.file_id
+              AND fsp.scope = 'file' AND fsp.section_key = ''
+            WHERE ${inAudioCountedFileSetSql('vf')}
+            GROUP BY fsp.project_id, fsp.file_id
+         ) v
+        GROUP BY v.project_id
+     ), structural_cells AS (
        -- AQU-1626: scoped to counted files, because this set is a SUBTRACTOR
        -- and has to describe the same files the totals it is taken off do. A
        -- heading inside a deleted file is no longer in the numerator, so
@@ -2103,6 +2207,11 @@ const portfolioCtes = (candidates: string, planFileScope: string, summary: boole
                 SELECT pol.project_id FROM policy pol WHERE pol.excluded))
           AND c.side = 'source' AND c.type IN ('heading', 'paratext')
           AND ${inAudioCountedFileSetSql('c')}
+          -- AQU-2459: virtual_structural_audio takes these files' headings
+          -- off. A hidden line is the exception: the projection does not
+          -- count it, so its row still has to.
+          AND (c.hidden_at IS NOT NULL
+               OR (c.project_id, c.file_id) NOT IN (SELECT vf.project_id, vf.file_id FROM virtual_files vf))
      ), au_cells AS MATERIALIZED (
        -- AQU-490, level one: one row per CELL, carrying the minimum vote count
        -- across its selected dub takes. Two tracks sound together, so a cell is
@@ -2153,14 +2262,15 @@ const portfolioCtes = (candidates: string, planFileScope: string, summary: boole
        -- the timeout, and it must not come back through this door.
        SELECT c.project_id,
               ${summary
-                ? "SUM(c.audio_cells) AS audio_cells, 0 AS validated_audio_cells, 0 AS recorded_ms"
-                : `COUNT(*) FILTER (WHERE NOT c.structural) AS audio_cells,
+                ? "SUM(c.audio_cells) - COALESCE(MAX(vs.cells), 0) AS audio_cells, 0 AS validated_audio_cells, 0 AS recorded_ms"
+                : `COUNT(*) FILTER (WHERE NOT c.structural) - COALESCE(MAX(vs.cells), 0) AS audio_cells,
                    COUNT(*) FILTER (
                      WHERE NOT c.structural AND c.dub_votes >= pol.audio_threshold
-                   ) AS validated_audio_cells,
+                   ) - COALESCE(MAX(vs.validated), 0) AS validated_audio_cells,
                    COALESCE(SUM(c.recorded_ms), 0) AS recorded_ms`}
          FROM au_cells c
          ${summary ? "" : "JOIN policy pol ON pol.project_id = c.project_id"}
+         LEFT JOIN virtual_structural_audio vs ON vs.project_id = c.project_id
         GROUP BY c.project_id
      ), af AS MATERIALIZED (
        -- AQU-1954: the files that carry a recording, one row each, so the
@@ -2253,12 +2363,21 @@ async function aiDraftedByLane(
          LEFT JOIN project_settings ps ON ps.project_id = p.id
          LEFT JOIN org_settings os ON os.org_id = p.org_id
         WHERE p.id IN (${placeholders})
-     ), ${uncountedFilesCteSql('SELECT project_id FROM pol')}
-     SELECT c.project_id AS project_id,
-            COALESCE(l.legacy_tag, '') AS target_lang,
-            COUNT(*)::int AS n
+     ), ${uncountedFilesCteSql('SELECT project_id FROM pol')},
+     drafted AS (
+     SELECT c.project_id, c.file_id, c.lane_id, pol.excluded,
+            -- What the project leaves out, by the draft's own source row: NULL
+            -- for ordinary text, else whether that heading is hidden.
+            CASE WHEN pol.excluded THEN (
+              SELECT src.hidden_at IS NOT NULL FROM cells src
+               WHERE src.project_id = c.project_id
+                 AND src.file_id = c.file_id
+                 AND src.cell_id = c.cell_id
+                 AND src.side = 'source'
+                 AND src.type IN ('heading', 'paratext')
+               LIMIT 1
+            ) END AS hidden_heading
        FROM cells c
-       JOIN public.lanes l ON l.project_id = c.project_id AND l.id = c.lane_id
        JOIN pol ON pol.project_id = c.project_id
       WHERE c.project_id = ANY(ARRAY(SELECT project_id FROM pol))
         -- These two literals are idx_cells_ai_drafted's predicate. Postgres
@@ -2270,17 +2389,32 @@ async function aiDraftedByLane(
         -- caption track machine-drafted on import would otherwise push the
         -- share past 100% against a denominator that no longer includes it.
         AND ${inCountedFileSetSql('c')}
-        AND NOT (
-          pol.excluded AND EXISTS (
-            SELECT 1 FROM cells src
-             WHERE src.project_id = c.project_id
-               AND src.file_id = c.file_id
-               AND src.cell_id = c.cell_id
-               AND src.side = 'source'
-               AND src.type IN ('heading', 'paratext')
-          )
-        )
-      GROUP BY c.project_id, l.id, COALESCE(l.legacy_tag, '')`,
+     ), by_file AS (
+     SELECT d.project_id, d.file_id, d.lane_id, d.excluded,
+            COUNT(*) AS n,
+            COUNT(d.hidden_heading) AS headings,
+            COUNT(*) FILTER (WHERE d.hidden_heading) AS hidden_headings,
+            COUNT(*) OVER (PARTITION BY d.project_id, d.file_id) AS lanes
+       FROM drafted d
+      GROUP BY d.project_id, d.file_id, d.lane_id, d.excluded
+     )
+     SELECT b.project_id AS project_id,
+            COALESCE(l.legacy_tag, '') AS target_lang,
+            SUM(b.n - CASE
+              WHEN NOT b.excluded THEN 0
+              -- AQU-2459: a virtual file's headings have no source rows to find,
+              -- but the file row already counts the drafts on them. That count
+              -- is not split by language, so it is used only where one language
+              -- holds all of the file's drafts. Otherwise the headings that do
+              -- have a row come off, and the rest stay counted.
+              WHEN f.source_virtual AND b.lanes = 1
+                THEN f.structural_ai_drafted_count + b.hidden_headings
+              ELSE b.headings
+            END)::int AS n
+       FROM by_file b
+       JOIN public.lanes l ON l.project_id = b.project_id AND l.id = b.lane_id
+       LEFT JOIN files f ON f.project_id = b.project_id AND f.id = b.file_id
+      GROUP BY b.project_id, l.id, COALESCE(l.legacy_tag, '')`,
   ).bind(...projectIds).all<{ project_id: string; target_lang: string; n: number }>()
   for (const row of results ?? []) {
     let lanes = byProject.get(row.project_id)

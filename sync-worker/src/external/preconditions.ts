@@ -26,6 +26,7 @@ import {
   type ManifestR2Bucket,
 } from '../../../db/shared/virtual-source-store'
 import { selectByCellKeys } from '../lib/cell-key-lookup'
+import { carriesHumanText, isMachineText } from './event-origin'
 
 export interface CellPrecondition {
   fileId: string
@@ -206,4 +207,65 @@ export async function resolveCellStates(
   }
 
   return states
+}
+
+interface OwnershipRow {
+  file_id: string
+  cell_id: string
+  target_lang: string | null
+  lane_id: string | null
+  value: string | null
+  validated: number | null
+  endorsement_count: number | null
+  ai_drafted: number | null
+  payload: string | null
+  provenance: unknown
+  parent_kind: string | null
+}
+
+function isHumanOwned(r: OwnershipRow): boolean {
+  if (Number(r.validated ?? 0) === 1 || Number(r.endorsement_count ?? 0) > 0) return true
+  if (carriesHumanText(r.payload, r.provenance)) return true
+  if (Number(r.ai_drafted ?? 0) === 1 || isMachineText(r.payload, r.provenance)) return false
+  if ((r.value ?? '').trim() !== '') return true
+  // Clearing a cell keeps its row: value '' under a commit chained on the
+  // earlier TARGET text. An import of an untranslated line is also a person's
+  // commit of '', but chains on the source event (or nothing): still to do.
+  return r.parent_kind?.startsWith('target.cell.') ?? false
+}
+
+/** The requested target cells a person owns: text a person validated or wrote,
+ *  or a cell a person emptied on purpose. Keyed by laneCellKey.
+ *
+ *  Not `last_editor` or `ai_drafted = 0` alone: an agent's write lands under
+ *  its credential owner's name, and without `externalAiDraft` as
+ *  `ai_drafted = 0`. */
+export async function resolveHumanOwnedCells(
+  db: AquillaDb,
+  projectId: string,
+  cells: readonly { fileId: string; cellId: string; laneId?: string }[],
+): Promise<Set<string>> {
+  const unique = [...new Map(cells.map((c) => [cellKey(c.fileId, c.cellId), c])).values()]
+  const rows = await selectByCellKeys<OwnershipRow>(
+    db,
+    unique,
+    [projectId],
+    (placeholders) =>
+      `SELECT cells.file_id, cells.cell_id, ${wireLegacyTagSql('cells')} AS target_lang, cells.lane_id,
+              cells.value, cells.validated, cells.endorsement_count, cells.ai_drafted,
+              head.payload, head.provenance, parent.kind AS parent_kind
+         FROM cells
+         LEFT JOIN events head ON head.id = cells.event_id
+         LEFT JOIN events parent ON parent.id = head.parent_id
+        WHERE cells.project_id = ?
+          AND cells.side = 'target'
+          AND (cells.file_id, cells.cell_id) IN (${placeholders})`,
+  )
+  // Keyed by lane id and by legacy tag: resolveCellStates accepts either.
+  const owned = new Set<string>()
+  for (const r of rows.filter(isHumanOwned)) {
+    if (r.lane_id) owned.add(laneCellKey(r.file_id, r.cell_id, r.lane_id))
+    owned.add(laneCellKey(r.file_id, r.cell_id, r.target_lang ?? ''))
+  }
+  return owned
 }

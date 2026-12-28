@@ -17,7 +17,7 @@ import { AiTracePanel } from "./AiTracePanel"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { RichMessage } from "@/lib/i18n/RichMessage"
 import { AppTooltip } from "@/components/ui/tooltip"
-import { formatDate, formatDateTime, formatTime } from "@/lib/i18n/format"
+import { formatDate, formatDateTime, formatTime, useFormat, formatRelativeUnit } from "@/lib/i18n/format"
 import { derivePostEditSeries, type HistoryPostEdit } from "@/lib/metrics/history-post-edit"
 
 interface HistoryDrawerProps {
@@ -396,13 +396,12 @@ function RevisionTime({ timestamp, now }: { timestamp: string; now: number }) {
   today.setHours(0, 0, 0, 0)
   const yesterday = new Date(today)
   yesterday.setDate(yesterday.getDate() - 1)
-  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" })
   let label: string
   if (date.toDateString() === today.toDateString()) {
     const minutes = Math.floor((now - date.getTime()) / 60_000)
     if (minutes < 1) label = t("editor.history.justNow")
-    else if (minutes < 60) label = relative.format(-minutes, "minute")
-    else label = relative.format(-Math.floor(minutes / 60), "hour")
+    else if (minutes < 60) label = formatRelativeUnit(-minutes, "minute", locale)
+    else label = formatRelativeUnit(-Math.floor(minutes / 60), "hour", locale)
   } else if (date.toDateString() === yesterday.toDateString()) {
     label = t("editor.history.yesterday")
   } else {
@@ -444,6 +443,7 @@ function GroupItem({
   idmlStyle: IdmlStyleDisplay
 }) {
   const t = useT()
+  const format = useFormat()
   const [expanded, setExpanded] = useState(false)
   const [pendingPromote, setPendingPromote] = useState(false)
   const terminal = group.terminal
@@ -511,7 +511,7 @@ function GroupItem({
               {postEdit.acceptedAsIs
                 ? t("editor.history.draftKeptAsIs")
                 : t("editor.history.draftKept", {
-                    pct: `${Math.round(postEdit.keptFraction * 100)}%`,
+                    pct: format.percent(postEdit.keptFraction),
                   })}
             </span>
           </NoteOnClick>
@@ -610,7 +610,7 @@ function GroupItem({
             onClick={() => setExpanded(!expanded)}
             className="mt-2 flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
           >
-            {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3 rtl:-scale-x-100" />}
             {expanded ? t("editor.history.hideIntermediate") : t("editor.history.showIntermediate")}
           </button>
           {expanded && (

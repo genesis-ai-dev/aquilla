@@ -20,6 +20,7 @@ import { isFieldInvalid } from "@/lib/forms/field-state"
 import { useSubmitError } from "@/lib/forms/submit-error"
 import { ORG_CREATED } from "@/lib/event-names"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 interface OrgCreateDialogProps {
   open: boolean
@@ -52,7 +53,7 @@ export function OrgCreateDialog({ open, onOpenChange, onCreated }: OrgCreateDial
         onCreated(org.id)
         onOpenChange(false)
       } catch (err) {
-        setSubmitError(err instanceof Error ? err.message : t("org.createDialog.genericError"))
+        setSubmitError(errorText(err, t("org.createDialog.genericError")))
       }
     },
   })

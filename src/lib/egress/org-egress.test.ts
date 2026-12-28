@@ -485,6 +485,47 @@ describe("runOrgEgress — audio + settings freshness (files projection is blind
     }
   })
 
+  it("writes a project only in the ticked languages it has", async () => {
+    const buildExport = makeBuildExport()
+    await runOrgEgress(
+      args({ options: { ...options, lanes: ["fr", "es"] }, selections: [{ ...sel("p1", "One", ["f1"]), lanes: ["es"] }] }),
+      makeDeps({ buildExport }),
+    )
+    expect(buildExport.mock.calls[0][1].lanes).toEqual(["es"])
+  })
+
+  it("leaves out a project with none of the ticked languages, and says why", async () => {
+    const buildExport = makeBuildExport()
+    const { manifest } = await runOrgEgress(
+      args({
+        options: { ...options, lanes: ["fr"] },
+        selections: [{ ...sel("p1", "One", ["f1"]), lanes: ["es"] }, { ...sel("p2", "Two", ["f1"]), lanes: ["fr"] }],
+      }),
+      makeDeps({ buildExport }),
+    )
+    expect(buildExport).toHaveBeenCalledTimes(1)
+    expect(manifest.projects[0].errors[0]).toMatch(/none of the chosen languages/)
+    expect(manifest.projects[1].errors).toEqual([])
+  })
+
+  it("still writes the original files of a project with none of the ticked languages", async () => {
+    const buildExport = makeBuildExport()
+    const run = (lanes: string[]) => runOrgEgress(
+      args({
+        options: { ...options, lanes, includeSourceDocs: true },
+        selections: [{ ...sel("p1", "One", ["f1"]), lanes: ["es"] }],
+      }),
+      makeDeps({ buildExport }),
+    )
+    const { manifest } = await run(["fr"])
+    expect(buildExport.mock.calls[0][1]).toMatchObject({ lanes: [], includeSourceDocs: true })
+    expect(manifest.projects[0].errors[0]).toMatch(/only its original files/)
+    // Originals only, with no language ticked, is a plain choice: the same
+    // files, from the cache, without the note.
+    const plain = (await run([])).manifest.projects[0]
+    expect(plain).toMatchObject({ fromCache: true, errors: [] })
+  })
+
   it("bypasses the cache entirely (no read, no write) when a listing fetch fails, and says so", async () => {
     const buildExport = makeBuildExport()
     const t1 = new Date(2026, 7, 13)

@@ -2,8 +2,10 @@ import { AUTH_BASE } from "@/lib/frontier/auth"
 import { activeLocale, t } from "@/lib/i18n/standalone"
 import { formatFileSize } from "@/lib/i18n/format"
 import { fetchWithTimeout, RequestTimeoutError, type FetchTimeoutOptions } from "@/lib/sync/fetch-timeout"
-import { MAX_KB_TEXT_CHARS } from "../../../db/shared/knowledge"
+import { MAX_KB_TEXT_CHARS, type KnowledgeSnippet } from "../../../db/shared/knowledge"
 import { MAX_DOCX_BYTES } from "../../../shared/docx-limit"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 export type KnowledgeIndexStatus = "pending" | "ready" | "failed"
 
@@ -113,7 +115,7 @@ export class KnowledgeBaseApiError extends Error {
 
 /** A file the app could not read before uploading it (AQU-2551: a PDF is read
  *  here, not on the server). Its message is the import's own, meant to be shown. */
-export class KnowledgeBaseReadError extends Error {
+export class KnowledgeBaseReadError extends LocalizedError {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options)
     this.name = "KnowledgeBaseReadError"
@@ -222,6 +224,32 @@ export async function getKnowledgeDocumentContent(
   return body.text
 }
 
+/** How long an editor draft waits for matching document passages (AQU-2022).
+ *  Leaves headroom above the server's KNOWLEDGE_STATEMENT_TIMEOUT_MS for CORS
+ *  preflight, auth/role resolution, cold Workers and high-latency links, with
+ *  no retry so an unreachable endpoint still falls back to drafting without
+ *  passages. */
+export const DRAFTING_KNOWLEDGE_TIMEOUT_MS = 8_000
+
+/** The passages an editor draft of `sourceTexts` should quote (AQU-2022). The
+ *  server checks the project's setting. A draft waits on this, so the limit is
+ *  bounded and there is no retry. */
+export async function fetchDraftingKnowledge(
+  projectId: string,
+  jwt: string,
+  sourceTexts: string[],
+): Promise<KnowledgeSnippet[]> {
+  const response = await request(
+    { kind: "project", id: projectId },
+    jwt,
+    "/drafting-context",
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sourceTexts }) },
+    { totalMs: DRAFTING_KNOWLEDGE_TIMEOUT_MS },
+  )
+  const body = (await response.json()) as { snippets: KnowledgeSnippet[] }
+  return body.snippets
+}
+
 /** An uploaded document, and whether only the first part of its text was
  *  kept (the server keeps at most 2 M characters; AQU-2594). */
 export interface KnowledgeUpload {
@@ -272,7 +300,7 @@ async function readPdfUploadText(file: File, onProgress?: (page: number, pages: 
   try {
     text = await readPdfText(await file.arrayBuffer(), { onProgress })
   } catch (err) {
-    throw new KnowledgeBaseReadError(err instanceof Error ? err.message : String(err), { cause: err })
+    throw new KnowledgeBaseReadError(errorText(err), { cause: err })
   }
   // Only the first MAX_KB_TEXT_CHARS are kept. The one character past the cap
   // lets the server see the text was longer and mark it truncated; without

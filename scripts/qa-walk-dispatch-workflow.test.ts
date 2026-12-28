@@ -246,14 +246,30 @@ describe("qa-walk-dispatch.yml pull_request wiring (AQU-2951)", () => {
     {
       name: "skips when a walk marker comment already exists for head SHA",
       api: {
-        comments: [{ body: `<!-- aquilla-qa-walk ${HEAD_SHA.slice(0, 12)} -->\n## QA walk — #2480 @ ${HEAD_SHA}\n\n**PASS**` }],
+        comments: [{ author_association: "MEMBER", body: `<!-- aquilla-qa-walk ${HEAD_SHA.slice(0, 12)} -->\n## QA walk — #2480 @ ${HEAD_SHA}\n\n**PASS**` }],
       },
       shouldDispatch: false,
     },
     {
+      name: "skips when the walk marker comes from a login named in WALK_TRUSTED_LOGINS",
+      env: { WALK_TRUSTED_LOGINS: "someone, walk-bot[bot]" },
+      api: {
+        comments: [{ author_association: "CONTRIBUTOR", user: { login: "walk-bot[bot]" }, body: `<!-- aquilla-qa-walk ${HEAD_SHA} -->\n## QA walk — #2480 @ ${HEAD_SHA}\n\n**PASS**` }],
+      },
+      shouldDispatch: false,
+    },
+    {
+      // Anyone can comment on a public PR: a stranger's marker must not stop the walk.
+      name: "dispatches when the only walk marker for head SHA is from an untrusted author",
+      api: {
+        comments: [{ author_association: "NONE", user: { login: "stranger" }, body: `<!-- aquilla-qa-walk ${HEAD_SHA} -->\n## QA walk — #2480 @ ${HEAD_SHA}\n\n**PASS**` }],
+      },
+      shouldDispatch: true,
+    },
+    {
       name: "skips when a walk heading comment already exists for head SHA",
       api: {
-        comments: [{ body: `## QA walk — #2480 @ \`${HEAD_SHA}\`\n\n**NOT CHECKED**` }],
+        comments: [{ author_association: "COLLABORATOR", body: `## QA walk — #2480 @ \`${HEAD_SHA}\`\n\n**NOT CHECKED**` }],
       },
       shouldDispatch: false,
     },

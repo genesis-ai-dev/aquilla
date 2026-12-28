@@ -9,6 +9,7 @@
  */
 
 import { tokenizeWithOffsets, type TextToken } from "./tokenize"
+import { sliceGraphemes } from "../text/graphemes"
 
 export interface DraftHealthExample {
   cellId: string
@@ -187,7 +188,7 @@ function mergeAdjacentGuessed(spans: DraftHealthSpan[], draft: string): DraftHea
 /** Truncate an example side for the hover label. */
 export function clipDraftHealthExcerpt(value: string, max = 80): string {
   const compact = value.replace(/\s+/g, " ").trim()
-  return compact.length <= max ? compact : `${compact.slice(0, max - 1)}…`
+  return compact.length <= max ? compact : `${sliceGraphemes(compact, max - 1)}…`
 }
 
 /** Hover label naming the cited example a supported span came from. */

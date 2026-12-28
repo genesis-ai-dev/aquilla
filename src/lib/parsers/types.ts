@@ -999,6 +999,9 @@ export interface ProjectRecord {
   /** Curly quotes as you type in the translation editor. Synced via
    *  ProjectWideSettings; on unless stored as false. */
   smartQuotes?: boolean
+  /** Uploaded documents are quoted in AI drafting prompts. Synced via
+   *  ProjectWideSettings; off unless stored as true (AQU-2022). */
+  knowledgeBaseEnabled?: boolean
 }
 
 /** A single authored guidance entry in the Living Memory page. */
@@ -1082,6 +1085,21 @@ export interface FileReference {
    * default applies (see `resolveFileTimingMode`).
    */
   timingMode?: AudioTimingMode | null
+  /**
+   * The file's OWN Delivers, overriding its language's for this file only
+   * (question 276, Sam, Dec 10: as a project overrides its organization's
+   * defaults). Stored in files.meta JSON (`file.delivers.set`). Absent or
+   * null ⇒ the file delivers its language's choice; see `fileDelivers` in
+   * src/lib/lanes/file-delivers.ts.
+   */
+  delivers?: import("@/lib/lanes/lane-delivers").LaneDelivers | null
+  /**
+   * The other files of the project this file shows beside its own lines, as
+   * read-only reference rows, added in the References panel. Stored in
+   * files.meta JSON (`file.references.set`). Separate from `anchorFileId`,
+   * the import's dubbing link. See src/lib/files/file-references.ts.
+   */
+  references?: string[]
   /**
    * What the audio-VTT import did about drift, for an audio-cue sibling:
    * `scale` 1.001 means the cues were stretched to match the reference, and the
@@ -1201,6 +1219,25 @@ export function hasAudioCueFile(
 /** Internal cue files appear as tracks in their parent media timeline. */
 export function isHiddenTimelineFile(file: Pick<FileReference, "role"> | null | undefined): boolean {
   return isAudioCueFile(file) || file?.role === TIMELINE_CONTENT_ROLE || isExtensionDataFile(file)
+}
+
+/**
+ * Whether the workspace's file list shows this file. (COMEANDSEE slice 1;
+ * review Dec 8)
+ *
+ * Everything `isHiddenTimelineFile` hides stays hidden — the "Import Source
+ * cues" companion (AQU-646) above all, whose lines and takes its file draws
+ * as its own. The one exception is in the data, not in a kind of file: an
+ * audio cue file that has been given references (an older dubbing episode's
+ * Dub, which the conversion gives its Subtitles file as a reference) is a
+ * file of its own, listed and opened like any file.
+ *
+ * Only the workspace's own list uses this. The org-level surfaces (overview,
+ * zip export, search, trash, project card) keep `isHiddenTimelineFile`.
+ */
+export function isListedFile(file: Pick<FileReference, "role" | "references"> | null | undefined): boolean {
+  if (isAudioCueFile(file)) return (file?.references?.length ?? 0) > 0
+  return !isHiddenTimelineFile(file)
 }
 
 /** Smart Extensions apiRev 7: an extension's own data file — hidden like the

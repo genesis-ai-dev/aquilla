@@ -29,6 +29,7 @@ import {
 } from "@/lib/audio/transcription-preference"
 import { TranscriptionModelPicker } from "./TranscriptionModelPicker"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 
 interface ModelMeta {
   id: ModelId
@@ -168,7 +169,7 @@ function ModelRow({ meta }: { meta: ModelMeta }) {
         ) : onDisk ? (
           <>
             <Button variant="ghost" onClick={download} disabled={isDownloading}>
-              <Download /> Re-download
+              <Download /> {t("settings.models.redownload")}
             </Button>
             <Button
               variant="ghost"
@@ -182,7 +183,7 @@ function ModelRow({ meta }: { meta: ModelMeta }) {
         ) : (
           <Button variant="outline" onClick={download} disabled={isDownloading}>
             {isDownloading ? <Spinner /> : <Download />}
-            {isDownloading ? "Downloading…" : "Download"}
+            {isDownloading ? t("onboarding.checklist.aiModels.downloadingButton") : t("onboarding.checklist.aiModels.downloadButton")}
           </Button>
         )}
       </div>
@@ -224,6 +225,7 @@ function StatusBadge({
 }
 
 function DownloadBar({ loaded, total }: { loaded: number; total: number }) {
+  const format = useFormat()
   const pct = total > 0 ? Math.round((loaded / total) * 100) : null
   return (
     <div className="mt-1.5 flex items-center gap-2">
@@ -233,7 +235,7 @@ function DownloadBar({ loaded, total }: { loaded: number; total: number }) {
           style={{ width: `${pct ?? 0}%` }}
         />
       </div>
-      {pct != null && <span className="w-8 text-end text-[10px] tabular-nums text-muted-foreground">{pct}%</span>}
+      {pct != null && <span className="w-8 text-end text-[10px] tabular-nums text-muted-foreground">{format.percent(pct / 100)}</span>}
     </div>
   )
 }

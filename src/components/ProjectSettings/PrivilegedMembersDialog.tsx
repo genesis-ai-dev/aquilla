@@ -16,6 +16,8 @@ import {
 } from "@/lib/frontier/members"
 import { ROLE, resolveRoleName } from "@/lib/frontier/roles"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { activeLocale } from "@/lib/i18n/standalone"
+import { compareNames } from "@/lib/i18n/format"
 import { PERMISSION_DOCS_URL } from "@/components/PermissionDeniedAlert"
 
 /**
@@ -61,7 +63,7 @@ export function PrivilegedMembersDialog({
           setMembers(
             [...result.members].sort(
               (a, b) =>
-                b.role.level - a.role.level || a.username.localeCompare(b.username),
+                b.role.level - a.role.level || compareNames(a.username, b.username, activeLocale()),
             ),
           )
           setFailed(false)

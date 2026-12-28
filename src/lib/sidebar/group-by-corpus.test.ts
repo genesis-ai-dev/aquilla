@@ -340,3 +340,14 @@ describe("groupLabelForMarker", () => {
     expect(groupByCorpus([{ ...file, corpusMarker: marker }])[0].label).toBe(marker)
   })
 })
+
+describe("a Dub sorts like any file (q87)", () => {
+  const subs = { id: "s7", name: "Season 2 · Episode 7 · Subtitles", corpusMarker: "Season 2" }
+  const dub = { id: "d7", name: "Season 2 · Episode 7 · Dub", corpusMarker: "Season 2", role: "audio-cues", anchorFileId: "s7" }
+  const subs8 = { id: "s8", name: "Season 2 · Episode 8 · Subtitles", corpusMarker: "Season 2" }
+
+  it("takes its place by name, not after the file it was imported with", () => {
+    const [group] = groupByCorpus([dub, subs8, subs])
+    expect(group!.files.map((f) => f.id)).toEqual(["d7", "s7", "s8"])
+  })
+})

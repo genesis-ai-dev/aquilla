@@ -35,6 +35,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboa
 import { RotateCcw, Trash2 } from "lucide-react"
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { formatDbValue, parseDbValue } from "@/lib/audio/fader-scale"
 import { LINE_SCALE_TICKS, lineDb, linePos } from "@/lib/audio/line-scale"
 import { LINE_MAX_DB, SILENCE_FLOOR_DB, insertPoint, isBent, lineDbAt, pointDb, roundTimeMs, storedPointDb, withBend, type GainPoint } from "@/lib/audio/volume-line"
@@ -96,6 +97,7 @@ type Drag =
 
 export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { ed: StationEditor; lane: HTMLElement | null; hover: boolean; editable?: boolean }) {
   const t = useT()
+  const format = useFormat()
   const dragRef = useRef<Drag | null>(null)
   const [dragging, setDragging] = useState<Drag["kind"] | null>(null)
   const [pointer, setPointer] = useState<{ t: number; db: number } | null>(null)
@@ -357,8 +359,8 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
   // reaches them (review, Nov 30) and one shows as it takes the focus.
   const handlesShown = hover || touchOnly || dragging != null || ed.selPoint != null || typing != null
   const handles = editable
-  const fadeInT = lv.fadeIn > 0 ? t("editor.station.fadeInLen", { len: lv.fadeIn.toFixed(2) }) : t("editor.station.fadeIn")
-  const fadeOutT = lv.fadeOut > 0 ? t("editor.station.fadeOutLen", { len: lv.fadeOut.toFixed(2) }) : t("editor.station.fadeOut")
+  const fadeInT = lv.fadeIn > 0 ? t("editor.station.fadeInLen", { len: format.number(lv.fadeIn, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }) : t("editor.station.fadeIn")
+  const fadeOutT = lv.fadeOut > 0 ? t("editor.station.fadeOutLen", { len: format.number(lv.fadeOut, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }) : t("editor.station.fadeOut")
   const flatTop = `${levelTopPct(flatDb)}%`
   const volT = flatDb === -Infinity ? "−∞ dB" : `${flatDb > 0 ? "+" : flatDb < 0 ? "−" : ""}${Math.abs(flatDb)} dB`
   const knob =

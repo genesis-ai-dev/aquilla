@@ -26,6 +26,7 @@ import { checkRulesForCell } from "@/lib/rules/rule-engine"
 import { cn } from "@/lib/utils"
 import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
 import { t as standaloneT } from "@/lib/i18n/standalone"
+import { ChangeArrow } from "@/components/ui/change-arrow"
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -648,9 +649,9 @@ export function RuleEditor({ initialRule, cells, onSave, onCancel, className, la
               />
               {afSample && afPreview !== null && (
                 <div className="mt-1 flex gap-2 text-xs">
-                  <span className="text-muted-foreground line-through">{afSample}</span>
-                  <span>→</span>
-                  <span className="text-green-700 dark:text-green-400">{afPreview}</span>
+                  <span dir="auto" className="text-muted-foreground line-through">{afSample}</span>
+                  <ChangeArrow />
+                  <span dir="auto" className="text-green-700 dark:text-green-400">{afPreview}</span>
                 </div>
               )}
             </div>

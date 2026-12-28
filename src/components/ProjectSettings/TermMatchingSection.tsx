@@ -77,7 +77,7 @@ function AffixTagInput({
       {values.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {values.map((affix) => (
-            <Badge key={affix} variant="outline" className="gap-1 pr-1">
+            <Badge key={affix} variant="outline" className="gap-1 pe-1">
               {affix}
               <button
                 type="button"
@@ -116,7 +116,7 @@ export function TermMatchingSection({ value, onChange, disabled, locked }: Props
     <SettingsGroup
       // AQU-2262: the card is one setting; its quiet "Saved" sits by its name.
       label={
-        <span className="flex items-center justify-between gap-4 pr-4">
+        <span className="flex items-center justify-between gap-4 pe-4">
           {t("projectSettings.termMatching.title")}
           <SaveStatus id="termMatching" className="font-normal" />
         </span>

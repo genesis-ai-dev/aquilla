@@ -3,6 +3,8 @@ import { extractSbvStrings } from "../parsers/sbv"
 import { extractSrtStrings, extractVttStrings,
   repairShortFormCueTimestamps } from "../parsers/subtitle"
 import { youTubeVideoId } from "../video/youtube"
+import { LocalizedError } from "../errors/localized-error"
+import { t } from "../i18n/standalone"
 
 type CaptionFormat = "srt" | "vtt" | "sbv"
 
@@ -115,9 +117,9 @@ export function prepareYouTubePictureImport(input: {
   name: string
 }): PreparedYouTubePictureImport {
   const videoId = youTubeVideoId(input.url)
-  if (!videoId) throw new Error("Enter a YouTube video link.")
+  if (!videoId) throw new LocalizedError(t("importExport.errors.youTubeLinkNeeded"))
   const name = input.name.trim()
-  if (!name) throw new Error("Give the linked video a name.")
+  if (!name) throw new LocalizedError(t("importExport.errors.linkedVideoNameNeeded"))
   return { name, videoUrl: `https://www.youtube.com/watch?v=${videoId}`, strings: [] }
 }
 
@@ -126,10 +128,10 @@ export function prepareYouTubeCaptionImport(
   input: YouTubeCaptionInput,
 ): PreparedYouTubeCaptionImport {
   const videoId = youTubeVideoId(input.url)
-  if (!videoId) throw new Error("Enter a YouTube video link.")
+  if (!videoId) throw new LocalizedError(t("importExport.errors.youTubeLinkNeeded"))
   const extension = input.captionName.split(".").at(-1)?.toLowerCase()
   if (extension !== "srt" && extension !== "vtt" && extension !== "sbv") {
-    throw new Error("Choose your VTT, SRT, or SBV caption export.")
+    throw new LocalizedError(t("importExport.errors.captionFileNeeded"))
   }
   const normalizedText = input.captionText.replace(/\r\n?/g, "\n")
   const captionBody = extension === "vtt" ? normalizedText
@@ -145,11 +147,11 @@ export function prepareYouTubeCaptionImport(
       : extractVttStrings(kept.text))
     // Nothing but a speaker's name (`<v Ana>`): no words to bring in or lose.
     .filter(cue => cue.original.trim())
-  if (!strings.length) throw new Error("The caption export contains no timed text.")
+  if (!strings.length) throw new LocalizedError(t("importExport.errors.captionsHaveNoText"))
   const droppedCues = kept.dropped
   strings.sort((a, b) => a.start! - b.start!)
   const name = input.captionName.replace(/\.(srt|vtt|sbv)$/i, "").trim()
-  if (!name) throw new Error("Give the caption export a file name.")
+  if (!name) throw new LocalizedError(t("importExport.errors.captionFileNameNeeded"))
   return {
     name, videoUrl: `https://www.youtube.com/watch?v=${videoId}`, strings, droppedCues,
     rawSourceFormat: extension,

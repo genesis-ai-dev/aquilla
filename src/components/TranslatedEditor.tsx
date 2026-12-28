@@ -17,6 +17,7 @@
 // and passes `heldByLabel` here. When that's set the editor is read-only;
 // collaborator identity is rendered on the live remote caret by the parent.
 
+import { FLUSH_PENDING_EDITS_EVENT } from "@/lib/sync/pending-edits"
 import { useEditor, EditorContent, type Editor as TiptapEditor } from "@tiptap/react"
 import { BubbleMenu } from "@tiptap/react/menus"
 import { Fragment, type Node as ProseMirrorNode, type ResolvedPos } from "@tiptap/pm/model"
@@ -104,6 +105,7 @@ import {
   type DirectionMode,
   type TextDirection,
 } from "@/lib/text-direction"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 /** Window before a quiet keystroke pause counts as a commit-worthy idle. */
 export const COMMIT_IDLE_MS = 1_200
@@ -2177,9 +2179,12 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
       if (document.visibilityState === "hidden") flushPendingCommit()
     }
     window.addEventListener("pagehide", flushPendingCommit)
+    // The desktop quit keeps the window visible until the process exits.
+    window.addEventListener(FLUSH_PENDING_EDITS_EVENT, flushPendingCommit)
     document.addEventListener("visibilitychange", onVisibilityChange)
     return () => {
       window.removeEventListener("pagehide", flushPendingCommit)
+      window.removeEventListener(FLUSH_PENDING_EDITS_EVENT, flushPendingCommit)
       document.removeEventListener("visibilitychange", onVisibilityChange)
     }
   }, [flushPendingCommit])
@@ -2498,7 +2503,7 @@ function footnoteTargetLabel(caller: string, index: number, numberOffset: number
 }
 
 function isWordChar(value: string): boolean {
-  return /^[\p{L}\p{N}'’-]$/u.test(value)
+  return /^(?:[\p{L}\p{M}\p{N}'’-]|\u200C|\u200D)$/u.test(value)
 }
 
 function getWordAnchor(
@@ -2577,5 +2582,5 @@ function pmPositionToPlainPosition(doc: ProseMirrorNode, position: number): numb
 function normalizeAnchorPreview(value: string): string {
   const normalized = value.replace(/\s+/g, " ").trim()
   if (normalized.length <= 80) return normalized
-  return `${normalized.slice(0, 77).trimEnd()}...`
+  return `${sliceGraphemes(normalized, 77).trimEnd()}...`
 }

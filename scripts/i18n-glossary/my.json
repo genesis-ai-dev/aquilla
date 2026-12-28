@@ -1,0 +1,1011 @@
+{
+  "locale": "my",
+  "rules": [
+    "Write standard Burmese in Unicode, never Zawgyi, in the polite written style (သည်။, ပါသည်။). Do not use the spoken forms တယ်, မယ်, တဲ့, နဲ့ or ဒီ.",
+    "Leave out \"you\" where you can. When it is needed write သင် or သင့်, never ခင်ဗျား or ရှင်. Keep ကျေးဇူးပြု၍ for a real request.",
+    "Buttons and menu items take verb + ရန် with no ။ (သိမ်းရန်, ဖျက်ရန်). Instructions inside a sentence take -ပါ. Cancel is မလုပ်တော့ပါ. Headings and tabs are a noun or a verb + ခြင်း / မှု.",
+    "In progress is -နေသည်…, done is -ပြီး, \"could not X\" is X၍ မရပါ။ and \"X failed\" is X ခြင်း မအောင်မြင်ပါ။",
+    "End a full sentence with ။ and a space; labels and headings take none. The comma is ၊. A question ends in လား။ with no ? after it. Never type the letter mark း for a colon.",
+    "Quotes are “ ”. Use the single character … and Latin digits (0-9). Put a space on both sides of Latin words and placeholders, and put particles after the placeholder ({name} ကို ဖျက်ရန်).",
+    "There is one plural form. With a number write noun + number + counter without များ: ဖိုင် {count} ခု; people take ဦး. In \"X of Y\" the total comes first.",
+    "Keep four acts apart: validate a cell စိစစ်, approve a term or change အတည်ပြု, check စစ်ဆေး, review သုံးသပ်. Confirm shares အတည်ပြု, so name the object.",
+    "Keep these apart: verse အခန်းငယ်, passage ကျမ်းပိုဒ် and paragraph စာပိုဒ်; the editor timeline အချိန်မျဉ်း and a schedule အချိန်ဇယား; deadline နောက်ဆုံးရက် and target date ရည်မှန်းရက်.",
+    "Never leave ordinary English words in the text, never mix in letters of another script, and never repeat a syllable string without meaning."
+  ],
+  "terms": [
+    {
+      "en": "project",
+      "tr": "ပရောဂျက်",
+      "avoid": [],
+      "note": "Noun. Count: ပရောဂျက် {n} ခု.",
+      "evidence": "MediaWiki Translate, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "file",
+      "tr": "ဖိုင်",
+      "avoid": [],
+      "note": "Noun. Count: ဖိုင် {n} ခု.",
+      "evidence": "all sources read",
+      "status": "attested"
+    },
+    {
+      "en": "line",
+      "tr": "စာကြောင်း",
+      "avoid": [],
+      "note": "Count: စာကြောင်း {n} ကြောင်း.",
+      "evidence": "Android",
+      "status": "attested"
+    },
+    {
+      "en": "translation",
+      "tr": "ဘာသာပြန်ချက်",
+      "avoid": [],
+      "note": "Noun, the result. The act: ဘာသာပြန်ခြင်း.",
+      "evidence": "Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "source (text side)",
+      "tr": "မူရင်း",
+      "avoid": [
+        "အရင်းအမြစ်"
+      ],
+      "note": "Source text: မူရင်းစာသား. Source language: မူရင်းဘာသာစကား. \"Original language\" (Hebrew, Greek) must name the language or say ကျမ်းစာ မူရင်းဘာသာစကား.",
+      "evidence": "jw.org translation article; LibreOffice \"Source Text\"",
+      "status": "attested"
+    },
+    {
+      "en": "cell",
+      "tr": "ဆဲလ်",
+      "avoid": [
+        "အတန်း"
+      ],
+      "note": "Count: ဆဲလ် {n} ခု. Do not use အတန်း (row) for a cell.",
+      "evidence": "shipped; LibreOffice has ဆဲလ်အကွက် for a table cell",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "recording (noun)",
+      "tr": "အသံသွင်းချက်",
+      "avoid": [
+        "မှတ်တမ်း"
+      ],
+      "note": "In-progress state: အသံသွင်းနေသည်.",
+      "evidence": "shipped; Audacity အသံသွင်းထားချက်",
+      "status": "shipped"
+    },
+    {
+      "en": "check (verb)",
+      "tr": "စစ်ဆေးရန်",
+      "avoid": [],
+      "note": "Check (noun): စစ်ဆေးမှု. Automatic checks: အလိုအလျောက် စစ်ဆေးမှုများ.",
+      "evidence": "Telegram; shipped",
+      "status": "attested"
+    },
+    {
+      "en": "voice",
+      "tr": "အသံပုံစံ",
+      "avoid": [],
+      "note": "A synthetic or cloned voice you choose. Plain အသံ is any sound.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "validate",
+      "tr": "စိစစ်ရန်",
+      "avoid": [
+        "အဆင်ခွင့်ပြုချက်"
+      ],
+      "note": "A person vouches for a cell. Reserved for cells and recordings. Noun စိစစ်မှု.",
+      "evidence": "Chrome \"Verify\" = စိစစ်ရန်; shipped majority",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "import",
+      "tr": "တင်သွင်းရန်",
+      "avoid": [],
+      "note": "Verb, button.",
+      "evidence": "Chrome, MediaWiki",
+      "status": "attested"
+    },
+    {
+      "en": "audio, sound",
+      "tr": "အသံ",
+      "avoid": [],
+      "note": "Noun.",
+      "evidence": "Android, Chrome, Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "save",
+      "tr": "သိမ်းရန်",
+      "avoid": [],
+      "note": "Saved: သိမ်းပြီး. Saving…: သိမ်းနေသည်…",
+      "evidence": "Android, Chrome, Signal, Microsoft guide",
+      "status": "attested"
+    },
+    {
+      "en": "organization",
+      "tr": "အဖွဲ့အစည်း",
+      "avoid": [],
+      "note": "Keep apart from အဖွဲ့ (team).",
+      "evidence": "Android, Telegram, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "AI",
+      "tr": "AI",
+      "avoid": [],
+      "note": "Keep in Latin letters, with a space on both sides.",
+      "evidence": "Chrome, Telegram, OpenAI Burmese pages",
+      "status": "attested"
+    },
+    {
+      "en": "verse",
+      "tr": "အခန်းငယ်",
+      "avoid": [
+        "အပိုဒ်",
+        "ကျမ်းချက်",
+        "ကဗျာ"
+      ],
+      "note": "A numbered Bible verse. Verse number: အခန်းငယ်နံပါတ်. Count: အခန်းငယ် {n} ခု (counter not sourced).",
+      "evidence": "AndBible, YouVersion Burmese pages, jw.org, my.wikipedia",
+      "status": "attested"
+    },
+    {
+      "en": "retry, try again",
+      "tr": "ထပ်ကြိုးစားရန်",
+      "avoid": [],
+      "note": "Not the word for redo.",
+      "evidence": "Telegram, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "role",
+      "tr": "အခန်းကဏ္ဍ",
+      "avoid": [],
+      "note": "Noun.",
+      "evidence": "Telegram, Mastodon",
+      "status": "attested"
+    },
+    {
+      "en": "take",
+      "tr": "အကြိမ်",
+      "avoid": [
+        "တိတ်ခ်"
+      ],
+      "note": "One of several tries: အကြိမ် {n}.",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "draft (verb)",
+      "tr": "မူကြမ်းရေးရန်",
+      "avoid": [
+        "ချက်ခြင်း"
+      ],
+      "note": "Drafting…: မူကြမ်းရေးနေသည်… Same verb for a person and for AI.",
+      "evidence": "Chrome \"Draft a…\" uses မူကြမ်းရေး; shipped majority",
+      "status": "attested"
+    },
+    {
+      "en": "draft (noun)",
+      "tr": "မူကြမ်း",
+      "avoid": [],
+      "note": "Noun, also the state \"draft\".",
+      "evidence": "Telegram, Signal, WordPress, Chrome",
+      "status": "attested"
+    },
+    {
+      "en": "language lane",
+      "tr": "ဘာသာစကားလိုင်း",
+      "avoid": [
+        "လမ်းသွယ်",
+        "ယာဉ်ကြော"
+      ],
+      "note": "Never a bare လိုင်း, never a word for a road. No outside source has this concept.",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "validated",
+      "tr": "စိစစ်ပြီး",
+      "avoid": [
+        "အတည်ပြုပြီး"
+      ],
+      "note": "State. Validated by: စိစစ်သူ.",
+      "evidence": "Chrome \"Verified\" = စိစစ်ပြီး",
+      "status": "attested"
+    },
+    {
+      "en": "review",
+      "tr": "ပြန်လည်သုံးသပ်ရန်",
+      "avoid": [],
+      "note": "Look over work and comment. Noun ပြန်လည်သုံးသပ်မှု.",
+      "evidence": "Signal, Mastodon; MediaWiki Translate has ပြန်လည်ဆန်းစစ်",
+      "status": "attested"
+    },
+    {
+      "en": "team",
+      "tr": "အဖွဲ့",
+      "avoid": [
+        "အသင်း",
+        "အဖွဲ့အဝင်"
+      ],
+      "note": "A group of people inside an organisation. Not a member (အဖွဲ့ဝင်).",
+      "evidence": "shipped (majority form)",
+      "status": "shipped"
+    },
+    {
+      "en": "word",
+      "tr": "စကားလုံး",
+      "avoid": [],
+      "note": "Word count: စကားလုံးရေ.",
+      "evidence": "WordPress, LibreOffice, AndBible",
+      "status": "attested"
+    },
+    {
+      "en": "translate",
+      "tr": "ဘာသာပြန်ရန်",
+      "avoid": [],
+      "note": "Verb, button. Translating…: ဘာသာပြန်နေသည်…",
+      "evidence": "Telegram, Chrome, MediaWiki",
+      "status": "attested"
+    },
+    {
+      "en": "book (of the Bible)",
+      "tr": "ကျမ်း",
+      "avoid": [
+        "စာအုပ်"
+      ],
+      "note": "Count: ကျမ်း {n} ကျမ်း or ကျမ်း {n} စောင်.",
+      "evidence": "Burmese Common Language Bible, jw.org",
+      "status": "attested"
+    },
+    {
+      "en": "record (verb)",
+      "tr": "အသံသွင်းရန်",
+      "avoid": [],
+      "note": "Speak into the app.",
+      "evidence": "Audacity; Telegram \"while recording\" = အသံသွင်းစဉ်",
+      "status": "attested"
+    },
+    {
+      "en": "row",
+      "tr": "အတန်း",
+      "avoid": [
+        "အလှည့်"
+      ],
+      "note": "A table row only.",
+      "evidence": "LibreOffice, WordPress, Frappe",
+      "status": "attested"
+    },
+    {
+      "en": "member",
+      "tr": "အဖွဲ့ဝင်",
+      "avoid": [
+        "အဖွဲ့အဝင်"
+      ],
+      "note": "One spelling. Count: အဖွဲ့ဝင် {n} ဦး.",
+      "evidence": "Telegram, Signal, Chrome, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "passage",
+      "tr": "ကျမ်းပိုဒ်",
+      "avoid": [],
+      "note": "A stretch of Bible text. Never a numbered verse.",
+      "evidence": "AndBible \"Passage\"",
+      "status": "attested"
+    },
+    {
+      "en": "target (text side)",
+      "tr": "ဘာသာပြန်",
+      "avoid": [
+        "ပစ်မှတ်",
+        "ရည်ရွယ်ချက်"
+      ],
+      "note": "The translation. Target text: ဘာသာပြန်စာသား.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "export",
+      "tr": "ထုတ်ယူရန်",
+      "avoid": [],
+      "note": "Verb, button.",
+      "evidence": "Telegram, Signal, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "Bible",
+      "tr": "သမ္မာကျမ်းစာ",
+      "avoid": [
+        "ပိဋကတ်"
+      ],
+      "note": "Full form in labels. No တော် in the interface.",
+      "evidence": "AndBible, YouVersion, jw.org",
+      "status": "attested"
+    },
+    {
+      "en": "loading",
+      "tr": "ဖွင့်နေသည်…",
+      "avoid": [
+        "လုဒ်လုပ်နေသည်"
+      ],
+      "note": "For screens and lists. တင်နေသည် also means \"uploading\".",
+      "evidence": "shipped; Frappe",
+      "status": "shipped"
+    },
+    {
+      "en": "model",
+      "tr": "မော်ဒယ်",
+      "avoid": [],
+      "note": "AI model: AI မော်ဒယ်.",
+      "evidence": "OpenAI Burmese pages",
+      "status": "attested"
+    },
+    {
+      "en": "chapter",
+      "tr": "အခန်းကြီး",
+      "avoid": [],
+      "note": "Bible chapter. For an ordinary book (EPUB) or video chapter, အခန်း is fine.",
+      "evidence": "AndBible, jw.org, my.wikipedia",
+      "status": "attested"
+    },
+    {
+      "en": "search",
+      "tr": "ရှာဖွေရန်",
+      "avoid": [],
+      "note": "Verb, button. Noun: ရှာဖွေမှု.",
+      "evidence": "Android, Telegram, MediaWiki, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "rule",
+      "tr": "စည်းမျဉ်း",
+      "avoid": [],
+      "note": "Noun.",
+      "evidence": "shipped; Frappe, ERPNext (weak)",
+      "status": "shipped"
+    },
+    {
+      "en": "settings",
+      "tr": "ဆက်တင်များ",
+      "avoid": [
+        "အစီအစဥ်",
+        "အစီအစဉ်"
+      ],
+      "note": "Noun.",
+      "evidence": "Android, Chrome, Telegram, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "sync",
+      "tr": "ထပ်တူပြုရန်",
+      "avoid": [
+        "အပြန်အလှည့်"
+      ],
+      "note": "Synced: ထပ်တူပြုပြီး.",
+      "evidence": "Chrome",
+      "status": "attested"
+    },
+    {
+      "en": "character (in a story)",
+      "tr": "ဇာတ်ကောင်",
+      "avoid": [],
+      "note": "A letter is အက္ခရာ or စာလုံး.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "play",
+      "tr": "ဖွင့်ရန်",
+      "avoid": [],
+      "note": "Pause: ခဏရပ်ရန်. Stop: ရပ်ရန်. Name the object if \"open\" is possible.",
+      "evidence": "Android, Media3, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "film",
+      "tr": "ရုပ်ရှင်",
+      "avoid": [
+        "ဖလင်"
+      ],
+      "note": "The video linked to a file.",
+      "evidence": "WordPress \"movie\"; Android \"Movies\"",
+      "status": "attested"
+    },
+    {
+      "en": "comment",
+      "tr": "မှတ်ချက်",
+      "avoid": [],
+      "note": "Noun. Add comment: မှတ်ချက် ထည့်ရန်.",
+      "evidence": "Telegram, WordPress, MediaWiki",
+      "status": "attested"
+    },
+    {
+      "en": "maintainer",
+      "tr": "ထိန်းသိမ်းသူ",
+      "avoid": [],
+      "note": "Role name.",
+      "evidence": "AndBible \"text maintainers\", Frappe",
+      "status": "attested"
+    },
+    {
+      "en": "delete",
+      "tr": "ဖျက်ရန်",
+      "avoid": [
+        "ဖြုတ်ရန်"
+      ],
+      "note": "Remove for good. \"Remove\" is ဖယ်ရှားရန်.",
+      "evidence": "Android, Signal, Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "agent",
+      "tr": "အေးဂျင့်",
+      "avoid": [
+        "ကိုယ်စားလှယ်"
+      ],
+      "note": "AI agent: AI အေးဂျင့်. ကိုယ်စားလှယ် is a human representative.",
+      "evidence": "OpenAI Burmese pages",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "approve",
+      "tr": "အတည်ပြုရန်",
+      "avoid": [
+        "စိစစ်ရန်"
+      ],
+      "note": "Key terms, renderings and agent changes. Not cells. Approved: အတည်ပြုပြီး.",
+      "evidence": "Mastodon, WordPress; Signal",
+      "status": "attested"
+    },
+    {
+      "en": "track",
+      "tr": "လမ်းကြောင်း",
+      "avoid": [
+        "ထရက်ခ်",
+        "ခြေရာခံ"
+      ],
+      "note": "Audio track: အသံလမ်းကြောင်း. Audacity and VLC say အသံလမ်းကြော.",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "upload",
+      "tr": "အပ်လုဒ်တင်ရန်",
+      "avoid": [],
+      "note": "Uploading…: အပ်လုဒ်တင်နေသည်…",
+      "evidence": "shipped; Frappe; Signal has အပ်လုဒ်လုပ်-",
+      "status": "attested"
+    },
+    {
+      "en": "invite",
+      "tr": "ဖိတ်ကြားရန်",
+      "avoid": [
+        "ဆန္ဒြန်းဆိုချက်"
+      ],
+      "note": "Invitation: ဖိတ်ကြားချက်. Telegram says ဖိတ်ခေါ်ရန်; hold one.",
+      "evidence": "shipped; Chrome uses ဖိတ်ကြားချက်",
+      "status": "attested"
+    },
+    {
+      "en": "Autopilot",
+      "tr": "Autopilot",
+      "avoid": [],
+      "note": "Feature name; keep in Latin letters.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "subtitle, caption",
+      "tr": "စာတန်းထိုး",
+      "avoid": [
+        "ခေါင်းစဉ်ငယ်"
+      ],
+      "note": "One word for both.",
+      "evidence": "YouTube Help, VLC",
+      "status": "attested"
+    },
+    {
+      "en": "plan",
+      "tr": "အစီအစဉ်",
+      "avoid": [
+        "အစီအစဥ်"
+      ],
+      "note": "Both the billing plan and the work plan. Spell with ဉ, not ဥ.",
+      "evidence": "Signal, ERPNext",
+      "status": "attested"
+    },
+    {
+      "en": "cue",
+      "tr": "ချိန်မှတ်",
+      "avoid": [],
+      "note": "A timed line. Never leave \"cue\" in English.",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "progress",
+      "tr": "တိုးတက်မှု",
+      "avoid": [],
+      "note": "The measure. Never for \"in progress\".",
+      "evidence": "Chrome, MediaWiki Translate",
+      "status": "attested"
+    },
+    {
+      "en": "owner",
+      "tr": "ပိုင်ရှင်",
+      "avoid": [
+        "အရှင်"
+      ],
+      "note": "Role name.",
+      "evidence": "Android, Chrome, Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "download",
+      "tr": "ဒေါင်းလုဒ်လုပ်ရန်",
+      "avoid": [
+        "ဒေါင်းလုပ်"
+      ],
+      "note": "Downloaded: ဒေါင်းလုဒ်လုပ်ပြီး.",
+      "evidence": "Signal",
+      "status": "attested"
+    },
+    {
+      "en": "transcribe",
+      "tr": "စာသားပြောင်းရန်",
+      "avoid": [
+        "အရည်လျှော့ခြင်း"
+      ],
+      "note": "Speech to text. When not clear, အသံကို စာသားအဖြစ် ပြောင်းရန်.",
+      "evidence": "Telegram \"Transcribe\" = စာသားအဖြစ် ပြောင်းရန်",
+      "status": "attested"
+    },
+    {
+      "en": "confirm",
+      "tr": "အတည်ပြုရန်",
+      "avoid": [],
+      "note": "Word alignments and dialogs that confirm. A dialog button may name its action instead.",
+      "evidence": "Telegram, MediaWiki Translate, Android",
+      "status": "attested"
+    },
+    {
+      "en": "timing, sync to audio",
+      "tr": "အချိန်ကိုက်ခြင်း",
+      "avoid": [],
+      "note": "Not word alignment.",
+      "evidence": "YouTube Help",
+      "status": "attested"
+    },
+    {
+      "en": "speaker (person)",
+      "tr": "ပြောသူ",
+      "avoid": [
+        "စပီကာ",
+        "အသံစေ့"
+      ],
+      "note": "The person or character who speaks.",
+      "evidence": "shipped; YouTube Help စကားပြောသူ",
+      "status": "attested"
+    },
+    {
+      "en": "project lead",
+      "tr": "ပရောဂျက်ခေါင်းဆောင်",
+      "avoid": [],
+      "note": "Role name. Write as one unit, no space.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "workspace",
+      "tr": "အလုပ်ခွင်",
+      "avoid": [],
+      "note": "Noun.",
+      "evidence": "AndBible",
+      "status": "attested"
+    },
+    {
+      "en": "archive",
+      "tr": "မော်ကွန်းတင်ရန်",
+      "avoid": [
+        "သိမ်းဆည်းရန်",
+        "သိမ်းထားရန်"
+      ],
+      "note": "Archived: မော်ကွန်းတင်ပြီး. Must not look like \"save\".",
+      "evidence": "Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "rendering",
+      "tr": "ပြန်ဆိုချက်",
+      "avoid": [],
+      "note": "One way of translating a key term.",
+      "evidence": "shipped; stem ပြန်ဆို in jw.org",
+      "status": "shipped"
+    },
+    {
+      "en": "paragraph",
+      "tr": "စာပိုဒ်",
+      "avoid": [],
+      "note": "Any paragraph.",
+      "evidence": "MediaWiki, LibreOffice, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "assign",
+      "tr": "တာဝန်ပေးရန်",
+      "avoid": [],
+      "note": "People and work. Assigned to: တာဝန်ပေးထားသူ.",
+      "evidence": "Frappe \"Assign To\"; Mastodon stem",
+      "status": "attested"
+    },
+    {
+      "en": "timeline",
+      "tr": "အချိန်မျဉ်း",
+      "avoid": [
+        "အချိန်ဇယား"
+      ],
+      "note": "The editor strip. အချိန်ဇယား is a timetable or schedule.",
+      "evidence": "Telegram media editor \"Timeline\"",
+      "status": "attested"
+    },
+    {
+      "en": "accept",
+      "tr": "လက်ခံရန်",
+      "avoid": [],
+      "note": "Take a suggestion or an invitation.",
+      "evidence": "Android, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "history",
+      "tr": "မှတ်တမ်း",
+      "avoid": [],
+      "note": "Noun.",
+      "evidence": "Android, Chrome, Firefox",
+      "status": "attested"
+    },
+    {
+      "en": "segment",
+      "tr": "အပိုင်း",
+      "avoid": [
+        "အပိုင်းအစ"
+      ],
+      "note": "Count: အပိုင်း {n} ခု.",
+      "evidence": "shipped majority; ERPNext \"Market Segment\" (weak)",
+      "status": "shipped"
+    },
+    {
+      "en": "undo",
+      "tr": "နောက်ပြန်ရန်",
+      "avoid": [
+        "ပြန်ဖျက်ရန်"
+      ],
+      "note": "Redo: ပြန်လုပ်ရန်.",
+      "evidence": "Android, Chrome, Telegram",
+      "status": "attested"
+    },
+    {
+      "en": "suggestion",
+      "tr": "အကြံပြုချက်",
+      "avoid": [],
+      "note": "Noun.",
+      "evidence": "WordPress, Signal, MediaWiki",
+      "status": "attested"
+    },
+    {
+      "en": "back-translation",
+      "tr": "ပြန်လှန်ဘာသာပြန်",
+      "avoid": [],
+      "note": "No outside source found. Explain it in help text.",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "cancel",
+      "tr": "မလုပ်တော့ပါ",
+      "avoid": [
+        "ဖျက်ရန်"
+      ],
+      "note": "Button.",
+      "evidence": "Signal, MediaWiki; Android, Chrome မလုပ်တော့",
+      "status": "attested"
+    },
+    {
+      "en": "billing",
+      "tr": "ငွေတောင်းခံမှု",
+      "avoid": [],
+      "note": "Noun.",
+      "evidence": "Telegram, Chrome (stem)",
+      "status": "attested"
+    },
+    {
+      "en": "contributor",
+      "tr": "ပါဝင်ကူညီသူ",
+      "avoid": [
+        "ပံ့ပိုးသူ"
+      ],
+      "note": "Role name. Not the word used for a service provider.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "provider (AI, service)",
+      "tr": "ဝန်ဆောင်မှုပေးသူ",
+      "avoid": [
+        "ပေးလွှဲသူ"
+      ],
+      "note": "One form for every AI and voice provider.",
+      "evidence": "Chrome, Frappe, ERPNext",
+      "status": "attested"
+    },
+    {
+      "en": "instructions",
+      "tr": "ညွှန်ကြားချက်များ",
+      "avoid": [],
+      "note": "Written guidance for the AI.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "target language",
+      "tr": "ဘာသာပြန်ဘာသာစကား",
+      "avoid": [
+        "ပစ်မှတ်ဘာသာစကား"
+      ],
+      "note": "Short form ဘာသာပြန်စကား is not used.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "reject",
+      "tr": "ငြင်းပယ်ရန်",
+      "avoid": [
+        "ငြင်းဆန်"
+      ],
+      "note": "Rejected: ငြင်းပယ်ပြီး. Not the word for dismiss.",
+      "evidence": "Telegram, Signal",
+      "status": "attested"
+    },
+    {
+      "en": "translator",
+      "tr": "ဘာသာပြန်သူ",
+      "avoid": [],
+      "note": "Count people with ဦး.",
+      "evidence": "MediaWiki Translate, AndBible",
+      "status": "attested"
+    },
+    {
+      "en": "term base",
+      "tr": "ဝေါဟာရဘဏ်",
+      "avoid": [],
+      "note": "Literally \"bank of terms\".",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "credits",
+      "tr": "ခရက်ဒစ်",
+      "avoid": [
+        "အသိအမှတ်ပြုချက်များ",
+        "ဂုဏ်ပြုမှတ်တမ်း"
+      ],
+      "note": "Paid AI usage. No များ after a number.",
+      "evidence": "shipped; ERPNext (weak)",
+      "status": "shipped"
+    },
+    {
+      "en": "reviewer",
+      "tr": "သုံးသပ်သူ",
+      "avoid": [],
+      "note": "Role name.",
+      "evidence": "shipped; MediaWiki has ပြန်လည်ဆန်းစစ်သူ",
+      "status": "shipped"
+    },
+    {
+      "en": "Scripture",
+      "tr": "ကျမ်းစာ",
+      "avoid": [
+        "ပိဋကတ်"
+      ],
+      "note": "Short, neutral form.",
+      "evidence": "jw.org, my.wikipedia",
+      "status": "attested"
+    },
+    {
+      "en": "resolve",
+      "tr": "ဖြေရှင်းရန်",
+      "avoid": [],
+      "note": "Resolved: ဖြေရှင်းပြီး.",
+      "evidence": "MediaWiki Translate, Mastodon, WordPress",
+      "status": "attested"
+    },
+    {
+      "en": "pending",
+      "tr": "ဆိုင်းငံ့ထားသော",
+      "avoid": [
+        "အထွက်ပုံး"
+      ],
+      "note": "Pending changes: ဆိုင်းငံ့ထားသော ပြောင်းလဲမှုများ. စောင့်ဆိုင်းဆဲ is the softer option.",
+      "evidence": "Android, Signal, WordPress; Telegram has စောင့်ဆိုင်းဆဲ",
+      "status": "attested"
+    },
+    {
+      "en": "unvalidated",
+      "tr": "မစိစစ်ရသေး",
+      "avoid": [
+        "အတည်ပြုမည် မဟုတ်သည်",
+        "မအတည်ပြုရသေး"
+      ],
+      "note": "State. Before a noun: မစိစစ်ရသေးသော.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "health (score)",
+      "tr": "ကျန်းမာရေး",
+      "avoid": [
+        "ရှာဖွေအထောက်အပံ့"
+      ],
+      "note": "The word for medical health, but WordPress uses it for \"Site Health\".",
+      "evidence": "WordPress \"Site Health\"",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "key term",
+      "tr": "အဓိကဝေါဟာရ",
+      "avoid": [
+        "အဓိကကုန်း"
+      ],
+      "note": "Noun.",
+      "evidence": "shipped; ဝေါဟာရ = term in WordPress",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "transcript",
+      "tr": "စာသားမှတ်တမ်း",
+      "avoid": [],
+      "note": "The resulting text.",
+      "evidence": "YouTube Help, Chrome",
+      "status": "attested"
+    },
+    {
+      "en": "deadline",
+      "tr": "နောက်ဆုံးရက်",
+      "avoid": [
+        "ပိတ်ချိန်"
+      ],
+      "note": "Project or assignment deadline.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "sources (references, origins)",
+      "tr": "ရင်းမြစ်များ",
+      "avoid": [],
+      "note": "Only for where data came from, not for the source text column.",
+      "evidence": "MediaWiki, translatewiki",
+      "status": "attested"
+    },
+    {
+      "en": "dismiss",
+      "tr": "ပယ်ရန်",
+      "avoid": [
+        "ဖယ်ရှားရန်",
+        "ပယ်ဖျက်ရန်"
+      ],
+      "note": "Hide a notice or suggestion. Nothing is deleted.",
+      "evidence": "Android, Chrome, Signal, Mastodon",
+      "status": "attested"
+    },
+    {
+      "en": "concept",
+      "tr": "သဘောတရား",
+      "avoid": [],
+      "note": "Term base entry.",
+      "evidence": "WordPress; Chrome has အယူအဆ (idea, view)",
+      "status": "attested"
+    },
+    {
+      "en": "issue",
+      "tr": "ပြဿနာ",
+      "avoid": [],
+      "note": "A problem found by a check.",
+      "evidence": "shipped; AndBible",
+      "status": "attested"
+    },
+    {
+      "en": "target date",
+      "tr": "ရည်မှန်းရက်",
+      "avoid": [
+        "ပစ်မှတ်ရက်"
+      ],
+      "note": "Date a plan item aims for. Keep apart from the deadline.",
+      "evidence": "WordPress \"Target\" = ရည်မှန်းချက်; compound is ours",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "changeset",
+      "tr": "ပြောင်းလဲချက်အစု",
+      "avoid": [],
+      "note": "Never leave \"changeset\" in English.",
+      "evidence": "shipped in places; ပြောင်းလဲမှု/ချက် in MediaWiki",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "in progress",
+      "tr": "ဆောင်ရွက်နေသည်",
+      "avoid": [
+        "တိုးတက်မှုတွင်"
+      ],
+      "note": "State.",
+      "evidence": "Android",
+      "status": "attested"
+    },
+    {
+      "en": "dub, dubbing",
+      "tr": "အသံအစားထိုးရန်",
+      "avoid": [
+        "အသံသွင်းရန်"
+      ],
+      "note": "Noun: အစားထိုးအသံ. Not the word for record.",
+      "evidence": "YouTube Help",
+      "status": "attested"
+    },
+    {
+      "en": "living memory",
+      "tr": "အသက်ဝင်သော မှတ်ဉာဏ်",
+      "avoid": [
+        "အသက်ရှင်မှတ်ဉာဏ်",
+        "သတ်မှတ်မှု"
+      ],
+      "note": "မှတ်ဉာဏ် is attested only for computer memory.",
+      "evidence": "shipped; Android, Chrome for မှတ်ဉာဏ်",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "word alignment",
+      "tr": "စကားလုံးတွဲချိတ်မှု",
+      "avoid": [
+        "ချိန်ကိုက်မှု",
+        "ဖြောင့်တန်းမှု"
+      ],
+      "note": "စာလုံး is also \"letter\"; say စကားလုံး for a word. Not timing.",
+      "evidence": "WordPress, LibreOffice, AndBible for စကားလုံး; compound is ours",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "waive",
+      "tr": "ချန်လှပ်ရန်",
+      "avoid": [],
+      "note": "Leave a check result aside on purpose. Waived: ချန်လှပ်ပြီး.",
+      "evidence": "shipped; Chrome \"Ignore\" is လျစ်လျူရှုရန်",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "knowledge base",
+      "tr": "အသိပညာအခြေခံ",
+      "avoid": [
+        "အသိပညာဘဏ်"
+      ],
+      "note": "One form; not အသိပညာဘဏ်.",
+      "evidence": "shipped; Frappe (weak source) has the same",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "translation brief",
+      "tr": "ဘာသာပြန်လမ်းညွှန်ချက်",
+      "avoid": [
+        "ဘာသာပြန် အကျဉ်းချုပ်"
+      ],
+      "note": "Says how to translate. It is not a summary (အကျဉ်းချုပ်).",
+      "evidence": "jw.org \"ကျမ်းစာဘာသာပြန် လမ်းညွှန်ချက်များ\"; AndBible",
+      "status": "needs-speaker"
+    }
+  ]
+}

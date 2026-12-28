@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { FileAudio, Upload, X } from "lucide-react"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -33,6 +34,7 @@ import { splitWav } from "@/lib/audio/wav-split"
 import { VoiceConsentBox } from "@/components/voice/VoiceConsentBox"
 import type { Voice } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
+import { errorText } from "@/lib/errors/user-error"
 
 interface Recording {
   file: File
@@ -88,6 +90,7 @@ function TrainVoiceForm({
   draft, projectId, fileId, session, onStarted, seedRecording, nameField,
 }: TrainVoicePanelProps & { nameField: ReactNode }) {
   const t = useT()
+  const format = useFormat()
   const [recordings, setRecordings] = useState<Recording[]>([])
   const [consent, setConsent] = useState(false)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
@@ -125,7 +128,7 @@ function TrainVoiceForm({
     seededRef.current = true
     seedRecording()
       .then((file) => addFiles([file]))
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => setError(errorText(e)))
       .finally(() => setSeeding(false))
   }, [seedRecording, addFiles])
 
@@ -160,7 +163,7 @@ function TrainVoiceForm({
         id: draft.id, name, color: draft.color, attestedByUsername: session.username ?? "",
       }))
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
       setProgress(null)
     }
   }, [canStart, projectId, fileId, session, uploads, name, consent, onStarted, draft.id, draft.color])
@@ -227,7 +230,7 @@ function TrainVoiceForm({
           <div className="space-y-1">
             <div className="flex items-baseline justify-between text-[11px]">
               <span className={cn("tabular-nums font-medium", tooMuch || tooManyUploads ? "text-destructive" : enough ? "text-foreground" : "text-amber-600 dark:text-amber-400")}>
-                {t("audio.train.audioMeter", { minutes: minutes.toFixed(1) })}
+                {t("audio.train.audioMeter", { minutes: format.number(minutes, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}
               </span>
               <span className="text-muted-foreground">
                 {tooMuch

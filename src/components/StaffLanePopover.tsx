@@ -117,6 +117,7 @@ import { RemoveAccessDialog, type RemoveAccessDialogProps } from "@/components/o
 import { describeGrant, grantButtonLabel, grantProjectName } from "@/lib/access/grant-scope-sentence"
 import { formatScopePath } from "@/lib/access/scope-path"
 import type { ScopePath } from "@/lib/access/types"
+import { errorText } from "@/lib/errors/user-error"
 
 /** AQU-2324: what a grant-only row's Remove hands to RemoveAccessDialog. */
 export type RemoveGrantRequest = Pick<RemoveAccessDialogProps, "orgId" | "person" | "grants">
@@ -431,7 +432,7 @@ export function StaffLanePopover({
     } catch (err) {
       setRemoveError({
         userId: person.userId,
-        message: err instanceof Error ? err.message : String(err),
+        message: errorText(err),
       })
     }
   }

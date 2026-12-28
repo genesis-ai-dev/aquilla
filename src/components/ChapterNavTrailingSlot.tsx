@@ -19,3 +19,16 @@ function ChapterNavTrailingOutlet() {
 }
 
 export const CHAPTER_NAV_TRAILING_OUTLET: ReactNode = <ChapterNavTrailingOutlet />
+
+/**
+ * The same, for the row's left end: History and, on a joined file, References
+ * (question 279, Sam Dec 10: History sits on the left of the bar in every
+ * view).
+ */
+export const ChapterNavLeadingContext = createContext<ReactNode>(null)
+
+function ChapterNavLeadingOutlet() {
+  return <>{useContext(ChapterNavLeadingContext)}</>
+}
+
+export const CHAPTER_NAV_LEADING_OUTLET: ReactNode = <ChapterNavLeadingOutlet />

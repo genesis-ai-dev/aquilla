@@ -1,5 +1,7 @@
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { fetchSyncToken } from "@/lib/sync/sync-token"
+import type { LicenceId } from "./licences"
+import { ServerMessageError } from "@/lib/errors/localized-error"
 
 export interface PublishedBible {
   token: string
@@ -8,6 +10,8 @@ export interface PublishedBible {
   reviewEnabled?: boolean
   startBook: string
   startChapter: number
+  approvedOnly: boolean
+  license: LicenceId | null
 }
 
 async function publishedRequest<T>(jwt: string, projectId: string, path: string, body?: unknown): Promise<T> {
@@ -18,14 +22,14 @@ async function publishedRequest<T>(jwt: string, projectId: string, path: string,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const result = await response.json() as T & { error?: string }
-  if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`)
+  if (!response.ok) throw new ServerMessageError(result.error ?? `HTTP ${response.status}`, response.status)
   return result
 }
 
 export const listPublished = (jwt: string, projectId: string) =>
   publishedRequest<{ files: Array<{ fileId: string; name: string }>; published: PublishedBible[]; languages: Array<{ laneId: string; name: string }> }>(
     jwt, projectId, `?projectId=${encodeURIComponent(projectId)}`)
-export const publishFile = (jwt: string, projectId: string, data: { selection: string[] | null; laneId: string; name: string }) =>
+export const publishFile = (jwt: string, projectId: string, data: { selection: string[] | null; laneId: string; name: string; approvedOnly: boolean; license: LicenceId | null }) =>
   publishedRequest<PublishedBible>(jwt, projectId, "", { projectId, ...data })
 export const stopPublishing = (jwt: string, projectId: string, token: string) =>
   publishedRequest<{ revoked: true }>(jwt, projectId, `/${token}/revoke`, {})

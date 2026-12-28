@@ -7,6 +7,8 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { fetchLoads, fetchNotes, reviewUrl, upgradeBible, listPublished, publishFile, seedBibleUrl, stopPublishing, type PublishedBible } from "@/lib/published/api"
+import { LICENCE_IDS, type LicenceId } from "@/lib/published/licences"
+import { errorText } from "@/lib/errors/user-error"
 
 function PickOne({ id, label, placeholder, value, onChange, options }: {
   id: string; label: string; placeholder: string; value: string
@@ -51,7 +53,7 @@ function ReviewSync({ projectId, token, jwt, username }: {
         timer = setTimeout(poll, 30000)
       } catch (cause) {
         if (signal.aborted) return
-        setFailure(cause instanceof Error ? cause.message : t("projectSettings.published.failed"))
+        setFailure(errorText(cause, t("projectSettings.published.failed")))
         setActive(false)
       }
     }
@@ -85,6 +87,8 @@ export function PublishedBiblesPanel({ projectId }: { projectId: string }) {
   const [stats, setStats] = useState<{ token: string; data: Awaited<ReturnType<typeof fetchLoads>> }>()
   const [limit, setLimit] = useState(20)
   const [name, setName] = useState("")
+  const [approvedOnly, setApprovedOnly] = useState(true)
+  const [license, setLicense] = useState<LicenceId | "none">("none")
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState("")
@@ -101,7 +105,7 @@ export function PublishedBiblesPanel({ projectId }: { projectId: string }) {
       if (listed.languages.length === 1) setLaneId(listed.languages[0].laneId)
       setFiles(listed.files)
     })().catch((cause: unknown) => {
-      if (current) setError(cause instanceof Error ? cause.message : t("projectSettings.published.failed"))
+      if (current) setError(errorText(cause, t("projectSettings.published.failed")))
     })
     return () => { current = false }
   }, [jwt, projectId, t])
@@ -111,11 +115,11 @@ export function PublishedBiblesPanel({ projectId }: { projectId: string }) {
     setBusy(true)
     setError("")
     try { await action(jwt) }
-    catch (cause) { setError(cause instanceof Error ? cause.message : t("projectSettings.published.failed")) }
+    catch (cause) { setError(errorText(cause, t("projectSettings.published.failed"))) }
     finally { setBusy(false) }
   }
   const publish = () => run(async (token) => {
-    const bible = await publishFile(token, projectId, { selection, laneId, name: name.trim() })
+    const bible = await publishFile(token, projectId, { selection, laneId, name: name.trim(), approvedOnly, license: license === "none" ? null : license })
     setPublished((previous) => [bible, ...previous])
   })
   const stop = (bible: PublishedBible) => run(async (token) => {
@@ -126,6 +130,14 @@ export function PublishedBiblesPanel({ projectId }: { projectId: string }) {
     navigator.clipboard.writeText(seedBibleUrl(bible))
       .then(() => setCopied(bible.token))
       .catch(() => setError(t("projectSettings.published.copyFailed")))
+  }
+
+  const licenceNames = {
+    none: t("projectSettings.published.licenseNone"),
+    cc0: t("projectSettings.published.licenseCc0"),
+    "cc-by": t("projectSettings.published.licenseCcBy"),
+    "cc-by-sa": t("projectSettings.published.licenseCcBySa"),
+    "cc-by-nc-nd": t("projectSettings.published.licenseCcByNcNd"),
   }
 
   const message = jwt ? error : t("projectSettings.published.signIn")
@@ -159,6 +171,13 @@ export function PublishedBiblesPanel({ projectId }: { projectId: string }) {
                 ))}
               </div>}
             </fieldset>
+            <div className="space-y-2 text-sm">
+              <label className="flex gap-2">
+                <input type="checkbox" checked={approvedOnly} onChange={(event) => setApprovedOnly(event.target.checked)} />
+                {t("projectSettings.published.approvedOnly")}
+              </label>
+              <FieldDescription>{t("projectSettings.published.approvedOnlyHelp")}</FieldDescription>
+            </div>
             <PickOne
               id="published-language" label={t("language.label")}
               placeholder={t("projectSettings.published.languagePlaceholder")} value={laneId} onChange={setLaneId}
@@ -169,6 +188,11 @@ export function PublishedBiblesPanel({ projectId }: { projectId: string }) {
               <Input id="published-name" value={name} maxLength={120} onChange={(event) => setName(event.target.value)} />
               <FieldDescription>{t("projectSettings.published.nameHelp")}</FieldDescription>
             </Field>
+            <PickOne
+              id="published-license" label={t("projectSettings.published.license")}
+              placeholder={licenceNames.none} value={license} onChange={(value) => setLicense(value as LicenceId | "none")}
+              options={(["none", ...LICENCE_IDS] as const).map((value) => ({ value, label: licenceNames[value] }))}
+            />
           </FieldGroup>
           <Button disabled={busy || selection?.length === 0 || !laneId || !name.trim()} onClick={() => void publish()}>
             {t("projectSettings.published.publish")}
@@ -180,6 +204,10 @@ export function PublishedBiblesPanel({ projectId }: { projectId: string }) {
           <p className="text-sm font-medium">{bible.name} · {bible.selection
             ? bible.selection.map(id => files?.find(f => f.fileId === id)?.name ?? id).join(", ")
             : t("projectSettings.published.entire")}</p>
+          <p className="text-sm text-muted-foreground">
+            {bible.approvedOnly ? t("projectSettings.published.approvedOnly") : t("projectSettings.published.allVerses")}
+            {" · "}{t("projectSettings.published.license")}{" · "}{licenceNames[bible.license ?? "none"]}
+          </p>
           <Input aria-label={t("projectSettings.published.urlLabel", { name: bible.name })} readOnly value={seedBibleUrl(bible)} />
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => copy(bible)}>

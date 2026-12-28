@@ -53,6 +53,7 @@ import { isGeneratedTake } from "@/lib/audio/track-audio"
 import { saveTranscript } from "@/lib/transcript-cleanup/save"
 import { tokenizeWords } from "@/lib/audio/timings"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { fmtShortCalendarDate } from "@/lib/format-date"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 import type { CellData } from "@/hooks/useCells"
@@ -64,7 +65,7 @@ import { namedCellRef } from "@/lib/cell-named-ref"
 import { PiecesApproved } from "./audio/PiecesApproved"
 import { useAudioValidation } from "@/hooks/useAudioValidation"
 import { hasOwnRecordingLeft, removeTake, removeWholeTake, renameTake, renameWholeTake } from "@/lib/audio/take-actions"
-import { splitTakeName } from "@/lib/audio/take-groups"
+import { splitTakeName, takeDisplayName } from "@/lib/audio/take-groups"
 import { pieceGroupOf, type AudioAttachmentOut } from "@/lib/sync/cell-audio-read-types"
 import { TakesStrip, nextTakeLabel } from "@/components/AudioRecorder/TakesStrip"
 import { attachmentOutFrom } from "@/lib/audio/cut-take"
@@ -229,6 +230,7 @@ function CellTakeBlockView({
   cellRef,
 }: CellTakeBlockProps & { controller: UseCellAudioResult }) {
   const { t, locale } = useI18n()
+  const format = useFormat()
   const transcriptPreviewRef = useRef<HTMLDivElement | null>(null)
   // AQU-2327: the Station's way in from here shows while the Station exists.
   const stationHere = useStationAvailable() && STATION_PICKS.wayIn.recordingTabButton
@@ -457,7 +459,7 @@ function CellTakeBlockView({
     // Against the name as SHOWN: an unnamed take shows "Take", and saving
     // that unchanged would turn the placeholder into a real name. A split
     // take is shown, and renamed, by its own name (AQU-1767, Sam 2026-10-15).
-    const shownName = shownLabel ?? t("audio.takesStrip.takeFallback")
+    const shownName = takeDisplayName(shownLabel, t) ?? t("audio.takesStrip.takeFallback")
     if (!selectedAudioId || !label || label === shownName) return
     setRenamed({ audioId: selectedAudioId, from: takeName, to: label })
     // Worked out before the try: a conditional inside one makes the React
@@ -508,7 +510,7 @@ function CellTakeBlockView({
   const showTranscript = Boolean(timings && timings.length > 0) && (isSection || verdict.kind !== "match")
   const label = isSection
     ? t("editor.recordingTab.sourceSection")
-    : shownLabel ?? t("audio.takesStrip.takeFallback")
+    : takeDisplayName(shownLabel, t) ?? t("audio.takesStrip.takeFallback")
   // The length that PLAYS (AQU-1217: a trimmed take shows its trimmed
   // length) — the head said the whole file's while the timer under it said
   // the kept part's.
@@ -588,7 +590,7 @@ function CellTakeBlockView({
         {!isGenerated && provenance?.drifted && !(showVerdict && verdict.kind === "match") && (
           <NoteOnClick
             note={t("audio.takesStrip.textDriftTooltip", {
-              date: new Date(provenance.recordedAt).toLocaleDateString(),
+              date: format.date(provenance.recordedAt),
               text: provenance.textAtRecording ?? "",
             })}
           >

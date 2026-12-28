@@ -1327,13 +1327,14 @@ describe("TargetAudioLane — empty-slot record button (SUB-51)", () => {
     })
 
     // Review N7: in Amharic, the narrow line's button and its Record item use
-    // the record button's own verb (ይቅዱ), not a second word for "record".
+    // the record button's own verb, not a second word for "record". Which verb
+    // that is belongs to the glossary, so it is read from the Record item.
     it("in Amharic, the narrow line's menu says record with the record button's verb", async () => {
       const { CATALOGS } = await import("@/lib/i18n/messages/all")
       const am = CATALOGS.am as Record<string, string>
-      const verb = "ይቅዱ"
+      const verb = am["workspace.targetAudioLane.slotMenuRecord"]
+      expect(verb).toBeTruthy()
       expect(am["workspace.targetAudioLane.recordAudio"]).toContain(verb)
-      expect(am["workspace.targetAudioLane.slotMenuRecord"]).toBe(verb)
       expect(am["workspace.targetAudioLane.slotMenu"]).toContain(verb)
       expect(am["workspace.targetAudioLane.slotMenuPicked"]).toContain(verb)
     })

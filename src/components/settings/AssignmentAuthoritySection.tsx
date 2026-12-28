@@ -58,9 +58,9 @@ export function AssignmentAuthoritySection({ orgSettings, canEdit }: AssignmentA
     setError(null)
     const result = await patch(partial)
     if (result.kind === "error") {
-      setError(result.message ?? "Save failed")
+      setError(result.message ?? t("settings.structuralCells.saveFailed"))
     } else if (result.kind === "blocked") {
-      setError("Only org owners can change the assignment authority policy.")
+      setError(t("settings.assignmentAuthority.ownerOnlyError"))
     }
     setBusyKey(null)
   }

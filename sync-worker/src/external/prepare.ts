@@ -75,7 +75,8 @@ import { prepareEmitEvents } from './emit-events-engine'
 import { prepareCellFields } from './cell-fields-engine'
 import { isCellFieldCommand, CELL_FIELDS_MAX_COMMANDS, type CellFieldCommand } from './commands-cell-fields'
 import { prepareStructure } from './structure-engine'
-import { resolveCellStates, type CellPrecondition } from './preconditions'
+import { resolveCellStates, resolveHumanOwnedCells, type CellPrecondition } from './preconditions'
+import { SESSION_CREDENTIAL_ID } from './session-routes'
 import { uuidv7 } from './uuid'
 import { stageAndRespond } from './stage'
 import { assertCredentialMayWrite, assertCredentialScope } from './token-bridge'
@@ -470,12 +471,17 @@ export async function prepareChangesetCore(
     (c): c is DraftCellsCommand => c.kind === 'DraftCells',
   )
   let pending: Command[] = validated.commands
+  // AQU-2791: warnings from the DraftCells expansion (refused/missed cells)
+  // are merged into the SetTranslation path's warnings below.
+  let draftExpansionWarnings: ChangesetWarning[] = []
   if (draftCells) {
     if (validated.commands.length !== 1) {
       return errorResponse('validation_failed', 'DraftCells must be the only command in a changeset')
     }
     try {
-      pending = await expandDraftCells(db, env, cred, projectId, draftCells, resolvedRole.level)
+      const expanded = await expandDraftCells(db, env, cred, projectId, draftCells, resolvedRole.level)
+      pending = expanded.commands
+      draftExpansionWarnings = expanded.draftWarnings
     } catch (err) {
       return toErrorResponse(err)
     }
@@ -735,7 +741,8 @@ export async function prepareChangesetCore(
   // De-dupe commands by target (cell, lane) — the same cell in two lanes is two
   // independent slots (last write wins per lane); a dropped duplicate is a
   // warning, never a silent drop.
-  const warnings: ChangesetWarning[] = []
+  // AQU-2791: seed with any refused/missed cells from the DraftCells expansion.
+  const warnings: ChangesetWarning[] = [...draftExpansionWarnings]
   const byCell = new Map<string, SetTranslationCommand>()
   for (const c of setCommands) {
     const key = laneCellKey(c.fileId, c.cellId, c.laneId)
@@ -754,12 +761,19 @@ export async function prepareChangesetCore(
   // Resolve live per-(cell, lane) state and build committable preconditions +
   // summary.
   const states = await resolveCellStates(db, projectId, commands, env.SNAPSHOTS)
+  // A session changeset comes from a signed-in person, who may replace text.
+  const humanOwned = cred.credentialId === SESSION_CREDENTIAL_ID
+    ? new Set<string>()
+    : await resolveHumanOwnedCells(db, projectId, commands)
+  const skipped = new Set<SetTranslationCommand>()
   const preconditions: CellPrecondition[] = []
   let translationsAdded = 0
   let translationsModified = 0
+  let humanTranslationsReplaced = 0
 
   for (const c of commands) {
-    const s = states.get(laneCellKey(c.fileId, c.cellId, c.laneId))
+    const key = laneCellKey(c.fileId, c.cellId, c.laneId)
+    const s = states.get(key)
     if (!s || (!s.sourceExists && !s.targetExists)) {
       warnings.push({
         code: 'missing_cell',
@@ -768,6 +782,21 @@ export async function prepareChangesetCore(
         message: 'no source or target cell exists — command skipped',
       })
       continue
+    }
+    if (humanOwned.has(key)) {
+      if (!c.overwriteHuman) {
+        skipped.add(c)
+        warnings.push({
+          code: 'human_owned',
+          fileId: c.fileId,
+          cellId: c.cellId,
+          message:
+            'A person wrote, approved or cleared this translation, so it was skipped. To replace it, ' +
+            'send SetTranslation with overwriteHuman: true. A person must then approve the change.',
+        })
+        continue
+      }
+      humanTranslationsReplaced++
     }
     preconditions.push({
       fileId: c.fileId,
@@ -780,7 +809,21 @@ export async function prepareChangesetCore(
     else translationsModified++
   }
 
-  const summary: ChangesetSummary = { translationsAdded, translationsModified, warnings }
+  if (skipped.size > 0 && preconditions.length === 0) {
+    return errorResponse(
+      'validation_failed',
+      'Nothing was staged. A person wrote, approved or cleared every translation in this request that could be changed. ' +
+        'To replace them, send SetTranslation with overwriteHuman: true. A person must then approve the change.',
+      { ...(warnings.every((w) => w.code === 'human_owned') ? { reason: 'human_owned' } : {}), warnings },
+    )
+  }
+
+  const summary: ChangesetSummary = {
+    translationsAdded,
+    translationsModified,
+    ...(humanTranslationsReplaced > 0 ? { humanTranslationsReplaced } : {}),
+    warnings,
+  }
 
   // W1-B (§4): mint the compiled target.cell.commit event id for every resolved
   // precondition NOW and store it in the plan, so a crash-and-retry commit
@@ -801,8 +844,10 @@ export async function prepareChangesetCore(
     projectId,
     createdByUserId: String(cred.userId),
     credentialId: cred.credentialId,
-    autonomyMode,
-    commands,
+    autonomyMode: commands.some((c) => c.overwriteHuman) ? 'ask' : autonomyMode,
+    // The approval page lists every stored command as a change, so a skipped
+    // one must not be stored.
+    commands: commands.filter((c) => !skipped.has(c)),
     preconditions,
     summary,
     plannedIds,
@@ -830,7 +875,7 @@ async function expandDraftCells(
   projectId: string,
   cmd: DraftCellsCommand,
   callerRoleLevel: number,
-): Promise<Command[]> {
+): Promise<{ commands: Command[]; draftWarnings: ChangesetWarning[] }> {
   const projectSettings = await loadProjectSettings(db, projectId)
   assertWithinBatchCap(cmd, completionBatchSizeFromSettings(projectSettings.settings))
   const { visible: visibleLaneIds } = await visibleTagsForMember(
@@ -881,14 +926,30 @@ async function expandDraftCells(
     readLanguageProfile(projectSettings.settings.languageProfile).orthography,
   )
 
-  return written.map((d) => ({
-    kind: 'SetTranslation' as const,
-    fileId: cmd.fileId,
-    cellId: d.cellId,
-    value: d.value,
-    laneId,
-    ...(d.aiDraft !== undefined && d.aiDraft !== null ? { aiDraft: d.aiDraft } : {}),
-  }))
+  // AQU-2791: cells the copilot declined to draft (refusal or no usable text)
+  // must NOT be counted as translations-added. Surface them as warnings so the
+  // caller can see which cells were skipped.
+  const draftedIds = new Set(scoped.map((d) => d.cellId))
+  const draftWarnings: ChangesetWarning[] = cmd.cellIds
+    .filter((cellId) => !draftedIds.has(cellId))
+    .map((cellId) => ({
+      code: 'rejected' as const,
+      fileId: cmd.fileId,
+      cellId,
+      message: 'the AI could not draft this cell — it was left empty and not counted as a translation',
+    }))
+
+  return {
+    commands: written.map((d) => ({
+      kind: 'SetTranslation' as const,
+      fileId: cmd.fileId,
+      cellId: d.cellId,
+      value: d.value,
+      laneId,
+      ...(d.aiDraft !== undefined && d.aiDraft !== null ? { aiDraft: d.aiDraft } : {}),
+    })),
+    draftWarnings,
+  }
 }
 
 /**

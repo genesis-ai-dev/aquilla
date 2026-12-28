@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { recordStep, withGroup } from "@/lib/history/history"
 import { Bird, Check, CloudAlert, CloudUpload, FileClock, Pause, Pencil, Play, RotateCcw, Trash2 } from "lucide-react"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { fmtShortCalendarDate } from "@/lib/format-date"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 import { Button } from "@/components/ui/button"
@@ -36,7 +37,7 @@ import {
 } from "@/lib/audio/audio-attachments-bus"
 import { hasOwnRecordingLeft, removeTake, removeWholeTake, renameTake } from "@/lib/audio/take-actions"
 import { pieceStretchOf } from "@/lib/history/take-steps"
-import { originalRecordingId, pieceNames, splitTakeName, takeBaseLabel, takeRows } from "@/lib/audio/take-groups"
+import { originalRecordingId, pieceNames, splitTakeName, takeBaseLabel, takeDisplayName, takeRows } from "@/lib/audio/take-groups"
 import { pieceGroupOf } from "@/lib/sync/cell-audio-read-types"
 import { useRecordingTextDrift } from "@/hooks/useRecordingTextDrift"
 import type { RecordingTextDrift } from "@/lib/audio/text-drift"
@@ -95,7 +96,8 @@ function takeNumbering<T extends NumberedTake>(takes: readonly T[]): { max: numb
   return { max, unnamed }
 }
 
-/** The next fresh take name for a cell, given its current takes. */
+/** The next fresh take name for a cell, given its current takes. Stored, so
+ *  always English; `takeDisplayName` translates it where it is shown. */
 export function nextTakeLabel(takes: readonly NumberedTake[]): string {
   // A take with no name yet takes a number once the list names it (after the
   // highest), so a fresh recording counts it in and never collides with it.
@@ -224,6 +226,7 @@ export function TakesStrip({
   const tab = variant === "tab"
   const piecesList = variant === "pieces"
   const { t, locale } = useI18n()
+  const format = useFormat()
   const audioValidation = useAudioValidation({
     project, fileId, cellId, username: author, jwt: session?.jwt ?? null,
     ...(targetLang ? { targetLang } : {}),
@@ -628,10 +631,9 @@ export function TakesStrip({
   const displayLabel = useCallback(
     (att: AudioAttachmentOut): string => {
       const base =
-        labelOverrides.get(att.audioId) ??
-        // A stored name is user data — never translated. Only the placeholder
-        // shown until a name exists (or is backfilled) is a UI string.
-        att.label ??
+        // A name somebody typed is user data — never translated. The app's own
+        // "Take N", and the placeholder shown until a name exists, are.
+        takeDisplayName(labelOverrides.get(att.audioId) ?? att.label, t) ??
         (isDenoisedAudioId(att.audioId)
           ? t("audio.takesStrip.cleanedLabel")
           : t("audio.takesStrip.takeFallback"))
@@ -656,12 +658,12 @@ export function TakesStrip({
    *  `splitLabel`.) */
   const shownLabel = useCallback(
     (att: AudioAttachmentOut): string =>
-      labelOverrides.get(att.audioId) ?? names.get(att.audioId) ?? displayLabel(att),
-    [labelOverrides, names, displayLabel],
+      takeDisplayName(labelOverrides.get(att.audioId) ?? names.get(att.audioId), t) ?? displayLabel(att),
+    [labelOverrides, names, displayLabel, t],
   )
   /** A split take's row: the name its pieces share, not any one piece's. */
   const splitLabel = (pieces: readonly AudioAttachmentOut[]): string =>
-    splitTakeName(pieces.map((p) => ({ label: labelOverrides.get(p.audioId) ?? p.label }))) ??
+    takeDisplayName(splitTakeName(pieces.map((p) => ({ label: labelOverrides.get(p.audioId) ?? p.label }))), t) ??
     (isDenoisedAudioId(pieces[0].audioId) ? t("audio.takesStrip.cleanedLabel") : t("audio.takesStrip.takeFallback"))
 
   // Inline rename (pencil → input; Enter/blur commits, Esc cancels).
@@ -896,7 +898,7 @@ export function TakesStrip({
                   size="icon-xs"
                   onClick={() => void play(att, windows, rowKey)}
                   aria-label={isPlaying ? t("common.stop") : t("audio.takesStrip.playTakeTooltip")}
-                  className="rounded-md hover:bg-background"
+                  className="rounded-md pointer-coarse:size-8 hover:bg-background"
                 >
                   {isLoading ? <Spinner className="size-3.5" />
                     : isPlaying ? <Pause className="h-3.5 w-3.5" />
@@ -1109,7 +1111,7 @@ export function TakesStrip({
                     {!isGenerated && provenance?.drifted && verdict?.kind !== "match" && (
                       <NoteOnClick
                         note={t("audio.takesStrip.textDriftTooltip", {
-                          date: new Date(provenance.recordedAt).toLocaleDateString(),
+                          date: format.date(provenance.recordedAt),
                           text: provenance.textAtRecording ?? "",
                         })}
                         className="shrink-0"
@@ -1145,7 +1147,7 @@ export function TakesStrip({
                         }}
                         aria-label={t("audio.takesStrip.renameTooltip")}
                         disabled={readOnly}
-                        className={"rounded-md text-muted-foreground/40 hover:bg-background hover:text-foreground"}
+                        className={"rounded-md pointer-coarse:size-8 text-muted-foreground/40 hover:bg-background hover:text-foreground"}
                       >
                         <Pencil className="h-3 w-3" />
                       </Button>
@@ -1162,7 +1164,7 @@ export function TakesStrip({
                     onClick={() => void denoise(att, pieces)}
                     disabled={readOnly || !session?.jwt || denoisingId !== null}
                     aria-label={t("audio.takesStrip.removeNoiseTooltip")}
-                    className={"rounded-md text-muted-foreground/60 hover:bg-background"}
+                    className={"rounded-md pointer-coarse:size-8 text-muted-foreground/60 hover:bg-background"}
                   >
                     {isDenoising ? <Spinner className="size-3.5" /> : <Bird className="h-3.5 w-3.5" />}
                   </Button>
@@ -1177,7 +1179,7 @@ export function TakesStrip({
                     onClick={() => void circle(revertTo)}
                     disabled={readOnly || isSelectInFlight}
                     aria-label={t("audio.takesStrip.revertTooltip")}
-                    className={"rounded-md text-muted-foreground/60 hover:bg-background"}
+                    className={"rounded-md pointer-coarse:size-8 text-muted-foreground/60 hover:bg-background"}
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                   </Button>
@@ -1229,7 +1231,7 @@ export function TakesStrip({
                   disabled={readOnly || isSelectInFlight || isCircled}
                   aria-label={isCircled ? t("audio.takesStrip.activeTakeTooltip") : t("audio.takesStrip.useTakeTooltip")}
                   className={cn(
-                    "rounded-md hover:bg-background",
+                    "rounded-md hover:bg-background pointer-coarse:size-8",
                     isCircled
                       ? isGenerated
                         ? "text-violet-600 dark:text-violet-400"
@@ -1248,7 +1250,7 @@ export function TakesStrip({
                   onClick={() => void (isSplit ? removeWhole(pieces) : remove(att.audioId))}
                   disabled={readOnly || isBusy}
                   aria-label={t("audio.takesStrip.deleteTakeTooltip")}
-                  className={"rounded-md text-muted-foreground/50 hover:bg-destructive/10 hover:text-destructive"}
+                  className={"rounded-md pointer-coarse:size-8 text-muted-foreground/50 hover:bg-destructive/10 hover:text-destructive"}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>

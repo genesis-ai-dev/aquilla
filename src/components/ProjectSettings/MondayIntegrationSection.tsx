@@ -50,7 +50,8 @@ import { MondayLinkedView } from "./MondayLinkedView"
 import { useMondayBoardChanges, type MondayNewColumn } from "./useMondayBoardChanges"
 import { MondaySetupWizard } from "./MondaySetupWizard"
 import { MondayAddColumnsDialog } from "./MondayAddColumnsDialog"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 const MAINTAINER = 600
 
@@ -63,14 +64,18 @@ interface Props {
 }
 
 function errMsg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
+  return errorText(e)
 }
 
-function syncNoticeText(res: MondaySyncResult): string {
-  const items = res.itemsUpserted
-  return res.ok
-    ? `Pushed to Monday${items != null ? ` (${items} ${items === 1 ? "item" : "items"})` : ""}.`
-    : `Sync failed${res.error ? `: ${res.error}` : ""}.`
+function syncNoticeText(res: MondaySyncResult, t: TFunction): string {
+  if (!res.ok) {
+    return res.error
+      ? t("projectSettings.monday.syncFailedReason", { reason: res.error })
+      : t("projectSettings.monday.syncFailed")
+  }
+  return res.itemsUpserted != null
+    ? t("projectSettings.monday.syncPushedItems", { count: res.itemsUpserted })
+    : t("projectSettings.monday.syncPushed")
 }
 
 export function MondayIntegrationSection({ projectId, orgId, roleLevel }: Props) {
@@ -230,14 +235,14 @@ export function MondayIntegrationSection({ projectId, orgId, roleLevel }: Props)
         if (!aliveRef.current) return
         setLink(next.link)
         setWarnings(next.warnings)
-        if (next.push) setSyncNotice(syncNoticeText(next.push))
+        if (next.push) setSyncNotice(syncNoticeText(next.push, t))
       } catch (e) {
         if (aliveRef.current) setError(errMsg(e))
       } finally {
         if (aliveRef.current) setTogglingSubitems(false)
       }
     },
-    [jwt, link, projectId],
+    [jwt, link, projectId, t],
   )
 
   const handleToggleEnabled = useCallback(
@@ -251,14 +256,14 @@ export function MondayIntegrationSection({ projectId, orgId, roleLevel }: Props)
         if (!aliveRef.current) return
         setLink(next.link)
         // Turning Sync back on pushes straight away; say how it went.
-        if (next.push) setSyncNotice(syncNoticeText(next.push))
+        if (next.push) setSyncNotice(syncNoticeText(next.push, t))
       } catch (e) {
         if (aliveRef.current) setError(errMsg(e))
       } finally {
         if (aliveRef.current) setToggling(false)
       }
     },
-    [jwt, link, projectId],
+    [jwt, link, projectId, t],
   )
 
   const handleSaveMapping = useCallback(
@@ -307,14 +312,14 @@ export function MondayIntegrationSection({ projectId, orgId, roleLevel }: Props)
     try {
       const res = await syncMondayNow(jwt, projectId)
       if (!aliveRef.current) return
-      setSyncNotice(syncNoticeText(res))
+      setSyncNotice(syncNoticeText(res, t))
       void load()
     } catch (e) {
-      if (aliveRef.current) setSyncNotice(`Sync failed: ${errMsg(e)}`)
+      if (aliveRef.current) setSyncNotice(t("projectSettings.monday.syncFailedReason", { reason: errMsg(e) }))
     } finally {
       if (aliveRef.current) setSyncing(false)
     }
-  }, [jwt, projectId, load])
+  }, [jwt, projectId, load, t])
 
   const handleUnlink = useCallback(async () => {
     if (!jwt) return
@@ -348,7 +353,7 @@ export function MondayIntegrationSection({ projectId, orgId, roleLevel }: Props)
             Monday.com
             {link ? (
               <Badge variant={link.enabled ? "default" : "secondary"}>
-                {link.enabled ? "Sync on" : "Sync paused"}
+                {t(link.enabled ? "projectSettings.airtable.syncOnBadge" : "projectSettings.monday.orgProjectSyncPaused")}
               </Badge>
             ) : null}
           </span>

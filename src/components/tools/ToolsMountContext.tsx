@@ -25,6 +25,7 @@ import {
   writeExtensionColumnPrefs,
   type ExtensionColumnPref,
 } from "@/lib/tools/native-editor-store"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface ActionRunTarget {
   cell?: { fileId: string; cellId: string; ref?: string | null }
@@ -498,7 +499,7 @@ export function useMountedTool(toolId: string | null): { tool: ToolDetail | null
         if (!cancelled) setState({ id: toolId, tool, error: null })
       })
       .catch((err: unknown) => {
-        if (!cancelled) setState({ id: toolId, tool: null, error: err instanceof Error ? err.message : String(err) })
+        if (!cancelled) setState({ id: toolId, tool: null, error: errorText(err) })
       })
     return () => {
       cancelled = true

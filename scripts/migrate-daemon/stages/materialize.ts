@@ -14,6 +14,7 @@ import type { CodexNotebookFile } from "../../../src/lib/codex-editor/types"
 import { mapFilePairToEvents, collectSpeakers, type FilePairInput } from "../../../src/lib/migrate/map"
 import { mapComments } from "../../../src/lib/migrate/comments"
 import { fileIdFor } from "../../../src/lib/migrate/ids"
+import { codexProjectLanguages, type CodexProjectLanguages } from "../../../src/lib/migrate/languages"
 import { assessIdmlPair, isIdmlPair } from "../../../src/lib/migrate/idml"
 import type { IngestEvent } from "../../../src/lib/migrate/types"
 import {
@@ -29,7 +30,7 @@ import { PlanWriter, eventHash, type PlanLine } from "../plan"
 /** MUST equal `CONTENT_LOGIC_VERSION` in scripts/migrate-all.ts — a project is
  *  only skippable while the mapping logic that produced its events is the same
  *  one running now. See the parity test in __tests__/materialize.test.ts. */
-export const CONTENT_LOGIC_VERSION = 5
+export const CONTENT_LOGIC_VERSION = 7
 const FALLBACK_AUTHOR = "legacy-import"
 const COMMENTS_PATH = ".project/comments.json"
 
@@ -57,6 +58,9 @@ export interface MaterializeResult {
   speakers: { cellId: string; speaker: string }[]
   fileHashes: { path: string; hash: string }[]
   idml: Array<{ relPath: string; fileId: string; original: GitlabIdmlOriginal | undefined }>
+  /** The checkout's languages as lane languages; push sends them with every
+   *  ingest chunk so the ingest fills the project's blank lanes. */
+  laneLanguages?: CodexProjectLanguages["laneLanguages"]
 }
 
 /** `ReadonlySet` view of the project's applied-events ledger. The orphan pass
@@ -93,6 +97,14 @@ function parseNb(raw: string | undefined): CodexNotebookFile | undefined {
 const readOrEmpty = (file: string | undefined): string =>
   file !== undefined && fs.existsSync(file) ? fs.readFileSync(file, "utf8") : ""
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex")
+/** Same reading as scripts/migrate-all.ts `readLanguages`. */
+function readLanguages(dir: string): CodexProjectLanguages {
+  try {
+    return codexProjectLanguages(JSON.parse(fs.readFileSync(path.join(dir, "metadata.json"), "utf8")))
+  } catch {
+    return {}
+  }
+}
 
 /** Keep only the plan we are about to write: a project accumulates one plan
  *  per sha otherwise, and a 17M-event corpus makes that unbounded on disk.
@@ -117,6 +129,7 @@ export async function materialize(deps: MaterializeDeps, input: MaterializeInput
   const targets = listByStem(path.join(dir, "files/target"), ".codex")
   const sources = listByStem(path.join(dir, ".project/sourceTexts"), ".source")
   const stems = [...new Set([...targets.keys(), ...sources.keys()])].sort()
+  const languages = readLanguages(dir)
 
   // Spec layout: plans/<gitlabId>/<sha>.ndjson — the parity gate picks the
   // newest file per project id, so one directory per project is required.
@@ -189,6 +202,8 @@ export async function materialize(deps: MaterializeDeps, input: MaterializeInput
       const events = mapFilePairToEvents(pair, {
         projectId,
         projectKey,
+        ...(languages.sourceTag ? { sourceLanguage: languages.sourceTag } : {}),
+        ...(languages.targetTag ? { targetLanguage: languages.targetTag } : {}),
         fallbackAuthor: FALLBACK_AUTHOR,
         fallbackTs: now(),
         ...(assessment ? { idmlAssessment: assessment } : {}),
@@ -249,5 +264,6 @@ export async function materialize(deps: MaterializeDeps, input: MaterializeInput
     speakers,
     fileHashes,
     idml,
+    ...(languages.laneLanguages ? { laneLanguages: languages.laneLanguages } : {}),
   }
 }

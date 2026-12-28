@@ -42,6 +42,7 @@ describe("deriveSyncStatus", () => {
 
   it("is syncing while writes are queued and no drain has failed", () => {
     expect(deriveSyncStatus({ ...healthy, pendingCount: 1 })).toBe("syncing")
+    expect(deriveSyncStatus({ ...healthy, pendingCount: 2, verificationHeld: true })).toBe("waitingForVerification")
   })
 
   it("is retrying after a single failed drain with writes still queued (not three)", () => {

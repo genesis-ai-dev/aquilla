@@ -36,7 +36,7 @@ Reuse the proven pattern from `swarm-orchestration`: **fan out cheap agents to g
                     Measure → feed back into demand signal
 ```
 
-- **New Linear project: `Distribution`** (sibling to `Prototype Debugging`), with the same status lifecycle and `Dispatched`-as-lock convention so one agent owns a task at a time.
+- **New Leisure project: `Distribution`** (sibling to `Prototype Debugging`), with the same status lifecycle and `Dispatched`-as-lock convention so one agent owns a task at a time.
 - **Durable state**: `docs/distribution/CALENDAR.md` (what ships when), `CHANNELS.md` (the living, qualified target list), `TRACES.md` (open experiments, what's been submitted where), mirroring `docs/swarm/`.
 - **The publish gate is the analog of the STOP checklist**: nothing goes outward-facing without passing it (see §6).
 
@@ -172,7 +172,7 @@ The whole pipeline runs on **blast-radius tiering** — the same principle as Bu
 ## 7. Skills & infra to build
 
 Keep skills thin and few (the API surface between Conductor and workers):
-- **`/distribute`** — Broadcast entry point: read `Distribution` Linear queue → fan out scouts/workers → assemble → gate → schedule.
+- **`/distribute`** — Broadcast entry point: read `Distribution` Leisure queue → fan out scouts/workers → assemble → gate → schedule.
 - **`/ship`** — release ritual: changelog → release notes → Remotion video + VO → docs update → schedule social → make "shipped & announced" the terminal state (closes the L3 "real artists ship" loop).
 - **`/seo`** — the pSEO/GEO loop: ingest Search Console + AI-citation data → refresh stale pages → propose new data-driven pages (gated) → maintain `llms.txt`/schema.
 - **`/listings`** — the qualify→draft→approve→submit→track loop against `CHANNELS.md`.
@@ -189,7 +189,7 @@ Track and feed back weekly: Search Console impressions/clicks/positions; **AI-ci
 
 ## 9. Phased rollout
 
-1. **Phase 1 (now):** stand up `Distribution` Linear project + `docs/distribution/` state. Ship `/ship` (Remotion + release notes) and start the Green-tier build-in-public cadence. Highest leverage, lowest risk.
+1. **Phase 1 (now):** stand up `Distribution` Leisure project + `docs/distribution/` state. Ship `/ship` (Remotion + release notes) and start the Green-tier build-in-public cadence. Highest leverage, lowest risk.
 2. **Phase 2:** self-host Postiz + wire its MCP; `/distribute` drives the weekly content + social calendar through the human gate.
 3. **Phase 3:** `/seo` — pSEO from product data (capped, gated) + GEO/`llms.txt` + Search Console feedback. The compounding engine.
 4. **Phase 4:** `/listings` against a qualified `CHANNELS.md`; seed G2/Capterra + JOSS/credibility plays; human-led PH/HN/community launches with agent-prepared assets.

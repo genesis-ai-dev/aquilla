@@ -59,6 +59,8 @@ const para = (i: number, text: string) => ({ unitKey: `docx:p[${i}]`, positional
 async function setup() {
   const { db, rows } = await makeTestDb({
     projects: [{ id: PROJECT, name: 'P', created_by: 1 }],
+    // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+    project_members: [{ project_id: PROJECT, user_id: 1, role_level: 600, granted_by: 1 }],
     files: [{ id: FILE, project_id: PROJECT, name: 'doc.docx', event_id: 'ev-file', meta: JSON.stringify({ parserVersion: 'builtin:docx@1' }) }],
   })
   const token = await makeTestToken(SECRET, { projectId: PROJECT, fileId: FILE, role: 500 })
@@ -144,9 +146,11 @@ describe('POST /files/:f/revisions', () => {
 
   it('the same artifact + stamp again is a no-op', async () => {
     const { post, rows } = await setup()
-    await post({ artifactSha256: SHA_A, stamp: 'docx@1', units: [para(0, 'One')] })
+    const first = (await (await post({ artifactSha256: SHA_A, stamp: 'docx@1', units: [para(0, 'One')] }))!.json()) as {
+      eventId: string
+    }
     const res = await post({ artifactSha256: SHA_A, stamp: 'docx@1', units: [para(0, 'One')] })
-    expect(await res!.json()).toEqual({ noop: true, revisionN: 1 })
+    expect(await res!.json()).toEqual({ noop: true, revisionN: 1, eventId: first.eventId })
     expect((await rows('events')).length).toBe(1)
   })
 

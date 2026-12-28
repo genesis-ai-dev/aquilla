@@ -11,8 +11,17 @@
 // Idempotent: re-running overwrites the settings row (and bumps version). The
 // CLI reads the current settings first, merges cast additions by name, and
 // posts the merged result, so a re-run converges.
+//
+// AQU-2940: the voices and the cast are stored as rows, not in the document
+// (docs/decisions/0023-voices-and-cast-are-rows-edited-one-at-a-time.md).
+// The GET hands back `ttsSettings` as the project reads it, rows merged in,
+// because the caller merges its cast into that value; the POST splits the
+// value it is given back into rows. Read and written as the bare document,
+// the caller would merge into an empty cast and store a second copy beside
+// the rows, which the rows would then hide.
 
 import { isAuthorizedAdminBearer } from '../lib/admin-auth'
+import { storeSettingsDocument, withTtsRows } from '../../../db/shared/tts-settings-rows'
 
 const PATH = '/migrate/settings'
 
@@ -64,7 +73,7 @@ export async function handleMigrateSettingsRequest(
     } catch {
       /* corrupt row → treat as empty */
     }
-    return Response.json({ settings })
+    return Response.json({ settings: await withTtsRows(env.AQUILLA_PG, projectId, settings) })
   }
 
   let body: unknown
@@ -75,23 +84,19 @@ export async function handleMigrateSettingsRequest(
   }
   if (!isBody(body)) return new Response('body must be { projectId, settings }', { status: 400 })
 
-  const json = JSON.stringify(body.settings)
   try {
-    await env.AQUILLA_PG.prepare(
-      `INSERT INTO project_settings (project_id, settings, version, updated_at)
-       VALUES (?, ?, 1, CURRENT_TIMESTAMP)
-       ON CONFLICT(project_id) DO UPDATE SET
-         settings = excluded.settings,
-         version = project_settings.version + 1,
-         updated_at = CURRENT_TIMESTAMP`,
-    )
-      .bind(body.projectId, json)
-      .run()
     // AQU-2223: a settings write never creates lanes. /migrate/project and
     // /migrate/ingest make them; this route only stores the blob it is given.
+    const stored = await storeSettingsDocument(env.AQUILLA_PG, {
+      projectId: body.projectId,
+      settings: body.settings,
+    })
+    if (stored.status === 'conflict') {
+      return Response.json({ error: "settings changed while saving; try again" }, { status: 409 })
+    }
+    return Response.json({ ok: true, bytes: stored.bytes })
   } catch (err) {
     console.error("[migrate-settings] upsert failed:", err)
     return Response.json({ error: "settings upsert failed" }, { status: 500 })
   }
-  return Response.json({ ok: true, bytes: json.length })
 }

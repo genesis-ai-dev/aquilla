@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { resolveTargetLaneRef, targetLanePayload } from "./target-lane-ref"
+import { resolveStagedTargetLane, resolveTargetLaneRef, targetLanePayload } from "./target-lane-ref"
 
 const TAGGED = [
   { id: "lane-es", legacyTag: "Spanish" },
@@ -69,5 +69,71 @@ describe("resolveTargetLaneRef (AQU-1902)", () => {
       targetLang: "Spanish",
       laneId: "lane-es",
     })
+  })
+})
+
+// AQU-2865: Accept on the agent's Review drafts tab threw
+// TargetLaneUnresolvedError on every row, because the drafts were staged with
+// no lane at all and a lane-less write resolves to nothing on a project whose
+// lanes all carry a real tag. Those payloads still sit in users' sessions.
+describe("resolveStagedTargetLane (AQU-2865)", () => {
+  const hint = { laneId: "lane-fr", targetLang: "French" }
+
+  it("resolves a lane-less draft to the project's only target lane", () => {
+    expect(resolveStagedTargetLane([{ id: "lane-fr", legacyTag: "French" }], {})).toEqual({
+      ok: true,
+      lane: { targetLang: "French", laneId: "lane-fr" },
+    })
+  })
+
+  it("resolves a lane-less draft to the lane the person is working in", () => {
+    expect(resolveStagedTargetLane(TAGGED, {}, hint)).toEqual({
+      ok: true,
+      lane: { targetLang: "French", laneId: "lane-fr" },
+    })
+  })
+
+  it("refuses a lane-less draft on several lanes with no active lane — never guesses a language", () => {
+    expect(resolveStagedTargetLane(TAGGED, {})).toEqual({ ok: false, reason: "no-such-lane" })
+    // A hint for a lane this project does not have is not an answer either.
+    expect(
+      resolveStagedTargetLane(TAGGED, {}, { laneId: "lane-ghost", targetLang: "Ghost" }),
+    ).toEqual({ ok: false, reason: "no-such-lane" })
+  })
+
+  it("prefers a legacy default ('') lane row, which is what an omitted lane always meant", () => {
+    expect(resolveStagedTargetLane(LEGACY, {}, hint)).toEqual({
+      ok: true,
+      lane: { targetLang: "", laneId: "lane-default" },
+    })
+  })
+
+  it("keeps a lane-less draft lane-less when the project has no target lane", () => {
+    expect(resolveStagedTargetLane([], {})).toEqual({ ok: true, lane: { targetLang: "", laneId: null } })
+  })
+
+  it("never redirects a draft that NAMES a lane — it defers to the AQU-1902 rule", () => {
+    expect(resolveStagedTargetLane(TAGGED, { targetLang: "Spanish" }, hint)).toEqual({
+      ok: true,
+      lane: { targetLang: "Spanish", laneId: "lane-es" },
+    })
+    // A named lane the project does not have stays refused, rather than
+    // silently landing in the single/active lane.
+    expect(resolveStagedTargetLane(TAGGED, { laneId: "lane-ghost" }, hint)).toEqual({
+      ok: false,
+      reason: "no-such-lane",
+    })
+    expect(resolveStagedTargetLane([{ id: "lane-fr", legacyTag: "French" }], { targetLang: "Spanish" })).toEqual({
+      ok: false,
+      reason: "no-such-lane",
+    })
+  })
+
+  it("stands in with the active lane while the rows load, and waits with nothing to go on", () => {
+    expect(resolveStagedTargetLane(null, {}, hint)).toEqual({
+      ok: true,
+      lane: { targetLang: "French", laneId: "lane-fr" },
+    })
+    expect(resolveStagedTargetLane(null, {})).toEqual({ ok: false, reason: "lanes-loading" })
   })
 })

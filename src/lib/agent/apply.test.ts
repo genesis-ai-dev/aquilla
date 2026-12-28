@@ -13,6 +13,11 @@ const { captureCellValidation } = vi.hoisted(() => ({ captureCellValidation: vi.
 vi.mock("@/lib/cell-telemetry", () => ({ captureCellValidation }))
 
 import { enqueueEvent, enqueueEvents } from "@/lib/sync/events-emit"
+import {
+  resetProjectTargetLanesForTests,
+  setProjectLaneHint,
+  setProjectTargetLanes,
+} from "@/lib/sync/project-target-lanes"
 import { applyStagedEvent, applyStagedEvents, UnsupportedAgentEventError } from "./apply"
 
 const mockEnqueue = vi.mocked(enqueueEvent)
@@ -52,6 +57,7 @@ beforeEach(() => {
   mockEnqueueMany.mockReset()
   mockEnqueueMany.mockImplementation((async (inputs: { id: string }[]) =>
     inputs.map((input) => ({ event: input, eventId: input.id }))) as unknown as typeof enqueueEvents)
+  resetProjectTargetLanesForTests()
 })
 
 describe("applyStagedEvent — target.cell.commit", () => {
@@ -399,5 +405,68 @@ describe("applyStagedEvents", () => {
         CTX,
       ),
     ).rejects.toBeInstanceOf(UnsupportedAgentEventError)
+  })
+})
+
+/**
+ * AQU-2865: the server used to strip `laneId`/`targetLang` from a staged
+ * payload whenever the run named no lane, and `enqueueEvents` refuses a
+ * lane-less write on a project whose lanes carry real tags — so Accept threw
+ * and the draft was stuck forever. Those payloads still sit in users'
+ * sessions, so the apply path resolves their lane instead of refusing them.
+ */
+describe("applyStagedEvents — lane of a lane-less staged draft (AQU-2865)", () => {
+  it("stamps the project's only target lane onto a lane-less commit", async () => {
+    setProjectTargetLanes("proj-1", [{ id: "lane-fr", legacyTag: "French" }])
+    await applyStagedEvents([commitEvent()], CTX)
+    expect(batch()[0].payload).toMatchObject({
+      value: "drafted text",
+      ai_suggestion: true,
+      laneId: "lane-fr",
+      targetLang: "French",
+    })
+  })
+
+  it("stamps the lane the person is working in when the project has several", async () => {
+    setProjectTargetLanes("proj-1", [
+      { id: "lane-es", legacyTag: "Spanish" },
+      { id: "lane-fr", legacyTag: "French" },
+    ])
+    setProjectLaneHint("proj-1", { laneId: "lane-fr", targetLang: "French" })
+    await applyStagedEvents([commitEvent()], CTX)
+    expect(batch()[0].payload).toMatchObject({ laneId: "lane-fr", targetLang: "French" })
+  })
+
+  it("leaves a payload that NAMES a lane exactly as the server staged it", async () => {
+    setProjectTargetLanes("proj-1", [
+      { id: "lane-es", legacyTag: "Spanish" },
+      { id: "lane-fr", legacyTag: "French" },
+    ])
+    setProjectLaneHint("proj-1", { laneId: "lane-fr", targetLang: "French" })
+    await applyStagedEvents(
+      [commitEvent({ payload: { value: "x", laneId: "lane-es", targetLang: "Spanish" } })],
+      CTX,
+    )
+    expect(batch()[0].payload).toMatchObject({ laneId: "lane-es", targetLang: "Spanish" })
+  })
+
+  it("leaves the payload untouched when the lane stays unresolved — the emit layer owns that error", async () => {
+    setProjectTargetLanes("proj-1", [
+      { id: "lane-es", legacyTag: "Spanish" },
+      { id: "lane-fr", legacyTag: "French" },
+    ])
+    await applyStagedEvents([commitEvent()], CTX)
+    const payload = batch()[0].payload as Record<string, unknown>
+    expect(payload).not.toHaveProperty("laneId")
+    expect(payload).not.toHaveProperty("targetLang")
+  })
+
+  it("does not touch a source create — it is not addressed by lane", async () => {
+    setProjectTargetLanes("proj-1", [{ id: "lane-fr", legacyTag: "French" }])
+    await applyStagedEvents(
+      [{ kind: "source.cell.create", fileId: "f-1", cellId: "c-new", payload: { value: "Heading" }, display: {} }],
+      CTX,
+    )
+    expect(batch()[0].payload).not.toHaveProperty("laneId")
   })
 })

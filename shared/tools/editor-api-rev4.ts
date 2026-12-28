@@ -21,6 +21,11 @@ export interface ToolAudioTake {
   slot: string
   validators: string[]
   validatorCount: number
+  /** Which of `validators` is the app's automatic vote on a fresh take (the
+   *  recorder's, cast for them when it was made) — not a person's approval.
+   *  `audio.validate` from a tool leaves such a vote automatic and resolves
+   *  false; only the person's own press in the app makes it theirs. */
+  autoValidators: string[]
   isGenerated: boolean
   canValidate: boolean
   blockedReason: string | null

@@ -3,10 +3,7 @@
 // project's Comments page in turn; this is the same list across every project
 // in the org they can see, with the same filters and the same CSV export.
 //
-// Access is the server's, not this page's: the org project list is already
-// filtered to the caller's access, and each project's comments are read with a
-// sync-token scoped to that project. The Maintainer floor below decides who
-// gets the *surface* — it cannot widen what the reads return.
+// The org endpoint enforces membership and project visibility on every page.
 
 import { useMemo, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router-dom"
@@ -175,7 +172,7 @@ function OrgCommentsBody({ orgId, orgName }: { orgId: number; orgName: string })
         isRefreshing={isLoading}
         onRefresh={refresh}
         onExport={handleExport}
-        exportDisabled={displayedRoots.length === 0}
+        exportDisabled={isLoading || displayedRoots.length === 0}
       />
 
       {error && (

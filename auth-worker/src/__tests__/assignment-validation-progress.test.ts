@@ -125,6 +125,30 @@ describe("loadValidationProgress (AQU-1969)", () => {
     expect(progress?.audio).toEqual({ total: 8, validated: 1, waiting: 5, changed: 1 })
   })
 
+  it("measures several assignments in one read, each over its own scope and its own assignee", async () => {
+    await seed()
+    // rex validates GEN 1:1-1:3 only; he approved c3's current edit and take.
+    await env.AQUILLA_PG.prepare(
+      `INSERT INTO assignments (assignment_id, project_id, assignee_user_id, scope_kind, scope_label, cells_total, created_by, created_at, kind)
+       VALUES ('as-rex', 'pv', 4, 'cells', 'GEN 1:1-3', 3, 1, 1200, 'validate')`,
+    ).run()
+    await env.AQUILLA_PG.prepare(
+      `INSERT INTO assignment_cells (assignment_id, file_id, cell_id)
+       VALUES ('as-rex', 'f1', 'c1'), ('as-rex', 'f1', 'c2'), ('as-rex', 'f1', 'c3')`,
+    ).run()
+
+    const progress = await loadValidationProgress(testEnv, ["as-rex", "as-tr", "as-val"])
+
+    expect(progress.get("as-rex")).toEqual({
+      text: { total: 3, validated: 1, waiting: 0, changed: 0 },
+      audio: { total: 3, validated: 1, waiting: 0, changed: 0 },
+    })
+    expect(progress.get("as-val")?.text).toEqual({ total: 8, validated: 1, waiting: 3, changed: 1 })
+    expect(progress.get("as-val")?.audio).toEqual({ total: 8, validated: 1, waiting: 5, changed: 1 })
+    // A translate assignment is still reported, at zero.
+    expect(progress.get("as-tr")?.text).toEqual({ total: 0, validated: 0, waiting: 0, changed: 0 })
+  })
+
   it("rule 3: with self-validation off, lines she last edited or recorded leave the count", async () => {
     await seed({ selfValidation: false, selfValidationAudio: false })
     const progress = (await loadValidationProgress(testEnv, ["as-val"])).get("as-val")

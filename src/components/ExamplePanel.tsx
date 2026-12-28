@@ -234,3 +234,31 @@ function MatchDiff({ current, candidate }: { current: string; candidate: string 
     </span>
   )
 }
+
+/** The exact source and target snapshots sent with the draft commit. */
+export function SavedDraftExamples({ examples }: {
+  examples: ReadonlyArray<{ cellId: string; source: string; target: string }>
+}) {
+  const t = useT()
+  const label = t("search.examples.usedForDraft", { count: examples.length })
+  return (
+    <div className="mt-2">
+      <Popover>
+        <PopoverTrigger render={<button type="button" className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" />}>
+          <BookOpen className="size-3" />{label}
+        </PopoverTrigger>
+        <PopoverContent align="start" side="bottom" aria-label={label}
+          className="w-80 max-h-[min(24rem,var(--available-height))] space-y-2 overflow-y-auto overscroll-contain p-3 text-xs">
+          {examples.map((pair, index) => (
+            <div key={`${pair.cellId}-${index}`} className="space-y-1 rounded bg-muted/30 p-2">
+              <div className="text-muted-foreground">{t("editor.column.source")}</div>
+              <p dir="auto">{pair.source}</p>
+              <div className="text-muted-foreground">{t("editor.column.target")}</div>
+              <p dir="auto">{pair.target}</p>
+            </div>
+          ))}
+        </PopoverContent>
+      </Popover>
+    </div>
+  )
+}

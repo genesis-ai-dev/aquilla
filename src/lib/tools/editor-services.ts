@@ -81,7 +81,11 @@ export interface ToolEditorServices {
    *  store change (the wash View setting, the decay threshold); the host then
    *  re-sends every cell the extension has read. */
   derivedVersion?: string
+  /** False when skipped: a back-translation a translator wrote or corrected
+   *  by hand is never replaced by a tool (AQU-2736). */
   backtranslate: (cellId: string) => Promise<boolean>
+  /** Stored as machine text, never as a translator's; false when skipped,
+   *  as for `backtranslate` (AQU-2736). */
   saveBacktranslation: (cellId: string, text: string) => boolean
   openHistory: (cellId: string) => void
   openAttachments: (cellId: string) => void

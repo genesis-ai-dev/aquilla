@@ -24,7 +24,7 @@ import { FRAME } from "./brand"
 import { drawCards } from "./cards"
 import { ensureClickSfx } from "./click"
 import { compose, totalMs, type Take, type TakeClick, type TakeLine, type VoiceFiles } from "./compose"
-import { plan, type Filmed, type VideoManifest } from "./manifest"
+import { plan, readPublishedManifest, type Filmed, type VideoManifest } from "./manifest"
 import { auditPacing, type ScreenLeak } from "./quality"
 import { makeVoice, readVoiceIndex } from "./voice"
 
@@ -97,13 +97,16 @@ function readStoryboard(id: string): Storyboard | null {
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf-8")) as Storyboard) : null
 }
 
-async function previousManifest(): Promise<VideoManifest | null> {
+async function previousManifest(complete: boolean): Promise<VideoManifest | null> {
   const from = option("--previous") ?? `${PUBLIC_BASE}/videos.json`
-  if (!/^https?:/.test(from)) return existsSync(from) ? (JSON.parse(readFileSync(from, "utf-8")) as VideoManifest) : null
-  const res = await fetch(from).catch(() => null)
-  // None up yet (the first run), or the address is not serving: publish every video.
-  if (!res || !res.ok) return null
-  return (await res.json()) as VideoManifest
+  const response = /^https?:/.test(from)
+    ? fetch(from)
+    : Promise.resolve(existsSync(from)
+      ? new Response(readFileSync(from, "utf-8"))
+      : new Response(null, { status: 404 }))
+  if (flag("--publish")) return readPublishedManifest(response, complete)
+  const res = await response.catch(() => null)
+  return res?.ok ? (await res.json()) as VideoManifest : null
 }
 
 function upload(file: string, key: string, contentType: string): void {
@@ -200,7 +203,8 @@ async function main(): Promise<void> {
 
   const commit = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).stdout.trim()
   const appVersion = process.env.TUTORIALS_APP_VERSION?.trim() || undefined
-  const next = plan(await previousManifest(), filmed, { at: new Date().toISOString(), commit, base: PUBLIC_BASE, appVersion })
+  const previous = await previousManifest(filmed.length === TUTORIALS.length)
+  const next = plan(previous, filmed, { at: new Date().toISOString(), commit, base: PUBLIC_BASE, appVersion })
   const manifestFile = path.join(PUBLISH_DIR, "videos.json")
   writeFileSync(manifestFile, JSON.stringify(next.manifest, null, 2) + "\n")
 

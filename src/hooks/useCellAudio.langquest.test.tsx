@@ -19,7 +19,8 @@ import { langquestAudioId } from "@/lib/langquest/plan"
 vi.mock("@/hooks/useFrontierSession", () => ({ useFrontierSession: () => ({ session: null }) }))
 // Each card's recording, by its id: 0.5 s, 0.7 s and 0.9 s of 48 kHz mono.
 const cards = vi.hoisted(() => ({ bytes: new Map<string, Uint8Array>() }))
-vi.mock("@/lib/audio/bytes-cache", () => ({
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: async (audioId: string) => cards.bytes.get(audioId) ?? null,
   audioCachePut: async () => {},
   audioCacheEvict: async () => {},
@@ -51,7 +52,7 @@ let blobs: Blob[] = []
 
 const CELL_ID = "4f9c2a1e-7b3d-5e6f-8a9b-0c1d2e3f4a5b"
 const SECONDS = [0.5, 0.7, 0.9]
-const ids = SECONDS.map((_, i) => langquestAudioId(CELL_ID, { hash: `01h${i}` }))
+const ids = SECONDS.map((_, i) => langquestAudioId(CELL_ID, "take-1", { hash: `01h${i}` }))
 
 beforeEach(async () => {
   blobs = []

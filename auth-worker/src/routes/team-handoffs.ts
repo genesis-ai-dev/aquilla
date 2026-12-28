@@ -32,6 +32,7 @@ import {
   projectIsActive,
   requireAutopilotReleased,
   requireRole,
+  requireWriteRole,
 } from "./_contextual-helpers"
 import {
   answerHandoff,
@@ -156,7 +157,7 @@ teamHandoffs.post(
   zValidator("json", raiseHandoffSchema),
   async (c) => {
     const projectId = c.req.param("projectId") ?? ""
-    const gate = await requireRole(c, projectId, ROLE.CONTRIBUTOR)
+    const gate = await requireWriteRole(c, projectId, ROLE.CONTRIBUTOR, "raise a team handoff")
     if (!gate.ok) return gate.res
     const released = await requireAutopilotReleased(c, projectId)
     if (!released.ok) return released.res
@@ -270,7 +271,7 @@ teamHandoffs.post("/:projectId/team/handoffs/:handoffId/:action", authMiddleware
     const { body, status } = errorJson("not_found", `unknown action "${action}"`, 404)
     return c.json(body, status)
   }
-  const gate = await requireRole(c, projectId, ROLE.CONTRIBUTOR)
+  const gate = await requireWriteRole(c, projectId, ROLE.CONTRIBUTOR, "resolve a team handoff")
   if (!gate.ok) return gate.res
   if (action === "resume") {
     const released = await requireAutopilotReleased(c, projectId)

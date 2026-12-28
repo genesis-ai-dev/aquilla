@@ -58,6 +58,7 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         let help = Submenu::with_id_and_items(app, HELP_SUBMENU_ID, "Help", true, &[&about])?;
         menu.append(&help)?;
     }
+    crate::zoom::add_to_menu(app, &menu)?;
     Ok(menu)
 }
 
@@ -135,6 +136,12 @@ mod tests {
             "https://aquilla.app/terms",
             "https://frontierrnd.com",
             "https://github.com/genesis-ai-dev/aquilla",
+            // AQU-2489: the LGPL notice for the MP3 encoder (LAME), with its
+            // licence text and its source.
+            "<summary>MP3 export uses LAME</summary>",
+            "https://lame.sourceforge.io/",
+            "https://github.com/arseneyr/lame/tree/98db548e8e851defbba3184125ce10725355c332",
+            "GNU LIBRARY GENERAL PUBLIC LICENSE",
         ] {
             assert!(PAGE.contains(needle), "about.html is missing {needle}");
         }

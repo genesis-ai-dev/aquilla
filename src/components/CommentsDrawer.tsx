@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { AlertCircle, ArrowUp, X } from "lucide-react"
+import { AlertCircle, ArrowUp, ChevronLeft, ChevronRight, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectRecord, CommentThread as CommentThreadType } from "@/lib/parsers/types"
@@ -70,6 +70,20 @@ interface CommentsDrawerProps {
    * which refusal killed it, in the panel where the person was typing.
    */
   submitRefusals?: readonly CommentRefusal[]
+  /**
+   * AQU-2956: where `focusCommentId` sits on the walk the reader started in the
+   * Comments list — 1-based `index` out of `total`. Null when there is no walk
+   * to step (the thread was opened from its cell badge, or the walk belongs to
+   * a list this comment is not on), and the stepper is then absent entirely
+   * rather than shown with a position it cannot vouch for.
+   */
+  walkPosition?: { index: number; total: number } | null
+  /**
+   * AQU-2956: move `delta` stops along that walk. The drawer does not navigate
+   * itself — a stop can be a cell in another file, which is the workspace's
+   * business — it only reports which way the reader asked to go.
+   */
+  onWalkStep?: (delta: -1 | 1) => void
 }
 
 /** Convert flat CommentRecord[] (event-log model) → CommentThread[] (legacy cell model) */
@@ -110,7 +124,7 @@ function recordsToThreads(records: CommentRecord[]): CommentThreadType[] {
   })
 }
 
-export function CommentsDrawer({ project, cell, liveComments, onClose, onNewThread, onReply, onResolve, onReopen, onEdit, onDelete, currentUsername, isError = false, isLoadingRest = false, onRetry, mentionRoster = [], mentionRestricted = false, focusCommentId = null, submitRefusals = [] }: CommentsDrawerProps) {
+export function CommentsDrawer({ project, cell, liveComments, onClose, onNewThread, onReply, onResolve, onReopen, onEdit, onDelete, currentUsername, isError = false, isLoadingRest = false, onRetry, mentionRoster = [], mentionRestricted = false, focusCommentId = null, submitRefusals = [], walkPosition = null, onWalkStep }: CommentsDrawerProps) {
   const t = useT()
   const [newThreadText, setNewThreadText] = useState("")
   const permissions = useProjectPermissions(project)
@@ -138,9 +152,13 @@ export function CommentsDrawer({ project, cell, liveComments, onClose, onNewThre
   // Build a helpful denial message for viewers who cannot comment.
   // AQU-1002: name the org's configured create floor, not the static one, so
   // the sentence matches the bar the server will actually apply.
-  const commentDenialReason = !canComment
-    ? denialMessage(t, floors.createMinRole, roleLevel)
-    : null
+  // AQU-2675: with no syncRole the gate above is the git import's own
+  // permissions, so the reason is the import, not a role floor.
+  const commentDenialReason = canComment
+    ? null
+    : roleLevel !== null
+      ? denialMessage(t, floors.createMinRole, roleLevel)
+      : t("common.readOnlyGit")
 
   // AQU-1957: one line for the refused comments, naming the dominant reason.
   // `forbiddenReasonCopy` turns the server's reason into a past-tense clause
@@ -228,6 +246,45 @@ export function CommentsDrawer({ project, cell, liveComments, onClose, onNewThre
           <X />
         </Button>
       </div>
+
+      {/* AQU-2956: the walk stepper. Present only while this comment is on the
+          walk the reader started in the Comments list, so a thread opened from
+          its cell badge keeps the drawer exactly as it was. Next/Previous are
+          disabled at the ends rather than hidden: a reviewer stepping a list
+          needs to see that they have reached the end of it. */}
+      {walkPosition && (
+        <div
+          className="flex items-center justify-between gap-2 border-b px-2 py-1.5"
+          data-testid="comments-drawer-walk"
+        >
+          <span className="text-muted-foreground text-xs" data-testid="comments-drawer-walk-position">
+            {t("comments.drawer.walkPosition", {
+              index: walkPosition.index,
+              total: walkPosition.total,
+            })}
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              variant="outline"
+              size="icon-xs"
+              onClick={() => onWalkStep?.(-1)}
+              disabled={!onWalkStep || walkPosition.index <= 1}
+              aria-label={t("comments.drawer.walkPrevious")}
+            >
+              <ChevronLeft />
+            </Button>
+            <Button
+              variant="outline"
+              size="icon-xs"
+              onClick={() => onWalkStep?.(1)}
+              disabled={!onWalkStep || walkPosition.index >= walkPosition.total}
+              aria-label={t("comments.drawer.walkNext")}
+            >
+              <ChevronRight />
+            </Button>
+          </div>
+        </div>
+      )}
 
       <div className="border-b px-3 py-2 text-xs">
         <div className="text-muted-foreground">{t("editor.column.source")}</div>
@@ -348,7 +405,7 @@ export function CommentsDrawer({ project, cell, liveComments, onClose, onNewThre
         <div>
           {/* AQU-427: show a human-readable denial for roles that cannot comment. */}
           <p className="text-xs text-muted-foreground" data-testid="comments-drawer-denial">
-            {commentDenialReason ?? t("common.readOnlyGit")}
+            {commentDenialReason}
           </p>
         </div>
       )}

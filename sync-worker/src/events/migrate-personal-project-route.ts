@@ -23,10 +23,18 @@ export async function handleMigratePersonalProjectRequest(request:Request,env:Mi
   await db.prepare('SELECT pg_advisory_xact_lock(hashtext(?))').bind(plan.projectId).first()
   const existing=await db.prepare('SELECT org_id,archived_at FROM projects WHERE id=? FOR UPDATE').bind(plan.projectId).first<{org_id:number;archived_at:string|null}>()
   if(existing&&(plan.orgId===null||Number(existing.org_id)!==plan.orgId||existing.archived_at!==null))throw Error('Existing project placement conflicts or project is archived')
-  const expectedMembers=new Set(plan.projectMembers.map(m=>m.userId))
+  // AQU-2357: a project's creator holds an ordinary Owner (700) grant in
+  // project_members (backfilled by 0207 for existing projects). Include the
+  // owner in the expected set so existing personal projects reconcile cleanly
+  // while still failing closed on extra grants or role drift.
+  const expectedProjectMembers = [
+   ...plan.projectMembers,
+   ...(plan.ownerUserId !== null ? [{ userId: plan.ownerUserId, roleLevel: 700 }] : []),
+  ]
+  const expectedMembers=new Set(expectedProjectMembers.map(m=>m.userId))
   const existingMembers=(await db.prepare('SELECT user_id FROM project_members WHERE project_id=? FOR UPDATE').bind(plan.projectId).all<{user_id:number}>()).results
   if(existingMembers.some(m=>!expectedMembers.has(Number(m.user_id))))throw Error('Existing project has grants absent from source; reconcile explicitly')
-  for(const member of plan.projectMembers){
+  for(const member of expectedProjectMembers){
    const prior=await db.prepare('SELECT role_level FROM project_members WHERE project_id=? AND user_id=? FOR UPDATE').bind(plan.projectId,member.userId).first<{role_level:number}>()
    if(prior&&Number(prior.role_level)!==member.roleLevel)throw Error(`Existing project permission differs for user ${member.userId}; reconcile explicitly`)
   }
@@ -36,7 +44,10 @@ export async function handleMigratePersonalProjectRequest(request:Request,env:Mi
   const ownerMember=await db.prepare('SELECT role_level FROM org_members WHERE org_id=? AND user_id=? FOR UPDATE').bind(org.id,plan.ownerUserId).first<{role_level:number}>()
   if(ownerMember&&Number(ownerMember.role_level)!==700)throw Error('Existing owner membership differs; reconcile explicitly')
   await db.prepare('INSERT INTO org_members(org_id,user_id,role_level,granted_by) VALUES(?,?,700,?) ON CONFLICT DO NOTHING').bind(org.id,plan.ownerUserId,plan.ownerUserId).run()
-  await db.prepare('INSERT INTO projects(id,name,org_id,created_by,created_at,updated_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(id) DO NOTHING').bind(plan.projectId,body.source.name,org.id,plan.ownerUserId).run()
+  const createdProject=await db.prepare('INSERT INTO projects(id,name,org_id,created_by,created_at,updated_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(id) DO NOTHING RETURNING id').bind(plan.projectId,body.source.name,org.id,plan.ownerUserId).first<{id:string}>()
+  if(createdProject&&plan.ownerUserId!==null){
+   await db.prepare('INSERT INTO project_members(project_id,user_id,role_level,granted_by) VALUES(?,?,700,?) ON CONFLICT DO NOTHING').bind(plan.projectId,plan.ownerUserId,plan.ownerUserId).run()
+  }
   for(const member of plan.projectMembers)await db.prepare('INSERT INTO project_members(project_id,user_id,role_level,granted_by) VALUES(?,?,?,?) ON CONFLICT DO NOTHING').bind(plan.projectId,member.userId,member.roleLevel,plan.ownerUserId).run()
   for (const statement of ensureProjectLaneStmts(db, plan.projectId)) await statement.run()
   return Response.json({safetyVersion:1,projectId:plan.projectId,orgId:Number(org.id),ownerUserId:plan.ownerUserId,teamId:null})

@@ -6,6 +6,7 @@
 // client-supplied UUIDv7 id). Nothing is applied here — ask/act commit does that.
 
 import { credentialAllowsOrganization } from '../../../db/shared/api-credentials'
+import { sourceTextPrepareRefusal } from '../events/source-text-authority'
 import { ExternalError, errorResponse, toErrorResponse } from './errors'
 import { AUTH_HINT } from './discovery-route'
 import {
@@ -28,6 +29,7 @@ import {
   type ProjectLifecycleCommand,
   type RegenerateBriefSummaryCommand,
   type RenameFileCommand,
+  type PatchOrthographyExceptionsCommand,
   type SetBriefCommand,
   type SetTranslationCommand,
   type UpdateProjectSettingsCommand,
@@ -40,7 +42,8 @@ import {
   previewSettingValue,
   retiredTerminologyBlobDenial,
 } from './commands-patch-settings'
-import { assertWithinBatchCap, requestDrafts } from './commands-draft-cells'
+import { assertWithinBatchCap, convertDraftsOrthography, requestDrafts } from './commands-draft-cells'
+import { readLanguageProfile } from '../../../db/shared/language-profile'
 import { completionBatchSizeFromSettings } from '../../../db/shared/completion-batch'
 import {
   isMembershipCommand,
@@ -57,6 +60,7 @@ import {
   type VisibilityCommand,
 } from './commands-hide-cell'
 import { prepareSetBrief } from './commands-set-brief'
+import { preparePatchOrthographyExceptions } from './commands-orthography-exceptions'
 import { prepareProjectSetup } from './prepare-project-setup'
 import type { ProjectSetupCommand } from './commands-project-setup'
 import { prepareRegenerateBriefSummary } from './commands-regenerate-brief'
@@ -65,6 +69,8 @@ import { deepEqualJson } from './canonical'
 import { BRIEF_SETTINGS_KEY } from '../../../db/shared/brief'
 import { isMemoryCommand, prepareMemoryCommand } from './commands-memory'
 import { isStyleRuleCommand, prepareStyleRuleCommand } from './commands-style-rules'
+import { isKnowledgeDocCommand } from './commands-knowledge-doc'
+import { prepareKnowledgeDocCommand } from './knowledge-doc-engine'
 import { prepareEmitEvents } from './emit-events-engine'
 import { prepareCellFields } from './cell-fields-engine'
 import { isCellFieldCommand, CELL_FIELDS_MAX_COMMANDS, type CellFieldCommand } from './commands-cell-fields'
@@ -316,6 +322,32 @@ export async function prepareChangesetCore(
     return prepareProjectLifecycle(db, cred, projectId, id, autonomyMode, lifecycle, env)
   }
 
+  // PatchOrthographyExceptions (AQU-2642 §4): sole command — it merges into the
+  // `languageProfile` key of the same versioned settings blob, so sharing a
+  // changeset with another settings write would double-bump the version. Its
+  // role floors (CONTRIBUTOR proposes, MAINTAINER approves and removes), the
+  // no-orthography refusal and the merge live in its module.
+  const orthographyExceptions = validated.commands.find(
+    (c): c is PatchOrthographyExceptionsCommand => c.kind === 'PatchOrthographyExceptions',
+  )
+  if (orthographyExceptions) {
+    if (validated.commands.length !== 1) {
+      return errorResponse(
+        'validation_failed',
+        'PatchOrthographyExceptions must be the only command in a changeset',
+      )
+    }
+    return preparePatchOrthographyExceptions(
+      db,
+      cred,
+      projectId,
+      id,
+      autonomyMode,
+      orthographyExceptions,
+      env,
+    )
+  }
+
   // SetBrief (AQU-1227): sole command — it writes the `translationBrief` key of
   // the same versioned settings blob, so sharing a changeset with another
   // settings write would double-bump the version. Its role floor and version
@@ -376,6 +408,15 @@ export async function prepareChangesetCore(
       return errorResponse('validation_failed', 'ReviewStyleRules must be the only command in a changeset')
     }
     return prepareStyleRuleCommand(db, cred, projectId, id, autonomyMode, styleRuleCommand, env)
+  }
+
+  // AQU-2968 AddKnowledgeDocument: sole command, receipt-only, own floor.
+  const knowledgeDocCommand = validated.commands.find(isKnowledgeDocCommand)
+  if (knowledgeDocCommand) {
+    if (validated.commands.length !== 1) {
+      return errorResponse('validation_failed', 'AddKnowledgeDocument must be the only command in a changeset')
+    }
+    return prepareKnowledgeDocCommand(db, cred, projectId, id, autonomyMode, knowledgeDocCommand, env)
   }
 
   // Live role/membership gate (§2 — resolve the caller's CURRENT role on every
@@ -544,6 +585,7 @@ export async function prepareChangesetCore(
       db,
       projectId,
       visibility.map((c) => ({ fileId: c.fileId, cellId: c.cellId })),
+      env.SNAPSHOTS,
     )
     for (const c of visibility) {
       const state = visibilityStates.get(laneCellKey(c.fileId, c.cellId))
@@ -594,6 +636,17 @@ export async function prepareChangesetCore(
         'validation_failed',
         `${structure.kind} must be the only command in a changeset`,
       )
+    }
+    // AQU-2647: SplitCell rewrites source text, so it takes the same floor as
+    // a source commit. Insert and delete keep their own static floor.
+    if (structure.kind === 'SplitCell') {
+      const sourceRefusal = await sourceTextPrepareRefusal(
+        db,
+        projectId,
+        { role: resolvedRole.level, userId: Number(cred.userId) },
+        ['source.cell.commit'],
+      )
+      if (sourceRefusal) return errorResponse('permission_denied', sourceRefusal)
     }
     return prepareStructure(db, cred, projectId, id, autonomyMode, structure, env)
   }
@@ -700,7 +753,7 @@ export async function prepareChangesetCore(
 
   // Resolve live per-(cell, lane) state and build committable preconditions +
   // summary.
-  const states = await resolveCellStates(db, projectId, commands)
+  const states = await resolveCellStates(db, projectId, commands, env.SNAPSHOTS)
   const preconditions: CellPrecondition[] = []
   let translationsAdded = 0
   let translationsModified = 0
@@ -820,7 +873,15 @@ async function expandDraftCells(
     )
   }
 
-  return scoped.map((d) => ({
+  // AQU-2642 §2: the lane's orthography applies to a server-side draft exactly
+  // as it does to an in-app one, and it applies BEFORE staging so the text a
+  // human approves is the text that will land.
+  const written = convertDraftsOrthography(
+    scoped,
+    readLanguageProfile(projectSettings.settings.languageProfile).orthography,
+  )
+
+  return written.map((d) => ({
     kind: 'SetTranslation' as const,
     fileId: cmd.fileId,
     cellId: d.cellId,
@@ -1114,6 +1175,7 @@ async function prepareLinkMedia(
     db,
     projectId,
     cmds.map(({ fileId, cellId }) => ({ fileId, cellId })),
+    env.SNAPSHOTS,
   )
   const plannedLinkMedia: NonNullable<PlannedEventIds['linkMedia']> = []
 
@@ -1242,13 +1304,15 @@ async function prepareCreateProject(
     createProject: { projectId: definitiveProjectId, orgId },
   }
 
-  // CreateProject is human-approved by design (spec §2, §3 "ask-mode only, by
-  // construction"): FORCE the staged changeset to ask-mode regardless of the
-  // credential's or request's mode, so every agent-initiated project creation
-  // passes through /approve/:id. Org-scoped act tokens (which the mint endpoint
-  // still permits) keep act for their OTHER commands — only CreateProject is
-  // pinned to ask here. `autonomyMode` is intentionally ignored on this path.
-  void autonomyMode
+  // CreateProject is human-approved by default (spec §2, §3): force ask-mode
+  // unless an org OWNER explicitly granted `canCreateProjects` on this
+  // org-scoped act credential AND the new project targets that exact org.
+  const canAutoCreate =
+    autonomyMode === 'act' &&
+    cred.canCreateProjects === true &&
+    cred.orgId != null &&
+    targetOrgStr === cred.orgId
+  const effectiveMode: 'ask' | 'act' = canAutoCreate ? 'act' : 'ask'
 
   // Effect summary the /approve page renders (blind-approval fix): the command
   // kind plus the definitive facts a human needs to authorize a project create.
@@ -1256,7 +1320,11 @@ async function prepareCreateProject(
     command: 'CreateProject',
     projectName: cmd.name,
     newProjectId: definitiveProjectId,
-    targetOrg: orgId == null ? 'personal' : String(orgId),
+    // The org's NAME, never its id: the id means nothing to the person
+    // approving. It rides separately in targetOrgId for telling apart two
+    // orgs with the same name.
+    targetOrg: orgId == null ? 'personal' : await resolveOrgLabel(db, orgId),
+    ...(orgId == null ? {} : { targetOrgId: String(orgId) }),
     ...(cmd.lanes !== undefined && cmd.lanes.length > 0
       ? {
           newProjectLanguages: cmd.lanes.map((lane) => `${lane.role}:${lane.language}`).join(', '),
@@ -1264,7 +1332,17 @@ async function prepareCreateProject(
       : {}),
     warnings: [],
   }
-  return stageReceiptOnlyChangeset(db, cred, urlProjectId, id, 'ask', cmd, plannedIds, summary, env)
+  return stageReceiptOnlyChangeset(db, cred, urlProjectId, id, effectiveMode, cmd, plannedIds, summary, env)
+}
+
+/** An org's display name for an approval summary; a nameless org reads as
+ *  'an unnamed organization' rather than falling back to its id. */
+async function resolveOrgLabel(db: AquillaDb, orgId: number): Promise<string> {
+  const row = await db
+    .prepare(`SELECT name FROM organizations WHERE id = ?`)
+    .bind(orgId)
+    .first<{ name: string | null }>()
+  return row?.name?.trim() || 'an unnamed organization'
 }
 
 /** The credential's minting user, in plain language, for the approval summary.

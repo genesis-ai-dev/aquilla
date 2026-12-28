@@ -102,6 +102,20 @@ describe("TakesStrip — the Recording tab's list of other takes", () => {
     expect(screen.queryByTestId(`take-verdict-${GEN.audioId}`)).toBeNull()
   })
 
+  // AQU-2733: a person approved the take — their verdict beats the
+  // machine's, so the row flags nothing. The recorder's automatic vote is the
+  // app's, not a verdict: the flag stays.
+  it("flags nothing on a take a person approved, and still flags one carrying only the automatic vote", () => {
+    const approved = { ...OLD, validatorCount: 1, validators: ["bo"] } as AudioAttachmentOut
+    const { unmount } = draw({ takes: [approved, REC, GEN] })
+    expect(screen.queryByTestId(`take-verdict-${OLD.audioId}`)).toBeNull()
+    expect(screen.queryByText(/words differ/)).toBeNull()
+    unmount()
+    const auto = { ...OLD, validatorCount: 1, validators: ["dir"], autoValidators: ["dir"] } as AudioAttachmentOut
+    draw({ takes: [auto, REC, GEN] })
+    expect(screen.getByTestId(`take-verdict-${OLD.audioId}`)).toHaveTextContent("2 words differ")
+  })
+
   it("says a recording nobody transcribed is not transcribed", () => {
     draw({ timingsFor: () => undefined })
     expect(screen.getByTestId(`take-verdict-${OLD.audioId}`)).toHaveTextContent("Not transcribed")

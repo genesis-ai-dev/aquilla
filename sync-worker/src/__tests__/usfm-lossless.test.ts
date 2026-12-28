@@ -276,9 +276,8 @@ describe("serializeUsfmLossless — removing a verse the editor deleted", () => 
 
 // AQU-865: Gretchen (Biblica Global Publishing) reported a native export writing
 // only the LAST number of a verse range — "\v 1-3" coming back as "\v 3". This is
-// where Aquilla's USFM export actually happens (export-route.ts /
-// export-bundle-route.ts both parse the stored original and serialize through
-// here), so this is where the property has to be pinned: the `\v` token is copied
+// where Aquilla's USFM export actually happens (export-route.ts parses the
+// stored original and serializes through here), so this is where the property has to be pinned: the `\v` token is copied
 // out of the client's own bytes and only the TEXT span between markers is
 // substituted, so no verse number is ever recomposed from a parsed value.
 // Mirrored in src/lib/parsers/usfm-lossless.test.ts.

@@ -10,6 +10,9 @@ design and audit material.
 - [Deployment environments](DEPLOYMENT-ENVIRONMENTS.md) — canonical branch,
   Wrangler profile, hostname, Worker, Neon branch, R2 bucket, and deploy-command
   mapping.
+- [Release download bytes](RELEASE-DOWNLOAD-BYTES.md) — what a release makes a
+  returning browser fetch again, how it is measured (exact byte comparison vs.
+  labelled estimate), the metadata-only gate, and the measurements so far.
 - [System specification](SPEC.md) — current product and system boundaries.
 - [Sync architecture](SYNC.md) — current event, projection, realtime, and blob
   ownership.

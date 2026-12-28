@@ -9,9 +9,10 @@
 // onto a line to assign it. The row's ⋯ menu (and a right-click) edits /
 // makes-narrator / deletes.
 
+import { projectElevenLabsModel } from "@/lib/audio/elevenlabs/settings"
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual"
-import { Check, MoreHorizontal, Pencil, Plus, Search, Star, Trash2 } from "lucide-react"
+import { Check, Download, MoreHorizontal, Pencil, Plus, Search, Star, Trash2 } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { Button } from "@/components/ui/button"
 import { VoiceAvatar } from "@/components/voice/VoiceAvatar"
@@ -52,6 +53,8 @@ import { canManageVoices } from "@/lib/audio/voice-permission"
 import { ROLE } from "@/lib/frontier/roles"
 import { denialMessage } from "@/lib/permissions/denial"
 import { AppTooltip } from "@/components/ui/tooltip"
+import { voiceSettingsToText, voiceSettingsFilename } from "@/lib/audio/voice-settings-export"
+import { downloadBlob } from "@/lib/export/export-service"
 
 /**
  * Rendered height of one voice row including the 2px gap below it (28px avatar
@@ -343,6 +346,12 @@ export function VoiceLibraryPanel({
                     onEdit={() => setEditing({ kind: "edit", voice })}
                     onMakeDefault={() => makeDefault(voice)}
                     onDelete={() => deleteVoice(voice)}
+                    onExportSettings={() => {
+                      downloadBlob(
+                        new Blob([voiceSettingsToText(voice)], { type: "text/plain" }),
+                        voiceSettingsFilename(voice),
+                      )
+                    }}
                     projectId={projectId}
                     fileId={fileId}
                     session={session}
@@ -391,6 +400,7 @@ export function VoiceLibraryPanel({
           session={session}
           cells={cells ?? []}
           existingVoices={voices}
+          elevenLabsProjectModel={projectElevenLabsModel(settings)}
           onSave={saveVoice}
           onDelete={editing.kind === "edit" && canEditVoices ? () => deleteVoice(editing.voice) : undefined}
           onMakeDefault={editing.kind === "edit" && canEditVoices ? () => makeDefault(editing.voice) : undefined}
@@ -402,13 +412,14 @@ export function VoiceLibraryPanel({
 }
 
 function VoiceActionMenu({
-  isDefault, canDelete, onEdit, onMakeDefault, onDelete,
+  isDefault, canDelete, onEdit, onMakeDefault, onDelete, onExportSettings,
 }: {
   isDefault: boolean
   canDelete: boolean
   onEdit: () => void
   onMakeDefault: () => void
   onDelete: () => void
+  onExportSettings: () => void
 }) {
   const t = useT()
   return (
@@ -416,6 +427,9 @@ function VoiceActionMenu({
       <MenuGroup>
         <MenuItem onClick={onEdit}>
           <Pencil /> {t("common.edit")}
+        </MenuItem>
+        <MenuItem onClick={onExportSettings}>
+          <Download /> {t("audio.library.exportSettings")}
         </MenuItem>
         {!isDefault && (
           <MenuItem onClick={onMakeDefault}>
@@ -442,6 +456,7 @@ function VoiceActionMenu({
  *  Right-click (and the ⋯ button) open the same items as a file-tab row. */
 function VoiceRow({
   voice, projectProvider, showLanguageBadge, active, isDefault, stats, canEdit, onSelect, onEdit, onMakeDefault, onDelete,
+  onExportSettings,
   projectId, fileId, session,
 }: {
   voice: Voice
@@ -460,6 +475,8 @@ function VoiceRow({
   onEdit: () => void
   onMakeDefault: () => void
   onDelete: () => void
+  /** AQU-3007: export this voice's settings to a .txt file. */
+  onExportSettings: () => void
   /** For polling a custom voice's training state. */
   projectId?: string
   fileId?: string | null
@@ -492,6 +509,7 @@ function VoiceRow({
       onEdit={onEdit}
       onMakeDefault={onMakeDefault}
       onDelete={onDelete}
+      onExportSettings={onExportSettings}
     />
   )
   const body = (

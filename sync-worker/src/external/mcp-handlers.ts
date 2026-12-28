@@ -12,7 +12,8 @@
 
 import { credentialAllowsOrganization } from '../../../db/shared/api-credentials'
 import { ExternalError } from './errors'
-import { uploadArtifact } from './mcp-artifact-upload'
+import { createUploadUrl, uploadArtifact } from './mcp-artifact-upload'
+import { planSetTerms, SET_TERMS_REQUIRED_ROLE } from './mcp-set-terms'
 import type { ExternalErrorCode } from './errors'
 import { REQUIRED_ROLE, ROLE } from '../events/role-policy'
 import { assertCredentialScope } from './token-bridge'
@@ -32,14 +33,17 @@ import { handleExternalQualityRequest } from './quality-routes'
 import { handleExternalChangesetsRequest } from './changesets-route'
 import { handleExternalTranscriptionRequest } from './transcription-route'
 import { listProjectsForCredential } from './projects-list'
+import { decodeCursor, encodeCursor } from './pagination'
 import { loadProjectDetail } from './project-detail'
+import { ORG_MEMBER_COMMAND_KINDS } from './commands-org-members'
+import { listOrgMembers, ORG_MEMBERS_READ_FLOOR, resolveOrgMemberLevel } from './org-members-read'
 import { listOrgsForCredential } from './orgs-list'
 import { claimSupportAccess, PLATFORM_ROLE_LEVEL } from './support-access'
 import { MAX_SEARCH_PROJECTS } from './search-reads'
 import { resolveProjectRoleShared } from '../../../db/shared/project-roles'
 import { COMMAND_CATALOG } from '../../../db/shared/command-catalog'
 import { AGENT_SKILLS, getSkill } from '../../../db/shared/agent-skills'
-import { helpIndex, helpPage } from './help-site'
+import { helpIndex, helpPage } from '../../../db/shared/help-site'
 import type { ApiCredentialContext } from '../../../db/shared/api-credentials'
 import type { ExternalEnv } from './types'
 
@@ -248,11 +252,16 @@ function getCapabilities(cred: ApiCredentialContext): McpToolResult {
     // matching is exact by default — the two things an agent got wrong.
     terminology: {
       readTool: 'list_terms',
+      // AQU-2968: a whole list in one call, with the matching done for you.
+      applyListTool: 'prepare_set_terms',
+      applyListMinRoleLevel: SET_TERMS_REQUIRED_ROLE,
       writeVia: 'EmitEvents',
       eventKinds: ['term.create', 'term.update', 'term.approve', 'term.reject', 'term.delete'],
       minRoleLevel: REQUIRED_ROLE['term.create'],
       note:
-        'List the termbase with list_terms, then write through an EmitEvents changeset (REST ' +
+        'To add or update many terms, or to apply a file, use prepare_set_terms: it matches ' +
+        'terms already in the glossary and never deletes. For anything it does not do, ' +
+        'list the termbase with list_terms, then write through an EmitEvents changeset (REST ' +
         'POST .../changesets) carrying term.* events — there is no bespoke term endpoint; the ' +
         'event log IS the term surface (AQU-1179). ALWAYS list before you write: a second ' +
         'term.create for a sourceTerm that already has a concept does not merge, it leaves the ' +
@@ -292,7 +301,7 @@ function getCapabilities(cred: ApiCredentialContext): McpToolResult {
       // original bytes FIRST, then let the server's built-in parsers turn them
       // into a staged, human-approvable changeset.
       workflow: [
-        '1. Upload the ORIGINAL file bytes via REST: POST .../projects/:projectId/artifacts with headers "Authorization: Bearer aqk_..." and "x-artifact-name: <filename>" (body = raw bytes). Upload is REST-only — MCP JSON-RPC cannot carry binary; from Claude Code, curl it. This preserves the original in storage for round-trip export.',
+        '1. Upload the ORIGINAL file bytes via REST: POST .../projects/:projectId/artifacts with headers "Authorization: Bearer aqk_..." and "x-artifact-name: <filename>" (body = raw bytes). From MCP, call create_upload_url and curl the bytes to the URL it returns (upload_artifact only takes small files inline). This preserves the original in storage for round-trip export.',
         '2. preview_import { projectId, artifactId } — the server parses with its built-in importers and returns totalCells + the first 10 cells, WITHOUT staging. Pass fileType to override detection.',
         '3. prepare_import (same arguments) — parses again and stages a PlanImport changeset linking the artifact; returns { changesetId, digest, summary, mode, approvalUrl? }.',
         '4. confirm_changeset as usual (ask mode: a human approves at the approvalUrl first).',
@@ -303,7 +312,7 @@ function getCapabilities(cred: ApiCredentialContext): McpToolResult {
         'Formats in clientOnlyFormats need DOM/browser parsers and are not yet server-' +
         'parseable — import those through the in-app Import dialog, or parse them yourself ' +
         'and stage raw PlanImport cells over REST. Limits: artifact uploads max ' +
-        `${MAX_ARTIFACT_BYTES} bytes (25MB); imports max ${PLAN_IMPORT_MAX_CELLS} cells ` +
+        `${MAX_ARTIFACT_BYTES} bytes (64MiB); imports max ${PLAN_IMPORT_MAX_CELLS} cells ` +
         'per changeset. A multi-book USFM artifact parses into one file per book — stage ' +
         'each book separately via resultIndex.',
     },
@@ -398,7 +407,10 @@ function getCapabilities(cred: ApiCredentialContext): McpToolResult {
         'Read the roster with list_members, then stage InviteMember / SetRole / RemoveMember ' +
         'via prepare_translations\'s `commands` argument and commit with confirm_changeset. ' +
         'Receipt-only (a plain project_members row write, not an event). People are named by ' +
-        'USERNAME, not email, exactly as list_members reports them. Every one of these ' +
+        'username or by email. InviteMember with an email that no verified account holds sends ' +
+        'an emailed invite at commit (role 400 at most); until the person joins they are in ' +
+        'list_members\'s `pendingInvites`, and inviting them again is refused with conflict ' +
+        '`already_invited`. An unknown username is not_found at prepare. Every one of these ' +
         'requires project role >= MAINTAINER (600) and prepare ALWAYS stages them in ' +
         'ask-mode regardless of the credential\'s mode — membership is governance, so each ' +
         'change passes a human at the approvalUrl before it can commit. Caps, all ' +
@@ -414,6 +426,35 @@ function getCapabilities(cred: ApiCredentialContext): McpToolResult {
         '(at most 25, one per person) but never with other command kinds, and each ' +
         'command\'s projectId must equal the changeset\'s. Receipt shape: { credentialId, ' +
         'channel, changesetId, command: "Membership", appliedAt, projectId, membership[] }.',
+    },
+    // AQU-2662: the ORG half of governance. Separate from `membership` above
+    // because almost nothing carries over — a different roster, a different
+    // floor, a different scope rule, and a reach that spans every project in
+    // the org rather than one.
+    orgMembership: {
+      readTool: 'list_org_members',
+      mcpStagingTool: 'prepare_translations',
+      commitTool: 'confirm_changeset',
+      commandKinds: ORG_MEMBER_COMMAND_KINDS,
+      note:
+        'Read the org roster with list_org_members, then stage AddOrgMember / SetOrgRole / ' +
+        'RemoveOrgMember via prepare_translations\'s `commands` argument and commit with ' +
+        'confirm_changeset. Receipt-only (a plain org_members row write, not an event). ' +
+        'People are named by USERNAME. Every one of these requires org OWNER (700) on the ' +
+        'TARGET org and each must be the SOLE command in its changeset; prepare ALWAYS ' +
+        'stages them in ask-mode regardless of the credential\'s mode, because staffing an ' +
+        'org is exactly the class of change that must pass a human at the approvalUrl. A ' +
+        'project-scoped credential can never reach this surface at all (scope_denied), and ' +
+        'the changeset URL\'s project id is only where the plan is filed \u2014 it is not the ' +
+        'thing being changed. Refusals, all permission_denied: below OWNER on the target ' +
+        'org, granting a role above your own, targeting yourself, or demoting/removing the ' +
+        'organization\'s owner seat or its last remaining owner. list_org_members\'s ' +
+        '`direct` field picks the command (AddOrgMember needs no org_members row, SetOrgRole ' +
+        'and RemoveOrgMember need one) and its `orgOwner` field marks the seat none of them ' +
+        'can touch. An org role reaches EVERY project in the org, so to confine an org ' +
+        'maintainer to N projects you RemoveOrgMember once and then InviteMember on each of ' +
+        'the N projects \u2014 two changesets, two approvals, because org and project ' +
+        'membership commands never share one.',
     },
     multiLanguage: {
       note:
@@ -520,12 +561,19 @@ async function listProjects(
   }
   // Shared with REST GET /api/v1/external/projects (projects-list.ts) so the
   // two adapters can never drift.
-  const projects = await listProjectsForCredential(
+  const offset = decodeCursor(str(args, 'cursor'))
+  const { projects, total } = await listProjectsForCredential(
     env.AQUILLA_PG,
     cred,
-    { ...(orgId !== undefined ? { orgId } : {}), tool: 'list_projects' },
+    {
+      ...(orgId !== undefined ? { orgId } : {}),
+      ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+      offset,
+      tool: 'list_projects',
+    },
   )
-  return ok({ projects })
+  const seen = offset + projects.length
+  return ok({ projects, total, nextCursor: seen < total ? encodeCursor(seen) : null })
 }
 
 async function getProject(
@@ -634,7 +682,7 @@ function getSkillTool(args: Record<string, unknown>): McpToolResult {
 
 // ── get_help ─────────────────────────────────────────────────────────────────
 
-/** AQU-2581: app help from the public help site (help-site.ts). Like get_skill,
+/** AQU-2581: app help from the public help site (db/shared/help-site.ts). Like get_skill,
  *  no role gate and no projectId: the pages are public text. The helpers never
  *  throw, so an outage is a tool error and the other tools are unaffected. */
 async function getHelpTool(env: ExternalEnv, args: Record<string, unknown>): Promise<McpToolResult> {
@@ -853,8 +901,17 @@ async function readHistory(
   const projectId = str(args, 'projectId')
   const cellId = str(args, 'cellId')
   if (!projectId) return fail('validation_failed', 'projectId is required')
-  if (!cellId) return fail('validation_failed', 'cellId is required')
-  return runRead(env, token, `${encodeURIComponent(projectId)}/cells/${encodeURIComponent(cellId)}/history`)
+  if (cellId) {
+    return runRead(env, token, `${encodeURIComponent(projectId)}/cells/${encodeURIComponent(cellId)}/history`)
+  }
+  // AQU-2968: no cell asks for the project's connector writes, which is where
+  // glossary terms and knowledge documents show up.
+  const params = new URLSearchParams()
+  if (typeof args.limit === 'number') params.set('limit', String(args.limit))
+  const cursor = str(args, 'cursor')
+  if (cursor) params.set('cursor', cursor)
+  const query = params.toString()
+  return runRead(env, token, `${encodeURIComponent(projectId)}/connector-history${query ? `?${query}` : ''}`)
 }
 
 /** AQU-1233: comment reads live in their own route module (comments-route.ts),
@@ -996,6 +1053,48 @@ async function listMembers(
   return runRead(env, token, `${encodeURIComponent(projectId)}/members`)
 }
 
+/** The ORG roster (AQU-2662). Unlike listMembers this does not delegate to the
+ *  REST route: it reads through the same shared listOrgMembers the route does,
+ *  the way list_orgs / list_projects pair with their routes through
+ *  orgs-list.ts / projects-list.ts. */
+async function listOrgMembersTool(
+  env: ExternalEnv,
+  cred: ApiCredentialContext,
+  args: Record<string, unknown>,
+): Promise<McpToolResult> {
+  if (!env.AQUILLA_PG) return fail('job_failed', 'AQUILLA_PG not configured')
+  const raw = str(args, 'orgId')
+  if (raw === undefined) return fail('validation_failed', 'orgId is required')
+  // Same refusal as the write half: org governance is out of reach for a
+  // project-scoped credential.
+  if (cred.projectId != null) {
+    return fail('scope_denied', 'a project-scoped credential cannot read the org membership roster')
+  }
+  const orgId = Number(raw)
+  if (!Number.isInteger(orgId)) return fail('validation_failed', 'orgId must be an integer org id')
+  if (!credentialAllowsOrganization(cred, String(orgId))) {
+    return fail('scope_denied', 'credential is not scoped to this org')
+  }
+  const callerLevel = await resolveOrgMemberLevel(env.AQUILLA_PG, orgId, cred.userId)
+  if (callerLevel == null || callerLevel < ORG_MEMBERS_READ_FLOOR) {
+    return fail(
+      'permission_denied',
+      'org role owner is required to read the org membership roster',
+      // Nested under `details` so this denial is byte-identical to the REST
+      // route's (org-read-routes.ts), which callers may already branch on.
+      { details: { requiredRole: ORG_MEMBERS_READ_FLOOR } },
+    )
+  }
+  const roster = await listOrgMembers(env.AQUILLA_PG, orgId)
+  if (!roster) return fail('not_found', `org ${orgId} not found`)
+  return ok({
+    data: roster.members,
+    total: roster.total,
+    truncated: roster.truncated,
+    nextCursor: null,
+  })
+}
+
 async function readTermConsistency(
   env: ExternalEnv,
   token: string,
@@ -1045,6 +1144,7 @@ async function prepareTranslations(
         value: t?.value,
         ...(t?.valueHtml !== undefined ? { valueHtml: t.valueHtml } : {}),
         ...(t?.laneId !== undefined ? { laneId: t.laneId } : {}),
+        ...(t?.externalAiDraft !== undefined ? { externalAiDraft: t.externalAiDraft } : {}),
       })),
     )
   }
@@ -1215,6 +1315,85 @@ async function prepareSetBriefTool(
   return stageCommands(env, token, projectId, [command], str(args, 'changesetId'), ctx)
 }
 
+/** prepare_orthography_exceptions (AQU-2642 §4): the dedicated MCP door onto
+ *  PatchOrthographyExceptions. Only argument marshalling lives here — the op
+ *  validation, the CONTRIBUTOR/MAINTAINER split, the no-orthography refusal and
+ *  the commit-time merge all stay in commands-orthography-exceptions.ts.
+ *
+ *  `ifMatchVersion` is passed through only when the caller supplied one: the
+ *  merge is the point of this command, so the server must NOT helpfully pin a
+ *  version the caller did not ask to pin (that would turn every concurrent
+ *  entry into a plan_stale). */
+async function prepareOrthographyExceptionsTool(
+  env: ExternalEnv,
+  token: string,
+  args: Record<string, unknown>,
+  ctx?: Pick<ExecutionContext, 'waitUntil'>,
+): Promise<McpToolResult> {
+  const projectId = str(args, 'projectId')
+  if (!projectId) return fail('validation_failed', 'projectId is required')
+  if (!Array.isArray(args.ops) || args.ops.length === 0) {
+    return fail(
+      'validation_failed',
+      'ops must be a non-empty array of { action: "add" | "remove", word, ref? }',
+    )
+  }
+
+  const command = {
+    kind: 'PatchOrthographyExceptions',
+    projectId,
+    ops: args.ops,
+    ...(args.ifMatchVersion !== undefined ? { ifMatchVersion: args.ifMatchVersion } : {}),
+  }
+  return stageCommands(env, token, projectId, [command], str(args, 'changesetId'), ctx)
+}
+
+/** prepare_set_terms (AQU-2968): a term list, staged as one EmitEvents
+ *  changeset. mcp-set-terms.ts reads the list and works out the events. */
+async function prepareSetTermsTool(
+  env: ExternalEnv,
+  cred: ApiCredentialContext,
+  token: string,
+  args: Record<string, unknown>,
+  ctx?: Pick<ExecutionContext, 'waitUntil'>,
+): Promise<McpToolResult> {
+  const projectId = str(args, 'projectId')
+  if (!projectId) return fail('validation_failed', 'projectId is required')
+  let plan: Awaited<ReturnType<typeof planSetTerms>>
+  try {
+    plan = await planSetTerms(env, cred, projectId, args)
+  } catch (err) {
+    if (err instanceof ExternalError) return fail(err.code, err.message)
+    throw err
+  }
+  if (plan.events.length === 0) {
+    return ok({ changesetId: null, terms: plan.report, nextStep: 'nothing to apply: the glossary already says everything this list says.' })
+  }
+  const staged = await stageCommands(
+    env, token, projectId, [{ kind: 'EmitEvents', events: plan.events }], str(args, 'changesetId'), ctx,
+  )
+  if (staged.isError) return staged
+  return ok({ ...(JSON.parse(staged.content[0].text) as Record<string, unknown>), terms: plan.report })
+}
+
+/** prepare_add_knowledge_document (AQU-2968): the MCP door onto
+ *  AddKnowledgeDocument. The checks all live with the command. */
+async function prepareAddKnowledgeDocumentTool(
+  env: ExternalEnv,
+  token: string,
+  args: Record<string, unknown>,
+  ctx?: Pick<ExecutionContext, 'waitUntil'>,
+): Promise<McpToolResult> {
+  const projectId = str(args, 'projectId')
+  if (!projectId) return fail('validation_failed', 'projectId is required')
+  const { artifactId, title, documentType } = args
+  return stageCommands(
+    env, token, projectId,
+    [{ kind: 'AddKnowledgeDocument', projectId, artifactId, title, documentType }],
+    str(args, 'changesetId'), ctx,
+  )
+}
+
 /** regenerate_brief_summary (AQU-2407): the dedicated MCP door onto
  *  RegenerateBriefSummary — the agent's equivalent of the in-app "Regenerate
  *  summary" button. The render, its metering and the empty-brief refusal are
@@ -1260,6 +1439,7 @@ async function runParseArtifact(
   }
   if (typeof args.resultIndex === 'number') body.resultIndex = args.resultIndex
   if (typeof args.excludeFrontMatter === 'boolean') body.excludeFrontMatter = args.excludeFrontMatter
+  if (typeof args.virtual === 'boolean') body.virtual = args.virtual
 
   const req = (env.mcpRequest ?? makeRequest)(
     `${EXTERNAL_BASE}/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(artifactId)}/parse`,
@@ -1654,16 +1834,26 @@ export async function callTool(
       return listTerms(env, token, args)
     case 'list_members':
       return listMembers(env, token, args)
+    case 'list_org_members':
+      return listOrgMembersTool(env, cred, args)
     case 'prepare_translations':
       return prepareTranslations(env, token, args, ctx)
     case 'patch_settings':
       return patchSettings(env, token, args, ctx)
     case 'prepare_set_brief':
       return prepareSetBriefTool(env, token, args, ctx)
+    case 'prepare_orthography_exceptions':
+      return prepareOrthographyExceptionsTool(env, token, args, ctx)
+    case 'prepare_set_terms':
+      return prepareSetTermsTool(env, cred, token, args, ctx)
+    case 'prepare_add_knowledge_document':
+      return prepareAddKnowledgeDocumentTool(env, token, args, ctx)
     case 'regenerate_brief_summary':
       return regenerateBriefSummaryTool(env, token, args, ctx)
     case 'upload_artifact':
       return uploadArtifact(env, token, args)
+    case 'create_upload_url':
+      return createUploadUrl(env, cred, args)
     case 'preview_import':
       return runParseArtifact(env, token, args, false)
     case 'prepare_import':

@@ -5,6 +5,8 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import type { CommentRecord } from "@/lib/sync/comments-read-types"
 import { expectTooltip, renderWithTooltips } from "@/test-utils/tooltip"
 import { CommentsPage } from "./CommentsPage"
+import { clearCommentWalk, getCommentWalk } from "@/hooks/useCommentWalk"
+import { commentWalkPosition } from "@/lib/comments/comment-walk"
 
 const mockComments = vi.fn<() => CommentRecord[]>(() => [])
 const mockRefresh = vi.fn()
@@ -375,6 +377,84 @@ describe("CommentsPage — jump to a comment", () => {
     expect(jumpedTo()).toBe(
       "/project/proj-1/editor/file/file-1?cellId=cell-1&comments=1&commentId=reply-9",
     )
+  })
+})
+
+// AQU-2956: opening a comment also hands the editor the list the reader is
+// leaving, so the drawer can say "Comment N of M" and step on without a trip
+// back here. The page's half of that contract is the walk it records.
+describe("CommentsPage — the walk it hands to the editor", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockComments.mockReturnValue([])
+    clearCommentWalk()
+  })
+
+  function renderWithEditorRoute() {
+    return renderWithTooltips(
+      <MemoryRouter initialEntries={["/project/proj-1/comments"]}>
+        <Routes>
+          <Route path="/project/:id/comments" element={<CommentsPage />} />
+          <Route path="*" element={<div />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it("records the visible threads, in the order they are listed", () => {
+    mockComments.mockReturnValue([
+      makeComment({ commentId: "c1", body: "first", createdAt: 3000 }),
+      makeComment({ commentId: "c2", body: "second", createdAt: 2000, cellId: "cell-2" }),
+      makeComment({ commentId: "c3", body: "third", createdAt: 1000, cellId: "cell-3" }),
+    ])
+    renderWithEditorRoute()
+
+    fireEvent.click(screen.getByText("first"))
+
+    const walk = getCommentWalk()
+    expect(walk.map((stop) => stop.commentId)).toEqual(["c1", "c2", "c3"])
+    expect(commentWalkPosition(walk, "c1")).toEqual({ index: 1, total: 3 })
+    expect(walk[1]).toMatchObject({ fileId: "file-1", cellId: "cell-2" })
+  })
+
+  it("records only the filtered threads, so N of M matches what was on screen", () => {
+    // The walk is built from `displayedRoots` — the same list the page
+    // renders — so every filter narrows it the same way. Driven here through
+    // the search box because it is a plain input; the author, participant and
+    // show-resolved controls feed that identical list (see the author case in
+    // comment-walk.test.ts and applyFilters in comments-page-filters.ts).
+    mockComments.mockReturnValue([
+      makeComment({ commentId: "c1", body: "alice asks about tense", authorId: "alice" }),
+      makeComment({
+        commentId: "c2", body: "bob on punctuation", authorId: "bob", cellId: "cell-2",
+      }),
+      makeComment({
+        commentId: "c3", body: "alice asks about number", authorId: "alice", cellId: "cell-3",
+      }),
+    ])
+    renderWithEditorRoute()
+
+    fireEvent.change(screen.getByPlaceholderText("Search comments…"), {
+      target: { value: "alice asks" },
+    })
+    expect(screen.queryByText("bob on punctuation")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText("alice asks about tense"))
+
+    const walk = getCommentWalk()
+    expect(walk.map((stop) => stop.commentId)).toEqual(["c1", "c3"])
+    expect(commentWalkPosition(walk, "c3")).toEqual({ index: 2, total: 2 })
+  })
+
+  it("leaves out a thread whose file is gone — a step must always land", () => {
+    mockComments.mockReturnValue([
+      makeComment({ commentId: "c1", body: "live file" }),
+      makeComment({ commentId: "c2", body: "deleted file", fileId: "file-gone", cellId: "cell-2" }),
+    ])
+    renderWithEditorRoute()
+
+    fireEvent.click(screen.getByText("live file"))
+
+    expect(getCommentWalk().map((stop) => stop.commentId)).toEqual(["c1"])
   })
 })
 

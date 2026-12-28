@@ -1,4 +1,5 @@
 // Unsent edits can cross an app update, so every build must replay each frozen fixture. Never edit one.
+import { createHash } from "node:crypto"
 import { readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
@@ -11,6 +12,9 @@ import { STORE_ID } from "./store"
 
 const FIXTURE_DIR = path.join(__dirname, "__fixtures__")
 const FIXTURE_RE = /^eventlog-gen(\d+)\.json$/
+// Frozen fixtures are the record of what a released build wrote, so a silent edit or
+// deletion is the regression this guards (AQU-2980): the comment above was the only rule.
+const DIGEST_FILE = path.join(FIXTURE_DIR, "generations.sha256.json")
 
 interface EncodedEvent {
   name: string
@@ -20,6 +24,10 @@ interface EncodedEvent {
 interface LocalSnapshot {
   queue: { id: string; status: string; cellId: string | null; payload: unknown }[]
   counts: Record<string, number>
+}
+
+interface DigestManifest {
+  generations: Record<string, string>
 }
 
 interface EventlogFixture {
@@ -44,6 +52,16 @@ async function makeStore(): Promise<Store<typeof schema>> {
     disableDevtools: true,
     batchUpdates: (run) => run(),
   })
+}
+
+function readDigestManifest(): DigestManifest {
+  return JSON.parse(readFileSync(DIGEST_FILE, "utf8")) as DigestManifest
+}
+
+/** sha256 of the fixture file's bytes — reformatting it counts as changing it. */
+function fixtureDigest(generation: number): string {
+  const bytes = readFileSync(path.join(FIXTURE_DIR, `eventlog-gen${generation}.json`))
+  return createHash("sha256").update(bytes).digest("hex")
 }
 
 function currentEventShapes(): Record<string, string> {
@@ -99,6 +117,13 @@ async function writeCurrentFixture(file: string): Promise<void> {
     expected: snapshot(await replay(encoded)),
   }
   writeFileSync(file, `${JSON.stringify(fixture, null, 2)}\n`)
+  // Freeze it in the manifest too, or the immutability tripwire fails on the new generation.
+  const manifest = readDigestManifest()
+  manifest.generations = {
+    ...manifest.generations,
+    [String(OFFLINE_DATA_GENERATION)]: fixtureDigest(OFFLINE_DATA_GENERATION),
+  }
+  writeFileSync(DIGEST_FILE, `${JSON.stringify(manifest, null, 2)}\n`)
 }
 
 const currentFixtureFile = path.join(FIXTURE_DIR, `eventlog-gen${OFFLINE_DATA_GENERATION}.json`)
@@ -140,6 +165,21 @@ describe("offline data compatibility tripwires", () => {
     const sampled = new Set<string>(buildSampleSession().map((event) => event.name))
     const missing = [...schema.eventsDefsMap.keys()].filter((name) => !sampled.has(name))
     expect(missing, "Add these events to __fixtures__/eventlog-sample.ts").toEqual([])
+  })
+
+  it("has a frozen eventlog for every generation from 1 to the current one", () => {
+    expect(
+      fixtures.map((f) => f.generation),
+      "A historical eventlog fixture is missing — restore it from git. A generation that no longer replays on this build is a compatibility break, not a fixture to delete.",
+    ).toEqual(Array.from({ length: OFFLINE_DATA_GENERATION }, (_, i) => i + 1))
+  })
+
+  it("keeps every frozen eventlog byte-identical to its committed digest", () => {
+    const actual = Object.fromEntries(fixtures.map((f) => [String(f.generation), fixtureDigest(f.generation)]))
+    expect(
+      actual,
+      "A frozen eventlog fixture changed. Never edit one — it records what a released build wrote; only `pnpm offline:fixture` may add a new generation's entry.",
+    ).toEqual(readDigestManifest().generations)
   })
 
   it("keeps the store's OPFS location", async () => {

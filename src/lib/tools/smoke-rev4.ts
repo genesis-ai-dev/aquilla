@@ -14,7 +14,7 @@ export function stubRev4Data(populated: boolean): ToolRev4HostData {
   const on = (fileId: string) => populated && fileId === "f1"
   return {
     audioTakes: async (fileId): Promise<ToolAudioValidation> => on(fileId)
-      ? { column: "on", requirement: 1, takes: { c1: [{ audioId: "a1", label: null, slot: "recording", validators: [], validatorCount: 0, isGenerated: false, canValidate: true, blockedReason: null, unrecorded: false }] } }
+      ? { column: "on", requirement: 1, takes: { c1: [{ audioId: "a1", label: null, slot: "recording", validators: [], validatorCount: 0, autoValidators: [], isGenerated: false, canValidate: true, blockedReason: null, unrecorded: false }] } }
       : { column: "off", requirement: 1, takes: {} },
     validateAudio: yes,
     voiceTake: async (fileId, cellId) => on(fileId) && cellId === "c1"

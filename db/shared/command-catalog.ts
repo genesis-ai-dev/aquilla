@@ -192,7 +192,7 @@ Example: \`{ "kind": "CreateOrg", "name": "Partner Co" }\``,
 Params: \`{ projectId, ops: [{ key, value }], ifMatchVersion }\` — sole command; top-level settings keys only; each op replaces that key's value wholesale (one op per key — duplicates are rejected).
 Floors: every key needs MAINTAINER 600. sourceLanguage, targetLanguage, targetLanes, and archivedLanes are not settings and are rejected — languages and lanes are lane rows (CreateProject or ProjectSetup \`lanes\`).
 \`terminology\` is RETIRED (AQU-1724): key terms live in the concepts table, so prepare rejects a \`terminology\` op with \`validation_failed\`. Write terms with \`term.create\` / \`term.update\` events in an EmitEvents changeset (read the termbase with \`list_terms\` first).
-Policy keys — agentMemoryAutonomy, validationRoleFloor, validationNamedUsers, validationCount, validationCountAudio, allowSelfValidation, validationRoleFloorAudio, validationNamedUsersAudio, allowSelfValidationAudio, harmonize_min_role, contributeToGlobalTm, cellEditingFloor, agentAuthorship, rosterViewMinRole, memberProgressViewMinRole — govern the oversight of your own work, and are writable in the RESTRICTIVE DIRECTION ONLY (AQU-1282). Tightening stages like any other write; loosening is \`permission_denied\` with \`details.loosening: [{ key, current, proposed, reason }]\`. The direction is computed against the LIVE blob at prepare AND again at commit, so a human loosening a key mid-flight cannot let your staged plan land as a loosening write. Restrictive direction per key:
+Policy keys — agentMemoryAutonomy, validationRoleFloor, validationNamedUsers, validationCount, validationCountAudio, allowSelfValidation, validationRoleFloorAudio, validationNamedUsersAudio, allowSelfValidationAudio, harmonize_min_role, contributeToGlobalTm, cellEditingFloor, sourceTextFloor, agentAuthorship, rosterViewMinRole, memberProgressViewMinRole — govern the oversight of your own work, and are writable in the RESTRICTIVE DIRECTION ONLY (AQU-1282). Tightening stages like any other write; loosening is \`permission_denied\` with \`details.loosening: [{ key, current, proposed, reason }]\`. The direction is computed against the LIVE blob at prepare AND again at commit, so a human loosening a key mid-flight cannot let your staged plan land as a loosening write. Restrictive direction per key:
 ${POLICY_DIRECTION_DOC}
 Valid keys, with the value type each holds: ${PATCH_SETTINGS_KEY_DOC}. \`null\` clears any key (JSON cannot carry undefined, so there is no "delete").
 ${PATCH_SETTINGS_CHECKS_DOC}
@@ -204,6 +204,27 @@ Gotchas:
 - RTL projects: set \`targetTextDirection: "rtl"\` ONCE here rather than per file (AQU-1471). It is the project's DEFAULT — resolution is per-file-row → this setting → the language — so it covers every file, present and future, and a file that really runs the other way keeps its own override. \`"auto"\`, and an absent key, mean "take it from the language", which already answers Arabic/Hebrew/Persian/Urdu/… by name or ISO code; set it explicitly when the language name is one Aquilla cannot read.
 - \`translationInstructions\` (string, ≤ 8000 chars) is THE text every drafting prompt reads — copilot, prompt-preview, the in-app agent and its draft tool, DraftCells, Autopilot — injected once, right after the fixed role text. Until it is written, prompts compose it on read from the brief, a customized \`systemPrompt\`, Living Memory instruction/standard entries, the decision log (\`projectFacts\`), the legacy agent brief and approved \`decisions/\` memories; once written, those are ignored by every prompt. Answering an Autopilot decision card and approving an AddDecision append a line to it. GET .../settings returns the resolved text as \`translationInstructions\`.
 Example: \`{ "kind": "PatchSettings", "projectId": "p1", "ops": [{ "key": "translationInstructions", "value": "Plain register for rural youth; keep divine names as in the 1999 Bible." }], "ifMatchVersion": 7 }\``,
+  },
+  {
+    kind: 'PatchOrthographyExceptions',
+    title: 'Patch orthography exceptions',
+    oneLiner: 'Propose or approve words the lane’s spelling rules must leave alone.',
+    minRoleLevel: CONTRIBUTOR,
+    tier: 'structural',
+    agentReachable: true,
+    paramsDoc: `### PatchOrthographyExceptions
+Params: \`{ projectId, ops: [{ action: "add" | "remove", word, ref? }], ifMatchVersion? }\` — sole command; stage it with the \`prepare_orthography_exceptions\` MCP tool or a REST changeset. At most 200 ops per changeset.
+Adds and removes entries in \`languageProfile.orthography.exceptions\` — the words the lane's spelling rules must NOT rewrite (\`Isʼhoq\`, \`asʼhob\`: Uzbek words where \`s\` and \`h\` are separate sounds, so the \`sh→ş\` rule would corrupt them). Only an **approved** entry affects the converter and the "Old orthography" check; a \`pending\` one is a proposal and changes no text.
+Why this and not \`PatchSettings { key: "languageProfile" }\`: PatchSettings replaces the key wholesale, so two people proposing exceptions around the same time is last-write-wins on a list that records WHO asked for each word. This command carries ops, and the list is recomputed at COMMIT from the then-current stored value, so a concurrent entry survives.
+Roles: contributor and up may \`add\` — it lands \`pending\`. Maintainer and up \`add\` as \`approved\`, and an \`add\` naming a word that is already pending APPROVES it (the original proposer keeps \`by\`). \`remove\` is maintainer-only: dropping an approved exception re-exposes the word to the rules, which rewrites text.
+Gotchas:
+- \`ifMatchVersion\` is OPTIONAL here, unlike PatchSettings/SetBrief: a settings-version bump under a merge is not a conflict, it is the case the merge exists for. Pass it to assert nothing changed since you read the profile (\`plan_stale\` on drift). The write itself is still version-guarded, and a lost race re-reads and re-merges.
+- A project with no \`languageProfile.orthography\` block is \`validation_failed\`: the rules and the canonical apostrophe are a maintainer decision, set with \`PatchSettings { key: "languageProfile" }\` first.
+- Words are compared FOLDED (lowercase, apostrophes dropped), because that is how the converter matches: \`Ishoq\`, \`Is'hoq\` and \`ISʼHOQ\` are one exception. Naming the same word twice in one changeset is \`validation_failed\`.
+- The stored word keeps YOUR spelling with the profile's canonical apostrophe substituted. The rules are deliberately not applied to it — an exception exists because they must not touch this word.
+- An op whose state already holds (adding an approved word, removing an absent one) is a NO-OP, not an error; the receipt's \`orthographyExceptions.words\` names each outcome. A plan where EVERY op is a no-op stages with an \`inert_write\` warning.
+- The merged list caps at 2000 words.
+Example: \`{ "kind": "PatchOrthographyExceptions", "projectId": "p1", "ops": [{ "action": "add", "word": "asʼhob", "ref": "GEN 1:4" }] }\``,
   },
   {
     kind: 'SetBrief',
@@ -286,12 +307,12 @@ Kept for compatibility. Rejected if any policy key's value would change (see Pat
     kind: 'SetSource',
     title: 'Set source text',
     oneLiner: 'Correct a cell\u2019s SOURCE text (marks dependent targets stale).',
-    minRoleLevel: PROJECT_LEAD,
+    minRoleLevel: CONTRIBUTOR,
     tier: 'structural',
     agentReachable: true,
     paramsDoc: `### SetSource
 Params: \`{ fileId, cellId, value, valueHtml? }\` \u2014 batchable with the other cell-field commands.
-Compiles to \`source.cell.commit\` through the /events perimeter. Floor is PROJECT_LEAD (500), a rung ABOVE SetTranslation \u2014 a source edit changes the text every translator works from.
+Compiles to \`source.cell.commit\` through the /events perimeter. The static floor is CONTRIBUTOR (400), the lowest the project's sourceTextFloor can admit. The tier in force (default Maintainer) is enforced when the event is written, so a credential that clears this static floor can still be refused.
 Gotchas:
 - The commit advances the source chain head, so every target pinned to the old head goes STALE (AD-9), exactly as a UI source edit does. That is the intended effect, not a side effect \u2014 review it before approving a batch.
 - The plan pins the cell's live source head at prepare; a source edit by anyone else in between makes the commit \`plan_stale\`.
@@ -302,13 +323,13 @@ Example: \`{ "kind": "SetSource", "fileId": "f1", "cellId": "c3", "value": "In t
     kind: 'SetTranscription',
     title: 'Set transcription',
     oneLiner: 'Write a media cell\u2019s corrected transcript (leaves the filename intact).',
-    minRoleLevel: PROJECT_LEAD,
+    minRoleLevel: CONTRIBUTOR,
     tier: 'structural',
     agentReachable: true,
     paramsDoc: `### SetTranscription
 Params: \`{ fileId, cellId, transcription }\`.
 Compiles to a transcript-only \`source.cell.commit\`. An imported media cell's \`value\` is the import FILENAME and stays put as provenance; the transcript is what export and AI actually read (AQU-847).
-Same PROJECT_LEAD (500) floor as SetSource \u2014 it is the same event kind, and it advances the source chain head, so dependent targets go stale.
+Same static floor as SetSource — it is the same event kind, and the project's sourceTextFloor (default Maintainer) is enforced when the event is written. It advances the source chain head, so dependent targets go stale.
 Example: \`{ "kind": "SetTranscription", "fileId": "f1", "cellId": "c3", "transcription": "and then he said\u2026" }\``,
   },
   {
@@ -437,18 +458,21 @@ Receipt-only (clears \`projects.archived_at\`), OWNER 700 only — the same floo
   {
     kind: 'InviteMember',
     title: 'Invite member',
-    oneLiner: 'Grant a person direct access to the project at a role.',
+    oneLiner: 'Give a person access to the project at a role, by email or username.',
     minRoleLevel: MAINTAINER,
     tier: 'governance',
     agentReachable: true,
     paramsDoc: `### InviteMember
-Params: \`{ projectId, username, role }\` — \`role\` is a canonical level (100 viewer · 200 commenter · 300 reviewer · 400 contributor · 500 project_lead · 600 maintainer · 700 owner).
+Params: \`{ projectId, email, role }\` or \`{ projectId, username, role }\` — \`role\` is a canonical level (100 viewer · 200 commenter · 300 reviewer · 400 contributor · 500 project_lead · 600 maintainer · 700 owner).
 Requires project MAINTAINER (600). Always ask-mode: every membership change passes a human at /approve/:id regardless of the credential's mode.
 Gotchas:
 - You cannot grant a role above your own (permission_denied \`role_above_caller\`), act on yourself (\`self_target\`), or touch anyone whose effective role is >= yours unless you are OWNER (\`target_outranks_caller\`).
+- An \`email\` with a verified Aquilla account adds that account directly. Any other address is emailed an invite when the change commits, for every language in the project, at contributor (400) at most (\`email_invite_role_cap\`). The receipt entry then carries \`invite: { status: 'pending', emailed, expiresAt }\`, and \`list_members\` shows the person under \`pendingInvites\` until they join.
+- Someone with a pending invite is refused with \`conflict\` (\`already_invited\`).
+- An unknown \`username\` is refused with \`not_found\` at prepare, so nobody is asked to approve it.
 - Fails with \`conflict\` when the person already holds a direct membership — use SetRole to change it.
 - Membership commands batch with each other (max 25, one person each) but never with other command kinds.
-Example: \`{ "kind": "InviteMember", "projectId": "p1", "username": "ana", "role": 400 }\``,
+Example: \`{ "kind": "InviteMember", "projectId": "p1", "email": "ana@example.org", "role": 400 }\``,
   },
   {
     kind: 'SetRole',
@@ -561,6 +585,22 @@ Gotchas:
 Example: \`{ "kind": "ReviewStyleRules", "projectId": "p1", "decisions": [{ "ruleId": "01J...", "action": "approve", "ifMatchVersion": 1 }, { "ruleId": "01K...", "action": "reject", "ifMatchVersion": 1 }, { "ruleId": "01L...", "action": "update", "ifMatchVersion": 1, "patch": { "severity": "major" } }] }\``,
   },
   {
+    kind: 'AddKnowledgeDocument',
+    title: 'Add knowledge document',
+    oneLiner: 'Add an uploaded file to the project’s knowledge base, with a title and a type.',
+    minRoleLevel: MAINTAINER,
+    tier: 'structural',
+    agentReachable: true,
+    paramsDoc: `### AddKnowledgeDocument
+Params: \`{ projectId, artifactId, title, documentType }\` — sole command. \`projectId\` must match the changeset's project. \`documentType\` is \`style_guide\`, \`reference_translation\`, \`glossary\` or \`other\`. Over MCP use the \`prepare_add_knowledge_document\` tool.
+Upload the file as an artifact first. Commit stores it in the knowledge base under \`title\` (the file's extension is added) and starts indexing it; the receipt's \`document\` carries its id, name, type and \`indexStatus\`.
+Gotchas:
+- MAINTAINER(600)+, checked at prepare and again at commit.
+- .md, .txt and .docx only (a .docx up to 2 MB). A PDF is refused at prepare: send its text as .txt or .md.
+- A \`glossary\` stored here is reference text and enforces nothing. To add enforced terms, stage \`term.create\` / \`term.update\` events (MCP: \`prepare_set_terms\`).
+Example: \`{ "kind": "AddKnowledgeDocument", "projectId": "p1", "artifactId": "01J...", "title": "Swahili style guide", "documentType": "style_guide" }\``,
+  },
+  {
     kind: 'InsertCell',
     title: 'Insert cell',
     oneLiner: 'Add a source cell at a position in a file’s order.',
@@ -596,12 +636,12 @@ Gotchas:
     kind: 'HideCell',
     title: 'Hide cell',
     oneLiner: 'Park a cell — out of translation and exports, reversibly.',
-    minRoleLevel: PROJECT_LEAD,
+    minRoleLevel: CONTRIBUTOR,
     tier: 'structural',
     agentReachable: true,
     paramsDoc: `### HideCell
 Params: \`{ fileId, cellId }\` — batch several per changeset; cannot mix with other command kinds, and cannot mix with ShowCell (stage the hides and the shows as two plans).
-Compiles to \`source.cell.visibility.set\` (\`hidden: true\`) through the /events perimeter, at the same PROJECT_LEAD floor the editor's own **Hide cell** menu item uses.
+Compiles to \`source.cell.visibility.set\` (\`hidden: true\`) through the /events perimeter. The static floor is CONTRIBUTOR (400), the lowest the project's \`sourceTextFloor\` can admit. The tier in force (default Maintainer) is enforced when the plan is prepared and again when the event is written. Hide cell uses that same tier in the editor.
 **This is the REVERSIBLE one.** Hiding takes the row out of the editor for everyone, in every language lane, and out of every export — but deletes NOTHING. The source text, every lane's translation, recordings, comments and validations survive and come back untouched on ShowCell. Reach for this, not DeleteCell, for a stray heading, a marker that bled through an import, or a paragraph the client does not want translated.
 Gotchas:
 - Sugar over EmitEvents: the staged plan you read back holds the equivalent \`source.cell.visibility.set\` events, not a \`HideCell\` entry. Behavior is identical either way. The raw EmitEvents door does NOT accept the kind — these named commands are the way in.
@@ -615,12 +655,12 @@ Example: \`{ "kind": "HideCell", "fileId": "f1", "cellId": "c7" }\``,
     kind: 'ShowCell',
     title: 'Show cell',
     oneLiner: 'Bring a hidden cell back with everything it had.',
-    minRoleLevel: PROJECT_LEAD,
+    minRoleLevel: CONTRIBUTOR,
     tier: 'structural',
     agentReachable: true,
     paramsDoc: `### ShowCell
 Params: \`{ fileId, cellId }\` — batch several per changeset; cannot mix with other command kinds, and cannot mix with HideCell.
-Compiles to \`source.cell.visibility.set\` (\`hidden: false\`) through the /events perimeter, at the PROJECT_LEAD floor. The exact inverse of HideCell: the row returns in its ORIGINAL position with its source text, every lane's translation, recordings, comments and validation state as they were — nothing was ever deleted.
+Compiles to \`source.cell.visibility.set\` (\`hidden: false\`) through the /events perimeter, at the same source-text floor as HideCell (static CONTRIBUTOR; the project's tier, default Maintainer, is enforced on prepare and on write). The exact inverse of HideCell: the row returns in its ORIGINAL position with its source text, every lane's translation, recordings, comments and validation state as they were — nothing was ever deleted.
 Gotchas:
 - Sugar over EmitEvents, same as HideCell; the staged plan holds \`source.cell.visibility.set\` events.
 - Refused at prepare when the cell does not exist or is NOT currently hidden.

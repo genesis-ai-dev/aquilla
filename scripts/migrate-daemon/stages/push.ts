@@ -163,7 +163,7 @@ async function sendChunk(
   const t0 = Date.now()
   let r: { status: number; ms: number; accepted: number }
   try {
-    r = await sync.ingest(input.project.aquilla_id, chunk.map((l) => l.event))
+    r = await sync.ingest(input.project.aquilla_id, chunk.map((l) => l.event), false, input.plan.laneLanguages)
   } catch (e) {
     // The pacer learns from the failure (halve, pause, maybe trip the breaker);
     // the job fails with backoff and the ledger keeps every acked chunk.

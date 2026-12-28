@@ -15,10 +15,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   getQueueProgress,
   getQueueState,
+  linesPlaybackStopsAt,
+  queuePlaybackAsk,
+  linesHaveAnythingOfTheirOwnToPlay,
   onQueueRanOut,
   pauseQueue,
   resumeQueue,
   seekQueueToTime,
+  setProgrammeFilm,
   setQueueTimingMode,
   skipBack,
   skipForward,
@@ -28,8 +32,14 @@ import {
 } from "./play-queue"
 import { resetSkipSilentLinesPrefCacheForTests, setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import type { CellData } from "@/hooks/useCells"
+import { OnQueueClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
+withQueueAudioContext()
 
 class FakeAudio {
+  /** AQU-2501 (stage 3): it plays on the stand-in's audio clock (the fixture). */
+  readonly onClock = new OnQueueClock()
   static instances: FakeAudio[] = []
   private _t = 0
   get currentTime(): number {
@@ -62,6 +72,7 @@ class FakeAudio {
   }
   async play(): Promise<void> {
     this.paused = false
+    this.onClock.played(this._t)
     this.onplay?.()
   }
   pause(): void {
@@ -71,6 +82,7 @@ class FakeAudio {
   }
   /** A timeupdate tick — playback progress, not a seek. */
   tick(t: number): void {
+    this.onClock.ticked(t, !this.paused)
     this._t = t
     this.ontimeupdate?.()
   }
@@ -283,63 +295,52 @@ describe("following the recordings, with Skip lines with nothing to play OFF", (
     }
   })
 
-  it("the take after a line with nothing to hear is made ready while that line plays", async () => {
-    startQueue(ctxFor(book()), 0)
-    await wait()
-    dubEl("b1")!.tick(2)
-    await wait()
-    expect(getQueueState()).toMatchObject({ cellId: "b2" })
-    // b3's take is already loading, so its line starts on time when b2 ends.
-    expect(dubEl("b3")).toBeDefined()
-    expect(dubEl("b3")!.paused).toBe(true)
-  })
 })
 
-// AQU-2251 (Sam, Oct 29): following the recordings, a hidden line is skipped —
-// the playhead jumps it. Turning "Skip lines with nothing to play" off plays an
-// unrecorded line through in silence, but never a hidden one. A hidden line
-// keeps its place on the timeline; playback steps over it either way, whether
-// it never had a take or its take is one that never sounds. (Following the
-// source under a film or a recording, it is passed through instead:
-// play-queue.hidden-lines.test.ts.)
+// AQU-2503 (Sam, Nov 9): following the recordings a hidden line is gone, as a
+// removed one is — it takes no time, so the lines after it close up and Play
+// goes from the line before it straight into the line after it, whichever way
+// "Skip lines with nothing to play" is, whether or not it had a take. (Following
+// the source under a film or a recording, its time is a gap the recording
+// plays through: play-queue.hidden-lines.test.ts.)
 describe.each([
   ["ON", true],
   ["OFF", false],
-])("following the recordings, a hidden line is skipped with the setting %s", (_label, on) => {
+])("following the recordings, a hidden line is gone with the setting %s", (_label, on) => {
   const hidden = (cell: CellData): CellData => ({ ...cell, hidden: true }) as CellData
-  // b1 recorded 2 s → [0, 2); b2 hidden, a stand-in → [2, 3.5); b3 recorded 3 s → [3.5, 6.5).
+  // b1 recorded 2 s → [0, 2); b2 hidden, takes no time; b3 recorded 3 s → [2, 5).
   const withHiddenStandIn = () => [bookLine("b1", 2_000), hidden(bookLine("b2")), bookLine("b3", 3_000)]
-  // b2 hidden with a 1 s take that never sounds → [2, 3); b3 → [3, 6).
+  // b2 hidden with a 1 s take: gone too; b3 → [2, 5).
   const withHiddenTake = () => [bookLine("b1", 2_000), hidden(bookLine("b2", 1_000)), bookLine("b3", 3_000)]
 
   beforeEach(() => {
     setSkipSilentLinesPref(on)
   })
 
-  it("Play all goes from the line before it straight to the line after it", async () => {
+  it("Play all goes from the line before it straight into the line after it, which has closed up", async () => {
     startQueue(ctxFor(withHiddenStandIn()), 0)
     await wait()
     dubEl("b1")!.tick(2)
     await wait()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
-    expect(getQueueProgress().currentTime).toBe(3.5)
+    expect(getQueueProgress().currentTime).toBe(2)
   })
 
-  it("a hidden line whose take never sounds is stepped over too", async () => {
+  it("a hidden line with a take is gone too: its take never sounds", async () => {
     startQueue(ctxFor(withHiddenTake()), 0)
     await wait()
     dubEl("b1")!.tick(2)
     await wait()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
-    expect(getQueueProgress().currentTime).toBe(3)
+    expect(getQueueProgress().currentTime).toBe(2)
     expect(dubEl("b2")?.paused ?? true).toBe(true)
   })
 
-  it("Play all from the top starts after a first line that is hidden", async () => {
+  it("Play all from the top starts on the first line that is not hidden, at 0", async () => {
     startQueue(ctxFor([hidden(bookLine("b0")), bookLine("b1", 2_000)]), 0)
     await wait()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
-    expect(getQueueProgress().currentTime).toBe(1.5)
+    expect(getQueueProgress().currentTime).toBe(0)
   })
 
   it("next and previous line step over it", async () => {
@@ -374,6 +375,68 @@ describe.each([
     } finally {
       off()
     }
+  })
+})
+
+// AQU-2253 (Sam, Nov 9): "the rule 'skip lines with nothing to play' should
+// only land when there is literally nothing to play: recorded or source." A
+// line whose only sound is its original (a section of an imported recording
+// nobody has recorded over) has its source to play: it is never skipped, and
+// it is something to play for the Play button and for Play all's run into the
+// next chapter, whether or not the original is the line's selected audio.
+describe("a line with only its original is never skipped (Sam, Nov 9)", () => {
+  const SOURCE_ID = "audio-f1-1690000000-shared.mp3"
+  /** A section of an imported recording, nothing recorded over it. */
+  const section = (id: string, start: number, end: number, selected: boolean): CellData =>
+    ({
+      id,
+      fileId: "f1",
+      original: `${id} words`,
+      translated: "",
+      medium: "media",
+      startTime: start,
+      endTime: end,
+      ...(selected ? { selectedAudioId: SOURCE_ID } : {}),
+      attachments: { [SOURCE_ID]: { type: "audio", url: "http://audio.test/clip.mp3" } },
+    }) as unknown as CellData
+
+  /** A timed line of the same file with a take of `takeMs`, and no original. */
+  const timed = (id: string, start: number, end: number, takeMs?: number): CellData =>
+    ({ ...bookLine(id, takeMs), medium: "media", startTime: start, endTime: end }) as CellData
+
+  for (const selected of [true, false]) {
+    const which = selected ? "the line's selected audio" : "not the line's selected audio"
+
+    it(`with Skip on, Play all plays it (the original ${which})`, async () => {
+      // b1 recorded 2 s [0, 2); s2 only its original, 3 s [2, 5); b3 recorded 3 s [5, 8).
+      startQueue(ctxFor([timed("b1", 0, 2, 2_000), section("s2", 10, 13, selected), timed("b3", 20, 23, 3_000)]), 0)
+      await wait()
+      dubEl("b1")!.tick(2)
+      await wait()
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "s2" })
+      expect(getQueueProgress().currentTime).toBeCloseTo(2, 2)
+      expect(FakeAudio.instances.some((a) => a.src.includes("clip.mp3") && !a.paused)).toBe(true)
+    })
+
+    it(`next line goes to it, and the Play button has something to play (the original ${which})`, async () => {
+      const cells = [timed("b1", 0, 2, 2_000), section("s2", 10, 13, selected), timed("b3", 20, 23, 3_000)]
+      startQueue(ctxFor(cells), 0)
+      await wait()
+      skipForward()
+      await wait()
+      expect(getQueueState()).toMatchObject({ cellId: "s2" })
+      // Only originals, nothing recorded: still something to play.
+      expect(linesPlaybackStopsAt([section("s1", 0, 3, selected), section("s2", 3, 6, selected)], queuePlaybackAsk()).size).toBe(2)
+      expect(linesPlaybackStopsAt([section("s1", 0, 3, selected)], { ...queuePlaybackAsk(), film: null }).size > 0).toBe(true)
+      // …and something of its own, for Play all's move into its chapter.
+      expect(linesHaveAnythingOfTheirOwnToPlay([section("s1", 0, 3, selected)])).toBe(true)
+    })
+  }
+
+  it("a line with no recording and no original is still nothing to play", () => {
+    expect(linesPlaybackStopsAt([bookLine("b1"), bookLine("b2")], queuePlaybackAsk()).size).toBe(0)
+    expect(linesPlaybackStopsAt([bookLine("b1"), bookLine("b2")], { ...queuePlaybackAsk(), film: null }).size > 0).toBe(false)
+    expect(linesHaveAnythingOfTheirOwnToPlay([bookLine("b1"), bookLine("b2")])).toBe(false)
   })
 })
 
@@ -428,7 +491,10 @@ describe("an unrecorded line's room, following the recordings (AQU-2432)", () =>
       expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
       await wait(250)
       expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
-      expect(getQueueProgress().currentTime).toBe(2.5)
+      // b3 came in at 2.5 s; its clock has run on the moment since (stage 3:
+      // the programme's clock waits for no player).
+      expect(getQueueProgress().currentTime).toBeGreaterThanOrEqual(2.5)
+      expect(getQueueProgress().currentTime).toBeLessThan(2.56)
     })
 
     it("a line with no room has no time to play: it is never the line playing, and the next take follows at once", async () => {
@@ -468,5 +534,76 @@ describe("an unrecorded line's room, following the recordings (AQU-2432)", () =>
       expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b1" })
       expect(getQueueProgress().currentTime).toBe(0)
     })
+  })
+})
+
+// The merge of dev into the film bundle (Nov 19): dev's AQU-2432 rule, "a line
+// squeezed to no room is never a stop", holds with the bundle's own rules for
+// what playback stops at: "Play selected" (`PlayContext.only`) and a linked
+// film behind the lines (a line the film plays behind is played whatever Skip
+// says). A line with no room has no time of its own, film or no film.
+describe("a line with no room, in Play selected and under a linked film (the merge, Nov 19)", () => {
+  const withRoom = (roomMs: number) => [
+    bookLine("b1", 2_000),
+    { ...bookLine("b2"), recordingsRoomMs: roomMs } as CellData,
+    bookLine("b3", 3_000),
+  ]
+  const filmOver = (cells: CellData[]) => ({ endSec: 60, cellIds: new Set(cells.map((c) => c.id)) })
+
+  afterEach(() => {
+    setProgrammeFilm(null)
+  })
+
+  it("Play selected with the line chosen: next line steps over it, Skip off", async () => {
+    setSkipSilentLinesPref(false)
+    const cells = withRoom(0)
+    startQueue({ ...ctxFor(cells), only: new Set(["b1", "b2", "b3"]) }, 0)
+    await wait()
+    expect(getQueueState()).toMatchObject({ cellId: "b1" })
+    skipForward()
+    await wait()
+    expect(getQueueState()).toMatchObject({ cellId: "b3" })
+    skipBack()
+    await wait()
+    expect(getQueueState()).toMatchObject({ cellId: "b1" })
+  })
+
+  it("Play selected still stops only at the chosen lines", async () => {
+    setSkipSilentLinesPref(false)
+    const cells = withRoom(500)
+    startQueue({ ...ctxFor(cells), only: new Set(["b1", "b3"]) }, 0)
+    await wait()
+    skipForward()
+    await wait()
+    expect(getQueueState()).toMatchObject({ cellId: "b3" })
+  })
+
+  it("under a linked film, next line steps over it, Skip on", async () => {
+    const cells = withRoom(0)
+    setProgrammeFilm(filmOver(cells))
+    startQueue(ctxFor(cells), 0)
+    await wait()
+    skipForward()
+    await wait()
+    expect(getQueueState()).toMatchObject({ cellId: "b3" })
+  })
+
+  it("under a linked film, a line WITH room is still a stop, Skip on", async () => {
+    const cells = withRoom(500)
+    setProgrammeFilm(filmOver(cells))
+    startQueue(ctxFor(cells), 0)
+    await wait()
+    skipForward()
+    await wait()
+    expect(getQueueState()).toMatchObject({ cellId: "b2" })
+  })
+
+  it("the stops the Play buttons count leave it out, film or Skip off", () => {
+    const cells = withRoom(0)
+    const film = filmOver(cells)
+    expect([...linesPlaybackStopsAt(cells, { ...queuePlaybackAsk(), film, skipSilent: true })]).toEqual(["b1", "b3"])
+    expect([...linesPlaybackStopsAt(cells, { ...queuePlaybackAsk(), film: null, skipSilent: false })]).toEqual(["b1", "b3"])
+    // With room it is counted, as before.
+    expect(linesPlaybackStopsAt(withRoom(500), { ...queuePlaybackAsk(), film, skipSilent: true }).has("b2")).toBe(true)
   })
 })

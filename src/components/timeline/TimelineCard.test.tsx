@@ -620,19 +620,51 @@ describe("TimelineCard — the hover rung", () => {
   })
 })
 
-// Sam's decision (hidden lines on the timeline): a hidden line's text cards are
-// drawn where they sit, faded; the source-audio card under it is not, because
-// the recording there still plays.
-describe("TimelineCard — a hidden line", () => {
-  it("fades its text card", () => {
+// AQU-2503 (Sam, Nov 9): a hidden line is gone from the timeline — the
+// workspace hands it no hidden line (ProjectWorkspace.hiddenLines.test.ts) —
+// so a card has no faded "hidden" state any more.
+describe("TimelineCard — no hidden state (AQU-2503)", () => {
+  it("draws no card faded as hidden", () => {
     render(<TimelineCard cell={cell({ hidden: true } as Partial<CellData>)} {...base} variant="subtitle" onSelect={() => {}} onRetime={() => {}} />)
     const card = screen.getByTestId("tl-card-c1")
-    expect(card).toHaveAttribute("data-hidden-line")
-    expect(card.className).toContain("opacity-60")
+    expect(card).not.toHaveAttribute("data-hidden-line")
+    expect(card.className).not.toContain("opacity-60")
   })
+})
 
-  it("leaves the source-audio card under it as it is", () => {
-    render(<TimelineCard cell={cell({ hidden: true } as Partial<CellData>)} {...base} variant="dialogue" onSelect={() => {}} onRetime={() => {}} />)
-    expect(screen.getByTestId("tl-card-c1")).not.toHaveAttribute("data-hidden-line")
+// AQU-2426: a source recording clip has its own menu — a ⋯ on hover and the
+// same menu on a right-click — with what it is and Split into lines….
+describe("TimelineCard — a source recording's menu (AQU-2426)", () => {
+  const menu = { details: "Source recording · 0:40", name: "Ruth 1 intro.m4a", onSplitIntoLines: vi.fn() }
+  it("opens on a right-click and offers Split into lines…", async () => {
+    render(<TimelineCard cell={cell()} {...base} variant="dialogue" onSelect={() => {}} onRetime={() => {}} recordingMenu={menu} />)
+    fireEvent.contextMenu(screen.getByTestId("tl-card-c1"))
+    expect(await screen.findByText("Source recording · 0:40")).toBeInTheDocument()
+    fireEvent.click(screen.getByText("Split into lines…"))
+    expect(menu.onSplitIntoLines).toHaveBeenCalledOnce()
+  })
+  // AQU-2426 (review, Nov 9): a recording added by web address can't be read
+  // here, so it can't be split. Its menu had no Split into lines… at all, with
+  // nothing saying why; the item is now there, greyed, with the reason.
+  it("greys Split into lines… with the reason when the recording can't be split here", async () => {
+    const onSplitIntoLines = vi.fn()
+    const linked = { details: "Source recording · 52:14", name: "sermon.mp3", onSplitIntoLines,
+      splitDisabledReason: "This recording isn't stored in the project, so it can't be split here." }
+    render(<TimelineCard cell={cell()} {...base} variant="dialogue" onSelect={() => {}} onRetime={() => {}} recordingMenu={linked} />)
+    fireEvent.contextMenu(screen.getByTestId("tl-card-c1"))
+    const item = await screen.findByTestId("tl-card-c1-split-lines")
+    expect(item).toHaveAttribute("data-disabled")
+    expect(screen.getByTestId("tl-card-c1-split-lines-reason"))
+      .toHaveTextContent("This recording isn't stored in the project, so it can't be split here.")
+    fireEvent.click(item)
+    expect(onSplitIntoLines).not.toHaveBeenCalled()
+  })
+  it("shows its ⋯ and its notice, and no menu on a subtitle card", () => {
+    const { unmount } = render(<TimelineCard cell={cell()} {...base} variant="dialogue" onSelect={() => {}} onRetime={() => {}}
+      recordingMenu={menu} notice={<span>Not split into lines yet</span>} />)
+    expect(screen.getByTestId("tl-card-c1-more")).toBeInTheDocument()
+    unmount()
+    render(<TimelineCard cell={cell()} {...base} variant="subtitle" onSelect={() => {}} onRetime={() => {}} recordingMenu={menu} />)
+    expect(screen.queryByTestId("tl-card-c1-more")).not.toBeInTheDocument()
   })
 })

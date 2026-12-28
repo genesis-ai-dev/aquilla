@@ -31,7 +31,27 @@ import { parseScriptureReference } from "@/lib/scripture-reference"
 const UNCONFIGURED_VOICE_KEYS: readonly string[] = ["id", "name", "color"]
 
 /**
+ * A verse number on its own: "7", a part-verse "12a", or a bridge "1-2" /
+ * "3b-4a". This is the OTHER shape the migration minted. A Codex notebook made
+ * by the eBible/USFM importers labels each cell with just its verse number, so
+ * those projects got voices named "1", "2", "3" … — one per distinct verse
+ * number in the whole project, each assigned every verse that shares the
+ * number. (A partner's recording-only project opened the Voices panel to 233
+ * of them, each reading "voiced 0/20".)
+ *
+ * Capped at three digits: the longest chapter has 176 verses, and a longer
+ * number is more likely an id somebody typed than a verse. As with a full
+ * reference, the name alone never condemns a voice — `isPhantomVoice` still
+ * requires that nobody configured it.
+ */
+const BARE_VERSE_LABEL = /^\d{1,3}[a-z]?(?:\s*[-–]\s*\d{1,3}[a-z]?)?$/i
+
+/**
  * Is this voice name a scripture reference rather than a speaker?
+ *
+ * Two shapes count. A bare verse number (see `BARE_VERSE_LABEL`), and a full
+ * reference:
+ *
  *
  * `parseScriptureReference` is the app's strict reader — `[1-3]?` + a 2–3 letter
  * book code + `chapter[:verse]` — and it additionally refuses a book code the
@@ -41,7 +61,9 @@ const UNCONFIGURED_VOICE_KEYS: readonly string[] = ["id", "name", "color"]
  * something, and the migration minted cell labels, which carry the verse.
  */
 export function isVerseNamedVoice(name: string | undefined): boolean {
-  const ref = parseScriptureReference(name?.trim())
+  const trimmed = name?.trim()
+  if (trimmed && BARE_VERSE_LABEL.test(trimmed)) return true
+  const ref = parseScriptureReference(trimmed)
   return ref !== null && ref.verse !== null
 }
 

@@ -3,34 +3,35 @@
 // (falling back to source for untranslated cells — Matecat-style draft export).
 // Inline subtitle markup (<i>, <b>, <font>) in the text is passed through
 // verbatim: SRT payload tags are content, not formatting to strip.
+//
+// AQU-2645: the body rules themselves now live in `export/subtitle-serialize.ts`,
+// shared with the sync-worker's round-trip export so an SRT pulled through the
+// Agent API is the same file this writes. What stays here is resolving WHICH
+// cells become cues and what text each one carries — the part that needs the
+// app's cell views.
 import type { CellData } from "@/hooks/useCells"
 import { effectiveSourceText } from "@/lib/cell-text"
 import { isUserAddedLine } from "@/lib/timeline/user-lines"
+import { formatSrtTimestamp, serializeSrt, type SubtitleCue } from "@/lib/export/subtitle-serialize"
 import { sortedByTime } from "./subtitle-order"
-
-const pad = (n: number, w = 2): string => String(n).padStart(w, "0")
 
 /** Format seconds as an SRT timestamp (HH:MM:SS,mmm). */
 export function formatSrtTime(seconds: number): string {
-  const ms = Math.round(seconds * 1000)
-  return `${pad(Math.floor(ms / 3_600_000))}:${pad(Math.floor(ms / 60_000) % 60)}:${pad(
-    Math.floor(ms / 1000) % 60,
-  )},${pad(ms % 1000, 3)}`
+  return formatSrtTimestamp(seconds * 1000)
 }
 
 /** SRT export. Each timed cell becomes a numbered cue; cells without
  *  timecodes are skipped (same contract as exportVtt). */
 export function exportSrt(cells: CellData[]): Blob {
-  const cues: string[] = []
+  const cues: SubtitleCue[] = []
   for (const cell of sortedByTime(cells)) {
     if (cell.startTime == null || cell.endTime == null) continue
     const text = (cell.translated || effectiveSourceText(cell) || "").trim()
     // Same carve-out as the VTT exporter: a line someone added keeps its cue
     // even while it is still blank, because its timing is real work. Cue
-    // numbers stay sequential because they are taken from cues.length.
+    // numbers stay sequential because the serializer numbers the list.
     if (!text && !isUserAddedLine(cell)) continue
-    cues.push(`${cues.length + 1}\n${formatSrtTime(cell.startTime)} --> ${formatSrtTime(cell.endTime)}\n${text}`)
+    cues.push({ startMs: cell.startTime * 1000, endMs: cell.endTime * 1000, text })
   }
-  const body = cues.length ? `${cues.join("\n\n")}\n` : ""
-  return new Blob([body], { type: "application/x-subrip;charset=utf-8" })
+  return new Blob([serializeSrt(cues)], { type: "application/x-subrip;charset=utf-8" })
 }

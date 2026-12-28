@@ -4,7 +4,7 @@
 // catalog string dropped that weight and left the name indistinguishable from
 // the chrome around it.
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { act, render, screen } from "@testing-library/react"
 import { HistoryDrawer } from "./HistoryDrawer"
 import type { CellData } from "@/hooks/useCells"
 import type { CellHistoryEntry } from "@/lib/parsers/types"
@@ -68,4 +68,32 @@ describe("HistoryDrawer revision attribution", () => {
     // translator still controls where the name goes.
     expect(name.parentElement?.textContent).toContain("by ana")
   })
+})
+
+it("updates edit ages while open and switches to calendar labels at local midnight", () => {
+  vi.useFakeTimers()
+  try {
+    const edited = new Date(2026, 11, 9, 21, 32, 15)
+    vi.setSystemTime(edited)
+    mockHook.mockReturnValue({
+      history: [], isLoading: false, isError: false, failure: null, revalidate: vi.fn(),
+    })
+    render(<HistoryDrawer cell={makeCell([{ ...entry, timestamp: edited.toISOString() }])} onClose={vi.fn()} />)
+    const time = screen.getByText(/^Just now/)
+
+    const localClock = new Intl.DateTimeFormat("en", { timeStyle: "medium" }).format(edited)
+    expect(time.textContent).toContain(localClock)
+    act(() => vi.advanceTimersByTime(60_000))
+    expect(time).toHaveTextContent("1 minute ago")
+    for (let minute = 1; minute < 60; minute++) act(() => vi.advanceTimersByTime(60_000))
+    expect(time).toHaveTextContent("1 hour ago")
+    act(() => vi.advanceTimersByTime(3_600_000))
+    act(() => vi.advanceTimersByTime(3_600_000))
+    expect(time).toHaveTextContent("Yesterday")
+    act(() => vi.advanceTimersByTime(24 * 3_600_000))
+    expect(time).toHaveTextContent("Dec 9")
+    expect(time.textContent).toContain(localClock)
+  } finally {
+    vi.useRealTimers()
+  }
 })

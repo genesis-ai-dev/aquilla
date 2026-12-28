@@ -13,7 +13,7 @@
         "object-src": "'none'",
         "base-uri": "'self'",
         "frame-ancestors": "'none'",
-        "frame-src": "https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com"
+        "frame-src": "https://auth.ao.bot https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com"
       }
     }
   }

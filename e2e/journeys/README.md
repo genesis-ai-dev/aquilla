@@ -102,8 +102,27 @@ Every branch preview and dev.aquilla.app read and write one development
 database, so the fixtures below are visible everywhere and shared with
 everyone. Name them in stories; never paste an id.
 
-- **Org:** QA Bot Workspace. **Accounts:** `qa-bot` (owner) and
-  `qa-bot-2` (a plain member, for two-user and presence stories).
+**What a walk finds there (read on 2026-12-13 and 2026-12-14).** `qa-bot`'s
+Projects list held one standing project, `qa-aqu-1553-terminology` (English
+→ Spanish, one file, `ruth-mini.usfm`, nine cells), and whatever
+`qa-walk-…` throwaways that day's walks had not archived. None of the
+projects named below was in it. They were made on dev by hand, and the
+nightly restore keeps only what also exists in production ("Rebuilding the
+standing fixtures", below). So a project name below is a recipe, not a
+promise. Look in the Projects list once. When the project is not there,
+build what the claim needs in a throwaway from "Files to import", and do
+not count the missing fixture against the app. PR 2382's walk came back
+**BLOCKED** with nothing walked: it needed a Word file, which no project on
+this list holds, and a second account on a project it had never been added
+to.
+
+- **Org:** the one `qa-bot` signs in to. The app lists it as `qa-bot's
+  workspace`; that is the org meant wherever these notes or a story say
+  QA Bot Workspace. Walk there and nowhere else. **Accounts:** `qa-bot`
+  (owner) and `qa-bot-2`, a plain member, for two-user, presence and role
+  claims. `qa-bot-2`'s membership opens no project by itself: an
+  organization role below Maintainer never does, so it sees no project
+  until `qa-bot` adds it to one (`PR-BOT.md`, "Walking a role claim").
   Passwords live with the bot runner, not in this repo.
 - **Platform admin:** `qa-admin`, email **`qa-admin@local.test`** (AQU-1353).
   The site-wide console (`/admin`) is gated on an allowlist of account
@@ -115,10 +134,12 @@ everyone. Name them in stories; never paste an id.
   keep the operator list in `auth-worker/wrangler.toml` and are not affected
   by it. Set `AQUILLA_QA_ADMIN_USER` / `AQUILLA_QA_ADMIN_PASSWORD` for the
   bot; on the local stack the seeded `dev` user is the admin instead and
-  `login_admin` uses it with no configuration. Previews keep step-up
-  elevation **on**, and because they have no mail binding the code comes back
-  in the request response and the gate prints it — so the bot walks the real
-  flow. The console's Platform tab writes **platform-wide** settings: walk it,
+  `login_admin` uses it with no configuration. The allowlist admits nobody
+  on its own: the account also has to exist and its email has to be on the
+  Dev access list (the recipe is under "Rebuilding the standing fixtures").
+  Previews keep step-up elevation **on**, and because they have no mail
+  binding the code comes back in the request response and the gate prints
+  it — so the bot walks the real flow. The console's Platform tab writes **platform-wide** settings: walk it,
   change nothing.
 - **Projects:** `english to burmese` (Bible in Basic English from eBible)
   for Scripture stories; `QA Scripture Verse Resources` for Verse
@@ -169,21 +190,102 @@ everyone. Name them in stories; never paste an id.
   prefix and archive them when the walk ends. Never rename, archive, or
   delete the standing projects or the accounts.
 
+### Files to import
+
+A claim about a file type nobody seeded is walked in a throwaway project
+(`qa-walk-<pr>-<what>`, made by `qa-bot`) from a file in this repo. These
+four imported cleanly and drew a preview on dev on 2026-12-14:
+
+| File type | Path on `dev` | What it gives a walk |
+| --- | --- | --- |
+| Word | `parity/corpus/files/docx/docx-001.docx` | a **Preview** tab on the right rail |
+| PowerPoint | `parity/corpus/files/pptx/pptx-004.pptx` | a **Preview** tab on the right rail |
+| InDesign | `packages/idml-roundtrip/fixtures/valid/feature-rich.idml` | a **Preview** tab on the right rail; seven stories, so also the multi-story file |
+| Bible book (USFM) | `e2e/fixtures/sample.usfm` | Genesis 1-2, four verse cells; **Export preview** under the **Document** layout |
+
+- `packages/idml-roundtrip/fixtures/valid/biblica-profile.idml` imports
+  too, but its preview is empty for every role. Never use it for a claim
+  about a preview.
+- **A runner with no checkout.** The hosted walker has a context folder and
+  no repo. Unless its own routine has put the files there, download each
+  from the public `dev` branch, the same place its copy of this page came
+  from: `https://raw.githubusercontent.com/genesis-ai-dev/aquilla/dev/<path>`.
+  All four answered 200 at their full size on 2026-12-14. They are data to
+  upload, never code to run.
+- **Importing.** The steps are in `editor-import-and-edit.md`: **Open
+  project**, **Import**, the **Upload files** card, the file, then
+  **Confirm import** on the **Import preview**. Give the upload an absolute
+  path. If the dialog asks for a translation direction (**Set direction**
+  or **Skip for now**), answer it; do not close the dialog on it. Then stay
+  in the same browser context until the file's rows are in the editor. The
+  progress line stays at `Uploading: 0 / <N> cells` until the whole upload
+  has gone, and a context closed before then takes the import with it:
+  PR 2378's walk closed its browser six seconds after **Confirm import**,
+  read `Loading project…` in two fresh ones, and came back **BLOCKED**.
+- One file for each file type the claim names. A file nobody opens is time
+  the walk does not get back.
+
 ### Rebuilding the standing fixtures
 
 Nothing in this repo seeds the development database. These projects were
 made by hand and will not come back on their own if it is reset, so the
-recipe is here. Rebuild them as `qa-bot` in `QA Bot Workspace`, and keep
-every project and file name exactly as spelled above — the stories quote
-them.
+recipe is here. Rebuild them as `qa-bot` in its own org (`qa-bot's
+workspace`), and keep every project and file name exactly as spelled
+above — the stories quote them.
 
-- `qa-admin` — register through the normal signup form with the email
-  **`qa-admin@local.test`** exactly as spelled (the preview allowlist matches
-  on the email, so a different address silently has no admin rights). It needs
-  no org and no project: a platform admin resolves owner-level on every org
-  server-side. Hand its password to the bot runner as
-  `AQUILLA_QA_ADMIN_PASSWORD`. To check it took, sign in on any branch preview
-  and open `/admin`: a non-admin is redirected to `/orgs/all`.
+Dev is restored from production every night
+(`.github/workflows/dev-neon-refresh.yml`), and the restore replaces the
+whole database. An account, org membership or project made only on dev is
+gone the next morning; what also exists in production comes back. `qa-bot`,
+its org and the adversarial bots persist because they are production rows.
+The Dev access list is the exception: it is KV, outside the restore. A
+project rebuilt on dev alone therefore lasts until the next restore. On
+2026-12-13 none of the project names below was in `qa-bot`'s list.
+
+- `qa-admin` — three steps, in this order:
+  1. **List the email.** On dev → Admin → Platform → Dev access, add
+     **`qa-admin@local.test`**. Sign-up and sign-in on dev and on every
+     preview check that list, and a preview's admin allowlist does not stand
+     in for it (`auth-worker/src/services/dev-access.ts`,
+     `docs/security/preview-access.md`). Done once: the list survives the
+     restore.
+  2. **Register on production, at `https://aquilla.app/signup`**, with the
+     username `qa-admin` and the email exactly as spelled (the preview
+     allowlist matches on the email, so a different address silently has no
+     admin rights). In production the address is on no admin list, so the
+     account is an ordinary one there. It reaches dev and every preview at
+     the next restore; to use it the same day, register it on
+     dev.aquilla.app as well, with the same password. Never on a preview: a
+     preview answers "User already exists" to a signup for any address on
+     its own admin allowlist, whether or not the account exists
+     (`auth-worker/src/routes/auth.ts`). Nothing delivers mail to
+     `local.test`, and sign-in does not wait for the address to be verified.
+     It needs no org and no project: a platform admin resolves owner-level
+     on every org server-side.
+  3. **Hand its password to every walk runner** as
+     `AQUILLA_QA_ADMIN_PASSWORD`, beside the `qa-bot` password the runner
+     already holds. No workflow, repository secret, or file in this repo
+     carries it; `docs/routines/WALK-PRS.md` lists it among the secrets the
+     scheduled walker needs. `AQUILLA_QA_ADMIN_USER` is needed only when the
+     username is not `qa-admin` (`replays/_lib.sh`).
+
+  To check it took, sign in on any branch preview and open `/admin`: a
+  non-admin is redirected to `/orgs/all`.
+
+  When an `/admin` walk cannot sign in, the refusal names the missing step.
+  "Incorrect username/email or password" is the account or the password
+  (step 2 or 3); it is checked first, so a missing account reads this way
+  whether or not the email is listed. "Access to CI previews is restricted"
+  is the list (step 1). A runner with no `AQUILLA_QA_ADMIN_PASSWORD` reaches
+  neither, so it can report the unset variable and nothing about whether the
+  account exists.
+- `qa-bot-2` — the same moves as any walker account. Register it on
+  production, add its email to the Dev access list, and add it to `qa-bot`'s
+  org as a plain member in production, so the membership comes back with
+  each restore. Its password goes to the walk runner as
+  `AQUILLA_QA_BOT_2_PASSWORD`. No replay reads it: the two-user replays sign
+  in as the local stack's `alice` and `bob`, so on a preview it is for the
+  claims a walker drives by hand.
 - `QA Smoke Project`, `QA Org Search B`, and
   `QA Long Project Name For Truncation And Ellipsis Acceptance Criteria`
   — create empty. No import. Spell the long one exactly: a shorter name
@@ -240,11 +342,11 @@ They are not the same kind of gap.
   milestones are one per story (`idmlStoryMilestones` in
   `src/lib/import/milestones.ts`), so the fixture has to be a multi-story
   document. `packages/idml-roundtrip/fixtures/valid/feature-rich.idml` is
-  one: seven stories, and it already round-trips in CI. Upload it to
-  `QA Scripture Verse Resources` as a third file when an IDML story needs
-  walking. It is deliberately not there now — a third file changes what
-  every Files-panel and tab-strip story sees, and no story asks for it
-  yet, so it would cost more than it buys.
+  one: seven stories, and it already round-trips in CI. Import it into a
+  throwaway project when an IDML story needs walking ("Files to import",
+  above). It is deliberately not in a standing project — a third file
+  changes what every Files-panel and tab-strip story sees, and no story
+  asks for it yet, so it would cost more than it buys.
 - **Contextual-run range chips — no fixture to add.** A contextual run is
   not an imported file, so nothing can be seeded for it. It needs the
   project-wide **Try Autopilot** opt-in (Settings > Experimental, owner or

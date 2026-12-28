@@ -16,6 +16,7 @@ const DOWNLOAD_STALL_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_BUNDLE_BYTES: u64 = 512 * 1024 * 1024;
 
 pub async fn fetch_manifest(url: &str) -> Result<Manifest, String> {
+    crate::install_default_tls_provider();
     let client = reqwest::Client::builder()
         .timeout(MANIFEST_TIMEOUT)
         .build()
@@ -40,6 +41,7 @@ pub async fn download_to_file(url: &str, dest: &Path, expected_size: u64) -> Res
     if expected_size > MAX_BUNDLE_BYTES {
         return Err(format!("manifest declares {expected_size} bytes; refusing to download"));
     }
+    crate::install_default_tls_provider();
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
         .build()

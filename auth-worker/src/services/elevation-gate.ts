@@ -20,7 +20,7 @@
 import type { Context } from "hono"
 import type { AuthHonoEnv } from "../middleware/auth"
 import { hasActiveElevation, isPlatformAdmin } from "../middleware/platform-admin"
-import { resolveGenuineProjectRole } from "./project-permissions"
+import { resolveGenuineProjectRole, resolveProjectRole } from "./project-permissions"
 import { getOrgMemberRole } from "./org-permissions"
 import type { AuthUser, RoleResolution } from "../types"
 
@@ -45,6 +45,50 @@ export async function projectElevationDenial(
     { error: `elevation required to ${action} with platform-admin access` },
     403,
   )
+}
+
+/**
+ * May the caller name THEMSELF as the target of a membership grant?
+ *
+ * Nobody may raise their own role, with one exception: a platform admin. Their
+ * power already reaches every org and project, so they could hand any other
+ * account any role; refusing their own account protected nothing and sent them
+ * to a second account to do the same thing with a murkier audit trail. Like
+ * the rest of that power it applies only while elevated (AQU-1322), whatever
+ * genuine role the admin also holds at the place:
+ *
+ *   "allowed"  a platform admin with an active elevation
+ *   "elevate"  a platform admin without one. Answer SELF_GRANT_ELEVATION_ERROR
+ *              (403) so the client raises the admin-code prompt.
+ *   "refused"  everyone else, as before
+ *
+ * Teams never asked this question: whoever may add members to a team may add
+ * themself. Removing your own access is a separate rule and is unchanged.
+ */
+export type SelfGrantRule = "allowed" | "elevate" | "refused"
+
+export const SELF_GRANT_ELEVATION_ERROR =
+  "elevation required to change your own access with platform-admin access"
+
+export async function selfGrantRule(c: Context<AuthHonoEnv>): Promise<SelfGrantRule> {
+  if (!(await isPlatformAdmin(c))) return "refused"
+  return (await hasActiveElevation(c)) ? "allowed" : "elevate"
+}
+
+/**
+ * The per-target refusal the org and project member routes return for a grant
+ * whose target is the caller, or null when {@link selfGrantRule} lets it
+ * through. `self_grant` keeps its original code, message and 400;
+ * `self_grant_elevation` is a 403 the client turns into the admin-code prompt.
+ */
+export type SelfGrantDenial = { code: "self_grant" | "self_grant_elevation"; message: string }
+
+export async function selfGrantDenial(c: Context<AuthHonoEnv>): Promise<SelfGrantDenial | null> {
+  const rule = await selfGrantRule(c)
+  if (rule === "allowed") return null
+  return rule === "elevate"
+    ? { code: "self_grant_elevation", message: SELF_GRANT_ELEVATION_ERROR }
+    : { code: "self_grant", message: "cannot grant role to self" }
 }
 
 /**
@@ -108,4 +152,24 @@ export async function orgLevelWithoutUnelevatedAdmin(
   if (!(await isPlatformAdmin(c))) return effectiveLevel
   if (await hasActiveElevation(c)) return effectiveLevel
   return getOrgMemberRole(c.env, orgId, user.id)
+}
+
+/**
+ * [Pen test 2026-12-08] The caller's role for a project-scoped WRITE: the live
+ * role, with platform-admin power removed unless this session is elevated.
+ *
+ * The agent-knowledge routes (agent-memory, scene-briefs, style-rules,
+ * agent-artifacts) resolved writes with bare `resolveProjectRole`, so an
+ * unelevated operator could approve a decision memory into another tenant's
+ * `translationInstructions` — the write OPS-62 closed on `PATCH /settings`.
+ * Reads keep using `resolveProjectRole`: viewing is not what needs elevation.
+ */
+export async function resolveProjectWriteRole(
+  c: Context<AuthHonoEnv>,
+  user: AuthUser,
+  projectId: string,
+): Promise<RoleResolution | null> {
+  const role = await resolveProjectRole(c.env, user, projectId)
+  if (!role) return null
+  return roleWithoutUnelevatedAdmin(c, user, projectId, role)
 }

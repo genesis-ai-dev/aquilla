@@ -15,6 +15,8 @@ import { OrgHome } from "./OrgHome"
 // the bug escaped at — the resolver's own cases live in
 // src/lib/navigation/all-orgs-landing.test.ts.
 
+vi.mock("@/hooks/usePlatformAdmin", () => ({ usePlatformAdmin: () => ({ isAdmin: false, loading: false }) }))
+
 const orgContext = vi.hoisted(() => ({
   activeOrg: null as { id: number; name: string } | null,
   activeOrgId: null as number | null,
@@ -100,6 +102,7 @@ function renderAllOrgs() {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks()
   orgContext.activeOrg = null
   orgContext.activeOrgId = null
   orgContext.isAllOrgs = false
@@ -134,7 +137,7 @@ describe("OrgHome — /orgs/all landing (AQU-864)", () => {
     expect(screen.queryByText(/your organization is ready/i)).not.toBeInTheDocument()
   })
 
-  it("routes a single-membership caller with no foreign grants to that org's home", () => {
+  it("routes a single-membership caller with no foreign grants to that org's home", async () => {
     orgContext.orgs = [{ id: 7, name: "Biblica ETT", role: { level: 700, name: "owner" } }]
     orgContext.accessibleProjects = [{ id: "p1", orgId: 7 }]
 
@@ -142,6 +145,9 @@ describe("OrgHome — /orgs/all landing (AQU-864)", () => {
 
     expect(screen.getByTestId("location")).toHaveTextContent("/orgs/7")
     expect(screen.getByText("ORG HOME")).toBeInTheDocument()
+    const { getPortfolioAggregates, getPortfolioPage } = await import("@/lib/frontier/portfolio")
+    expect(getPortfolioAggregates).not.toHaveBeenCalled()
+    expect(getPortfolioPage).not.toHaveBeenCalled()
   })
 
   it("keeps a single-membership caller on /orgs/all when they also have a foreign-org grant", async () => {

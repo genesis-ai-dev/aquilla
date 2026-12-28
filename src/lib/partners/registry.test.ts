@@ -13,6 +13,7 @@ import { describe, it, expect, vi } from "vitest"
 import type { IdmlFormatMetadataV2 } from "@aquilla/idml-roundtrip"
 import {
   integrationsFrom,
+  isBibleEditionProfileWith,
   isScriptureCellWith,
   normalizeIdmlTargetHtmlWith,
   partnerIdForImportedFileWith,
@@ -97,6 +98,27 @@ describe("partner registry — scripture cells", () => {
     ]
     expect(isScriptureCellWith(integrations, "verse")).toBe(true)
     expect(isScriptureCellWith(integrations, "note")).toBe(false)
+  })
+})
+
+// AQU-2497 (review, Nov 9): a partner's Bible edition is a scripture book for
+// the media view's starting layout and the chat's "Summarize book".
+describe("partner registry — Bible editions", () => {
+  it("names no Bible edition when no partner is present", () => {
+    expect(isBibleEditionProfileWith([], "builtin:biblica-study-notes")).toBe(false)
+  })
+
+  it("is true only for a profile a present partner lists as a Bible edition", () => {
+    const integrations = [fake("biblica", {
+      importProfileIds: ["builtin:biblica-study-notes", "builtin:biblica-ebl"],
+      bibleEditionProfileIds: ["builtin:biblica-study-notes"],
+    })]
+    expect(isBibleEditionProfileWith(integrations, "builtin:biblica-study-notes")).toBe(true)
+    expect(isBibleEditionProfileWith(integrations, " builtin:biblica-study-notes ")).toBe(true)
+    expect(isBibleEditionProfileWith(integrations, "builtin:biblica-ebl")).toBe(false)
+    expect(isBibleEditionProfileWith(integrations, "builtin:idml-roundtrip")).toBe(false)
+    expect(isBibleEditionProfileWith(integrations, undefined)).toBe(false)
+    expect(isBibleEditionProfileWith(integrations, "")).toBe(false)
   })
 })
 

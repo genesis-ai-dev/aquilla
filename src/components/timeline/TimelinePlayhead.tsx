@@ -17,6 +17,14 @@ export interface TimelinePlayheadProps {
   playing?: boolean
   /** Playback speed multiplier for interpolation (default 1). */
   rate?: number
+  /** Where the transport's clock is this very frame, when it can say (null
+   *  otherwise). Read on every frame while playing, so the head follows the
+   *  sound itself rather than guessing between `currentSec`'s ticks. */
+  liveSec?: () => number | null
+  /** Sam, Nov 27: the second the canvas's left edge stands for (with Split
+   *  into milestones on, the open milestone's start on the film's clock).
+   *  0: the file's start, as always. */
+  originSec?: number
 }
 
 /** Smooth-playback round: how far past the last clock anchor the rAF may
@@ -93,14 +101,39 @@ export function followFrame(
   return { sec: Math.max(prev.sec, pulled), at: now }
 }
 
-export function TimelinePlayhead({ currentSec, pxPerSec, playing = false, rate = 1 }: TimelinePlayheadProps) {
+/** A live reading further than this from where the ticks put the clock is
+ *  not trusted (a clock that has just changed hands): the ticks lead. */
+export const LIVE_TRUST_SEC = 1
+
+/**
+ * One frame of the head while playing, given the transport's live reading
+ * when it has one. Pure; exported for tests. A live reading is the clock as
+ * of this frame, so the head closes on it with nothing to guess; without one
+ * (or one far from the ticks) it extrapolates from the last tick as before.
+ */
+export function playingFrame(
+  prev: FollowedHead,
+  clock: { sec: number; at: number },
+  live: number | null,
+  now: number,
+  rate: number,
+): FollowedHead {
+  if (live != null && Number.isFinite(live) && Math.abs(live - interpolatedSec(clock.sec, clock.at, now, rate)) < LIVE_TRUST_SEC) {
+    return followFrame(prev, live, now, now, rate)
+  }
+  return followFrame(prev, clock.sec, clock.at, now, rate)
+}
+
+export function TimelinePlayhead({ currentSec, pxPerSec, playing = false, rate = 1, liveSec, originSec = 0 }: TimelinePlayheadProps) {
   const elRef = useRef<HTMLDivElement>(null)
   /** What the head last painted. The rAF owns it while playing. */
   const headRef = useRef<FollowedHead | null>(null)
   /** The clock's latest second, and when it reached this component. */
   const clockRef = useRef({ sec: currentSec, at: 0 })
   const pxPerSecRef = useRef(pxPerSec)
+  const originRef = useRef(originSec)
   const rateRef = useRef(rate)
+  const liveRef = useRef(liveSec)
 
   // While playing, a render draws where the head IS, not where the tick
   // says: the loop is easing toward the tick, and a commit that jumped there
@@ -110,10 +143,19 @@ export function TimelinePlayhead({ currentSec, pxPerSec, playing = false, rate =
 
   useLayoutEffect(() => {
     pxPerSecRef.current = pxPerSec
+    originRef.current = originSec
     rateRef.current = rate
+    liveRef.current = liveSec
     const now = performance.now()
     if (clockRef.current.sec !== currentSec || clockRef.current.at === 0) clockRef.current = { sec: currentSec, at: now }
     headRef.current = { sec: drawnSec, at: headRef.current?.at ?? now }
+    // AQU-2253 (browser pass, Nov 11): and paint it. The rAF writes `left`
+    // behind React's back, so a render whose `left` React thinks unchanged (a
+    // spinner over a clock whose second has not moved) wrote nothing: the head
+    // stayed where the rAF ran it on to while `headRef` went back to the
+    // clock, and playback then drew it backward from there.
+    const el = elRef.current
+    if (el) el.style.left = `${secToPx(drawnSec - originRef.current, pxPerSec)}px`
   })
 
   useEffect(() => {
@@ -124,9 +166,9 @@ export function TimelinePlayhead({ currentSec, pxPerSec, playing = false, rate =
     const step = (frameAt: number) => {
       const prev = headRef.current ?? { sec: clockRef.current.sec, at: frameAt }
       const clock = clockRef.current
-      const next = followFrame({ sec: prev.sec, at: Math.min(prev.at, frameAt) }, clock.sec, clock.at, frameAt, rateRef.current)
+      const next = playingFrame({ sec: prev.sec, at: Math.min(prev.at, frameAt) }, clock, liveRef.current?.() ?? null, frameAt, rateRef.current)
       headRef.current = next
-      el.style.left = `${secToPx(next.sec, pxPerSecRef.current)}px`
+      el.style.left = `${secToPx(next.sec - originRef.current, pxPerSecRef.current)}px`
       raf = requestAnimationFrame(step)
     }
     // Playback starts from here and now: a clock or a head stamped before a
@@ -143,7 +185,7 @@ export function TimelinePlayhead({ currentSec, pxPerSec, playing = false, rate =
       ref={elRef}
       data-testid="tl-playhead"
       className="pointer-events-none absolute inset-y-0 z-20 w-px bg-red-500"
-      style={{ left: `${secToPx(drawnSec, pxPerSec)}px` }}
+      style={{ left: `${secToPx(drawnSec - originSec, pxPerSec)}px` }}
     >
       <span className="absolute -left-[5px] -top-px h-0 w-0 border-[5px] border-transparent border-t-red-500 motion-safe:animate-pulse" />
     </div>

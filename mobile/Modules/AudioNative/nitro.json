@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "audionative"
+  ],
+  "apple": {
+    "moduleName": "AudioNative"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "audionative"
+    ],
+    "cxxLibName": "AudioNative"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

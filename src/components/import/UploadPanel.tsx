@@ -221,6 +221,10 @@ export function UploadPanel({ variant = "upload", projectId, username, sourceLan
               onIdmlProgress: (progress) => {
                 setPhase(idmlParsePhase(file.name, progress))
               },
+              // AQU-2838: a long PDF on a slow device shows it is moving
+              onPdfProgress: (page, pages) => {
+                setPhase(t("importExport.upload.readingPdfPage", { fileName: file.name, page, pages }))
+              },
               excludeFrontMatter,
             })
             preparedByFile.set(file, prepared)

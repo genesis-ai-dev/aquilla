@@ -1,5 +1,6 @@
 // Shared types for the changeset engine.
 
+import type { KnowledgeDocType } from '../../../db/shared/knowledge'
 import type { IdentityTransport } from './identity-bridge'
 import type { TextDirection } from '../../../db/shared/text-direction'
 import type { EventsRouteEnv } from '../events/route'
@@ -54,10 +55,12 @@ export interface ChangesetWarning {
      *  events that DID land; the changeset is still `committing`, so retrying
      *  the commit resumes from there without duplicating them. */
     | 'apply_incomplete'
-    /** AQU-2425: the write lands, and reaches no AI prompt. Today the only
-     *  case is a translation-brief write on a project whose saved
+    /** The write lands and changes nothing that matters. Two cases:
+     *  AQU-2425, a translation-brief write on a project whose saved
      *  `translationInstructions` already decide every prompt — the brief
-     *  document changes, the AI does not. See `brief-inert-warning.ts`. */
+     *  document changes, the AI does not (`brief-inert-warning.ts`); and
+     *  AQU-2642, an orthography-exception plan whose every word is already in
+     *  the state it asks for, which a merge reports rather than refuses. */
     | 'inert_write'
   fileId: string
   cellId: string
@@ -80,6 +83,7 @@ export type ReceiptOnlyCommandKind =
   | 'CreateOrg'
   | 'UpdateProjectSettings'
   | 'PatchSettings'
+  | 'PatchOrthographyExceptions'
   | 'SetBrief'
   | 'RegenerateBriefSummary'
   | 'AddOrgMember'
@@ -160,7 +164,12 @@ export interface ChangesetSummary {
    *  AddNote): the command kind, so the human on /approve/:id sees WHICH
    *  lifecycle op they're approving instead of an empty "No changes
    *  summarized." box (design §2 / blind-approval fix). */
-  command?: ReceiptOnlyCommandKind | 'AddExample' | 'AddDecision' | 'RetireExample' | 'AddNote' | 'ReviewStyleRules'
+  command?: ReceiptOnlyCommandKind | 'AddExample' | 'AddDecision' | 'RetireExample' | 'AddNote' | 'ReviewStyleRules' | 'AddKnowledgeDocument'
+  /** AddKnowledgeDocument (AQU-2968): flat strings, which the approval page
+   *  lists as they are. */
+  documentTitle?: string
+  documentType?: string
+  uploadedFile?: string
   /** AQU-1228 memory commands: the memory path being written or retired, plus
    *  a one-line preview, so the human on /approve/:id sees the actual effect. */
   memoryWrites?: { path: string; action: 'add' | 'retire'; preview: string }[]
@@ -180,9 +189,13 @@ export interface ChangesetSummary {
   previousProjectName?: string
   /** CreateProject: the definitive new project id. */
   newProjectId?: string
-  /** CreateProject: the target org id as a string, or 'personal' for org-less.
-   *  Org-membership commands: the target org's name + id, for the approval page. */
+  /** CreateProject and org-membership commands: the target org's NAME, or
+   *  'personal' for an org-less project. Never the id — people approving a
+   *  change should not have to read ids. */
   targetOrg?: string
+  /** The target org's id, kept apart from targetOrg so the approval page can
+   *  show it on closer inspection (hover) to tell same-named orgs apart. */
+  targetOrgId?: string
   /** AQU-1235: the username being added / changed / removed. */
   orgMemberUsername?: string
   /** AQU-1235: the org role the member is being moved TO, as a role name. */
@@ -303,6 +316,9 @@ export interface StructurePlan {
  *  shape stays clean and the digest (over commands + preconditions) is
  *  unaffected. */
 export interface PlannedEventIds {
+  /** AddKnowledgeDocument (receipt-only): the document's id, so a retried commit
+   *  finds the document the first attempt stored. */
+  knowledgeDoc?: { docId: string }
   /** SetTranslation: minted target.cell.commit event id per target cell — one
    *  per resolved precondition. Stored as a list (not a cellKey-keyed object):
    *  cellKey's NUL separator is not a legal jsonb object key. `laneId` is the
@@ -367,8 +383,9 @@ export interface PlannedEventIds {
   /** AQU-1185 Membership: the resolved target user id per command, in command
    *  order. Pinned at prepare so the commit writes the PERSON the human
    *  approved — a username that has since been reassigned to another account
-   *  is drift (plan_stale), not a target. */
-  membership?: { username: string; userId: string }[]
+   *  is drift (plan_stale), not a target. `userId` is null for someone approved
+   *  as an emailed invite (AQU-2966); `username` is then their address. */
+  membership?: { username: string; userId: string | null }[]
   /** LinkMedia: one entry per attach command — the target (fileId, cellId), the
    *  audio artifact id, and the minted cell.audio.attach + cell.audio.select
    *  event ids. A crash-and-retry re-posts these IDENTICAL ids, so the /events
@@ -495,12 +512,17 @@ export interface LinkMediaReceiptEntry {
  *  credential id, and this says exactly what that credential did to whom. */
 export interface MembershipReceiptEntry {
   kind: 'InviteMember' | 'SetRole' | 'RemoveMember'
-  userId: string
+  /** null for an emailed invite: there is no member yet. */
+  userId: string | null
+  /** The person's username, or their address for an emailed invite. */
   username: string
   /** The role granted (absent for RemoveMember). */
   role?: number
   /** The target's direct role before the write; null when they had no row. */
   previousRole: number | null
+  /** AQU-2966: present when the person was sent an invite instead of being
+   *  added. `emailed` is false when the invite exists but its email did not go out. */
+  invite?: { status: 'pending'; emailed: boolean; expiresAt: string | null }
 }
 
 /** W2-A receipt for the receipt-only project-lifecycle commands (spec §2 D8).
@@ -533,6 +555,19 @@ export interface ReceiptOnlyReceipt {
   previousRole?: number
   /** AQU-1235: the org role written (absent for a removal). */
   role?: number
+  /** PatchOrthographyExceptions (AQU-2642): what the merge did to the lane's
+   *  exception list, and the per-word outcome. A word whose state already held
+   *  is reported as such rather than counted as a change — the ops are merged
+   *  into the then-current list, so "already approved" is a normal answer. */
+  orthographyExceptions?: {
+    added: number
+    approved: number
+    removed: number
+    unchanged: number
+    /** Length of the list after the merge. */
+    total: number
+    words: { word: string; action: 'add' | 'remove'; effect: string }[]
+  }
   /** RegenerateBriefSummary (AQU-1282): length of the rendered L1 summary. */
   briefSummaryChars?: number
   /** RegenerateBriefSummary (AQU-1282): the model that rendered it. */
@@ -641,6 +676,18 @@ export interface StyleRuleReviewReceipt {
   }[]
 }
 
+/** AQU-2968 receipt for AddKnowledgeDocument. Receipt-only. `indexStatus` is
+ *  normally `pending`: indexing starts when the document is stored and runs on. */
+export interface KnowledgeDocReceipt {
+  credentialId: string
+  channel: ProvenanceChannel
+  changesetId: string
+  command: 'AddKnowledgeDocument'
+  appliedAt: string
+  projectId: string
+  document: { id: string; name: string; type: KnowledgeDocType; indexStatus: string; textTruncated?: true }
+}
+
 /** The full stored plan, as persisted in `changesets`. */
 export interface StoredChangeset {
   id: string
@@ -671,7 +718,7 @@ export interface StoredChangeset {
    *  landed — commit falls back to minting for backward compat. */
   plannedIds: PlannedEventIds | null
   digest: string
-  receipt: ChangesetReceipt | ReceiptOnlyReceipt | MemoryWriteReceipt | StyleRuleReviewReceipt | null
+  receipt: ChangesetReceipt | ReceiptOnlyReceipt | MemoryWriteReceipt | StyleRuleReviewReceipt | KnowledgeDocReceipt | null
   confirmationId: string | null
   createdAt: string
   expiresAt: string

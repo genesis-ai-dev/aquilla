@@ -43,6 +43,11 @@ export const SEED_TABLES: SeedTable[] = [
   { name: "project_members", by: { col: "project_id", set: "project" }, pk: ["project_id", "user_id"] },
   { name: "group_project_grants", by: { col: "project_id", set: "project" }, pk: ["group_id", "project_id"] },
   { name: "project_settings", by: { col: "project_id", set: "project" }, pk: ["project_id"] },
+  // AQU-2940: the voice library and the per-line voice data left the settings
+  // document for rows (0226). Without them a seeded project that has moved
+  // comes across with no voices and no cast.
+  { name: "project_tts_voices", by: { col: "project_id", set: "project" }, pk: ["project_id", "voice_id"] },
+  { name: "project_tts_entries", by: { col: "project_id", set: "project" }, pk: ["project_id", "map", "lane_tag", "entry_key"] },
   // AQU-1953: lanes must exist before any content row that points at one.
   // project_member_lane_roles is the lane read/write wall's grant table
   // (AQU-1389 / AQU-1415): without it a seeded member below Maintainer sees

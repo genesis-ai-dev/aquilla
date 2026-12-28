@@ -18,8 +18,22 @@
 // build has to fall back to the default rather than select a format that is no
 // longer offered, or open a section that no longer renders.
 
+import { audioFormatById } from "@/lib/export/audio-format/formats"
+import { EPISODE_LAYOUTS, type EpisodeLayout } from "@/lib/export/episode-overrun"
+
 const STORAGE_KEY = "aq.exportdlg.v1"
 const MAX_ENTRIES = 50
+
+/**
+ * Entries saved before this number existed have an `episodeLayout` nobody may
+ * have picked. For one day (releases 2026.12.04.01 to 2026.12.05.01)
+ * "no-overlap" was the default, and the dialog saves every setting whenever it
+ * is open, so opening it once stored "no-overlap". Changing the default to
+ * "timed" did not reach those people: their full episodes kept moving lines off
+ * their cues while the per-character files stayed right. The layout in an
+ * older entry is therefore ignored once; the other settings are kept.
+ */
+const ENTRY_REV = 2
 
 /** Which of the three sections is open. `null` is all-collapsed, which is what
  *  a first-ever open looks like. */
@@ -31,7 +45,7 @@ export type SubtitleTarget = "subtitle" | "audio"
 
 export interface ExportDialogMemory {
   section: ExportSection | null
-  audioMode: "audio-by-character" | "audio-by-line" | "audio-chapter"
+  audioMode: "audio-by-character" | "audio-episode" | "audio-by-line" | "audio-chapter"
   subtitleTarget: SubtitleTarget
   /** The chosen format inside the third section. */
   foldFormat: string | null
@@ -43,6 +57,16 @@ export interface ExportDialogMemory {
   /** AQU-1575: Audio by line copies the stored files, or writes every take
    *  as 16-bit / 48 kHz / mono WAV. */
   lineAudioFormat: "original" | "wav"
+  /** Sam, question 93: an audio export's mono loudness — as heard, or as a
+   *  single-channel meter reads it (export/mono-loudness.ts). */
+  monoLoudness: "heard" | "meter"
+  /** AQU-2811: the full episode keeps lines from overlapping (a long take
+   *  pushes the next line later) or keeps every line at its own time. */
+  episodeLayout: EpisodeLayout
+  /** AQU-2489 (Sam, Nov 9): the file format of the joined audio exports (Full
+   *  episode, By character, By chapter), a format module id. Checked against
+   *  what this browser can write where it is shown (AudioFormatOption). */
+  audioFormat: string
 }
 
 export const DEFAULT_EXPORT_MEMORY: ExportDialogMemory = {
@@ -55,22 +79,33 @@ export const DEFAULT_EXPORT_MEMORY: ExportDialogMemory = {
   includeSource: false,
   includeChapterHeadings: false,
   lineAudioFormat: "original",
+  monoLoudness: "heard",
+  // Every line at its own time. A dub that goes back under the picture has to
+  // land each line on its cue, and "no-overlap" moved lines silently — up to a
+  // second late after a run of long takes (Wendi, 2026-12-04: a line cued at
+  // 1:03.05 exported at 1:04.22). A voice-only dub opts into "no-overlap".
+  episodeLayout: "timed",
+  audioFormat: "wav-16-48k-mono",
 }
 
 interface Entry {
   userId: string
   projectId: string
   state: ExportDialogMemory
+  /** Missing on entries older than `ENTRY_REV`. */
+  rev?: number
 }
 
 const SECTIONS: readonly ExportSection[] = ["audio", "subtitle", "fold"]
 const AUDIO_MODES: readonly ExportDialogMemory["audioMode"][] = [
   "audio-by-character",
+  "audio-episode",
   "audio-by-line",
   "audio-chapter",
 ]
 const TARGETS: readonly SubtitleTarget[] = ["subtitle", "audio"]
 const LINE_AUDIO_FORMATS: readonly ExportDialogMemory["lineAudioFormat"][] = ["original", "wav"]
+const MONO_LOUDNESS: readonly ExportDialogMemory["monoLoudness"][] = ["heard", "meter"]
 
 const bool = (v: unknown, fallback: boolean): boolean =>
   typeof v === "boolean" ? v : fallback
@@ -107,6 +142,13 @@ export function normalizeExportMemory(raw: unknown): ExportDialogMemory {
     includeSource: bool(v.includeSource, false),
     includeChapterHeadings: bool(v.includeChapterHeadings, false),
     lineAudioFormat: oneOf(v.lineAudioFormat, LINE_AUDIO_FORMATS, DEFAULT_EXPORT_MEMORY.lineAudioFormat),
+    monoLoudness: oneOf(v.monoLoudness, MONO_LOUDNESS, DEFAULT_EXPORT_MEMORY.monoLoudness),
+    episodeLayout: oneOf(v.episodeLayout, EPISODE_LAYOUTS, DEFAULT_EXPORT_MEMORY.episodeLayout),
+    // Only an id the format module knows; whether this browser can write it
+    // is the dialog's call (shownAudioFormat), and an M4A stays remembered.
+    audioFormat: typeof v.audioFormat === "string" && audioFormatById(v.audioFormat)
+      ? v.audioFormat
+      : DEFAULT_EXPORT_MEMORY.audioFormat,
   }
 }
 
@@ -135,7 +177,11 @@ function writeAll(entries: Entry[]): void {
  *  never returns a half-valid object — see `normalizeExportMemory`. */
 export function readExportMemory(userId: string, projectId: string): ExportDialogMemory {
   const found = readAll().find((e) => e.userId === userId && e.projectId === projectId)
-  return found ? normalizeExportMemory(found.state) : DEFAULT_EXPORT_MEMORY
+  if (!found) return DEFAULT_EXPORT_MEMORY
+  const state = normalizeExportMemory(found.state)
+  return found.rev === ENTRY_REV
+    ? state
+    : { ...state, episodeLayout: DEFAULT_EXPORT_MEMORY.episodeLayout }
 }
 
 /**
@@ -162,5 +208,5 @@ export function writeExportMemory(
 ): void {
   const entries = readAll()
   const filtered = entries.filter((e) => !(e.userId === userId && e.projectId === projectId))
-  writeAll([{ userId, projectId, state }, ...filtered].slice(0, MAX_ENTRIES))
+  writeAll([{ userId, projectId, state, rev: ENTRY_REV }, ...filtered].slice(0, MAX_ENTRIES))
 }

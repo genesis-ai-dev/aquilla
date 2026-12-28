@@ -99,14 +99,19 @@ describe("the Station's samples", () => {
     expect(peakOf(take.data)).toBe(1)
     const placed = placeSegments(segmentsOf("take", 3, []))
     const p = viewPeaks(placed, lookup, 0, 3, 3, 1)
-    expect(Array.from(p)).toEqual([0.5, 1, 0.25])
+    // Drawn at the level it plays against full scale with headroom (AQU-2664,
+    // evidence 72D/E/G): the loudest sample at 0 dBFS stops just short of the
+    // lane's edge (1 / 1.05), and the others keep their share of it.
+    expect(Array.from(p).map((v) => Math.round(v * 1000) / 1000)).toEqual([0.476, 0.952, 0.238])
   })
 
   it("the volume scales the whole waveform, past Start and End too (Sam, Nov 2)", () => {
     const placed = placeSegments(segmentsOf("take", 3, []))
     // Kept part 1–2 s, 6 dB down: every column halves, inside and outside it.
     const p = viewPeaks(placed, lookup, 0, 3, 3, 1, { trimA: 1, trimB: 2, fadeIn: 0, fadeOut: 0, gainDb: -6.0206 })
-    expect(Array.from(p).map((v) => Math.round(v * 1000) / 1000)).toEqual([0.25, 0.5, 0.125])
+    const flat = viewPeaks(placed, lookup, 0, 3, 3, 1)
+    expect(Array.from(p).map((v, i) => Math.round((v / flat[i]) * 1000) / 1000)).toEqual([0.5, 0.5, 0.5])
+    expect(Array.from(p).map((v) => Math.round(v * 1000) / 1000)).toEqual([0.238, 0.476, 0.119])
   })
 })
 
@@ -125,6 +130,15 @@ describe("the Station's times", () => {
     expect(parseStationTime("4,2")).toBe(4.2)
     expect(parseStationTime("abc")).toBeNull()
     expect(parseStationTime("1:75")).toBeNull()
+  })
+
+  it("reads milliseconds when zoomed in to them (q193), and still the hundredth forms", () => {
+    expect(parseStationTime("0:01.611", true)).toBe(1.611)
+    expect(parseStationTime("1.6114", true)).toBe(1.611)
+    expect(parseStationTime("0:01.61", true)).toBe(1.61)
+    expect(parseStationTime("1:02.35", true)).toBe(62.35)
+    expect(parseStationTime("0:01.611")).toBe(1.61)
+    expect(parseStationTime("1:75", true)).toBeNull()
   })
 
   it("the ruler's step follows the span, coarser for long recordings", () => {

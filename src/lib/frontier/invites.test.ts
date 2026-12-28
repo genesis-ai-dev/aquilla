@@ -23,6 +23,18 @@ afterEach(() => {
 })
 
 describe("invites client functions", () => {
+  // A cancel the server says removed nothing must not read as done: the People
+  // list would toast success and still show the invitation.
+  it("revokeOrgInvite fails when the server removed nothing, and succeeds otherwise", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(JSON.stringify({ ok: true, removed: false }), 200)))
+    await expect(revokeOrgInvite("jwt", 1, "ref")).rejects.toMatchObject({ status: 409 })
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(JSON.stringify({ ok: true, removed: true }), 200)))
+    await expect(revokeOrgInvite("jwt", 1, "ref")).resolves.toBeUndefined()
+    // An older server answers without the field.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(JSON.stringify({ ok: true }), 200)))
+    await expect(revokeOrgInvite("jwt", 1, "ref")).resolves.toBeUndefined()
+  })
+
   describe("elevation required", () => {
     it("getOrgInvites raises the step-up signal on an elevation 403", async () => {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(ELEVATION_BODY, 403)))

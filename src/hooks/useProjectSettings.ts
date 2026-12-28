@@ -10,21 +10,30 @@ import { resolveLanguageEditFloor } from "@/lib/sync/role-policy"
 import {
   fetchProjectSettingsResult,
   patchProjectSettings,
+  postProjectTtsOps,
   type PatchResult,
   type ProjectWideSettings,
   type ProjectSettingsResponse,
   type ProjectLaneView,
   type ProjectSettingsEditor,
+  type SourceTextTier,
   settingsEditorName,
 } from "@/lib/sync/project-settings"
 import { readOfflineProjectSettings, rememberProjectSettingsOffline, whenOfflineStoreOpen } from "@/lib/sync/project-resolve"
 import type { ProjectOrgPolicy, ProjectVisibilityFloors, VisibilityFloorView } from "@/lib/sync/project-org-policy"
 import { subscribeWindowRegainedFocus } from "@/lib/sync/window-focus-revalidate"
+import { noteProjectSettingsWrite } from "@/lib/sync/project-settings-write-signal"
+import {
+  readProjectSettingsShared,
+  sameProjectSettingsResponse,
+  type ProjectSettingsReadMode,
+} from "@/lib/sync/project-settings-shared-read"
 import { claimHydrationReport, retainProjectOpen } from "./project-settings-open"
 import { useDraftingSettingsUpload } from "./useDraftingSettingsUpload"
 import { registerSettingsAccessor } from "@/lib/history/settings-access"
 import type { CompletionSettings, ProjectRecord } from "@/lib/parsers/types"
 import type { MediaDefaults } from "../../db/shared/media-setting-defaults"
+import { MAX_TTS_OPS_PER_REQUEST, applyTtsOps, type TtsOp } from "../../db/shared/tts-ops"
 import { readSettingAt } from "@/lib/settings/setting-at"
 
 /** AQU-1768: one stable empty value, so an org with no media defaults never re-renders. */
@@ -263,6 +272,7 @@ export interface ProjectSettingsUpdatedDetail {
 
 /** Tell every other mounted settings consumer in this tab to re-read the row. */
 export function broadcastProjectSettingsUpdated(detail: ProjectSettingsUpdatedDetail): void {
+  noteProjectSettingsWrite(detail.projectId)
   if (typeof window === "undefined") return
   window.dispatchEvent(
     new CustomEvent<ProjectSettingsUpdatedDetail>(PROJECT_SETTINGS_UPDATED_EVENT, { detail }),
@@ -270,6 +280,23 @@ export function broadcastProjectSettingsUpdated(detail: ProjectSettingsUpdatedDe
 }
 
 let settingsInstanceSeq = 0
+
+interface PendingSettingsWrite {
+  id: number
+  partial: ProjectWideSettings
+  mergeKeys: readonly string[] | undefined
+}
+let pendingWriteSeq = 0
+
+/** `settings` with every unanswered write laid over it, oldest first. */
+export function withPendingWrites(
+  settings: ProjectWideSettings,
+  pending: readonly { partial: ProjectWideSettings; mergeKeys: readonly string[] | undefined }[],
+): ProjectWideSettings {
+  let out = settings
+  for (const write of pending) out = applySettingsPatch(out, write.partial, write.mergeKeys)
+  return out
+}
 
 export type CannotEditReason = "offline" | "role" | null
 
@@ -339,6 +366,11 @@ export interface UseProjectSettings {
    * first response that carries them.
    */
   orgMediaDefaults: MediaDefaults
+  /**
+   * AQU-2647: the org's source-text floor. Null when the org set none, or
+   * before the first response that carries it; then the floor is Maintainer.
+   */
+  orgSourceTextFloor: SourceTextTier | null
   /** AQU-2342: the legacy agent brief text from the same response ("" when
    *  none, or once the project stored its own instructions). */
   legacyProjectBriefText: string
@@ -424,6 +456,14 @@ export interface PatchOptions {
   /** Keys whose object value is merged into the server's object (one field
    *  of the drafting settings) rather than replacing it. */
   mergeKeys?: string[]
+  /**
+   * AQU-2940: for a patch of `ttsSettings` alone, the edit as ops ("put this
+   * voice", "cast this line"). They are sent instead of the whole value, so
+   * the server writes only what the edit names. The patch's own value is
+   * still what is shown while the write is on its way, and it is what gets
+   * saved, whole, when the server cannot take ops.
+   */
+  ttsOps?: readonly TtsOp[]
 }
 
 export interface SettingExpectation {
@@ -443,6 +483,67 @@ export function unmetExpectation(
     if (!sameSettingValue(readSettingAt(settings, e.key, e.field), e.value)) return e
   }
   return null
+}
+
+/**
+ * AQU-2940: send one voice or cast edit as ops, and work out the settings row
+ * the server now holds without reading it back.
+ *
+ * `held` is the row this client last saw. Each accepted request reports the
+ * version it left; when that is the one after `held`, nobody else wrote in
+ * between and applying the same ops to `held` gives the server's row. When it
+ * is not, the row is read once. That read is the only time a voice edit costs
+ * more than its own ops.
+ *
+ * Null when the server cannot take ops at all: the caller saves the whole
+ * value, as every client did before.
+ */
+async function sendTtsOps(
+  jwt: string,
+  projectId: string,
+  ops: readonly TtsOp[],
+  held: ProjectSettingsResponse | null,
+  partial: ProjectWideSettings,
+): Promise<PatchResult | null> {
+  let row = held
+  let inStep = held != null
+  let version = held?.version ?? 0
+  for (let at = 0; at < ops.length; at += MAX_TTS_OPS_PER_REQUEST) {
+    const chunk = ops.slice(at, at + MAX_TTS_OPS_PER_REQUEST)
+    const res = await postProjectTtsOps(jwt, projectId, chunk)
+    if (res.kind === "unsupported") {
+      if (at === 0) return null
+      return { kind: "error", status: 501, message: "voice edits were only partly saved" }
+    }
+    if (res.kind !== "ok") return res
+    if (row && inStep && res.version === row.version + (res.changed ? 1 : 0)) {
+      row = {
+        ...row,
+        version: res.version,
+        settings: {
+          ...row.settings,
+          ttsSettings: applyTtsOps(row.settings.ttsSettings, chunk) as ProjectWideSettings["ttsSettings"],
+        },
+      }
+    } else {
+      inStep = false
+    }
+    version = res.version
+  }
+  if (row && inStep) return { kind: "ok", value: row }
+  const probe = await fetchProjectSettingsResult(jwt, projectId)
+  if (probe.ok && probe.value) return { kind: "ok", value: probe.value }
+  // The write is stored; only the read-back failed. Show the value that was
+  // saved. The next focus or reconnect read brings the rest of the row.
+  return {
+    kind: "ok",
+    value: {
+      version,
+      updatedAt: held?.updatedAt ?? new Date().toISOString(),
+      updatedBy: held?.updatedBy ?? null,
+      settings: { ...(held?.settings ?? {}), ...partial },
+    },
+  }
 }
 
 /** `partial` laid over `base`, merging the objects under `mergeKeys`. */
@@ -577,6 +678,18 @@ export function useProjectSettings(
   options?: UseProjectSettingsOptions,
 ): UseProjectSettings {
   const analytics = useAccountAnalytics()
+  // AQU-2654: the analytics scope is a new object every time the account's
+  // analytics generation moves, and it moves on every return to the tab
+  // (suspended while hidden, re-verified on return). As a dependency of
+  // `refresh` it gave `refresh` a new identity each time, which re-ran the
+  // hydration effect below and re-sent the settings GET, once per generation
+  // bump per mounted instance: 8 to 13 GETs for one return. Callbacks read the
+  // scope through this ref when they START, so a response that outlives an
+  // account switch is still dropped by the scope it started under.
+  const analyticsRef = useRef(analytics)
+  useEffect(() => {
+    analyticsRef.current = analytics
+  }, [analytics])
   const termbaseEditMinRole = options?.termbaseEditMinRole
   const languageEditMinRole = options?.languageEditMinRole
   const { session } = useFrontierSession()
@@ -588,6 +701,11 @@ export function useProjectSettings(
   const [local, setLocal] = useState<ProjectWideSettings>({})
   const [hasFetched, setHasFetched] = useState(false)
   const [conflict, setConflict] = useState(false)
+  // Writes that have been asked for and not yet answered, oldest first. They
+  // are laid over whatever was last read, so a change shows the moment it is
+  // made and keeps showing until its own answer arrives: a read that started
+  // before the write and lands during it cannot put the old value back.
+  const [pendingWrites, setPendingWrites] = useState<readonly PendingSettingsWrite[]>([])
   const dismissConflict = useCallback(() => setConflict(false), [])
 
   // aliveRef tracks component liveness for long-running callbacks that start
@@ -647,6 +765,7 @@ export function useProjectSettings(
   const [visibilityFloors, setVisibilityFloors] = useState<ProjectVisibilityFloors | null>(null)
   const [importFloor, setImportFloor] = useState<VisibilityFloorView | null>(null)
   const [orgMediaDefaults, setOrgMediaDefaults] = useState<MediaDefaults>(EMPTY_MEDIA_DEFAULTS)
+  const [orgSourceTextFloor, setOrgSourceTextFloor] = useState<SourceTextTier | null>(null)
   const [legacyProjectBriefText, setLegacyProjectBriefText] = useState("")
   const [lanes, setLanes] = useState<ProjectLaneView[] | null>(null)
   const writeServer = useCallback((next: ProjectSettingsResponse | null) => {
@@ -661,6 +780,7 @@ export function useProjectSettings(
     if (next?.visibilityFloors !== undefined) setVisibilityFloors(next.visibilityFloors)
     if (next?.importFloor !== undefined) setImportFloor(next.importFloor)
     if (next?.orgMediaDefaults !== undefined) setOrgMediaDefaults(next.orgMediaDefaults)
+    if (next?.orgSourceTextFloor !== undefined) setOrgSourceTextFloor(next.orgSourceTextFloor)
     if (next?.legacyProjectBriefText !== undefined) setLegacyProjectBriefText(next.legacyProjectBriefText)
     if (next?.lanes !== undefined) setLanes(next.lanes)
   }, [])
@@ -691,6 +811,10 @@ export function useProjectSettings(
   // Keep one request per mounted consumer in flight and let every caller await
   // the same result instead of stacking identical GETs.
   const refreshInFlightRef = useRef<Promise<ProjectSettingsResponse | null> | null>(null)
+  // Which (identity, project) the snapshot in `serverRef` was read for, once a
+  // server answer has been applied. The hook keeps its state across a change
+  // of `projectId`, so "already holds this answer" is only true per key.
+  const appliedReadKeyRef = useRef<string | null>(null)
   // Desktop, server unreachable: hydrate from the downloaded project's last
   // settings response so the editor gets its lane rows and allows edits. Never
   // marks hasFetched — anything that fails closed on it stays closed.
@@ -706,16 +830,21 @@ export function useProjectSettings(
     if (cached && aliveRef.current && !serverRef.current) writeServer(cached)
   }, [projectId, jwt, writeServer])
 
-  const refresh = useCallback(async (): Promise<ProjectSettingsResponse | null> => {
+  // AQU-2654: the read itself is shared by every mounted instance; the modes
+  // and what each may be answered with are in project-settings-shared-read.ts.
+  const read = useCallback(async (mode: ProjectSettingsReadMode): Promise<ProjectSettingsResponse | null> => {
     if (!projectId || !jwt) return null
     if (!isOnlineRef.current) {
       void hydrateFromOfflineCopy()
       return null
     }
-    if (refreshInFlightRef.current) return refreshInFlightRef.current
+    // A read that follows a write must not be answered by this instance's own
+    // older request: that one may hold the row from before the write.
+    if (mode !== "afterWrite" && refreshInFlightRef.current) return refreshInFlightRef.current
 
+    const analyticsAtStart = analyticsRef.current
     const request = (async (): Promise<ProjectSettingsResponse | null> => {
-      const out = await fetchProjectSettingsResult(jwt, projectId)
+      const out = await readProjectSettingsShared(jwt, projectId, mode)
       // Guard against post-unmount state updates. aliveRef is only set false on
       // final unmount; explicit refresh() calls from still-mounted consumers
       // should always land (aliveRef.current will be true for them).
@@ -730,11 +859,26 @@ export function useProjectSettings(
         return null
       }
       const got = out.value
+      // A revalidation that returns what this instance already applied changes
+      // nothing: no state is set (an equal-by-content new object would re-render
+      // every consumer), and the IDB mirror below already holds these values.
+      const readKey = `${jwt}\n${projectId}`
+      if (appliedReadKeyRef.current === readKey && sameProjectSettingsResponse(serverRef.current, got)) {
+        return serverRef.current
+      }
+      // An answer older than the row this instance already holds (a read that
+      // started before a write and landed after it) would put the old values
+      // back until the next read. The version only ever counts up.
+      const held = serverRef.current
+      if (appliedReadKeyRef.current === readKey && got && held && got.version < held.version) {
+        return held
+      }
       writeServerConfirmed(got)
+      appliedReadKeyRef.current = readKey
       setHasFetched(true)
       const withinMs = got ? claimHydrationReport(projectId) : null
       if (got && withinMs !== null) {
-        analytics.capture("project settings hydrated", {
+        analyticsAtStart.capture("project settings hydrated", {
           project_id: projectId,
           within_ms: withinMs,
           has_server_row: got.version > 0,
@@ -815,7 +959,12 @@ export function useProjectSettings(
     } finally {
       if (refreshInFlightRef.current === request) refreshInFlightRef.current = null
     }
-  }, [projectId, jwt, hydrateFromOfflineCopy, writeServerConfirmed, analytics])
+  }, [projectId, jwt, hydrateFromOfflineCopy, writeServerConfirmed])
+
+  // What callers get: a read that follows something they know changed.
+  const refresh = useCallback(() => read("afterWrite"), [read])
+  const hydrate = useCallback(() => read("mount"), [read])
+  const revalidate = useCallback(() => read("revalidate"), [read])
 
   // AQU-1816: what a writer that bypasses `patch` calls instead of a bare
   // `refresh()`. The broadcast reaches the sibling instances (and the overview's
@@ -850,7 +999,7 @@ export function useProjectSettings(
     // runs the cleanup on the first mount.
     aliveRef.current = true
 
-    void refresh()
+    void hydrate()
     void getProject(projectId)
       .then((rec) => {
         if (!alive) return
@@ -865,7 +1014,7 @@ export function useProjectSettings(
     return () => {
       alive = false
     }
-  }, [projectId, refresh])
+  }, [projectId, hydrate])
 
   // Re-fetch only when transitioning offline -> online. Calling refresh on an
   // initially-online mount duplicates the parallel initial request above.
@@ -873,8 +1022,8 @@ export function useProjectSettings(
   useEffect(() => {
     const wasOnline = previousOnlineRef.current
     previousOnlineRef.current = isOnline
-    if (!wasOnline && isOnline && projectId && jwt) void refresh()
-  }, [isOnline, projectId, jwt, refresh])
+    if (!wasOnline && isOnline && projectId && jwt) void revalidate()
+  }, [isOnline, projectId, jwt, revalidate])
 
   // Project settings are written by identity, while the editor's live channel
   // is the project Durable Object. Two producers feed this listener:
@@ -892,6 +1041,10 @@ export function useProjectSettings(
       // Our own write — `patch` already committed the authoritative response to
       // `serverRef`/`server`, so a re-GET would only cost a round-trip.
       if (detail.origin && detail.origin === instanceIdRef.current) return
+      // The relayed frame for a write this instance made itself (or has already
+      // read): it holds that version, so there is nothing newer to fetch.
+      const held = serverRef.current
+      if (detail.version != null && held && appliedReadKeyRef.current && detail.version <= held.version) return
       void refresh()
     }
     window.addEventListener(PROJECT_SETTINGS_UPDATED_EVENT, onSettingsUpdated)
@@ -910,15 +1063,18 @@ export function useProjectSettings(
   // useCells' "refetch on focus is the cheap drift mitigation" for settings.
   useEffect(() => {
     if (!projectId || !jwt) return
-    return subscribeWindowRegainedFocus(() => { void refresh() })
-  }, [projectId, jwt, refresh])
+    return subscribeWindowRegainedFocus(() => { void revalidate() })
+  }, [projectId, jwt, revalidate])
 
   // Server values overlay local for keys the server has set (non-empty row).
   const settings: ProjectWideSettings = useMemo(
-    () => server && server.version > 0
-      ? mergeProjectWideSettings(local, server.settings)
-      : local,
-    [local, server],
+    () => withPendingWrites(
+      server && server.version > 0
+        ? mergeProjectWideSettings(local, server.settings)
+        : local,
+      pendingWrites,
+    ),
+    [local, server, pendingWrites],
   )
 
   const canEdit = isOnline && roleLevel != null && roleLevel >= SETTINGS_EDIT_ROLE_FLOOR
@@ -968,6 +1124,7 @@ export function useProjectSettings(
     // Claim the flag before the await so a re-render during the network call
     // cannot double-fire within this hook instance.
     migrationFiredRef.current = true
+    const analyticsAtStart = analyticsRef.current
     void (async () => {
       const baseVersion = serverRef.current?.version ?? 0
       const out = await runSerialized(() =>
@@ -977,13 +1134,13 @@ export function useProjectSettings(
       const nonEmptyCount = Object.values(local).filter((v) => v !== "" && v != null).length
       if (out.kind === "ok") {
         writeServerConfirmed(out.value)
-        analytics.capture("project settings migrated", {
+        analyticsAtStart.capture("project settings migrated", {
           project_id: projectId,
           fields_count: nonEmptyCount,
         })
       } else if (out.kind === "conflict") {
         writeServerConfirmed(out.latest)
-        analytics.capture("project settings migration conflict", {
+        analyticsAtStart.capture("project settings migration conflict", {
           project_id: projectId,
           fields_count: nonEmptyCount,
         })
@@ -991,7 +1148,7 @@ export function useProjectSettings(
       // forbidden / error: leave server at version 0; display is still backed
       // by local cache. A fresh hook instance will retry on next mount.
     })()
-  }, [hasFetched, server, canEdit, local, jwt, projectId, writeServerConfirmed, analytics])
+  }, [hasFetched, server, canEdit, local, jwt, projectId, writeServerConfirmed])
 
   // AQU-2259: upload this browser's old drafting settings once, when the team
   // has none yet (src/hooks/useDraftingSettingsUpload.ts).
@@ -1003,8 +1160,8 @@ export function useProjectSettings(
       version: response.version,
       origin: instanceIdRef.current,
     })
-    if (wrote) analytics.capture("project drafting settings uploaded", { project_id: projectId })
-  }, [projectId, writeServerConfirmed, analytics])
+    if (wrote) analyticsRef.current.capture("project drafting settings uploaded", { project_id: projectId })
+  }, [projectId, writeServerConfirmed])
   useDraftingSettingsUpload({
     projectId,
     jwt,
@@ -1016,6 +1173,7 @@ export function useProjectSettings(
   })
 
   const patch = useCallback(async (partial: ProjectWideSettings, opts?: PatchOptions): Promise<PatchOutcome> => {
+    const analytics = analyticsRef.current
     const mergeKeys = opts?.mergeKeys
     const over = (base: ProjectWideSettings | undefined) => applySettingsPatch(base, partial, mergeKeys)
     // Gate logic for local apply vs. server write:
@@ -1080,6 +1238,12 @@ export function useProjectSettings(
     // (after the role guard) rather than before it so a below-floor user never
     // writes stale data to IDB on a synced project.
     setLocal((prev) => over(prev))
+    // Shown from this moment until the write is answered (see `pendingWrites`).
+    // Taken off in the same turn the answer is applied, so the value on screen
+    // goes straight from "what I chose" to "what the server holds".
+    const pendingId = ++pendingWriteSeq
+    setPendingWrites((prev) => [...prev, { id: pendingId, partial, mergeKeys }])
+    const settlePending = () => setPendingWrites((prev) => prev.filter((write) => write.id !== pendingId))
     void patchProject(projectId, (existing) => ({ ...existing, ...over(existing as ProjectWideSettings) })).catch((err) => {
       console.warn("[useProjectSettings] local IDB patch failed", err)
     })
@@ -1089,6 +1253,15 @@ export function useProjectSettings(
     // serialized callback means we always see the version bumped by the
     // writer ahead of us in the queue.
     const result: PatchResult = await runSerialized(async () => {
+      // AQU-2940: a voice or cast edit goes as its ops when it can. Null means
+      // the server cannot take them, and the whole-value save below runs.
+      if (opts?.ttsOps && isTtsSettingsOnlyPatch(partial)) {
+        const sent = await sendTtsOps(jwt, projectId, opts.ttsOps, serverRef.current, partial)
+        if (sent) {
+          if (sent.kind === "ok") writeServerConfirmed(sent.value)
+          return sent
+        }
+      }
       // Fetch the latest server snapshot right before the write. This is the
       // belt-and-suspenders fix for the persistent 409s: even with our write
       // queue and live `serverRef`, the cached version can drift from the
@@ -1132,8 +1305,13 @@ export function useProjectSettings(
       if (outcome.kind === "ok") writeServerConfirmed(outcome.value)
       else if (outcome.kind === "conflict") writeServerConfirmed(outcome.latest)
       return outcome
+    }).catch((err: unknown) => {
+      // Never leave a failed write showing as if it were still on its way.
+      settlePending()
+      throw err
     })
     if (!aliveRef.current) return { kind: "ok" }
+    settlePending()
 
     if (result.kind === "ok") {
       writeServer(result.value)
@@ -1209,7 +1387,7 @@ export function useProjectSettings(
       return rollbackRejectedKeys(prev, partial, snapTarget)
     })
     return { kind: "error", message: result.message, status: result.status }
-  }, [projectId, jwt, roleLevel, termbaseEditMinRole, languageEditFloor, refresh, runSerialized, t, writeServerConfirmed, analytics])
+  }, [projectId, jwt, roleLevel, termbaseEditMinRole, languageEditFloor, refresh, runSerialized, t, writeServerConfirmed])
 
   // AQU-1767 phase 2: let a history step read and write this project's
   // settings through this hook, wherever the person presses Undo.
@@ -1243,6 +1421,7 @@ export function useProjectSettings(
     visibilityFloors,
     importFloor,
     orgMediaDefaults,
+    orgSourceTextFloor,
     legacyProjectBriefText,
     lanes,
     isOnline,

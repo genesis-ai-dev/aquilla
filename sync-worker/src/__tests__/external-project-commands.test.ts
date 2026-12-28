@@ -36,6 +36,7 @@ interface CredSpec {
   orgId?: string | null
   projectId?: string | null
   mode?: 'ask' | 'act'
+  canCreateProjects?: boolean
 }
 
 /** Seed a real users row + api_credentials row and mint a live `aqk_` token. */
@@ -47,8 +48,8 @@ async function credToken(tdb: TestDb, spec: CredSpec): Promise<string> {
   )
   const { token, tokenHash, tokenPrefix } = await mintApiToken()
   await tdb.pg.query(
-    `INSERT INTO api_credentials (id, user_id, name, token_prefix, token_hash, mode, org_id, project_id)
-     VALUES ($1, $2, 'test', $3, $4, $5, $6, $7)`,
+    `INSERT INTO api_credentials (id, user_id, name, token_prefix, token_hash, mode, org_id, project_id, can_create_projects)
+     VALUES ($1, $2, 'test', $3, $4, $5, $6, $7, $8)`,
     [
       spec.credentialId,
       String(spec.userId),
@@ -57,6 +58,7 @@ async function credToken(tdb: TestDb, spec: CredSpec): Promise<string> {
       spec.mode ?? 'act',
       spec.orgId ?? null,
       spec.projectId ?? null,
+      spec.canCreateProjects === true,
     ],
   )
   return token
@@ -911,6 +913,31 @@ describe('CreateProject — ask mode requires a consumed confirmation', () => {
     expect(body.receipt.projectId).toBe('ask-ok')
     expect((await tdb.rows<{ id: string }>('projects')).filter((p) => p.id === 'ask-ok')).toHaveLength(1)
   })
+
+  it('an org-scoped act credential with canCreateProjects=true stages act-mode and commits unattended in its scoped org', async () => {
+    const env = makeEnv(tdb.db)
+    await seedOrgMember(tdb, 1, 700)
+    const token = await credToken(tdb, {
+      credentialId: '00000000-0000-0000-0000-0000000000f4',
+      userId: 1,
+      username: 'alice',
+      orgId: String(ORG_ID),
+      projectId: null,
+      mode: 'act',
+      canCreateProjects: true,
+    })
+
+    const { res: prepRes, body: prep } = await prepare(env, 'auto-proj', token, [
+      { kind: 'CreateProject', name: 'Auto Rosetta Project', orgId: ORG_ID },
+    ])
+    expect(prepRes.status).toBe(200)
+    expect(prep.changeset.autonomyMode).toBe('act')
+
+    const { res: commitRes, body: commitBody } = await commit(env, 'auto-proj', token, prep.changeset.id)
+    expect(commitRes.status).toBe(200)
+    expect(commitBody.receipt.projectId).toBe('auto-proj')
+    expect((await tdb.rows<{ id: string }>('projects')).filter((p) => p.id === 'auto-proj')).toHaveLength(1)
+  })
 })
 
 // ── discard guard: a committing changeset cannot be discarded ─────────────────
@@ -1071,7 +1098,10 @@ describe('blocker 4: receipt-only summary is renderable (no blind approval)', ()
     expect(prep.summary.command).toBe('CreateProject')
     expect(prep.summary.projectName).toBe('Summed Project')
     expect(prep.summary.newProjectId).toBe('summ-proj')
-    expect(prep.summary.targetOrg).toBe(String(ORG_ID))
+    // The org by NAME — an approver should never have to read an org id. The
+    // id rides apart, for telling same-named orgs apart.
+    expect(prep.summary.targetOrg).toBe('Org')
+    expect(prep.summary.targetOrgId).toBe(String(ORG_ID))
     // The stored row (not just the response) carries them too.
     const cs = await tdb.rows<{ summary: any }>('changesets')
     const stored = typeof cs[0].summary === 'string' ? JSON.parse(cs[0].summary) : cs[0].summary

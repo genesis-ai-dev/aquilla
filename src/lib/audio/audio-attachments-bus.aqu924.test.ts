@@ -166,6 +166,22 @@ describe("AQU-924 — a failed audio attach survives a reload", () => {
     expect(shadows![0]).toMatchObject({ kind: "remove", audioId: "piece-b.wav", eventId: "evt-uncut" })
   })
 
+  // AQU-2733 review 5: a vote given offline still shows after a reload, so
+  // "N words differ" does not come back on a take the person approved.
+  it("rehydrates a PENDING vote — yours, automatic, or a withdrawal — but not a stuck one", async () => {
+    await enqueueOutboxEvent(attachEvent({ id: "evt-v1", kind: "cell.audio.validate", payload: { audioId: AUDIO_ID } }))
+    await enqueueOutboxEvent(attachEvent({ id: "evt-v2", kind: "cell.audio.validate", author: "rita", payload: { audioId: AUDIO_ID, auto: true } }))
+    await enqueueOutboxEvent(attachEvent({ id: "evt-v3", kind: "cell.audio.unvalidate", payload: { audioId: AUDIO_ID, targetUsername: "omar" } }))
+    await enqueueOutboxEvent(attachEvent({ id: "evt-v4", kind: "cell.audio.validate", author: "lee", payload: { audioId: AUDIO_ID } }))
+    await quarantineOutboxEvents(["evt-v4"], { status: 403, reason: "HTTP 403" })
+    await rehydrateShadowsFromOutbox(PROJECT, FILE)
+    expect(getOptimisticShadows(FILE).get(CELL)).toMatchObject([
+      { kind: "vote", audioId: AUDIO_ID, username: "joy", vote: "mine", eventId: "evt-v1" },
+      { kind: "vote", username: "rita", vote: "auto", eventId: "evt-v2" },
+      { kind: "vote", username: "omar", vote: "none", eventId: "evt-v3" },
+    ])
+  })
+
   it("retryFailedAudioSync puts the clip's stuck attach back on the queue", async () => {
     await enqueueOutboxEvent(attachEvent())
     await quarantineOutboxEvents(["evt-attach-1"], { status: 403, reason: "HTTP 403" })

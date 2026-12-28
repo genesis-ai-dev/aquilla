@@ -1,11 +1,6 @@
 // AQU-1958: pure helpers for the org-wide comments view.
 //
-// The view is a fan-out, not a new endpoint: the org's project list names the
-// projects the caller may see, and each project's existing comments read is
-// called with a token scoped to that project. Access therefore stays exactly
-// where the server already enforces it — a project the viewer lacks is not in
-// the list, and a token for it cannot be minted — and this module only turns
-// the list into the labels and options the page renders.
+// Labels and filter choices for the server-authorized org comments response.
 
 import { stripAgentCommentMarker } from "./comment-helpers"
 import type { CommentRecord } from "@/lib/sync/comments-read-types"

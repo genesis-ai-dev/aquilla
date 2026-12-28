@@ -21,17 +21,22 @@
 //
 // Auth: sync-token JWT scoped to projectId.
 
+import { readLaneTag, resolveLaneIdOrTag } from "../../../db/shared/lane-ref"
 import { verifyTokenForProject } from "../auth"
 import { visibleLanesForRead } from "./lane-read-wall"
+import { sameFileSql } from "../../../db/shared/cell-lookup-sql"
 import { makeVerifiedProjectId, queryFileSourceNeighbors } from "./scoped-search"
 import { lexicalConfidence } from "../lib/confidence/lexical-confidence"
 import { propagateHealth, type PropNode, type PropEdges, type PropEdge } from "../lib/confidence/propagate-health"
+import { getProjectVirtualFileHeads, loadVirtualSourceFile, type ManifestR2Bucket } from "../../../db/shared/virtual-source-store"
 
 export interface HealthRollupEnv {
   AQUILLA_PG?: AquillaDb
   SYNC_SECRET_KEY?: string
   /** AQU-730. Unset locally and in e2e. */
   LANE_READ_WALL?: string
+  /** AQU-2459 Phase B: R2 bucket holding revision manifests for virtual source files. */
+  SNAPSHOTS?: R2Bucket
 }
 
 const PATH_RE = /^\/api\/v1\/projects\/([^/]+)\/health-rollup$/
@@ -66,11 +71,19 @@ interface CellRow {
 }
 
 async function loadProjectFiles(db: AquillaDb, projectId: string): Promise<string[]> {
-  const res = await db
-    .prepare("SELECT DISTINCT file_id FROM cells WHERE project_id = ? AND side = 'source' LIMIT ?")
-    .bind(projectId, MAX_FILES)
-    .all<FileRow>()
-  return (res.results ?? []).map((r) => r.file_id)
+  const [res, vHeads] = await Promise.all([
+    db
+      .prepare("SELECT DISTINCT file_id FROM cells WHERE project_id = ? AND side = 'source' LIMIT ?")
+      .bind(projectId, MAX_FILES)
+      .all<FileRow>(),
+    getProjectVirtualFileHeads(db, projectId),
+  ])
+  const ids = new Set((res.results ?? []).map((r) => r.file_id))
+  for (const h of vHeads) {
+    if (ids.size >= MAX_FILES) break
+    ids.add(h.fileId)
+  }
+  return [...ids]
 }
 
 async function loadFileCellsForRollup(
@@ -78,7 +91,32 @@ async function loadFileCellsForRollup(
   projectId: string,
   fileId: string,
   targetLang: string,
-): Promise<CellRow[]> {
+  r2?: ManifestR2Bucket,
+): Promise<{ cells: CellRow[]; isVirtual: boolean }> {
+  const vf = r2 ? await loadVirtualSourceFile(db, r2, projectId, fileId) : null
+  if (vf) {
+    const tRes = await db
+      .prepare(
+        `SELECT cell_id, COALESCE(value, '') AS value, COALESCE(validated, 0) AS validated
+           FROM cells
+          WHERE project_id = ? AND file_id = ? AND side = 'target'
+            AND lane_id = (SELECT id FROM public.lanes WHERE project_id = cells.project_id AND role = 'target' AND legacy_tag = ?)`,
+      )
+      .bind(projectId, fileId, targetLang)
+      .all<{ cell_id: string; value: string; validated: number }>()
+    const tById = new Map((tRes.results ?? []).map((t) => [t.cell_id, t]))
+    const cells: CellRow[] = []
+    for (const s of vf.rows.slice(0, MAX_FILE_CELLS)) {
+      const t = tById.get(s.cell_id)
+      cells.push({
+        cell_id: s.cell_id,
+        source_text: s.value,
+        target_text: t?.value ?? "",
+        validated: Number(t?.validated ?? 0),
+      })
+    }
+    return { cells, isVirtual: true }
+  }
   // One target lane. Joining every target row duplicated a verse that had
   // two translations and let a hidden lane change the score.
   const sql =
@@ -86,7 +124,7 @@ async function loadFileCellsForRollup(
     "COALESCE(t.value, '') AS target_text, COALESCE(t.validated, 0) AS validated " +
     "FROM cells s " +
     "LEFT JOIN cells t " +
-    "  ON t.project_id = s.project_id AND t.file_id = s.file_id " +
+    "  ON t.project_id = s.project_id AND " + sameFileSql("t", "s") + " " +
     "  AND t.cell_id = s.cell_id AND t.side = 'target' AND t.lane_id = (SELECT id FROM public.lanes WHERE project_id = t.project_id AND role = 'target' AND legacy_tag = ?) " +
     "WHERE s.project_id = ? AND s.file_id = ? AND s.side = 'source' " +
     "LIMIT ?"
@@ -94,7 +132,7 @@ async function loadFileCellsForRollup(
     .prepare(sql)
     .bind(targetLang, projectId, fileId, MAX_FILE_CELLS)
     .all<CellRow>()
-  return res.results ?? []
+  return { cells: res.results ?? [], isVirtual: false }
 }
 
 /**
@@ -105,9 +143,15 @@ async function computeFileHealth(
   db: AquillaDb,
   verifiedProjectId: string & { __brand: "verified-project-id" },
   fileId: string,
-  opts: { perHopDecay: number; maxHops: number; topK: number; targetLang: string },
+  opts: { perHopDecay: number; maxHops: number; topK: number; targetLang: string; r2?: ManifestR2Bucket },
 ): Promise<{ health: number; cellCount: number }> {
-  const rawCells = await loadFileCellsForRollup(db, verifiedProjectId, fileId, opts.targetLang)
+  const { cells: rawCells, isVirtual } = await loadFileCellsForRollup(
+    db,
+    verifiedProjectId,
+    fileId,
+    opts.targetLang,
+    opts.r2,
+  )
 
   // Only translated cells participate (untranslated = not started, not unhealthy).
   const cells = rawCells.filter((c) => c.target_text.trim() !== "")
@@ -122,24 +166,41 @@ async function computeFileHealth(
   // ever keeps same-file neighbors, so the old project-wide LATERAL sweep was
   // pure wasted compute (minutes per call on large projects).
   const unvalidated = nodes.filter((n) => !n.validated)
-  const neighborMap =
-    unvalidated.length === 0
-      ? new Map<string, never[]>()
-      : await queryFileSourceNeighbors(db, verifiedProjectId, fileId, {
-          topK: opts.topK,
-          targetLang: opts.targetLang,
-        })
   const edges: PropEdges = new Map()
-  for (const node of unvalidated) {
-    const cell = byId.get(node.id)!
-    const cellEdges: PropEdge[] = []
-    for (const n of neighborMap.get(node.id) ?? []) {
-      if (!nodeIds.has(n.cellId)) continue
-      const r = lexicalConfidence(cell.source_text, [n.value])
-      const a = lexicalConfidence(cell.target_text, [n.targetValue])
-      cellEdges.push({ to: n.cellId, r, a })
+  if (isVirtual && unvalidated.length > 0) {
+    // Pure-JS top-k neighbor match over translated virtual cells (same-file).
+    for (const node of unvalidated) {
+      const cell = byId.get(node.id)!
+      const scored: Array<{ id: string; r: number; a: number }> = []
+      for (const other of cells) {
+        if (other.cell_id === node.id) continue
+        const r = lexicalConfidence(cell.source_text, [other.source_text])
+        if (r <= 0) continue
+        scored.push({ id: other.cell_id, r, a: lexicalConfidence(cell.target_text, [other.target_text]) })
+      }
+      scored.sort((x, y) => y.r - x.r)
+      const top = scored.slice(0, opts.topK)
+      if (top.length > 0) edges.set(node.id, top.map((t) => ({ to: t.id, r: t.r, a: t.a })))
     }
-    if (cellEdges.length > 0) edges.set(node.id, cellEdges)
+  } else {
+    const neighborMap =
+      unvalidated.length === 0
+        ? new Map<string, never[]>()
+        : await queryFileSourceNeighbors(db, verifiedProjectId, fileId, {
+            topK: opts.topK,
+            targetLang: opts.targetLang,
+          })
+    for (const node of unvalidated) {
+      const cell = byId.get(node.id)!
+      const cellEdges: PropEdge[] = []
+      for (const n of neighborMap.get(node.id) ?? []) {
+        if (!nodeIds.has(n.cellId)) continue
+        const r = lexicalConfidence(cell.source_text, [n.value])
+        const a = lexicalConfidence(cell.target_text, [n.targetValue])
+        cellEdges.push({ to: n.cellId, r, a })
+      }
+      if (cellEdges.length > 0) edges.set(node.id, cellEdges)
+    }
   }
 
   const health = propagateHealth(nodes, edges, { perHopDecay: opts.perHopDecay, maxHops: opts.maxHops })
@@ -152,10 +213,23 @@ async function computeFileHealth(
 }
 
 /**
- * Lanes whose translations may enter the score.
- * Wall off, Maintainer, and platform: the requested lane, or `''` when the
- * card does not name one. Below Maintainer with the wall on: granted legacy
- * tags only. A requested tag outside that set scores as no cells.
+ * Legacy tags whose translations may enter the score.
+ *
+ * A named lane is a lane id or a legacy tag (`resolveLaneIdOrTag`). An unnamed
+ * read, with the wall off, is `readLaneTag` (AQU-1977): the `''` lane while
+ * the project still has one, otherwise the first live target lane — the lane
+ * the editor opens. A project whose only target lane is tagged `es` therefore
+ * scores `es`, not the empty tag, which would match no cells.
+ *
+ * Below Maintainer with the wall on, an unnamed read still scores every
+ * granted lane. An explicit blank tag scores only the `''` lane, and only
+ * when that lane was granted. A requested lane outside the grant scores as
+ * no cells.
+ *
+ * The project card's ring is this rollup for the opening target lane. The
+ * workspace status-bar ring is the local decay of the open file on the active
+ * lane, computed beside the per-cell breakdown. Those two numbers are not
+ * the same read.
  */
 async function laneTagsToScore(
   env: HealthRollupEnv,
@@ -164,8 +238,20 @@ async function laneTagsToScore(
   requestedLane: string | null,
 ): Promise<string[]> {
   const visible = visibleLanesForRead(env.LANE_READ_WALL, claims)
-  if (visible === null) return [requestedLane ?? ""]
-  if (!env.AQUILLA_PG || visible.size === 0) return []
+  if (!env.AQUILLA_PG) return visible === null ? [requestedLane ?? ""] : []
+  if (requestedLane !== null && requestedLane !== "") {
+    const resolved = await resolveLaneIdOrTag(env.AQUILLA_PG, projectId, requestedLane)
+    if (!resolved.laneId) return []
+    if (visible !== null && !visible.has(resolved.laneId)) return []
+    return [resolved.targetLang]
+  }
+  if (visible === null) return [await readLaneTag(env.AQUILLA_PG, projectId, null)]
+  if (visible.size === 0) return []
+  if (requestedLane === "") {
+    const resolved = await resolveLaneIdOrTag(env.AQUILLA_PG, projectId, "")
+    if (!resolved.laneId || !visible.has(resolved.laneId)) return []
+    return [resolved.targetLang]
+  }
   const { results } = await env.AQUILLA_PG.prepare(
     `SELECT id, legacy_tag FROM lanes WHERE project_id = ? AND role = 'target'`,
   )
@@ -176,7 +262,6 @@ async function laneTagsToScore(
     if (!visible.has(row.id)) continue
     tags.add(row.legacy_tag ?? "")
   }
-  if (requestedLane !== null) return tags.has(requestedLane) ? [requestedLane] : []
   return [...tags]
 }
 
@@ -226,11 +311,9 @@ export async function handleHealthRollupRequest(
   }
 
   const startedAt = Date.now()
-  // Optional target-language lane ('' = the single-lane default). Scopes
-  // neighbor retrieval so multi-lane projects don't mix languages (AQU-1005).
-  // The cell load uses the same lane. The project card omits `lane`, so a
-  // restricted caller is scored once per granted lane and the ring is the
-  // weighted mean of those scores. A requested lane they were not granted
+  // Optional lane: an id or a legacy tag. Omitted, the score is the lane a
+  // tagless read means (AQU-1977), except below Maintainer with the wall on,
+  // where it is every granted lane. A requested lane they were not granted
   // contributes nothing.
   const requestedLane = url.searchParams.get("lane")
   const laneTags = await laneTagsToScore(env, projectId, auth.claims, requestedLane)
@@ -247,6 +330,7 @@ export async function handleHealthRollupRequest(
       const result = await computeFileHealth(env.AQUILLA_PG!, verifiedProjectId, fileId, {
         ...propagation,
         targetLang: tag,
+        r2: env.SNAPSHOTS,
       })
       weighted += result.health * result.cellCount
       cells += result.cellCount

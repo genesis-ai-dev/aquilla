@@ -138,7 +138,7 @@ export function SanitizedRichHtml({
         termMatching,
       })
       // After the terms, so a finding on a key term sits inside its chip and,
-      // being innermost, owns the click: the plain path's rule.
+      // being innermost, takes the click first (it then goes on to the chip).
       return rangeText === undefined
         ? withTerms
         : decorateRuleRangesInHtml(withTerms, rangeText, ranges, { clickable: Boolean(onRangeClick) })
@@ -157,7 +157,12 @@ export function SanitizedRichHtml({
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
     const hit = onRangeClick && findingAt(event.target, event.currentTarget)
     if (!hit) return
-    event.stopPropagation()
+    // AQU-2659: a finding on a key term opens its rule card and lets the click
+    // go on to the term handler, so the lookup opens too — the card says a
+    // rendering is missing, the lookup says which. The plain path's rule
+    // (`HighlightedText`'s `rangeClickBubbles`).
+    const chip = hit.closest<HTMLElement>("[data-source-term]")
+    if (!chip || !event.currentTarget.contains(chip)) event.stopPropagation()
     onRangeClick(hit.getAttribute("data-rule-id") ?? "", hit)
   }
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

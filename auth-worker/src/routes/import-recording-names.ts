@@ -24,6 +24,7 @@
 import { Hono } from "hono"
 import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
+import type { Context } from "hono"
 import type { Env, Variables } from "../types"
 import { openRouterEstimate, providerRejectedPreModel, releaseChatUsage, settleChatUsage } from "../lib/billing/chat-usage"
 import { admitPaidCall } from "../lib/billing/paid-call"
@@ -35,6 +36,7 @@ import { recordWords, wordCapBody, wordGuard } from "../lib/billing/words"
 import { getPlatformSettingsCached } from "../lib/platform-settings"
 import { openRouterExtras } from "../lib/llm-vendor"
 import { resolveProjectRole } from "../services/project-permissions"
+import { orgLevelWithoutUnelevatedAdmin, resolveProjectWriteRole } from "../services/elevation-gate"
 import { getEffectiveOrgRole } from "../services/org-permissions"
 import { DEFAULT_LLM_MODEL_ID } from "../lib/model-defaults"
 import { logVendorTimeout, vendorDeadline, vendorTimeoutMessage } from "../../../shared/vendor-timeouts"
@@ -50,6 +52,8 @@ import {
 } from "../../../shared/recording-naming-rule"
 
 const names = new Hono<{ Bindings: Env; Variables: Variables }>()
+
+type AppContext = Context<{ Bindings: Env; Variables: Variables }>
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 /** Asking the assistant, and keeping or forgetting a team's rule. */
@@ -189,13 +193,23 @@ type Gate = { ok: true; orgId: number } | { ok: false; status: 403; body: { erro
 
 /** Keeping or forgetting a team's rule: a project lead in the project's
  *  organization. Returns the organization whose settings it may touch. */
-async function mayChangeSaved(env: Env, user: Variables["user"], projectId: string): Promise<Gate> {
-  const role = await resolveProjectRole(env, user, projectId)
+async function mayChangeSaved(c: AppContext, user: Variables["user"], projectId: string): Promise<Gate> {
+  // OPS-65: BOTH halves of this gate are platform-winnable, and stripping
+  // only one leaves it open. `resolveProjectRole` pushes platform level 700,
+  // and `getEffectiveOrgRole` answers `Math.max(membership ?? 0, 700)` for an
+  // operator — so the org-member check an operator would have to fail is one
+  // their platform power already satisfies. Each is de-escalated by its own
+  // side's helper unless the session is elevated. Both refusal bodies are
+  // unchanged.
+  const role = await resolveProjectWriteRole(c, user, projectId)
   if (!role || role.level < MIN_ASK_ROLE) {
     return { ok: false, status: 403, body: { error: "project_lead_required", message: "Project Lead access is required to keep a naming for the team." } }
   }
-  const orgId = await projectOrg(env, projectId)
-  if (!orgId || (await getEffectiveOrgRole(env, orgId, user)) == null) {
+  const orgId = await projectOrg(c.env, projectId)
+  const orgLevel = orgId
+    ? await orgLevelWithoutUnelevatedAdmin(c, orgId, user, await getEffectiveOrgRole(c.env, orgId, user))
+    : null
+  if (!orgId || orgLevel == null) {
     return { ok: false, status: 403, body: { error: "org_member_required", message: "Only a member of the project's organization can keep a naming for the team." } }
   }
   return { ok: true, orgId }
@@ -204,7 +218,9 @@ async function mayChangeSaved(env: Env, user: Variables["user"], projectId: stri
 names.post("/recording-names", authMiddleware, zValidator("json", ruleRequestSchema), async (c) => {
   const input = c.req.valid("json")
   const user = c.get("user")
-  const role = await resolveProjectRole(c.env, user, input.projectId)
+  // OPS-65: a paid "llm" call billed to the org read off the PROJECT
+  // (projectOrg below), so platform power is stripped unless elevated.
+  const role = await resolveProjectWriteRole(c, user, input.projectId)
   if (!role || role.level < MIN_ASK_ROLE) {
     return c.json({ error: "project_lead_required", message: "Project Lead access is required to import files." }, 403)
   }
@@ -399,7 +415,14 @@ names.get("/recording-names/saved", authMiddleware, async (c) => {
   }
   const orgId = await projectOrg(c.env, projectId)
   if (!orgId) return c.json({ rules: {}, canKeep: false })
-  const canKeep = role.level >= MIN_ASK_ROLE && (await getEffectiveOrgRole(c.env, orgId, user)) != null
+  // OPS-65: this read stays open on platform power (AQU-2003), but `canKeep`
+  // drives the preview's "Forget this naming for the team" affordance and its
+  // own contract above is "by the same gate as those routes". Mirroring the
+  // gate's logic here is what let it drift, so ask the gate itself: an
+  // un-elevated operator is no longer offered a button that now refuses. The
+  // role lookups are memoised per (project, user), so this costs no extra
+  // query for an ordinary member.
+  const canKeep = (await mayChangeSaved(c, user, projectId)).ok
   const row = await c.env.AQUILLA_PG.prepare("SELECT settings FROM org_settings WHERE org_id = ?").bind(orgId).first<{ settings: string }>()
   const books = await projectBooks(c.env, projectId)
   const rules = [...savedFrom(row?.settings)]
@@ -415,7 +438,7 @@ names.get("/recording-names/saved", authMiddleware, async (c) => {
 names.post("/recording-names/saved", authMiddleware, zValidator("json", saveRequestSchema), async (c) => {
   const input = c.req.valid("json")
   const user = c.get("user")
-  const gate = await mayChangeSaved(c.env, user, input.projectId)
+  const gate = await mayChangeSaved(c, user, input.projectId)
   if (!gate.ok) return c.json(gate.body, gate.status)
   if (!isSavableRule(input.rule, { projectBooks: await projectBooks(c.env, input.projectId) })) {
     return c.json({ error: "naming_rule_not_savable", message: "A naming that relies on a book, chapter or file it was told is used for one upload only." }, 400)
@@ -438,7 +461,7 @@ names.post("/recording-names/saved", authMiddleware, zValidator("json", saveRequ
 names.delete("/recording-names/saved", authMiddleware, zValidator("json", forgetRequestSchema), async (c) => {
   const input = c.req.valid("json")
   const user = c.get("user")
-  const gate = await mayChangeSaved(c.env, user, input.projectId)
+  const gate = await mayChangeSaved(c, user, input.projectId)
   if (!gate.ok) return c.json(gate.body, gate.status)
   const forgotten = await updateSaved(c.env, gate.orgId, user.id, (current) => {
     const rules = input.shapes.flatMap((shape) => {

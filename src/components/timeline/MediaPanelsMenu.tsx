@@ -50,11 +50,9 @@ export interface MediaPanelsMenuProps {
   /** The open file's name, for "your teammates keep their own arrangement of …". */
   fileName: string
   kind: MediaFileKind
-  /** A film is linked but Free timing hides it: the Film row says so. */
-  filmHiddenByTiming: boolean
 }
 
-export function MediaPanelsMenu({ dock, fileName, kind, filmHiddenByTiming }: MediaPanelsMenuProps) {
+export function MediaPanelsMenu({ dock, fileName, kind }: MediaPanelsMenuProps) {
   const t = useT()
   const names = usePanelNames()
   const keys = dockKeys()
@@ -66,7 +64,7 @@ export function MediaPanelsMenu({ dock, fileName, kind, filmHiddenByTiming }: Me
   const row = (id: DockPanel | "timeline", n: number) => {
     let where: string
     let showing: boolean
-    let toggle: (() => void) | null = null
+    let toggle: () => void
     if (id === "timeline") {
       showing = v.isOpen("tl")
       where = stateWords([
@@ -75,9 +73,6 @@ export function MediaPanelsMenu({ dock, fileName, kind, filmHiddenByTiming }: Me
         full === "tl" && t("editor.dock.stateFull"),
       ])
       toggle = showing ? () => dock.fold("tl") : () => dock.show("timeline")
-    } else if (id === "film" && filmHiddenByTiming) {
-      showing = false
-      where = t("editor.dock.filmHiddenByTiming")
     } else {
       const area = v.areaOf(id)!
       const active = v.activeOf(area)
@@ -100,9 +95,8 @@ export function MediaPanelsMenu({ dock, fileName, kind, filmHiddenByTiming }: Me
           data-testid={`panels-row-${id}`}
           checked={showing}
           aria-description={where}
-          disabled={!toggle}
           closeOnClick={false}
-          onCheckedChange={() => toggle?.()}
+          onCheckedChange={() => toggle()}
           className="hover:bg-accent/40"
         >
           <span className="min-w-0 flex-1 truncate">{names.panel(id)}</span>
@@ -152,10 +146,17 @@ export function MediaPanelsMenu({ dock, fileName, kind, filmHiddenByTiming }: Me
         className="w-64"
         data-testid="panels-menu"
       >
-        {full && dock.canRestore && (
+        {/* AQU-2497 (review, Nov 9): shown while anything full screen folded is
+            still folded, not only while one region has the whole view: after
+            ⌥1, or a reload that opened the left panel, Restore still brings
+            back the rest. "Full screen is on" would be wrong with two open, and
+            so would its Esc: Esc restores only while one region has the whole
+            view. */}
+        {dock.canRestore && (
           <FullScreenNote
+            line={full ? t("editor.dock.fullOn") : t("editor.dock.stillFolded")}
             folded={t("editor.dock.fullNote", { folded: foldedNames.join(", ") })}
-            restoreKeys={keys.restore}
+            restoreKeys={full ? keys.restore : null}
             onRestore={() => {
               dock.restore()
               dock.setPanelsOpen(false)
@@ -165,7 +166,7 @@ export function MediaPanelsMenu({ dock, fileName, kind, filmHiddenByTiming }: Me
         <DropdownMenuGroup>
           <DropdownMenuLabel data-testid="panels-heading">{t("editor.dock.panels")}</DropdownMenuLabel>
           {row("timeline", 1)}
-          {(v.present.includes("film") || filmHiddenByTiming) && row("film", 2)}
+          {v.present.includes("film") && row("film", 2)}
           {row("text", 3)}
           {v.present.includes("station") && row("station", 4)}
         </DropdownMenuGroup>
@@ -180,17 +181,29 @@ export function MediaPanelsMenu({ dock, fileName, kind, filmHiddenByTiming }: Me
   )
 }
 
-/** The one short line while full screen is on, with Restore. Its (i) opens what
+/** The one short line while full screen is on, or some of what it folded still
+ *  is (AQU-2497), with Restore. Its (i) opens what
  *  full screen folded beneath it, the same way Reset layout's (i) does: an (i)
  *  is a click, never a hover (Sam, Oct 28). */
-function FullScreenNote({ folded, restoreKeys, onRestore }: { folded: string; restoreKeys: string; onRestore: () => void }) {
+function FullScreenNote({
+  line,
+  folded,
+  restoreKeys,
+  onRestore,
+}: {
+  line: string
+  folded: string
+  /** The key beside Restore, or null when no key restores right now. */
+  restoreKeys: string | null
+  onRestore: () => void
+}) {
   const t = useT()
   const [infoOpen, toggleInfo] = useInfoOpen()
   return (
     <div className="flex flex-col rounded-md bg-sky-50 px-2 py-1 text-xs text-sky-900 dark:bg-sky-950/60 dark:text-sky-200">
       <div data-testid="panels-full-note" className="flex items-center gap-2">
         <span className="flex min-w-0 flex-1 items-center gap-1">
-          <span className="min-w-0 truncate">{t("editor.dock.fullOn")}</span>
+          <span className="min-w-0 truncate">{line}</span>
           <InfoToggle
             open={infoOpen}
             onToggle={toggleInfo}
@@ -209,7 +222,7 @@ function FullScreenNote({ folded, restoreKeys, onRestore }: { folded: string; re
         >
           <Shrink />
           {t("editor.dock.restoreShort")}
-          <span className="font-normal text-muted-foreground">{restoreKeys}</span>
+          {restoreKeys && <span className="font-normal text-muted-foreground">{restoreKeys}</span>}
         </Button>
       </div>
       <InfoReveal open={infoOpen} id="panels-full-info" testId="panels-full-info" className="leading-snug">

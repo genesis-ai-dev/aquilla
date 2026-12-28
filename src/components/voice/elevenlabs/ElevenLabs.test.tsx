@@ -60,6 +60,26 @@ const addRecording = () =>
   fireEvent.change(fileInput(), { target: { files: [new File([new Uint8Array([1])], "maria.wav", { type: "audio/wav" })] } })
 
 describe("ElevenLabsConnectCard", () => {
+  // AQU-2811: the permissions a restricted key needs sit under the key field,
+  // named as ElevenLabs' key page names them, and go once a key is connected.
+  it("lists the permissions a restricted key needs under the key field", async () => {
+    render(<ElevenLabsConnectCard projectId="p1" session={session} />)
+    const list = screen.getByTestId("elevenlabs-key-permissions")
+    const chips = within(list).getAllByRole("listitem").map((li) => li.textContent)
+    expect(chips).toEqual([
+      "Text to Speech",
+      "Speech to Speech",
+      "Voices: Write",
+      "Models",
+      "User: Read (optional)",
+    ])
+    expect(within(list).getByText("Text to Speech")).toHaveAttribute("title", "Reads lines aloud and plays voice previews.")
+
+    act(() => setElevenLabsKey("sk_full"))
+    await screen.findByTestId("elevenlabs-connected")
+    expect(screen.queryByTestId("elevenlabs-key-permissions")).toBeNull()
+  })
+
   // A restricted key without `user_read` connects on the voice list (the
   // worker's check); the line must not show a made-up "0 characters left".
   it("connects a restricted key and says Connected in place of a quota", async () => {
@@ -224,8 +244,11 @@ describe("NewVoiceModal with ElevenLabs", () => {
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
       name: "Rachel",
       provider: "elevenlabs",
-      elevenLabs: expect.objectContaining({ voiceId: "v-rachel", category: "premade", modelId: "eleven_multilingual_v2" }),
+      elevenLabs: expect.objectContaining({ voiceId: "v-rachel", category: "premade" }),
     }))
+    // AQU-2698: a new voice stores no model, so it speaks with the project's
+    // and follows it when the project's changes.
+    expect(onSave.mock.calls[0][0].elevenLabs).not.toHaveProperty("modelId")
   })
 
   it("won't save an ElevenLabs voice with none picked", async () => {
@@ -240,7 +263,7 @@ describe("NewVoiceModal with ElevenLabs", () => {
     expect(onSave).not.toHaveBeenCalled()
   })
 
-  it("shows Adjust only once a voice is picked, with just model, stability and speed", async () => {
+  it("shows Adjust only once a voice is picked, with the model and the voice's four sliders", async () => {
     act(() => setElevenLabsKey("sk_device"))
     renderModal()
     fireEvent.click(screen.getByRole("button", { name: /ElevenLabs/ }))
@@ -255,11 +278,14 @@ describe("NewVoiceModal with ElevenLabs", () => {
     fireEvent.click(adjust)
     expect(adjust).toHaveAttribute("aria-expanded", "true")
     // Base UI's thumbs have no layout in happy-dom, so count the range inputs.
-    expect(document.querySelectorAll("input[type=range]")).toHaveLength(2)
+    expect(document.querySelectorAll("input[type=range]")).toHaveLength(4)
     expect(screen.getByRole("group", { name: "Stability" })).toBeInTheDocument()
     expect(screen.getByRole("group", { name: "Speed" })).toBeInTheDocument()
-    expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("Multilingual v2")
-    expect(screen.queryByText("Similarity")).toBeNull()
+    // AQU-2698: the two settings Change voice sends for a cloned character.
+    expect(screen.getByRole("group", { name: "Expressiveness" })).toBeInTheDocument()
+    expect(screen.getByRole("group", { name: "Stay close to voice" })).toBeInTheDocument()
+    // A voice with no model of its own shows the project's.
+    expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("Project's model (Multilingual v2)")
     expect(screen.queryByText("Speaker boost")).toBeNull()
     expect(screen.getByRole("button", { name: "Hear it" })).toBeEnabled()
   })

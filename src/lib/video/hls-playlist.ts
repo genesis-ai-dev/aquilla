@@ -75,7 +75,7 @@ export function parseAttributes(list: string): Record<string, string> {
   let m: RegExpExecArray | null
   while ((m = re.exec(list)) !== null) {
     const raw = m[2] ?? ""
-    out[m[1]!] = raw.startsWith("\"") ? raw.slice(1, -1) : raw
+    out[m[1]] = raw.startsWith("\"") ? raw.slice(1, -1) : raw
   }
   return out
 }
@@ -94,7 +94,7 @@ export function parseHlsMaster(text: string, masterUrl: string): HlsMaster {
   const variants: HlsVariant[] = []
   const all = lines(text)
   for (let i = 0; i < all.length; i += 1) {
-    const line = all[i]!
+    const line = all[i]
     if (line.startsWith("#EXT-X-MEDIA:")) {
       const a = parseAttributes(line.slice("#EXT-X-MEDIA:".length))
       // A rendition without a URI is muxed into the variants: there is no

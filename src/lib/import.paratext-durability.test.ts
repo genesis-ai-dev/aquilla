@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   commitParatextProject,
   importParatextAsTarget,
+  importedBookIdsForValidation,
   type ParatextPlan,
 } from "./import"
 
@@ -96,6 +97,33 @@ describe("Paratext target import durability", () => {
     })
     expect(staged).toBeGreaterThan(-1)
     expect(published).toBeGreaterThan(sourceUploads[1].index)
+    // AQU-2997: the translation is validated by the request that saves it.
+    const withTargets = calls.filter((call) => Array.isArray(call.body?.targets) && call.body.targets.length > 0)
+    expect(withTargets.length).toBeGreaterThan(0)
+    expect(withTargets.every((call) => call.body?.validateTargets === true)).toBe(true)
+  })
+
+  // AQU-2997: turned off, the import asks for no validation and leaves the
+  // receipt that offers "Validate imported books" afterwards.
+  it("imports unvalidated and offers the books for validation when the option is off", async () => {
+    const calls: Array<Record<string, unknown> | undefined> = []
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push(typeof init?.body === "string" ? JSON.parse(init.body) : undefined)
+      if (url.includes("/source")) {
+        return new Response(JSON.stringify({ artifactId: "a", key: "k", sha256: "f".repeat(64) }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ accepted: 1 }), { status: 200 })
+    }))
+
+    const result = await importParatextAsTarget(
+      makePlan(),
+      [{ ref: "GEN 1:1", text: "In the beginning." }],
+      { projectId: "p1", author: "alice", targetLang: "fr", getToken: async () => "tok", validateImportedTargets: false },
+    )
+
+    expect(calls.some((body) => Array.isArray(body?.targets) && body.targets.length > 0)).toBe(true)
+    expect(calls.some((body) => body?.validateTargets !== undefined)).toBe(false)
+    expect(importedBookIdsForValidation(result.refs)).toEqual(result.refs.map((ref) => ref.id))
   })
 
   // AQU-1406: a support member the archive reader could not read is reported in
@@ -124,6 +152,9 @@ describe("Paratext target import durability", () => {
     }]
 
     const result = await run(plan)
+    // AQU-2997: this import validated its own text, so there is nothing left
+    // to offer in "Validate imported books" for either direction.
+    expect(importedBookIdsForValidation(result.refs)).toEqual([])
 
     expect(result.refs).toHaveLength(1)
     expect(result.skipped).toEqual([{

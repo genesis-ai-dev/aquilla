@@ -88,6 +88,7 @@ function renderLogin(initialEntry = "/login") {
         <Route path="/login" element={<Login />} />
         <Route path="/app" element={<div>App entry</div>} />
         <Route path="/projects" element={<div>Projects</div>} />
+        <Route path="/preferences/api-tokens" element={<div>Token settings</div>} />
       </Routes>
     </MemoryRouter>,
   )
@@ -285,6 +286,19 @@ describe("Login page — forgot password flow", () => {
 
 // AQU-293: ?next= param — post-login navigation returns to the originating route
 describe("Login page — next param", () => {
+  it.each([true, false])("opens token settings from a reminder email (signed in: %s)", async signedIn => {
+    if (signedIn) mockSession = { jwt: "valid", username: "alice", createdAt: "x" }
+    renderLogin("/login?next=%2Fpreferences%2Fapi-tokens")
+    if (signedIn) {
+      expect(screen.getByText("Token settings")).toBeInTheDocument()
+      return
+    }
+    mockLogin.mockResolvedValue({ username: "alice", jwt: "tok" })
+    fillLogin("alice", "secret")
+    await submitLogin()
+    expect(navigate).toHaveBeenCalledWith("/preferences/api-tokens", { replace: true })
+  })
+
   it("navigates to ?next= path after successful login", async () => {
     mockLogin.mockResolvedValue({ username: "alice", jwt: "tok" })
 
@@ -344,6 +358,33 @@ describe("Login page — next param", () => {
       expect(navigate).toHaveBeenCalledWith("/app", { replace: true })
     },
   )
+
+  it("performs a hard browser redirect for sibling Worker /courses/* destinations after login", async () => {
+    mockLogin.mockResolvedValue({ username: "alice", jwt: "tok" })
+    const replaceSpy = vi.spyOn(window.location, "replace").mockImplementation(() => {})
+    try {
+      const target = "/courses/translator-essentials/translate-a-verse/"
+      renderLogin(`/login?next=${encodeURIComponent(target)}`)
+      fillLogin("alice", "secret")
+      await submitLogin()
+      await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith(target))
+      expect(navigate).not.toHaveBeenCalled()
+    } finally {
+      replaceSpy.mockRestore()
+    }
+  })
+
+  it("performs a hard browser redirect when already signed in and returning to /courses/*", async () => {
+    mockSession = { jwt: "valid-jwt", username: "alice", createdAt: new Date().toISOString() }
+    const replaceSpy = vi.spyOn(window.location, "replace").mockImplementation(() => {})
+    try {
+      renderLogin(`/login?next=${encodeURIComponent("/courses/")}`)
+      await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith("/courses/"))
+      expect(navigate).not.toHaveBeenCalled()
+    } finally {
+      replaceSpy.mockRestore()
+    }
+  })
 })
 
 it("keeps a paid selection when switching from sign-in to account creation", () => {

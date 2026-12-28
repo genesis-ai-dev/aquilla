@@ -257,6 +257,26 @@ describe("org-scoped external reads (AQU-1236)", () => {
       expect(body.data.map((p) => p.id).sort()).toEqual(["proj-a", "proj-b"])
     })
 
+    // The REST list used to cap silently at 100 with nextCursor always null.
+    // total counts the whole filtered set, and nextCursor walks the rest.
+    it("/projects pages with limit/cursor and reports the filtered total", async () => {
+      const token = await seedCredential(testDb, { userId: ALICE })
+      const first = await get(testDb, `/api/v1/external/projects?orgId=${ALPHA}&limit=1`, token)
+      const page1 = (await first.json()) as { data: { id: string }[]; total: number; nextCursor: string | null }
+      expect(page1.total).toBe(2)
+      expect(page1.data).toHaveLength(1)
+      expect(page1.nextCursor).not.toBeNull()
+      const second = await get(
+        testDb,
+        `/api/v1/external/orgs/${ALPHA}/projects?limit=1&cursor=${encodeURIComponent(page1.nextCursor as string)}`,
+        token,
+      )
+      const page2 = (await second.json()) as { data: { id: string }[]; total: number; nextCursor: string | null }
+      expect(page2.total).toBe(2)
+      expect(page2.nextCursor).toBeNull()
+      expect([...page1.data, ...page2.data].map((p) => p.id).sort()).toEqual(["proj-a", "proj-b"])
+    })
+
     it("refuses an org outside an org-scoped credential's scope", async () => {
       const token = await seedCredential(testDb, { userId: BOB, orgId: BETA })
       const res = await get(testDb, `/api/v1/external/orgs/${ALPHA}/projects`, token)

@@ -7,8 +7,12 @@ import { verifyTokenForProject } from "../auth"
 import { handleAudioRequest, type AudioEnv } from "../audio"
 import { handleEventsWriteRequest, type EventsRouteEnv } from "../events/route"
 import { resolveCommentFloors } from "../events/comment-floors"
+import { checkProjectMembershipDetailed } from "../events/membership"
+import { targetVisibilityClause, visibleLanesForRead } from "../events/lane-read-wall"
+import { visibleTagsForMember } from "../../../db/shared/lane-visibility"
 import { hashPasswordWerkzeugScrypt, verifyPasswordWerkzeugScrypt } from "../../../auth-worker/src/utils/password"
 import { wireLegacyTagSql } from "../../../db/shared/lane-sql"
+import { loadProjectVirtualSourceFiles, loadVirtualSourceFile } from "../../../db/shared/virtual-source-store"
 import { createCheckingSchema, joinCheckingSchema, feedbackSchema, inCheckingScope, type CheckingUnit } from "./policy"
 
 export type CheckingEnv = EventsRouteEnv & AudioEnv
@@ -29,14 +33,33 @@ function unitsFor(link: Link): CheckingUnit[] {
 async function canShare(db: AquillaDb, projectId: string, userId: number): Promise<boolean> {
   const row = await db.prepare(`SELECT p.id FROM projects p
     WHERE p.id = ? AND p.archived_at IS NULL AND p.is_active = TRUE AND (
-      p.created_by = ? OR
       EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = ? AND m.role_level >= 500) OR
       EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = ? AND m.role_level >= 600) OR
       EXISTS (SELECT 1 FROM group_members m JOIN group_project_grants g ON g.group_id = m.group_id
         WHERE g.project_id = p.id AND m.user_id = ? AND g.role_level >= 500))`)
-    .bind(projectId, userId, userId, userId, userId).first()
+    .bind(projectId, userId, userId, userId).first()
   return !!row
 }
+/**
+ * [Pen test 2026-12-03] The lane read wall, for a link. A Project Lead (500)
+ * may share a link but sits below the wall's Maintainer floor, so a lead
+ * granted one lane could select any passages, join their own link as a guest,
+ * and read the text and every lane's recordings the wall hides from them in
+ * the app. A link therefore shows what its CREATOR may read today: their
+ * role and lane grants are re-read on each guest request, like canShare, so
+ * links made before this check and grants removed since are both covered.
+ * `null` = every lane (wall off, or Maintainer and above); a list is the
+ * granted lane ids, and an empty one leaves source text and source audio.
+ */
+async function creatorLaneIds(env: CheckingEnv, db: AquillaDb, link: Link): Promise<readonly string[] | null> {
+  const creator = Number(link.created_by)
+  const { roleLevel } = await checkProjectMembershipDetailed(db, link.project_id, creator)
+  const { visible } = await visibleTagsForMember(db, env.LANE_READ_WALL, link.project_id, creator, roleLevel ?? 0)
+  return visible === null ? null : [...visible]
+}
+/** A take with no lane_id yet is the '' lane's, as in cell-audio-read-route.ts. */
+const AUDIO_LANE_SQL = `COALESCE(a.lane_id, (SELECT id FROM public.lanes
+  WHERE project_id = a.project_id AND role = 'target' AND legacy_tag = ''))`
 async function takeBudget(db: AquillaDb, token: string, kind: "join" | "feedback", max: number) {
   // Column names come exclusively from this closed union, never a request.
   const window = Math.floor(Date.now() / (15 * 60_000))
@@ -88,8 +111,13 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
       if (!auth.ok) return dead()
       if (auth.claims.role < 500 || !await canShare(db, pid, auth.claims.userId)) return jsonError("Project Lead access required.", 403)
       if (request.method === "GET") {
+        // A link's token is the capability to read it. A lane-walled lead is
+        // listed only the links they made (each bounded by their own grants),
+        // not a Maintainer's link over lanes they were never granted.
+        const walled = visibleLanesForRead(env.LANE_READ_WALL, auth.claims) !== null
         const rows = await db.prepare(`SELECT token, title, role, expires_at AS "expiresAt", revoked_at AS "revokedAt"
-          FROM checking_links WHERE project_id = ? ORDER BY created_at DESC LIMIT 100`).bind(pid).all()
+          FROM checking_links WHERE project_id = ? ${walled ? "AND created_by = ?" : ""}
+          ORDER BY created_at DESC LIMIT 100`).bind(pid, ...(walled ? [auth.claims.userId] : [])).all()
         return Response.json({ links: rows.results ?? [] })
       }
       if (!parsed?.success) return jsonError("Invalid request")
@@ -100,9 +128,21 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
         JOIN files f ON f.id = c.file_id AND f.project_id = c.project_id
         JOIN jsonb_to_recordset(?::text::jsonb) AS u("fileId" text, "cellId" text)
           ON u."fileId" = c.file_id AND u."cellId" = c.cell_id
-        WHERE c.project_id = ? AND f.deleted_at IS NULL
-        GROUP BY c.file_id, c.cell_id`).bind(JSON.stringify(data.units), pid).all()
-      if (existing.results?.length !== data.units.length) return jsonError("Some selected passages are no longer available.")
+        WHERE c.project_id = ? AND f.deleted_at IS NULL AND c.tombstoned_at IS NULL
+        GROUP BY c.file_id, c.cell_id`).bind(JSON.stringify(data.units), pid).all<{ file_id: string; cell_id: string }>()
+      const foundKeys = new Set((existing.results ?? []).map(r => JSON.stringify([r.file_id, r.cell_id])))
+      if (foundKeys.size !== data.units.length && env.SNAPSHOTS) {
+        const missingFileIds = [...new Set(
+          data.units.filter(u => !foundKeys.has(JSON.stringify([u.fileId, u.cellId]))).map(u => u.fileId),
+        )]
+        const vFiles = await loadProjectVirtualSourceFiles(db, env.SNAPSHOTS, pid, { fileIds: missingFileIds })
+        const byFile = new Map(vFiles.map(vf => [vf.head.fileId, vf]))
+        for (const u of data.units) {
+          const vf = byFile.get(u.fileId)
+          if (vf?.byCellId.has(u.cellId)) foundKeys.add(JSON.stringify([u.fileId, u.cellId]))
+        }
+      }
+      if (foundKeys.size !== data.units.length) return jsonError("Some selected passages are no longer available.")
       const token = crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "")
       const pinHash = data.pin ? await hashPasswordWerkzeugScrypt(data.pin) : null
       const expiresAt = Date.now() + 30 * 86400_000
@@ -126,11 +166,19 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
       const parsed = joinCheckingSchema.safeParse(await body())
       if (!parsed.success) return jsonError("Enter your name and the PIN, if supplied.")
       if (link.locked_until && Number(link.locked_until) > Date.now()) return dead()
-      if (link.pin_hash && !await verifyPasswordWerkzeugScrypt(parsed.data.pin ?? "", link.pin_hash)) {
-        await db.prepare(`UPDATE checking_links SET failed_attempts = failed_attempts + 1,
-          locked_until = CASE WHEN failed_attempts + 1 >= 5 THEN ? ELSE locked_until END WHERE token = ?`)
-          .bind(Date.now() + 15 * 60_000, link.token).run()
-        return dead()
+      if (link.pin_hash) {
+        // Charge the guess BEFORE checking it, in one statement that also
+        // re-reads the lock. The lock used to be judged from the row read at
+        // the top of the request and the failure counted only after the slow
+        // hash, so guesses sent together all got through: the whole join
+        // budget (50 per window) instead of five, which finds a four-digit PIN
+        // in about a day. A correct PIN clears the charge just below.
+        const now = Date.now()
+        const charged = await db.prepare(`UPDATE checking_links SET failed_attempts = failed_attempts + 1,
+          locked_until = CASE WHEN failed_attempts + 1 >= 5 THEN ? ELSE locked_until END
+          WHERE token = ? AND (locked_until IS NULL OR locked_until <= ?) RETURNING token`)
+          .bind(now + 15 * 60_000, link.token, now).first()
+        if (!charged || !await verifyPasswordWerkzeugScrypt(parsed.data.pin ?? "", link.pin_hash)) return dead()
       }
       await db.prepare("UPDATE checking_links SET failed_attempts = 0, locked_until = NULL WHERE token = ?").bind(link.token).run()
       const now = Math.floor(Date.now() / 1000)
@@ -146,6 +194,9 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
     const units = unitsFor(link)
     const username = `${guest.name} (guest ${guest.guestId.slice(0, 8)})`
     if (route[2] === "content" && request.method === "GET") {
+      const laneIds = await creatorLaneIds(env, db, link)
+      const textWall = targetVisibilityClause({ laneIds, sideExpr: "c.side", laneIdExpr: "c.lane_id" })
+      const audioWall = targetVisibilityClause({ laneIds, sideExpr: "a.role", laneIdExpr: AUDIO_LANE_SQL })
       const rows = await db.prepare(`SELECT u.ordinality, c.file_id AS "fileId", c.cell_id AS "cellId", f.name AS "fileName",
         c.canonical_ref AS label, c.value AS text, c.side, c.type,
         -- Importers record paragraph starts on the shared source row only.
@@ -154,26 +205,69 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
         FROM jsonb_array_elements(?::text::jsonb) WITH ORDINALITY AS u(unit, ordinality)
         JOIN cells c ON c.project_id = ? AND c.file_id = u.unit->>'fileId' AND c.cell_id = u.unit->>'cellId'
         JOIN files f ON f.project_id = c.project_id AND f.id = c.file_id AND f.deleted_at IS NULL
-        WHERE ${wireLegacyTagSql("c")} = '' ORDER BY u.ordinality, c.side DESC`)
-        .bind(JSON.stringify(units), link.project_id).all()
+        WHERE ${wireLegacyTagSql("c")} = '' AND c.tombstoned_at IS NULL ${textWall?.sql ?? ""} ORDER BY u.ordinality, c.side DESC`)
+        .bind(JSON.stringify(units), link.project_id, ...(textWall?.binds ?? [])).all<{
+          ordinality: number | string; fileId: string; cellId: string; fileName: string
+          label: string | null; text: string; side: string; type: string | null; paragraphStart: boolean
+        }>()
+      const outRows = [...(rows.results ?? [])]
+      if (env.SNAPSHOTS && units.length > 0) {
+        const unitFileIds = [...new Set(units.map(u => u.fileId))]
+        const vFiles = await loadProjectVirtualSourceFiles(db, env.SNAPSHOTS, link.project_id, { fileIds: unitFileIds })
+        if (vFiles.length > 0) {
+          const vByFile = new Map(vFiles.map(vf => [vf.head.fileId, vf]))
+          const fileNameRows = await db.prepare(
+            `SELECT id, name FROM files WHERE project_id = ? AND deleted_at IS NULL AND id IN (${vFiles.map(() => "?").join(", ")})`,
+          ).bind(link.project_id, ...vFiles.map(vf => vf.head.fileId)).all<{ id: string; name: string }>()
+          const nameByFile = new Map((fileNameRows.results ?? []).map(f => [f.id, f.name]))
+          const hasSource = new Set(outRows.filter(r => r.side === "source").map(r => `${r.fileId}\0${r.cellId}`))
+          // Patch paragraphStart on target rows of virtual files too.
+          for (const row of outRows) {
+            const vf = vByFile.get(row.fileId)
+            const vsrc = vf?.byCellId.get(row.cellId)
+            if (vsrc && vsrc.metadata?.paragraphStart === true) row.paragraphStart = true
+          }
+          for (let idx = 0; idx < units.length; idx++) {
+            const u = units[idx]
+            const vf = vByFile.get(u.fileId)
+            if (!vf || hasSource.has(`${u.fileId}\0${u.cellId}`)) continue
+            const vsrc = vf.byCellId.get(u.cellId)
+            if (!vsrc) continue
+            outRows.push({
+              ordinality: idx + 1,
+              fileId: u.fileId,
+              cellId: u.cellId,
+              fileName: nameByFile.get(u.fileId) ?? u.fileId,
+              label: vsrc.canonical_ref,
+              text: vsrc.value,
+              side: "source",
+              type: vsrc.type,
+              paragraphStart: vsrc.metadata?.paragraphStart === true,
+            })
+          }
+          outRows.sort((a, b) => Number(a.ordinality) - Number(b.ordinality) || b.side.localeCompare(a.side))
+        }
+      }
       const audio = await db.prepare(`SELECT a.file_id AS "fileId", a.cell_id AS "cellId", a.audio_id AS "audioId",
         a.url, a.trim_start_ms AS "trimStartMs", a.trim_end_ms AS "trimEndMs"
         FROM cell_audio a JOIN jsonb_to_recordset(?::text::jsonb) AS u("fileId" text, "cellId" text)
           ON a.file_id = u."fileId" AND a.cell_id = u."cellId"
         JOIN files f ON f.id = a.file_id AND f.project_id = a.project_id AND f.deleted_at IS NULL
-        WHERE a.project_id = ? AND a.deleted = 0 AND a.selected = 1 AND a.slot = 'recording'`)
-        .bind(JSON.stringify(units), link.project_id).all()
-      return Response.json({ rows: rows.results ?? [], audio: audio.results ?? [] })
+        WHERE a.project_id = ? AND a.deleted = 0 AND a.selected = 1 AND a.slot = 'recording' ${audioWall?.sql ?? ""}`)
+        .bind(JSON.stringify(units), link.project_id, ...(audioWall?.binds ?? [])).all()
+      return Response.json({ rows: outRows, audio: audio.results ?? [] })
     }
     if (route[2] === "audio" && request.method === "GET") {
       const fileId = url.searchParams.get("fileId") ?? ""
       const cellId = url.searchParams.get("cellId") ?? ""
       const audioId = url.searchParams.get("audioId") ?? ""
       if (!inCheckingScope(units, fileId, cellId)) return dead()
+      const audioWall = targetVisibilityClause({
+        laneIds: await creatorLaneIds(env, db, link), sideExpr: "a.role", laneIdExpr: AUDIO_LANE_SQL })
       const row = await db.prepare(`SELECT a.url FROM cell_audio a JOIN files f ON f.id = a.file_id AND f.project_id = a.project_id
         WHERE a.project_id = ? AND a.file_id = ? AND a.cell_id = ? AND a.audio_id = ?
-          AND a.deleted = 0 AND a.selected = 1 AND a.slot = 'recording' AND f.deleted_at IS NULL`)
-        .bind(link.project_id, fileId, cellId, audioId).first<{ url: string }>()
+          AND a.deleted = 0 AND a.selected = 1 AND a.slot = 'recording' AND f.deleted_at IS NULL ${audioWall?.sql ?? ""}`)
+        .bind(link.project_id, fileId, cellId, audioId, ...(audioWall?.binds ?? [])).first<{ url: string }>()
       const objectId = row?.url.match(/^frontier-audio:\/\/([^/]+)$/)?.[1]
       if (!objectId) return jsonError("Recording unavailable.", 404)
       const headers = new Headers(request.headers)
@@ -192,9 +286,14 @@ export async function handleCheckingRequest(request: Request, env: CheckingEnv,
           (event.cellId != null && event.cellId !== scope.cellId) || !inCheckingScope(units, scope.fileId, scope.cellId)) return dead()
       const liveCell = await db.prepare(`SELECT c.cell_id FROM cells c
         JOIN files f ON f.id = c.file_id AND f.project_id = c.project_id
-        WHERE c.project_id = ? AND c.file_id = ? AND c.cell_id = ? AND f.deleted_at IS NULL LIMIT 1`)
+        WHERE c.project_id = ? AND c.file_id = ? AND c.cell_id = ? AND f.deleted_at IS NULL AND c.tombstoned_at IS NULL LIMIT 1`)
         .bind(link.project_id, scope.fileId, scope.cellId).first()
-      if (!liveCell) return jsonError("This passage is no longer available.", 410)
+      let isLive = Boolean(liveCell)
+      if (!isLive && env.SNAPSHOTS) {
+        const vf = await loadVirtualSourceFile(db, env.SNAPSHOTS, link.project_id, scope.fileId)
+        if (vf?.byCellId.has(scope.cellId)) isLive = true
+      }
+      if (!isLive) return jsonError("This passage is no longer available.", 410)
       // Preserve the client event ID for idempotent outbox retries. Stamp
       // identity and scope on the server; never trust the submitted author.
       event.author = username

@@ -10,10 +10,11 @@
  */
 
 import type { MessageKey } from "@/lib/i18n/messages/en"
-import type { ConceptExternalIds, RenderingStatus, TermMatchOptions, TermRendering } from "./model"
+import type { ConceptExternalIds, ConceptPronunciation, RenderingStatus, TermMatchOptions, TermRendering } from "./model"
 
 export type {
   ConceptExternalIds,
+  ConceptPronunciation,
   RenderingStatus,
   TermMatchOptions,
   TermMatchingSettings,
@@ -70,6 +71,8 @@ export interface Concept {
    * synced and exported whatever any flag says. Absent = not linked.
    */
   externalIds?: ConceptExternalIds
+  /** How to say the source term: a phonetic spelling and/or a recorded clip. */
+  pronunciation?: ConceptPronunciation
   /**
    * Set only on a concept read from a termbase this project subscribes to
    * (useSubscribedConcepts, AQU-1721): the id of the project that owns it.

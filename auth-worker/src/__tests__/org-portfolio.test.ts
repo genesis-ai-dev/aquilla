@@ -703,6 +703,24 @@ describe("GET /api/v2/orgs/:orgId/portfolio", () => {
 })
 
 describe("POST /api/v2/orgs/portfolio", () => {
+  it("limits platform-wide project search to authenticated platform admins", async () => {
+    await seedUser(1, "owner")
+    await seedUser(2, "root")
+    await env.AQUILLA_PG.prepare("INSERT INTO organizations (id, name, owner_user_id) VALUES (1, 'Other workspace', 1)").run()
+    await env.AQUILLA_PG.prepare("INSERT INTO projects (id, name, org_id, created_by) VALUES ('pa', 'Test Paratext Project', 1, 1)").run()
+    const search = async (username: string) => app.request("/api/v2/orgs/portfolio", {
+      method: "POST",
+      headers: { ...authHeader(await jwtFor(username)), "Content-Type": "application/json" },
+      body: JSON.stringify({ adminSearch: true, orgIds: [], q: "test paratext", limit: 1 }),
+    }, env)
+    expect((await search("owner")).status).toBe(403)
+    const result = await search("root")
+    expect(result.status).toBe(200)
+    expect(await result.json()).toMatchObject({
+      portfolios: [{ orgName: "Other workspace", projects: [{ id: "pa" }] }],
+    })
+  })
+
   it("runs one set-based database aggregate for all unique organizations", async () => {
     const all = vi.fn().mockResolvedValue({ results: [] })
     const aggregateOrgBinds: unknown[][] = []
@@ -718,23 +736,9 @@ describe("POST /api/v2/orgs/portfolio", () => {
 
     await getOrgPortfolios(fakeEnv, [2, 1, 2], { userId: 99, isAdmin: false }, Date.parse("2026-09-02T09:00:00Z"))
 
-    // AQU-745: the aggregate carries the org binds for each IN clause plus the
-    // per-caller visibility binds appended by PORTFOLIO_VISIBILITY_PREDICATE:
-    // <isAdmin 0/1>, then userId ×4.
-    //
-    // Four org scopes, in order: the AQU-1083 policy CTE, the audio scope, the
-    // AQU-1097 plan-unit counts (preceded by the Anywhere-on-Earth cutoff date
-    // those counts compare target dates to), then the outer WHERE.
-    expect(aggregateOrgBinds).toEqual([[2, 1, 2, 1, "2026-09-01", 2, 1, 2, 1, 0, 99, 99, 99, 99]])
-    // Driven FROM projects and left-joined to its settings, so a project with
-    // no settings row still inherits the org's structural-cell answer.
-    const settingsQuery = preparedQueries.find((query) => query.includes("AS validation_count,"))
-    expect(settingsQuery).toContain("ps.validation_count")
-    // AQU-1771: the threshold falls back to the org's default.
-    expect(settingsQuery).toContain("os.validation_count")
-    expect(settingsQuery).not.toContain("ps.target_lanes")
-    expect(settingsQuery).toContain("COALESCE(ps.count_structural, os.count_structural, 'true')")
-    expect(settingsQuery).not.toContain("ps.settings AS settings")
+    expect(aggregateOrgBinds).toEqual([[2, 1, 0, 99, 99, 99, "2026-09-01"]])
+    // No visible project means no follow-up lane, settings or integration read.
+    expect(preparedQueries).toHaveLength(1)
   })
 
   // The all-organizations dashboard timed out at the SPA's 15s abort on
@@ -749,13 +753,20 @@ describe("POST /api/v2/orgs/portfolio", () => {
     const prepare = vi.fn((query: string) => ({
       bind: () => {
         preparedQueries.push(query)
-        return { all: vi.fn().mockResolvedValue({ results: [] }) }
+        const results = query.includes("au AS MATERIALIZED") ? [{ id: "pa", org_id: 1 }] : []
+        return { all: vi.fn().mockResolvedValue({ results }) }
       },
     }))
     const fakeEnv = { AQUILLA_PG: { prepare } } as unknown as Env
 
     await getOrgPortfolios(fakeEnv, [1, 2], { userId: 99, isAdmin: true })
 
+    const settingsQuery = preparedQueries.find((query) => query.includes("AS validation_count,"))
+    expect(settingsQuery).toContain("ps.validation_count")
+    expect(settingsQuery).toContain("os.validation_count")
+    expect(settingsQuery).not.toContain("ps.target_lanes")
+    expect(settingsQuery).toContain("COALESCE(ps.count_structural, os.count_structural, 'true')")
+    expect(settingsQuery).not.toContain("ps.settings AS settings")
     const aggregate = preparedQueries.find((query) => query.includes("au AS MATERIALIZED"))!
     const structuralCells = aggregate.slice(
       aggregate.indexOf("structural_cells AS ("),
@@ -951,6 +962,24 @@ describe("AQU-745 — portfolio project-name visibility floor", () => {
   it("a Contributor sees ONLY projects they're assigned to (not every org project)", async () => {
     await seedOrg()
     expect(await portfolioNames("contributor")).toEqual(["Cebuano"])
+  })
+
+  it("matches every authorized field on project, directory and empty reads", async () => {
+    await seedOrg()
+    const headers = authHeader(await jwtFor("contributor"))
+    const read = async (query: string) => {
+      const res = await app.request(`/api/v2/orgs/1/portfolio${query}`, { headers }, env)
+      expect(res.status).toBe(200)
+      return await res.json() as { projects: unknown[] }
+    }
+    const full = await read("")
+    expect(full.projects).toHaveLength(1)
+    for (const query of ["limit=1", "projectId=pc"]) {
+      expect(await read(`?fields=projects&${query}`)).toEqual({ projects: full.projects, nextCursor: null })
+    }
+    for (const query of ["projectId=pa", "q=missing"]) {
+      expect(await read(`?fields=projects&${query}`)).toEqual({ projects: [], nextCursor: null })
+    }
   })
 
   it("a Maintainer still sees every project in the org (AQU-435 oversight)", async () => {

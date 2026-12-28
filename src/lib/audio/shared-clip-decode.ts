@@ -30,6 +30,8 @@
 // does a chunk that fails to decode.
 
 import { bytesRangeReader, planMp3Chunks } from "./mp3-chunks"
+import { DECODE_BUDGET_BYTES, fitsDecodeBudget, isTouchDevice, sniffAudioShape, TOUCH_DECODE_BUDGET_BYTES, typicalBitsPerSecond } from "./decode-budget"
+import { t } from "@/lib/i18n/standalone"
 
 /** Rate the PCM comes back at — Whisper's, and what `shared-clip-pcm.ts` holds. */
 export const WHISPER_SAMPLE_RATE = 16_000
@@ -60,6 +62,14 @@ export interface SharedClipDecodeDeps {
   /** Hand the main thread back between chunks so a long decode cannot block
    *  paint. Injected by tests to keep them synchronous. */
   yieldToEventLoop?: () => Promise<void>
+  /** AQU-2835: this device's decode budget (decode-budget.ts), for tests. */
+  budgetBytes?: number
+  /** AQU-2835: the recording's length, ms, when the caller knows it (the
+   *  attachment's `durationMs`). An m4a, mp4, webm or Ogg header can't be read
+   *  for it here. */
+  clipDurationMs?: number | null
+  /** AQU-2835: a phone or an iPad (decode-budget.ts), for tests. */
+  touch?: boolean
 }
 
 /**
@@ -77,7 +87,45 @@ export async function decodeSharedClipPcm(
   deps: SharedClipDecodeDeps = {},
 ): Promise<Float32Array> {
   const chunked = await decodeLongMp3To16kMono(bytes, deps)
-  return chunked ?? decodeWhole(bytes)
+  if (chunked) return chunked
+  // AQU-2835: the whole decode only where it fits this device's memory (a
+  // film's sound on an iPad crashed the tab); otherwise a plain refusal.
+  //
+  // On a computer the decode runs as it always did, and only a result past
+  // the budget is refused: a computer has the memory to try, and guessing a
+  // length up front refused ordinary imports (a 30-minute recording on a Mac).
+  // A phone or an iPad can't afford the try, so there the length is known
+  // first: from the header, else the caller's, else estimated from the file's
+  // size at its kind's usual bitrate.
+  const touch = deps.touch ?? isTouchDevice()
+  const budget = deps.budgetBytes ?? (touch ? TOUCH_DECODE_BUDGET_BYTES : DECODE_BUDGET_BYTES)
+  if (!touch) {
+    const pcm = await decodeWhole(bytes)
+    // What the decode left behind is this one mono 16 kHz buffer.
+    if (!fitsDecodeBudget({ seconds: pcm.length / WHISPER_SAMPLE_RATE, rate: WHISPER_SAMPLE_RATE, channels: 1 }, budget)) {
+      throw new DecodeTooLargeError()
+    }
+    return pcm
+  }
+  const shape = sniffAudioShape(bytes)
+  const known = deps.clipDurationMs != null && deps.clipDurationMs > 0 ? deps.clipDurationMs / 1000 : null
+  const cost = {
+    seconds: shape?.seconds ?? known,
+    rate: WHISPER_SAMPLE_RATE,
+    channels: shape?.channels ?? null,
+    compressedBytes: bytes.length,
+    bitsPerSecond: typicalBitsPerSecond(bytes),
+  }
+  if (!fitsDecodeBudget(cost, budget)) throw new DecodeTooLargeError()
+  return decodeWhole(bytes)
+}
+
+/** AQU-2835: a recording too long to decode whole in this device's memory. */
+export class DecodeTooLargeError extends Error {
+  constructor() {
+    super(t("editor.transcribe.tooLongForDevice"))
+    this.name = "DecodeTooLargeError"
+  }
 }
 
 /**

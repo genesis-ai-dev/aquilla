@@ -30,7 +30,7 @@ Turn a feature into announce/document/market assets framed around one client per
 
 6. **Human gate, then schedule.** Surface the video + copy for taste/brand/claims approval (Tier-2). Route community/PH/HN posts to the human (Tier-3). On approval, schedule green-tier channels via Postiz.
 
-7. **Record state.** Append what shipped + where to `docs/distribution/` state and the `Distribution` Linear project; note measurement to check (PostHog activation by source, Search Console, AI-citation share).
+7. **Record state.** Append what shipped + where to `docs/distribution/` state and the `Distribution` Leisure project; note measurement to check (PostHog activation by source, Search Console, AI-citation share).
 
 ### One recording → multiple assets
 

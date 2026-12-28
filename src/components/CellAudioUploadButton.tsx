@@ -34,7 +34,7 @@ interface Props {
   /** AQU-646: an uploaded take just landed. Lets the workspace give a text-less
    *  line a target row, so a recording counts as translated work. Same contract
    *  as the recorder modal's `onTakeSaved`. */
-  onTakeSaved?: (cellId: string) => void
+  onTakeSaved?: (cellId: string, audioId?: string) => void
   /** Author attribution for the cell.audio.attach event. */
   username: string
   disabled?: boolean
@@ -68,7 +68,7 @@ export function CellAudioUploadButton({ projectId, fileId, cellId, username, dis
     try {
       // No `label`: this rail has no takes list to number against, and
       // fetching one to name a single icon click isn't worth the request.
-      await attachAudioFileToCell({
+      const attached = await attachAudioFileToCell({
         session, projectId, fileId, cellId, file, username,
         ...(targetLang ? { targetLang } : {}),
         surface: "cell",
@@ -78,7 +78,7 @@ export function CellAudioUploadButton({ projectId, fileId, cellId, username, dis
         // AQU-2491 (review, Nov 9): its own place, the line's start.
         place: bornTakePlace({ startTime: lineStartTime ?? undefined }),
       })
-      onTakeSaved?.(cellId)
+      onTakeSaved?.(cellId, attached.audioId)
     } catch (e) {
       // AQU-510: no `context` noun is passed. `error.network.contextSuffix`
       // translates its frame but interpolates the caller's noun verbatim, so

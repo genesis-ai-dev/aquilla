@@ -1,6 +1,6 @@
 // Tests for the shared resolveExportFloor helper (AQU-253).
 // Verifies: default, valid override, invalid (out-of-range) values, and that
-// both export-route.ts and export-bundle-route.ts use the shared module.
+// export-route.ts and originals-bundle-route.ts use the shared module.
 import { describe, it, expect } from "vitest"
 import { resolveExportFloor } from "../events/export-floor"
 import { ROLE } from "../events/role-policy"
@@ -100,10 +100,5 @@ describe("shared resolver import contract", () => {
     // is that the module loads without error (i.e., its import of export-floor
     // resolved). The presence of handleExportSourceRequest is the proxy check.
     expect(typeof routeModule.handleExportSourceRequest).toBe("function")
-  })
-
-  it("export-bundle-route.ts re-exports the same resolveExportFloor", async () => {
-    const bundleModule = await import("../events/export-bundle-route")
-    expect(typeof bundleModule.handleExportBundleRequest).toBe("function")
   })
 })

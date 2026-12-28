@@ -23,6 +23,7 @@
 // `c.env.AQUILLA_PG` no-op gracefully if the binding is absent (test envs).
 
 import { parseFileLabel } from "../../../shared/tools/file-extension"
+import { parseOrgFileLink, type OrgFileLinkMeta } from "../../../shared/org-files"
 import { Hono } from "hono"
 import { roleRequiredBody } from "../lib/role-denial"
 import { zValidator } from "@hono/zod-validator"
@@ -43,10 +44,15 @@ import {
   isLinkRoleLevel,
   forgetProjectRole,
   ORG_WIDE_ACCESS_FLOOR,
+  resolveGenuineProjectRole,
   resolveProjectRole,
   resolveProjectRoleIncludingArchived,
   ROLE_NAMES,
 } from "../services/project-permissions"
+import {
+  LAST_PROJECT_OWNER_MESSAGE,
+  removingDirectOwnerLeavesNone,
+} from "../services/last-project-owner"
 import {
   getAssignmentsGivenBy,
   getFileChapters,
@@ -81,19 +87,24 @@ import {
 import { loadTeamsInOrg, TEAM_ATTACH_DEFAULT_ROLE, TEAM_CREATE_MIN_ROLE } from "../services/team-roles"
 import { loadLaneMateIds, selectMentionCandidates } from "../services/mention-candidates"
 import { hasActiveElevation, isPlatformAdminEmail } from "../middleware/platform-admin"
-import { projectElevationDenial } from "../services/elevation-gate"
+import { projectElevationDenial, selfGrantDenial, type SelfGrantDenial } from "../services/elevation-gate"
+import { resolveInviteToken } from "../services/invite-ref"
 import { lookupUserByUsernameOrEmail } from "../services/user-lookup"
 import { looksLikeEmail, maskEmail } from "../../../db/shared/mask-email"
 import { auditMembershipChange, isAdminActor, priorMembershipRole } from "../services/admin-audit"
-import { sendProjectInviteEmail } from "../services/email"
 import {
-  applyInviteLaneScopes,
+  DEFAULT_INVITE_TTL_DAYS,
+  emailProjectInvite,
+  insertProjectInvite,
+} from "../services/project-invite-create"
+import {
   MAX_INVITE_SCOPE_LANES,
   MAX_LANE_VALUE_LENGTH,
   parseScopeLanes,
   serializeScopeLanes,
 } from "../services/invite-scopes"
 import { emailBoundInviteUnverified } from "../services/verified-email-invite"
+import { grantInviteMembership } from "../services/invite-membership"
 import {
   notifySyncWorkerOfMemberRemoval,
   notifySyncWorkerOfMemberRoleChange,
@@ -191,6 +202,7 @@ interface FileProjection {
    *  string here on purpose, so a kind persisted by a newer client survives the
    *  round trip instead of being narrowed away. */
   trackOverrides?: Record<string, { kind?: string; name?: string; order?: number; groupId?: string }>
+  orgFileLink?: OrgFileLinkMeta
 }
 
 /**
@@ -256,6 +268,7 @@ export async function loadFilesByProject(
     let audioVttTimebase: FileProjection["audioVttTimebase"]
     let trackOverrides: FileProjection["trackOverrides"]
     let displayLabel: string | undefined
+    let orgFileLink: OrgFileLinkMeta | undefined
     if (f.meta) {
       try {
         const m = JSON.parse(f.meta) as {
@@ -270,6 +283,7 @@ export async function loadFilesByProject(
           aquillaImport?: {
             hasScriptureContent?: unknown
             audioVtt?: { timebase?: unknown }
+            origin?: unknown
           }
           corpusMarker?: unknown
           parserVersion?: unknown
@@ -277,6 +291,7 @@ export async function loadFilesByProject(
           extension?: { label?: unknown }
         }
         displayLabel = parseFileLabel(m.extension?.label) ?? undefined
+        orgFileLink = parseOrgFileLink(m.aquillaImport?.origin)
         if (m.orderedBy) orderedBy = m.orderedBy
         // AQU-1596: read through the declared-languages contract, which
         // prefers the canonical keys and still accepts the legacy spellings
@@ -351,6 +366,7 @@ export async function loadFilesByProject(
       ...(audioVttTimebase ? { audioVttTimebase } : {}),
       ...(trackOverrides ? { trackOverrides } : {}),
       ...(displayLabel ? { displayLabel } : {}),
+      ...(orgFileLink ? { orgFileLink } : {}),
     })
     byProject.set(f.project_id, list)
   }
@@ -539,27 +555,49 @@ projects.post(
       }
     }
 
+    let inserted: boolean
     try {
       // Row write is shared with sync-worker's receipt-only CreateProject
-      // command (db/shared/projects.ts). The internal route leaves
-      // writeCreatorMembership unset: the creator resolves to owner (700) via
-      // the resolver's implicit creator path, so the hardcoded response below
-      // and later role resolutions are unchanged.
-      await createProjectShared(c.env.AQUILLA_PG, {
+      // command (db/shared/projects.ts). AQU-2357: that write includes the
+      // creator's ordinary Owner grant. created_by stays history only.
+      const created = await createProjectShared(c.env.AQUILLA_PG, {
         projectId: body.id,
         name: body.name,
         orgId,
         createdBy: user.id,
       })
+      inserted = created.inserted
     } catch (err) {
       console.error("project create failed:", err)
       return c.json({ error: "create failed" }, 500)
     }
+    if (!inserted) {
+      // The id is client-chosen and not secret. Only the creator's own retry of
+      // a create that already landed is benign; it wrote nothing new.
+      const existing = await c.env.AQUILLA_PG
+        .prepare("SELECT created_by FROM projects WHERE id = ?")
+        .bind(body.id)
+        .first<{ created_by: number | string | null }>()
+      if (existing == null || String(existing.created_by) !== String(user.id)) {
+        return c.json({ error: "a project with this id already exists" }, 409)
+      }
+    }
+
+    // [Pen test 2026-11-26] A replay is authorised by `created_by`, which is
+    // history only (AQU-2357), and the create gate above never looks at the
+    // project. So a creator later removed from the project, narrowed to one
+    // lane, or whose team was detached could replay the create to re-attach
+    // their team as a Viewer grant and read every lane again. On a replay,
+    // re-attach only for a caller who still holds Owner on the project now —
+    // the original retry-after-partial-failure case. Genuine role: an
+    // operator's blanket platform Owner does not count here.
+    const mayAttachTeams = inserted ||
+      ((await resolveGenuineProjectRole(c.env, user, body.id))?.level ?? 0) >= ROLE.OWNER
 
     // AQU-1352 P2: attach the selected teams at the attach dialog's default.
     // SWARM-TODO(AQU-1352): not transactional with the create; a failure here
     // leaves the project without its team and the caller as creator only.
-    if (orgId != null) {
+    if (orgId != null && mayAttachTeams) {
       for (const teamId of teamIds) {
         await attachGroupProject(c.env, orgId, teamId, body.id, TEAM_ATTACH_DEFAULT_ROLE, user.id)
       }
@@ -575,7 +613,7 @@ projects.post(
         roleBefore: null,
         roleAfter: ROLE.OWNER,
       })
-      for (const teamId of teamIds) {
+      for (const teamId of mayAttachTeams ? teamIds : []) {
         await auditMembershipChange(c.env, user, {
           action: "team.project.attach",
           where: { scope: "team", orgId, groupId: teamId },
@@ -590,7 +628,7 @@ projects.post(
       id: body.id,
       name: body.name,
       orgId,
-      role: { level: 700, name: "owner", source: "creator" },
+      role: { level: 700, name: "owner", source: "override" },
     })
   },
 )
@@ -646,24 +684,24 @@ projects.get("/", authMiddleware, async (c) => {
   const adminBypass = isAdmin && (orgFilter !== null || pickerMode)
   const minRoleBind = minRole !== null && !adminBypass ? minRole : null
 
-  // AD-12 max-wins across direct + group + org + creator. Each path is
+  // AD-12 max-wins across direct + group + org. Each path is
   // computed in the same query; role_level = MAX(coalesced levels). On a
   // tie, attribution credit goes in declaration order (override > group >
-  // org > creator) to match the resolver in project-permissions.ts.
+  // org) to match the resolver in project-permissions.ts.
+  // created_by is history (AQU-2357), not a path.
   //
   // AQU-435: the org path is gated at ORG_WIDE_ACCESS_FLOOR (maintainer) in
   // BOTH the access predicate and the role computation — a sub-maintainer
   // org_members row neither reveals a project nor contributes to its
   // resolved role. Mirrors resolveProjectRole.
   //
-  // Params (positional ?): 10 user.id binds + isAdmin + 2 orgFilter binds
+  // Params (positional ?): 5 user.id binds + isAdmin + 2 orgFilter binds
   // + optional minRole / q / cursor / limit.
-  //   ?1-?4  : user.id for creator CASE expressions
-  //   ?5-?7  : user.id for LEFT JOIN conditions (pm, om, gm)
-  //   ?8     : isAdmin (1/0) — platform operators bypass the access check
-  //   ?9-?11 : user.id for WHERE access check (created_by, pm, om)
-  //   ?12-?13: orgFilter (IS NULL bypass + equality)
-  //   ?14-?15: minRole (IS NULL bypass + threshold)
+  //   ?1-?3  : user.id for LEFT JOIN conditions (pm, om, gm)
+  //   ?4     : isAdmin (1/0) — platform operators bypass the access check
+  //   ?5-?6  : user.id for WHERE access check (pm, om)
+  //   ?7-?8  : orgFilter (IS NULL bypass + equality)
+  //   ?9-?10 : minRole (IS NULL bypass + threshold)
   // AQU-1274: the org path's contribution to max-wins, as SQL. Must stay
   // equivalent to db/shared/project-roles.ts::orgPathContribution — this list
   // endpoint is where `project.syncRole` comes from, so if it disagrees with
@@ -707,23 +745,19 @@ projects.get("/", authMiddleware, async (c) => {
             GREATEST(
               COALESCE(pm.role_level, 0),
               COALESCE(gg.max_grant,  0),
-              ${orgContribSql},
-              CASE WHEN p.created_by = ? THEN 700 ELSE 0 END
+              ${orgContribSql}
             ) AS role_level,
             CASE
               WHEN pm.role_level IS NOT NULL
                 AND pm.role_level >= COALESCE(gg.max_grant, 0)
                 AND pm.role_level >= (${orgContribSql})
-                AND pm.role_level >= (CASE WHEN p.created_by = ? THEN 700 ELSE 0 END)
               THEN 'override'
               WHEN gg.max_grant IS NOT NULL
                 AND gg.max_grant >= (${orgContribSql})
-                AND gg.max_grant >= (CASE WHEN p.created_by = ? THEN 700 ELSE 0 END)
               THEN 'group'
               WHEN (${orgContribSql}) > 0
-                AND (${orgContribSql}) >= (CASE WHEN p.created_by = ? THEN 700 ELSE 0 END)
               THEN 'org'
-              ELSE 'creator'
+              ELSE 'override'
             END AS role_source
        FROM projects p
        LEFT JOIN organizations o
@@ -751,7 +785,6 @@ projects.get("/", authMiddleware, async (c) => {
       WHERE ${archivedClause}
         AND (
           ?::int = 1
-          OR p.created_by = ?
           OR pm.user_id = ?
           OR gg.max_grant IS NOT NULL
           OR (p.org_id IS NOT NULL AND om.user_id = ? AND om.role_level >= ${ORG_WIDE_ACCESS_FLOOR})
@@ -760,21 +793,18 @@ projects.get("/", authMiddleware, async (c) => {
         AND (?::int IS NULL OR GREATEST(
               COALESCE(pm.role_level, 0),
               COALESCE(gg.max_grant,  0),
-              ${orgContribSql},
-              CASE WHEN p.created_by = ? THEN 700 ELSE 0 END
+              ${orgContribSql}
             ) >= ?)
         ${extraWhereSql}
       ORDER BY LOWER(p.name), p.id
       ${limitSql}`,
   )
     .bind(
-      user.id, user.id, user.id, user.id,  // ?1-?4: CASE-when-creator
-      user.id, user.id, user.id,           // ?5-?7: pm.user_id, om.user_id, gm.user_id
-      adminBypass ? 1 : 0,                 // ?8: platform-operator bypass
-      user.id, user.id, user.id,           // ?9-?11: WHERE: created_by, pm, om
-      orgFilter, orgFilter,                // ?12-?13: org filter (IS NULL bypass + equality)
+      user.id, user.id, user.id,           // pm.user_id, om.user_id, gm.user_id
+      adminBypass ? 1 : 0,                 // platform-operator bypass
+      user.id, user.id,                    // WHERE: pm, om
+      orgFilter, orgFilter,                // org filter (IS NULL bypass + equality)
       minRoleBind,                         // minRole IS NULL bypass
-      user.id,                             // GREATEST created_by in minRole clause
       minRoleBind,                         // minRole threshold
       ...extraBinds,
     )
@@ -790,7 +820,7 @@ projects.get("/", authMiddleware, async (c) => {
       pm_username: string | null
       granted_at: string | null
       role_level: number
-      role_source: "creator" | "override" | "org" | "group"
+      role_source: "override" | "org" | "group"
     }>()
 
   const allRows = rows.results ?? []
@@ -1632,6 +1662,7 @@ projects.get("/:projectId/members", authMiddleware, async (c) => {
         source: m.source,
       },
       secondarySources: m.secondarySources,
+      createdThisProject: Number(m.userId) === Number(project.created_by),
     })),
   })
 })
@@ -1713,14 +1744,16 @@ const projectMemberBody = z.union([projectMemberBatch, projectMemberSingle])
 // Per-person grant error codes — stable + machine-readable so batch callers can
 // report exactly who failed and why. In single-user mode each maps to the same
 // HTTP status the endpoint returned before this issue.
-const PROJECT_GRANT_ERROR_STATUS: Record<string, 400 | 403 | 404> = {
+const PROJECT_GRANT_ERROR_STATUS: Record<string, 400 | 403 | 404 | 409> = {
   role_above_caller: 403,
   user_not_found: 404,
   self_grant: 400,
+  self_grant_elevation: 403,
   target_outranks_caller: 403,
   lane_choice_required: 400,
   lane_choice_conflict: 400,
   lane_unresolved: 400,
+  last_owner: 409,
 }
 
 type ProjectGrantOutcome =
@@ -1734,6 +1767,11 @@ type ProjectGrantOutcome =
  * outrank them) so that in a batch one ineligible person never rolls back the
  * valid grants. Returns a discriminated outcome; the caller shapes it into
  * either the legacy single response or a batch `results` entry.
+ *
+ * The self-grant guard has one way through: `selfDenial` answers null for an
+ * elevated platform admin (services/elevation-gate.ts selfGrantRule). It is
+ * only asked when the target is the caller, and every other check here (the
+ * role cap, the last-owner rule, the lane choice) still runs on that grant.
  */
 async function grantProjectMemberOne(
   env: Env,
@@ -1742,6 +1780,7 @@ async function grantProjectMemberOne(
   callerUserId: number,
   entry: { username: string; role: number; allCurrentLanes?: boolean; scopeLanes?: string[] },
   actor: AuthUser,
+  selfDenial: () => Promise<SelfGrantDenial | null>,
 ): Promise<ProjectGrantOutcome> {
   const { username, role } = entry
   // Caller cannot grant a role higher than their own level.
@@ -1778,7 +1817,8 @@ async function grantProjectMemberOne(
     }
   }
   if (target.id === callerUserId) {
-    return { ok: false, username, code: "self_grant", message: "cannot grant role to self" }
+    const denial = await selfDenial()
+    if (denial) return { ok: false, username, ...denial }
   }
 
   const existing = await env.AQUILLA_PG.prepare(
@@ -1798,6 +1838,18 @@ async function grantProjectMemberOne(
         username,
         code: "target_outranks_caller",
         message: `cannot modify a member whose current role (${targetCurrentLevel}) is >= your role (${callerRole.level})`,
+      }
+    }
+  }
+
+  // AQU-2357: demoting the last direct Owner is refused. An org Owner does not count.
+  if (existing && Number(existing.role_level) >= 700 && role < 700) {
+    if (await removingDirectOwnerLeavesNone(env.AQUILLA_PG, projectId, target.id)) {
+      return {
+        ok: false,
+        username,
+        code: "last_owner",
+        message: LAST_PROJECT_OWNER_MESSAGE,
       }
     }
   }
@@ -1916,7 +1968,7 @@ projects.post(
         { username: string; ok: true } | { username: string; ok: false; error: { code: string; message: string } }
       > = []
       for (const entry of entries) {
-        const outcome = await grantProjectMemberOne(c.env, projectId, callerRole, user.id, entry, user)
+        const outcome = await grantProjectMemberOne(c.env, projectId, callerRole, user.id, entry, user, () => selfGrantDenial(c))
         if (outcome.ok) {
           notifyRoleChangeBestEffort(c, projectId, {
             userId: outcome.userId,
@@ -1934,8 +1986,11 @@ projects.post(
     }
 
     // Single-user mode — response + error statuses preserved exactly.
-    const outcome = await grantProjectMemberOne(c.env, projectId, callerRole, user.id, body, user)
+    const outcome = await grantProjectMemberOne(c.env, projectId, callerRole, user.id, body, user, () => selfGrantDenial(c))
     if (!outcome.ok) {
+      if (outcome.code === "last_owner") {
+        return c.json({ error: "last_owner", message: outcome.message }, 409)
+      }
       return c.json({ error: outcome.message }, PROJECT_GRANT_ERROR_STATUS[outcome.code] ?? 400)
     }
     notifyRoleChangeBestEffort(c, projectId, {
@@ -1963,9 +2018,9 @@ projects.post(
 // capture "me" as a userId.
 //
 // Only a direct `project_members` row can be given up. Access that arrives
-// through the org, a team, or being the project's creator is not the
-// caller's to drop (AD-12 paths are additive), so the response reports
-// whether any access survived rather than pretending the project is gone.
+// through the org or a team is not the caller's to drop (AD-12 paths are
+// additive), so the response reports whether any access survived rather than
+// pretending the project is gone. Dropping the last Owner is refused.
 // ──────────────────────────────────────────────────────────────────────────
 
 projects.delete("/:projectId/members/me", authMiddleware, async (c) => {
@@ -1986,6 +2041,13 @@ projects.delete("/:projectId/members/me", authMiddleware, async (c) => {
       },
       409,
     )
+  }
+
+  if (
+    Number(existing.role_level) >= 700 &&
+    (await removingDirectOwnerLeavesNone(c.env.AQUILLA_PG, projectId, user.id))
+  ) {
+    return c.json({ error: "last_owner", message: LAST_PROJECT_OWNER_MESSAGE }, 409)
   }
 
   await c.env.AQUILLA_PG.prepare(
@@ -2075,6 +2137,13 @@ projects.delete("/:projectId/members/:userId", authMiddleware, async (c) => {
     )
   }
 
+  if (
+    targetCurrentLevel >= 700 &&
+    (await removingDirectOwnerLeavesNone(c.env.AQUILLA_PG, projectId, targetUserId))
+  ) {
+    return c.json({ error: "last_owner", message: LAST_PROJECT_OWNER_MESSAGE }, 409)
+  }
+
   // Presence identity for the DO socket match (its presence key is the
   // username). Full row so resolveProjectRole below can re-resolve.
   const targetUser = await c.env.AQUILLA_PG.prepare(
@@ -2103,8 +2172,8 @@ projects.delete("/:projectId/members/:userId", authMiddleware, async (c) => {
   // their own direct row resolved it above as the caller).
   forgetProjectRole(c.env, projectId, targetUserId)
 
-  // AQU-346: when NO grant path survives the delete (AD-12: org / group /
-  // creator paths are additive and unaffected by removing the direct row),
+  // AQU-346: when NO grant path survives the delete (AD-12: org / group
+  // paths are additive and unaffected by removing the direct row),
   // eject the removed user's live WS sessions + denylist their still-valid
   // sync tokens. Users who retain access via another path must NOT be
   // ejected. Best-effort — removal must not fail on it.
@@ -2261,13 +2330,12 @@ projects.post(
       grantedRole = LINK_ROLE_CAP
     }
 
-    const token = crypto.randomUUID().replace(/-/g, "")
     // Honor client-requested TTL. null = no expiry; undefined = server default (30 days).
     const expiresAt =
       expires_in_days === null
         ? null
         : new Date(
-            Date.now() + (expires_in_days !== undefined ? expires_in_days : 30) * 24 * 60 * 60 * 1000
+            Date.now() + (expires_in_days ?? DEFAULT_INVITE_TTL_DAYS) * 24 * 60 * 60 * 1000
           ).toISOString()
 
     // AQU-1607: stored as lane ids. A legacy tag naming exactly one of this
@@ -2294,48 +2362,26 @@ projects.post(
     }
     const scopeLanesJson = serializeScopeLanes(laneChoice.kind === "lanes" ? laneChoice.laneIds : [])
 
+    let token: string
     try {
-      await c.env.AQUILLA_PG.prepare(
-        `INSERT INTO project_invites
-           (token, project_id, role_level, created_by, expires_at, email, scope_lanes)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-        .bind(token, projectId, grantedRole, user.id, expiresAt, email ?? null, scopeLanesJson)
-        .run()
+      token = await insertProjectInvite(c.env, {
+        projectId,
+        inviter: user,
+        role: grantedRole,
+        expiresAt,
+        email: email ?? null,
+        scopeLanesJson,
+      })
     } catch (err) {
       console.error("[invites] create failed:", err)
       return c.json({ error: "Failed to create invite" }, 500)
     }
-    await auditMembershipChange(c.env, user, {
-      action: "project.invite.create",
-      where: { scope: "project", projectId },
-      roleBefore: null,
-      roleAfter: grantedRole,
-      email: email ?? null,
-    })
 
     // Deliver the invite link by email (best-effort; no-op without the EMAIL binding).
     if (email) {
-      const baseUrl = c.env.BASE_URL || "https://aquilla.app"
-      const joinUrl = `${baseUrl}/join/${token}`
-      // AQU-471: also resolve the org name so the invite email can read
-      // "{inviter} invited you to {project} in {org}". LEFT JOIN so a
-      // personal (org-less) project still returns the project row.
-      const proj = await c.env.AQUILLA_PG.prepare(
-        `SELECT p.name AS name, o.name AS org_name
-           FROM projects p
-           LEFT JOIN organizations o ON o.id = p.org_id
-          WHERE p.id = ?`,
+      const emailPromise = emailProjectInvite(c.env, { projectId, inviter: user, email, token }).catch(
+        (err) => console.warn("[invites] invite email failed:", err),
       )
-        .bind(projectId)
-        .first<{ name: string; org_name: string | null }>()
-      const emailPromise = sendProjectInviteEmail(
-        c.env,
-        email,
-        joinUrl,
-        proj?.name ?? "a project",
-        { invitedBy: user.username, orgName: proj?.org_name ?? null },
-      ).catch((err) => console.warn("[invites] invite email failed:", err))
       // waitUntil only exists with a real ExecutionContext (prod); the test
       // harness has none and the getter throws, so fall back to letting the
       // best-effort promise settle on its own.
@@ -2578,14 +2624,7 @@ projects.post(
       return c.json({ error: "Invite already used", code: "used" }, 410)
     }
 
-    // [Pen test 2026-10-06] A same-user re-click must not restore a role the
-    // owner has since lowered: only a first redemption may raise the role.
-    const finalRole = existing
-      ? invite.used_at
-        ? existing.role_level
-        : Math.max(existing.role_level, invite.role_level)
-      : invite.role_level
-
+    let finalRole: number
     try {
       // [Pen test 2026-09-29] Claim the single-use invite (compare-and-swap)
       // BEFORE granting membership, so two concurrent redeemers can't both be
@@ -2602,34 +2641,18 @@ projects.post(
           return c.json({ error: "Invite already used", code: "used" }, 410)
         }
       }
-      if (existing) {
-        await c.env.AQUILLA_PG.prepare(
-          `UPDATE project_members
-           SET role_level = ?, granted_by = ?, granted_at = CURRENT_TIMESTAMP
-           WHERE project_id = ? AND user_id = ?`,
-        )
-          .bind(finalRole, invite.created_by, invite.project_id, user.id)
-          .run()
-      } else {
-        await c.env.AQUILLA_PG.prepare(
-          `INSERT INTO project_members
-             (project_id, user_id, role_level, granted_by)
-           VALUES (?, ?, ?, ?)`,
-        )
-          .bind(invite.project_id, user.id, finalRole, invite.created_by)
-          .run()
-        // AQU-528: a lane-scoped invite auto-grants its lane(s) to the NEW
-        // member on join. Only for a fresh membership — applying to an existing
-        // (possibly unscoped, broader) member would silently narrow their access.
-        await applyInviteLaneScopes(
-          c.env,
-          invite.project_id,
-          user.id,
-          parseScopeLanes(invite.scope_lanes),
-          invite.created_by,
-          finalRole,
-        )
-      }
+      // AQU-2844: a first redemption by someone who is already a member adds
+      // the invite's lanes too. [Pen test 2026-10-06] A same-user re-click
+      // must not restore a role the owner has since lowered: only a first
+      // redemption may raise the role.
+      finalRole = await grantInviteMembership(c.env, {
+        projectId: invite.project_id,
+        userId: user.id,
+        inviteRole: invite.role_level,
+        createdBy: invite.created_by,
+        scopeLanes: parseScopeLanes(invite.scope_lanes),
+        firstRedemption: !invite.used_at,
+      })
     } catch (err) {
       console.error("[invites] accept failed:", err)
       return c.json({ error: "Failed to accept invite" }, 500)
@@ -2643,7 +2666,6 @@ projects.post(
 projects.delete("/:projectId/invites/:token", authMiddleware, async (c) => {
   const user = c.get("user")
   const projectId = c.req.param("projectId") as string
-  const token = c.req.param("token") as string
 
   const callerRole = await resolveProjectRole(c.env, user, projectId)
   if (!callerRole || callerRole.level < INVITE_MIN_ROLE) {
@@ -2651,6 +2673,18 @@ projects.delete("/:projectId/invites/:token", authMiddleware, async (c) => {
   }
   const unelevated = await projectElevationDenial(c, callerRole)
   if (unelevated) return unelevated
+
+  // The People list names an invite by its ref, not its token (services/invite-ref.ts).
+  const pending = await c.env.AQUILLA_PG.prepare(
+    "SELECT token FROM project_invites WHERE project_id = ? AND used_by IS NULL",
+  )
+    .bind(projectId)
+    .all<{ token: string }>()
+  const token = await resolveInviteToken(
+    (pending.results ?? []).map((r) => r.token),
+    c.req.param("token") as string,
+  )
+  if (!token) return c.json({ removed: false })
 
   const invite = await isAdminActor(c.env, user)
     ? await c.env.AQUILLA_PG.prepare(

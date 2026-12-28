@@ -226,6 +226,50 @@ describe("GET + DELETE /api/v2/orgs/:orgId/invites", () => {
     expect(res.status).toBe(404)
   })
 
+  // The People list never carries the token (it is the credential that redeems
+  // the invite), only a ref. "Cancel invitation" can send back nothing else, so
+  // the revoke route has to act on it — when it compared the ref to the token
+  // column it deleted nothing and still answered ok, and the invite stayed.
+  it("cancels an invite by the id the People list gives it, and the invite is gone", async () => {
+    const minted = (await (await mint("wendi", { email: "bob@example.com" })).json()) as { token: string }
+    const access = await app.request(
+      "/api/v2/orgs/1/access",
+      { headers: authHeader(await jwtFor("wendi")) },
+      env,
+    )
+    expect(access.status).toBe(200)
+    const { people } = (await access.json()) as { people: { userId: string; pendingInvite?: boolean }[] }
+    const row = people.find((p) => p.pendingInvite)
+    expect(row?.userId).toMatch(/^invite:org:/)
+    const ref = row!.userId.slice("invite:org:".length)
+    expect(ref).not.toBe(minted.token)
+
+    const del = await app.request(
+      `/api/v2/orgs/1/invites/${ref}`,
+      { method: "DELETE", headers: authHeader(await jwtFor("wendi")) },
+      env,
+    )
+    expect(del.status).toBe(200)
+    expect(await del.json()).toMatchObject({ removed: true })
+    const left = await env.AQUILLA_PG.prepare("SELECT COUNT(*) AS n FROM org_invites WHERE org_id = 1")
+      .first<{ n: number | string }>()
+    expect(Number(left?.n)).toBe(0)
+    expect((await accept("bob", minted.token)).status).toBe(404)
+  })
+
+  it("reports removed: false when nothing pending matches, so the caller cannot show a cancel that did nothing", async () => {
+    const minted = (await (await mint("wendi", { email: "bob@example.com" })).json()) as { token: string }
+    const del = await app.request(
+      "/api/v2/orgs/1/invites/000000000000000000000000",
+      { method: "DELETE", headers: authHeader(await jwtFor("wendi")) },
+      env,
+    )
+    expect(del.status).toBe(200)
+    expect(await del.json()).toMatchObject({ removed: false })
+    // The real invite is untouched.
+    expect((await accept("bob", minted.token)).status).not.toBe(404)
+  })
+
   it("rejects a non-owner listing invites (403)", async () => {
     const res = await app.request(
       "/api/v2/orgs/1/invites",

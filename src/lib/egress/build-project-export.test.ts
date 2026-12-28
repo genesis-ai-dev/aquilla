@@ -7,6 +7,7 @@
 import { describe, expect, it, vi } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import type { AudioAssemblyArgs, AudioAssemblyResult } from "@/lib/export/audio-assembly"
+import { assembleAudioEntries } from "@/lib/export/audio-assembly"
 import type { FileAudioAttachmentsResponse } from "@/lib/sync/cell-audio-read-types"
 import { SourceExportError } from "@/lib/sync/source-export"
 import {
@@ -286,9 +287,11 @@ describe("buildProjectExport — source docs, audio, dedupe", () => {
         decodeAudio: async () => new Float32Array(48),
       }),
     )
-    // Untrimmed unique clip passes through as stored bytes under the cast
-    // voice's name (no settings → preset "Narrator").
-    expect(entries.map((e) => e.path)).toEqual(["audio/fr/GEN/000_c1_Narrator.wav"])
+    // Untrimmed unique clip passes through as stored bytes. AQU-2488: named
+    // by its line's own number, a line nobody cast is NO_CHARACTER (it used to
+    // take the default voice's name), and the list of what sits where is
+    // beside it.
+    expect(entries.map((e) => e.path)).toEqual(["audio/fr/GEN/L0001_NO_CHARACTER.wav", "audio/fr/GEN/manifest.csv"])
     expect(new Uint8Array(await (entries[0].data as Blob).arrayBuffer())).toEqual(
       new Uint8Array([1, 2, 3]),
     )
@@ -499,6 +502,20 @@ describe("buildProjectExport — source-doc honesty & slug safety", () => {
     expect(egressSlug("...", "project")).toBe("project")
     expect(egressSlug("v1..2 notes", "file")).toBe("v1..2-notes") // interior dots stay
   })
+
+  // AQU-2488 (review, Nov 9): folder names keep their script, by the same
+  // rule as every other export's names, and unpack on Windows and macOS.
+  it("egressSlug keeps a name in its own script, and makes it safe to unpack", () => {
+    expect(egressSlug("الرحلة", "file")).toBe("الرحلة")
+    expect(egressSlug("यीशु मसीह", "file")).toBe("यीशु-मसीह")
+    // Latin names as before.
+    expect(egressSlug("My Project (v2)", "project")).toBe("My-Project-v2")
+    expect(egressSlug("GEN_01.SFM", "file")).toBe("GEN_01.SFM")
+    // A Windows device name, a trailing dot, a name too long for a disk.
+    expect(egressSlug("Con", "project")).toBe("_Con")
+    expect(egressSlug("Notes.", "file")).toBe("Notes")
+    expect(new TextEncoder().encode(egressSlug("الرحلة ".repeat(40), "file")).byteLength).toBeLessThanOrEqual(120)
+  })
 })
 
 describe("buildProjectExport — file×lane fetch concurrency", () => {
@@ -615,5 +632,202 @@ describe("buildProjectExport — file×lane fetch concurrency", () => {
       "de:slow\n",
       "de:fast\n",
     ])
+  })
+})
+
+// AQU-2488 (Sam, Nov 9): an export is what Play plays, so each file's audio is
+// assembled in the file's own Timing choice, with the file's own tracks.
+describe("buildProjectExport — the file's own Timing choice and tracks", () => {
+  const assembledWith = async (file: EgressFileRef, cells: CellData[]) => {
+    const assembleAudio = vi.fn<NonNullable<BuildProjectExportDeps["assembleAudio"]>>(async () => ({ entries: [], skipped: [], peakPcmBytes: 0 }))
+    await buildProjectExport(
+      sel([file]),
+      opts({ textMode: "none", audioMode: "file-clip" }),
+      makeDeps({ assembleAudio, loadCellFiles: async () => [{ fileId: file.id, fileName: file.name, cells }] }),
+    )
+    return assembleAudio.mock.calls[0][0]
+  }
+  const timed = (id: string) => ({ ...cell({ fileId: "f1" }), id, startTime: 1, endTime: 2 }) as CellData
+  const untimed = (id: string) => {
+    const { startTime: _s, endTime: _e, ...rest } = cell({ fileId: "f1" }) as CellData & { startTime?: number; endTime?: number }
+    return { ...rest, id } as CellData
+  }
+
+  it("a file with times that never chose follows its source", async () => {
+    const args = await assembledWith({ id: "f1", name: "ep1.vtt", type: "vtt" }, [timed("c1")])
+    expect(args.timing).toBe("source")
+  })
+
+  it("a file set to Follows recordings is assembled following its recordings", async () => {
+    const args = await assembledWith({ id: "f1", name: "sermon.vtt", type: "vtt", timingMode: "audioFirst" }, [timed("c1")])
+    expect(args.timing).toBe("recordings")
+  })
+
+  // AQU-2488 (review, Nov 9): a project that chose Free timing in Project
+  // Settings before files had their own choice (LOTE's sermons). The workspace
+  // plays such a file following its recordings; so must its export.
+  it("a file that never chose reads the project's old Free timing setting, as the workspace does", async () => {
+    const assembled = async (deps: Partial<BuildProjectExportDeps>, file: EgressFileRef = { id: "f1", name: "sermon.vtt", type: "vtt" }) => {
+      const assembleAudio = vi.fn<NonNullable<BuildProjectExportDeps["assembleAudio"]>>(async () => ({ entries: [], skipped: [], peakPcmBytes: 0 }))
+      await buildProjectExport(
+        sel([file]),
+        opts({ textMode: "none", audioMode: "file-clip" }),
+        makeDeps({ ...deps, assembleAudio, loadCellFiles: async () => [{ fileId: file.id, fileName: file.name, cells: [timed("c1")] }] }),
+      )
+      return assembleAudio.mock.calls[0][0].timing
+    }
+    expect(await assembled({ projectAudioTimingMode: "audioFirst" })).toBe("recordings")
+    // The file's own choice still wins over the project's.
+    expect(await assembled({ projectAudioTimingMode: "audioFirst" }, { id: "f1", name: "ep1.vtt", type: "vtt", timingMode: "dubbing" })).toBe("source")
+    // A file with an audio cue file is timed to the film, which outranks the
+    // project's old setting (the workspace's order). AQU-2488 (second review,
+    // Nov 9): the file says so itself, read off the projects list as the
+    // workspace reads it (second-review.test.ts runs it from what the server sends).
+    expect(await assembled({ projectAudioTimingMode: "audioFirst" }, { id: "f1", name: "sermon.vtt", type: "vtt", hasAudioCues: true })).toBe("source")
+  })
+
+  it("a book, with no times and no source recording, can only follow its recordings", async () => {
+    const args = await assembledWith({ id: "f1", name: "GEN.SFM", type: "usfm", timingMode: "dubbing" }, [untimed("c1")])
+    expect(args.timing).toBe("recordings")
+  })
+
+  it("hands over the file's added tracks, layers marked", async () => {
+    const args = await assembledWith(
+      {
+        id: "f1", name: "ep1.vtt", type: "vtt",
+        trackOverrides: {
+          "trk-music": { kind: "audio", name: "Music", setsLineLengths: false },
+          "trk-v2": { kind: "audio", name: "Voices 2" },
+        } as EgressFileRef["trackOverrides"],
+      },
+      [timed("c1")],
+    )
+    expect(args.tracks?.map((tr) => [tr.slot, tr.name, tr.layer])).toEqual([
+      ["recording", "Target audio", false], ["trk-music", "Music", true], ["trk-v2", "Voices 2", false],
+    ])
+  })
+})
+
+// AQU-2552 (review r6): the zip hands none of its exporters the hiding, so its
+// text files carry a hidden line like any other; the Word and PowerPoint files
+// in it do the same, rather than half honour it.
+describe("buildProjectExport — hidden lines in Word and PowerPoint files", () => {
+  const WORD_XML = "word/document.xml"
+  const SLIDE_XML = "ppt/slides/slide1.xml"
+  const lines = (memberPath: string, blockPath: string, hidden: number[]) =>
+    ["Un.", "Deux.", "Trois."].map((translated, k) => cell({
+      id: `l${k}`,
+      original: ["One.", "Two.", "Three."][k],
+      translated,
+      translatedHtml: `<p>${translated}</p>`,
+      group: "g1",
+      ...(hidden.includes(k) ? { hidden: true } : {}),
+      metadata: { aquillaImport: { sourceLocator: { kind: "package-block", memberPath, blockPath, segment: k + 1 }, physicalOrder: k + 1 } },
+    }))
+  const zipOf = async (path: string, xml: string) => {
+    const { default: JSZip } = await import("jszip")
+    const zip = new JSZip()
+    zip.file(path, xml)
+    return zip.generateAsync({ type: "arraybuffer" })
+  }
+  const textOf = async (data: unknown, path: string) => {
+    const { default: JSZip } = await import("jszip")
+    const zip = await JSZip.loadAsync(await (data as Blob).arrayBuffer())
+    return [...(await zip.file(path)!.async("string")).matchAll(/<(?:w|a):t(?:\s[^>]*)?>([^<]*)</g)].map((m) => m[1]).join("|")
+  }
+
+  it.each([
+    ["one hidden line", [1]],
+    ["every line hidden", [0, 1, 2]],
+  ])("Word writes every line's translation with %s, as the zip's text file does", async (_name, hidden) => {
+    const docx = await zipOf(
+      WORD_XML,
+      '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>One. Two. Three.</w:t></w:r></w:p></w:body></w:document>',
+    )
+    const cells = lines(WORD_XML, "w:p[1]", hidden)
+    const deps = makeDeps({
+      loadCellFiles: async ({ projectFiles }) => projectFiles.map((f) => ({ fileId: f.id, fileName: f.name, cells })),
+      fetchSidecar: async () => docx,
+      exportDocxFn: undefined,
+    })
+    const { entries } = await buildProjectExport(sel([{ id: "f1", name: "Doc.docx", type: "docx" }]), opts(), deps)
+    expect(await textOf(entries[0].data, WORD_XML)).toBe("Un. Deux. Trois.")
+    const text = await buildProjectExport(sel([{ id: "f1", name: "Doc.docx", type: "docx" }]), opts({ textMode: "convert" }), deps)
+    expect(await (text.entries[0].data as Blob).text()).toContain("Deux.")
+  })
+
+  it.each([
+    ["one hidden line", [1]],
+    ["every line hidden", [0, 1, 2]],
+  ])("PowerPoint writes every line's translation with %s", async (_name, hidden) => {
+    const pptx = await zipOf(
+      SLIDE_XML,
+      '<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:bodyPr/><a:p><a:r><a:t>One. Two. Three.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+    )
+    const cells = lines(SLIDE_XML, "p:sp[1]/p:txBody/a:p[1]", hidden)
+    const { entries } = await buildProjectExport(
+      sel([{ id: "f1", name: "Deck.pptx", type: "pptx" }]),
+      opts(),
+      makeDeps({
+        loadCellFiles: async ({ projectFiles }) => projectFiles.map((f) => ({ fileId: f.id, fileName: f.name, cells })),
+        fetchSidecar: async () => pptx,
+        exportPptxFn: undefined,
+      }),
+    )
+    expect(await textOf(entries[0].data, SLIDE_XML)).toBe("Un. Deux. Trois.")
+  })
+})
+
+// Re-check S5: the org egress zip applies each file's track volume through
+// the one gain helper, as every export from the editor does: a track at −∞
+// is silent in the zip too.
+describe("buildProjectExport — track volume (AQU-2664)", () => {
+  const listing = listingWith("c1", "take1")
+  const deps = (over: Partial<BuildProjectExportDeps> = {}) => makeDeps({
+    fetchAudioAttachments: async () => listing,
+    loadCellFiles: async ({ projectFiles }) =>
+      projectFiles.map((f) => ({ fileId: f.id, fileName: f.name, cells: [cell({ id: "c1", fileId: f.id })] })),
+    fetchAudioBytes: async () => new Uint8Array([1, 2, 3]),
+    decodeAudio: async () => new Float32Array(480).fill(0.5),
+    ...over,
+  })
+  // The samples of the data chunk, wherever it sits: AQU-2488's writer puts
+  // its own chunks (the take's labels) before it, so it is not at byte 44.
+  const samples = async (blob: Blob) => {
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    const v = new DataView(bytes.buffer)
+    let o = 12
+    while (o + 8 <= bytes.length && String.fromCharCode(...bytes.subarray(o, o + 4)) !== "data") o += 8 + v.getUint32(o + 4, true)
+    const end = Math.min(bytes.length, o + 8 + v.getUint32(o + 4, true))
+    const out: number[] = []
+    for (let i = o + 8; i + 1 < end; i += 2) out.push(v.getInt16(i, true))
+    return out
+  }
+
+  it("stamps every take with its track's volume", async () => {
+    const assembleAudio = vi.fn(async (_args: AudioAssemblyArgs) => ({ entries: [], skipped: [], peakPcmBytes: 0 }))
+    await buildProjectExport(
+      sel([{ id: "f1", name: "GEN.SFM", type: "usfm", trackOverrides: { "target-audio": { volumeDb: "-inf" } } }]),
+      opts({ textMode: "none", audioMode: "separate-clips", useCache: false }),
+      deps({ assembleAudio }),
+    )
+    const att = assembleAudio.mock.calls[0][0].cells[0].attachments!.take1 as { trackGainDb?: number }
+    expect(att.trackGainDb).toBe(-Infinity)
+  })
+
+  it("writes a track at −∞ as silence, and one at 0 dB as recorded", async () => {
+    const run = async (trackOverrides?: EgressFileRef["trackOverrides"]) => {
+      const { entries, report } = await buildProjectExport(
+        sel([{ id: "f1", name: "GEN.SFM", type: "usfm", ...(trackOverrides ? { trackOverrides } : {}) }]),
+        opts({ textMode: "none", audioMode: "separate-clips", audioFormat: "wav", useCache: false }),
+        // The real assembler, so the samples are what the zip holds.
+        deps({ assembleAudio: assembleAudioEntries }),
+      )
+      const wav = entries.find((e) => e.path.endsWith(".wav"))
+      if (!wav) throw new Error(`no wav: ${JSON.stringify(report)}`)
+      return samples(wav.data as Blob)
+    }
+    expect((await run({ "target-audio": { volumeDb: "-inf" } })).every((v) => v === 0)).toBe(true)
+    expect((await run()).some((v) => v !== 0)).toBe(true)
   })
 })

@@ -1,4 +1,5 @@
 import { FRONTIER_API_URL } from "./sync-token"
+import { noteProjectSettingsWrite } from "./project-settings-write-signal"
 import type { ProjectOrgPolicy, ProjectVisibilityFloors, VisibilityFloorView } from "./project-org-policy"
 import { RETIRED_LANE_SETTINGS_KEYS } from "../../../db/shared/retired-lane-settings"
 import { t } from "@/lib/i18n/standalone"
@@ -20,6 +21,11 @@ import type { DirectionMode } from "@/lib/text-direction"
 import type { MediaDefaults } from "../../../db/shared/media-setting-defaults"
 import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
 import type { DraftingSettings } from "../../../db/shared/drafting-settings"
+import { milestoneFloorLevel } from "../../../db/shared/milestone-floor"
+import type { SourceTextTier } from "../../../db/shared/source-text-floor"
+import type { TtsOp } from "../../../db/shared/tts-ops"
+
+export type { SourceTextTier }
 
 /** Initial server version for projects with no settings row. */
 export const PROJECT_SETTINGS_VERSION_INITIAL = 0
@@ -53,6 +59,14 @@ export type CellEditingTier =
  * copy is `db/shared/cell-label-floor.ts`.
  */
 export type CellLabelTier = "maintainer" | "project_lead"
+
+/**
+ * AQU-2309: the stored `milestoneFloor` vocabulary — who may set, rename,
+ * resize and remove a hand-set milestone. Two rungs; an absent key reads as
+ * maintainer. The mapping lives in `db/shared/milestone-floor.ts`, which the
+ * events route and `canSetMilestones` both call.
+ */
+export type MilestoneFloor = "maintainer" | "project_lead"
 
 /**
  * The synced subset of project-wide fields. Mirrors the server's settings
@@ -208,6 +222,21 @@ export interface ProjectWideSettings {
    */
   cellLabelFloor?: CellLabelTier
   /**
+   * AQU-2309: who may set, rename, resize and remove a hand-set milestone.
+   * Absent, and any value this build does not recognise, reads as maintainer.
+   * The events route enforces the same floor, so a page that has not picked
+   * up a raised setting cannot write past it. Switching it does not rewrite
+   * milestones or mark a translation stale.
+   */
+  milestoneFloor?: MilestoneFloor
+  /**
+   * AQU-2647: who may edit source text, hide a cell, and split a line at
+   * quotes. Absent = the organization's tier, and if that is absent too,
+   * maintainer. A project may set a looser or a stricter tier than its org.
+   * The events route enforces the same floor.
+   */
+  sourceTextFloor?: SourceTextTier
+  /**
    * AQU-646 stage 2: may this project's timelines be RESTRUCTURED — tracks
    * added and deleted, grouped into folders, recoloured?
    *
@@ -289,6 +318,21 @@ export interface ProjectWideSettings {
    * in Import. Maintainer (600)+, the ordinary settings floor.
    */
   smartExtensionsEnabled?: boolean
+  /**
+   * Smart edits for the whole project: underlines on wordings the team has
+   * corrected elsewhere, with the correction offered. Absent / true = on;
+   * false = no member's editor asks for them. Maintainer (600)+, the ordinary
+   * settings floor. The suggestions are computed in auth-worker
+   * (routes/ai-smart-edits.ts) from the project's own commit history.
+   */
+  smartEditsEnabled?: boolean
+  /**
+   * AQU-2969: whether this project may publish a book at a public link that
+   * Seed Bible can open. Absent / false = no new links, and existing ones stop
+   * working until it is on again. Maintainer (600)+, the ordinary settings
+   * floor; sync-worker enforces it (sync-worker/src/published/route.ts).
+   */
+  publishedBiblesEnabled?: boolean
   /**
    * AQU-186: minimum role level required to trigger a harmonization sweep on
    * this project. Default (absent) = project_lead (500). Configurable up to
@@ -522,6 +566,19 @@ export function resolveCellLabelFloor(
 }
 
 /**
+ * The role level `milestoneFloor` admits. Never looser than maintainer: an
+ * absent key, and any value this build does not recognise, stay there.
+ * `db/shared/milestone-floor.ts` is the copy the events route uses.
+ */
+export function resolveMilestoneFloor(
+  settings: Pick<ProjectWideSettings, "milestoneFloor"> | null | undefined,
+): RoleLevel {
+  return milestoneFloorLevel(settings?.milestoneFloor) === ROLE.PROJECT_LEAD
+    ? ROLE.PROJECT_LEAD
+    : ROLE.MAINTAINER
+}
+
+/**
  * The role level `cellEditingFloor` admits, or `null` for "nobody".
  *
  * `null` is the answer for "none", for an absent key, and for any value this
@@ -608,6 +665,12 @@ export interface ProjectSettingsResponse {
    */
   orgMediaDefaults?: MediaDefaults
   /**
+   * AQU-2647: the organization's source-text floor, used when `settings`
+   * carries no `sourceTextFloor` of its own. Null when the org set none (or
+   * the project has no org); then the floor is Maintainer.
+   */
+  orgSourceTextFloor?: SourceTextTier | null
+  /**
    * AQU-1771: the rest of the org's policy this project's surfaces apply —
    * both visibility floors, assignment authority, the repetition default, the
    * export floor — carried here so a member outside the org gets the org's
@@ -683,22 +746,14 @@ export type RenameLaneResult =
   | { kind: "ok"; lane: ProjectLaneView }
   | { kind: "duplicate" }
   /** AQU-1592: the code override is not a well-formed BCP 47 tag. */
-  | { kind: "malformed_code" }
+  | { kind: "malformed_code" | "too_long" | "forbidden" }
   | { kind: "error"; message: string }
 
-/**
- * AQU-1592: a 400 from the lane endpoints names which field the server
- * rejected. Only `malformed_code` gets its own message on the screen; every
- * other problem stays the generic invalid-name path the UI already had.
- */
-async function isMalformedCode(res: Response): Promise<boolean> {
-  if (res.status !== 400) return false
-  try {
-    const body = (await res.json()) as { error?: unknown }
-    return body.error === "malformed_code"
-  } catch {
-    return false
-  }
+async function laneValidationFailure(res: Response): Promise<"malformed_code" | "too_long" | "forbidden" | null> {
+  if (res.status === 403) return "forbidden"
+  if (res.status !== 400) return null
+  const body = await res.json().catch(() => null) as { error?: unknown } | null
+  return body?.error === "malformed_code" || body?.error === "too_long" ? body.error : null
 }
 
 /**
@@ -734,7 +789,8 @@ export async function renameProjectLane(
     return { kind: "error", message: e instanceof Error ? e.message : String(e) }
   }
   if (res.status === 409) return { kind: "duplicate" }
-  if (await isMalformedCode(res)) return { kind: "malformed_code" }
+  const failure = await laneValidationFailure(res)
+  if (failure) return { kind: failure }
   if (!res.ok) {
     return { kind: "error", message: `rename failed (${res.status})` }
   }
@@ -746,7 +802,7 @@ export type CreateLaneResult =
   | { kind: "ok"; lane: ProjectLaneView }
   | { kind: "duplicate" }
   /** AQU-1592: the code override is not a well-formed BCP 47 tag. */
-  | { kind: "malformed_code" }
+  | { kind: "malformed_code" | "too_long" | "forbidden" }
   | { kind: "error"; message: string }
 
 /** POST /api/v2/projects/:id/lanes. Language-edit floor. */
@@ -764,6 +820,10 @@ export async function createProjectLane(
     allowDuplicateName?: boolean
     /** Media redesign slice 1: what the language delivers. Omitted, Text. */
     delivers?: LaneDelivers
+    /** AQU-2355: who else gets the new lane, from {@link fetchNewLaneGrantCandidates}.
+     *  Omitted, nobody below Maintainer does (a lane-less project's first lane
+     *  still reaches its members). */
+    grants?: NewLaneGrantPicks
   },
   apiUrl: string = FRONTIER_API_URL,
 ): Promise<CreateLaneResult> {
@@ -781,10 +841,63 @@ export async function createProjectLane(
     return { kind: "error", message: e instanceof Error ? e.message : String(e) }
   }
   if (res.status === 409) return { kind: "duplicate" }
-  if (await isMalformedCode(res)) return { kind: "malformed_code" }
+  const failure = await laneValidationFailure(res)
+  if (failure) return { kind: failure }
   if (!res.ok) return { kind: "error", message: `create failed (${res.status})` }
   const body = (await res.json()) as { lane: ProjectLaneView }
   return { kind: "ok", lane: body.lane }
+}
+
+/** AQU-2355: one person the create-lane step offers. */
+export interface NewLanePersonCandidate {
+  userId: number
+  username: string
+  displayName: string | null
+  /** The highest role they hold on the other lanes listed. */
+  roleLevel: number
+  laneNames: string[]
+}
+
+/** AQU-2355: one team the create-lane step offers. */
+export interface NewLaneTeamCandidate {
+  groupId: number
+  name: string
+  roleLevel: number
+  memberCount: number
+  laneNames: string[]
+}
+
+export interface NewLaneGrantCandidates {
+  people: NewLanePersonCandidate[]
+  teams: NewLaneTeamCandidate[]
+}
+
+export interface NewLaneGrantPicks {
+  userIds?: number[]
+  teamIds?: number[]
+}
+
+/**
+ * AQU-2355: the people and teams on this project's other lanes, which the
+ * create-lane step lists (unticked). Null when it could not be read — the step
+ * then offers nobody, and the lane is still created.
+ */
+export async function fetchNewLaneGrantCandidates(
+  jwt: string,
+  projectId: string,
+  apiUrl: string = FRONTIER_API_URL,
+): Promise<NewLaneGrantCandidates | null> {
+  try {
+    const res = await fetch(
+      `${apiUrl}/api/v2/projects/${encodeURIComponent(projectId)}/lanes/grant-candidates`,
+      { headers: authHeaders(jwt) },
+    )
+    if (!res.ok) return null
+    const body = (await res.json()) as Partial<NewLaneGrantCandidates>
+    return { people: body.people ?? [], teams: body.teams ?? [] }
+  } catch {
+    return null
+  }
 }
 
 export type SetLaneDeliversResult =
@@ -984,6 +1097,23 @@ export async function patchProjectSettings(
   ifMatchVersion: number,
   apiUrl: string = FRONTIER_API_URL,
 ): Promise<PatchResult> {
+  // Before the request and after it: a read in flight across this write may
+  // hold the row from before it (project-settings-shared-read.ts).
+  noteProjectSettingsWrite(projectId)
+  try {
+    return await sendProjectSettingsPatch(jwt, projectId, settings, ifMatchVersion, apiUrl)
+  } finally {
+    noteProjectSettingsWrite(projectId)
+  }
+}
+
+async function sendProjectSettingsPatch(
+  jwt: string,
+  projectId: string,
+  settings: ProjectWideSettings,
+  ifMatchVersion: number,
+  apiUrl: string,
+): Promise<PatchResult> {
   let res: Response
   try {
     res = await fetch(
@@ -1030,6 +1160,80 @@ export async function patchProjectSettings(
  * `refused` — the server rejected the body or the role. Same: leave local alone.
  */
 export type SplitCastCopyStatus = "saved" | "unsaved" | "refused"
+
+/** What the per-item voice route made of an edit (AQU-2940). */
+export type TtsOpsResult =
+  | { kind: "ok"; version: number; changed: boolean }
+  /**
+   * The server cannot take per-item edits: an older worker without the route,
+   * or one whose voice tables are not there yet. Save the whole value instead.
+   */
+  | { kind: "unsupported" }
+  | { kind: "forbidden"; required: number; role: number }
+  | { kind: "error"; status: number; message: string }
+
+const TTS_OPS_ATTEMPTS = 2
+
+/**
+ * AQU-2940: send one voice or cast edit as the ops it amounts to. The server
+ * writes only the rows the ops name, so a rename costs one voice however
+ * large the cast is, and two people casting different lines both keep their
+ * change. No version is sent: each op is a set, not a delta.
+ */
+export async function postProjectTtsOps(
+  jwt: string,
+  projectId: string,
+  ops: readonly TtsOp[],
+  apiUrl: string = FRONTIER_API_URL,
+): Promise<TtsOpsResult> {
+  // Before the request and after it, as for the whole-document save: a read in
+  // flight across this write may hold the row from before it.
+  noteProjectSettingsWrite(projectId)
+  try {
+    let last: TtsOpsResult = { kind: "error", status: 0, message: "" }
+    for (let attempt = 0; attempt < TTS_OPS_ATTEMPTS; attempt++) {
+      last = await sendProjectTtsOps(jwt, projectId, ops, apiUrl)
+      // 409 is "the settings changed while this was being written". The ops
+      // are still what the person meant, so they are sent once more as they are.
+      if (last.kind !== "error" || last.status !== 409) return last
+    }
+    return last
+  } finally {
+    noteProjectSettingsWrite(projectId)
+  }
+}
+
+async function sendProjectTtsOps(
+  jwt: string,
+  projectId: string,
+  ops: readonly TtsOp[],
+  apiUrl: string,
+): Promise<TtsOpsResult> {
+  let res: Response
+  try {
+    res = await fetch(
+      `${apiUrl}/api/v2/projects/${encodeURIComponent(projectId)}/settings/tts`,
+      { method: "POST", headers: authHeaders(jwt), body: JSON.stringify({ ops }) },
+    )
+  } catch (e) {
+    return { kind: "error", status: 0, message: e instanceof Error ? e.message : String(e) }
+  }
+  if (res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { version?: unknown; changed?: unknown }
+    return {
+      kind: "ok",
+      version: typeof body.version === "number" ? body.version : 0,
+      changed: body.changed !== false,
+    }
+  }
+  if (res.status === 404 || res.status === 405 || res.status === 501) return { kind: "unsupported" }
+  if (res.status === 403) {
+    const body = (await res.json().catch(() => ({}))) as { required?: number; role?: number }
+    return { kind: "forbidden", required: body.required ?? 500, role: body.role ?? 0 }
+  }
+  const text = await res.text().catch(() => "")
+  return { kind: "error", status: res.status, message: errorMessageFrom(text) }
+}
 
 const SPLIT_CAST_ATTEMPTS = 3
 

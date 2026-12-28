@@ -4,6 +4,9 @@ import { screen, waitFor, fireEvent } from "@testing-library/react"
 import { MemoryRouter, Routes, Route } from "react-router-dom"
 import { ResetPassword } from "./ResetPassword"
 
+const notify = vi.hoisted(() => vi.fn())
+vi.mock("@/components/ui/toast", () => ({ toast: { add: notify } }))
+
 const mockVerifyResetToken = vi.fn()
 const mockResetPassword = vi.fn()
 const mockRequestPasswordReset = vi.fn()
@@ -117,6 +120,8 @@ describe("ResetPassword — success path", () => {
     await waitFor(() => {
       expect(mockResetPassword).toHaveBeenCalledWith("tok123", "alice", "NewSecret99!")
     })
+    expect(screen.getByText(/revokes all your API tokens/i)).toBeInTheDocument()
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringMatching(/API tokens revoked/i) }))
     expect(mockLogin).toHaveBeenCalledWith("alice", "NewSecret99!")
     expect(navigate).toHaveBeenCalledWith(destination, { replace: true })
   })
@@ -201,4 +206,87 @@ it("retries an unavailable verification without claiming the link expired", asyn
   fireEvent.click(screen.getByRole("button",{name:"Retry"}))
   await waitFor(()=>expect(mockVerifyResetToken).toHaveBeenCalledTimes(2))
   expect(await screen.findByLabelText(/New password/i)).toBeVisible()
+})
+
+it("requests an authenticator or recovery code only when the reset requires it",async()=>{
+ const {FrontierAuthError}=await import("@/lib/frontier/auth")
+ mockVerifyResetToken.mockResolvedValue(undefined)
+ mockResetPassword.mockRejectedValueOnce(new FrontierAuthError("Verification required",403)).mockResolvedValueOnce(undefined)
+ mockLogin.mockResolvedValue({username:"alice",jwt:"jwt123"})
+ renderReset()
+ await screen.findByLabelText("New password")
+ fireEvent.change(document.getElementById("rp-new-password")!,{target:{value:"ValidPass123!"}})
+ fireEvent.submit(document.getElementById("reset-password-form")!)
+ await screen.findByLabelText("Authenticator code")
+ expect(mockLogin).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole("button",{name:"Use a recovery code"}))
+ fireEvent.change(screen.getByLabelText("Recovery code"),{target:{value:"saved-recovery-code"}})
+ fireEvent.submit(document.getElementById("reset-password-form")!)
+ await waitFor(()=>expect(mockResetPassword).toHaveBeenLastCalledWith("tok123","alice","ValidPass123!","saved-recovery-code",true))
+ await waitFor(()=>expect(mockLogin).toHaveBeenCalled())
+})
+
+it("keeps the revocation warning on a normal reset even with a setup query flag", async () => {
+  mockVerifyResetToken.mockResolvedValueOnce({ setup: false })
+  renderReset("?token=tok123&username=alice&setup=1")
+  await screen.findByLabelText("New password")
+  expect(screen.getByText(/revokes all your API tokens/)).toBeInTheDocument()
+})
+
+it("uses verified first-password setup even without a query flag", async () => {
+  mockVerifyResetToken.mockResolvedValueOnce({ setup: true })
+  renderReset()
+  await screen.findByLabelText("New password")
+  expect(screen.getByText("Choose your password")).toBeInTheDocument()
+  expect(screen.queryByText(/revokes all your API tokens/)).toBeNull()
+})
+
+it("keeps reset success and the revocation notice when automatic login fails", async () => {
+  const { FrontierAuthError } = await import("@/lib/frontier/auth")
+  mockVerifyResetToken.mockResolvedValueOnce({ setup: false })
+  mockResetPassword.mockResolvedValueOnce(undefined)
+  mockLogin.mockRejectedValueOnce(new FrontierAuthError("Login unavailable", 403))
+  renderReset("?token=tok123&username=alice&returnTo=%2Fpreferences%2Flogin-methods")
+  fireEvent.change(await screen.findByLabelText("New password"), { target: { value: "NewSecret99!" } })
+  fireEvent.submit(document.getElementById("reset-password-form")!)
+  const link = await screen.findByRole("link", { name: "Log in" })
+  expect(link).toHaveAttribute("href", "/login?reauth=1&next=%2Fpreferences%2Flogin-methods")
+  expect(screen.getByText(/API tokens revoked/)).toBeInTheDocument()
+  expect(screen.queryByLabelText("Authenticator code")).toBeNull()
+  expect(screen.queryByLabelText("New password")).toBeNull()
+  expect(mockResetPassword).toHaveBeenCalledOnce()
+})
+
+it("warns during setup when an integration is already connected", async () => {
+  mockVerifyResetToken.mockResolvedValueOnce({ setup: true, hasActiveTokens: true })
+  renderReset()
+  await screen.findByLabelText("New password")
+  expect(screen.getByText(/revokes all your API tokens/)).toBeInTheDocument()
+})
+
+it("offers a new link if the verified link expires during entry", async () => {
+  const { FrontierAuthError } = await import("@/lib/frontier/auth")
+  mockVerifyResetToken.mockResolvedValueOnce({ setup: false })
+  mockResetPassword.mockRejectedValueOnce(new FrontierAuthError("Token expired", 400))
+  renderReset()
+  fireEvent.change(await screen.findByLabelText("New password"), { target: { value: "NewSecret99!" } })
+  fireEvent.submit(document.getElementById("reset-password-form")!)
+  expect(await screen.findByRole("button", { name: /request a new link/i })).toBeInTheDocument()
+})
+
+it("does not auto-login the previous account if the owner left during a slow reset", async () => {
+  mockVerifyResetToken.mockResolvedValueOnce({ setup: false })
+  let finish!: () => void
+  const delayed = new Promise<void>(resolve => { finish = resolve })
+  mockResetPassword.mockReturnValueOnce(delayed)
+  const view = renderReset()
+  fireEvent.change(await screen.findByLabelText("New password"), { target: { value: "NewSecret99!" } })
+  fireEvent.submit(document.getElementById("reset-password-form")!)
+  await waitFor(() => expect(mockResetPassword).toHaveBeenCalledOnce())
+  view.unmount()
+  finish()
+  await delayed
+  await Promise.resolve()
+  expect(mockLogin).not.toHaveBeenCalled()
+  expect(navigate).not.toHaveBeenCalled()
 })

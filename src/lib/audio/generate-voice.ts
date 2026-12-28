@@ -31,6 +31,7 @@ import { injectOptimisticAudioAttachment, notifyAudioAttachmentsChanged } from "
 import { probeDurationMsSafe } from "@/lib/import"
 import { synthesizeServerTts } from "./server-tts"
 import { lineDeliveryFor, withLineDelivery } from "./line-delivery"
+import { withProjectElevenLabsModel } from "./elevenlabs/settings"
 import type { FrontierSession } from "@/lib/frontier/types"
 import type { TelemetrySurface } from "@/lib/cell-telemetry"
 import type { LineDelivery, ProjectTtsSettings } from "@/lib/parsers/types"
@@ -111,9 +112,11 @@ export async function generateAndAttachCellVoice(
   const provider = effectiveTtsProvider(
     rawVoice.provider ?? resolveTtsProvider(args.projectTtsSettings),
   )
-  const voice = normalizeVoiceForProvider(rawVoice, provider, {
-    targetLanguage: args.geminiContext?.targetLanguage,
-  })
+  // AQU-2698: a voice with no model of its own speaks with the project's.
+  const voice = withProjectElevenLabsModel(
+    normalizeVoiceForProvider(rawVoice, provider, { targetLanguage: args.geminiContext?.targetLanguage }),
+    args.projectTtsSettings,
+  )
   const getSyncToken = audioSyncTokenFetcherForSession(args.session)
 
   // Inworld and ElevenLabs are server-side: the sync-worker synthesizes,
@@ -161,6 +164,9 @@ export async function generateAndAttachCellVoice(
       slot: args.slot ?? GENERATED_VOICE_SLOT,
       mimeType: voice.libraryVoiceId ? "audio/wav" : serverMime,
       voiceId: voice.id,
+      // AQU-2698: the model that spoke it. A character voice's take is the
+      // voice forge's, not the reader's, so it carries none.
+      ...(provider === "elevenlabs" && !voice.libraryVoiceId && voice.elevenLabs?.modelId ? { voiceModel: voice.elevenLabs.modelId } : {}),
       ...(args.label ? { label: args.label } : {}),
       ...(args.targetLang ? { targetLang: args.targetLang } : {}),
       // AQU-1572
@@ -178,6 +184,7 @@ export async function generateAndAttachCellVoice(
       slot: args.slot ?? GENERATED_VOICE_SLOT,
       mimeType: voice.libraryVoiceId ? "audio/wav" : serverMime,
       voiceId: voice.id,
+      ...(provider === "elevenlabs" && !voice.libraryVoiceId && voice.elevenLabs?.modelId ? { voiceModel: voice.elevenLabs.modelId } : {}),
       referenceAudioId: null,
       durationMs: Math.round(result.durationSeconds * 1000),
       label: args.label ?? null,

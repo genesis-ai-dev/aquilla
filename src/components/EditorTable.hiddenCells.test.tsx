@@ -25,7 +25,7 @@
  */
 
 import { describe, it, expect, vi } from "vitest"
-import { render, screen, fireEvent, within } from "@testing-library/react"
+import { render, screen, fireEvent, within, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ReactNode } from "react"
 import { EditorTable } from "./EditorTable"
@@ -35,6 +35,7 @@ import { DCS_SOURCE_LOCK_REASON } from "@/hooks/useProjectPermissions"
 import { ROLE } from "@/lib/sync/role-policy"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import type { CellRow } from "@/lib/sync/cells-read-types"
+import { spacebarShouldToggle } from "@/lib/audio/playback-keys"
 
 vi.mock("@/hooks/useMicPermission", () => ({
   useMicPermission: () => ({ micDenied: true }),
@@ -88,8 +89,8 @@ const baseProject: ProjectRecord = {
   members: [],
 }
 
-const projectAt = (level: number): ProjectRecord =>
-  ({ ...baseProject, syncRole: { level } }) as ProjectRecord
+const projectAt = (level: number, over: Partial<ProjectRecord> = {}): ProjectRecord =>
+  ({ ...baseProject, sourceTextFloor: "project_lead", syncRole: { level }, ...over }) as ProjectRecord
 
 function row(
   cellId: string,
@@ -217,10 +218,38 @@ describe("EditorTable — Hide cell / Show cell", () => {
     renderTable({ project: projectAt(ROLE.CONTRIBUTOR), cellStore: makeStore() }, { onSetCellHidden: () => {} })
     await screen.findByText("First cue")
 
-    // A contributor on an editable untimed file has nothing else to offer
-    // either, so the trigger itself does not render.
-    expect(screen.queryByTestId("cell-menu-cue-a")).toBeNull()
+    // Copy source text is still offered. Hide is not, even as a disabled row.
+    openMenu("cue-a")
+    expect(await screen.findByTestId("cell-menu-copy-source")).toBeInTheDocument()
     expect(screen.queryByTestId("cell-menu-toggle-hidden")).toBeNull()
+  })
+
+  it("follows the same floor as editing source text", async () => {
+    const { unmount } = renderTable(
+      { project: projectAt(ROLE.PROJECT_LEAD, { sourceTextFloor: "maintainer" }), cellStore: makeStore() },
+      { onSetCellHidden: () => {} },
+    )
+    await screen.findByText("First cue")
+    openMenu("cue-a")
+    expect(screen.queryByTestId("cell-menu-toggle-hidden")).toBeNull()
+    unmount()
+
+    const { unmount: unmountLane } = renderTable(
+      { project: projectAt(100, { sourceTextFloor: "project_lead", laneGrantLevels: [ROLE.PROJECT_LEAD] }), cellStore: makeStore() },
+      { onSetCellHidden: () => {} },
+    )
+    await screen.findByText("First cue")
+    openMenu("cue-a")
+    expect(await hiddenEntry()).not.toHaveAttribute("data-disabled")
+    unmountLane()
+
+    renderTable(
+      { project: projectAt(ROLE.CONTRIBUTOR, { sourceTextFloor: "contributor" }), cellStore: makeStore() },
+      { onSetCellHidden: () => {} },
+    )
+    await screen.findByText("First cue")
+    openMenu("cue-a")
+    expect(await hiddenEntry()).not.toHaveAttribute("data-disabled")
   })
 
   it("stays absent for a contributor even on a DCS-pinned project, where a reason exists", async () => {
@@ -310,6 +339,71 @@ describe("EditorTable — a revealed parked row", () => {
     fireEvent.click(await hiddenEntry())
 
     expect(onSetCellHidden).toHaveBeenCalledWith("cue-a", false)
+  })
+
+  // AQU-2503 (browser pass, Nov 10, 8b and 8c): following the source, "Show
+  // cell" during Play sent Play back to the line. The menu's click reached the
+  // row, and a click on the row is the path that selects the line and cues the
+  // playhead there (`onMediaRowActivate`; the timeline's activate request).
+  // Showing or hiding a line from its menu is not a click on the row, playing
+  // or stopped, so it never selects the line nor moves the playhead.
+  it("Show cell and Hide cell from the menu are not a click on the row: the line is neither selected nor cued", async () => {
+    const onSetCellHidden = vi.fn()
+    const onMediaRowActivate = vi.fn()
+    const store = makeStore({ hidden: true, showHidden: true })
+    renderTable({ cellStore: store }, { onSetCellHidden, onMediaRowActivate })
+    await screen.findByText("First cue")
+
+    openMenu("cue-a")
+    fireEvent.click(await hiddenEntry())
+    expect(onSetCellHidden).toHaveBeenCalledWith("cue-a", false)
+    expect(onMediaRowActivate).not.toHaveBeenCalled()
+
+    store.applyOptimisticCellHidden("cue-a", false)
+    openMenu("cue-a")
+    const hide = await hiddenEntry()
+    expect(hide.textContent).toContain("Hide cell")
+    fireEvent.click(hide)
+    expect(onSetCellHidden).toHaveBeenLastCalledWith("cue-a", true)
+    expect(onMediaRowActivate).not.toHaveBeenCalled()
+
+    // A plain click on the row still points the timeline at its line.
+    fireEvent.click(gridEl("cue-a"))
+    expect(onMediaRowActivate).toHaveBeenCalledWith("cue-a")
+  })
+
+  // AQU-2503 (browser pass, Nov 10, 8a): after Hide cell or Show cell focus
+  // stayed on the menu's button, so the next Space reopened the menu and a
+  // second one picked "Edit source text". It goes back to the row, where a
+  // click on the line leaves it and where Space plays and pauses. Another
+  // entry still hands focus back to the button, as the menu always has.
+  // Merge of dev: the menu opens from a right-click on the source column (dev's
+  // 6f7ece01a), or from its three-dot button (dev's AQU-2657).
+  it("after Show cell, Hide cell or any other entry, focus goes to the row, where Space plays, never back to the menu", async () => {
+    const store = makeStore({ hidden: true, showHidden: true })
+    // A maintainer, who also has "Set a new milestone…" to compare with.
+    renderTable({ project: projectAt(ROLE.MAINTAINER), cellStore: store }, { onSetCellHidden: () => {}, onSetMilestone: () => {} })
+    await screen.findByText("First cue")
+    const trigger = within(rowEl("cue-a")).getByTestId("cell-menu-cue-a")
+
+    trigger.focus()
+    openMenu("cue-a")
+    fireEvent.click(await hiddenEntry())
+    await waitFor(() => expect(document.activeElement).toBe(gridEl("cue-a")))
+    expect(spacebarShouldToggle({ code: "Space", key: " ", target: document.activeElement })).toBe(true)
+
+    store.applyOptimisticCellHidden("cue-a", false)
+    trigger.focus()
+    openMenu("cue-a")
+    fireEvent.click(await hiddenEntry())
+    await waitFor(() => expect(document.activeElement).toBe(gridEl("cue-a")))
+
+    trigger.focus()
+    openMenu("cue-a")
+    fireEvent.click(await screen.findByTestId("cell-menu-set-milestone"))
+    // Nov 19: one rule for every entry, so dev's three-dot button (AQU-2657)
+    // never gets focus back and Space never reopens the menu.
+    await waitFor(() => expect(document.activeElement).toBe(gridEl("cue-a")))
   })
 
   it("does not render at all while the reveal is off — and so carries no badge", async () => {

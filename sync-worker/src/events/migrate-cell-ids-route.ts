@@ -13,16 +13,20 @@
 // cell has both a source and a target row, and a cursor that could land between
 // them would skip one.
 //
-// Gated on SYNC_SECRET_KEY — same trust tier as /migrate/ingest and
-// /migrate/event-ids.
+// Gated on the operator credential, exactly as /migrate/ingest and
+// /migrate/event-ids are (lib/admin-auth.ts: ADMIN_SECRET once provisioned,
+// SYNC_SECRET_KEY before). It was the one /migrate route left on the signing
+// key alone, so a stack with ADMIN_SECRET failed every re-migration's orphan
+// pass with a 401 after the ingest itself had been accepted.
 
-import { serviceBearerMatches } from '../lib/service-auth'
+import { isAuthorizedAdminBearer } from '../lib/admin-auth'
 
 const PATH = '/migrate/cell-ids'
 const MAX_LIMIT = 50000
 
 export interface MigrateCellIdsEnv {
   AQUILLA_PG?: AquillaDb
+  ADMIN_SECRET?: string
   SYNC_SECRET_KEY?: string
 }
 
@@ -34,7 +38,7 @@ export async function handleMigrateCellIdsRequest(
   if (url.pathname !== PATH) return null
   if (request.method !== 'GET') return new Response('method not allowed', { status: 405 })
   if (!env.SYNC_SECRET_KEY) return new Response('SYNC_SECRET_KEY not configured', { status: 500 })
-  if (!serviceBearerMatches(request.headers.get('Authorization'), env)) {
+  if (!isAuthorizedAdminBearer(request.headers.get('Authorization') ?? '', env)) {
     return new Response('unauthorized', { status: 401 })
   }
   if (!env.AQUILLA_PG) return new Response('AQUILLA_PG binding not configured', { status: 500 })

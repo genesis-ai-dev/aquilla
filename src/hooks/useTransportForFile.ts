@@ -26,6 +26,7 @@ import {
   useVideoVolume,
 } from "@/lib/timeline/video-clock"
 import { useVideoDurationSec } from "@/lib/timeline/video-duration"
+import { useTransportHeld } from "@/lib/timeline/video-controller"
 import { recordingDrivesPlayback, type PlaybackSource } from "@/lib/audio/playback-source"
 import { heldCellIdAtSec, type RegionSegment } from "@/lib/timeline/source-regions"
 import {
@@ -64,8 +65,12 @@ export interface UseTransportForFileArgs {
    * on screen. Absent reads as `"recording"`, which is the old rule exactly.
    */
   playbackSource?: PlaybackSource
-  /** AQU-1704: Free timing is the queue's, never the virtual clock's. See `virtualOwnsFile`. */
+  /** AQU-1704: Free timing is the queue's, never the virtual clock's. See `virtualOwnsFile`.
+   *  AQU-2253: nor the picture's — see `videoOwnsFile`. */
   freeTiming?: boolean
+  /** AQU-2711 x AQU-2253 (review, Nov 25): the line-by-line clock's start
+   *  (a milestone's first heard line); the bar covers it..the end. */
+  timelineStartSec?: number
 }
 
 /**
@@ -84,6 +89,7 @@ export function useTransportForFile({
   virtualSoundingCellId = null,
   playbackSource = "recording",
   freeTiming = false,
+  timelineStartSec = 0,
 }: UseTransportForFileArgs): TransportForFile {
   const queue = useQueueForFile(cellIds)
   const currentSec = useVideoClockSec()
@@ -97,6 +103,9 @@ export function useTransportForFile({
     coreMediaUrl,
     recordingDrivesPlayback(anyCellClockIsFileTime, playbackSource),
     paneOnScreen,
+    // AQU-2253: following the recordings the film is on screen but follows
+    // the programme, which is the queue's.
+    freeTiming,
   )
   // Unconditional, like the video's — these are cheap module subscriptions, and
   // the CHOICE is made in the pure selector, so a file gaining or losing its
@@ -105,6 +114,8 @@ export function useTransportForFile({
   const virtualPlaying = useVirtualClockPlaying()
   const virtualRate = useVirtualClockRate()
   const virtualVolume = useVirtualClockVolume()
+  // AQU-2501 (stage 2 review, finding 6): the queue holding the film or the clock.
+  const held = useTransportHeld()
   // Reads `ownedByVideo`, not `coreMediaUrl`: a film whose pane is off screen
   // has nothing to drive, so the virtual clock is correct there.
   //
@@ -126,16 +137,18 @@ export function useTransportForFile({
               currentSec: virtualSec,
               playing: virtualPlaying,
               durationSec: timelineDurationSec,
+              startSec: timelineStartSec,
               soundingCellId: virtualSoundingCellId,
               rate: virtualRate,
               volume: virtualVolume,
             }
           : null,
+        held,
       ),
     [
-      queue, ownedByVideo, currentSec, playing, durationSec, soundingCellId, rate, volume, buffering,
+      held, queue, ownedByVideo, currentSec, playing, durationSec, soundingCellId, rate, volume, buffering,
       ownedByVirtual, virtualSec, virtualPlaying, virtualRate, virtualVolume, timelineDurationSec,
-      virtualSoundingCellId,
+      virtualSoundingCellId, timelineStartSec,
     ],
   )
 }
@@ -173,6 +186,9 @@ export function useTransportStateForFile({
   const virtualActive = useVirtualClockActive()
   const virtualPlaying = useVirtualClockPlaying()
   const ownedByVirtual = virtualOwnsFile(ownedByVideo, anyCellClockIsFileTime, timelineDurationSec, freeTiming)
+  // AQU-2501 (stage 2 review, finding 6): the queue holding the film or the
+  // clock, as `useTransportForFile` reads it. It changes at a hold, not a tick.
+  const held = useTransportHeld()
 
   return useMemo(() => {
     const { progress: _progress, ...state } = selectTransportForFile(
@@ -190,10 +206,11 @@ export function useTransportStateForFile({
             volume: 1,
           }
         : null,
+      held,
     )
     return state
   }, [
-    queue, ownedByVideo, videoActive, playing, soundingCellId, buffering,
+    held, queue, ownedByVideo, videoActive, playing, soundingCellId, buffering,
     ownedByVirtual, virtualActive, virtualPlaying, virtualSoundingCellId,
   ])
 }

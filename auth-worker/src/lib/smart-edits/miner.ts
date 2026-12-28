@@ -14,6 +14,7 @@
  */
 
 import type { AquillaDb } from "../../../../db/shim/postgres"
+import { loadVirtualSourceFile, type ManifestR2Bucket } from "../../../../db/shared/virtual-source-store"
 import {
   bulkKeyOf,
   commitOrigin,
@@ -69,7 +70,12 @@ export interface MineResult {
   more: boolean
 }
 
-export async function minePass(db: AquillaDb, projectId: string, now = Date.now()): Promise<MineResult> {
+export async function minePass(
+  db: AquillaDb,
+  projectId: string,
+  now = Date.now(),
+  r2?: ManifestR2Bucket,
+): Promise<MineResult> {
   const state = await db
     .prepare("SELECT mined_through FROM smart_edit_state WHERE project_id = ?")
     .bind(projectId)
@@ -104,7 +110,7 @@ export async function minePass(db: AquillaDb, projectId: string, now = Date.now(
   let observations = 0
   for (let i = 0; i < cells.length; i += CELLS_PER_CHAIN_QUERY) {
     const slice = cells.slice(i, i + CELLS_PER_CHAIN_QUERY)
-    observations += await mineCells(db, projectId, slice, from, upper, now)
+    observations += await mineCells(db, projectId, slice, from, upper, now, r2)
   }
 
   await db
@@ -120,6 +126,74 @@ export async function minePass(db: AquillaDb, projectId: string, now = Date.now(
   return { events: rows.length, observations, minedThrough: upper, more }
 }
 
+/** A project is mined at most once per interval, however many people have it
+ *  open. Edits wait out SETTLE_WINDOW_MS before they are mined at all, so a
+ *  minute more changes nothing a translator can see. */
+export const MINE_INTERVAL_MS = 60_000
+/** Passes one claim may run: 2000 commits each, so a long history is folded
+ *  in over a few claims rather than in one request's lifetime. */
+const PASSES_PER_CLAIM = 5
+
+async function minePasses(
+  db: AquillaDb,
+  projectId: string,
+  passes: number,
+  r2?: ManifestR2Bucket,
+): Promise<void> {
+  for (let i = 0; i < passes; i++) {
+    const r = await minePass(db, projectId, Date.now(), r2)
+    if (!r.more) return
+  }
+}
+
+/**
+ * Keep a project's edit memory current without putting the work on every
+ * reader's request. `smart_edit_state.updated_at` is the claim: one reader per
+ * interval wins it with a conditional UPDATE and its mining runs in
+ * `background`; the rest pay for one primary-key read. Before this, every
+ * suggestion request ran a pass and rewrote the state row, so a team in one
+ * project queued on that row and read the same commits once each.
+ *
+ * `background` must run the work on a connection that outlives the response
+ * (lib/post-response-db.ts) — the request's own is closed as it returns.
+ *
+ * Only a project's very first pass is awaited — otherwise its first reader
+ * would get nothing until they asked again.
+ */
+export async function mineIfDue(
+  db: AquillaDb,
+  projectId: string,
+  background: (work: (db: AquillaDb) => Promise<void>) => void,
+  r2?: ManifestR2Bucket,
+): Promise<void> {
+  const state = await db
+    .prepare("SELECT EXTRACT(EPOCH FROM clock_timestamp() - updated_at) AS age_s FROM smart_edit_state WHERE project_id = ?")
+    .bind(projectId)
+    .first<{ age_s: number | string }>()
+
+  if (!state) {
+    const won = await db
+      .prepare("INSERT INTO smart_edit_state (project_id) VALUES (?) ON CONFLICT (project_id) DO NOTHING RETURNING project_id")
+      .bind(projectId)
+      .first<{ project_id: string }>()
+    if (!won) return
+    const first = await minePass(db, projectId, Date.now(), r2)
+    if (first.more) background((own) => minePasses(own, projectId, PASSES_PER_CLAIM - 1, r2))
+    return
+  }
+
+  if (Number(state.age_s) * 1000 < MINE_INTERVAL_MS) return
+  const won = await db
+    .prepare(
+      `UPDATE smart_edit_state SET updated_at = clock_timestamp()
+        WHERE project_id = ? AND updated_at < clock_timestamp() - make_interval(secs => ${MINE_INTERVAL_MS / 1000})
+        RETURNING project_id`,
+    )
+    .bind(projectId)
+    .first<{ project_id: string }>()
+  if (won) background((own) => minePasses(own, projectId, PASSES_PER_CLAIM, r2))
+}
+
 async function mineCells(
   db: AquillaDb,
   projectId: string,
@@ -127,6 +201,7 @@ async function mineCells(
   from: number,
   upper: number,
   now: number,
+  r2?: ManifestR2Bucket,
 ): Promise<number> {
   const tuple = cells.map(() => "(?, ?)").join(", ")
   const pairsArgs = cells.flatMap((c) => [c.file_id, c.cell_id])
@@ -159,6 +234,28 @@ async function mineCells(
     .bind(projectId, ...pairsArgs)
     .all<{ file_id: string; cell_id: string; value: string }>()
   const sourceOf = new Map(sources.map((s) => [`${s.file_id}\u0000${s.cell_id}`, s.value]))
+  if (r2 && sourceOf.size < cells.length) {
+    const missingFileIds = [
+      ...new Set(
+        cells
+          .filter((c) => !sourceOf.has(`${c.file_id}\u0000${c.cell_id}`))
+          .map((c) => c.file_id),
+      ),
+    ]
+    if (missingFileIds.length > 0) {
+      const vFiles = await Promise.all(
+        missingFileIds.map((fid) => loadVirtualSourceFile(db, r2, projectId, fid)),
+      )
+      for (const vFile of vFiles) {
+        if (!vFile) continue
+        for (const row of vFile.rows) {
+          if (row.tombstoned_at == null && !sourceOf.has(`${row.file_id}\u0000${row.cell_id}`)) {
+            sourceOf.set(`${row.file_id}\u0000${row.cell_id}`, row.value)
+          }
+        }
+      }
+    }
+  }
 
   const groups = new Map<string, { fileId: string; cellId: string; lane: string; events: ChainEvent[] }>()
   for (const r of chain) {

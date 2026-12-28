@@ -1,4 +1,4 @@
-import { FRONTIER_BASE, AUTH_BASE } from "./auth";
+import { FRONTIER_BASE } from "./auth";
 import { UserError } from "@/lib/errors/user-error";
 import { throwIfElevationRequired } from "./elevation";
 import { ROLE } from "@/lib/frontier/roles";
@@ -62,6 +62,8 @@ export interface ProjectMember {
     source: ProjectMemberRole["source"] | "platform";
     from: ScopePath | null;
   } | null;
+  /** AQU-2357: this person created the project. History, not a grant path. */
+  createdThisProject?: boolean;
 }
 
 /**
@@ -436,8 +438,15 @@ export async function leaveProject(
     { method: "DELETE", headers: authHeaders(jwt) }
   );
   if (res.status === 409) {
-    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    const text = await res.text().catch(() => "");
+    let body: { error?: string } | null = null;
+    try {
+      body = JSON.parse(text) as { error?: string };
+    } catch {
+      body = null;
+    }
     if (body?.error === "no_direct_membership") throw new NoDirectMembershipError();
+    throw new UserError(409, text, "project");
   }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -496,41 +505,4 @@ export async function revokeAllProjectAccess(
   }
   invalidateProjectRosters()
   return (await res.json()) as RevokeAllResult
-}
-
-export interface RemoteProjectCreateResult {
-  id: string
-  name: string
-  orgId: number | null
-  role: { level: number; name: string; source: string }
-}
-
-/**
- * POST /api/v2/projects — create a server-side project row in identity.
- * Mirrors the ProjectCreateDialog / main's @aquilla/api-client.createProject.
- * Throws on non-2xx so the caller can surface the error.
- */
-export async function createRemoteProject(
-  project: { id: string; name: string },
-  jwt: string,
-  orgId?: number,
-): Promise<RemoteProjectCreateResult> {
-  const res = await fetch(`${AUTH_BASE}/api/v2/projects`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${jwt}`,
-    },
-    body: JSON.stringify({
-      id: project.id,
-      name: project.name,
-      ...(orgId != null ? { orgId } : {}),
-    }),
-  });
-  await throwIfElevationRequired(res, "project");
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new UserError(res.status, text, "project");
-  }
-  return (await res.json()) as RemoteProjectCreateResult;
 }

@@ -1,3 +1,4 @@
+import { Building2, UserRound } from "lucide-react"
 /**
  * AQU-1352 P0 (spec 3.5 / 3.9 rule 5) — "where does this project live?"
  *
@@ -141,14 +142,18 @@ export function ProjectDestinationPicker({
           onChange(destinationOf(target))
         }}
       >
-        <SelectTrigger id="project-create-destination" data-testid="project-create-destination">
-          <SelectValue />
+        <SelectTrigger className="w-full! min-w-0" id="project-create-destination" data-testid="project-create-destination">
+          {selected === PERSONAL ? <UserRound aria-hidden /> : <Building2 aria-hidden />}
+          <SelectValue className="truncate" />
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>
             {targets.map((x) => (
               <SelectItem key={keyOf(x)} value={keyOf(x)}>
-                {labelOf(x)}
+                <span className="flex min-w-0 items-center gap-2">
+                  {x.kind === "personal" ? <UserRound aria-hidden /> : <Building2 aria-hidden />}
+                  <span className="min-w-0 break-words">{labelOf(x)}</span>
+                </span>
               </SelectItem>
             ))}
           </SelectGroup>

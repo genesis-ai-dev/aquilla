@@ -38,6 +38,36 @@ describe("redactLogPath — the credential-bearing routes (OPS-42)", () => {
     expect(redactLogPath(input)).not.toContain(TOKEN)
   })
 
+  it("redacts the sync-worker capability paths its regex routers match (2026-12-03)", () => {
+    // Not reachable by the drift guard below: these routes declare no `:token`.
+    const link = "ab".repeat(32)
+    for (const tail of ["", "/join", "/content", "/events", "/revoke", "/audio"]) {
+      for (const prefix of ["", "/sync"]) {
+        const redacted = redactLogPath(`${prefix}/checking/${link}${tail}`)
+        expect(redacted).toBe(`${prefix}/checking/${REDACTED_SEGMENT}${tail}`)
+      }
+    }
+    const ticket = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJhcnRpZmFjdC11cGxvYWQifQ.c2lnbmF0dXJl"
+    for (const prefix of ["", "/sync"]) {
+      expect(redactLogPath(`${prefix}/api/v1/external/uploads/${ticket}`))
+        .toBe(`${prefix}/api/v1/external/uploads/${REDACTED_SEGMENT}`)
+    }
+    // The collection route (create / list links) carries no token.
+    expect(redactLogPath("/checking")).toBe("/checking")
+  })
+
+  it("pins the sync-worker routers to the shapes that redact them", () => {
+    // If either router's path pattern changes, the shape above must be
+    // re-checked against it; this is the drift guard those routes have.
+    const read = (file: string) => readFileSync(join(ROOT, file), "utf8")
+    expect(read("sync-worker/src/checking/route.ts")).toContain(
+      String.raw`/^\/checking(?:\/([a-f0-9]{64})(?:\/(join|content|events|revoke|audio))?)?$/`,
+    )
+    expect(read("sync-worker/src/external/upload-tickets.ts")).toContain(
+      String.raw`/^\/api\/v1\/external\/uploads\/([^/]+)$/`,
+    )
+  })
+
   it("keeps the non-secret segments, so the log still names the route", () => {
     expect(redactLogPath(`/api/v2/orgs/41/invites/${TOKEN}`)).toContain("/orgs/41/invites/")
   })
@@ -168,6 +198,9 @@ describe("drift guard: no credential-bearing route path escapes redaction", () =
         route.fullPath,
       ),
     )
+    // sync-worker's two regex-routed capability paths; the test above pins
+    // each router's own pattern, so these stay real routes.
+    concrete.push(`/checking/${"ab".repeat(32)}/join`, `/api/v1/external/uploads/${TOKEN}`)
     for (const shape of CREDENTIAL_PATH_SHAPES) {
       expect(
         concrete.some((path) => shape.pattern.test(path)),

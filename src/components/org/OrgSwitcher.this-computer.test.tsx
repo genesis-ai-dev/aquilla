@@ -72,6 +72,15 @@ describe("OrgSwitcher — This computer", () => {
     expect(localStorage.getItem("org:active")).toBe("1")
   })
 
+  it.each(["/this-computer", "/paratext", "/paratext/project", "/paratext/book", "/paratext/open"])("opens the selected workspace from %s", async (path) => {
+    tauri.on = true
+    await renderAt(path)
+    await act(async () => { screen.getByRole("combobox", { name: /organization switcher/i }).click() })
+    const org = await screen.findByRole("option", { name: /acme/i })
+    await act(async () => { org.click() })
+    await waitFor(() => expect(screen.getByTestId("loc").textContent).toBe("/orgs/1"))
+  })
+
   it("reads as the selected scope on this-computer routes, including the Paratext pages", async () => {
     tauri.on = true
     await renderAt("/paratext")
@@ -80,5 +89,28 @@ describe("OrgSwitcher — This computer", () => {
     const option = await screen.findByRole("option", { name: /this computer/i })
     expect(option.querySelector(".lucide-check")).not.toBeNull()
     expect(screen.getByRole("option", { name: /acme/i }).querySelector(".lucide-check")).toBeNull()
+  })
+
+  // A slow or absent connection must not hide the one destination that needs
+  // no network: the switcher is the sidebar's only way to This computer.
+  it("in the desktop app, is reachable before the organization list has arrived", async () => {
+    tauri.on = true
+    listMyOrgs.mockReturnValue(new Promise(() => {}))
+    await renderAt("/orgs/all")
+    await act(async () => { screen.getByRole("combobox", { name: /organization switcher/i }).click() })
+    const option = await screen.findByRole("option", { name: /this computer/i })
+    await act(async () => { option.click() })
+    await waitFor(() => expect(screen.getByTestId("loc")).toHaveTextContent("/this-computer"))
+  })
+
+  it("in the web app, still waits for the organization list", async () => {
+    listMyOrgs.mockReturnValue(new Promise(() => {}))
+    render(
+      <MemoryRouter initialEntries={["/orgs/all"]}>
+        <OrgProvider><OrgSwitcher /><LocationProbe /></OrgProvider>
+      </MemoryRouter>,
+    )
+    await act(async () => {})
+    expect(screen.queryByRole("combobox", { name: /organization switcher/i })).not.toBeInTheDocument()
   })
 })

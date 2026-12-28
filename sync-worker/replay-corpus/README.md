@@ -6,6 +6,15 @@ one project's event log plus the rows the projection rebuild reads beside it.
 Postgres, runs the production rebuild from genesis, and compares a hash of
 every projection table with `golden.json`.
 
+Canonical row serialization drops volatile columns (`created_at`, `updated_at`,
+`value_tsv`) and any column whose value on a row equals that column's constant
+SQL default (`NULL` when no `DEFAULT` is declared, or the evaluated literal for
+a constant `DEFAULT`). Adding an additive nullable or constant-defaulted column
+therefore leaves `golden.json` unchanged as long as historical events leave it
+at its default — while any non-default value (including `NULL` in a column with
+a non-null default, or a column with a computed/generated default) still changes
+the hash and requires review.
+
 ## What is in the repo, and what never is
 
 The repo is public (MIT). Nothing here carries client content or names a

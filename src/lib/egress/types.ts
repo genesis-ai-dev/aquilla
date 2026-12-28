@@ -1,3 +1,4 @@
+import type { PersistedTrackOverrides } from "@/lib/timeline/tracks"
 /**
  * Org data egress — shared types for the engine (src/lib/egress), the audio
  * assembly module (src/lib/export/audio-assembly.ts), and the UI
@@ -8,6 +9,7 @@
  * source documents, and audio — into one zip with a manifest.json transparency
  * record. All work is client-side over existing sync-worker read endpoints.
  */
+
 
 export type EgressTextMode = "original" | "convert" | "none"
 
@@ -69,6 +71,17 @@ export interface EgressFileRef {
   id: string
   name: string
   type: string
+  /** AQU-2488: what the file's audio is exported by — its own Timing choice
+   *  (absent: none stored), its linked film, and its timeline's tracks. An
+   *  export is what Play plays, so the organization's export needs to know
+   *  how the file plays. */
+  timingMode?: "dubbing" | "audioFirst" | null
+  coreMediaUrl?: string | null
+  trackOverrides?: PersistedTrackOverrides | null
+  /** AQU-2488 (second review, Nov 9): the file carries an audio cue file, so
+   *  it is timed to its film as the workspace times it (`hasAudioCueFile`,
+   *  read off the projects list: the files listing never sends cue files). */
+  hasAudioCues?: boolean
 }
 
 /** One project's slice of the user's selection. */

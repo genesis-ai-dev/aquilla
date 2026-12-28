@@ -90,6 +90,59 @@ export function resolveTargetLaneRef(
     : { ok: false, reason: "no-such-lane" }
 }
 
+/**
+ * AQU-2865: the lane an ALREADY-STAGED agent draft belongs to.
+ *
+ * A staged `target.cell.*` payload used to be able to name no lane at all: the
+ * run that produced it named none, so the server stripped `laneId`/`targetLang`
+ * before staging. Accepting such a draft asked {@link resolveTargetLaneRef} to
+ * resolve a lane-less write, which on a project whose lanes all carry a real
+ * tag is `no-such-lane` — so Accept threw and the draft could never be applied
+ * from the review screen, in that session or any later one.
+ *
+ * The staging end no longer produces those payloads, but users' sessions still
+ * hold the ones staged before the fix, so accepting one resolves its lane here
+ * instead of refusing it:
+ *
+ *  - the payload NAMES a lane (id, or a non-empty tag) → exactly
+ *    {@link resolveTargetLaneRef}. A named lane is never second-guessed: a
+ *    draft must not be redirected into a lane it did not ask for.
+ *  - lane-less, and the project has no target lane row → lane-less is correct
+ *    (the write mints the `''` bridge in its own batch).
+ *  - lane-less, and the project has a legacy default (`''`) lane row → that
+ *    row, which is what an omitted lane always meant.
+ *  - lane-less, with the editor's active lane known → that lane. The draft
+ *    lands where the person was working, which is the only lane they could
+ *    have been reviewing it in.
+ *  - lane-less, exactly one target lane → that lane. There is no other answer.
+ *  - lane-less, several target lanes and no active lane → unresolved. Picking
+ *    one would write a draft into a language nobody chose.
+ */
+export function resolveStagedTargetLane(
+  rows: readonly TargetLaneRow[] | null,
+  ask: TargetLaneAsk,
+  hint: { laneId: string; targetLang: string } | null = null,
+): TargetLaneResolution {
+  const namesALane = Boolean(ask.laneId) || (ask.targetLang ?? "") !== ""
+  if (namesALane) return resolveTargetLaneRef(rows, ask, hint)
+  const laneFromRow = (row: TargetLaneRow): TargetLaneResolution => ({
+    ok: true,
+    lane: { targetLang: row.legacyTag ?? "", laneId: row.id },
+  })
+  if (rows === null) {
+    return hint
+      ? { ok: true, lane: { targetLang: hint.targetLang, laneId: hint.laneId } }
+      : { ok: false, reason: "lanes-loading" }
+  }
+  if (rows.length === 0) return { ok: true, lane: { targetLang: "", laneId: null } }
+  const legacyDefault = rows.find((lane) => (lane.legacyTag ?? "") === "")
+  if (legacyDefault) return laneFromRow(legacyDefault)
+  const active = hint ? rows.find((lane) => lane.id === hint.laneId) : undefined
+  if (active) return laneFromRow(active)
+  if (rows.length === 1) return laneFromRow(rows[0])
+  return { ok: false, reason: "no-such-lane" }
+}
+
 /** The payload fields for a resolved lane. `''` is omitted, as it always was. */
 export function targetLanePayload(lane: TargetLaneRef): { targetLang?: string; laneId?: string } {
   return {

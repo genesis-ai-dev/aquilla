@@ -2,6 +2,7 @@ import { useCallback } from "react"
 import { getProject, updateProject } from "@/lib/store/project-index"
 import { DEFAULT_APPROVED_EXAMPLE_COUNT, DEFAULT_COMPLETION_MAX_TOKENS, DEFAULT_SYSTEM_PROMPT, FRONTIER_CHAT_URL, resolveProvider } from "@/lib/completion/completion-service"
 import type { ProjectRecord, CompletionSettings } from "@/lib/parsers/types"
+import { DEFAULT_EXAMPLE_VALIDATION } from "../../db/shared/drafting-settings"
 
 /**
  * Build a full CompletionSettings from partial overrides, filling defaults.
@@ -32,10 +33,12 @@ export function buildCompletionSettings(
     // funnels every completion-settings edit through this function.
     top_k: overrides.top_k ?? base?.top_k ?? DEFAULT_APPROVED_EXAMPLE_COUNT,
     contextSize: overrides.contextSize ?? base?.contextSize ?? "medium",
-    // Approved-only retrieval is a production trust invariant. Preserve the
-    // legacy field for wire compatibility, but never allow a project/device
-    // override to opt drafting back into raw model output.
+    // Legacy field, kept for wire compatibility; nothing reads it. Which
+    // cells retrieval may use as examples is `exampleValidation`, whose
+    // default (cells that met the project's validation count) is what this
+    // field used to force.
     useOnlyValidatedExamples: true,
+    exampleValidation: overrides.exampleValidation ?? base?.exampleValidation ?? DEFAULT_EXAMPLE_VALIDATION,
     main_chat_language: overrides.main_chat_language ?? base?.main_chat_language ?? "",
     fewShotExampleFormat: overrides.fewShotExampleFormat ?? base?.fewShotExampleFormat ?? "source-and-target",
     // AQU-586: configurable batch sizes. Preserved through every save the same

@@ -158,6 +158,42 @@ describe('policyWriteDirection — per-key table', () => {
     })
   })
 
+  // AQU-2647: who may edit source text. Unset admits maintainers only, after
+  // the organization's tier. A project may be looser than its org.
+  describe('sourceTextFloor (contributor < project_lead < maintainer; unset ⇒ maintainer)', () => {
+    it('raising the rung tightens, including a no-op write of the default', () => {
+      expect(policyWriteDirection('sourceTextFloor', 'contributor', 'maintainer').direction).toBe('tighten')
+      expect(policyWriteDirection('sourceTextFloor', 'project_lead', 'maintainer').direction).toBe('tighten')
+      expect(policyWriteDirection('sourceTextFloor', undefined, 'maintainer').direction).toBe('tighten')
+      expect(policyWriteDirection('sourceTextFloor', 'contributor', null).direction).toBe('tighten')
+    })
+    it('lowering the rung loosens, and an inherited Project Lead is the current value', () => {
+      expect(policyWriteDirection('sourceTextFloor', undefined, 'project_lead').direction).toBe('loosen')
+      expect(policyWriteDirection('sourceTextFloor', 'maintainer', 'contributor').direction).toBe('loosen')
+      expect(policyWriteDirection('sourceTextFloor', undefined, 'contributor', 'project_lead').direction).toBe('loosen')
+      expect(policyWriteDirection('sourceTextFloor', undefined, 'maintainer', 'project_lead').direction).toBe('tighten')
+    })
+    it('a tier outside the ladder is invalid', () => {
+      expect(policyWriteDirection('sourceTextFloor', 'maintainer', 'reviewer').direction).toBe('invalid')
+    })
+  })
+
+  // AQU-2309: who may set milestones. Unset admits maintainers only.
+  describe('milestoneFloor (project_lead < maintainer; unset ⇒ maintainer)', () => {
+    it('project_lead → maintainer tightens; unset → maintainer and project_lead → null (clear) tighten', () => {
+      expect(policyWriteDirection('milestoneFloor', 'project_lead', 'maintainer').direction).toBe('tighten')
+      expect(policyWriteDirection('milestoneFloor', undefined, 'maintainer').direction).toBe('tighten')
+      expect(policyWriteDirection('milestoneFloor', 'project_lead', null).direction).toBe('tighten')
+    })
+    it('unset → project_lead and maintainer → project_lead loosen', () => {
+      expect(policyWriteDirection('milestoneFloor', undefined, 'project_lead').direction).toBe('loosen')
+      expect(policyWriteDirection('milestoneFloor', 'maintainer', 'project_lead').direction).toBe('loosen')
+    })
+    it('a tier outside the ladder is invalid', () => {
+      expect(policyWriteDirection('milestoneFloor', 'maintainer', 'contributor').direction).toBe('invalid')
+    })
+  })
+
   describe.each(['validationNamedUsers', 'validationNamedUsersAudio'])('%s (allowlist; empty ⇒ anyone above the floor)', (key) => {
     it('empty → [a] tightens (only a may validate); [a, b] → [a] tightens (fewer validators)', () => {
       expect(policyWriteDirection(key, undefined, ['a']).direction).toBe('tighten')

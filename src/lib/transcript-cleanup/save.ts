@@ -19,6 +19,7 @@ import { remapTranscriptTimings } from "@/lib/audio/correct-transcript"
 import { isSourceSegmentSelected } from "@/lib/audio/batch-audio"
 import { learnFromTranscriptCorrection } from "@/lib/store/transcript-corrections-store"
 import { emitCellAudioAttach } from "@/lib/sync/events-emit"
+import { injectOptimisticAudioWords } from "@/lib/audio/audio-attachments-bus"
 
 export interface TranscriptSaveArgs {
   projectId: string
@@ -33,12 +34,17 @@ export interface TranscriptSaveArgs {
   /** Set for an AI cleanup; absent for a human correction. */
   ai?: { model: string; at: number; changes: number }
   /** False for a revert to what ASR heard: undoing an edit is not a word fix
-   *  to learn (it would teach the reverse of the person's correction). */
+   *  to learn (it would teach the reverse of the person's correction), and
+   *  the words are the machine's again (AQU-2733). */
   learn?: boolean
 }
 
 /** Queues the save. Resolves once the attach is in the outbox; returns false
- *  when there is nothing to save onto (no timings, no clip url). */
+ *  when there is nothing to save onto (no timings, no clip url).
+ *
+ *  AQU-2654: the take's new words are then handed to the file's audio read
+ *  (`injectOptimisticAudioWords`), so every surface showing this take has them
+ *  at once. No caller needs to flush and re-read the file to see its own save. */
 export async function saveTranscript(args: TranscriptSaveArgs): Promise<boolean> {
   const { owner, attachment, timings, text } = args
   if (timings.length === 0 || !attachment.url) return false
@@ -52,6 +58,9 @@ export async function saveTranscript(args: TranscriptSaveArgs): Promise<boolean>
     reindexOffsets: textBecomesCellText,
   })
   if (nextTimings.length === 0) return false
+  // AQU-2733: a person's words, unless an AI cleanup wrote them or this puts
+  // back what the transcription heard (a Revert).
+  const byPerson = !args.ai && args.learn !== false
 
   if (!args.ai && args.learn !== false) {
     // AQU-463: best-effort and non-blocking — the correction is committed
@@ -63,12 +72,15 @@ export async function saveTranscript(args: TranscriptSaveArgs): Promise<boolean>
     }
   }
 
-  await emitCellAudioAttach({
+  const eventId = await emitCellAudioAttach({
     ...clipFields(args),
     timings: nextTimings,
     ...(textBecomesCellText ? { transcription: text } : {}),
     ...(args.ai ? { transcriptAi: args.ai } : {}),
+    ...(byPerson ? { byPerson: true } : {}),
   })
+  // A save without the AI mark clears it on the server (see the header).
+  injectOptimisticAudioWords(owner.fileId, owner.id, args.audioId, { timings: nextTimings, transcriptAi: args.ai ?? null, transcriptByPerson: byPerson }, eventId)
   return true
 }
 
@@ -108,11 +120,13 @@ function clipFields({ projectId, owner, audioId, attachment, targetLang, author 
 export async function clearTranscript(args: ClipArgs): Promise<boolean> {
   const { owner, attachment } = args
   if (!attachment.url) return false
-  await emitCellAudioAttach({
+  const asrModel = attachment.asrModel ?? "none"
+  const eventId = await emitCellAudioAttach({
     ...clipFields(args),
     timings: [],
-    asr: { text: "", model: attachment.asrModel ?? "none" },
+    asr: { text: "", model: asrModel },
     ...(isSourceSegmentSelected(owner) ? { transcription: "" } : {}),
   })
+  injectOptimisticAudioWords(owner.fileId, owner.id, args.audioId, { timings: [], asrText: "", asrModel, transcriptAi: null, transcriptByPerson: false }, eventId)
   return true
 }

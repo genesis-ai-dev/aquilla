@@ -27,7 +27,7 @@ describe("fetchBranchingSearch targetLang (AQU-1025)", () => {
       projectId: "proj-a",
       query: "God called the light",
       jwt: "jwt",
-      validatedOnly: true,
+      validation: "fully-validated",
       targetLang: "French",
     })
     const url = new URL(requestedUrl())
@@ -54,10 +54,11 @@ describe("fetchBranchingSearchPassages targetLang (AQU-1025)", () => {
       projectId: "proj-a",
       query: "God called the light",
       jwt: "jwt",
-      validatedOnly: true,
+      validation: "fully-validated",
       targetLang: "French",
     })
     const url = new URL(requestedUrl())
+    expect(url.searchParams.get("validation")).toBe("fully-validated")
     expect(url.searchParams.get("validatedOnly")).toBe("true")
     expect(url.searchParams.get("targetLang")).toBe("French")
   })
@@ -114,5 +115,40 @@ describe("branchingResponseToScoredPairs (AQU-1393)", () => {
       })),
     }
     expect(branchingResponseToScoredPairs(legacy).map((p) => p.fileId)).toEqual(["", ""])
+  })
+})
+
+// The level is the team's `exampleValidation` drafting setting. A sync-worker
+// older than the setting reads only `validatedOnly`; if a restricted level
+// went out without it, that worker would hand drafting unreviewed cells.
+describe("example validation level on the query string", () => {
+  const args = { projectId: "proj-a", query: "light", jwt: "jwt" }
+  const empty = { results: [], provenance: {}, upstreamProjectId: null, corpusEventMax: null, corpusSize: 0 }
+
+  it.each(["validated", "fully-validated"] as const)(
+    "sends %s with the legacy flag, so an older worker stays restricted",
+    async (validation) => {
+      mockOk(empty)
+      await fetchBranchingSearch({ ...args, validation })
+      const url = new URL(requestedUrl())
+      expect(url.searchParams.get("validation")).toBe(validation)
+      expect(url.searchParams.get("validatedOnly")).toBe("true")
+    },
+  )
+
+  it("sends all without the legacy flag", async () => {
+    mockOk(empty)
+    await fetchBranchingSearch({ ...args, validation: "all" })
+    const url = new URL(requestedUrl())
+    expect(url.searchParams.get("validation")).toBe("all")
+    expect(url.searchParams.has("validatedOnly")).toBe(false)
+  })
+
+  it("the passages request carries the same level", async () => {
+    mockOk({ passages: [], upstreamProjectId: null, corpusEventMax: null, corpusSize: 0 })
+    await fetchBranchingSearchPassages({ ...args, validation: "validated" })
+    const url = new URL(requestedUrl())
+    expect(url.searchParams.get("validation")).toBe("validated")
+    expect(url.searchParams.get("validatedOnly")).toBe("true")
   })
 })

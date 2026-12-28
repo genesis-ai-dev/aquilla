@@ -19,6 +19,9 @@ export function TakeTextVerdict({
   testId?: string
 }) {
   const t = useT()
+  // A person approved it: their verdict stands, the machine's says nothing
+  // (AQU-2733).
+  if (verdict.kind === "approved") return null
   if (verdict.kind === "match") {
     return (
       <span data-testid={testId} data-verdict="match" className="flex shrink-0 items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">

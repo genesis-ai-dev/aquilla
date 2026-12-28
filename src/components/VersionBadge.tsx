@@ -27,26 +27,33 @@ import {
   resolveBackendEnvironment,
   type DeploymentEnvironment,
 } from "@/lib/deployment-environment"
+import { servedBuildIdentity } from "@/lib/build-identity"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import { getDesktopVersions, type DesktopVersions } from "@/lib/offline/bundle-update"
 
 declare const __APP_VERSION__: string
-declare const __APP_BRANCH__: string
-declare const __APP_SHA__: string
-declare const __APP_BUILT_AT__: string
 
 const VERSION = __APP_VERSION__
-const BRANCH = __APP_BRANCH__
-const SHA = __APP_SHA__
-const BUILT_AT = __APP_BUILT_AT__
-
-const BAKED: BuildIdentity = { version: VERSION, branch: BRANCH, sha: SHA, builtAt: BUILT_AT }
 
 /**
- * The build identity to show. On the web it is what the build baked in. Inside
- * the desktop shell the version is the installed shell's own — the number in
- * the About window and on the download — because a hot-updated web bundle only
- * knows the version of the source it was built from, not the shell it runs in.
+ * AQU-2993: the branch, sha and build date come from the document this tab was
+ * served, not from values substituted into the bundle — so they stay the
+ * identity of the build that is *running* even after the next one is deployed,
+ * and a metadata-only release no longer rewrites every chunk that mentions
+ * them. The version is still compiled in: it comes from tauri.conf.json and
+ * only moves on a real version bump.
+ */
+function servedIdentity(): BuildIdentity {
+  const served = servedBuildIdentity()
+  return { version: VERSION, branch: served.branch, sha: served.sha, builtAt: served.builtAt }
+}
+
+/**
+ * The build identity to show. On the web it is the build that served this
+ * document. Inside the desktop shell the version is the installed shell's own —
+ * the number in the About window and on the download — because a hot-updated
+ * web bundle only knows the version of the source it was built from, not the
+ * shell it runs in.
  */
 function useBuildIdentity(): BuildIdentity {
   const [desktop, setDesktop] = useState<DesktopVersions | null>(null)
@@ -59,10 +66,10 @@ function useBuildIdentity(): BuildIdentity {
       live = false
     }
   }, [])
-  return useMemo(
-    () => (desktop ? { ...BAKED, version: desktop.shell, bundle: desktop.bundle ?? undefined } : BAKED),
-    [desktop],
-  )
+  return useMemo(() => {
+    const served = servedIdentity()
+    return desktop ? { ...served, version: desktop.shell, bundle: desktop.bundle ?? undefined } : served
+  }, [desktop])
 }
 
 /**
@@ -257,7 +264,12 @@ function VersionBadgeBody({ inline }: { inline: boolean }) {
   return (
     <div className={cn(
       "flex items-center gap-1",
-      inline ? "w-full flex-wrap justify-start" : "fixed bottom-3 start-3 z-30 max-w-[90vw]",
+      // Question 123: floating, it sits above the playback bar (the room the
+      // bar publishes, usePlaybackBarClearance), so on a phone it never
+      // covers Play/Pause; with no playback bar, 0.75rem up as before.
+      inline
+        ? "w-full flex-wrap justify-start"
+        : "fixed bottom-[calc(var(--playback-bar-clearance,0px)_+_0.75rem)] start-3 z-30 max-w-[90vw]",
     )}>
       <EnvironmentTag className="bg-card border-amber-500/50" />
       <Tooltip>

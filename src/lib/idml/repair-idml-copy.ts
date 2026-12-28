@@ -20,6 +20,7 @@ import {
   alignReimportedIdmlFile,
   type IdmlReimportAlignHost,
 } from "./align-reimported-targets"
+import { parseInertHtml } from "@/lib/richtext/inert-html"
 
 const GENERIC_IDML_PROFILE = "builtin:idml-roundtrip"
 const GENERIC_IDML_PROFILE_VERSION = "2"
@@ -294,8 +295,7 @@ function legacySegmentSlotTexts(
 }
 
 function readLegacySegments(html: string): { style: string; text: string }[] {
-  const root = document.createElement("div")
-  root.innerHTML = html
+  const root = parseInertHtml(html)
   return [...root.querySelectorAll("span.idml-segment")].map((span) => ({
     style: span.getAttribute("data-character-style") ?? "",
     text: span.textContent ?? "",
@@ -306,8 +306,7 @@ function readEditableSlots(
   sourceHtml: string,
   metadata: IdmlFormatMetadataV2,
 ): { index: number; style: string; text: string }[] {
-  const root = document.createElement("div")
-  root.innerHTML = sourceHtml
+  const root = parseInertHtml(sourceHtml)
   const slots = []
   for (const index of metadata.editableSlotIndexes) {
     const span = root.querySelector(`span[data-idml-slot="${index}"]`)

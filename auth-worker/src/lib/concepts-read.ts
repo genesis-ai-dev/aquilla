@@ -25,7 +25,8 @@
 // search (lib/agent/tools/search.ts). They cannot read different termbases.
 
 import { coerceMatchOptions } from "../../../src/lib/terminology/match-options"
-import type { TermMatchOptions, TermRendering } from "../../../src/lib/terminology/model"
+import type { ConceptPronunciation, TermMatchOptions, TermRendering } from "../../../src/lib/terminology/model"
+import { coercePronunciation, hasPronunciation } from "../../../src/lib/terminology/pronunciation"
 import { readBlobConcepts } from "../../../sync-worker/src/events/migrate-concepts"
 
 /** Mirrors `Concept` in src/lib/terminology/types.ts, which cannot be imported
@@ -41,6 +42,11 @@ export interface StoredConcept {
   updatedAt?: string
   caseSensitive?: boolean
   match?: TermMatchOptions
+  /** How to say the source term: a phonetic spelling, a clip's name, or both.
+   *  AQU-2825 — a subscriber's voice actors need it as much as the termbase's
+   *  own do, and the clip is fetched from the TERMBASE project
+   *  (sync-worker/src/term-pronunciation.ts). */
+  pronunciation?: ConceptPronunciation
 }
 
 export interface ConceptsDb {
@@ -62,6 +68,8 @@ interface WireConcept {
   status: StoredConcept["status"]
   caseSensitive: boolean
   matchOptions?: TermMatchOptions
+  /** Absent from the legacy blob, which predates the column. */
+  pronunciation?: ConceptPronunciation
   createdBy: string | null
   createdAt: number
   updatedAt: number
@@ -75,6 +83,7 @@ interface ConceptRow {
   status: string
   case_sensitive: number
   match_options: unknown
+  pronunciation: unknown
   created_by: string | null
   created_at: number
   updated_at: number
@@ -108,6 +117,10 @@ function renderingsOf(raw: unknown): TermRendering[] {
 /** A table row in the wire shape, as the editor's read route builds it. */
 function rowToWire(row: ConceptRow): WireConcept {
   const matchOptions = coerceMatchOptions(jsonColumn(row.match_options))
+  // `{}` is how a clear is stored, and a malformed value must read as none —
+  // both are "no pronunciation", as the editor's own read route decides it
+  // (sync-worker/src/events/concepts-read-route.ts).
+  const pronunciation = coercePronunciation(row.pronunciation)
   return {
     conceptId: row.concept_id,
     sourceTerm: row.source_term,
@@ -116,6 +129,7 @@ function rowToWire(row: ConceptRow): WireConcept {
     status: row.status === "active" || row.status === "deprecated" ? row.status : "draft",
     caseSensitive: row.case_sensitive === 1,
     ...(matchOptions ? { matchOptions } : {}),
+    ...(hasPronunciation(pronunciation) ? { pronunciation } : {}),
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -135,6 +149,7 @@ function toConcept(wire: WireConcept): StoredConcept {
     ...(wire.createdBy != null ? { createdBy: wire.createdBy } : {}),
     ...(wire.caseSensitive ? { caseSensitive: true } : {}),
     ...(wire.matchOptions ? { match: wire.matchOptions } : {}),
+    ...(wire.pronunciation ? { pronunciation: wire.pronunciation } : {}),
   }
 }
 
@@ -146,7 +161,7 @@ export async function readProjectConcepts(db: ConceptsDb, projectId: string): Pr
   const { results } = await db
     .prepare(
       `SELECT concept_id, source_term, renderings, notes, status, case_sensitive,
-              match_options, created_by, created_at, updated_at
+              match_options, pronunciation, created_by, created_at, updated_at
          FROM concepts
         WHERE project_id = ? AND deleted_at IS NULL
         ORDER BY created_at ASC`,

@@ -16,6 +16,7 @@ import {
   pauseQueue,
   resumeQueue,
   seekQueueToTime,
+  setQueueProgrammeOrigin,
   setQueueTimingMode,
   skipForward,
   startQueue,
@@ -25,10 +26,29 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
+import { OnQueueClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+import { HOLD_PATIENCE_MS, HOLD_SAYS_LOADING_MS } from "./hold-rules"
+
+// AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
+withQueueAudioContext()
+
+/**
+ * AQU-2501 (stage 2): the one "loading" rule — a wait says "playing" (never a
+ * flash of "loading" for a hold of a few ms), then "loading" once it has
+ * lasted HOLD_SAYS_LOADING_MS, with real timers or fake ones.
+ */
+async function expectSaysLoading(): Promise<void> {
+  expect(getQueueState().kind).toBe("playing")
+  if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(HOLD_SAYS_LOADING_MS)
+  else await new Promise((r) => setTimeout(r, HOLD_SAYS_LOADING_MS + 20))
+  expect(getQueueState().kind).toBe("loading")
+}
 
 const CLIP = "http://audio.test/imported.mp3" // direct URL → no token/network path
 
 class FakeAudio {
+  /** AQU-2501 (stage 3): it plays on the stand-in's audio clock (the fixture). */
+  readonly onClock = new OnQueueClock()
   static instances: FakeAudio[] = []
   /** Readiness gate tests: sources matching this predicate construct UNREADY
    *  (readyState 0, no metadata, play() held) until `makeReady()` is called —
@@ -84,6 +104,7 @@ class FakeAudio {
       await new Promise<void>((res) => this.pendingPlays.push(res))
     }
     this.paused = false
+    this.onClock.played(this._t)
     this.onplay?.()
   }
   pause(): void {
@@ -114,6 +135,7 @@ class FakeAudio {
   /** Drive a timeupdate tick, the way a real element would ~4×/second.
    *  Writes the backing field directly — playback progress is not a seek. */
   tick(t: number): void {
+    this.onClock.ticked(t, !this.paused)
     this._t = t
     this.ontimeupdate?.()
   }
@@ -141,6 +163,11 @@ const settle = async (): Promise<void> => {
   for (let i = 0; i < 6; i++) await Promise.resolve()
   await new Promise((r) => setTimeout(r, 0))
 }
+/** AQU-2501 (review, Nov 9), finding 3 and browser pass 2, check 6c: a line
+ *  change waits a moment (250 ms) for a side with nothing stopped before it
+ *  says "loading". */
+const LINE_WAIT_MS = 300
+const lineChangeWait = () => new Promise((r) => setTimeout(r, LINE_WAIT_MS))
 
 const SOURCE_ID = "audio-f1-1690000000-shared.mp3"
 
@@ -175,9 +202,14 @@ const ctxFor = (cells: CellData[]): PlayContext => ({
   session: { jwt: "t", username: "dev", createdAt: "" } as PlayContext["session"],
 })
 
-/** The element playing the imported file (the original side). */
-const sourceEl = (): FakeAudio | undefined =>
-  [...FakeAudio.instances].reverse().find((a) => a.src === CLIP)
+/** The element playing the imported file (the original side). AQU-2501
+ *  (review 2, Nov 9): the original has two players taking turns — the one
+ *  playing, and one sought to the next line's piece — so the one playing,
+ *  else the newest. */
+const sourceEl = (): FakeAudio | undefined => {
+  const all = [...FakeAudio.instances].reverse().filter((a) => a.src === CLIP)
+  return all.find((a) => !a.paused) ?? all[0]
+}
 /** The element playing a verse's dub. */
 const dubEl = (id: string): FakeAudio | undefined =>
   [...FakeAudio.instances].reverse().find((a) => a.src.includes(`/${id}.webm`))
@@ -222,9 +254,10 @@ describe("audio-first transport — both sides start together", () => {
     expect(getQueueState().kind).toBe("playing") // still going — the dub carries on
     expect(dubEl("v1")!.paused).toBe(false)
 
-    // …and the dub is now the clock.
+    // …and the programme plays on, on its clock (stage 3: the audio clock,
+    // which the take plays on).
     dubEl("v1")!.tick(8)
-    expect(getQueueProgress().currentTime).toBeCloseTo(8, 6)
+    expect(getQueueProgress().currentTime).toBeCloseTo(8, 2)
   })
 
   it("the LONGER side clocks the verse and hands on to the next", async () => {
@@ -298,6 +331,9 @@ describe("audio-first transport — pausing, seeking and re-flowing", () => {
     setQueueTimingMode("audioFirst")
     startQueue(ctxFor(cells), 0)
     await settle()
+    // AQU-2501 (review, Nov 9), finding 9: both sides started together and
+    // play on together, on the audio clock.
+    dubEl("v1")!.tick(6)
     sourceEl()!.tick(6) // original quiet, dub still going
 
     pauseQueue()
@@ -404,6 +440,7 @@ describe("audio-first readiness gate", () => {
     // v1's original runs out → the boundary. v2's dub is still "loading".
     sourceEl()!.tick(3)
     await settle()
+    await lineChangeWait()
     expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "v2" })
     // The clock is PARKED at the verse top — no run-ahead to snap back from.
     expect(getQueueProgress().currentTime).toBe(3)
@@ -428,6 +465,7 @@ describe("audio-first readiness gate", () => {
     await settle()
     sourceEl()!.tick(3)
     await settle()
+    await lineChangeWait()
     expect(getQueueState().kind).toBe("loading")
 
     pauseQueue()
@@ -455,26 +493,36 @@ describe("audio-first readiness gate", () => {
 
     pauseQueue()
     await resumeQueue()
-    expect(getQueueState().kind).toBe("loading")
+    await expectSaysLoading()
     dubEl("v2")!.makeReady()
     await settle()
     expect(getQueueState().kind).toBe("playing")
   })
 
-  it("a dub that FAILS to load opens the gate with the original alone", async () => {
-    const cells = [verse("v1", 0, 3), verse("v2", 3, 7, 5_000)]
-    FakeAudio.deferSrc = dubDeferred("v2")
-    setQueueTimingMode("audioFirst")
-    startQueue(ctxFor(cells), 0)
-    await settle()
-    sourceEl()!.tick(3)
-    await settle()
-    expect(getQueueState().kind).toBe("loading")
+  // (Browser pass, Nov 12): a take that fails as its line opens is a failed
+  // read — its line holds for it until the patience runs out, as a failed
+  // download does — and only then opens with the original alone.
+  it("a dub that FAILS to load holds its line for the patience, then opens the gate with the original alone", async () => {
+    vi.useFakeTimers()
+    try {
+      const cells = [verse("v1", 0, 3), verse("v2", 3, 7, 5_000)]
+      FakeAudio.deferSrc = dubDeferred("v2")
+      setQueueTimingMode("audioFirst")
+      startQueue(ctxFor(cells), 0)
+      await vi.advanceTimersByTimeAsync(0)
+      sourceEl()!.tick(3)
+      await vi.advanceTimersByTimeAsync(0)
+      await expectSaysLoading()
 
-    dubEl("v2")!.failLoad()
-    await settle()
-    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
-    expect(sourceEl()!.paused).toBe(false)
+      dubEl("v2")!.failLoad()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(getQueueState().kind).toBe("loading")
+      await vi.advanceTimersByTimeAsync(HOLD_PATIENCE_MS)
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
+      expect(sourceEl()!.paused).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("a gate that outlasts its patience starts what's ready", async () => {
@@ -487,6 +535,7 @@ describe("audio-first readiness gate", () => {
       await vi.advanceTimersByTimeAsync(0)
       sourceEl()!.tick(3)
       await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(LINE_WAIT_MS)
       expect(getQueueState().kind).toBe("loading")
 
       await vi.advanceTimersByTimeAsync(6_100)
@@ -505,6 +554,7 @@ describe("audio-first readiness gate", () => {
     await settle()
     sourceEl()!.tick(3)
     await settle()
+    await lineChangeWait()
     expect(getQueueState().kind).toBe("loading")
     const orphaned = dubEl("v2")!
 
@@ -552,6 +602,7 @@ describe("audio-first readiness gate", () => {
       await settle()
       sourceEl()!.tick(3)
       await settle()
+      await lineChangeWait()
       // Muted or not, the verse waits for its dub so both start aligned.
       expect(getQueueState().kind).toBe("loading")
       dubEl("v2")!.makeReady()
@@ -572,6 +623,7 @@ describe("audio-first readiness gate", () => {
     await settle()
     sourceEl()!.tick(3)
     await settle()
+    await lineChangeWait()
     expect(getQueueState().kind).toBe("loading")
 
     skipForward()
@@ -590,7 +642,7 @@ describe("audio-first readiness gate", () => {
     setQueueTimingMode("audioFirst")
     startQueue(ctxFor([dubOnly]), 0)
     await settle()
-    expect(getQueueState().kind).toBe("loading")
+    await expectSaysLoading()
 
     dubEl("v1")!.makeReady()
     await settle()
@@ -689,7 +741,7 @@ describe("audio-first fortify — transport can never wedge", () => {
     // The dub element exists but is UNREADY — resume must not report
     // "playing" with a clock that can't tick (the playhead would extrapolate
     // ahead and snap back on the first real tick). It re-enters the gate.
-    expect(getQueueState().kind).toBe("loading")
+    await expectSaysLoading()
     dubEl("v1")?.makeReady()
     await settle()
     expect(getQueueState().kind).toBe("playing")
@@ -706,6 +758,7 @@ describe("audio-first fortify — transport can never wedge", () => {
       await vi.advanceTimersByTimeAsync(0)
       sourceEl()!.tick(3)
       await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(LINE_WAIT_MS)
       expect(getQueueState().kind).toBe("loading")
 
       pauseQueue() // user answers the door…
@@ -714,7 +767,7 @@ describe("audio-first fortify — transport can never wedge", () => {
       expect(dubEl("v2")).toBeDefined()
 
       await resumeQueue()
-      expect(getQueueState().kind).toBe("loading")
+      await expectSaysLoading()
       dubEl("v2")!.makeReady()
       await vi.advanceTimersByTimeAsync(0)
       expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
@@ -739,7 +792,7 @@ describe("audio-first fortify — transport can never wedge", () => {
       setQueueTimingMode("audioFirst")
       startQueue(ctxFor(cells), 0)
       await vi.advanceTimersByTimeAsync(0)
-      expect(getQueueState().kind).toBe("loading")
+      await expectSaysLoading()
 
       pauseQueue()
       dubEl("v1")!.failLoad() // the only side of the verse dies while paused
@@ -749,11 +802,15 @@ describe("audio-first fortify — transport can never wedge", () => {
       // Resume re-enters through progPlaySlot: the dead dub is RE-CUED (a
       // user-driven retry with the gate's bounded patience) instead of the
       // verse being skipped on a possibly-transient failure. Honest state.
-      expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "v1" })
+      expect(getQueueState()).toMatchObject({ cellId: "v1" })
+      await expectSaysLoading()
 
-      // The retry dies too — NOW the verse has nothing left and we advance.
+      // The retry dies too — its line holds for it the patience (browser pass,
+      // Nov 12: a failed read), and then the verse has nothing left: on.
       dubEl("v1")!.failLoad()
-      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(getQueueState()).toMatchObject({ cellId: "v1" })
+      await vi.advanceTimersByTimeAsync(HOLD_PATIENCE_MS)
       expect(getQueueState()).toMatchObject({ cellId: "v2" })
     } finally {
       vi.useRealTimers()
@@ -820,7 +877,6 @@ describe("audio-first fortify — plain content falls back to the dubbing path",
 // non-contiguous windows, and cold dub cueing. FakeAudio's seekLog is the
 // instrument: every engine write to currentTime is recorded.
 
-import { planFreeSourceAdvance, PROG_CONTIG_EPSILON_SEC } from "./play-queue"
 
 describe("audio-first seamless advance (no seeks in continuous playback)", () => {
   it("a source-clocked contiguous boundary touches the element NOT AT ALL", async () => {
@@ -874,6 +930,8 @@ describe("audio-first seamless advance (no seeks in continuous playback)", () =>
 
     el.tick(6.05)
     await settle()
+
+    await lineChangeWait()
     // Honest park: the dub is still crossing the network.
     expect(getQueueState().kind).toBe("loading")
     expect(el.paused).toBe(true)
@@ -885,7 +943,9 @@ describe("audio-first seamless advance (no seeks in continuous playback)", () =>
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
     expect(el.paused).toBe(false)
     expect(el.seekLog.length).toBe(seeksBefore) // resume was a bare play()
-    expect(dubEl("v2")!.currentTime).toBeCloseTo(0.05, 6)
+    // (Stage 3: its player opened cold with its line — a join this small, the
+    // boundary's 50 ms, is not sought.)
+    expect(dubEl("v2")!.currentTime).toBeLessThanOrEqual(0.05)
   })
 
   it("explicit navigation still seeks (skip mid-verse)", async () => {
@@ -914,41 +974,18 @@ describe("audio-first seamless advance (no seeks in continuous playback)", () =>
     const el = sourceEl()!
     const seeksBefore = el.seekLog.length
 
-    el.tick(5.02)
+    el.tick(5.01) // the line change noticed on time (within the timer slack)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
-    // Playing on from 5.02 would sound the hole — the engine must seek to 6.
-    expect(el.seekLog.length).toBeGreaterThan(seeksBefore)
-    expect(el.seekLog[el.seekLog.length - 1]).toBe(6)
-  })
-})
-
-describe("planFreeSourceAdvance (pure)", () => {
-  const win = { start: 6, end: 16 }
-  const el = (t: number, paused = false, ended = false) => ({ currentTime: t, paused, ended })
-
-  it("continue/wake at the boundary, with the overshoot as the landing offset", () => {
-    expect(planFreeSourceAdvance(win, "u", "u", el(6))).toEqual({ kind: "continue", intoSec: 0 })
-    expect(planFreeSourceAdvance(win, "u", "u", el(6.2))).toEqual({ kind: "continue", intoSec: expect.closeTo(0.2, 6) })
-    expect(planFreeSourceAdvance(win, "u", "u", el(6, true))).toEqual({ kind: "wake", intoSec: 0 })
-  })
-
-  it("cues on anything that makes playing-on wrong", () => {
-    expect(planFreeSourceAdvance(null, "u", "u", el(6))).toEqual({ kind: "cue" }) // no window
-    expect(planFreeSourceAdvance(win, null, "u", el(6))).toEqual({ kind: "cue" }) // no next url
-    expect(planFreeSourceAdvance(win, "u", null, el(6))).toEqual({ kind: "cue" }) // nothing open
-    expect(planFreeSourceAdvance(win, "u", "other", el(6))).toEqual({ kind: "cue" }) // clip change
-    expect(planFreeSourceAdvance(win, "u", "u", null)).toEqual({ kind: "cue" }) // no element
-    expect(planFreeSourceAdvance(win, "u", "u", el(6, false, true))).toEqual({ kind: "cue" }) // ended
-    expect(planFreeSourceAdvance(win, "u", "u", el(5.5))).toEqual({ kind: "cue" }) // behind (gap / early dub end)
-    expect(planFreeSourceAdvance(win, "u", "u", el(6 + PROG_CONTIG_EPSILON_SEC + 0.01))).toEqual({ kind: "cue" }) // runaway overshoot
-  })
-
-  it("tolerates sub-epsilon float noise on either side", () => {
-    const shy = planFreeSourceAdvance(win, "u", "u", el(5.96)) // −40ms: same boundary, not a gap
-    expect(shy.kind).toBe("continue")
-    expect(shy.kind === "continue" ? shy.intoSec : -1).toBe(0) // …but never a negative landing
-    expect(planFreeSourceAdvance(win, "u", "u", el(6 + PROG_CONTIG_EPSILON_SEC)).kind).toBe("continue")
+    // Playing on from 5.01 would sound the hole — the engine must seek to 6.
+    // (Review 2, Nov 9): on the original's other player, made ready there
+    // while v1 played and started for v2; the one that played v1 stops.
+    const next = sourceEl()!
+    expect(next).not.toBe(el)
+    expect(next.seekLog[next.seekLog.length - 1]).toBe(6)
+    expect(next.paused).toBe(false)
+    expect(el.paused).toBe(true)
+    void seeksBefore
   })
 })
 
@@ -985,7 +1022,7 @@ describe("audio-first transport — video-less subtitle import (AQU-1704)", () =
     dubEl("c1")!.tick(1)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "c2" })
-    expect(getQueueProgress().currentTime).toBeCloseTo(1, 6)
+    expect(getQueueProgress().currentTime).toBeCloseTo(1, 2) // (on the clock, which runs)
 
     // The 5 s take is not cut off at the cue's 3 s.
     dubEl("c2")!.tick(3)
@@ -993,7 +1030,10 @@ describe("audio-first transport — video-less subtitle import (AQU-1704)", () =
     dubEl("c2")!.tick(5)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "c3" })
-    expect(getQueueProgress().currentTime).toBeCloseTo(6, 6)
+    // (On the clock, which runs: the stand-in's player is a few ms late, and
+    // the line change is noticed there.)
+    expect(getQueueProgress().currentTime).toBeGreaterThanOrEqual(6)
+    expect(getQueueProgress().currentTime).toBeLessThan(6.01)
   })
 
   // AQU-1747. The takes played back to back correctly (the test above) while
@@ -1106,5 +1146,121 @@ describe("audio-first transport — a pause before the take (AQU-2204)", () => {
     await settle()
     expect(dubEl("v1")!.paused).toBe(false)
     expect(getQueueProgress().currentTime).toBeGreaterThanOrEqual(0.29)
+  })
+})
+
+// AQU-2253 (Sam, Oct 29): following the recordings on a file with a film, the
+// film's own sound plays straight through with its picture, so the programme
+// must not ALSO voice the original line by line — that would be the same
+// speech twice, out of step. The original still clocks its verses (silently),
+// so nothing about the layout or the hand-on changes.
+describe("audio-first transport — the film voices the original (AQU-2253)", () => {
+  it("the original plays muted while the film carries the sound, and its verse still runs", async () => {
+    const { setProgrammeSourceVoicedByFilm } = await import("./play-queue")
+    setProgrammeSourceVoicedByFilm(true)
+    try {
+      const cells = [verse("v1", 0, 6, 11_000), verse("v2", 6, 16, 4_000)]
+      setQueueTimingMode("audioFirst")
+      startQueue(ctxFor(cells), 0)
+      await settle()
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v1" })
+      expect(sourceEl()!.paused).toBe(false)
+      expect(sourceEl()!.muted).toBe(true)
+      expect(dubEl("v1")!.muted).toBe(false)
+    } finally {
+      setProgrammeSourceVoicedByFilm(false)
+    }
+  })
+
+  it("turning it on mid-play silences the original at once; off gives it back", async () => {
+    const { setProgrammeSourceVoicedByFilm } = await import("./play-queue")
+    const cells = [verse("v1", 0, 6, 11_000)]
+    setQueueTimingMode("audioFirst")
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    expect(sourceEl()!.muted).toBe(false)
+    setProgrammeSourceVoicedByFilm(true)
+    expect(sourceEl()!.muted).toBe(true)
+    setProgrammeSourceVoicedByFilm(false)
+    expect(sourceEl()!.muted).toBe(false)
+  })
+
+  it("following the source the recording stays the sound (the picture is the silent one)", async () => {
+    const { setProgrammeSourceVoicedByFilm } = await import("./play-queue")
+    setProgrammeSourceVoicedByFilm(true)
+    try {
+      const cells = [verse("v1", 0, 6, 11_000)]
+      setQueueTimingMode("dubbing")
+      startQueue(ctxFor(cells), 0)
+      await settle()
+      expect(sourceEl()!.muted).toBe(false)
+    } finally {
+      setProgrammeSourceVoicedByFilm(false)
+    }
+  })
+})
+
+// Sam, Nov 27: with Split into milestones on, the milestone is laid out from
+// where it starts on the film's clock (`setQueueProgrammeOrigin`), so the
+// clock and the bar read film time, and the bar's span starts there.
+describe("audio-first transport — a milestone laid out from its place in the film", () => {
+  afterEach(() => setQueueProgrammeOrigin(0))
+
+  it("starts the clock at the milestone's start and the bar covers its window", async () => {
+    const cells = [verse("v3", 750, 756, 11_000), verse("v4", 756, 766, 4_000)]
+    setQueueTimingMode("audioFirst")
+    setQueueProgrammeOrigin(750)
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v3" })
+    expect(getQueueProgress().currentTime).toBeCloseTo(750, 6)
+    expect(getQueueProgress().startSec).toBe(750)
+    expect(getQueueProgress().duration).toBe(750 + 11 + 4)
+    dubEl("v3")!.tick(8)
+    expect(getQueueProgress().currentTime).toBeCloseTo(758, 2) // (on the clock, which runs)
+  })
+
+  it("a run of chosen lines inside it plays each where it sits on the film's clock", async () => {
+    const cells = [verse("v3", 750, 756, 11_000), verse("v4", 756, 766, 4_000), verse("v5", 766, 770, 3_000)]
+    setQueueTimingMode("audioFirst")
+    setQueueProgrammeOrigin(750)
+    startQueue({ ...ctxFor(cells), only: new Set(["v3", "v5"]) }, 0)
+    await settle()
+    expect(getQueueProgress().currentTime).toBeCloseTo(750, 6)
+    dubEl("v3")!.tick(11)
+    await settle()
+    expect(getQueueState()).toMatchObject({ cellId: "v5" })
+    // v5 sits after v4 (11 s + 4 s from the window's start), not right after v3.
+    expect(getQueueProgress().currentTime).toBeCloseTo(765, 6)
+  })
+
+  it("a start from 0:00 (Space with nothing chosen) begins the milestone's first line, not its last", async () => {
+    const cells = [verse("v3", 750, 756, 11_000), verse("v4", 756, 766, 4_000)]
+    setQueueTimingMode("audioFirst")
+    setQueueProgrammeOrigin(750)
+    startQueueAtTime(ctxFor(cells), 0, { play: true })
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v3" })
+    expect(getQueueProgress().currentTime).toBeCloseTo(750, 6)
+  })
+
+  it("the bar's window start goes when the queue stops, so a later run is not drawn from it", async () => {
+    const cells = [verse("v3", 750, 756, 11_000)]
+    setQueueTimingMode("audioFirst")
+    setQueueProgrammeOrigin(750)
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    expect(getQueueProgress().startSec).toBe(750)
+    stopQueue()
+    expect(getQueueProgress().startSec).toBeUndefined()
+  })
+
+  it("the whole file is laid out from 0:00, with no span start", async () => {
+    const cells = [verse("v1", 0, 6, 11_000)]
+    setQueueTimingMode("audioFirst")
+    startQueue(ctxFor(cells), 0)
+    await settle()
+    expect(getQueueProgress().currentTime).toBeCloseTo(0, 6)
+    expect(getQueueProgress().startSec).toBeUndefined()
   })
 })

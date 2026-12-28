@@ -5,6 +5,9 @@
 
 import type { CellData } from "@/hooks/useCells"
 import { splitUsfmTail } from "../../../db/shared/usfm-layout"
+import { parseUnitRef } from "./unit-ref"
+
+export { parseUnitRef }
 
 export interface DocUnit {
   cellId: string
@@ -23,19 +26,6 @@ export interface DocUnit {
   sourceParagraphStart: boolean
   sourceParagraphMarker: string | null
   target: string
-}
-
-const VERSE_REF = /^\S+\s+(\d+):([^:\s]+)$/
-const HEADING_REF = /^\S+(?:\s+(\d+))?:([a-z]+\d*):\d+$/
-
-/** Chapter, label and heading marker of a canonical ref. */
-export function parseUnitRef(ref: string | null): { chapter: number | null; label: string; headingMarker: string | null } {
-  if (!ref) return { chapter: null, label: "", headingMarker: null }
-  const verse = VERSE_REF.exec(ref)
-  if (verse) return { chapter: Number(verse[1]), label: verse[2], headingMarker: null }
-  const heading = HEADING_REF.exec(ref)
-  if (heading) return { chapter: heading[1] ? Number(heading[1]) : 0, label: "", headingMarker: heading[2] }
-  return { chapter: null, label: "", headingMarker: null }
 }
 
 /** The units of a file, in the store's order. Hidden cells are left out: they

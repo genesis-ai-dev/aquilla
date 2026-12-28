@@ -3,20 +3,28 @@
 // The Import dialog can't do this — `emitMediaFile` always creates a NEW
 // time-ordered file — so a subtitle file (VTT/SRT) had no way to get its
 // clip into the media layer. Two paths:
-//   • upload a local audio/video file: bytes go to R2 once, silence-split
-//     segments attach the shared clip with trim windows (same shape as the
-//     importer and diarization);
+//   • upload a local audio/video file: bytes go to R2 once and become ONE
+//     line over the whole recording (AQU-2426: split later, by choice, with
+//     Split into lines…). A caller that already found the speech (a linked
+//     video's own sound) still gets its segments, each attaching the shared
+//     clip with a trim window (the importer's and diarization's shape);
 //   • link a media URL: the clip stays at its source and playback streams it —
 //     only timing/metadata is captured, nothing is copied into project storage.
 
 import { v7 as uuidv7 } from "uuid"
-import { computeMediaSegmentSpecs, mediaSegmentSpecsFromSpeech } from "@/lib/import"
+import { mediaSegmentSpecsFromSpeech, wholeRecordingSpecs } from "@/lib/import"
 import { recordMediaImportSeed, buildMediaSeedCells } from "@/lib/audio/auto-transcribe"
-import { buildAudioId, deleteCellAudio, uploadCellAudio } from "@/lib/audio/upload"
+import { buildAudioId, deleteCellAudio, MAX_AUDIO_OBJECT_BYTES, uploadCellAudio } from "@/lib/audio/upload"
+import type { MultipartUploadProgress } from "@/lib/audio/multipart-upload"
+import { weakNetworkPartRequest } from "@/lib/audio/part-request"
+import { keepForTranscription } from "@/lib/audio/transcribe-on-import"
+import { mediaFileTooLargeMessage } from "@/lib/audio/media-limit"
 import { emitCellAudioAttach, emitSourceCellCreate, InsufficientRoleError } from "@/lib/sync/events-emit"
 import { getCqrsOutboxBridge } from "@/lib/sync/cqrs-bridge"
 import { canAttachSourceAudio, SOURCE_AUDIO_ATTACH_FLOOR } from "@/lib/sync/role-policy"
 import { primeSharedClipPcm } from "@/lib/audio/shared-clip-pcm"
+import { importedMediaType } from "@/lib/import/media-picture"
+import { detectFileType } from "@/lib/parsers/types"
 
 /** A line the recording became, and the event that made it (decision 11:
  *  the caller records "Make lines from a recording" as an Undo step). */
@@ -45,6 +53,21 @@ export interface AttachMediaFileOptions {
   signal?: AbortSignal
   /** Called as the stored copy is uploaded, then as the rows are made. */
   onPhase?: (phase: "save" | "rows") => void
+  /** AQU-2837: a big file's upload, part by part: bytes sent, speed, time
+   *  left, and whether it is waiting for the connection. */
+  onUploadProgress?: (progress: MultipartUploadProgress) => void
+  /** The file has no film yet, so a video's picture becomes its film, as an
+   *  Upload files import's does: the result's `film` is the stored upload,
+   *  for the caller to set as the file's film. Off when a film is already
+   *  linked: a recording added beside it never replaces it. */
+  keepPicture?: boolean
+  /**
+   * AQU-2426: nothing brought in is cut or transcribed on its own. "whole"
+   * (the default) makes one line over the whole recording; "transcribe" does
+   * the same and leaves a seed for the workspace to find the lines from the
+   * words (Import and transcribe…).
+   */
+  mode?: "whole" | "transcribe"
 }
 
 /**
@@ -55,14 +78,15 @@ export async function attachMediaFileToTimeline(
   file: File,
   ctx: AttachMediaContext,
   opts: AttachMediaFileOptions = {},
-): Promise<{ segments: number; lines: MadeLine[] }> {
+): Promise<{ segments: number; lines: MadeLine[]; film?: string }> {
   assertMayAttachSourceAudio()
+  if (file.size > MAX_AUDIO_OBJECT_BYTES) throw new Error(mediaFileTooLargeMessage(file.name))
   const { durationMs, specs } = opts.analysis
     ? {
         durationMs: opts.analysis.durationMs,
         specs: mediaSegmentSpecsFromSpeech(opts.analysis.segments, opts.analysis.durationMs),
       }
-    : await computeMediaSegmentSpecs(file)
+    : await wholeRecordingSpecs(file)
 
   const ext = (file.name.split(".").pop() || "bin").toLowerCase()
   const audioId = buildAudioId(ctx.fileId)
@@ -75,7 +99,12 @@ export async function attachMediaFileToTimeline(
     blob: file,
     getSyncToken: (_p, f) => ctx.getToken(f),
     ...(opts.signal ? { signal: opts.signal } : {}),
+    ...(opts.onUploadProgress ? { onProgress: opts.onUploadProgress } : {}),
+    request: weakNetworkPartRequest,
   })
+  // AQU-2837: Import and transcribe… reads it straight back: kept on this
+  // device so it is never downloaded again.
+  if (opts.mode === "transcribe" && !opts.analysis?.pcm16k) await keepForTranscription(file, upload, durationMs)
   opts.onPhase?.("rows")
   // Keyed the way transcription names a shared clip: its stored object.
   if (opts.analysis?.pcm16k) primeSharedClipPcm(`${upload.audioId}.${upload.ext}`, opts.analysis.pcm16k)
@@ -121,20 +150,22 @@ export async function attachMediaFileToTimeline(
     }
   } catch (err) {
     // The bytes landed but an event failed → clean up the orphan blob.
+    // AQU-2837: the stored name, which a resumed upload keeps from before.
     await deleteCellAudio({
       projectId: ctx.projectId,
       fileId: ctx.fileId,
-      audioId,
+      audioId: upload.audioId,
       ext,
       getSyncToken: (_p, f) => ctx.getToken(f),
     })
     throw err
   }
 
-  // AQU-646: seed the post-attach auto-transcribe (consumed by the workspace
-  // after its flush + revalidate). NOTE this flow attaches WITHOUT the `.ext`
-  // suffix on audioId — the seed mirrors exactly what it emitted.
-  recordMediaImportSeed({
+  // AQU-2426: only Import and transcribe… seeds the run that finds the lines
+  // from the words (consumed by the workspace after its flush + revalidate).
+  // NOTE this flow attaches WITHOUT the `.ext` suffix on audioId — the seed
+  // mirrors exactly what it emitted.
+  if (opts.mode === "transcribe") recordMediaImportSeed({
     fileId: ctx.fileId,
     cells: buildMediaSeedCells({
       fileId: ctx.fileId,
@@ -146,7 +177,12 @@ export async function attachMediaFileToTimeline(
     }),
   })
 
-  return { segments: specs.length, lines }
+  // A video dropped on an empty file kept only its sound, and its picture was
+  // lost. Its picture is the same stored upload, as an imported film's is.
+  const typeFromName = detectFileType(file.name)
+  const film = opts.keepPicture && typeFromName && (await importedMediaType(file, typeFromName)) === "video"
+    ? upload.url : undefined
+  return { segments: specs.length, lines, ...(film ? { film } : {}) }
 }
 
 /**
@@ -211,9 +247,33 @@ export async function attachMediaUrlToTimeline(
  * the backstop for any other caller.
  */
 function assertMayAttachSourceAudio(): void {
-  const roleLevel = getCqrsOutboxBridge()?.roleLevel ?? null
+  const bridge = getCqrsOutboxBridge()
+  const roleLevel = bridge?.roleLevel ?? null
   if (!canAttachSourceAudio(roleLevel)) {
     throw new InsufficientRoleError("cell.audio.attach", roleLevel ?? 0, SOURCE_AUDIO_ATTACH_FLOOR)
+  }
+  // AQU-2682: the server also needs access to every language. Only its yes
+  // lets the attach start; "not answered yet" is refused like a no.
+  if (bridge && bridge.sourceAudioCoversEveryLanguage !== undefined && bridge.sourceAudioCoversEveryLanguage !== true) {
+    throw new SourceAudioLanguageError(bridge.sourceAudioCoversEveryLanguage === null)
+  }
+}
+
+/**
+ * AQU-2682: source audio refused because the person's access does not cover
+ * every language (or the server has not said yet). The workspace withholds
+ * the actions in that case, so this is the backstop for any other caller.
+ */
+export class SourceAudioLanguageError extends Error {
+  readonly pending: boolean
+  constructor(pending: boolean) {
+    super(
+      pending
+        ? "Still checking your access. Try again in a moment."
+        : "Adding this file's recording needs access to every language in this project.",
+    )
+    this.name = "SourceAudioLanguageError"
+    this.pending = pending
   }
 }
 

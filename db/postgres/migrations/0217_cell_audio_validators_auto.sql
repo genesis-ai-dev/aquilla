@@ -1,0 +1,41 @@
+-- 0214_cell_audio_validators_auto.sql — AQU-2733: the app's own vote on a fresh take.
+--
+-- A fresh recording gets its recorder's approval from the app (AQU-490,
+-- `shouldAutoValidateFreshRecording`). That vote is the machine's, not a
+-- person's verdict on the words, so the transcript check ("N words differ")
+-- must not count it. The recorder's app now says so on the vote itself
+-- (`cell.audio.validate` payload `auto: true`) and the projection keeps it
+-- here. A later vote by the same person replaces the row, so a clicked
+-- approval clears it.
+--
+-- Every row stored before this ships reads false here: counted as a person's
+-- approval, which is how the app treated every vote until now. The recorder
+-- votes the app cast before this ships are marked by the one-time data fix
+-- db/postgres/rollout/aqu2733-validators-auto-backfill.sql, run by hand once
+-- after the sync worker deploys (not by the migration step).
+--
+-- One statement. ADD COLUMN with a constant DEFAULT and NOT NULL is a
+-- metadata-only change in Postgres 11+ (no table rewrite, no long lock), so
+-- it is safe on a large table. Idempotent; a database loaded from schema.sql
+-- already has it.
+--
+-- Second statement (AQU-2733 review, Nov 27): `cell_audio.transcript_by_person`,
+-- whose words a take's transcript is. A person's transcript save sends
+-- `byPerson: true` on its `cell.audio.attach`; the projection keeps it, and
+-- any later attach that writes words (a transcription, an AI cleanup) sets it
+-- false. "Corrected transcript" and "Transcribe again asks before replacing"
+-- read it. Nullable with no default (metadata-only): NULL is a transcript
+-- written before this ships, which the app judges as it did before.
+--
+-- Numbered 0217. It landed on dev as 0214 beside
+-- 0214_team_attachments_list_their_lanes.sql: the two PRs merged twelve
+-- minutes apart on Dec 3 2026, each checked against a dev that ended at 0213.
+-- By the time anyone saw it, dev and production had both applied this file
+-- under the 0214 name. Both statements are IF NOT EXISTS, so applying it again
+-- under this name changes nothing, and it stays on the migration gate's
+-- additive list. The ledger keeps a row for the old name, which
+-- `neon:status` reports as "ledger row has no matching file"; that line is
+-- informational.
+
+ALTER TABLE cell_audio_validators ADD COLUMN IF NOT EXISTS auto BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE cell_audio ADD COLUMN IF NOT EXISTS transcript_by_person BOOLEAN;

@@ -70,6 +70,9 @@ export const REGISTER_MAX_PER_IP = 15
 // consistency and as defense-in-depth against a future weaker token format.
 // Scoped per-username, counting failures only, so a legitimate user retrying
 // a stale/mistyped link a few times never gets locked out.
+// (2026-12-07: the lock refuses WRONG links only. A username is not a secret,
+// so a lock that also refused the right link let anyone keep an account's
+// owner from resetting its password; see routes/auth.ts refuseResetAttempt.)
 export const PASSWORD_RESET_ATTEMPT_MAX_FAILURES = 10
 
 // [Pen test] API security & data exposure (2026-08-13): POST /api/v2/credentials
@@ -99,6 +102,16 @@ export const CREDENTIAL_MINT_MAX_PER_USER = 10
 // links from a shared office/campus IP, never trips it.
 export const ACCESS_LINK_REDEEM_MAX_PER_IP = 30
 
+// AQU-2636: POST /api/v2/auth/me/resend-verification mints a fresh
+// email-verification link and mails it. The route is authenticated and always
+// sends to the caller's OWN stored address, so this is inbox protection (and a
+// bound on token churn), not an anti-enumeration control — a signed-in user
+// leaning on the button cannot bomb their own mailbox, and a compromised
+// session cannot use it as a mail relay. Counts every send, not just failures:
+// there is no failure state here, just mails that went out. Three inside the
+// 15-minute window is enough for a real user whose first mail landed in spam.
+export const VERIFY_RESEND_MAX_PER_USER = 3
+
 export type RateLimitKind =
   | "social_login"
   | "social_link"
@@ -117,6 +130,61 @@ export type RateLimitKind =
   | "access_link_redeem"
   | "feedback"
   | "tool_web_fetch"
+  | "email_verification_resend"
+  | "email_change_confirm"
+  | "email_change_destination"
+  | "org_account_create"
+  | "org_account_rescue"
+  | "second_factor_code"
+
+// [Pen test] Auth & session (2026-11-30). The email-change code is six digits
+// and each request allows five guesses, but a new request reset the guesses
+// and five requests fit in a window: 25 guesses per 15 minutes, for as long as
+// the caller liked, toward a VERIFIED address they do not hold. These two caps
+// are over 24 hours (the events table keeps a day), so they bound the long run
+// rather than the burst.
+//  - wrong codes per account: three full rounds of five, which someone
+//    mistyping their own code does not reach;
+//  - change emails per destination address, across all accounts: also what
+//    stops the route being used to flood a stranger's inbox.
+export const EMAIL_CHANGE_DAY_MINUTES = 24 * 60
+export const EMAIL_CHANGE_MAX_WRONG_CODES_PER_DAY = 15
+export const EMAIL_CHANGE_MAX_SENDS_PER_DESTINATION_PER_DAY = 6
+
+// [Pen test] Auth & session (2026-12-07). The six-digit second factors had a
+// burst limit and nothing behind it. The authenticator gates (account settings
+// in lib/account-security.ts, platform-admin step-up in routes/admin-totp.ts)
+// allow ten attempts per five minutes and accept three time steps, so a
+// session that is not its owner's could try 2,880 codes a day at 3 in a
+// million each: about 0.9% a day, better than even over the 90 days a session
+// can live. The emailed admin code (routes/admin.ts) allowed 960 a day. A
+// day-long count of WRONG codes bounds the long run: twenty a day is under one
+// chance in ten thousand, and nobody reading codes off their own phone gets
+// twenty wrong. Recovery codes are 128-bit and are not counted or refused, so
+// the owner of a spent account still has a way in.
+export const SECOND_FACTOR_DAY_MINUTES = 24 * 60
+export const SECOND_FACTOR_MAX_WRONG_CODES_PER_DAY = 20
+
+/** One bucket per gate and account: the three gates guard different things. */
+export function secondFactorIdentifier(
+  gate: "account" | "admin-totp" | "admin-email",
+  scope: string,
+  userId: string | number,
+): string {
+  return `factor:${gate}:${scope}:${userId}`
+}
+
+/** True once the account has spent the day's wrong codes at this gate. */
+export async function secondFactorGuessesSpent(db: AquillaDb, identifier: string): Promise<boolean> {
+  const wrong = await countRecentEvents(db, "second_factor_code", identifier, {
+    onlyFailures: true, windowMinutes: SECOND_FACTOR_DAY_MINUTES,
+  })
+  return wrong >= SECOND_FACTOR_MAX_WRONG_CODES_PER_DAY
+}
+
+export function recordWrongSecondFactorCode(db: AquillaDb, identifier: string): Promise<void> {
+  return recordAuthEvent(db, "second_factor_code", identifier, false)
+}
 
 /**
  * Keep `auth_rate_limit_events` bounded.
@@ -183,14 +251,17 @@ export async function countRecentEvents(
   db: AquillaDb,
   kind: RateLimitKind,
   identifier: string,
-  opts: { onlyFailures: boolean },
+  opts: { onlyFailures: boolean; windowMinutes?: number },
 ): Promise<number> {
+  // An integer of minutes, at most the day the prune keeps (see
+  // pruneAuthRateLimitEvents). Interpolated, so never caller-supplied text.
+  const minutes = Math.min(24 * 60, Math.max(1, Math.trunc(opts.windowMinutes ?? WINDOW_MINUTES)))
   try {
     const row = await db
       .prepare(
         `SELECT COUNT(*)::int AS n FROM auth_rate_limit_events
          WHERE kind = ? AND identifier = ?
-           AND created_at > now() - interval '${WINDOW_MINUTES} minutes'
+           AND created_at > now() - interval '${minutes} minutes'
            ${opts.onlyFailures ? "AND success = 0" : ""}`,
       )
       .bind(kind, identifier)

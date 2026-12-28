@@ -44,6 +44,22 @@ export interface ConceptExternalIds {
 }
 
 /**
+ * How to say a concept's source term: a phonetic spelling, a recorded clip, or
+ * both. Stored verbatim in `concepts.pronunciation`; NULL or `{}` there means
+ * none. Voice actors meet Greek and Hebrew terms they have to say aloud.
+ */
+export interface ConceptPronunciation {
+  /** A phonetic spelling, as the team writes it: "eks-uh-JEE-sis". */
+  phonetic?: string
+  /**
+   * The recorded clip's object name. The bytes live in the project's
+   * term-audio folder (sync-worker term-pronunciation.ts), not under the
+   * concept, so a merge can hand the clip to the surviving concept.
+   */
+  audioId?: string
+}
+
+/**
  * Project-level affix inventory for source-term matching. Plain data: the
  * matcher knows "prefix strings" and "suffix strings", nothing about any
  * language. Presets (affix-presets.ts) only pre-fill these lists.

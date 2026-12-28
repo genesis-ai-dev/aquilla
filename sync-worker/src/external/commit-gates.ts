@@ -9,6 +9,7 @@ import type {
   ChangesetReceipt,
   MemoryWriteReceipt,
   StyleRuleReviewReceipt,
+  KnowledgeDocReceipt,
   ProvenanceChannel,
   ReceiptOnlyReceipt,
   StoredChangeset,
@@ -88,7 +89,7 @@ export async function stampProvenance(
 export async function writeCommittedReceipt(
   db: AquillaDb,
   changesetId: string,
-  receipt: ChangesetReceipt | ReceiptOnlyReceipt | MemoryWriteReceipt | StyleRuleReviewReceipt,
+  receipt: ChangesetReceipt | ReceiptOnlyReceipt | MemoryWriteReceipt | StyleRuleReviewReceipt | KnowledgeDocReceipt,
   confirmationId: string | null,
 ): Promise<void> {
   await db

@@ -146,11 +146,11 @@ well-defined problem off the desk permanently.
   or a nightly sweep of issues above a rate floor.
 - **Action:** agent pulls the stack + session recording + affected user count, reproduces
   against the e2e harness, writes a failing test, opens a PR on a branch. For an allowlist
-  of file paths only; everything else files a triage-ready Linear issue instead.
+  of file paths only; everything else files a triage-ready Leisure issue instead.
 - **Gate:** CI green + human merge. Never auto-merge product code.
 - **Verify:** 7 days after merge, the issue's event rate is zero.
 - **Metric:** exceptions per weekly-active user. Today: ~18. That is the number to drive down.
-- **Seams that already exist:** PostHog MCP, Linear MCP, GitHub MCP, `e2e/`, the `/issue`
+- **Seams that already exist:** PostHog MCP, Leisure MCP, GitHub MCP, `e2e/`, the `/issue`
   and `/swarm` skills, `docs/QA-*`.
 - **First target, hand-picked:** `send was called before connect` (1,979 / 7 users) and
   `undefined is not an object (evaluating 'e.createdBy.username')` (24 / 2 users).
@@ -172,7 +172,7 @@ well-defined problem off the desk permanently.
 ### R3 — Activation-funnel guard
 - **Trigger:** daily, control-chart on each step conversion of the funnel in §1.
 - **Action:** when a step falls outside its band, pull the 5 most recent session recordings
-  at that step, diff the deploys since the break, and either (a) open a Linear issue with
+  at that step, diff the deploys since the break, and either (a) open a Leisure issue with
   the diagnosis and the suspect commit range, or (b) if the break correlates 1:1 with a
   deploy, open a revert PR.
 - **Verify:** conversion returns to band within 72h.
@@ -279,7 +279,7 @@ discovering its price. What's missing is the terminal end of the loop.
   read.
 - **Loop:** classify (bug / how-to / billing / feature) → *how-to* answers from docs and
   links the recorded walkthrough (the `record-docs-video` skill already produces these) →
-  *bug* opens a Linear issue pre-loaded with the user's project state and recent
+  *bug* opens a Leisure issue pre-loaded with the user's project state and recent
   exceptions → *billing* and ambiguous cases escalate.
 - **Metric:** % of tickets closed with no human touch. Target 60% within two quarters.
 

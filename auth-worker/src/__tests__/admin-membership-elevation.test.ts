@@ -53,6 +53,11 @@ beforeEach(async () => {
   await sql("INSERT INTO projects (id, name, org_id, created_by) VALUES ('proj-a', 'ProjA', 1, 1)")
   await sql("INSERT INTO projects (id, name, org_id, created_by) VALUES ('proj-b', 'ProjB', 2, 1)")
   await sql("INSERT INTO projects (id, name, org_id, created_by) VALUES ('proj-c', 'ProjC', 1, ?)", ROOT_ID)
+  await sql(
+    "INSERT INTO project_members (project_id, user_id, role_level, granted_by) VALUES ('proj-c', ?, 700, ?)",
+    ROOT_ID,
+    ROOT_ID,
+  )
   await sql("INSERT INTO group_project_grants (group_id, project_id, role_level, granted_by) VALUES (10, 'proj-a', 300, 1)")
   await sql("INSERT INTO org_invites (token, org_id, role_level, created_by, email) VALUES ('tok-org-1', 1, 400, 1, 'x@example.com')")
   await sql("INSERT INTO project_invites (token, project_id, role_level, created_by) VALUES ('tok-proj-1', 'proj-a', 300, 1)")
@@ -311,7 +316,7 @@ describe("non-admin callers see the same responses and no audit rows", () => {
     expect(mint.status).toBe(200)
     const del = await call("owner", "DELETE", "/api/v2/orgs/1/invites/tok-org-1")
     expect(del.status).toBe(200)
-    expect(await del.json()).toEqual({ ok: true })
+    expect(await del.json()).toEqual({ ok: true, removed: true })
     expect(await auditRows()).toHaveLength(0)
   })
 
@@ -405,12 +410,12 @@ describe("sync-token mint (OPS-44)", () => {
   })
 
   it("un-elevated admin keeps a project they CREATED in a foreign org", async () => {
-    // proj-c is in org 1 (root is not a member) but root created it, so the
-    // creator path grants 700 genuinely. Stripping admin power must leave it.
+    // proj-c is in org 1 (root is not a member). The Owner grant written for
+    // the creator is what keeps access after admin power is stripped.
     const res = await mint("root", "proj-c")
     expect(res.status).toBe(200)
     const body = (await res.json()) as { role: { source: string; level: number } }
-    expect(body.role).toMatchObject({ source: "creator", level: 700 })
+    expect(body.role).toMatchObject({ source: "override", level: 700 })
   })
 
   it("a project outsider still gets the original 403, not an elevation hint", async () => {
@@ -473,6 +478,37 @@ describe("platform admin who is only a genuine project Maintainer", () => {
     expect(res.status).toBe(403)
     expect(((await res.json()) as { error: string }).error).toContain("elevation required")
     expect(await auditRows()).toHaveLength(0)
+  })
+})
+
+// An admin's power already reaches every org and project, so their own account
+// is the one self-grant that is not refused. Like the rest of that power it
+// needs the code, even where a genuine Owner role got them past the route gate.
+describe("a platform admin adding themself", () => {
+  it("needs elevation, then is written on a project and an org; nobody else may name themself", async () => {
+    const self = (as: string, path: string, body: object, jwt?: string) => call(as, "POST", path, { username: as, ...body }, jwt)
+    expect((await self("dana", "/api/v2/projects/proj-a/members", { role: 400 })).status).toBe(400)
+    expect((await self("owner", "/api/v2/orgs/1/members", { role: 600 })).status).toBe(400)
+
+    // root genuinely owns proj-c and (here) org 2, so neither route gate asks for the code.
+    await sql("UPDATE org_members SET role_level = 700 WHERE org_id = 2 AND user_id = ?", ROOT_ID)
+    const jwt = await jwtFor("root")
+    for (const [path, body] of [
+      ["/api/v2/projects/proj-c/members", { role: 700 }],
+      ["/api/v2/orgs/2/members", { role: 600 }],
+    ] as const) {
+      const res = await self("root", path, body, jwt)
+      expect(res.status).toBe(403)
+      expect(((await res.json()) as { error: string }).error).toMatch(/^elevation required to change your own access/)
+    }
+
+    await elevate(jwt)
+    expect((await self("root", "/api/v2/projects/proj-a/members", { role: 400, allCurrentLanes: true }, jwt)).status).toBe(200)
+    expect((await self("root", "/api/v2/orgs/1/members", { role: 600 }, jwt)).status).toBe(200)
+    const project = await env.AQUILLA_PG.prepare("SELECT role_level FROM project_members WHERE project_id = 'proj-a' AND user_id = ?").bind(ROOT_ID).first<{ role_level: number }>()
+    const org = await env.AQUILLA_PG.prepare("SELECT role_level FROM org_members WHERE org_id = 1 AND user_id = ?").bind(ROOT_ID).first<{ role_level: number }>()
+    expect([Number(project?.role_level), Number(org?.role_level)]).toEqual([400, 600])
+    expect((await auditRows()).map((r) => r.action)).toEqual(["project.member.grant", "org.member.add"])
   })
 })
 

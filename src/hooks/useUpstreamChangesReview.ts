@@ -188,6 +188,13 @@ export function useUpstreamChangesReview(
         return
       }
 
+      // History supplies labels and diffs only for cells flagged by the completed scan.
+      if (![...staleByFile.values()].some(file => file.stale.size || file.tombstoned.size)) {
+        setGroups([])
+        setIsLoading(false)
+        return
+      }
+
       // 2. Mirror-sync batches (project-scoped; any file-scoped token works —
       //    verifyTokenForProject only checks the projectId claim).
       const batchesRes = await fetchLinkCursorBatches(activeProjectId, projectToken)

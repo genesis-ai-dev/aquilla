@@ -25,6 +25,7 @@ vi.mock("@/lib/frontier/orgs", () => ({ listMyOrgs: vi.fn(async () => []) }))
 vi.mock("@/components/AccountSwitcher", () => ({ AccountSwitcher: () => null }))
 vi.mock("@/hooks/useAnalyticsConsent", () => ({
   useAnalyticsConsent: () => ({ enabled: true, setEnabled: vi.fn() }),
+  useAnalyticsEnabled: () => true,
 }))
 vi.mock("@/hooks/useDockRailPosition", () => ({
   useDockRailPosition: () => ({ position: "left", setPosition: vi.fn() }),

@@ -140,7 +140,9 @@ export function StationSave({
   places,
   openLine,
   saving,
+  locked = false,
   onSave,
+  onCancelSave,
   menuOpen,
   onMenuOpen,
 }: {
@@ -148,7 +150,11 @@ export function StationSave({
   places: readonly string[]
   openLine: string
   saving: boolean
+  /** AQU-2493 (review, Nov 9): Record now is running; Save waits for Stop. */
+  locked?: boolean
   onSave(how: SaveHow): void
+  /** AQU-2836: stops a save while its recording uploads. */
+  onCancelSave?: () => void
   menuOpen: boolean
   onMenuOpen(open: boolean): void
 }) {
@@ -162,14 +168,14 @@ export function StationSave({
           type="button"
           size="sm"
           data-testid="station-save"
-          disabled={saving}
+          disabled={saving || locked}
           onClick={() => onSave({ mode: "over", scope: "all" })}
           className={`${cls} rounded-e-none`}
         >
           {saving ? t("editor.station.saving") : t("editor.station.save")}
         </Button>
       </AppTooltip>
-      <DropdownMenu open={menuOpen} onOpenChange={(o) => onMenuOpen(o)}>
+      <DropdownMenu open={menuOpen && !locked} onOpenChange={(o) => onMenuOpen(o)}>
         <DropdownMenuTrigger
           render={
             <Button
@@ -178,7 +184,7 @@ export function StationSave({
               data-testid="station-save-more"
               aria-label={t("editor.station.saveMenu")}
               title={t("editor.station.saveMenu")}
-              disabled={saving}
+              disabled={saving || locked}
               className="rounded-s-none border-s border-primary-foreground/25 px-1.5"
             >
               <ChevronDown className="size-3.5" />
@@ -209,6 +215,20 @@ export function StationSave({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      {/* AQU-2836: on a slow connection the upload can take a while; Cancel
+          stops it and keeps the edits. */}
+      {saving && onCancelSave ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          data-testid="station-save-cancel"
+          onClick={onCancelSave}
+          className={`${cls} ms-1`}
+        >
+          {t("common.cancel")}
+        </Button>
+      ) : null}
     </span>
   )
 }

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render, screen, waitFor, fireEvent } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
+import { getPortfolio } from "@/lib/frontier/portfolio"
 import { OrgProvider } from "@/context/OrgContext"
 import { fmtDeadlineDate } from "@/lib/format-date"
 import { expectClickNote } from "@/test-utils/tooltip"
@@ -197,7 +198,7 @@ describe("AssignedToMe", () => {
   // the specs below wait on one node and then probe others, but every value
   // they probe is painted by the same commit as the awaited one — the rows,
   // the lane labels and the deadline all come from the single `setResult` the
-  // inbox makes after `Promise.all([assignments, portfolio])`, and nothing is
+  // inbox makes after the assignments and lane labels resolve, and nothing is
   // pending afterwards to move them. They assert a settled state, not a
   // one-render window, so a single read of it is sound and no change is needed.
   it("aggregates the caller's open assignments across projects with progress", async () => {
@@ -251,6 +252,7 @@ describe("AssignedToMe", () => {
     fireEvent.click(screen.getByText("John scope"))
     expect(navigate).toHaveBeenLastCalledWith("/project/pa/editor/file/f1?lane=es")
 
+    expect(getPortfolio).toHaveBeenCalledWith("jwt", 1, "pb")
     // AQU-1474: the default lane is an explicit, empty `?lane=`, never a bare
     // URL. The editor reads an absent lane param as "keep the lane last used",
     // which would open this default-lane assignment in the wrong language.
@@ -300,10 +302,20 @@ describe("AssignedToMe", () => {
     expect(navigate).toHaveBeenLastCalledWith("/project/pb/editor/file/f2?lane=")
   })
 
+  it("renders a named default lane without fetching project progress", async () => {
+    mockGetMy.mockResolvedValue([
+      { assignmentId: "a1", projectId: "pa", projectName: "John", fileId: "f1", fileName: "JHN", scopeKind: "books", scopeLabel: "John", targetLang: "", laneName: "Bambara", deadline: null, note: null, cellsTotal: 10, cellsDone: 1, createdAt: 100 },
+    ])
+    renderInbox()
+    expect(await screen.findByText("Bambara")).toBeInTheDocument()
+    expect(getPortfolio).not.toHaveBeenCalled()
+  })
+
   it("shows an empty state when there are no assignments", async () => {
     mockGetMy.mockResolvedValue([])
     renderInbox()
     await waitFor(() => expect(screen.getByText("You have no open assignments.")).toBeInTheDocument())
+    expect(getPortfolio).not.toHaveBeenCalled()
   })
 
   it("surfaces a failed org-level read as an error (no silent empty state)", async () => {

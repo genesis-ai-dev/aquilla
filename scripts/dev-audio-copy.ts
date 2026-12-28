@@ -28,7 +28,7 @@
 // `db/shared/media-refs.ts`. One copy of those queries, so "what dev keeps" and
 // "what dev copies" cannot drift apart.
 
-import { classifyKey } from "../db/shared/media-refs"
+import { classifyKey, LOSSLESS_SIBLING_REF_SUFFIX } from "../db/shared/media-refs"
 import type { AquillaDb } from "../db/shim/postgres"
 
 /** Read-only source. Nothing here ever writes to or deletes from this bucket. */
@@ -50,7 +50,8 @@ export interface ListedObject {
 }
 
 /** The reference sets loaded for one project: the two the nightly cleanup
- *  shares (`db/shared/media-refs.ts`) plus the uploaded originals. */
+ *  shares (`db/shared/media-refs.ts`), the uploaded originals, and the
+ *  revision manifests (`file_revisions.manifest_r2_key`, AQU-2459). */
 export interface ProjectMediaRefs {
   /** `${fileId}/${audioId}` for every audio object still reachable. */
   audio: Set<string>
@@ -62,6 +63,11 @@ export interface ProjectMediaRefs {
    *  `projects/{pid}/files/{fid}/source/original.{ext}` shape apart from the
    *  projection internals beside it. */
   original: Set<string>
+  /** Full R2 keys of revision manifests the project's `file_revisions` rows
+   *  name (`revisions/{pid}/{fid}/{revisionN}.json`). Virtual-source files
+   *  read their cells straight from these objects, and downstream link sync
+   *  folds `file.revision` events from them. */
+  revision: Set<string>
 }
 
 /**
@@ -88,6 +94,30 @@ export async function loadOriginalRefs(db: AquillaDb, projectId: string): Promis
     if (!key) continue
     const namespace = classifyKey(key)?.namespace
     if (namespace === "audio" || namespace === "voice") continue
+    refs.add(key)
+  }
+  return refs
+}
+
+/**
+ * Every revision-manifest key the project's restored `file_revisions` rows
+ * point at (`revisions/{pid}/{fid}/{revisionN}.json`, AQU-2459). Without these
+ * objects in `aquilla-snapshots-dev`, virtual-source files render as 0 cells on
+ * dev and downstream link sync throws `manifest ... is not readable` when
+ * folding upstream `file.revision` events.
+ */
+export async function loadRevisionRefs(db: AquillaDb, projectId: string): Promise<Set<string>> {
+  const rows = await db
+    .prepare(
+      `SELECT manifest_r2_key FROM file_revisions
+        WHERE project_id = ? AND manifest_r2_key IS NOT NULL`,
+    )
+    .bind(projectId)
+    .all<{ manifest_r2_key: string | null }>()
+  const refs = new Set<string>()
+  for (const row of rows.results ?? []) {
+    const key = row.manifest_r2_key?.trim()
+    if (!key) continue
     refs.add(key)
   }
   return refs
@@ -140,10 +170,13 @@ export function voiceKey(projectId: string, ref: string): string {
   return `projects/${projectId}/voices/${ref}`
 }
 
-/** The two prefixes this copy lists for a project, and so the only places an
- *  original it carries can live. */
-export function projectPrefixes(projectId: string): [projects: string, artifacts: string] {
-  return [`projects/${projectId}/`, `artifacts/${projectId}/`]
+/** The three prefixes this copy lists for a project: media + legacy originals
+ *  under `projects/`, uploaded artifacts under `artifacts/`, and AQU-2459
+ *  revision manifests under `revisions/`. */
+export function projectPrefixes(
+  projectId: string,
+): [projects: string, artifacts: string, revisions: string] {
+  return [`projects/${projectId}/`, `artifacts/${projectId}/`, `revisions/${projectId}/`]
 }
 
 /** Whether a referenced original is one THIS project's copy can carry. A
@@ -151,12 +184,20 @@ export function projectPrefixes(projectId: string): [projects: string, artifacts
  *  whose original belongs to the project it was linked from — and that key is
  *  that project's copy to make, not this one's to list. */
 export function isOwnOriginal(projectId: string, key: string): boolean {
-  return projectPrefixes(projectId).some((prefix) => key.startsWith(prefix))
+  const [projectsPrefix, artifactsPrefix] = projectPrefixes(projectId)
+  return key.startsWith(projectsPrefix) || key.startsWith(artifactsPrefix)
+}
+
+/** Whether a referenced revision manifest lives under THIS project's
+ *  `revisions/{projectId}/` prefix. */
+export function isOwnRevision(projectId: string, key: string): boolean {
+  const [, , revisionsPrefix] = projectPrefixes(projectId)
+  return key.startsWith(revisionsPrefix)
 }
 
 /**
  * The keys a project's referenced media is expected to occupy in prod — the
- * takes, clips and originals themselves, not their sidecars. A `.peaks`
+ * takes, clips and originals themselves, not their sidecars or `.wav` siblings. A `.peaks`
  * waveform or an `.inworld.json` clone cache legitimately may never have been
  * written, so including them here would report healthy projects as missing
  * media; they ride along in `selectReferencedObjects`, which only ever keeps
@@ -164,15 +205,22 @@ export function isOwnOriginal(projectId: string, key: string): boolean {
  */
 export function expectedMediaKeys(projectId: string, refs: ProjectMediaRefs): string[] {
   const keys = new Set<string>()
-  for (const ref of refs.audio) keys.add(audioKey(projectId, ref))
+  for (const ref of refs.audio) {
+    // A take's `.wav` sibling (AQU-2671) may never have been written; like a
+    // sidecar it rides along in `selectReferencedObjects` when it exists.
+    if (ref.endsWith(LOSSLESS_SIBLING_REF_SUFFIX)) continue
+    keys.add(audioKey(projectId, ref))
+  }
   for (const ref of refs.voice) keys.add(voiceKey(projectId, ref))
   for (const key of refs.original) if (isOwnOriginal(projectId, key)) keys.add(key)
+  for (const key of refs.revision) if (isOwnRevision(projectId, key)) keys.add(key)
   return [...keys].sort()
 }
 
 /** What a selected object is to the report: a take or clip the cleanup's
- *  queries protect, or an uploaded source original a blob/artifact row names. */
-export type SelectedKind = "media" | "original"
+ *  queries protect, an uploaded source original a blob/artifact row names,
+ *  or an AQU-2459 revision manifest a `file_revisions` row names. */
+export type SelectedKind = "media" | "original" | "revision"
 
 export interface SelectedObject extends ListedObject {
   kind: SelectedKind
@@ -223,10 +271,15 @@ export function selectReferencedObjects(
       continue
     }
     if (!classified || classified.namespace === "artifact") {
-      // An uploaded original — `artifacts/{pid}/...`, or a legacy
-      // `projects/{pid}/files/{fid}/source/original.{ext}` the classifier does
-      // not know — is wanted exactly when a restored row names its key.
-      if (refs.original.has(object.key) && isOwnOriginal(projectId, object.key)) {
+      // An AQU-2459 revision manifest (`revisions/{pid}/{fid}/{n}.json`) is not
+      // in the media-GC classifier; copy it whenever a `file_revisions` row
+      // names it under this project's prefix.
+      if (!classified && refs.revision.has(object.key) && isOwnRevision(projectId, object.key)) {
+        out.referenced.push({ ...object, kind: "revision" })
+      } else if (refs.original.has(object.key) && isOwnOriginal(projectId, object.key)) {
+        // An uploaded original — `artifacts/{pid}/...`, or a legacy
+        // `projects/{pid}/files/{fid}/source/original.{ext}` the classifier does
+        // not know — is wanted exactly when a restored row names its key.
         out.referenced.push({ ...object, kind: "original" })
       } else if (classified) {
         // Under `artifacts/` with no row: an abandoned upload the cleanup sweeps.
@@ -297,8 +350,9 @@ export interface DevAudioCopyReport {
   dryRun: boolean
   source: string
   destination: string
-  /** Objects dev needs for this project: the media the cleanup protects plus
-   *  the uploaded originals its rows read. */
+  /** Objects dev needs for this project: the media the cleanup protects, the
+   *  uploaded originals its rows read, and the revision manifests its virtual
+   *  files and downstream links read. */
   referenced: number
   referencedBytes: number
   alreadyInDev: number
@@ -306,6 +360,8 @@ export interface DevAudioCopyReport {
   copiedBytes: number
   /** The subset of the three counts above that are uploaded source originals. */
   originals: OriginalsCount
+  /** The subset of the three counts above that are AQU-2459 revision manifests. */
+  revisions: OriginalsCount
   /** Referenced rows whose object is absent from prod too — reported, not an
    *  error: the row outlived its bytes and nothing here can bring them back. */
   missingInProd: string[]
@@ -318,12 +374,14 @@ export interface DevAudioCopyReport {
 }
 
 /**
- * Copy one project's referenced audio and uploaded originals from prod into dev.
+ * Copy one project's referenced audio, uploaded originals, and revision
+ * manifests from prod into dev.
  *
  * Reads: the project's reference sets from the dev branch, prod's listings of
- * `projects/{projectId}/` and `artifacts/{projectId}/`, and dev's. Writes: a
- * CopyObject per missing key, and nothing else — never a delete, never a key
- * outside this project's two prefixes, never a key dev already holds.
+ * `projects/{projectId}/`, `artifacts/{projectId}/`, and
+ * `revisions/{projectId}/`, and dev's. Writes: a CopyObject per missing key,
+ * and nothing else — never a delete, never a key outside this project's three
+ * prefixes, never a key dev already holds.
  */
 export async function copyProjectAudio(
   deps: DevAudioCopyDeps,
@@ -337,20 +395,22 @@ export async function copyProjectAudio(
 
   const projectId = options.projectId.trim()
   const dryRun = options.dryRun ?? false
-  const [projectsPrefix, artifactsPrefix] = projectPrefixes(projectId)
+  const [projectsPrefix, artifactsPrefix, revisionsPrefix] = projectPrefixes(projectId)
 
   const refs = await deps.loadRefs(projectId)
-  // Both prefixes, both buckets. The artifacts listing is a second request per
-  // project, not a second pass over the bucket: originals are a handful of
-  // objects beside hundreds of takes.
-  const [prodProjects, prodArtifacts, devProjects, devArtifacts] = await Promise.all([
-    deps.listObjects(source, projectsPrefix),
-    deps.listObjects(source, artifactsPrefix),
-    deps.listObjects(destination, projectsPrefix),
-    deps.listObjects(destination, artifactsPrefix),
-  ])
-  const prodObjects = [...prodProjects, ...prodArtifacts]
-  const devObjects = [...devProjects, ...devArtifacts]
+  // All three prefixes, both buckets. Originals and revision manifests are a
+  // handful of small objects beside hundreds of audio takes.
+  const [prodProjects, prodArtifacts, prodRevisions, devProjects, devArtifacts, devRevisions] =
+    await Promise.all([
+      deps.listObjects(source, projectsPrefix),
+      deps.listObjects(source, artifactsPrefix),
+      deps.listObjects(source, revisionsPrefix),
+      deps.listObjects(destination, projectsPrefix),
+      deps.listObjects(destination, artifactsPrefix),
+      deps.listObjects(destination, revisionsPrefix),
+    ])
+  const prodObjects = [...prodProjects, ...prodArtifacts, ...prodRevisions]
+  const devObjects = [...devProjects, ...devArtifacts, ...devRevisions]
 
   const selected = selectReferencedObjects(projectId, prodObjects, refs)
   const prodKeys = new Set(prodObjects.map((o) => o.key))
@@ -360,6 +420,10 @@ export async function copyProjectAudio(
   const missingOriginals = missing.filter((o) => o.kind === "original")
   let outsidePrefix = 0
   for (const key of refs.original) if (!isOwnOriginal(projectId, key)) outsidePrefix++
+  const revisions = selected.referenced.filter((o) => o.kind === "revision")
+  const missingRevisions = missing.filter((o) => o.kind === "revision")
+  let revisionsOutsidePrefix = 0
+  for (const key of refs.revision) if (!isOwnRevision(projectId, key)) revisionsOutsidePrefix++
 
   const report: DevAudioCopyReport = {
     projectId,
@@ -377,6 +441,12 @@ export async function copyProjectAudio(
       copied: 0,
       outsidePrefix,
     },
+    revisions: {
+      referenced: revisions.length,
+      alreadyInDev: revisions.length - missingRevisions.length,
+      copied: 0,
+      outsidePrefix: revisionsOutsidePrefix,
+    },
     missingInProd: expectedMediaKeys(projectId, refs).filter((key) => !prodKeys.has(key)),
     failed: [],
     skippedUnrecognized: selected.skippedUnrecognized,
@@ -391,6 +461,7 @@ export async function copyProjectAudio(
       report.copied++
       report.copiedBytes += object.size
       if (object.kind === "original") report.originals.copied++
+      else if (object.kind === "revision") report.revisions.copied++
     } catch (error) {
       // One unreadable object does not cost the operator the other 500.
       report.failed.push({ key: object.key, error: error instanceof Error ? error.message : String(error) })
@@ -399,17 +470,12 @@ export async function copyProjectAudio(
   return report
 }
 
-/** The originals line of the digest: the counts that say whether a file
- *  imported on prod exports on dev, kept apart from the take counts that dwarf
- *  them. */
-function formatOriginalsLine(report: DevAudioCopyReport): string {
-  const o = report.originals
-  const moved = report.dryRun
-    ? `would copy ${o.referenced - o.alreadyInDev}`
-    : `copied ${o.copied}`
-  const parts = [`${o.referenced} referenced`, `${o.alreadyInDev} already in dev`, moved]
-  if (o.outsidePrefix) parts.push(`${o.outsidePrefix} under another project's prefix`)
-  return `  source originals: ${parts.join(", ")}`
+/** Format one categorized subset line (source originals or revision manifests). */
+function formatSubsetLine(label: string, counts: OriginalsCount, dryRun: boolean): string {
+  const moved = dryRun ? `would copy ${counts.referenced - counts.alreadyInDev}` : `copied ${counts.copied}`
+  const parts = [`${counts.referenced} referenced`, `${counts.alreadyInDev} already in dev`, moved]
+  if (counts.outsidePrefix) parts.push(`${counts.outsidePrefix} under another project's prefix`)
+  return `  ${label}: ${parts.join(", ")}`
 }
 
 /** The one-paragraph digest every run ends with. */
@@ -423,7 +489,8 @@ export function formatCopyReport(report: DevAudioCopyReport): string {
       : `  copied: ${report.copied}, ${mb(report.copiedBytes)}`,
     `  missing in ${report.source}: ${report.missingInProd.length}`,
     `  skipped: ${report.skippedUnrecognized} not swept media, ${report.skippedUnreferenced} unreferenced in prod`,
-    formatOriginalsLine(report),
+    formatSubsetLine("source originals", report.originals, report.dryRun),
+    formatSubsetLine("revision manifests", report.revisions, report.dryRun),
   ]
   if (report.failed.length) lines.push(`  FAILED: ${report.failed.length}`)
   for (const failure of report.failed.slice(0, MAX_SAMPLE_KEYS)) {

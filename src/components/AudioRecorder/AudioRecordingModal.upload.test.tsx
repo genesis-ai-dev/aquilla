@@ -75,9 +75,11 @@ vi.mock("@/lib/audio/upload", async (importOriginal) => ({
   uploadCellAudio: (...args: unknown[]) => uploadSpy(...(args as [])),
   deleteCellAudio: vi.fn(async () => {}),
 }))
-vi.mock("@/lib/audio/bytes-cache", () => ({ audioCacheGet: vi.fn(async () => null), audioCachePutBlob: vi.fn(async () => {}) }))
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCacheGet: vi.fn(async () => null), audioCachePutBlob: vi.fn(async () => {}) }))
 vi.mock("@/lib/audio/project-audio-state", () => ({ markProjectHasAudioDataSoon: vi.fn() }))
-vi.mock("@/lib/audio/transcribe-status", () => ({ setTranscribeStatus: vi.fn() }))
+vi.mock("@/lib/audio/transcribe-status", () => ({ setTranscribeStatus: vi.fn(), waitAtTranscribeLimit: () => async () => {} }))
 vi.mock("@/lib/audio/transcribe", () => ({ transcribeCell: vi.fn(async () => {}) }))
 vi.mock("@/lib/audio/audio-coordinator", () => ({
   pushAudioShortcutOverride: () => () => {},
@@ -200,7 +202,10 @@ describe("AudioRecordingModal — upload a file", () => {
     })
     // The workspace hears about it exactly as it does for a recorded take, so a
     // text-less line still gets the target row that makes it countable work.
-    await waitFor(() => expect(onTakeSaved).toHaveBeenCalledWith("c1"))
+    // It also names the take just attached (onTakeSaved passes
+    // the new take's id so the Station moves to it).
+    const attachedId = (emitAttach.mock.calls[0][0] as { audioId: string }).audioId
+    await waitFor(() => expect(onTakeSaved).toHaveBeenCalledWith("c1", attachedId))
   })
 
   // AQU-1572: an upload is `audio attached`, never `audio recorded`.
@@ -223,11 +228,10 @@ describe("AudioRecordingModal — upload a file", () => {
     expect(await screen.findByTestId("rec-saved-note")).toHaveTextContent("Take 1 added")
     // …and every way of making ANOTHER take is still present and still usable.
     // This is the regression worth pinning: the state this replaced disabled
-    // Record, dropped Generate and Upload from the panel entirely, ignored
+    // Record, dropped Upload from the panel entirely, ignored
     // Space, and — with auto-advance switched off — had no transition out of
     // itself at all, so the line was finished whether you meant it or not.
     expect(screen.getByTestId("rec-start")).toBeEnabled()
-    expect(screen.getByTestId("rec-generate-tts")).toBeEnabled()
     expect(screen.getByTestId("rec-upload")).toBeEnabled()
   })
 

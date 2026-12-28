@@ -13,17 +13,17 @@ describe("ScriptureSideRail", () => {
     const onSelect = vi.fn()
     render(
       <TooltipProvider delay={0}>
-        <ScriptureSideRail tabs={["bibles", "resources", "people"]} openPanel="bibles" onSelect={onSelect} />
+        <ScriptureSideRail tabs={["parallels", "resources", "people"]} openPanel="parallels" onSelect={onSelect} />
       </TooltipProvider>,
     )
-    for (const id of ["bibles-edge-tab", "resources-edge-tab", "whos-who-edge-tab"]) {
+    for (const id of ["parallels-edge-tab", "resources-edge-tab", "whos-who-edge-tab"]) {
       await userEvent.setup().hover(screen.getByTestId(id))
       await act(() => new Promise((r) => setTimeout(r, 30)))
       expect(screen.queryByRole("tooltip")).toBeNull()
     }
     fireEvent.click(screen.getByTestId("resources-edge-tab"))
     expect(onSelect).toHaveBeenCalledWith("resources")
-    fireEvent.click(screen.getByTestId("bibles-edge-tab"))
+    fireEvent.click(screen.getByTestId("parallels-edge-tab"))
     expect(onSelect).toHaveBeenLastCalledWith(null)
   })
 })

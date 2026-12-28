@@ -15,21 +15,26 @@
 // `originals` (DOCX/PPTX blob storage in IDB) is dropped — AD-4 puts imported
 // source blobs in R2; the future re-parse path fetches from R2.
 
-import { v7 as uuidv7 } from "uuid"
+import { v5 as uuidv5, v7 as uuidv7 } from "uuid"
 import type { IdmlProgress } from "@aquilla/idml-roundtrip"
 import { proxyOrigin } from "./net/resource-proxy"
 // This module runs outside React (plain import-pipeline code, no hooks), so it
 // uses the standalone t() rather than useT() — see src/lib/i18n/standalone.ts.
 import { t } from "./i18n/standalone"
-import { formatByteLimit } from "./i18n/format"
-import { normalizeLocale } from "./i18n/locales"
-import { readStoredLocale } from "./i18n/store"
 import type { CellUnit, FileType, FileReference, TranslatableString, OrderedBy } from "./parsers/types"
 import type { SpeakerAssignment } from "./import/cast-from-speakers"
 import { detectFileType, isMediaFileType, TRANSLATION_MEMORY_FILE_KIND } from "./parsers/types"
+import { importedMediaType } from "./import/media-picture"
+import { mediaFileTooLargeMessage } from "./audio/media-limit"
 import { buildAudioId, MAX_AUDIO_OBJECT_BYTES, uploadCellAudio } from "./audio/upload"
 import { analyseSpeechInFile } from "./audio/speech-analysis"
 import { tileSegments } from "./timeline/tile-segments"
+import { keepForTranscription } from "./audio/transcribe-on-import"
+import type { MultipartUploadProgress } from "./audio/multipart-upload"
+import { findUploadResume, forgetUploadResume, pickedFileIdentity } from "./audio/upload-resume"
+import { importCellFingerprint } from "./sync/import-session"
+import { isNetworkFailure } from "./sync/fetch-timeout"
+import { weakNetworkPartRequest } from "./audio/part-request"
 import { recordMediaImportSeed, buildMediaSeedCells } from "./audio/auto-transcribe"
 import { createMediaCueSpecs } from "./import/media-cues"
 import { youTubeVideoId } from "./video/youtube"
@@ -52,6 +57,7 @@ import {
   enqueueTargetCommitBatch,
   bulkUploadMorphRows,
   publishStagedImport,
+  publishStagedImportBatch,
   reconcileSourceImport,
   reviseSourceImport,
   type MorphRow,
@@ -68,25 +74,32 @@ import type { PartnerImportEdition, PartnerImportProgress } from "./partners/typ
 import { extractHtmlStrings } from "./parsers/html"
 import { extractEpubImport, type EpubSpineMember } from "./parsers/epub"
 import { bulkUploadSource, BULK_IMPORT_CHUNK, type BulkImportCell } from "./sync/bulk-import"
-import { canImportAsRevision, revisionUnitsFromCells } from "./sync/revision-import"
+import {
+  buildSyntheticRevision,
+  canImportAsRevision,
+  normalizeRevisionStamp,
+  REVISION_IMPORT_ENABLED,
+  revisionUnitsFromCells,
+  VIRTUAL_SOURCE_CELLS_ENABLED,
+} from "./sync/revision-import"
 import { importCellEventId, releaseImportSession, resolveImportSession } from "./sync/import-session"
 import {
   assertSourceUploadByteLength,
   assertSourceUploadSize,
   bindSourceArtifact,
+  bindSourceArtifactBatch,
   isSourceUploadRoleRefusal,
   uploadSourceOriginal,
 } from "./sync/source-upload"
-import {
-  fetchTranslationText,
-  parseEBibleCorpus,
-  type EBibleTranslation,
-} from "./parsers/ebible"
+// The eBible parser bundles the full 31k-line vref list (~420 KB); it loads
+// only when an eBible import runs, not with every module that imports this one.
+import type { EBibleTranslation } from "./parsers/ebible"
 import {
   fetchHelloaoComplete,
   parseHelloaoComplete,
   type HelloaoTranslation,
 } from "./parsers/helloao"
+import { resolveValidateOnImport } from "./import/validate-on-import"
 import { parseXliff } from "./parsers/xliff"
 import { parseTmx } from "./parsers/tmx"
 import { parseMaculaTsv } from "./parsers/macula"
@@ -123,6 +136,7 @@ import type {
 import { parseUnknownFileInSandbox } from "./import/sandbox-parser"
 import { assertImportCellsWithinSizeLimit } from "./import/cell-size"
 import { resolveTargetCommitParent } from "@/lib/sync/target-commit-parent"
+import { hasPdfHeader } from "../../shared/pdf-header"
 
 export type EBibleImportPhase = "download" | "parse" | "save"
 export interface EBibleProgress {
@@ -279,6 +293,7 @@ export async function prepareEBibleTargetImport(
 ): Promise<EBibleMatchResult> {
   onProgress?.({ phase: "download", received: 0, total: 0 })
 
+  const { fetchTranslationText, parseEBibleCorpus } = await import("./parsers/ebible")
   const corpusText = await fetchTranslationText(
     translation.id,
     (received, total) => onProgress?.({ phase: "download", received, total }),
@@ -321,7 +336,7 @@ export async function prepareEBibleTargetImport(
 export async function applyEBibleTargetImport(
   matchResult: EBibleMatchResult,
   selectedCellIds: Set<string>,
-  ctx: Pick<ImportContext, "projectId" | "author" | "getToken" | "signal" | "targetLang"> & {
+  ctx: Pick<ImportContext, "projectId" | "author" | "getToken" | "signal" | "targetLang" | "validateImportedTargets"> & {
     sourceArtifact?: TargetImportArtifact
   },
   onProgress?: (p: EBibleTargetProgress) => void,
@@ -394,6 +409,7 @@ export async function applyEBibleTargetImport(
     projectId: ctx.projectId,
     author: ctx.author,
     targetLang: ctx.targetLang,
+    validateOnImport: resolveValidateOnImport(ctx),
     groups,
     getToken: ctx.getToken,
     signal: ctx.signal,
@@ -535,6 +551,14 @@ export interface ImportContext {
   targetLanguage?: string
   /** Target-lane storage key. Empty/absent means the project's default lane. */
   targetLang?: string
+  /**
+   * AQU-2997: an import that brings in an existing translation validates it as
+   * it lands, once, by the importer. Absent, the import dialog's choice decides
+   * (`lib/import/validate-on-import.ts`, on by default). The server does it in
+   * the transaction that saves the text, and leaves the text unvalidated when
+   * the importer may not validate on this project.
+   */
+  validateImportedTargets?: boolean
   /** Identity JWT used only for AI-assisted classification of unknown text. */
   identityToken?: string
   /** AQU-1720: what one imported cell is for docx/txt/md. `paragraph` keeps a
@@ -593,6 +617,17 @@ export interface ImportContext {
     cues: readonly TranslatableString[]
     artifact?: TargetImportArtifact
   }
+  /**
+   * AQU-2426 (Sam, Nov 3 and 5): with no wording, how the recording comes in.
+   * Nothing brought in is cut into lines or transcribed on its own: it comes in
+   * WHOLE, as one Source audio line, unless the person chose Import and
+   * transcribe…, which then finds the lines from its words once it is in
+   * (the workspace consumes the seed this leaves). Default "whole".
+   */
+  mediaMode?: "whole" | "transcribe"
+  /** AQU-2837: a big recording's or film's upload, part by part: bytes sent,
+   *  speed, time left, and whether it is waiting for the connection. */
+  onMediaUpload?: (progress: MultipartUploadProgress) => void
 }
 
 type PrepareImportContext = Pick<
@@ -600,6 +635,8 @@ type PrepareImportContext = Pick<
   "projectId" | "identityToken" | "sourceLanguage" | "targetLanguage" | "signal" | "cellUnit"
 > & {
   onIdmlProgress?: (progress: IdmlProgress) => void
+  /** AQU-2838: a PDF's reading progress, page by page. */
+  onPdfProgress?: (page: number, pages: number) => void
   /** AQU-634: USFM front-matter opt-out forwarded into parseFile. */
   excludeFrontMatter?: boolean
 }
@@ -717,8 +754,18 @@ function manifestWithOrigin(
   origins: ReadonlyMap<string, Record<string, unknown>> | undefined,
   fileName: string,
 ): object {
-  const origin = origins?.get(fileName.trim().toLowerCase())
+  const origin = origins?.get(fileName.trim().toLowerCase()) ?? origins?.get("*")
   return origin ? { ...manifest, origin } : manifest
+}
+
+// A receipt for this import only. Keep it off persisted project file metadata.
+// AQU-2997: only an import that did NOT validate its own text leaves one, since
+// the receipt exists to offer "Validate imported books" afterwards.
+const importedWithTargetText = new WeakSet<FileReference>()
+
+export function importedBookIdsForValidation(refs: readonly FileReference[]): string[] {
+  const books = refs.filter(ref => ref.bookCode)
+  return books.some(ref => importedWithTargetText.has(ref)) ? books.map(ref => ref.id) : []
 }
 
 /**
@@ -817,6 +864,15 @@ export async function importFile(
   return { refs, speakerPairs: imported.speakerPairs, ...(skipped.length ? { skipped } : {}) }
 }
 
+/** AQU-2551: a PDF whose name lost its extension ("report", "x.pdf.download")
+ *  is still a PDF, and must not take the unknown-file path to the AI sandbox.
+ *  Review finding 13 / re-review finding 9: its header ("%PDF-") is taken
+ *  where pdf.js takes it (shared/pdf-header); a text file that mentions
+ *  "%PDF-" mid-line is not a PDF. */
+async function pdfByContent(file: File): Promise<FileType | null> {
+  return hasPdfHeader(new Uint8Array(await file.slice(0, 1024).arrayBuffer())) ? "pdf" : null
+}
+
 /** Parse/classify exactly once so preview and commit use the same immutable
  * recipe and parsed units. Deterministic content sniffing precedes AI. */
 export async function prepareImportFile(
@@ -824,17 +880,22 @@ export async function prepareImportFile(
   ctx: PrepareImportContext,
 ): Promise<PreparedImportFile> {
   if (file.size === 0) throw new Error(t("importExport.errors.emptyFile", { fileName: file.name }))
+  const typeByName = detectFileType(file.name)
+  // A film or recording is checked against its own 2 GB ceiling where it is
+  // uploaded, in parts (emitMediaFile, AQU-1853). The 95 MB ceiling below is
+  // the text source's: run first, it refused every film over 95 MB, so the
+  // media ceiling could never be reached (AQU-2344).
+  if (typeByName && isMediaFileType(typeByName)) return { fileType: typeByName, results: [] }
   // Fail before parsing/decompression and before any server event. The same
   // ceiling is enforced again by the artifact route as a trust boundary.
   assertSourceUploadByteLength(file.size)
-  const extensionType = detectFileType(file.name)
+  const extensionType = typeByName ?? await pdfByContent(file)
   if (extensionType) {
-    // Opaque packages/media need their deterministic binary adapter. Textual
+    // Opaque packages need their deterministic binary adapter. Textual
     // extensions are sniffed as content first so a USFM document named .txt,
     // or an XLIFF named .xml by an upstream tool, is not flattened as prose.
-    if (isMediaFileType(extensionType)) return { fileType: extensionType, results: [] }
     try {
-      if (extensionType === "docx" || extensionType === "pptx" || extensionType === "idml" || extensionType === "epub") {
+      if (extensionType === "docx" || extensionType === "pdf" || extensionType === "pptx" || extensionType === "idml" || extensionType === "epub") {
         return preparedParsedFile(
           file,
           extensionType,
@@ -843,7 +904,7 @@ export async function prepareImportFile(
             extensionType,
             extensionType === "idml"
               ? { signal: ctx.signal, onIdmlProgress: ctx.onIdmlProgress }
-              : { cellUnit: ctx.cellUnit },
+              : { cellUnit: ctx.cellUnit, onPdfProgress: ctx.onPdfProgress },
           ),
         )
       }
@@ -904,6 +965,10 @@ export async function prepareImportFile(
       // discards its source-artifact and locator contract and can only produce
       // a non-round-trippable "custom" import.
       if (extensionType === "idml") throw error
+      // AQU-2551: a PDF the reader refuses (scanned, empty, locked, damaged)
+      // is told why. The sandbox cannot read a scan or open a locked file
+      // either, and would only make a slower, different guess at the rest.
+      if (extensionType === "pdf") throw error
       if (!ctx.identityToken) throw error
       return prepareSandboxImport(file, { ...ctx, identityToken: ctx.identityToken }, error)
     }
@@ -965,6 +1030,7 @@ export async function importEBible(
 ): Promise<FileReference[]> {
   onProgress?.({ phase: "download", received: 0, total: 0 })
 
+  const { fetchTranslationText, parseEBibleCorpus } = await import("./parsers/ebible")
   const corpusText = await fetchTranslationText(
     translation.id,
     (received, total) => onProgress?.({ phase: "download", received, total }),
@@ -1056,27 +1122,51 @@ async function emitScriptureBooks(
     return [ref]
   }
 
-  const refs: FileReference[] = []
-  let enqueuedBefore = 0
-  for (const slice of slices) {
-    const { ref } = await emitParsedFile(
-      {
-        name: getBookName(slice.bookCode) ?? slice.bookCode,
-        strings: slice.strings,
-        rawSource: spec.bookRawSource(slice),
-        rawSourceFormat: spec.rawSourceFormat,
-        bookCode: slice.bookCode,
-        roundTripFidelity: "content-only",
-      },
-      spec.fileType,
-      {
-        ...ctx,
-        onCellEnqueued: (count) => onCellsEnqueued(enqueuedBefore + count, total),
-      },
-    )
-    refs.push(ref)
-    enqueuedBefore += slice.strings.length
-    onCellsEnqueued(enqueuedBefore, total)
+  const refs = new Array<FileReference>(slices.length)
+  const perBookEnqueued = new Array<number>(slices.length).fill(0)
+  const reportTotal = () => {
+    const sum = perBookEnqueued.reduce((acc, n) => acc + n, 0)
+    onCellsEnqueued(sum, total)
+  }
+  const deferPerBook = !ctx.deferPublication && slices.length > 1
+  const CONCURRENCY = Math.min(6, slices.length)
+  let nextIdx = 0
+  const worker = async (): Promise<void> => {
+    while (nextIdx < slices.length) {
+      const idx = nextIdx++
+      const slice = slices[idx]
+      const { ref } = await emitParsedFile(
+        {
+          name: getBookName(slice.bookCode) ?? slice.bookCode,
+          strings: slice.strings,
+          rawSource: spec.bookRawSource(slice),
+          rawSourceFormat: spec.rawSourceFormat,
+          bookCode: slice.bookCode,
+          roundTripFidelity: "content-only",
+        },
+        spec.fileType,
+        {
+          ...ctx,
+          ...(deferPerBook ? { deferPublication: true } : {}),
+          onCellEnqueued: (count) => {
+            perBookEnqueued[idx] = count
+            reportTotal()
+          },
+        },
+      )
+      refs[idx] = ref
+      perBookEnqueued[idx] = slice.strings.length
+      reportTotal()
+    }
+  }
+  await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()))
+  if (deferPerBook) {
+    await publishStagedImportBatch({
+      projectId: ctx.projectId,
+      files: refs.map((ref) => ({ fileId: ref.id })),
+      getToken: ctx.getToken,
+      signal: ctx.signal,
+    })
   }
   return refs
 }
@@ -1336,6 +1426,14 @@ export async function importMacula(
     cells,
     rawBytes,
     rawSourceFormat: "macula-tsv",
+    ...(REVISION_IMPORT_ENABLED && VIRTUAL_SOURCE_CELLS_ENABLED
+      ? {
+          revision: {
+            stamp: normalizeRevisionStamp("macula-tsv-v1", "macula-tsv"),
+            units: revisionUnitsFromCells(cells, { preserveCellIds: true }),
+          },
+        }
+      : {}),
     deferPublication: true,
     getToken: ctx.getToken,
     onProgress: (count, total) => {
@@ -1460,6 +1558,14 @@ export async function importTranslationNotes(
     cells,
     rawBytes,
     rawSourceFormat: "tn-tsv",
+    ...(REVISION_IMPORT_ENABLED && VIRTUAL_SOURCE_CELLS_ENABLED
+      ? {
+          revision: {
+            stamp: normalizeRevisionStamp("tn-tsv-v1", "tn-tsv"),
+            units: revisionUnitsFromCells(cells),
+          },
+        }
+      : {}),
     getToken: ctx.getToken,
     onProgress: (count, total) => {
       onProgress?.({ phase: "save", cellsEnqueued: count, cellsTotal: total, skippedCount })
@@ -1900,6 +2006,7 @@ export async function emitParsedFile(
     artifactFidelity: normalized.fidelity,
     targets,
     targetLang: ctx.targetLang,
+    validateTargets: resolveValidateOnImport(ctx),
     getToken: ctx.getToken,
     onProgress: ctx.onCellEnqueued,
     signal: ctx.signal,
@@ -1921,7 +2028,12 @@ export async function emitParsedFile(
     hasOriginalBytes: result.rawBytes !== undefined || result.rawSource !== undefined,
     cells,
   })
-    ? { stamp: shared.file.parserVersion, units: revisionUnitsFromCells(cells) }
+    ? {
+        stamp: normalizeRevisionStamp(shared.file.parserVersion, fileType),
+        units: revisionUnitsFromCells(cells, {
+          preserveCellIds: targets.length > 0 || speakerPairs.length > 0,
+        }),
+      }
     : undefined
 
   if (existingFileId && revision) {
@@ -1970,31 +2082,32 @@ export async function emitParsedFile(
     }
   }
 
-  return {
-    ref: {
-      id: fileId,
-      name: displayName,
-      type: fileType,
-      createdAt: new Date().toISOString(),
-      cellCount: cells.length,
-      orderedBy,
-      ...(normalized.units.some((unit) => (
-        unit.address?.scheme === "scripture" || unit.address?.scheme === "scripture-structure"
-      ))
-        ? { hasScriptureContent: true }
-        : {}),
-      ...(ctx.sourceLanguage ? { sourceLanguage: ctx.sourceLanguage } : {}),
-      ...(ctx.targetLanguage ? { targetLanguage: ctx.targetLanguage } : {}),
-      ...(ctx.sourceTextDirection ? { sourceTextDirection: ctx.sourceTextDirection } : {}),
-      ...(ctx.targetTextDirection ? { targetTextDirection: ctx.targetTextDirection } : {}),
-      ...(result.corpusMarker ? { corpusMarker: result.corpusMarker } : {}),
-      ...(normalized.profileId ? { importProfile: normalized.profileId } : {}),
-      ...(result.originalName ? { originalName: result.originalName } : {}),
-      ...(result.bookCode ? { bookCode: result.bookCode } : {}),
-      ...(result.rawBytes || result.rawSource ? { hasOriginalSource: true as const } : {}),
-    },
-    speakerPairs,
+  const ref: FileReference = {
+    id: fileId,
+    name: displayName,
+    type: fileType,
+    createdAt: new Date().toISOString(),
+    cellCount: cells.length,
+    orderedBy,
+    ...(normalized.units.some((unit) => (
+      unit.address?.scheme === "scripture" || unit.address?.scheme === "scripture-structure"
+    ))
+      ? { hasScriptureContent: true }
+      : {}),
+    ...(ctx.sourceLanguage ? { sourceLanguage: ctx.sourceLanguage } : {}),
+    ...(ctx.targetLanguage ? { targetLanguage: ctx.targetLanguage } : {}),
+    ...(ctx.sourceTextDirection ? { sourceTextDirection: ctx.sourceTextDirection } : {}),
+    ...(ctx.targetTextDirection ? { targetTextDirection: ctx.targetTextDirection } : {}),
+    ...(result.corpusMarker ? { corpusMarker: result.corpusMarker } : {}),
+    ...(normalized.profileId ? { importProfile: normalized.profileId } : {}),
+    ...(result.originalName ? { originalName: result.originalName } : {}),
+    ...(result.bookCode ? { bookCode: result.bookCode } : {}),
+    ...(result.rawBytes || result.rawSource ? { hasOriginalSource: true as const } : {}),
   }
+  if (ref.bookCode && !resolveValidateOnImport(ctx) && targets.some(target => target.value.trim())) {
+    importedWithTargetText.add(ref)
+  }
+  return { ref, speakerPairs }
 }
 
 /** Subtitle + media formats are time-ordered (the timeline is the spine);
@@ -2014,6 +2127,17 @@ export interface MediaSegmentSpec {
   trimEndMs?: number
   transcription?: string
   metadata?: Record<string, unknown>
+}
+
+/**
+ * AQU-2837: what an import's upload is part of, kept with its resume record:
+ * the lines it makes (their times and words). A pick of the same file that
+ * would make different lines (another subtitle file) doesn't carry on into the
+ * earlier project file, whose staged lines are those of the earlier pick.
+ */
+export function mediaResumeTag(specs: readonly MediaSegmentSpec[], withText: boolean): string {
+  return `media:${withText ? "text" : "whole"}:` + importCellFingerprint(specs.map((s) =>
+    [s.startMs, s.endMs, s.trimStartMs, s.trimEndMs, s.transcription ?? ""].join(",")))
 }
 
 /**
@@ -2069,6 +2193,21 @@ export function mediaSegmentSpecsFromSpeech(
     : [{ cellId: uuidv7(), ...(durationMs !== undefined ? { startMs: 0, endMs: Math.round(durationMs) } : {}) }]
 }
 
+/**
+ * AQU-2426: a recording brought in whole — one line over its measured length
+ * (untimed if even that can't be read; the editor flags it). The line's
+ * attachment plays the whole clip, so it has no trim.
+ */
+export async function wholeRecordingSpecs(
+  file: Blob,
+): Promise<{ durationMs: number | undefined; specs: MediaSegmentSpec[] }> {
+  // AQU-2426 (review, Nov 9): what a browser records has no duration header,
+  // so the probe alone left it a line with no length — nothing offered to
+  // split it. Its length is measured by decoding instead.
+  const durationMs = await probeMediaDurationMs(file).catch(() => measureByDecodingMs(file))
+  return { durationMs, specs: mediaSegmentSpecsFromSpeech([], durationMs) }
+}
+
 /** Import source media as timed segments, preserving the uploaded clip once. */
 export async function emitMediaFile(
   file: File,
@@ -2089,33 +2228,64 @@ export function createMediaFileCommit(
   const videoEventId = uuidv7()
   const videoId = ctx.mediaPictureUrl ? youTubeVideoId(ctx.mediaPictureUrl) : null
   const pictureUrl = videoId ? `https://www.youtube.com/watch?v=${videoId}` : undefined
+  let storedType: FileType = fileType
+  // AQU-2837: picking a file whose upload stopped (the tab closed, the
+  // laptop slept) carries on into the project file that upload was going
+  // into, sending only the parts still missing. `resumedFrom` is that file;
+  // `mayResume` turns false once carrying on has failed for a reason other
+  // than the connection (its file is gone), so the import starts over.
+  const picked = pickedFileIdentity(file)
+  let mayResume = true
+  let resumedFrom: string | null = null
+  const startOverIfStale = async (error: unknown) => {
+    if (!resumedFrom || ctx.signal?.aborted || isNetworkFailure(error)) return false
+    mayResume = false
+    resumedFrom = null
+    if (picked) await forgetUploadResume(ctx.projectId, picked).catch(() => {})
+    return true
+  }
   const prepare = async () => {
     if (ctx.mediaPictureUrl && !videoId) throw new Error("Enter a YouTube video link.")
     if (file.size === 0) throw new Error(t("importExport.errors.emptyFile", { fileName: file.name }))
     // AQU-1853: large media rides the multipart upload path, so the gate is
     // the whole-object ceiling, not the single-request one.
-    if (file.size > MAX_AUDIO_OBJECT_BYTES) {
-      // AQU-1975: interpolate the ceiling rather than naming it in the copy —
-      // the string outlived the 95 MB cap it used to quote.
-      const locale = normalizeLocale(readStoredLocale())
-      throw new Error(t("importExport.errors.mediaFileTooLarge", {
-        fileName: file.name, limit: formatByteLimit(MAX_AUDIO_OBJECT_BYTES, locale),
-      }))
-    }
+    if (file.size > MAX_AUDIO_OBJECT_BYTES) throw new Error(mediaFileTooLargeMessage(file.name))
+    // A file named like a video but holding no picture (a browser recording
+    // is a sound-only .webm) comes in as audio, with no film (import map D#2).
+    storedType = await importedMediaType(file, fileType)
     ctx.signal?.throwIfAborted()
     const suppliedDuration = ctx.mediaTextSource
       ? await probeMediaDurationMs(file).catch(() => undefined) : undefined
-    const { durationMs, specs } = ctx.mediaTextSource
+    // AQU-2426: with no wording the recording comes in whole, one line over
+    // its full length; nothing decodes it to look for pauses.
+    const { durationMs, specs: timedSpecs } = ctx.mediaTextSource
       ? { durationMs: suppliedDuration, specs: createMediaCueSpecs(ctx.mediaTextSource.cues, suppliedDuration) }
-      : await computeMediaSegmentSpecs(file)
+      : await wholeRecordingSpecs(file)
+    const ext = (file.name.split(".").pop() || "bin").toLowerCase()
+
+    // AQU-2837: an earlier pick of this file that stopped mid-upload, with
+    // the same lines: carry on into its project file.
+    const resumeTag = mediaResumeTag(timedSpecs, Boolean(ctx.mediaTextSource))
+    if (mayResume && picked) {
+      const earlier = await findUploadResume(ctx.projectId, picked, ext, { tag: resumeTag }).catch(() => null)
+      if (earlier) {
+        fileId = earlier.fileId
+        resumedFrom = earlier.fileId
+      }
+    }
+    // Every id is made from the project file's id, so carrying on sends the
+    // very same import again (the server keeps one of each) instead of a
+    // second set of lines.
+    const specs = timedSpecs.map((s, i) => ({ ...s, cellId: uuidv5(`media-line:${i}`, fileId) }))
 
     const cells: BulkImportCell[] = specs.map((s, i) => ({
-      id: uuidv7(),
+      id: importCellEventId(fileId, i, s.cellId),
       cellId: s.cellId,
       anchorCellId: i === 0 ? null : specs[i - 1].cellId,
       value: file.name,
       medium: "media",
       sequenceIndex: i,
+      ...(s.transcription ? { transcription: s.transcription } : {}),
       ...(s.metadata ? { metadata: s.metadata } : {}),
       ...(s.startMs !== undefined && s.endMs !== undefined ? { startMs: s.startMs, endMs: s.endMs } : {}),
     }))
@@ -2124,12 +2294,12 @@ export function createMediaFileCommit(
       projectId: ctx.projectId,
       fileId,
       file: {
-        id: uuidv7(),
+        id: uuidv5("media-file.create", fileId),
         name: file.name,
-        fileType,
+        fileType: storedType,
         role: "source",
-        kind: importedFileKind(fileType),
-        importFormat: fileType,
+        kind: importedFileKind(storedType),
+        importFormat: storedType,
         parserVersion: "workspace-import-v1",
         sourceLanguage: ctx.sourceLanguage,
         targetLanguage: ctx.targetLanguage,
@@ -2138,6 +2308,12 @@ export function createMediaFileCommit(
         orderedBy: "time",
       },
       cells,
+      revision: buildSyntheticRevision({
+        stamp: "workspace-import-v1",
+        fileType,
+        cells,
+        preserveCellIds: true,
+      }),
       deferPublication: true,
       getToken: ctx.getToken,
       onProgress: ctx.onCellEnqueued,
@@ -2147,11 +2323,10 @@ export function createMediaFileCommit(
     // Upload the media bytes ONCE, then attach the shared clip to each segment
     // cell with its trim window. Slot 'recording' is reused for the source clip;
     // a dedicated source-media slot is a later refinement.
-    const ext = (file.name.split(".").pop() || "bin").toLowerCase()
     const textArtifact = ctx.mediaTextSource?.artifact
     if (textArtifact) {
       await uploadSourceOriginal({
-        projectId: ctx.projectId, fileId, artifactId: uuidv7(),
+        projectId: ctx.projectId, fileId, artifactId: uuidv5("media-text-original", fileId),
         bytes: textArtifact.bytes, format: textArtifact.format,
         artifactName: textArtifact.name, memberPath: textArtifact.name,
         bindingRole: "source", profileId: `builtin:media-cues-${textArtifact.format}`,
@@ -2171,22 +2346,30 @@ export function createMediaFileCommit(
       artifactName: file.name,
       getSyncToken: (_p, f) => ctx.getToken(f),
       signal: ctx.signal,
+      ...(ctx.onMediaUpload ? { onProgress: ctx.onMediaUpload } : {}),
+      request: weakNetworkPartRequest,
+      resumeTag,
     })
+    // AQU-2837: Import and transcribe… reads the recording straight back to
+    // find its lines. It is on this device already: kept in the audio cache
+    // under its stored name, so it is never downloaded again (a film's
+    // gigabyte on a hotspot). Only what this device can decode is kept.
+    if (!ctx.mediaTextSource && ctx.mediaMode === "transcribe") await keepForTranscription(file, upload, durationMs)
     return { durationMs, specs, cells, upload }
   }
   let staged: ReturnType<typeof prepare> | null = null
   let inFlight: Promise<FileReference> | null = null
   let result: FileReference | null = null
-  return () => {
-    if (result) return Promise.resolve(result)
-    if (inFlight) return inFlight
-    inFlight = (async () => {
-      ctx.signal?.throwIfAborted()
-      if (!staged) staged = prepare().catch(error => {
-        staged = null
-        fileId = uuidv7()
-        throw error
-      })
+  /** A failed run: the next one stages afresh under a new project file. */
+  const reset = () => {
+    staged = null
+    fileId = uuidv7()
+    resumedFrom = null
+  }
+  const run = async (): Promise<FileReference> => {
+    ctx.signal?.throwIfAborted()
+    if (!staged) staged = prepare()
+    try {
       const { durationMs, specs, cells, upload } = await staged
       // Persist every attachment and reveal the staged file in one worker
       // transaction. If the response is lost after commit, publishStagedImport
@@ -2195,7 +2378,7 @@ export function createMediaFileCommit(
       await publishStagedImport({
         projectId: ctx.projectId,
         fileId,
-        ...(pictureUrl || fileType === "video"
+        ...(pictureUrl || storedType === "video"
           ? { coreMediaUrl: pictureUrl ?? upload.url } : {}),
         publishEventId, videoEventId,
         attachments: specs.map((s) => ({
@@ -2217,10 +2400,12 @@ export function createMediaFileCommit(
         signal: ctx.signal,
       })
 
-      // AQU-646: seed the post-import auto-transcribe — the workspace's
-      // import-completion handler consumes this (the cell store won't have these
-      // cells, let alone their attachments, until an unawaitable revalidate).
-      if (!ctx.mediaTextSource) recordMediaImportSeed({
+      // AQU-2426: only when the person chose Import and transcribe…, seed the
+      // run that finds the lines from the words — the workspace's
+      // import-completion handler consumes this (the cell store won't have
+      // these cells, let alone their attachments, until an unawaitable
+      // revalidate). A recording imported whole is left as it is.
+      if (!ctx.mediaTextSource && ctx.mediaMode === "transcribe") recordMediaImportSeed({
         fileId,
         cells: buildMediaSeedCells({
           fileId,
@@ -2234,16 +2419,33 @@ export function createMediaFileCommit(
       result = {
         id: fileId,
         name: file.name,
-        type: fileType,
+        type: storedType,
         createdAt: new Date().toISOString(),
         cellCount: cells.length,
         orderedBy: "time",
         hasOriginalSource: true,
-        ...(pictureUrl || fileType === "video"
+        ...(pictureUrl || storedType === "video"
           ? { coreMediaUrl: pictureUrl ?? upload.url } : {}),
       }
       return result
-    })().finally(() => { inFlight = null })
+    } catch (error) {
+      // AQU-2837: carrying on into an earlier pick's project file failed for
+      // a reason other than the connection: that file is gone (the server
+      // refuses its lines). Start over cleanly, once, as a new file.
+      if (await startOverIfStale(error)) {
+        reset()
+        return run()
+      }
+      // A failed stage starts afresh next time; a failed publish keeps its
+      // staging and ids, and is sent again as it was.
+      if (!(await staged!.then(() => true, () => false))) reset()
+      throw error
+    }
+  }
+  return () => {
+    if (result) return Promise.resolve(result)
+    if (inFlight) return inFlight
+    inFlight = run().finally(() => { inFlight = null })
     return inFlight
   }
 }
@@ -2294,6 +2496,22 @@ export async function probeDurationMsSafe(blob: Blob, timeoutMs = 15_000): Promi
   } catch {
     return undefined
   }
+}
+
+/** The most a recording may weigh to be decoded only to measure it: the whole
+ *  file is held in memory, decoded. A long film never is. */
+export const DECODE_TO_MEASURE_LIMIT_BYTES = 16 * 1024 * 1024
+
+/**
+ * AQU-2426 (review, Nov 9): a recording's length when its header has none
+ * (what a browser records: a MediaRecorder .webm), by decoding it. For the
+ * import's own measuring, after `probeMediaDurationMs` has failed. Undefined
+ * when it is too big to decode whole or can't be decoded: the recording then
+ * comes in unmeasured, as before.
+ */
+export async function measureByDecodingMs(file: Blob): Promise<number | undefined> {
+  if (file.size > DECODE_TO_MEASURE_LIMIT_BYTES) return undefined
+  return decodeDurationMs(file).catch(() => undefined)
 }
 
 /** Exact duration by decoding the samples. Throws when the platform can't. */
@@ -2419,12 +2637,12 @@ async function preserveParatextPackage(
     getToken: ctx.getToken,
     signal: ctx.signal,
   })
-  for (const binding of bindings.slice(1)) {
-    await bindSourceArtifact({
+  const remainingBindings = bindings.slice(1)
+  if (remainingBindings.length > 0) {
+    await bindSourceArtifactBatch({
       projectId: ctx.projectId,
-      fileId: binding.fileId,
       artifactId,
-      memberPath: binding.memberPath,
+      bindings: remainingBindings,
       profileId: "builtin:paratext-project",
       profileVersion: "1",
       fidelity: "preserved-only",
@@ -2435,6 +2653,10 @@ async function preserveParatextPackage(
     })
   }
 }
+
+/** Bounded concurrency for multi-book Paratext imports so 66 books overlap
+ *  network + R2 + revision latency instead of paying 66× serial round-trips. */
+const PARATEXT_BOOK_CONCURRENCY = 6
 
 export interface ParatextImportResult {
   refs: FileReference[]
@@ -2500,56 +2722,73 @@ export async function commitParatextProject(
   )
 
   let done = 0
-  let cellsUploaded = 0
   const existingFileIds = new Set(ctx.reimportFileIds?.values() ?? [])
-  const packageBindings: Array<{ fileId: string; memberPath: string }> = []
-  for (const bookPlan of plan.books) {
-    const book = bookPlan.book
-    onProgress?.({
-      phase: "save", book: book.displayName, booksDone: done, booksTotal: total,
-      cellsDone: cellsUploaded, cellsTotal,
-    })
-    // AQU-287 / preview toggles: honour skip decisions.
-    if (isSkipped(book.bookId)) {
-      skipped.push({ book: book.displayName, reason: "skipped by user" })
-      done++
-      onProgress?.({ phase: "save", booksDone: done, booksTotal: total, cellsDone: cellsUploaded, cellsTotal })
-      continue
-    }
-    try {
-      const cellsBefore = cellsUploaded
-      const bookCtx: ImportContext = {
-        ...baseCtx,
-        onCellEnqueued: (uploaded, totalForBook) => {
-          onProgress?.({
-            phase: "save", book: book.displayName, booksDone: done, booksTotal: total,
-            cellsDone: cellsBefore + uploaded, cellsTotal,
-          })
-          ctx.onCellEnqueued?.(uploaded, totalForBook)
-        },
+  const perBookUploaded = new Array<number>(plan.books.length).fill(0)
+  const bookResults = new Array<{ ref: FileReference; binding: { fileId: string; memberPath: string } } | null>(
+    plan.books.length,
+  ).fill(null)
+  const totalUploadedNow = () => perBookUploaded.reduce((sum, n) => sum + n, 0)
+
+  let nextIdx = 0
+  const runBookWorker = async (): Promise<void> => {
+    while (nextIdx < plan.books.length) {
+      const idx = nextIdx++
+      const bookPlan = plan.books[idx]
+      const book = bookPlan.book
+      onProgress?.({
+        phase: "save", book: book.displayName, booksDone: done, booksTotal: total,
+        cellsDone: totalUploadedNow(), cellsTotal,
+      })
+      // AQU-287 / preview toggles: honour skip decisions.
+      if (isSkipped(book.bookId)) {
+        skipped.push({ book: book.displayName, reason: "skipped by user" })
+        done++
+        onProgress?.({ phase: "save", booksDone: done, booksTotal: total, cellsDone: totalUploadedNow(), cellsTotal })
+        continue
       }
-      // USFM books have no speaker tags — ignore speakerPairs.
-      const { ref } = await emitParsedFile(
-        {
-          name: book.displayName,
-          strings: bookPlan.strings,
-          rawSource: book.rawSource,
-          rawSourceFormat: "usfm",
-          bookCode: book.bookId,
-          corpusMarker: book.corpusMarker,
-          originalName: book.fileName,
-        },
-        "usfm",
-        bookCtx,
-      )
-      refs.push(ref)
-      packageBindings.push({ fileId: ref.id, memberPath: book.fileName })
-      cellsUploaded = cellsBefore + bookPlan.cellCount
-    } catch (err) {
-      skipped.push({ book: book.displayName, reason: err instanceof Error ? err.message : String(err) })
+      try {
+        const bookCtx: ImportContext = {
+          ...baseCtx,
+          onCellEnqueued: (uploaded, totalForBook) => {
+            perBookUploaded[idx] = uploaded
+            onProgress?.({
+              phase: "save", book: book.displayName, booksDone: done, booksTotal: total,
+              cellsDone: totalUploadedNow(), cellsTotal,
+            })
+            ctx.onCellEnqueued?.(uploaded, totalForBook)
+          },
+        }
+        // USFM books have no speaker tags — ignore speakerPairs.
+        const { ref } = await emitParsedFile(
+          {
+            name: book.displayName,
+            strings: bookPlan.strings,
+            rawSource: book.rawSource,
+            rawSourceFormat: "usfm",
+            bookCode: book.bookId,
+            corpusMarker: book.corpusMarker,
+            originalName: book.fileName,
+          },
+          "usfm",
+          bookCtx,
+        )
+        bookResults[idx] = { ref, binding: { fileId: ref.id, memberPath: book.fileName } }
+        perBookUploaded[idx] = bookPlan.cellCount
+      } catch (err) {
+        skipped.push({ book: book.displayName, reason: err instanceof Error ? err.message : String(err) })
+      }
+      done++
+      onProgress?.({ phase: "save", book: book.displayName, booksDone: done, booksTotal: total, cellsDone: totalUploadedNow(), cellsTotal })
     }
-    done++
-    onProgress?.({ phase: "save", book: book.displayName, booksDone: done, booksTotal: total, cellsDone: cellsUploaded, cellsTotal })
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(PARATEXT_BOOK_CONCURRENCY, plan.books.length) }, () => runBookWorker()),
+  )
+  const packageBindings: Array<{ fileId: string; memberPath: string }> = []
+  for (const r of bookResults) {
+    if (!r) continue
+    refs.push(r.ref)
+    packageBindings.push(r.binding)
   }
 
   let packagePreservationError: string | null = null
@@ -2569,28 +2808,27 @@ export async function commitParatextProject(
   for (const ref of refs) {
     if (existingFileIds.has(ref.id)) {
       visibleRefs.push(ref)
-      continue
-    }
-    if (packagePreservationError) {
+    } else if (packagePreservationError) {
       skipped.push({
         book: ref.name,
         reason: `not published because package preservation failed: ${packagePreservationError}`,
       })
-      continue
     }
+  }
+  if (!packagePreservationError && freshRefs.length > 0) {
     try {
-      await publishStagedImport({
+      await publishStagedImportBatch({
         projectId: ctx.projectId,
-        fileId: ref.id,
+        files: freshRefs.map((ref) => ({ fileId: ref.id })),
         getToken: ctx.getToken,
         signal: ctx.signal,
       })
-      visibleRefs.push(ref)
+      visibleRefs.push(...freshRefs)
     } catch (error) {
-      skipped.push({
-        book: ref.name,
-        reason: `publication failed: ${error instanceof Error ? error.message : String(error)}`,
-      })
+      const reason = `publication failed: ${error instanceof Error ? error.message : String(error)}`
+      for (const ref of freshRefs) {
+        skipped.push({ book: ref.name, reason })
+      }
     }
   }
 
@@ -2626,125 +2864,157 @@ export async function importParatextAsTarget(
       n + (isSkipped(p.bookId) ? 0 : p.cells.length + p.cells.filter((c) => c.targetText).length),
     0,
   )
-  let cellsUploaded = 0
   let done = 0
   const existingFileIds = new Set(ctx.reimportFileIds?.values() ?? [])
-  const packageBindings: Array<{ fileId: string; memberPath: string }> = []
+  const perBookUploaded = new Array<number>(plans.length).fill(0)
+  const bookResults = new Array<{ ref: FileReference; binding: { fileId: string; memberPath: string } } | null>(
+    plans.length,
+  ).fill(null)
+  const totalUploadedNow = () => perBookUploaded.reduce((sum, n) => sum + n, 0)
 
-  for (const bookPlan of plans) {
-    onProgress?.({
-      phase: "save", book: bookPlan.displayName, booksDone: done, booksTotal: total,
-      cellsDone: cellsUploaded, cellsTotal,
-    })
-    // AQU-287 / preview toggles: honour skip decisions.
-    if (isSkipped(bookPlan.bookId)) {
-      skipped.push({ book: bookPlan.displayName, reason: "skipped by user" })
-      done++
-      onProgress?.({ phase: "save", booksDone: done, booksTotal: total, cellsDone: cellsUploaded, cellsTotal })
-      continue
-    }
-    try {
-      const existingFileId = ctx.reimportFileIds?.get(bookPlan.bookId.toUpperCase())
-      const fileId = existingFileId ?? uuidv7()
-      const strings: TranslatableString[] = bookPlan.cells.map((cell) => ({
-        id: cell.cellId,
-        original: cell.sourceText,
-        translated: cell.targetText,
-        context: cell.ref,
-        group: cell.ref,
-        globalReferences: [cell.ref],
-        type: cell.type,
-        ...(cell.paragraphStart
-          ? {
-              paragraphStart: true,
-              metadata: {
-                paragraphStart: true,
-                // AQU-2184: poetry level for the HTML export's page.
-                ...(cell.paragraphMarker ? { paragraphMarker: cell.paragraphMarker } : {}),
-              },
-            }
-          : {}),
-      }))
-      const normalized = normalizeTranslatableStrings(strings, {
-        fileName: bookPlan.displayName,
-        fileType: "usfm",
-        profileId: "builtin:paratext-bilingual",
-        profileVersion: "1",
+  let nextIdx = 0
+  const runBilingualBookWorker = async (): Promise<void> => {
+    while (nextIdx < plans.length) {
+      const idx = nextIdx++
+      const bookPlan = plans[idx]
+      onProgress?.({
+        phase: "save", book: bookPlan.displayName, booksDone: done, booksTotal: total,
+        cellsDone: totalUploadedNow(), cellsTotal,
       })
-      // Compile source and target from one normalized unit list. Headings stay
-      // structural/unnumbered and both sides share the same semantic unit key.
-      const { cells } = buildBulkCellsWithSpeakers(strings, { normalizedFile: normalized })
-      const targets: TargetCommit[] = cells.flatMap((cell, index) => {
-        const value = bookPlan.cells[index].targetText
-        return value
-          ? [{ id: uuidv7(), cellId: cell.cellId, parentId: cell.id, value }]
-          : []
-      })
-
-      const cellsBefore = cellsUploaded
-      const bookProgress = (uploaded: number) => {
-        onProgress?.({
-          phase: "save", book: bookPlan.displayName, booksDone: done, booksTotal: total,
-          cellsDone: cellsBefore + uploaded, cellsTotal,
-        })
+      // AQU-287 / preview toggles: honour skip decisions.
+      if (isSkipped(bookPlan.bookId)) {
+        skipped.push({ book: bookPlan.displayName, reason: "skipped by user" })
+        done++
+        onProgress?.({ phase: "save", booksDone: done, booksTotal: total, cellsDone: totalUploadedNow(), cellsTotal })
+        continue
       }
-
-      const upload = existingFileId ? reconcileSourceImport : bulkUploadSource
-      await upload({
-        projectId: ctx.projectId,
-        fileId,
-        file: {
-          id: uuidv7(),
-          name: bookPlan.displayName,
+      try {
+        const existingFileId = ctx.reimportFileIds?.get(bookPlan.bookId.toUpperCase())
+        const fileId = existingFileId ?? uuidv7()
+        const strings: TranslatableString[] = bookPlan.cells.map((cell) => ({
+          id: cell.cellId,
+          original: cell.sourceText,
+          translated: cell.targetText,
+          context: cell.ref,
+          group: cell.ref,
+          globalReferences: [cell.ref],
+          type: cell.type,
+          ...(cell.paragraphStart
+            ? {
+                paragraphStart: true,
+                metadata: {
+                  paragraphStart: true,
+                  // AQU-2184: poetry level for the HTML export's page.
+                  ...(cell.paragraphMarker ? { paragraphMarker: cell.paragraphMarker } : {}),
+                },
+              }
+            : {}),
+        }))
+        const normalized = normalizeTranslatableStrings(strings, {
+          fileName: bookPlan.displayName,
           fileType: "usfm",
-          role: "target",
-          kind: "usfm",
-          importFormat: "usfm",
-          parserVersion: `${normalized.profileId}@${normalized.profileVersion}`,
-          importManifest: manifestWithOrigin(summarizeNormalizedImport(normalized), ctx.origins, bookPlan.displayName),
-          sourceLanguage: ctx.sourceLanguage,
-          targetLanguage: ctx.targetLanguage,
-          targetTextDirection: plan.project.settings.rightToLeft ? "rtl" : ctx.targetTextDirection,
-          bookCode: bookPlan.bookId,
-          ...(bookPlan.corpusMarker ? { corpusMarker: bookPlan.corpusMarker } : {}),
-        },
-        cells,
-        rawSource: bookPlan.rawSource,
-        rawSourceFormat: "usfm",
-        artifactBindingRole: "target",
-        artifactTargetLang: ctx.targetLang,
-        updateSourceSidecar: true,
-        artifactFidelity: "native",
-        targets,
-        targetLang: ctx.targetLang,
-        ...(!existingFileId ? { deferPublication: true } : {}),
-        getToken: ctx.getToken,
-        onProgress: (uploaded) => bookProgress(uploaded),
-        signal: ctx.signal,
-      })
+          profileId: "builtin:paratext-bilingual",
+          profileVersion: "1",
+        })
+        // Compile source and target from one normalized unit list. Headings stay
+        // structural/unnumbered and both sides share the same semantic unit key.
+        const { cells } = buildBulkCellsWithSpeakers(strings, { normalizedFile: normalized })
+        const targets: TargetCommit[] = cells.flatMap((cell, index) => {
+          const value = bookPlan.cells[index].targetText
+          return value
+            ? [{ id: uuidv7(), cellId: cell.cellId, parentId: cell.id, value }]
+            : []
+        })
 
-      refs.push({
-        id: fileId,
-        name: bookPlan.displayName,
-        type: "usfm",
-        createdAt: new Date().toISOString(),
-        cellCount: cells.length,
-        ...(ctx.sourceLanguage ? { sourceLanguage: ctx.sourceLanguage } : {}),
-        ...(ctx.targetLanguage ? { targetLanguage: ctx.targetLanguage } : {}),
-        ...(plan.project.settings.rightToLeft ? { targetTextDirection: "rtl" as const } : {}),
-        ...(bookPlan.corpusMarker ? { corpusMarker: bookPlan.corpusMarker } : {}),
-        bookCode: bookPlan.bookId,
-      })
-      packageBindings.push({
-        fileId,
-        memberPath: plan.project.books.find((book) => book.bookId === bookPlan.bookId)?.fileName ?? `${bookPlan.bookId}.SFM`,
-      })
-      cellsUploaded = cellsBefore + cells.length + targets.length
-    } catch (err) {
-      skipped.push({ book: bookPlan.displayName, reason: err instanceof Error ? err.message : String(err) })
+        const bookProgress = (uploaded: number) => {
+          perBookUploaded[idx] = uploaded
+          onProgress?.({
+            phase: "save", book: bookPlan.displayName, booksDone: done, booksTotal: total,
+            cellsDone: totalUploadedNow(), cellsTotal,
+          })
+        }
+
+        const upload = existingFileId ? reconcileSourceImport : bulkUploadSource
+        await upload({
+          projectId: ctx.projectId,
+          fileId,
+          file: {
+            id: uuidv7(),
+            name: bookPlan.displayName,
+            fileType: "usfm",
+            role: "target",
+            kind: "usfm",
+            importFormat: "usfm",
+            parserVersion: `${normalized.profileId}@${normalized.profileVersion}`,
+            importManifest: manifestWithOrigin(summarizeNormalizedImport(normalized), ctx.origins, bookPlan.displayName),
+            sourceLanguage: ctx.sourceLanguage,
+            targetLanguage: ctx.targetLanguage,
+            targetTextDirection: plan.project.settings.rightToLeft ? "rtl" : ctx.targetTextDirection,
+            bookCode: bookPlan.bookId,
+            ...(bookPlan.corpusMarker ? { corpusMarker: bookPlan.corpusMarker } : {}),
+          },
+          cells,
+          rawSource: bookPlan.rawSource,
+          rawSourceFormat: "usfm",
+          artifactBindingRole: "target",
+          artifactTargetLang: ctx.targetLang,
+          updateSourceSidecar: true,
+          artifactFidelity: "native",
+          targets,
+          targetLang: ctx.targetLang,
+          validateTargets: resolveValidateOnImport(ctx),
+          ...(!existingFileId && REVISION_IMPORT_ENABLED && VIRTUAL_SOURCE_CELLS_ENABLED
+            ? {
+                revision: {
+                  stamp: normalizeRevisionStamp(`${normalized.profileId}@${normalized.profileVersion}`, "usfm"),
+                  units: revisionUnitsFromCells(cells, { preserveCellIds: true }),
+                },
+              }
+            : {}),
+          ...(!existingFileId ? { deferPublication: true } : {}),
+          getToken: ctx.getToken,
+          onProgress: (uploaded) => bookProgress(uploaded),
+          signal: ctx.signal,
+        })
+
+        const ref: FileReference = {
+          id: fileId,
+          name: bookPlan.displayName,
+          type: "usfm",
+          createdAt: new Date().toISOString(),
+          cellCount: cells.length,
+          ...(ctx.sourceLanguage ? { sourceLanguage: ctx.sourceLanguage } : {}),
+          ...(ctx.targetLanguage ? { targetLanguage: ctx.targetLanguage } : {}),
+          ...(plan.project.settings.rightToLeft ? { targetTextDirection: "rtl" as const } : {}),
+          ...(bookPlan.corpusMarker ? { corpusMarker: bookPlan.corpusMarker } : {}),
+          bookCode: bookPlan.bookId,
+        }
+        if (!resolveValidateOnImport(ctx) && targets.some(target => target.value.trim())) {
+          importedWithTargetText.add(ref)
+        }
+        bookResults[idx] = {
+          ref,
+          binding: {
+            fileId,
+            memberPath: plan.project.books.find((book) => book.bookId === bookPlan.bookId)?.fileName ?? `${bookPlan.bookId}.SFM`,
+          },
+        }
+        perBookUploaded[idx] = cells.length + targets.length
+      } catch (err) {
+        skipped.push({ book: bookPlan.displayName, reason: err instanceof Error ? err.message : String(err) })
+      }
+      done++
+      onProgress?.({ phase: "save", book: bookPlan.displayName, booksDone: done, booksTotal: total, cellsDone: totalUploadedNow(), cellsTotal })
     }
-    done++
-    onProgress?.({ phase: "save", book: bookPlan.displayName, booksDone: done, booksTotal: total, cellsDone: cellsUploaded, cellsTotal })
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(PARATEXT_BOOK_CONCURRENCY, plans.length) }, () => runBilingualBookWorker()),
+  )
+  const packageBindings: Array<{ fileId: string; memberPath: string }> = []
+  for (const r of bookResults) {
+    if (!r) continue
+    refs.push(r.ref)
+    packageBindings.push(r.binding)
   }
 
   let packagePreservationError: string | null = null
@@ -2768,28 +3038,27 @@ export async function importParatextAsTarget(
   for (const ref of refs) {
     if (existingFileIds.has(ref.id)) {
       visibleRefs.push(ref)
-      continue
-    }
-    if (packagePreservationError) {
+    } else if (packagePreservationError) {
       skipped.push({
         book: ref.name,
         reason: `not published because package preservation failed: ${packagePreservationError}`,
       })
-      continue
     }
+  }
+  if (!packagePreservationError && freshRefs.length > 0) {
     try {
-      await publishStagedImport({
+      await publishStagedImportBatch({
         projectId: ctx.projectId,
-        fileId: ref.id,
+        files: freshRefs.map((ref) => ({ fileId: ref.id })),
         getToken: ctx.getToken,
         signal: ctx.signal,
       })
-      visibleRefs.push(ref)
+      visibleRefs.push(...freshRefs)
     } catch (error) {
-      skipped.push({
-        book: ref.name,
-        reason: `publication failed: ${error instanceof Error ? error.message : String(error)}`,
-      })
+      const reason = `publication failed: ${error instanceof Error ? error.message : String(error)}`
+      for (const ref of freshRefs) {
+        skipped.push({ book: ref.name, reason })
+      }
     }
   }
 
@@ -2815,6 +3084,8 @@ function withExactSourceArtifact(
 export interface ParseFileOptions {
   signal?: AbortSignal
   onIdmlProgress?: (progress: IdmlProgress) => void
+  /** AQU-2838: a PDF's reading progress, page by page. */
+  onPdfProgress?: (page: number, pages: number) => void
   /** USFM only: per-project opt-out that excludes book-name/title/TOC +
    *  intro-block front matter from the imported cells (AQU-634). Default:
    *  false (import front matter). */
@@ -2904,6 +3175,20 @@ export async function parseFile(
       const strings = await extractDocxStrings(buffer, { cellUnit: options?.cellUnit })
       // Upload raw bytes to R2 via PUT …/files/{fileId}/source (no 512 KB cap).
       return [{ name: file.name, strings, rawBytes: buffer, rawSourceFormat: "docx" }]
+    }
+    case "pdf": {
+      // AQU-2551: pdf.js loads only now, and parses in its own worker.
+      const buffer = await file.arrayBuffer()
+      const { readPdfImport } = await import("./import/pdf-import")
+      const read = await readPdfImport(buffer, { cellUnit: options?.cellUnit, onProgress: options?.onPdfProgress })
+      return [{
+        name: file.name,
+        strings: read.strings,
+        rawBytes: buffer,
+        rawSourceFormat: "pdf",
+        roundTripFidelity: "preserved-only",
+        ...(read.importNotices.length ? { importNotices: read.importNotices } : {}),
+      }]
     }
     case "pptx": {
       const buffer = await file.arrayBuffer()

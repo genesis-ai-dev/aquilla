@@ -11,9 +11,9 @@ Smoke twin: `e2e/specs/collab/cross-user-comment.smoke.spec.ts`
 ## Steps
 
 1. **Alice** creates a project from `/orgs/1/projects`: click **New project**, then **Start from scratch**, fill **Project name**, **Source language** (`en`), **Language lanes** (`fr`), click **Create project**.
-2. **Alice** clicks **Project settings**, then **Members** (the tab reads **Members Roles & invites**), then **Add a member**. She types `bob` into the **Aquilla username** field and clicks **Add**. A `bob` suggestion checkbox appears while typing; leave it alone (see notes). The Members table shows a row for bob with role **Contributor**. Navigating away closes the dialog.
+2. **Alice** clicks **Project settings**, then **Members** (the tab reads **Members Roles & invites**), then **Add a member**. She types `bob` into the **Aquilla username** field and clicks the **Add** button (its name carries the scope, here **Add — fr language lane only**). A `bob` suggestion checkbox appears while typing; leave it alone (see notes). The Members table shows a row for bob with role **Contributor**. Navigating away closes the dialog.
 3. **Alice** clicks **Open project**, clicks **Import**, then the **Upload files** card, then uploads `sample.md`. The **Import preview** shows. She clicks **Confirm import**. The editor shows seven cells.
-4. **Alice** clicks the first row's **Open cell details** button. The row expands and its action buttons stay visible. She clicks that row's **Add comment** button. A comments drawer opens on the right, with a **Start a new comment thread...** textbox and a **Post** button.
+4. **Alice** clicks the first row's `⋯` button, on the target side (its name starts **More actions · Translation for**). A popup of icon buttons opens. She clicks **Add comment** in it. A comments drawer opens on the right, with a textbox named **New thread** and a **Post** button.
 5. **Alice** types a unique sentence into that textbox and clicks **Post**. The sentence appears in the drawer as a new comment thread.
 6. **Bob** opens `/project/<id>/comments` for the same project id from alice's URL.
 7. **Bob** checks the page for alice's sentence. If it is not there yet, he clicks **Refresh** and checks again, repeating a few times.
@@ -26,17 +26,17 @@ Smoke twin: `e2e/specs/collab/cross-user-comment.smoke.spec.ts`
 ## Counts as a failure
 
 - **Add** stays disabled after typing `bob`, or bob is missing from the Members table after clicking it.
-- **Add comment** never appears on the row, or clicking it does not open a comments drawer.
+- **Add comment** is not in the row's `⋯` popup, or clicking it does not open a comments drawer.
 - **Post** does nothing, or alice's sentence is not in her own drawer after posting.
 - Bob's comments page never shows alice's sentence, even after several clicks of **Refresh** over 15 seconds.
 
 ## Notes for the agent
 
-The row's action rail (where **Add comment** lives) only renders on a fresh hover and disappears again after a couple of seconds, even if the pointer stays still. Move the mouse off the row first, then onto the row's own coordinates, then read the snapshot and click **Add comment** right away. Do not let other commands run between the hover and the click. This worked when driven interactively step by step on the cold run, but failed twice in the scripted replay: each `agent-browser` invocation is a separate process, and the gap between the "mouse move" command and the following "snapshot" command was enough by itself to miss the ~2-second window before the rail hides. The replay instead clicks that row's **Open cell details** button, which pins the whole action set (including **Add comment**, or **N open comment(s)** if a thread already exists) in the DOM with no hover needed, and that was reliable.
+**Add comment** lives in the popup behind the row's `⋯` (`[data-slot="cell-action-rail-overflow"]`), and the popup's buttons are not in the page until it is open. The `⋯` itself is always there, so no hover is needed. **Open cell details** used to bring **Add comment** out and no longer does: it opens a panel under the row and nothing else. The popup is drawn outside the row, so look for **Add comment** in the whole page, not inside the row; only one row's popup is open at a time. Right after an import, wait a second before opening the `⋯`: the first row is drawn and then replaced within about 200 ms, which closes a popup opened in between.
 
-Typing `bob` into **Aquilla username** is enough on its own to enable **Add**. The `bob` suggestion checkbox is not required. Clicking the checkbox and then **Add** right after is a race: the checkbox's re-render can land after **Add** already fired, or land before **Add** has actually enabled, and on this stack that intermittently sends no request at all, leaving bob out of the Members table. The replay clicks **Add** directly off the typed username and skips the checkbox.
+Typing `bob` into **Aquilla username** is enough on its own to enable **Add**. The `bob` suggestion checkbox is not required. Clicking the checkbox and then **Add** right after is a race: the checkbox's re-render can land after **Add** already fired, or land before **Add** has actually enabled, and on this stack that intermittently sends no request at all, leaving bob out of the Members table. The replay clicks **Add** directly off the typed username and skips the checkbox. The suggestion list drops over the **Add** button and stays while the field has focus, and Tab only moves into the list; click the line of text above the field first to close it.
 
-The comments drawer has no accessible heading text worth waiting on for the textbox: `wait --text "Start a new comment thread"` times out because that string is placeholder text inside an empty input, not rendered text. Wait for the drawer's container instead (`[data-testid="comments-drawer"]`, matching the smoke spec), or just proceed once the click on **Add comment** returns.
+The textbox's placeholder, **Leave a comment…**, is not rendered text, so `wait --text` never matches it. Wait for the drawer's container instead (`[data-testid="comments-drawer"]`, matching the smoke spec), then find the textbox by its name, **New thread**.
 
 The posted comment's own text is real rendered text, so waiting on it directly works once it is posted (`wait --text "<your sentence>"`). Oddly, a `snapshot -c` scoped to the drawer does not expose that text as a node at all (it is not treated as an accessible name anywhere in the tree); use `get text "[data-testid='comments-drawer']"` or plain `wait --text` instead of grepping a snapshot for it.
 

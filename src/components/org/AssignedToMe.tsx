@@ -125,10 +125,17 @@ export function AssignedToMe() {
         // AQU-729: lane labels are display-only. A portfolio miss must not
         // hide the assignments themselves — that is the bug this list is
         // here to avoid.
-        const [all, portfolio] = await Promise.all([
-          getMyAssignmentsForOrg(jwt, activeOrgId),
-          getPortfolio(jwt, activeOrgId).catch(() => []),
-        ])
+        const all = await getMyAssignmentsForOrg(jwt, activeOrgId)
+        if (cancelled) return
+        // The badge and search both prefer the assignment's lane name or tag.
+        // Only an unnamed default lane consumes the portfolio fallback.
+        const missingLabels = new Set(all.filter((row) => !row.targetLang && !row.laneName?.trim()).map((row) => row.projectId))
+        if (missingLabels.size === 0) {
+          setResult({ jwt, orgId: activeOrgId, rows: all, laneLabels: NO_LANE_LABELS, error: null })
+          return
+        }
+        const [firstProject] = missingLabels
+        const portfolio = await getPortfolio(jwt, activeOrgId, missingLabels.size === 1 ? firstProject : undefined).catch(() => [])
         if (cancelled) return
         const laneLabels = new Map(
           portfolio.map((p) => [p.id, portfolioTargetLabel(p) ?? ""]),
@@ -302,7 +309,7 @@ export function AssignedToMe() {
   return (
     <AppShell
       sidebar={<OrgSidebar />}
-      header={<OrgBreadcrumb section="Assigned to me" />}
+      header={<OrgBreadcrumb section={t("editor.navTitle.assignedToMe")} />}
       statusBar={null}
       main={
         // Match Members / Teams: Page size="wide" (max-w-6xl) inside AppShell.
@@ -337,7 +344,7 @@ export function AssignedToMe() {
               onRowClick={(a) => { void openAssignment(a) }}
               rowLink={{ columnId: "assignment", to: assignmentHref }}
               initialSorting={[{ id: "deadline", desc: false }]}
-              searchPlaceholder="Search assignments…"
+              searchPlaceholder={t("org.assignedToMe.searchPlaceholder")}
               globalFilterFn={(row, _columnId, filterValue) => {
                 const q = String(filterValue).trim().toLowerCase()
                 if (!q) return true

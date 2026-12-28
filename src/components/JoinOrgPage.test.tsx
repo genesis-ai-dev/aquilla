@@ -153,6 +153,31 @@ describe("JoinOrgPage invite context (AQU-471)", () => {
     expect(screen.queryByRole("button", { name: /accept invitation/i })).not.toBeInTheDocument()
   })
 
+  // AQU-1579 refuses an email-bound invite for an account that has not
+  // confirmed its address, with the same 403 as a wrong-account mismatch. It is
+  // the opposite situation — this IS the invited account — so telling the
+  // person to log in with the invited account sends them in circles.
+  it("offers a verification link, not 'different email', when the account is the invited one but unverified", async () => {
+    sessionValue.session = { jwt: fakeJwt(3600) }
+    vi.mocked(acceptOrgInvite).mockRejectedValueOnce(
+      new UserError(403, JSON.stringify({ error: "Verify your email address before accepting an invite sent to it.", code: "email_unverified" })),
+    )
+    renderJoinOrg()
+    fireEvent.click(await screen.findByRole("button", { name: /accept invitation/i }))
+    expect(await screen.findByText("Verify your email address to accept this invite.")).toBeInTheDocument()
+    expect(screen.queryByText(/different email address/)).not.toBeInTheDocument()
+  })
+
+  it("still names a different email address for a 403 that carries no unverified code", async () => {
+    sessionValue.session = { jwt: fakeJwt(3600) }
+    vi.mocked(acceptOrgInvite).mockRejectedValueOnce(
+      new UserError(403, JSON.stringify({ error: "This invite was sent to a different email address." })),
+    )
+    renderJoinOrg()
+    fireEvent.click(await screen.findByRole("button", { name: /accept invitation/i }))
+    expect(await screen.findByText(/different email address/)).toBeInTheDocument()
+  })
+
   it("shows the context on the signed-in confirm card and accepts on click", async () => {
     sessionValue = { session: { jwt: fakeJwt(3600) }, loading: false }
     renderJoinOrg()

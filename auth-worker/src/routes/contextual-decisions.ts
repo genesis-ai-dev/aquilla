@@ -18,7 +18,7 @@ import { Hono } from "hono"
 import { z } from "zod"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { ROLE } from "../types"
-import { errorJson, requireRole } from "./_contextual-helpers"
+import { errorJson, requireRole, requireWriteRole } from "./_contextual-helpers"
 import {
   listOpenDecisions,
   countOpenDecisions,
@@ -67,7 +67,7 @@ decisions.post(
       const { body, status } = errorJson("validation_failed", `unknown action ${action}`, 400)
       return c.json(body, status)
     }
-    const gate = await requireRole(c, projectId, ROLE.CONTRIBUTOR)
+    const gate = await requireWriteRole(c, projectId, ROLE.CONTRIBUTOR, "resolve an Autopilot decision")
     if (!gate.ok) return gate.res
 
     // Scope BEFORE mutating: answerDecision/dismissDecision/assignDecision
@@ -93,7 +93,7 @@ decisions.post(
         return c.json(body, status)
       }
       if (existing.factKey && profileSlotOfFactKey(existing.factKey)) {
-        const profileGate = await requireRole(c, projectId, PROFILE_ANSWER_MIN_ROLE)
+        const profileGate = await requireWriteRole(c, projectId, PROFILE_ANSWER_MIN_ROLE, "answer a project-profile decision")
         if (!profileGate.ok) return profileGate.res
       }
       result = await resolveBlockingDecision(

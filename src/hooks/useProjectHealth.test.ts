@@ -15,10 +15,12 @@ import { renderHook, waitFor } from "@testing-library/react"
 
 // We capture the minted-token getToken function that useHealthRollup receives.
 let capturedGetToken: (() => Promise<string | null>) | undefined
+let capturedLane: string | undefined
 
 vi.mock("./useHealthRollup", () => ({
-  useHealthRollup: vi.fn((args: { getToken?: () => Promise<string | null>; projectHealth?: number; loading?: boolean; [key: string]: unknown }) => {
+  useHealthRollup: vi.fn((args: { getToken?: () => Promise<string | null>; lane?: string; projectHealth?: number; loading?: boolean; [key: string]: unknown }) => {
     capturedGetToken = args.getToken
+    capturedLane = args.lane
     return { projectHealth: 42, fileHealth: new Map(), loading: false, error: null }
   }),
 }))
@@ -45,6 +47,7 @@ describe("useProjectHealth (AQU-190)", () => {
   beforeEach(() => {
     currentSession = { jwt: "raw-auth-jwt", username: "alice" }
     capturedGetToken = undefined
+    capturedLane = undefined
     makeSyncTokenFetcherMock.mockClear()
     mockFetcher.mockClear()
   })
@@ -80,6 +83,12 @@ describe("useProjectHealth (AQU-190)", () => {
     expect(token).not.toBe("raw-auth-jwt")
     // The mock fetcher (representing the actual sync-token mint) was called.
     expect(mockFetcher).toHaveBeenCalled()
+  })
+
+  it("forwards the selected lane to the rollup", async () => {
+    const { result } = renderHook(() => useProjectHealth("proj-abc", "es"))
+    await waitFor(() => expect(result.current.projectHealth).toBe(42))
+    expect(capturedLane).toBe("es")
   })
 
   it("returns null projectHealth when projectId is null (no fetch, no mint)", () => {

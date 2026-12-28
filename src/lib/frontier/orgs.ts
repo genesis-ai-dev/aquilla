@@ -1,55 +1,20 @@
 import { FRONTIER_BASE } from "./auth";
+import { fetchWithTimeout } from "@/lib/sync/fetch-timeout";
 import { UserError } from "@/lib/errors/user-error";
 import { throwIfElevationRequired } from "./elevation";
 import type { MemberGrantResult } from "./members";
 
 /**
- * Default timeout for org/members fetches. Errors out as
- * "request timed out after Ns" instead of leaving the UI hung on a
- * "Loading…" spinner indefinitely. Long enough to tolerate a CF Worker
- * cold start (typically <1s but occasionally several seconds), short
- * enough that a true network/worker failure surfaces quickly.
+ * Default timeout for org/members fetches: 15 s. Errors out as "request timed
+ * out after Ns" instead of leaving the UI hung on a "Loading…" spinner
+ * indefinitely. Long enough to tolerate a CF Worker cold start, short enough
+ * that a true network/worker failure surfaces quickly.
+ *
+ * AQU-2836: the helper now lives in src/lib/sync/fetch-timeout.ts, with a stall
+ * timeout, a total cap and retries for requests that need them (uploads, long
+ * reads); every existing import keeps working through this re-export.
  */
-const DEFAULT_TIMEOUT_MS = 15_000;
-
-function withTimeout(ms: number = DEFAULT_TIMEOUT_MS): { signal: AbortSignal; cancel: () => void } {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
-  return {
-    signal: controller.signal,
-    cancel: () => clearTimeout(timer),
-  };
-}
-
-/**
- * fetch wrapper that aborts after `ms` and converts the AbortError into a
- * clear "request timed out" error. The plain DOMException("AbortError")
- * is unhelpful in catch blocks; this maps it to something the UI can
- * surface verbatim.
- */
-export async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-  ms: number = DEFAULT_TIMEOUT_MS
-): Promise<Response> {
-  const { signal: timeoutSignal, cancel } = withTimeout(ms);
-  const callerSignal = init.signal;
-  const signal =
-    callerSignal && typeof AbortSignal.any === "function"
-      ? AbortSignal.any([callerSignal, timeoutSignal])
-      : timeoutSignal;
-  try {
-    return await fetch(url, { ...init, signal });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      if (callerSignal?.aborted) throw err;
-      throw new Error(`Request timed out after ${ms / 1000}s — server may be unreachable`);
-    }
-    throw err;
-  } finally {
-    cancel();
-  }
-}
+export { fetchWithTimeout }
 
 export interface OrgRole {
   level: number;
@@ -70,31 +35,9 @@ export interface OrgMember {
   role: OrgRole;
   /** ISO timestamp of last project-context activity by this user in this
    * org. NULL when no activity has been recorded since migration 0018
-   * landed. The Members page surfaces this as "Last active X ago" /
+   * landed. People & access surfaces this as "Last active X ago" /
    * "No recent activity." */
   lastActiveAt?: string | null;
-}
-
-/**
- * One unredeemed, unexpired invite for a project in this org. Returned by
- * `listPendingOrgInvites`. `token` is included so the operator can revoke
- * via DELETE /projects/:id/invites/:token; the listing is owner-gated
- * server-side so token leakage is contained to org admins (who could
- * already revoke anyway).
- */
-export interface PendingOrgInvite {
-  token: string;
-  projectId: string;
-  projectName: string;
-  role: OrgRole;
-  createdBy: { userId: number; username: string };
-  createdAt: string;
-  expiresAt: string | null;
-  /** Non-null when the invite was minted for a specific email recipient.
-   * Null means "anyone with the link can redeem" (open link). The Roster
-   * surfaces this so the operator can distinguish targeted invites from
-   * open shares. */
-  email?: string | null;
 }
 
 export interface OrgMemberProject {
@@ -264,8 +207,26 @@ export async function acceptOrgInvite(jwt: string, token: string): Promise<Accep
     headers: authHeaders(jwt),
     body: JSON.stringify({ token }),
   });
-  if (!res.ok) throw new UserError(res.status, "", "org");
+  // The body is kept on the error: two unrelated refusals share 403 and only
+  // its `code` tells them apart (see orgInviteRefusalCode).
+  if (!res.ok) throw new UserError(res.status, await res.text().catch(() => ""), "org");
   return (await res.json()) as AcceptOrgInviteResult;
+}
+
+/**
+ * The server's `code` on a refused org-invite accept, or null when it sent none.
+ * `email_unverified` (AQU-1579) is the one that matters: the signed-in account
+ * IS the invited address but has never confirmed it, so the way out is to
+ * verify — not to sign in as someone else, which is what a bare 403 means.
+ */
+export function orgInviteRefusalCode(err: unknown): string | null {
+  if (!(err instanceof UserError) || !err.raw) return null
+  try {
+    const code = (JSON.parse(err.raw) as { code?: unknown }).code
+    return typeof code === "string" ? code : null
+  } catch {
+    return null
+  }
 }
 
 export interface ProjectAccessBreakdown {
@@ -451,29 +412,6 @@ export async function listOrgMemberProjects(
   );
   if (!res.ok) throw new UserError(res.status, "", "org");
   return ((await res.json()) as { projects: OrgMemberProject[] }).projects;
-}
-
-/**
- * GET /api/v2/orgs/:orgId/project-invites — pending invites for projects in
- * this org. Owner-only server-side; returns null on 403 (caller isn't
- * owner) so the Roster can hide the "Pending" section gracefully without
- * surfacing the gate as an error. Throws on other failures.
- *
- * Distinct path from `/invites` (org-level org_invites, see
- * `createOrgInvite`/`listOrgInvites`) — those used to share this path and
- * the org_invites handler (registered first) silently shadowed this one.
- */
-export async function listPendingOrgInvites(
-  jwt: string,
-  orgId: number
-): Promise<PendingOrgInvite[] | null> {
-  const res = await fetch(`${FRONTIER_BASE}/api/v2/orgs/${orgId}/project-invites`, {
-    headers: authHeaders(jwt),
-  });
-  await throwIfElevationRequired(res, "org");
-  if (res.status === 403) return null;
-  if (!res.ok) throw new UserError(res.status, "", "org");
-  return ((await res.json()) as { invites: PendingOrgInvite[] }).invites;
 }
 
 /**

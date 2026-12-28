@@ -34,6 +34,61 @@ describe("CellTranscriptPreview", () => {
     expect(onCorrect).toHaveBeenCalledWith("the house")
   })
 
+  // AQU-2733 review (Nov 27): unchanged words are no correction.
+  it("Save with the words unchanged saves nothing", () => {
+    const onCorrect = vi.fn()
+    render(
+      <I18nProvider>
+        <CellTranscriptPreview timings={timings} cellText="the house" cellId="c1" alignedToCellText={false} editable onCorrectTranscript={onCorrect} />
+      </I18nProvider>,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Correct the transcript" }))
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }))
+    expect(onCorrect).not.toHaveBeenCalled()
+    expect(screen.queryByRole("textbox")).toBeNull()
+  })
+
+  // AQU-2733 review 5: a person approved this take, so the machine's
+  // difference is not a flag — the card shows the transcript neutrally.
+  it("on an approved take shows the transcript neutrally, not as a mismatch", () => {
+    const { unmount } = render(
+      <I18nProvider>
+        <CellTranscriptPreview timings={timings} cellText="the house" cellId="c1" alignedToCellText={false} editable />
+      </I18nProvider>,
+    )
+    expect(screen.getByText("The automatic transcript doesn't match the text")).toBeTruthy()
+    unmount()
+    render(
+      <I18nProvider>
+        <CellTranscriptPreview timings={timings} cellText="the house" cellId="c1" alignedToCellText={false} editable approved />
+      </I18nProvider>,
+    )
+    expect(screen.getByText("Automatic transcript")).toBeTruthy()
+    expect(screen.queryByText(/doesn't match/)).toBeNull()
+  })
+
+  // AQU-2733, Sam Nov 27 (Work Review question 117): once a person corrected
+  // the transcript it is theirs, not the app's, and the card says so — the way
+  // the gloss says "Corrected by a translator".
+  it("heads a transcript a person corrected 'Corrected transcript', not a mismatch or the app's", () => {
+    const { unmount } = render(
+      <I18nProvider>
+        <CellTranscriptPreview timings={timings} cellText="the house" cellId="c1" alignedToCellText={false} editable corrected />
+      </I18nProvider>,
+    )
+    expect(screen.getByText("Corrected transcript")).toBeTruthy()
+    expect(screen.queryByText(/doesn't match/)).toBeNull()
+    expect(screen.queryByText("Automatic transcript")).toBeNull()
+    unmount()
+    // On an approved take, and on a line with no text yet, too.
+    render(
+      <I18nProvider>
+        <CellTranscriptPreview timings={timings} cellText="" cellId="c1" alignedToCellText={false} editable approved corrected />
+      </I18nProvider>,
+    )
+    expect(screen.getByText("Corrected transcript")).toBeTruthy()
+  })
+
   it("locks correction for reviewers", () => {
     render(
       <I18nProvider>
@@ -50,7 +105,7 @@ describe("CellTranscriptPreview", () => {
     expect(screen.getByLabelText("Contributor+ required to edit transcripts")).toBeTruthy()
   })
 
-  it("offers the corrected wording for the cell instead of a fresh transcription", () => {
+  it("does not ask to retranscribe when a correction runs past the cell", () => {
     const inserted = "des celles"
     const timings: WordTiming[] = [
       { word: "des", t0: 0, t1: 0.3, start: 0, end: 3 },
@@ -70,8 +125,37 @@ describe("CellTranscriptPreview", () => {
       </I18nProvider>,
     )
     expect(screen.queryByText("You changed the text after recording")).not.toBeInTheDocument()
-    expect(screen.getByText("Your recording sounds a little different")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Use what was heard" })).toBeInTheDocument()
+    expect(screen.getByText("The automatic transcript doesn't match the text")).toBeInTheDocument()
+  })
+
+  // AQU-2733 (Sam, 2026-11-23): the machine never replaces a person's text in
+  // one click — the transcript is offered as the text only on an empty line.
+  it("never offers the transcript in place of text the line already has", () => {
+    render(
+      <I18nProvider>
+        <CellTranscriptPreview
+          timings={timings} cellText="the house" cellId="c1" alignedToCellText={false}
+          editable onRetranscribe={vi.fn()} onUseAsCellText={vi.fn()}
+        />
+      </I18nProvider>,
+    )
+    expect(screen.queryByRole("button", { name: /^use /i })).toBeNull()
+    expect(screen.getByRole("button", { name: /transcribe again/i })).toBeInTheDocument()
+  })
+
+  it("offers the automatic transcript as the text of an empty line", () => {
+    const onUse = vi.fn()
+    render(
+      <I18nProvider>
+        <CellTranscriptPreview
+          timings={timings} cellText="" cellId="c1" alignedToCellText={false}
+          editable onRetranscribe={vi.fn()} onUseAsCellText={onUse}
+        />
+      </I18nProvider>,
+    )
+    expect(screen.getByText("Automatic transcript")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Use as the text" }))
+    expect(onUse).toHaveBeenCalledWith("teh house")
   })
 })
 
@@ -138,13 +222,13 @@ describe("CellTranscriptPreview — no hover explanations", () => {
       <I18nProvider>
         <TooltipProvider delay={0}>
           <CellTranscriptPreview
-            timings={heard} cellText="des celles" cellId="c1" alignedToCellText editable
+            timings={heard} cellText="" cellId="c1" alignedToCellText={false} editable
             onRetranscribe={vi.fn()} onUseAsCellText={vi.fn()}
           />
         </TooltipProvider>
       </I18nProvider>,
     )
-    await expectNoHover(screen.getByRole("button", { name: "Use what was heard" }))
+    await expectNoHover(screen.getByRole("button", { name: "Use as the text" }))
     await expectNoHover(screen.getByRole("button", { name: /Transcribe again/ }))
   })
 })

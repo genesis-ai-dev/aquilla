@@ -23,6 +23,7 @@
 // do not grow with the upstream.
 
 import { verifyTokenForProject } from '../auth'
+import { notifyProjectDoFileProgressChanged } from '../project-progress-broadcast'
 import { LINK_SYNC_INVOCATION_BUDGET_MS, mirrorSync, r2RevisionManifestReader, type MirrorSyncResult } from './link-sync'
 
 export interface LinkSyncRouteEnv {
@@ -60,6 +61,10 @@ export async function syncUntilCaughtUp(
   let total = await runOnce()
   for (let round = 1; total.more && round < maxRounds; round++) {
     const next = await runOnce()
+    const mergedTouched =
+      total.touchedFileIds || next.touchedFileIds
+        ? [...new Set([...(total.touchedFileIds ?? []), ...(next.touchedFileIds ?? [])])]
+        : undefined
     total = {
       ranSync: total.ranSync || next.ranSync,
       cellsMirrored: total.cellsMirrored + next.cellsMirrored,
@@ -72,6 +77,7 @@ export async function syncUntilCaughtUp(
       ...(total.envelopesRepaired || next.envelopesRepaired
         ? { envelopesRepaired: (total.envelopesRepaired ?? 0) + (next.envelopesRepaired ?? 0) }
         : {}),
+      ...(mergedTouched && mergedTouched.length > 0 ? { touchedFileIds: mergedTouched } : {}),
     }
   }
   return total
@@ -80,6 +86,7 @@ export async function syncUntilCaughtUp(
 export async function handleLinkSyncRequest(
   request: Request,
   env: LinkSyncRouteEnv,
+  ctx?: Pick<ExecutionContext, 'waitUntil'>,
 ): Promise<Response | null> {
   const url = new URL(request.url)
   const match = url.pathname.match(PATH_RE)
@@ -143,6 +150,29 @@ export async function handleLinkSyncRequest(
       return new Response('link sync failed', { status: 502 })
     }
     throw err
+  }
+
+  // Broadcast ONE coalesced update to connected clients of this downstream
+  // project when the sync actually mirrored files or cells, so teammates who
+  // did not trigger `/link/sync` still see new files and cells immediately.
+  if (
+    ctx &&
+    ProjectSync &&
+    (result.filesMirrored > 0 || result.cellsMirrored > 0) &&
+    result.touchedFileIds &&
+    result.touchedFileIds.length > 0
+  ) {
+    ctx.waitUntil(
+      notifyProjectDoFileProgressChanged(
+        { ProjectSync, SYNC_SECRET_KEY },
+        projectId,
+        result.touchedFileIds[0],
+        result.filesMirrored > 0,
+        result.touchedFileIds,
+      ).catch((err) => {
+        console.warn(`[link-sync] ProjectSync broadcast failed for ${projectId}:`, err)
+      }),
+    )
   }
 
   return Response.json({ projectId, ...result })

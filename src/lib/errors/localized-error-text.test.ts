@@ -176,16 +176,16 @@ describe("AQU-510: categorizeAiError bodies are localized", () => {
     // The locale is read per call (standalone `t()` reads storage each time),
     // so the body follows the active locale rather than being frozen at import.
     //
-    // Note what this does and does not prove. The thirteen keys are NEW, so no
-    // catalogue carries a translation yet and `my` resolves them to English via
-    // the AQU-511 fallback — which is AQU-510's AC#4, not a gap. Supplying the
-    // Burmese and Malay copy is a locale-catalogue change authored by speakers
-    // of those languages; `locales.ts` is explicit (AQU-1306) that a
-    // machine-derived catalogue is worse than none. What is asserted here is the
-    // plumbing: the body comes from the catalogue for the active locale, so the
-    // moment a translation lands it appears with no code change. The end-to-end
-    // non-English assertion lives in CellAudioUploadButton.test.tsx, on the
-    // network path, whose keys ARE already translated.
+    // What is asserted here is the plumbing: the body comes from the catalogue
+    // for the active locale, so a translation appears with no code change, and
+    // a key the locale does not have resolves to English via the AQU-511
+    // fallback (AQU-510's AC#4). `translate(CATALOGS.my, …)` is both cases in
+    // one expectation. The catalogs are installed first because the unit setup
+    // installs none (AQU-1991): without them `my` has no catalog here at all,
+    // and this passed only while the key had no Burmese translation (AQU-2748
+    // added one). The end-to-end non-English assertion lives in
+    // CellAudioUploadButton.test.tsx, on the network path.
+    await import("@/test-utils/all-catalogs")
     window.localStorage.setItem(LOCALE_STORAGE_KEY, "my")
     const localized = categorizeAiError(RAW).body
     expect(localized).toBe(

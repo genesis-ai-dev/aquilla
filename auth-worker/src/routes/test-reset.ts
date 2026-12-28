@@ -26,7 +26,7 @@ interface SeedUser {
 }
 
 const SEED_USERS: SeedUser[] = [
-  { username: "alice", email: "alice@example.test", password: "alice-test-pw" },
+  { username: "alice", email: "alice@mail.aquilla-e2e.internal", password: "alice-test-pw" },
   { username: "bob", email: "bob@example.test", password: "bob-test-pw" },
   { username: "carol", email: "carol@example.test", password: "carol-test-pw" },
 ]
@@ -53,6 +53,9 @@ testReset.post("/reset", async (c) => {
     { db, name: "org_word_usage_daily" },
     { db, name: "org_billing" },
     { db, name: "org_members" },
+    { db, name: "org_file_versions" },
+    { db, name: "org_file_project_uses" },
+    { db, name: "org_file_nodes" },
     { db, name: "cells" },
     { db, name: "files" },
     { db, name: "projects" },

@@ -2,7 +2,7 @@
 // Kept apart from release-plan.mjs on purpose: this is the only part of the
 // planner that calls the GitHub API, so a lookup bug can't hide inside the
 // slicing logic, and the slicing logic stays testable with no network.
-import { APPROVED_LABEL, AREA_GATES } from "./release-risk.mjs"
+import { APPROVED_LABEL, AREA_GATES, gateEnabled } from "./release-risk.mjs"
 
 const REPO = "genesis-ai-dev/aquilla"
 
@@ -24,9 +24,22 @@ const WALK_HEADING = /^## (?:Bot|QA) walk — (?:PR )?#?(\d+) @ `?([0-9a-f]{7,40
 // A PASS can carry a qualifier, inside the bold or right after it:
 // "**PASS (test level only)**", "**PASS** (test level only)". That is the
 // bot saying it passed what it ran without walking a live preview. It is
-// captured, never read as a plain PASS (see `walkOf`). The other verdicts
-// take no qualifier: one written with a qualifier stays unread, as before.
-const VERDICT_LINE = /^\*\*(FAIL|FLAKY|BLOCKED|NOT CHECKED)\*\*|^\*\*PASS(?: \(([^)*\n]+)\))?\*\*(?: \(([^)\n]+)\))?/
+// captured, never read as a plain PASS (see `walkOf`).
+//
+// One qualifier has a meaning of its own, NEEDS_DESKTOP: the walk left a
+// claim that only the real desktop app can show (e2e/journeys/PR-BOT.md, "A
+// desktop-only claim…"). "**PASS (needs the desktop app)**" when the claims
+// it could walk passed, "**NOT CHECKED (needs the desktop app)**" when every
+// claim was such a one. Either reads as `desktop`, which waits for a person
+// (see `walkOf`). Before 2026-12-11 the second was a plain NOT CHECKED, so a
+// PR whose every claim was native-only shipped with nobody having looked.
+//
+// No other verdict takes a qualifier, and NOT CHECKED takes only that one,
+// inside the bold: anything else written with a qualifier stays unread, as
+// before.
+export const NEEDS_DESKTOP = "needs the desktop app"
+const VERDICT_LINE = /^\*\*(PASS|FAIL|FLAKY|BLOCKED|NOT CHECKED)(?: \(([^)*\n]+)\))?\*\*(?: \(([^)\n]+)\))?/
+const isNeedsDesktop = (qualifier) => typeof qualifier === "string" && qualifier.trim().toLowerCase() === NEEDS_DESKTOP
 
 // FLAKY and BLOCKED both mean the bot could not prove the outcome; the
 // release planner holds on either exactly like a FAIL. NOT CHECKED means the
@@ -44,7 +57,15 @@ export function normalizeVerdict(verdict) {
 // "partial": the PR had a UI claim and nobody saw it in a browser, so it
 // holds (prHolds passes only PASS and none) with a reason that says why,
 // instead of "unknown", which reads as "the bot never came".
+//
+// The NEEDS_DESKTOP qualifier is "desktop": a claim was left for the real
+// desktop app, which no browser walk can open. It holds under `fail-only`
+// and `strict` until a person who checked the desktop app posts a plain
+// PASS walk for the same head (walkFromComments: a plain verdict always
+// outranks a qualified one). `release:approved` does not clear it, like
+// every other walk hold.
 export function walkOf(parsed) {
+  if (isNeedsDesktop(parsed.qualifier)) return "desktop"
   return parsed.qualifier ? "partial" : normalizeVerdict(parsed.verdict)
 }
 
@@ -85,10 +106,16 @@ export function parseWalkComment(body) {
     lines = nonBlankLinesAfter(body, heading)
   }
   if (!sha) return null
-  const verdict = lines.length ? VERDICT_LINE.exec(lines[0]) : null
-  if (!verdict) return null
-  const qualifier = verdict[2] ?? verdict[3]
-  return { prNumber, sha, verdict: verdict[1] ?? "PASS", ...(qualifier ? { qualifier } : {}) }
+  const match = lines.length ? VERDICT_LINE.exec(lines[0]) : null
+  if (!match) return null
+  const [, verdict, inside, after] = match
+  let qualifier
+  if (verdict === "PASS") qualifier = inside ?? after
+  else if (inside !== undefined) {
+    if (verdict !== "NOT CHECKED" || !isNeedsDesktop(inside)) return null
+    qualifier = inside
+  }
+  return { prNumber, sha, verdict, ...(qualifier ? { qualifier } : {}) }
 }
 
 // Who may post a walk the planner believes. Anyone with a GitHub account can
@@ -143,7 +170,9 @@ async function listComments(prNumber, opts) {
 // after a fixture change, say), the newest one wins. Only a trusted author's
 // comments are walks at all (isTrustedWalkAuthor). `partial` is a PASS the
 // bot qualified ("test level only") with no plain verdict on that head; it
-// holds like `unknown`. `approved` is the
+// holds like `unknown`. `desktop` is a walk that left a claim for the real
+// desktop app, again with no plain verdict on that head; it waits for a
+// person (walkOf). `approved` is the
 // `release:approved` label (release-risk.mjs): the manual QA path's
 // sign-off, read off the same /pulls response so it costs no extra call.
 export async function lookupPr({ mergeSha, repo = REPO, token, fetchImpl = fetch, trustedLogins = walkTrustedLogins() }) {
@@ -158,21 +187,38 @@ export async function lookupPr({ mergeSha, repo = REPO, token, fetchImpl = fetch
   const labels = Array.isArray(pr.labels) ? pr.labels.map((label) => label?.name) : []
   const approved = labels.includes(APPROVED_LABEL)
 
+  const walk = walkFromComments(await listComments(pr.number, opts), { number: pr.number, headSha: pr.head.sha, trustedLogins })
+  const gates = await passedGates(pr.head.sha, opts)
+  return { walk, approved, gates }
+}
+
+// The planner's walk value for one PR at one head, from its comments in the
+// order GitHub lists them (oldest first). Shared with release-walk-status.mjs,
+// which reports the same value on the PR as the `qa-walk` commit status, so
+// what a PR shows before it merges is what the planner will read after.
+export function walkFromComments(comments, { number, headSha, trustedLogins = [] }) {
   let latest = null
-  for (const comment of await listComments(pr.number, opts)) {
+  for (const comment of comments) {
     // Read nothing from an author who may not decide: not a PASS, not a FAIL.
     if (!isTrustedWalkAuthor(comment, trustedLogins)) continue
     const parsed = parseWalkComment(comment.body)
-    if (!parsed || !pr.head.sha.startsWith(parsed.sha)) continue
-    if (parsed.prNumber !== null && parsed.prNumber !== pr.number) continue
-    // A qualified PASS saw no browser, so it says nothing a plain verdict on
-    // the same head did not: a later test-only pass never undoes a live
-    // PASS, and never softens a FAIL.
+    if (!parsed || !headSha.startsWith(parsed.sha)) continue
+    if (parsed.prNumber !== null && parsed.prNumber !== number) continue
+    // A qualified verdict left something unseen (no browser at all, or a
+    // claim for the desktop app), so it says nothing a plain verdict on the
+    // same head did not: a later one never undoes a live PASS, and never
+    // softens a FAIL. That is also what gives a person the last word on a
+    // `desktop` walk: their plain PASS stands, even if the bot walks the
+    // head again.
     if (parsed.qualifier && latest && !latest.qualifier) continue
     latest = parsed
   }
-  const gates = await passedGates(pr.head.sha, opts)
-  return { walk: latest ? walkOf(latest) : "unknown", approved, gates }
+  return latest ? walkOf(latest) : "unknown"
+}
+
+/** Every comment on a PR, oldest first (20 pages at most). */
+export function prComments(prNumber, { repo = REPO, token, fetchImpl = fetch }) {
+  return listComments(prNumber, { repo, token, fetchImpl })
 }
 
 // The areas whose gate check (release-risk.mjs AREA_GATES) concluded
@@ -201,8 +247,10 @@ export async function passedGates(headSha, opts) {
     }
     if (runs.length < 100) break
   }
+  // A gate behind a switch (release-risk.mjs GATE_SWITCHES) counts only while
+  // its repository variable is `on` in the planner's environment.
   const passed = []
-  for (const [name, area] of names) if (latest.get(name) === "success") passed.push(area)
+  for (const [name, area] of names) if (latest.get(name) === "success" && gateEnabled(area, opts.env)) passed.push(area)
   return passed
 }
 
@@ -215,8 +263,16 @@ export async function lookupWalk(options) {
 // person can approve anything), so every PR gets the one lookup. One PR's
 // lookup failing never blocks the others; it just stays "unknown", which
 // holds.
+//
+// A direct commit (`direct: true`, pushed to dev with no PR) is passed
+// through with no lookup: it has no walk comment and no label to find.
+// GitHub answers the commit → PR question with an empty list for one today
+// (checked 2026-11-20), and should it ever name a PR that merely contains
+// the sha, that PR's walk and `release:approved` label are not the
+// commit's own. prHolds reads neither for a direct commit.
 export async function fillWalks(prs, opts) {
   return Promise.all(prs.map(async (pr) => {
+    if (pr.direct) return pr
     try {
       const { walk, approved, gates } = await lookupPr({ ...opts, mergeSha: pr.sha })
       return { ...pr, walk: pr.walk === "none" ? "none" : walk, approved, gates }

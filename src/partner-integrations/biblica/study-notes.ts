@@ -403,10 +403,10 @@ function scriptureCellsInUnit(
           if (/^\d+$/.test(text)) chapter = text
         } else if (isVerseNumberCharacterStyle(style)) {
           const match = text.match(/^(\d+)/)
-          if (match) verse = match[1]!
+          if (match) verse = match[1]
         } else if (isMetaChapterCharacterStyle(style)) {
           const match = text.match(/^(\d+)/)
-          if (match) chapter = match[1]!
+          if (match) chapter = match[1]
         }
         continue
       }
@@ -830,7 +830,7 @@ export function selectBiblicaStudyNotes(
 function attachSuperscriptionVerses(notes: BiblicaStudyNote[]): void {
   let next: BiblicaVerseKey | undefined
   for (let index = notes.length - 1; index >= 0; index -= 1) {
-    const entry = notes[index]!
+    const entry = notes[index]
     if (entry.kind === "scripture") {
       next = entry.verse
       continue

@@ -3,6 +3,10 @@
 _Continues the standing series. Most recent entry: `docs/OPSEC-REVIEW-2026-12-21.md`.
 New findings continue the **OPS-n** series at **OPS-66**._
 
+_The routine fired again the same afternoon; rather than re-read these routes,
+that run took the injection theme —
+`docs/OPSEC-REVIEW-2026-12-28-injection.md` (OPS-68)._
+
 **Scope for this pass: authentication & session management** — the Monday slot.
 
 Two findings fixed, both the same shape: a failure limit that is read before a

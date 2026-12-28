@@ -15,6 +15,7 @@ import {
   declaresOversizeBody,
   readBytesWithLimit,
 } from "../../../shared/http-body-limit"
+import { servedUploadHeaders } from "../../../shared/served-upload-headers"
 import {
   connectedAncestor,
   deriveProjectChipCode,
@@ -803,13 +804,18 @@ async function handleContentRead(
   if (!obj) return c.json({ error: "content_not_found" }, 404)
 
   const bytes = await obj.arrayBuffer()
-  const safeHeaderName = row.name.replace(/[^\x20-\x7e]+/g, "_").replace(/["\\]/g, "_")
+  // OPSEC review 2026-12-28 (OPS-68): `mime_type` is the uploader's own
+  // `File.type`, so it is request input, and this route used to put it on the
+  // wire beside `Content-Disposition: inline` — the exact pair knowledge.ts
+  // and cell-attachments.ts each refuse by name. The allow-list is applied
+  // here, on read, so a row already holding `text/html` is covered without a
+  // migration. The SPA only ever reads these bytes as an ArrayBuffer
+  // (`fetchOrgFileContent`), so forcing the download costs no UX.
   return new Response(bytes, {
     status: 200,
     headers: {
-      "Content-Type": row.mime_type || "application/octet-stream",
+      ...servedUploadHeaders({ contentType: row.mime_type, fileName: row.name }),
       "Cache-Control": "private, no-store",
-      "Content-Disposition": `inline; filename="${safeHeaderName || "file"}"`,
       "X-Org-File-Version": String(row.version_number ?? 1),
     },
   })

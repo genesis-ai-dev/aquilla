@@ -14,11 +14,47 @@ a later run completes.
   - [`runs/2026-09.md`](code-health/runs/2026-09.md) — 5 runs: 09-18, 09-21, 09-23, 09-25, 09-28
   - [`runs/2026-10.md`](code-health/runs/2026-10.md) — 13 runs: 10-02, 10-05, 10-07, 10-09, 10-12, 10-14, 10-16, 10-19, 10-21, 10-23, 10-26, 10-28, 10-30
   - [`runs/2026-11.md`](code-health/runs/2026-11.md) — 13 runs: 11-02, 11-04, 11-06, 11-09, 11-11, 11-13, 11-16, 11-18, 11-20, 11-23, 11-25, 11-27, 11-30
-  - [`runs/2026-12.md`](code-health/runs/2026-12.md) — 8 runs: 12-02, 12-04, 12-07, 12-09, 12-11, 12-14, 12-18, 12-21
+  - [`runs/2026-12.md`](code-health/runs/2026-12.md) — 9 runs: 12-02, 12-04, 12-07, 12-09, 12-11, 12-14, 12-18, 12-21, 12-25
 
   A run appends its own record to the current month's file rather than to this one. That keeps
   this page short enough to read at the start of every run, and keeps a repo-wide sweep from
   having to exclude the ledger so that its own prose cannot prove a symbol live.
+
+## ⚠ Before dating any candidate: `git fetch --unshallow` FIRST
+
+**Found 2026-12-25, and it had been silently wrong for months.** This routine's sandbox clone is
+**shallow** — 1,322 of 16,054 commits, 67 graft points, history beginning 2026-11-09. The
+freshness filter the 2026-11-20 entry made mandatory (`git log --diff-filter=AM -S<name>`, and
+`git blame`) **cannot see past a graft**, so it silently reports the boundary commit — usually a
+recent merge — as the introduction. Measured on three symbols the same day, it was off by
+11 days, 5 weeks and ~3 months, in both directions.
+
+That matters because the filter's whole job is to stop a run deleting a seam a half-landed
+feature is about to use, and a wrong-but-plausible three-week-old date is exactly the answer
+that makes a fresh symbol look safe.
+
+```sh
+git fetch --unshallow                    # ~40 s here
+git rev-parse --is-shallow-repository    # MUST print false before you trust any date
+```
+
+`git blame -L <line>,+1` printing `^` before the sha is the tell: that is a boundary commit, not
+an introduction. The 2026-10-30 run hit this on `deleteCellsCache` and recorded it as "history
+inconclusive" for that one symbol; it is not — it is a hole under the whole method, and it cost
+that candidate two months (it was deleted on 2026-12-25 in about a minute once the clone was
+complete).
+
+**Also: a sweep for dead exports should tokenise the tree once, not grep per name.** The
+2026-12-18 recipe (`xargs grep -owHF -f names.txt`) does not scale to 19k declarations — it was
+abandoned after 17 minutes. Tokenising every tracked file once with
+`grep -aoHE '[A-Za-z_$][A-Za-z0-9_$]*'` and joining against the declaration list takes **9.5 s**
+for ~4.0M unique (file, identifier) pairs. Keep the `-a`: six tracked sources contain NUL bytes
+and `grep` otherwise reports "binary file matches" instead of their contents.
+
+**And before deleting any exported *constant*, grep its VALUE, not just its name.** An
+identifier sweep reports a string constant as unreferenced precisely when its callers inlined
+the literal — the opposite of dead. Two of 2026-12-25's seven candidates were saved this way;
+see that run's "Live by value, dead by name" section.
 
 ## `src/components/ExportDialog.tsx` — `fmt === "..."` export-format ladder, ~930-1330+
 
@@ -479,3 +515,87 @@ re-running. The retry then booted and ran normally.
   Worth considering only if a sixth copy appears, or if `buildSyntheticRevision` grows to
   cover the artifact branch too (it already re-checks both kill switches internally, so the
   outer guard is half-redundant at every call site).
+
+## AQU-2995 parallels store — three zero-reference exports, all in-flight
+
+- **Found**: 2026-12-25 sweep. Deliberately **not** deleted.
+- **Files**: `src/lib/parallels/parallels-store.ts` (`getParallels`, `useParallelsLoading`),
+  `sync-worker/src/events/parallels-route.ts` (`clearParallelIndexesForTest`).
+- **Friction**: each is zero-reference tree-wide — `getParallels` is the imperative read nobody
+  took (`useCellParallels` inlines `entries.get(cellId) ?? NONE` instead), `useParallelsLoading`
+  a loading hook no surface shows, `clearParallelIndexesForTest` a test seam no test calls.
+- **Why deferred**: **in-flight.** The store was *created* 2026-12-18 (`5e18d560`, "parallel
+  passages in the editor") and reworked 2026-12-21 (`badf8ddf`), with `ParallelsSidebar.tsx` and
+  `useParallelsFeature.tsx` still growing around it. Shape (c) by the clearest possible
+  evidence — the feature is landing now.
+- **Proof needed**: re-date all three once AQU-2995 has been quiet for a few weeks, then the
+  usual per-symbol story. `clearParallelIndexesForTest` additionally needs
+  `cd sync-worker && npm test` on both sides, which this run did not owe (it touched no worker).
+
+## `MEASURE_PCM_BUDGET_BYTES` — a one-line alias, still inside an open line of work
+
+- **Found**: 2026-12-25. Not deleted.
+- **File**: `src/lib/audio/even-out.ts:492` — `export const MEASURE_PCM_BUDGET_BYTES =
+  DECODE_BUDGET_BYTES`, zero readers. `DECODE_BUDGET_BYTES` itself is live and tested
+  (`decode-budget.test.ts`) and is already imported by this file for other uses, so deleting the
+  alias orphans nothing.
+- **Why deferred**: added 2026-12-03 with AQU-2835 and last carried by `sam/playback-pr`
+  (merged 2026-12-21). Three weeks old and still inside an open line of Sam's work.
+- **Also worth a look when someone takes it**: its doc comment says "lower on phones and iPads",
+  but it aliases the **desktop** constant, not the device-aware `decodeBudgetBytes()`. Either
+  the comment or the alias is wrong, which is a hint it was never used.
+- **Proof needed**: re-date; `pnpm build` is otherwise sufficient (it is a one-line const).
+
+## `LAME_VERSION` — adopt-vs-delete, and possibly a licence marker
+
+- **Found**: 2026-12-25. Not deleted — a human's call, like `teamSettingsPath`.
+- **File**: `src/lib/export/audio-format/mp3-lame.ts:234` — `export const LAME_VERSION = "3.100"`,
+  zero readers since at least 2026-11-19.
+- **Friction**: `mp3-file.ts:57` carries the same version **privately** as
+  `const ENCODER_NAME = "LAME3.100"` and writes it into every exported file's Info frame, and
+  `src/lib/export/audio-format/THIRD-PARTY-NOTICES` names release 3.100 for LGPL compliance. So
+  the version is stated three times and the one *exported, named* declaration is the unused one.
+- **Why not deleted**: deleting the named declaration of a vendored encoder's version next to a
+  licence notice is not obviously an improvement, and the tidier fix — building `ENCODER_NAME`
+  from it — touches **byte-exact MP3 output**, which `docs/decisions` treats as a contract.
+- **Proof needed**: if adopted, the `mp3-file.test.ts` assertions on bytes 141-150
+  (`"LAME3.100"`) plus a byte-compare of an exported MP3 before/after. If deleted, nothing but
+  `pnpm build` — but get a human to confirm it is not the compliance anchor first.
+
+## Live by value, dead by name — two Inworld constants, and the rule they establish
+
+- **Found**: 2026-12-25. Not deleted, and the *reason* is the reusable part.
+- **`INWORLD_LANGUAGE_OTHER = "__other__"`** (`src/lib/audio/inworld-languages.ts:54`) — the
+  sentinel is in active use, but as a **literal**: `NewVoiceModal.tsx:736,746,757` each spell
+  `"__other__"` by hand. Deleting the constant would leave three hardcoded copies and no named
+  declaration. The honest fix is to adopt it in those three places — not a code-health edit
+  (it is a behaviour-neutral refactor across a component, but it is taste-driven, not a named
+  smell).
+- **`INWORLD_TTS_MODEL_STANDARD = "inworld-tts-2-flash"`**
+  (`src/lib/audio/inworld-voice-settings.ts:12`) — the same string is declared live at
+  `tts-providers.ts:69` as `INWORLD_TTS_MODEL`, `db/shared/audio-price-card.ts:12` keys a price
+  on it, and its own sibling `INWORLD_TTS_MODEL_HIGHEST` is live in
+  `sync-worker/src/inworld-tts.ts`. Shape (b), paired API with a live other half, and the file
+  header documents both halves.
+- **The rule**: see the methodology section at the top of this file. **Grep a constant's value,
+  not just its name, before calling it dead.**
+
+## Two `categorizeAiError` arms are unreachable after AQU-3025 — for a human
+
+- **Found**: 2026-12-25, as a direct consequence of that run's deletions. **Stated, not acted
+  on**: `src/lib/audio/ai-error.ts` decides what a user is shown for a failure, and this routine
+  may not change what is matched, thrown or logged.
+- **Friction**: `:296` `m.includes("inworld tts couldn't generate")` and `:327`
+  `m.includes("voice conversion couldn't")` exist to recognise the text of
+  `HOSTED_TTS_FAILED_BODY` / `VOICE_CONVERT_FAILED_BODY`. AQU-3025 (`a5e829dbb`) repointed those
+  bodies at the i18n catalog, and the 2026-12-25 run deleted the now-orphaned constants, so
+  **nothing throws either string**: a tree-wide grep for "couldn't generate this line" and
+  "couldn't re-voice this line" finds only the catalog values. The sibling arms
+  (`"inworld tts failed"`, `"voice conversion failed"`) are the ones that fire, matching the
+  templated `` `Inworld TTS failed (${status}): ${detail}` `` that the module actually throws.
+- **The question for a human**: delete the two dead arms, or make
+  `errorFromHostedTts`/`errorFromVoiceConvert` throw the friendlier bodies again? The second
+  reads better for users and would make the arms live; the first is cheaper. Either is a
+  product decision about error text.
+- **Proof needed**: whichever way, `ai-error.test.ts` pins the mapping, so the change belongs
+  with a test edit — i.e. outside this routine by construction.

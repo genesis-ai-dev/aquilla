@@ -26,6 +26,18 @@ const WINDOW_MINUTES = 15
 export const LOGIN_MAX_FAILURES_PER_IDENTIFIER = 8
 export const LOGIN_MAX_FAILURES_PER_IP = 20
 
+// [Pen test] Auth & session (2026-12-28). The failure counts above are read
+// before the password hash and written after it, so guesses sent together all
+// read the same count and were all compared: the lockout bounded a patient
+// attacker and nothing else. POST /token now also charges each attempt to a
+// `rate_limit_counters` row (db/shared/rate-limit.ts, one atomic upsert)
+// BEFORE the hash and refunds it when the password is right, so the counter
+// holds failures plus attempts in flight. Per account the limit is the same
+// eight. Per address it is doubled, because the charge also covers people who
+// are about to succeed and a room signing in together shares one address.
+export const LOGIN_GUESS_KIND = "login_guess"
+export const LOGIN_MAX_GUESSES_IN_FLIGHT_PER_IP = LOGIN_MAX_FAILURES_PER_IP * 2
+
 // Reset-request emails allowed per target address inside the window before
 // POST /password-reset/request stops actually sending (it still returns the
 // same 200 either way — see routes/auth.ts — so the throttle itself isn't
@@ -53,6 +65,11 @@ export const FEEDBACK_MAX_PER_USER = 10
 // counting failures only so a legitimate admin retyping a code never locks
 // themselves out.
 export const ADMIN_ELEVATION_VERIFY_MAX_FAILURES = 10
+// [Pen test] Auth & session (2026-12-28): the same count-then-record gap as
+// login, against a six-digit code. Every verify attempt is now also charged to
+// an atomic counter before the code is compared (as routes/admin-totp.ts
+// always did for the authenticator), same ten per window.
+export const ADMIN_ELEVATION_VERIFY_ATTEMPT_KIND = "admin_elevation_verify_attempt"
 
 // [Pen test] Auth & session mgmt (2026-07-27): POST /api/v2/auth/register had
 // no throttle at all — scriptable account-creation flooding and, combined

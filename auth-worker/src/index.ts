@@ -89,6 +89,7 @@ import orgAccountsRoutes from "./routes/org-accounts"
 import orgAccessLaneRoutes from "./routes/org-access-lanes"
 import orgAccessPersonRoutes from "./routes/org-access-person"
 import orgFilesRoutes from "./routes/org-files"
+import orgFontsRoutes from "./routes/org-fonts"
 import orgImageRoutes from "./routes/org-image"
 import accessAuditRoutes from "./routes/access-audit"
 import adminRoutes from "./routes/admin"
@@ -360,6 +361,7 @@ app.route("/api/v2/orgs", orgSettingsRoutes)
 app.route("/api/v2/orgs", termbaseSubscriptionRoutes)
 app.route("/api/v2/orgs", orgsRoutes)
 app.route("/api/v2/orgs", orgFilesRoutes)
+app.route("/api/v2/orgs", orgFontsRoutes)
 app.route("/api/v2/orgs", orgKnowledge)
 // Platform-operator (site-wide admin) surface — cross-tenant.
 // Gated by the ADMIN_EMAILS allowlist via requirePlatformAdmin (see

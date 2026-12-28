@@ -44,9 +44,10 @@ import {
 import { EmptyState } from "@/components/ui/empty"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Section } from "@/components/ui/page"
+import { Section, SettingsGroup, SettingsRow } from "@/components/ui/page"
 import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 import { formatDateTime, formatFileSize, formatNumber } from "@/lib/i18n/format"
@@ -73,6 +74,12 @@ interface KnowledgeBaseSurfaceProps {
   jwt: string | null
   canManage: boolean
   showTitle?: boolean
+  /** The project's "use in drafting" setting. Absent for an organization. */
+  drafting?: {
+    checked: boolean
+    disabled: boolean
+    onCheckedChange: (checked: boolean) => void
+  }
 }
 
 interface ViewerState {
@@ -148,6 +155,7 @@ export function KnowledgeBaseSurface({
   jwt,
   canManage,
   showTitle = true,
+  drafting,
 }: KnowledgeBaseSurfaceProps) {
   const t = useT()
   const { locale } = useI18n()
@@ -387,6 +395,22 @@ export function KnowledgeBaseSurface({
 
   return (
     <div className="flex flex-col gap-6">
+      {drafting ? (
+        <SettingsGroup>
+          <SettingsRow
+            label={t("terminology.livingMemory.knowledge.useInDraftingLabel")}
+            description={t("terminology.livingMemory.knowledge.useInDraftingDescription")}
+            control={
+              <Switch
+                checked={drafting.checked}
+                disabled={drafting.disabled}
+                onCheckedChange={drafting.onCheckedChange}
+                aria-label={t("terminology.livingMemory.knowledge.useInDraftingLabel")}
+              />
+            }
+          />
+        </SettingsGroup>
+      ) : null}
       <Section
         title={showTitle ? t("knowledgeBase.title") : undefined}
         description={showTitle ? description : undefined}

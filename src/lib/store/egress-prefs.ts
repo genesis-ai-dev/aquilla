@@ -6,15 +6,23 @@
  * reconfigure after visiting a text-only org). Reactive via
  * useSyncExternalStore so any write immediately updates every mounted reader.
  *
- * Key schema: `aq.egress-prefs.v1`
+ * Key schema: `aq.egress-prefs.v2`. v1 kept languages by name, and wrote the
+ * starting "default language" beside any other choice, so its languages are
+ * dropped on reading; everything else in it is kept.
  */
 
 import { useSyncExternalStore } from "react"
 import type { EgressOptions } from "@/lib/egress/types"
 
-const STORAGE_KEY = "aq.egress-prefs.v1"
+const STORAGE_KEY = "aq.egress-prefs.v2"
+const OLD_STORAGE_KEY = "aq.egress-prefs.v1"
 
-/** Fresh-org defaults: round-trip text on the default lane, no audio, cache on. */
+/** What is saved: `lanes` is absent until the person has chosen languages, and
+ *  then every language of the organization is exported. */
+export type SavedEgressOptions = Omit<EgressOptions, "lanes"> & { lanes?: string[] }
+
+/** Fresh-org defaults: round-trip text, no audio, cache on. The page replaces
+ *  `lanes` with every language once it knows them. */
 export const DEFAULT_EGRESS_OPTIONS: EgressOptions = Object.freeze({
   textMode: "original",
   convertFormat: "txt",
@@ -25,11 +33,11 @@ export const DEFAULT_EGRESS_OPTIONS: EgressOptions = Object.freeze({
   useCache: true,
 }) as EgressOptions
 
-type PrefMap = Record<string, EgressOptions>
+type PrefMap = Record<string, SavedEgressOptions>
 
 // ── Internal cache + listeners ──────────────────────────────────────────────
 
-const snapshotCache = new Map<number, EgressOptions | null>()
+const snapshotCache = new Map<number, SavedEgressOptions | null>()
 const listeners = new Set<() => void>()
 
 function notify(): void {
@@ -40,8 +48,9 @@ function load(): PrefMap {
   if (typeof localStorage === "undefined") return {}
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return {}
-    return JSON.parse(raw) as PrefMap
+    if (raw) return JSON.parse(raw) as PrefMap
+    const old = JSON.parse(localStorage.getItem(OLD_STORAGE_KEY) ?? "{}") as PrefMap
+    return Object.fromEntries(Object.entries(old).map(([org, saved]) => [org, { ...saved, lanes: undefined }]))
   } catch {
     return {}
   }
@@ -56,7 +65,7 @@ function save(map: PrefMap): void {
   }
 }
 
-function peek(orgId: number): EgressOptions | null {
+function peek(orgId: number): SavedEgressOptions | null {
   const cached = snapshotCache.get(orgId)
   if (cached !== undefined) return cached
   const fromLs = load()[String(orgId)] ?? null
@@ -67,11 +76,11 @@ function peek(orgId: number): EgressOptions | null {
 // ── Public API ───────────────────────────────────────────────────────────────
 
 /** The org's saved options, or null when never saved (caller applies defaults). */
-export function getEgressPrefs(orgId: number): EgressOptions | null {
+export function getEgressPrefs(orgId: number): SavedEgressOptions | null {
   return peek(orgId)
 }
 
-export function setEgressPrefs(orgId: number, options: EgressOptions): void {
+export function setEgressPrefs(orgId: number, options: SavedEgressOptions): void {
   const map = load()
   map[String(orgId)] = options
   save(map)
@@ -85,7 +94,7 @@ function subscribe(listener: () => void): () => void {
 }
 
 /** Subscribe to one org's egress options (null when unset / no org). */
-export function useEgressPrefs(orgId: number | null): EgressOptions | null {
+export function useEgressPrefs(orgId: number | null): SavedEgressOptions | null {
   return useSyncExternalStore(
     subscribe,
     () => (orgId != null ? peek(orgId) : null),

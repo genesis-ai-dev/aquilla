@@ -587,7 +587,8 @@ export async function queryScopedSearchPage(
     hit.push(cellWall.sql)
     hitBinds.push(...cellWall.binds)
   }
-  hit.push("ORDER BY rank DESC", "LIMIT ?")
+  // Equal ranks are cut and ordered as TIE_ORDER says.
+  hit.push("ORDER BY rank DESC, cells.file_id", "FETCH FIRST (?) ROWS WITH TIES")
   hitBinds.push(limit)
 
   const { sql, binds } = pageStatement({
@@ -607,7 +608,8 @@ export async function queryScopedSearchPage(
       paired.sql,
     ],
     selectBinds: [q, ...paired.binds],
-    orderBy: "hit.rank DESC",
+    orderBy: ["hit.rank DESC", ...TIE_ORDER].join(", "),
+    limit,
     placesByFile: numbersPlacesByFile(limit, opts.fileId),
     projectId: verifiedProjectId,
   })
@@ -843,6 +845,27 @@ const HIT_REF_SQL = "COALESCE(loc.source_canonical_ref, NULLIF(BTRIM(cells.canon
 const REF_CHAPTER_SQL = String.raw`substring(${HIT_REF_SQL} from '(\d{1,6}):\d')::int`
 const REF_VERSE_SQL = String.raw`substring(${HIT_REF_SQL} from '\d:(\d{1,6})')::int`
 
+/**
+ * How hits that rank alike are ordered, after each search's own rank keys:
+ * by file, then where the cell sits in it, then chapter and verse of its
+ * reference, then cell, side and lane. Without it Postgres hands back equal
+ * ranks in whatever order the plan produced, so the same search could list
+ * them differently from one run to the next, and the desktop app's search of
+ * its downloaded copy (src/lib/offline/offline-search.ts) could not give the
+ * same list. `hit` cuts on the rank keys plus `file_id` with ties kept, and the
+ * outer query takes the page in this full order.
+ */
+const TIE_ORDER = [
+  "hit.file_id",
+  "COALESCE(loc.source_sequence, 1e300)",
+  `${REF_CHAPTER_SQL} NULLS LAST`,
+  `${REF_VERSE_SQL} NULLS LAST`,
+  "hit.cell_id",
+  "hit.side",
+  // One cell's translations in several lanes are separate target rows.
+  wireLegacyTagSql("cells"),
+]
+
 /** The pieces of `q` that must each be present. Order kept, repeats dropped. */
 function textSearchTerms(q: string, phrase: boolean): string[] {
   const trimmed = q.trim()
@@ -959,12 +982,7 @@ export async function queryScopedTextPage(
   const order = [
     ...(wholeFirst ? ["hit.whole DESC"] : []),
     "hit.rank DESC",
-    "hit.file_id",
-    "COALESCE(loc.source_sequence, 1e300)",
-    `${REF_CHAPTER_SQL} NULLS LAST`,
-    `${REF_VERSE_SQL} NULLS LAST`,
-    "hit.cell_id",
-    "hit.side",
+    ...TIE_ORDER,
   ]
   const { sql, binds } = pageStatement({
     hit,
@@ -1099,7 +1117,8 @@ export async function queryScopedExactPage(
     hit.push(cellWall.sql)
     hitBinds.push(...cellWall.binds)
   }
-  hit.push("ORDER BY rank DESC", "LIMIT ?")
+  // Equal ranks are cut and ordered as TIE_ORDER says.
+  hit.push("ORDER BY rank DESC, cells.file_id", "FETCH FIRST (?) ROWS WITH TIES")
   hitBinds.push(limit)
 
   const { sql, binds } = pageStatement({
@@ -1117,7 +1136,10 @@ export async function queryScopedExactPage(
     ],
     selectBinds: [exactText],
     joins: ["LEFT JOIN cells AS paired ON paired.ctid = hit.paired_row_id"],
-    orderBy: "hit.rank DESC",
+    // A source hit comes back once per translation: those rows differ only
+    // in the paired lane.
+    orderBy: ["hit.rank DESC", ...TIE_ORDER, wireLegacyTagSql("paired")].join(", "),
+    limit,
     placesByFile: numbersPlacesByFile(limit, undefined),
     projectId: verifiedProjectId,
   })

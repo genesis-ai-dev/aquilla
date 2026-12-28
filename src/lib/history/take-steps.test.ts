@@ -534,6 +534,7 @@ describe("pieces the Station saved (AQU-2492, review round 2)", () => {
     it("a Save over a whole take: the old take comes back beside the approved new one", async () => {
       const { takes, ctx, h } = sequence({ W: { url: ORIG, durationMs: 4000, isDeleted: true }, V: { url: STN, validators: ["carol"] } })
       ctx.approvedByOthers = (_c, id) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob") ?? null
+      ctx.selectedIn = () => "V"
       const off = registerStepKinds(h as Record<string, StepHandler<never>>)
       const overAdd: TakeAddData = { cellId: "c1", audioId: "V", slot: "recording", selectedBefore: "W" }
       const overRemove: TakeRemoveData = { cellId: "c1", audioId: "W", slot: "recording", wasSelected: true, selectedBefore: "W", approvedBy: { W: [] }, stretches: { W: { pieceOf: "W", url: ORIG, startMs: 0, endMs: 4000 } }, replacedBy: "V" }
@@ -543,6 +544,8 @@ describe("pieces the Station saved (AQU-2492, review round 2)", () => {
       expect(r?.outcome).toEqual({ kind: "done", partial: { skipped: 1 } })
       expect(takes.W.isDeleted).toBe(false)
       expect(takes.V.isDeleted).toBeFalsy()
+      // The approved take keeps playing; the old one waits beside it.
+      expect(ctx.select).toHaveBeenLastCalledWith("c1", "recording", "V")
     })
   })
 

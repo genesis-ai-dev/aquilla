@@ -720,8 +720,13 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
         // this was. The slot is handed back by a take that is live, never by
         // naming a deleted first piece (choosing it would bring it back).
         if (d.wasSelected && playingNow === null) return DONE
-        // Finding 4: nor to the take that replaced it in this step.
-        if (d.wasSelected && d.replacedBy && playingNow === d.replacedBy) return DONE
+        // Finding 4: nor to the take that replaced it in this step, which this
+        // Undo removes too. AQU-2541: unless someone else approved that one, so
+        // it stays: then it keeps the slot, and the old take waits beside it.
+        // (Without this the approved take stopped playing, and a Redo, which
+        // only takes the old one away again, left the line with nothing playing.)
+        const stays = d.replacedBy ? ctx.approvedByOthers?.(d.cellId, d.replacedBy) : null
+        if (d.wasSelected && d.replacedBy && playingNow === d.replacedBy && !stays) return DONE
         const back = playingNow === null ? null : liveOf(d.cellId, playingNow)
         if (playingNow === null || back) await ctx.select(d.cellId, d.slot, back)
         return DONE

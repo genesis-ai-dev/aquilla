@@ -54,9 +54,6 @@ async function run(sec: number): Promise<void> {
   await new Promise((r) => setTimeout(r, 70))
   await settle()
 }
-async function heard(name: string): Promise<void> {
-  for (let i = 0; i < 60 && heardQueueSources(name).length === 0; i++) await settle()
-}
 
 const TRACK = "trk-1"
 const id = (name: string) => `audio-${name}-1700000000-x.wav`

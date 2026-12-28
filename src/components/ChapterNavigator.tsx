@@ -451,13 +451,10 @@ function AudioProgressColumn({ audioRecorded, audioValidated, total }: {
 function ProgressSummary({ view, translated, textTranslated, validated, total, audioRecorded = 0, audioValidated = 0 }: MilestoneProgress & {
   view: MilestoneProgressView
 }) {
-  const withText = textTranslated ?? translated
   return (
     <>
       {view !== "audio" && (
-        // An old vote on a line with no text never reads as more validated
-        // than translated.
-        <TextProgressColumn translated={withText} validated={Math.min(validated, withText)} total={total} />
+        <TextProgressColumn translated={textTranslated ?? translated} validated={validated} total={total} />
       )}
       {view !== "text" && (
         <AudioProgressColumn audioRecorded={audioRecorded} audioValidated={audioValidated} total={total} />

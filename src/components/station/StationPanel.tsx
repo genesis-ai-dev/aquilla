@@ -489,7 +489,7 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
           level,
           // AQU-2664: and its evening out.
           evenTargetLufs: p.att.evenTargetLufs ?? null,
-          ...(isOpen && isPiece ? { pieceOf: pieceRoot, otherPieces } : {}),
+          ...(isOpen && isPiece ? { pieceOf: pieceRoot, otherPieces, ...(p.att.cardTs != null ? { cardTs: p.att.cardTs } : {}) } : {}),
           // AQU-2492 (review, Nov 9), finding 8: who had approved the take it replaces.
           approvedBy: p.att.validators ?? [],
           // AQU-2492 (review, round 2): and the stretch of its recording it plays.

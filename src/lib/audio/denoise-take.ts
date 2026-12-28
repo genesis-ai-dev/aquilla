@@ -270,7 +270,7 @@ export interface DenoiseSplitTakeArgs {
   projectId: string
   fileId: string
   cellId: string
-  /** The split take's live pieces, in clip order. They share one recording. */
+  /** The take's live pieces, in the order they play. */
   pieces: readonly AudioAttachmentOut[]
   author: string
   session: FrontierSession | null
@@ -285,7 +285,8 @@ export interface DenoiseSplitTakeArgs {
 
 /**
  * AQU-1767 (Sam, 2026-10-14): "Remove noise" on a SPLIT take — clean it and
- * keep the cuts. The recording all its pieces share is cleaned once, and the
+ * keep the cuts. The recording its pieces share is cleaned once (AQU-2266: each
+ * recording, when they are several: a LangQuest version's cards), and the
  * cleaned take is made of the same pieces: each keeps its window, its name and
  * where it sits on the timeline, on the take's own track. The first is the
  * cleaned take itself (a dn- id, so it reads as cleaned); every other piece is
@@ -297,19 +298,28 @@ export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<Deno
   const { projectId, fileId, cellId, pieces, author, targetLang } = args
   const [first] = pieces
   if (!first) throw new Error("Nothing to clean")
-  const { blob, durationMs, result, fullAudioId, dropUpload } = await cleanAndUpload({
-    projectId, fileId, cellId, sourceUrl: first.url, session: args.session,
-  })
+  // One at a time: a decoded recording is large.
+  const cleaned = new Map<string, Awaited<ReturnType<typeof cleanAndUpload>>>()
+  try {
+    for (const { url } of pieces) {
+      if (!cleaned.has(url)) cleaned.set(url, await cleanAndUpload({ projectId, fileId, cellId, sourceUrl: url, session: args.session }))
+    }
+  } catch (err) {
+    for (const c of cleaned.values()) c.dropUpload()
+    throw err
+  }
   const lane = targetLang ? { targetLang } : {}
+  const rootClip = cleaned.get(first.url)!
   const born = pieces.map((piece, i) => ({
     piece,
-    audioId: i === 0 ? fullAudioId : newPieceAudioId(cellId, fullAudioId),
+    clip: cleaned.get(piece.url)!,
+    audioId: i === 0 ? rootClip.fullAudioId : newPieceAudioId(cellId, rootClip.fullAudioId),
   }))
   const rootId = born[0].audioId
   const outs = new Map<string, AudioAttachmentOut>()
-  let attached = 0
+  const attached = new Set<string>()
   try {
-    for (const { piece, audioId } of born) {
+    for (const { piece, clip: { blob, durationMs, result }, audioId } of born) {
       const eventId = await emitCellAudioAttach({
         projectId, fileId, cellId, audioId,
         url: result.url,
@@ -327,7 +337,7 @@ export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<Deno
         ...lane,
         author,
       })
-      attached += 1
+      attached.add(result.url)
       // AQU-2494 (review, Nov 9): each cleaned piece keeps its own piece's
       // volume and fades, as a cleaned whole take keeps the take's. They came
       // back at the recorded volume with no fades.
@@ -372,14 +382,18 @@ export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<Deno
       injectOptimisticAudioAttachment(fileId, cellId, out, placeP ?? eventId)
     }
   } catch (emitErr) {
-    // Nothing of the cleaned take reached the outbox: drop the upload. Once a
-    // piece has, the clip is in use and stays.
-    if (attached === 0) dropUpload()
+    // A cleaned recording no piece reached the outbox with is dropped. Once a
+    // piece has, it is in use and stays.
+    for (const c of cleaned.values()) if (!attached.has(c.result.url)) c.dropUpload()
     throw emitErr
   }
   notifyAudioAttachmentsChanged(fileId)
-  void measureCleaned(blob, { projectId, fileId, cellId, author, ...(targetLang ? { targetLang } : {}) },
-    born.filter(({ audioId }) => outs.has(audioId)).map(({ piece, audioId }) => ({ audioId, trimStartMs: piece.trimStartMs, trimEndMs: piece.trimEndMs, out: outs.get(audioId)! })))
+  void (async () => {
+    for (const c of cleaned.values()) {
+      await measureCleaned(c.blob, { projectId, fileId, cellId, author, ...(targetLang ? { targetLang } : {}) },
+        born.filter((b) => b.clip === c && outs.has(b.audioId)).map(({ piece, audioId }) => ({ audioId, trimStartMs: piece.trimStartMs, trimEndMs: piece.trimEndMs, out: outs.get(audioId)! })))
+    }
+  })()
   if (args.history) {
     recordTakeAdded(
       "denoise",
@@ -393,5 +407,5 @@ export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<Deno
       { fileId },
     )
   }
-  return { audioId: rootId, url: result.url, durationMs }
+  return { audioId: rootId, url: rootClip.result.url, durationMs: rootClip.durationMs }
 }

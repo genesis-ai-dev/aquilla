@@ -57,6 +57,9 @@ export interface VersionPlacement {
   /** AQU-2493 (review, Nov 9): with `pieceOf`, the take's other live pieces,
    *  so Undo of the save knows they were there before it. */
   otherPieces?: readonly string[]
+  /** AQU-2266: with `pieceOf`, the LangQuest card's place in its version, so
+   *  the new piece plays in its turn before the next read says so. */
+  cardTs?: number
   /** Its volume and fades (AQU-2327), carried over to the new take.
    *  AQU-2668: and its volume line, on the NEW recording's clock (the
    *  caller carries it through the edits: `lineThroughEdits`). */
@@ -210,6 +213,7 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
             recordingsOffsetMs: p.recordingsOffsetMs,
             ...(p.label ? { label: p.label } : {}),
             ...(p.pieceOf ? { pieceOf: p.pieceOf } : {}),
+            ...(p.cardTs != null ? { cardTs: p.cardTs } : {}),
             ...(p.level?.gainDb != null ? { gainDb: p.level.gainDb } : {}),
             ...(p.level?.fadeInMs != null ? { fadeInMs: p.level.fadeInMs } : {}),
             ...(p.level?.fadeOutMs != null ? { fadeOutMs: p.level.fadeOutMs } : {}),

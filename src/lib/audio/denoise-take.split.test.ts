@@ -37,6 +37,7 @@ vi.mock("./bytes-cache", async () => ({
   audioCachePutBlob: vi.fn(async () => {}) }))
 
 import { denoiseSplitTake } from "./denoise-take"
+import { deleteCellAudio, fetchCellAudio, uploadCellAudio } from "./upload"
 import type { AudioAttachmentOut } from "@/lib/sync/cell-audio-read-types"
 
 const piece = (audioId: string, over: Partial<AudioAttachmentOut>): AudioAttachmentOut => ({
@@ -173,5 +174,37 @@ describe("denoiseSplitTake — each piece keeps its level and its AI-voice mark"
     expect(emitted.events.filter((e) => e.kind === "gain")).toHaveLength(0)
     for (const e of emitted.events.filter((x) => x.kind === "attach")) expect(e.input).not.toHaveProperty("voiceId")
     expect(painted.atts.map((a) => a.voiceId)).toEqual([null, null])
+  })
+})
+
+// AQU-2266: a LangQuest version's cards are each their own recording. Only the
+// first was cleaned, and every piece of the cleaned take played it.
+describe("denoiseSplitTake: a LangQuest version of several cards", () => {
+  const cards = ["lq-c1-t-a", "lq-c1-t-b"].map((id, i) => piece(id, {
+    url: `frontier-audio://${id}.wav`, slot: "recording", ...(i > 0 ? { pieceOf: "lq-c1-t-a" } : {}),
+  }))
+  const run = () => denoiseSplitTake({
+    projectId: "p", fileId: "f", cellId: "c1", author: "sam", session: { jwt: "j", username: "sam", createdAt: "" }, pieces: cards,
+  })
+
+  it("cleans each card, and each piece plays its own", async () => {
+    emitted.events = []
+    vi.mocked(uploadCellAudio).mockImplementation(async (a) => ({ audioId: a.audioId, ext: a.ext, url: `frontier-audio://${a.audioId}` }) as never)
+    vi.mocked(fetchCellAudio).mockClear()
+    const out = await run()
+    expect(vi.mocked(fetchCellAudio).mock.calls.map(([a]) => a.audioId)).toEqual(["lq-c1-t-a", "lq-c1-t-b"])
+    const [a, b] = emitted.events.filter((e) => e.kind === "attach").map((e) => e.input)
+    expect(a).toMatchObject({ audioId: out.audioId, url: out.url, referenceAudioId: "lq-c1-t-a" })
+    expect(b).toMatchObject({ pieceOf: out.audioId, referenceAudioId: "lq-c1-t-b" })
+    expect(b.url).not.toBe(a.url)
+  })
+
+  it("leaves nothing behind when a later card can't be read", async () => {
+    emitted.events = []
+    vi.mocked(deleteCellAudio).mockClear()
+    vi.mocked(fetchCellAudio).mockResolvedValueOnce(new Uint8Array([1])).mockRejectedValueOnce(new Error("offline"))
+    await expect(run()).rejects.toThrow("offline")
+    expect(emitted.events).toEqual([])
+    expect(deleteCellAudio).toHaveBeenCalledTimes(1)
   })
 })

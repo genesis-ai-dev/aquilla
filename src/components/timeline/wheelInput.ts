@@ -54,8 +54,12 @@ export const GESTURE_GAP_MS = 300
  * mouse notch; anything unsure is a trackpad.
  */
 export function looksLikeMouseNotch(e: WheelLike): boolean {
+  // Read deltaMode before any other delta: Firefox reports lines only to a page
+  // that asks for the mode first, and gives pixels to one that reads a delta
+  // before it.
+  const mode = e.deltaMode
   if (e.deltaZ) return false
-  if (e.deltaMode === DELTA_LINE || e.deltaMode === DELTA_PAGE) {
+  if (mode === DELTA_LINE || mode === DELTA_PAGE) {
     // Line or page counts come only from a stepped wheel.
     return e.deltaX !== 0 || e.deltaY !== 0
   }

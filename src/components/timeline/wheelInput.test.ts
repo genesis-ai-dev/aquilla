@@ -47,6 +47,20 @@ describe("looksLikeMouseNotch", () => {
   })
 })
 
+describe("reading order", () => {
+  it("asks for deltaMode before any delta, so Firefox reports lines", () => {
+    const read: string[] = []
+    const e = new Proxy(ev({ deltaY: 3, deltaMode: 1 }), {
+      get(target, key) {
+        read.push(String(key))
+        return Reflect.get(target, key)
+      },
+    })
+    expect(looksLikeMouseNotch(e)).toBe(true)
+    expect(read[0]).toBe("deltaMode")
+  })
+})
+
 describe("createWheelDeviceMemory", () => {
   it("keeps a trackpad gesture a trackpad even when a mid-gesture event looks like a notch", () => {
     const m = createWheelDeviceMemory(300)

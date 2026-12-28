@@ -29,13 +29,16 @@ import {
 // email-verification tokens are bearer credentials of the same kind and had
 // no reason to be the only ones kept in plaintext at rest.
 import { sha256Hex } from "../../../db/shared/api-credentials"
+import { enforceRateLimit, refundRateLimit } from "../../../db/shared/rate-limit"
 import { passwordResetReturnTo } from "../../../shared/password-reset-return-to"
 import {
   countRecentEvents,
   ipIdentifier,
   loginIdentifier,
+  LOGIN_GUESS_KIND,
   LOGIN_MAX_FAILURES_PER_IDENTIFIER,
   LOGIN_MAX_FAILURES_PER_IP,
+  LOGIN_MAX_GUESSES_IN_FLIGHT_PER_IP,
   PASSWORD_RESET_ATTEMPT_MAX_FAILURES,
   recordAuthEvent,
   REGISTER_MAX_PER_IP,
@@ -499,6 +502,30 @@ auth.post("/token", async (c) => {
       )
     }
 
+    // [Pen test] Auth & session (2026-12-28): the counts above are read here
+    // and the failure is written only after the password hash, so guesses sent
+    // together all saw the same count and were all compared. Charge the
+    // attempt first, in one atomic statement, and refund it on success (see
+    // LOGIN_GUESS_KIND). Fails open like the counts above: a limiter outage
+    // must not lock everyone out of signing in.
+    const guessCharges: string[] = []
+    const chargeGuess = async (ident: string, limit: number): Promise<boolean> => {
+      const decision = await enforceRateLimit(c.env.AQUILLA_PG, {
+        kind: LOGIN_GUESS_KIND,
+        identifier: ident,
+        limit,
+        failMode: "open",
+      })
+      if (!decision.degraded) guessCharges.push(ident)
+      return decision.allowed
+    }
+    if (!(await chargeGuess(ipIdent, LOGIN_MAX_GUESSES_IN_FLIGHT_PER_IP))) {
+      return c.json(
+        { error: "Too many login attempts. Please try again later." },
+        429,
+      )
+    }
+
     const jwtService = new JWTService(c.env)
     let user = await jwtService.getUserByUsername(username)
     if (!user) {
@@ -597,8 +624,9 @@ auth.post("/token", async (c) => {
     const accountIdent = `acct:${user.id}`
     if (
       !passwordAlreadyVerified &&
-      (await countRecentEvents(c.env.AQUILLA_PG, "login", accountIdent, { onlyFailures: true })) >=
-        LOGIN_MAX_FAILURES_PER_IDENTIFIER
+      ((await countRecentEvents(c.env.AQUILLA_PG, "login", accountIdent, { onlyFailures: true })) >=
+        LOGIN_MAX_FAILURES_PER_IDENTIFIER ||
+        !(await chargeGuess(accountIdent, LOGIN_MAX_FAILURES_PER_IDENTIFIER)))
     ) {
       return c.json({ error: "Too many login attempts. Please try again later." }, 429)
     }
@@ -649,6 +677,8 @@ auth.post("/token", async (c) => {
       recordAuthEvent(c.env.AQUILLA_PG, "login", identifier, true),
       recordAuthEvent(c.env.AQUILLA_PG, "login", ipIdent, true),
       logActivity(c.env.AQUILLA_PG, user.id, "login", "Signed in"),
+      // The password was right: this attempt was not a guess.
+      ...guessCharges.map((ident) => refundRateLimit(c.env.AQUILLA_PG, LOGIN_GUESS_KIND, ident)),
     ])
 
     const accessToken = await jwtService.createAccessToken(user.username, undefined, user.id, user.session_version ?? 0)

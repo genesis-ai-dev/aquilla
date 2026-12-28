@@ -39,6 +39,7 @@ import type { Concept } from "@/lib/terminology/types"
 import type { WordTiming } from "@/lib/codex-editor/types"
 import { firstActuallyVisibleIndex } from "@/lib/chapter-navigation"
 import { PENDING_CELL_SCROLL_MAX_ATTEMPTS } from "@/components/pending-cell-scroll"
+import { monotonicPeek } from "@/lib/sync/monotonic-clock"
 import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { applyCorrections } from "@/lib/audio/transcript-corrections"
 import { isHumanCorrected, NO_TRANSCRIPT_ROWS, stableTranscriptRows, type TranscriptRow } from "@/lib/transcript-cleanup/rows"
@@ -319,7 +320,7 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
 
   const cleanUp = useCallback(async (row: TranscriptRow, forceAsr: boolean) => {
     if (!session) return
-    const since = Date.now()
+    const since = monotonicPeek()
     setLive(row.cell.id, null)
     finish(row, await transcribeAndCleanUp({
       row,
@@ -368,7 +369,7 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
     if (!session) return
     const todo = workRows.filter((r) => !r.validated && !r.heard && !r.transcript)
     await runBatch(todo, async (row) => {
-      const since = Date.now()
+      const since = monotonicPeek()
       setLive(row.cell.id, null)
       // The worker moves to its next row as soon as this one has answered:
       // nothing below waits on a flush or a read.
@@ -450,7 +451,7 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
     const timings = row.cell.audioTimings?.[row.audioId] as WordTiming[] | undefined
     if (!attachment || !timings || timings.length === 0) return
     if (text === row.transcript && !row.aiCleaned) return
-    const since = Date.now()
+    const since = monotonicPeek()
     // On the row now; the save is queued behind it.
     setLive(row.cell.id, { transcript: text, aiCleaned: false })
     try {
@@ -486,7 +487,7 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
     // Empty at once, and kept empty until the read-back shows it: the row used
     // to wait on that read, and kept its words until a page refresh when the
     // read came back before the clear (reported 2026-11-18).
-    const since = Date.now()
+    const since = monotonicPeek()
     setLive(row.cell.id, { heard: null, transcript: "", aiCleaned: false })
     try {
       await clearTranscript({
@@ -511,7 +512,7 @@ export const TranscribeEditor = memo(forwardRef<TranscribeEditorHandle, Props>(f
     const attachment = row.cell.attachments?.[row.audioId]
     const timings = row.cell.audioTimings?.[row.audioId] as WordTiming[] | undefined
     if (!attachment || !timings || timings.length === 0) return
-    const since = Date.now()
+    const since = monotonicPeek()
     // On the row now, as a person's own text (no AI mark); the save is queued
     // behind it.
     setLive(row.cell.id, { transcript: text, aiCleaned: false })

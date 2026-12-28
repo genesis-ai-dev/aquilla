@@ -355,11 +355,6 @@ function deriveStatus(
 
 
 /**
- * Build one CellData from a (source row, target row) pair. Either may be
- * undefined — source-only cells produce a CellData with empty `translated`;
- * target-only cells produce one with empty `original`.
- */
-/**
  * Whether the approvals in `stats` make the line validated. When other people's
  * are unknown, the reader's own queued vote adds to what the row already says
  * instead of replacing it, provided both are about the same edit.
@@ -370,6 +365,11 @@ export function statsMeetThreshold(stats: CellAuditStats, target: CellRow | unde
     && target?.validated && target.eventId === stats.lastEditEventId)
 }
 
+/**
+ * Build one CellData from a (source row, target row) pair. Either may be
+ * undefined — source-only cells produce a CellData with empty `translated`;
+ * target-only cells produce one with empty `original`.
+ */
 export function buildCellData(
   cellId: string,
   source: CellRow | undefined,

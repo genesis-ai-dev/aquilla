@@ -1155,7 +1155,7 @@ export function TakesStrip({
                   </>
                 )}
               </span>
-              {!isPiece && !isCleaned && !isGenerated && (
+              {!isPiece && !isCleaned && (
                 <AppTooltip content={t("audio.takesStrip.removeNoiseTooltip")}>
                   <Button
                     type="button"

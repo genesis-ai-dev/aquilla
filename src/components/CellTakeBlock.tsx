@@ -112,8 +112,9 @@ export interface CellTakeBlockProps {
   /** A line above the take saying where it lives. Only a heard line's take
    *  needs one — the row's own audio is self-evident. */
   header?: React.ReactNode
-  /** Generated voice: no transcribe, no denoise, no correcting — it is not a
-   *  performance anybody recorded. */
+  /** Generated voice: no transcribe and no correcting — it is not a
+   *  performance anybody recorded. Its noise can be removed, as in the
+   *  Station: the cleaned take keeps its voice, place and level. */
   readOnlyTranscript?: boolean
   /**
    * Play this recording on the row's existing player. The cell highlight reads
@@ -699,7 +700,7 @@ function CellTakeBlockView({
               </Button>
             </AppTooltip>
           )}
-          {!readOnlyTranscript && !isSection && selectedAudioId && attachment && (
+          {!isSection && selectedAudioId && attachment && (
             <DenoiseButton
               projectId={project.id}
               fileId={owner.fileId}
@@ -710,7 +711,9 @@ function CellTakeBlockView({
               pieces={split ?? undefined}
               originalTake={originalTake}
               selectedUrl={attachment.url}
-              source={attachment}
+              // An AI voice whose slot isn't written down plays from the
+              // generated slot; the cleaned take must land in that one.
+              source={attachment.slot || !isGenerated ? attachment : { ...attachment, slot: GENERATED_VOICE_SLOT }}
               referenceAudioId={attachment.referenceAudioId ?? null}
               originalUrl={
                 attachment.referenceAudioId

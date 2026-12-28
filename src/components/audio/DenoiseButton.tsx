@@ -149,7 +149,8 @@ export function DenoiseButton(props: Props) {
           url: originalUrl,
           slot,
           mimeType: null,
-          voiceId: null,
+          // Cleaning kept the voice, so the original is the same voice's.
+          voiceId: source?.voiceId ?? null,
           referenceAudioId: null,
           durationMs: originalDurationMs,
           trimStartMs: null,
@@ -171,7 +172,7 @@ export function DenoiseButton(props: Props) {
     } finally {
       setReverting(false)
     }
-  }, [referenceAudioId, reverting, originalUrl, originalDurationMs, projectId, fileId, cellId, author, targetLang, split, originalTake, selectedAudioId, source?.slot])
+  }, [referenceAudioId, reverting, originalUrl, originalDurationMs, projectId, fileId, cellId, author, targetLang, split, originalTake, selectedAudioId, source?.slot, source?.voiceId])
 
   if (isDenoised) {
     return (

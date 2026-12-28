@@ -136,6 +136,27 @@ describe("DenoiseButton", () => {
     expect(notify).toHaveBeenCalledWith("f1")
   })
 
+  it("revert of a cleaned AI voice paints the original as that voice, in its own slot", async () => {
+    render(
+      <DenoiseButton
+        {...base}
+        selectedAudioId="dn-audio-c.webm"
+        selectedUrl="frontier-audio://dn-audio-c.webm"
+        referenceAudioId="audio-g.wav"
+        originalUrl="frontier-audio://audio-g.wav"
+        originalDurationMs={1500}
+        source={{ slot: "generatedVoice", voiceId: "v-ana" }}
+      />,
+    )
+    fireEvent.click(screen.getByText("Revert"))
+    await waitFor(() => expect(inject).toHaveBeenCalledTimes(1))
+    expect(inject).toHaveBeenCalledWith(
+      "f1", "c1",
+      expect.objectContaining({ audioId: "audio-g.wav", slot: "generatedVoice", voiceId: "v-ana" }),
+      expect.anything(),
+    )
+  })
+
   // AQU-2492 (review, Nov 9): going back to the original left no Undo step,
   // so ⌘Z after it undid something else.
   it("going back to the original is an Undo step: the cleaned take plays again", async () => {

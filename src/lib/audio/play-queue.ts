@@ -2959,6 +2959,53 @@ function progDropAhead(keepTails = false): void {
   if (!keepTails) progQuietSpare()
 }
 
+/** The card waited for, and since when its player has not moved. */
+let progCardWait: { entry: OverlayEntry; clipSec: number; sinceMs: number } | null = null
+
+/**
+ * AQU-2266: a LangQuest version's cards are one take said in turn, so each
+ * waits for the one before it to finish. One on a player started late, and on
+ * the clock alone the next came in over its end (and it was then cut). So the
+ * clock is put back by what that card still has to play, and everything after
+ * it moves with the clock: nothing adds up. Answers the programme second it
+ * is then. Not where one was laid over another, nor separate takes: those
+ * keep their own moments. A player stuck for the patience is not waited for.
+ */
+function progWaitForCard(atSec: number): number {
+  const slot = progCurrentSlot()
+  const cards = slot?.ownPieces
+  if (!cards || !progLayersMayPlay()) return atSec
+  const entryOf = (audioId: string) => overlayPool.find((e) => e.cellId === slot.cellId && e.audioId === audioId)
+  for (let i = 1; i < cards.length; i++) {
+    const before = cards[i - 1]
+    const startSec = slot.startSec + cards[i].atSec
+    if (startSec > atSec + MEMORY_LEAD_SEC + TIMER_SLACK_SEC) break
+    if (cards[i].atSec < before.atSec + (before.end - before.start) - SAME_MOMENT_SEC) continue
+    const next = entryOf(cards[i].audioId)
+    if (next && !next.memory?.voice.pending()) continue
+    const entry = entryOf(before.audioId)
+    const el = entry?.element
+    if (!entry || !el || el.paused || el.ended) continue
+    const clipSec = el.currentTime
+    const sec = startSec - (before.end - clipSec)
+    if (atSec - sec <= TIMER_SLACK_SEC) {
+      // It is over as the next comes in: it stops at its own end, not a beat on.
+      if (!entry.ringOut && startSec <= atSec + TIMER_SLACK_SEC) {
+        entry.layer = undefined
+        progRingOut(entry)
+      }
+      continue
+    }
+    if (progCardWait?.entry !== entry || progCardWait.clipSec !== clipSec) progCardWait = { entry, clipSec, sinceMs: performance.now() }
+    else if (performance.now() - progCardWait.sinceMs > HOLD_PATIENCE_MS) continue
+    if (progClock) progReanchorClock(sec)
+    // A silence held to the line's end is timed from here again.
+    if (progLead?.then === "hold" && !progLead.film) progHoldLine(slot, sec, progLead.explicit)
+    return sec
+  }
+  return atSec
+}
+
 /**
  * Make the pool's layers what the programme says at `atSec`: stop the ones
  * that are over (or were moved), keep the ones sounding, start the ones that
@@ -2966,6 +3013,7 @@ function progDropAhead(keepTails = false): void {
  */
 function progLayersSync(atSec: number): void {
   if (timingMode !== "audioFirst" || !programme || !activeContext || !Number.isFinite(atSec)) return
+  atSec = progWaitForCard(atSec)
   const playing = progLayersMayPlay()
   const due = new Map<string, ProgLayerRef>()
   for (const l of layersDueAt(progLayers, atSec, TIMER_SLACK_SEC)) due.set(layerKey(l), l)
@@ -3185,7 +3233,7 @@ function progAimLayerTimer(atSec: number): void {
     if (!progLayersMayPlay()) return
     // Trust the timer over a clock that has only just ticked; one far behind
     // (a stall) re-aims instead.
-    const live = progLiveSec()
+    const live = progWaitForCard(progLiveSec())
     if (fromMemory) {
       progScheduleMemoryLayers(live)
       progAimLayerTimer(live)
@@ -4482,7 +4530,7 @@ function progCheckBoundary(): void {
   if (!slot) return
   // AQU-2252: the layers first — fired, stopped or resumed against the live
   // clock — then this line's own boundaries.
-  const live = progLiveSec()
+  const live = progWaitForCard(progLiveSec())
   progLayersSync(live)
   // AQU-2501: a take from memory has no player to move the playhead: the
   // clock does, as often as a player's ticks would. (Finding 5: never over a

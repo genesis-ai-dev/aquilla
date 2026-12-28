@@ -2972,6 +2972,9 @@ function progDropAhead(keepTails = false): void {
 
 /** The card waited for, and since when its player has not moved. */
 let progCardWait: { entry: OverlayEntry; clipSec: number; sinceMs: number } | null = null
+/** Cards given up on. Waited for again, once the wait had moved to the next
+ *  card, a stuck one put the clock back and that card played over and over. */
+const progCardsGivenUp = new WeakSet<OverlayEntry>()
 
 /**
  * AQU-2266: a LangQuest version's cards are one take said in turn, so each
@@ -2996,7 +2999,7 @@ function progWaitForCard(atSec: number): number {
     if (next && !next.memory?.voice.pending()) continue
     const entry = entryOf(before.audioId)
     const el = entry?.element
-    if (!entry || !el || el.paused || el.ended) continue
+    if (!entry || !el || el.paused || el.ended || progCardsGivenUp.has(entry)) continue
     const clipSec = el.currentTime
     const sec = startSec - (before.end - clipSec)
     if (atSec - sec <= TIMER_SLACK_SEC) {
@@ -3008,7 +3011,10 @@ function progWaitForCard(atSec: number): number {
       continue
     }
     if (progCardWait?.entry !== entry || progCardWait.clipSec !== clipSec) progCardWait = { entry, clipSec, sinceMs: performance.now() }
-    else if (performance.now() - progCardWait.sinceMs > HOLD_PATIENCE_MS) continue
+    else if (performance.now() - progCardWait.sinceMs > HOLD_PATIENCE_MS) {
+      progCardsGivenUp.add(entry)
+      continue
+    }
     if (progClock) progReanchorClock(sec)
     // A silence held to the line's end is timed from here again.
     if (progLead?.then === "hold" && !progLead.film) progHoldLine(slot, sec, progLead.explicit)

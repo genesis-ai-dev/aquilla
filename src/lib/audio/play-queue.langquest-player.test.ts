@@ -109,6 +109,20 @@ it("a card waits for the one before it, late as that one started, and then plays
   }
 }, 15_000)
 
+it("a first card stuck for good is given up on once: the others play once each, then the next line", async () => {
+  lateBy.set("one", 1000)
+  // Late itself, so the wait moves on to it and off the stuck one.
+  lateBy.set("two", 0.25)
+  const version = lineOf("v", {
+    "lq-v-t-c": att("one", 900), "lq-v-t-b": att("two", 900, { pieceOf: "lq-v-t-c" }), "lq-v-t-a": att("three", 900, { pieceOf: "lq-v-t-c" }),
+  })
+  setQueueRate(1.5)
+  startQueue(ctx([version, lineOf("n", { "audio-n-1-a.webm": att("next", 900) })]), 0)
+  await vi.waitFor(() => { if (heard("next")?.until == null) throw new Error("next") }, { timeout: 20_000, interval: 20 })
+  for (const name of ["two", "three", "next"]) expect(Player.all.filter((a) => a.name === name && a.from != null)).toHaveLength(1)
+  expect(heard("two")!.from).toBeLessThan(heard("three")!.from)
+}, 25_000)
+
 it("separate takes laid over each other still sound together, at their own moments", async () => {
   lateBy.set("first", 0.25)
   // The second line's take pulled back over the end of the first's.

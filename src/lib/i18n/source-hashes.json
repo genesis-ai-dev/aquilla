@@ -37495,7 +37495,7 @@
     "agentDraftReview.approveCleanStopped": "a0f92817a3c52456",
     "workspace.offline.conflictToast": "9227b650e7e5ae39",
     "workspace.offline.conflictDismiss": "48845bff334a50a5",
-    "workspace.offline.conflictIndicatorTooltip": "e8007043210e5fde",
+    "workspace.offline.conflictIndicatorTooltip": "d1583b046bab159f",
     "workspace.offline.leaderStalledToast": "8e7081b5ee5b6ee4",
     "workspace.offline.leaderStalledRestart": "c46341d83cc54678",
     "workspace.offline.connectivityOnline": "0d21bd52022ca7f7",
@@ -43905,7 +43905,12 @@
     "org.offlineProjects.banner": "4add05e73d376eae",
     "org.offlineProjects.emptyTitle": "eff15277c91e6403",
     "org.offlineProjects.emptyDescription": "948ec7b0351218cc",
-    "org.offlineProjects.syncedAt": "9e1b70e3f4abbe8e"
+    "org.offlineProjects.syncedAt": "9e1b70e3f4abbe8e",
+    "workspace.offline.conflictToastCells": "bcc845f4d4363b70",
+    "workspace.offline.conflictToastCellsMore": "708b81f81d987b02",
+    "workspace.offline.conflictToastCellsUnnamed": "685e0d862279eea8",
+    "workspace.offline.conflictYourVersion": "f06cf159ad184289",
+    "workspace.offline.conflictOpenHistory": "d5e6f0ff5a12d636"
   },
   "zh-Hans": {
     "common.save": "1509f561f2416598",
@@ -85734,7 +85739,7 @@
     "workspace.outbox.staleRejected": "2aae8f9f2fd9635a",
     "workspace.offline.conflictToast": "9227b650e7e5ae39",
     "workspace.offline.conflictDismiss": "48845bff334a50a5",
-    "workspace.offline.conflictIndicatorTooltip": "e8007043210e5fde",
+    "workspace.offline.conflictIndicatorTooltip": "d1583b046bab159f",
     "workspace.offline.connectivityOnline": "0d21bd52022ca7f7",
     "workspace.offline.connectivityOffline": "a1794783aab72d20",
     "workspace.offline.connectivityTooltipOnline": "c320e199e297cdde",
@@ -92891,7 +92896,12 @@
     "org.offlineProjects.emptyDescription": "948ec7b0351218cc",
     "org.offlineProjects.syncedAt": "9e1b70e3f4abbe8e",
     "org.offlineProjects.storeErrorTitle": "234eeb31eeb7e8da",
-    "org.offlineProjects.storeErrorDescription": "5a6a2f3e9bab95a6"
+    "org.offlineProjects.storeErrorDescription": "5a6a2f3e9bab95a6",
+    "workspace.offline.conflictToastCells": "bcc845f4d4363b70",
+    "workspace.offline.conflictToastCellsMore": "708b81f81d987b02",
+    "workspace.offline.conflictToastCellsUnnamed": "685e0d862279eea8",
+    "workspace.offline.conflictYourVersion": "f06cf159ad184289",
+    "workspace.offline.conflictOpenHistory": "d5e6f0ff5a12d636"
   },
   "fr": {
     "common.save": "1509f561f2416598",
@@ -148611,7 +148621,7 @@
     "workspace.outbox.staleRejected": "2aae8f9f2fd9635a",
     "workspace.offline.conflictToast": "9227b650e7e5ae39",
     "workspace.offline.conflictDismiss": "48845bff334a50a5",
-    "workspace.offline.conflictIndicatorTooltip": "e8007043210e5fde",
+    "workspace.offline.conflictIndicatorTooltip": "d1583b046bab159f",
     "workspace.offline.leaderStalledToast": "8e7081b5ee5b6ee4",
     "workspace.offline.leaderStalledRestart": "c46341d83cc54678",
     "workspace.offline.slowBootToast": "df352451228dc5f9",
@@ -153831,7 +153841,12 @@
     "importExport.localFolder.syncErrors": "3d2cfbac802e1470",
     "importExport.localFolder.syncUpToDate": "ae6a447e811f0249",
     "importExport.localFolder.synced": "36aa6adc74b7bd52",
-    "importExport.localFolder.syncedImported": "4d4c2cac2ff67c3a"
+    "importExport.localFolder.syncedImported": "4d4c2cac2ff67c3a",
+    "workspace.offline.conflictToastCells": "bcc845f4d4363b70",
+    "workspace.offline.conflictToastCellsMore": "708b81f81d987b02",
+    "workspace.offline.conflictToastCellsUnnamed": "685e0d862279eea8",
+    "workspace.offline.conflictYourVersion": "f06cf159ad184289",
+    "workspace.offline.conflictOpenHistory": "d5e6f0ff5a12d636"
   },
   "ha": {
     "common.save": "1509f561f2416598",

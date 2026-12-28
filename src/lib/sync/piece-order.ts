@@ -24,7 +24,7 @@ export interface OrderablePiece {
 }
 
 const isCardPiece = (id: string, att: OrderablePiece | undefined): boolean =>
-  isCardAudioId(id) || isCardAudioId(att?.pieceOf) || isCardAudioId(att?.referenceAudioId)
+  att?.cardTs != null || isCardAudioId(id) || isCardAudioId(att?.pieceOf) || isCardAudioId(att?.referenceAudioId)
 
 /** Are these pieces of one take the cards of a LangQuest version, each on its own clock? */
 export function isCardTake(pieces: readonly (readonly [id: string, att: OrderablePiece | undefined])[]): boolean {

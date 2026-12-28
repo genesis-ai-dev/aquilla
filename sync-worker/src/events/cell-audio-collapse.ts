@@ -200,15 +200,31 @@ const groupKeyOf = (r: Pick<AudioRowRaw, 'cell_id' | 'audio_id' | 'piece_of'>): 
 const isCardRow = (r: Pick<AudioRowRaw, 'audio_id' | 'piece_of' | 'reference_audio_id'>): boolean =>
   isCardAudioId(r.audio_id) || isCardAudioId(r.piece_of) || isCardAudioId(r.reference_audio_id)
 
+/** Is it a card, or made from one: cleaned, re-voiced, then cleaned again? */
+function madeFromCard(rows: readonly AudioRowRaw[]): (r: AudioRowRaw) => boolean {
+  const byId = new Map(rows.map((r) => [`${r.cell_id}\u0000${r.audio_id}`, r]))
+  return (r) => {
+    const seen = new Set<AudioRowRaw>()
+    for (let at: AudioRowRaw | undefined = r; at && !seen.has(at);
+      at = at.reference_audio_id ? byId.get(`${at.cell_id}\u0000${at.reference_audio_id}`) : undefined) {
+      if (isCardRow(at)) return true
+      seen.add(at)
+    }
+    return false
+  }
+}
+
 /** The versions whose card order the live rows alone can't tell (their ids). */
 export function cardGroupsNeedingLineage(rows: readonly AudioRowRaw[]): string[] {
   const out = new Set<string>()
-  for (const r of rows) if (r.piece_of && isCardRow(r) && !isCardAudioId(r.audio_id)) out.add(r.piece_of)
+  const ofCard = madeFromCard(rows)
+  for (const r of rows) if (r.piece_of && !isCardAudioId(r.audio_id) && ofCard(r)) out.add(r.piece_of)
   return [...out]
 }
 
 /** Each live piece of a LangQuest version → when its CARD was stored. */
 function cardPlaces(rows: readonly AudioRowRaw[], lineage: readonly CardLineageRow[]): Map<AudioRowRaw, number> {
+  const ofCard = madeFromCard(rows)
   const groups = new Map<string, { live: AudioRowRaw[]; known: Map<string, CardLineageRow | AudioRowRaw>; card: boolean }>()
   for (const r of rows) {
     const key = groupKeyOf(r)
@@ -216,7 +232,7 @@ function cardPlaces(rows: readonly AudioRowRaw[], lineage: readonly CardLineageR
     if (!g) groups.set(key, (g = { live: [], known: new Map(), card: false }))
     g.live.push(r)
     g.known.set(r.audio_id, r)
-    g.card ||= isCardRow(r)
+    g.card ||= ofCard(r)
   }
   for (const r of lineage) groups.get(groupKeyOf(r))?.known.set(r.audio_id, r)
   const out = new Map<AudioRowRaw, number>()

@@ -65,6 +65,22 @@ describe("a LangQuest version's cards", () => {
     expect(await read()).toMatchObject({ order: [A, 'audio-cell-1-10-again.wav', C], selectedAudioId: A })
   })
 
+  it('a new version made from one made from the cards keeps their order, a trimmed head or not', async () => {
+    const { attach, read } = await setup()
+    const from = async (prefix: string, refs: string[], trimFirst: object) => {
+      const ids = refs.map((_, i) => `${prefix}-cell-1-${i}.wav`)
+      for (const [i, id] of ids.entries()) {
+        await attach(id, { referenceAudioId: refs[i], pieceOf: i === 0 ? undefined : ids[0], ...(i === 0 ? trimFirst : {}) })
+      }
+      return ids
+    }
+    const cleaned = await from('dn-audio', [A, B, C], { trimStartMs: 900 })
+    const voiced = await from('vc-1-audio', cleaned, { trimStartMs: 900 })
+    const { attachments } = await read()
+    expect(voiced.map((id) => typeof attachments[id].cardTs)).toEqual(['number', 'number', 'number'])
+    expect([...voiced].sort((a, b) => attachments[a].cardTs! - attachments[b].cardTs!)).toEqual(voiced)
+  })
+
   it('no other take carries a card\'s place', async () => {
     const { project, read } = await setup()
     await project('cell.audio.attach', { audioId: 'audio-cell-1-1-own.wav', url: 'frontier-audio://audio-cell-1-1-own.wav', slot: 'recording', durationMs: 5000 })

@@ -373,6 +373,7 @@ export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<Deno
         recordingsOffsetMs: piece.recordingsOffsetMs ?? null,
         ...(piece.label ? { label: piece.label } : {}),
         ...(audioId !== rootId ? { pieceOf: rootId } : {}),
+        ...(piece.cardTs != null ? { cardTs: piece.cardTs } : {}),
         ...(level.gainDb != null ? { gainDb: level.gainDb } : {}),
         ...(level.fadeInMs != null ? { fadeInMs: level.fadeInMs } : {}),
         ...(level.fadeOutMs != null ? { fadeOutMs: level.fadeOutMs } : {}),

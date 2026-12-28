@@ -22,7 +22,10 @@ import type { FrontierSession } from "@/lib/frontier/types"
 import type { Voice } from "@/lib/parsers/types"
 import { GENERATED_VOICE_SLOT, RECORDING_SLOT } from "@/lib/timeline/track-slots"
 import { pieceGroupOf, slotSelections, type AudioAttachmentOut } from "@/lib/sync/cell-audio-read-types"
-import { emitCellAudioAttach, emitCellAudioEven, emitCellAudioGain } from "@/lib/sync/events-emit"
+import { inTakeOrder, isCardTake } from "@/lib/sync/piece-order"
+import {
+  afterCellAudioAttach, cellAudioAttachEvent, emitCellAudioAttach, emitCellAudioEven, emitCellAudioGain, enqueueEvents,
+} from "@/lib/sync/events-emit"
 import { playingInSlot, recordTakeAdded } from "@/lib/history/take-steps"
 import { probeDurationMsSafe } from "@/lib/import"
 import { injectOptimisticAudioAttachment, notifyAudioAttachmentsChanged } from "./audio-attachments-bus"
@@ -31,7 +34,7 @@ import { audioCachePutBlob } from "./bytes-cache"
 import { audioSyncTokenFetcherForSession } from "./sync-token-fetcher"
 import { setTtsStatus, ttsStatusKey } from "./tts"
 import { SIGN_IN_TO_CHANGE_VOICE } from "./tts-engine-error"
-import { fetchCellAudio, audioIdSeededWith, parseFrontierAudioUrl } from "./upload"
+import { deleteCellAudio, fetchCellAudio, audioIdSeededWith, parseFrontierAudioUrl } from "./upload"
 import { newPieceAudioId } from "./cut-take"
 import { convertToLibraryVoice, type ConvertToLibraryVoiceResult } from "./voice-clone"
 import { convertElevenLabsSpeech } from "@/lib/sync/elevenlabs"
@@ -262,6 +265,42 @@ export interface ChangeVoiceResult {
   url: string
 }
 
+/** A recording re-voiced and stored, not on the line yet. */
+interface Converted {
+  conv: ConvertToLibraryVoiceResult
+  mimeType: string
+  durationMs: number | undefined
+  objectName: string
+}
+
+/** One piece of the new take (all of it, for a take that is not cut). */
+interface NewPart {
+  /** The piece it takes its volume, fades and evening out from. */
+  from: CodexCellAttachment
+  made: Converted
+  referenceAudioId: string
+  label: string | undefined
+  trimStartMs: number | null | undefined
+  trimEndMs: number | null | undefined
+  place: ReturnType<typeof keptTakePlace>
+}
+
+/**
+ * `originalTakeId` for a card: a re-voiced version's later pieces have ids of
+ * their own, so a conversion is told by the recording it plays.
+ */
+function originalCardId(attachments: CellData["attachments"], audioId: string): string {
+  let current = audioId
+  for (let hops = 0; hops < 32; hops++) {
+    const att = attachments?.[current]
+    const parent = att?.referenceAudioId
+    if (!parent || !isVoiceChangedAudioId(parseFrontierAudioUrl(att.url)?.audioId ?? "")) break
+    if (!attachments?.[parent] || attachments[parent].isDeleted) break
+    current = parent
+  }
+  return current
+}
+
 /** Convert, attach and select. Throws on failure; see `changeCellVoice`. */
 export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeVoiceResult> {
   const { projectId, cell, voice, session, author } = args
@@ -275,76 +314,118 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
 
   const sourceAudioId = originalTakeId(cell.attachments, take.audioId)
   const label = args.label ?? changeVoiceLabel(cell.attachments?.[sourceAudioId]?.label, voice.name)
-  // AQU-2499 (review, Nov 9): the worker reads the stored recording by name,
-  // and a take can play another take's recording (a piece of a cut take, a
-  // later line of a range uploaded as one file, a Station version used on
-  // several lines), so send the object its url names, as Remove noise does.
-  // The new take still links back to the take itself.
-  const stored = parseFrontierAudioUrl(cell.attachments?.[sourceAudioId]?.url ?? "")
-  const storedAudioId = stored ? `${stored.audioId}.${stored.ext}` : sourceAudioId
   const getSyncToken = audioSyncTokenFetcherForSession(session)
-  let conv: ConvertToLibraryVoiceResult
-  if (voice.libraryVoiceId || !elevenLabs) {
-    conv = await convertToLibraryVoice({
-      projectId,
-      fileId: cell.fileId,
-      cellId: cell.id,
-      libraryVoiceId: voice.libraryVoiceId ?? "",
-      sourceAudioId: storedAudioId,
-      getSyncToken,
-    })
-  } else {
-    // ElevenLabs speech-to-speech: the worker stores the mp3 under the same
-    // vc-<fingerprint>-audio-<cellId>-… naming, keyed on the ElevenLabs voice.
-    conv = await convertElevenLabsSpeech({
-      projectId,
-      fileId: cell.fileId,
-      cellId: cell.id,
-      voiceId: elevenLabs.voiceId,
-      sourceAudioId: storedAudioId,
-      modelId: ELEVENLABS_STS_MODEL,
-      voiceSettings: elevenLabsSettingsOf(voice),
-    }, getSyncToken)
+  /** Re-voice the whole recording take `audioId` plays, and keep a copy here. */
+  const convert = async (audioId: string): Promise<Converted> => {
+    // AQU-2499 (review, Nov 9): the worker reads the stored recording by name,
+    // and a take can play another take's recording (a piece of a cut take, a
+    // later line of a range uploaded as one file, a Station version used on
+    // several lines), so send the object its url names, as Remove noise does.
+    // The new take still links back to the take itself.
+    const stored = parseFrontierAudioUrl(cell.attachments?.[audioId]?.url ?? "")
+    const storedAudioId = stored ? `${stored.audioId}.${stored.ext}` : audioId
+    let conv: ConvertToLibraryVoiceResult
+    if (voice.libraryVoiceId || !elevenLabs) {
+      conv = await convertToLibraryVoice({
+        projectId,
+        fileId: cell.fileId,
+        cellId: cell.id,
+        libraryVoiceId: voice.libraryVoiceId ?? "",
+        sourceAudioId: storedAudioId,
+        getSyncToken,
+      })
+    } else {
+      // ElevenLabs speech-to-speech: the worker stores the mp3 under the same
+      // vc-<fingerprint>-audio-<cellId>-… naming, keyed on the ElevenLabs voice.
+      conv = await convertElevenLabsSpeech({
+        projectId,
+        fileId: cell.fileId,
+        cellId: cell.id,
+        voiceId: elevenLabs.voiceId,
+        sourceAudioId: storedAudioId,
+        modelId: ELEVENLABS_STS_MODEL,
+        voiceSettings: elevenLabsSettingsOf(voice),
+      }, getSyncToken)
+    }
+    const mimeType = conv.ext === "mp3" ? "audio/mpeg" : "audio/wav"
+    try {
+      const bytes = await fetchCellAudio({ projectId, fileId: cell.fileId, audioId: conv.audioId, ext: conv.ext, getSyncToken })
+      const blob = new Blob([bytes as BlobPart], { type: mimeType })
+      void audioCachePutBlob(conv.audioId, conv.ext, blob)
+      return { conv, mimeType, durationMs: await probeDurationMsSafe(blob), objectName: `${conv.audioId}.${conv.ext}` }
+    } catch (err) {
+      if (cards) drop(conv)
+      throw err
+    }
   }
-  const mimeType = conv.ext === "mp3" ? "audio/mpeg" : "audio/wav"
-
-  const bytes = await fetchCellAudio({ projectId, fileId: cell.fileId, audioId: conv.audioId, ext: conv.ext, getSyncToken })
-  const blob = new Blob([bytes as BlobPart], { type: mimeType })
-  void audioCachePutBlob(conv.audioId, conv.ext, blob)
-  const durationMs = await probeDurationMsSafe(blob)
-  const objectName = `${conv.audioId}.${conv.ext}`
+  const drop = (conv: ConvertToLibraryVoiceResult) =>
+    void deleteCellAudio({ projectId, fileId: cell.fileId, audioId: conv.audioId, ext: conv.ext, getSyncToken })
 
   // AQU-2274: the new voice is the take's own recording re-voiced, so it
   // keeps what was done to the take, as Remove noise does: its kept part, its
   // volume, fades and evening out, and — a cut take — its pieces, each with
   // its own (a deleted piece stays deleted). It came back as the whole raw
   // recording at full volume, with every piece of a cut take joined.
-  //
-  // Only what plays the recording that was converted keeps its window: a
-  // piece the Station saved over has a recording of its own, whose windows
-  // mean nothing in this one (review). A take mixing recordings comes back
-  // whole, as before.
-  const converted = cell.attachments?.[sourceAudioId]?.url
   const group = pieceGroupOf(take.attachment, take.audioId)
-  const livePieces = Object.entries(cell.attachments ?? {})
-    .filter(([id, a]) => !a.isDeleted && (a.slot ?? take.slot) === take.slot && pieceGroupOf(a, id) === group)
-    .sort(([, a], [, b]) => (a.trimStartMs ?? 0) - (b.trimStartMs ?? 0))
-  const oneRecording = livePieces.every(([, a]) => a.url === converted)
-  const parts: Array<readonly [string, CodexCellAttachment]> =
-    livePieces.length > 1 && oneRecording ? livePieces : [[take.audioId, take.attachment]]
-  const keepsWindow = take.attachment.url === converted
+  const livePieces = inTakeOrder(Object.entries(cell.attachments ?? {})
+    .filter(([id, a]) => !a.isDeleted && (a.slot ?? take.slot) === take.slot && pieceGroupOf(a, id) === group))
+  // AQU-2266: a LangQuest version's cards are each their own recording, so
+  // each is re-voiced, one at a time, before anything of the new take is
+  // stored: a card that fails leaves the line as it was.
+  const cards = isCardTake(livePieces)
+  const parts: NewPart[] = []
+  if (cards) {
+    const done = new Map<string, Converted>()
+    try {
+      for (const [id, from] of livePieces) {
+        const originalId = originalCardId(cell.attachments, id)
+        const original = cell.attachments![originalId]
+        const made = done.get(original.url) ?? await convert(originalId)
+        done.set(original.url, made)
+        parts.push({
+          from, made, referenceAudioId: originalId,
+          label: pieceVoiceLabel(original.label, args.label, voice.name),
+          trimStartMs: from.trimStartMs, trimEndMs: from.trimEndMs,
+          place: keptTakePlace(from),
+        })
+      }
+    } catch (err) {
+      for (const { conv } of done.values()) drop(conv)
+      throw err
+    }
+  } else {
+    const made = await convert(sourceAudioId)
+    // Only what plays the recording that was converted keeps its window: a
+    // piece the Station saved over has a recording of its own, whose windows
+    // mean nothing in this one (review). A take mixing recordings comes back
+    // whole, as before.
+    const converted = cell.attachments?.[sourceAudioId]?.url
+    const cut = livePieces.length > 1 && livePieces.every(([, a]) => a.url === converted)
+    const keepsWindow = cut || take.attachment.url === converted
+    for (const [fromId, from] of cut ? livePieces : [[take.audioId, take.attachment] as const]) {
+      parts.push({
+        from, made,
+        // A whole take names the original it was converted from; a piece, its own.
+        referenceAudioId: cut ? fromId : sourceAudioId,
+        // A piece keeps its number: "Take 1 → Hearth · 2", as a cut names it.
+        label: cut ? pieceVoiceLabel(from.label, args.label, voice.name) : label,
+        trimStartMs: keepsWindow ? from.trimStartMs : null,
+        trimEndMs: keepsWindow ? from.trimEndMs : null,
+        // AQU-2491 (review, Nov 9): the take's own recording, re-voiced sample
+        // for sample, so it keeps that take's place in both timings: the place
+        // of the take picked, else of the original it was converted from. With
+        // neither it reads the line's, as they do.
+        place: keptTakePlace(from) ?? (cut ? null : keptTakePlace(cell.attachments?.[sourceAudioId])),
+      })
+    }
+  }
+
+  const rootId = parts[0].made.objectName
   const lane = args.targetLang ? { targetLang: args.targetLang } : {}
-  const ids: string[] = []
-  for (const [i, [fromId, from]] of parts.entries()) {
-    const cut = parts.length > 1
-    const audioId = i === 0 ? objectName : newPieceAudioId(cell.id, objectName)
-    // A whole take names the original it was converted from; a piece, its own.
-    const referenceAudioId = cut ? fromId : sourceAudioId
-    // A piece keeps its number: "Take 1 → Hearth · 2", as a cut names it.
-    const partLabel = cut ? pieceVoiceLabel(from.label, args.label, voice.name) : label
-    const trimStartMs = cut || keepsWindow ? from.trimStartMs : null
-    const trimEndMs = cut || keepsWindow ? from.trimEndMs : null
-    const attachEventId = await emitCellAudioAttach({
+  const born = parts.map((part, i) => {
+    const audioId = i === 0 ? rootId : newPieceAudioId(cell.id, rootId)
+    const { made: { conv, mimeType, durationMs } } = part
+    const attach = {
       projectId,
       fileId: cell.fileId,
       cellId: cell.id,
@@ -355,20 +436,32 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
       voiceId: voice.id,
       // AQU-2698: the model that changed the voice (ElevenLabs only).
       ...(elevenLabs && !voice.libraryVoiceId ? { voiceModel: ELEVENLABS_STS_MODEL } : {}),
-      referenceAudioId,
+      referenceAudioId: part.referenceAudioId,
       ...(durationMs != null ? { durationMs } : {}),
-      ...(partLabel ? { label: partLabel } : {}),
-      ...(trimStartMs != null ? { trimStartMs } : {}),
-      ...(trimEndMs != null ? { trimEndMs } : {}),
-      ...(i > 0 ? { pieceOf: objectName } : {}),
+      ...(part.label ? { label: part.label } : {}),
+      ...(part.trimStartMs != null ? { trimStartMs: part.trimStartMs } : {}),
+      ...(part.trimEndMs != null ? { trimEndMs: part.trimEndMs } : {}),
+      ...(i > 0 ? { pieceOf: rootId } : {}),
       ...lane,
       author,
-    })
-    // AQU-2491 (review, Nov 9): the take's own recording, re-voiced sample for
-    // sample, so it keeps that take's place in both timings: the place of the
-    // take picked, else of the original it was converted from. With neither it
-    // reads the line's, as they do.
-    const place = keptTakePlace(from) ?? (cut ? null : keptTakePlace(cell.attachments?.[sourceAudioId]))
+    }
+    return { part, audioId, attach }
+  })
+  // The cards are stored together or not at all, a moment apart, in order.
+  let stored: string[] | null = null
+  if (cards) {
+    const at = Date.now()
+    try {
+      stored = (await enqueueEvents(born.map(({ attach }, i) => cellAudioAttachEvent({ ...attach, clientTs: at + i })))).map((e) => e.eventId)
+    } catch (err) {
+      for (const made of new Set(parts.map((p) => p.made))) drop(made.conv)
+      throw err
+    }
+    for (const { attach } of born) afterCellAudioAttach(attach)
+  }
+  for (const [i, { part, audioId, attach }] of born.entries()) {
+    const { from, place } = part
+    const attachEventId = stored?.[i] ?? await emitCellAudioAttach(attach)
     const placeEventId = await placeNewTake({ projectId, fileId: cell.fileId, cellId: cell.id, audioId, place, ...lane, author })
     const level = { gainDb: from.gainDb ?? null, fadeInMs: from.fadeInMs ?? null, fadeOutMs: from.fadeOutMs ?? null }
     if (level.gainDb != null || level.fadeInMs != null || level.fadeOutMs != null) {
@@ -379,17 +472,18 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
     }
     const out: AudioAttachmentOut = {
       audioId,
-      url: conv.url,
+      url: attach.url,
       slot: take.slot,
-      mimeType,
+      mimeType: attach.mimeType,
       voiceId: voice.id,
       ...(elevenLabs && !voice.libraryVoiceId ? { voiceModel: ELEVENLABS_STS_MODEL } : {}),
-      referenceAudioId,
-      durationMs: durationMs ?? null,
-      label: partLabel ?? null,
-      trimStartMs: trimStartMs ?? null,
-      trimEndMs: trimEndMs ?? null,
-      ...(i > 0 ? { pieceOf: objectName } : {}),
+      referenceAudioId: part.referenceAudioId,
+      durationMs: part.made.durationMs ?? null,
+      label: part.label ?? null,
+      trimStartMs: part.trimStartMs ?? null,
+      trimEndMs: part.trimEndMs ?? null,
+      ...(i > 0 ? { pieceOf: rootId } : {}),
+      ...(from.cardTs != null ? { cardTs: from.cardTs } : {}),
       ...placedFields(place, placeEventId),
       ...(level.gainDb != null ? { gainDb: level.gainDb } : {}),
       ...(level.fadeInMs != null ? { fadeInMs: level.fadeInMs } : {}),
@@ -399,20 +493,19 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
     // A piece rides its take's selection, as a cut's new piece does.
     if (i > 0) injectOptimisticAudioAttachment(cell.fileId, cell.id, out, placeEventId ?? attachEventId, { claimSelection: false })
     else injectOptimisticAudioAttachment(cell.fileId, cell.id, out, placeEventId ?? attachEventId)
-    ids.push(audioId)
   }
   notifyAudioAttachmentsChanged(cell.fileId)
   if (args.recordStep) {
     recordTakeAdded(
       "changeVoice",
       {
-        cellId: cell.id, audioId: objectName, slot: take.slot, selectedBefore: playingInSlot(cell, take.slot),
-        ...(ids.length > 1 ? { pieces: ids.slice(1) } : {}),
+        cellId: cell.id, audioId: rootId, slot: take.slot, selectedBefore: playingInSlot(cell, take.slot),
+        ...(born.length > 1 ? { pieces: born.slice(1).map((b) => b.audioId) } : {}),
       },
       { fileId: cell.fileId },
     )
   }
-  return { audioId: objectName, url: conv.url }
+  return { audioId: rootId, url: parts[0].made.conv.url }
 }
 
 /**

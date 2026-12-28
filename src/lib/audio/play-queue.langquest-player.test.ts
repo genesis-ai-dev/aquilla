@@ -31,7 +31,9 @@ class Player {
   onloadedmetadata: (() => void) | null = null
   oncanplay = null
   readonly name: string
-  constructor(public src: string) {
+  src: string
+  constructor(src: string) {
+    this.src = src
     this.name = nameOf(src)
     Player.all.push(this)
     queueMicrotask(() => this.onloadedmetadata?.())

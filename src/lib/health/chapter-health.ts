@@ -170,6 +170,9 @@ export function createChapterHealthBuilder(): ChapterHealthBuilder {
 
       const result = chapters.map((source, chapterIndex) => {
         const audio = audioCounts?.[chapterIndex]
+        // Beside an audio figure the text figure counts text alone, as the
+        // chapter picker's does: a recording is not translated text.
+        const translated = audio && progressView !== "audio" ? audio.textTranslated : source.translated
         const prevChapter = chaptersByKey.get(source.key)
         if (!prevChapter) membershipChanged = true
         const cells: CellEntry[] = []
@@ -232,7 +235,7 @@ export function createChapterHealthBuilder(): ChapterHealthBuilder {
         const reusable = prevChapter
           && !cellsChanged
           && prevChapter.chapter.label === source.label
-          && prevChapter.chapter.translated === source.translated
+          && prevChapter.chapter.translated === translated
           && prevChapter.chapter.validated === source.validated
           && prevChapter.chapter.total === source.total
           // AQU-2112: a take validated in this chapter, or the file crossing
@@ -246,7 +249,7 @@ export function createChapterHealthBuilder(): ChapterHealthBuilder {
           : {
               key: source.key,
               label: source.label,
-              translated: source.translated,
+              translated,
               validated: source.validated,
               total: source.total,
               // Spread, not written as undefined: a text-only file's chapter

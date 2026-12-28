@@ -1867,7 +1867,9 @@ async function resolveLineSrc(
       projectId: ctx.projectId, fileId: cell.fileId, audioId, ext,
       getSyncToken: audioSyncTokenFetcherForSession(ctx.session),
     }))
-    return pcm.subarray(Math.round(part.startSec * TARGET_RATE), part.endSec == null ? undefined : Math.round(part.endSec * TARGET_RATE))
+    // To its stated length: a cleaned card's file runs on a little in silence.
+    const endSec = part.lenSec > 0 ? part.startSec + part.lenSec : part.endSec
+    return pcm.subarray(Math.round(part.startSec * TARGET_RATE), endSec == null ? undefined : Math.round(endSec * TARGET_RATE))
   }))
   const heard = got.flatMap((g) => (g.status === "fulfilled" ? [g.value] : []))
   if (heard.length === 0) return own()

@@ -509,7 +509,11 @@ function placeTake(cell: CellData, untimed: boolean, floorSec: number, slot?: st
     // take lasts to whichever of them ends last.
     splitSpanMs = (reach - splitLeadSec) * 1000
   }
-  const effMs = split ? splitSpanMs : effectiveAttachmentDurationMs(att)
+  // AQU-2266: a LangQuest version with a card of unknown length is not as long
+  // as its first card. On a line with no times it counts as unmeasured, so the
+  // file plays line by line, every card heard (`playedProgramme`).
+  const unmeasured = untimed && !split && refs.some((p) => p.url !== refs[0].url)
+  const effMs = split ? splitSpanMs : unmeasured ? null : effectiveAttachmentDurationMs(att)
   const trimStartSec = split ? 0 : trimStartSecOf(att)
   const window: Window | null = target && effMs != null ? { start: trimStartSec, end: trimStartSec + effMs / 1000 } : null
   // AQU-2204: a pause someone left before the take stays inside its line.

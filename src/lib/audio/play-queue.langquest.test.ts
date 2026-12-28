@@ -157,6 +157,20 @@ describe("following the recordings, a LangQuest version", () => {
     vi.restoreAllMocks()
   })
 
+  it("plays every card when one of the version's own cards has no known length", async () => {
+    const clips: Blob[] = []
+    vi.spyOn(URL, "createObjectURL").mockImplementation((b) => `blob:test/${clips.push(b as Blob)}`)
+    const [version, next] = book()
+    const second = Object.keys(version.attachments!)[1]
+    const unmeasured = { ...version, attachments: { ...version.attachments, [second]: { ...version.attachments![second], durationMs: undefined } } } as CellData
+    // The first card's file runs on past its stated length, as a cleaned one does.
+    lengths.set("zz", 1.3)
+    startQueue(ctx([unmeasured, next]), 0)
+    await vi.waitFor(() => expect(clips).toHaveLength(1))
+    expect((clips[0].size - 44) / 2 / 48_000).toBeCloseTo(4.5, 1)
+    vi.restoreAllMocks()
+  })
+
   it("tells the word highlight where the version is, on the version's own clock", async () => {
     const [version, next] = book()
     // The version second: the programme's clock is 2 s ahead of its own.

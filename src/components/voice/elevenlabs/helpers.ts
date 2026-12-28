@@ -3,6 +3,7 @@
 import { isVoiceChangedAudioId, originalTakeId } from "@/lib/audio/change-voice"
 import type { CellData } from "@/hooks/useCells"
 import type { ElevenLabsVoiceCategory } from "@/lib/sync/elevenlabs"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 export const ELEVENLABS_CATEGORY_LABEL_KEYS = {
   premade: "audio.elevenLabs.categoryPremade",
@@ -41,5 +42,5 @@ export function linesWithTakes(cells: readonly CellData[]): { cell: CellData; au
 export function lineSnippet(cell: Pick<CellData, "cellLabel" | "original" | "translated" | "id">): string {
   const raw = (cell.translated || cell.original || cell.cellLabel || "").trim()
   if (!raw) return cell.cellLabel || cell.id
-  return raw.length > 56 ? `${raw.slice(0, 56)}…` : raw
+  return raw.length > 56 ? `${sliceGraphemes(raw, 56)}…` : raw
 }

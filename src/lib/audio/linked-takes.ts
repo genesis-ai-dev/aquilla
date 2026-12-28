@@ -205,7 +205,7 @@ export function primaryAudioHome(
 // ---------------------------------------------------------------------------
 
 /** One subtitle's translation, trimmed, or null when there is nothing to say. */
-function saidText(cell: CellData): string | null {
+function saidText(cell: Pick<CellData, "translated">): string | null {
   const t = cell.translated?.trim()
   return t ? t : null
 }
@@ -219,13 +219,13 @@ function saidText(cell: CellData): string | null {
  * the rule would let what a person reads and what the machine says drift apart,
  * which is the whole failure this function exists to prevent.
  */
-export function joinCueText(
+export function joinCueText<C extends Pick<CellData, "translated" | "startTime"> = CellData>(
   textIds: readonly string[],
-  subtitleById: ReadonlyMap<string, CellData>,
-): { text: string; linked: readonly CellData[] } {
+  subtitleById: ReadonlyMap<string, C>,
+): { text: string; linked: readonly C[] } {
   const linked = textIds
     .map((id) => subtitleById.get(id))
-    .filter((c): c is CellData => Boolean(c))
+    .filter((c): c is C => Boolean(c))
     .sort((a, b) => (a.startTime ?? 0) - (b.startTime ?? 0))
   return {
     text: linked.map(saidText).filter((t): t is string => Boolean(t)).join(" "),

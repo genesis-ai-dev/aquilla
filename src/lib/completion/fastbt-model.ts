@@ -21,7 +21,7 @@ async function fit({ pairs, seeds }: FastBtCorpus, excludeId: string) {
   if (!active.some(s => s.weight > 0)) return null
   const decoder = await createDecoder([], active)
   return {
-    translate: (text: string) => decoder.decode(text),
+    translate: (text: string) => decoder.decode(text, { topLogprobs: 5 }),
     dispose: () => decoder.dispose(),
     review: undefined,
   }
@@ -29,6 +29,12 @@ async function fit({ pairs, seeds }: FastBtCorpus, excludeId: string) {
 
 type Model = Pick<Backtranslator, "translate" | "dispose"> &
   Partial<Pick<Backtranslator, "review">>
+
+// Wordings use half-open token ranges. The review API also supplies
+// discontinuous positions, so keep token indices for both kinds of match.
+function positions(start: number, end: number) {
+  return Array.from({ length: end - start }, (_, i) => start + i)
+}
 
 function read(model: Model, text: string, review: boolean): FastBtReading | null {
   const raw = model.translate(text)
@@ -39,22 +45,33 @@ function read(model: Model, text: string, review: boolean): FastBtReading | null
   if (tokenize(raw.text).join(" ") === tokenize(text).join(" ")) return null
 
   const result = review ? model.review?.(raw) : undefined
-  const words = result ? raw.spans.map(span => {
-    // The distribution also includes overlapping phrases. Only present
-    // options for the exact same input here. Phrases have their own list.
-    const options = span.distribution?.options ?? []
-    const selected = options.find(option => option.selected)?.gloss ?? span.gloss
-    const alternatives = options.filter(option =>
-      !option.selected && !option.partial && option.gloss !== selected &&
-      option.tgtStart === span.tgtStart && option.tgtEnd === span.tgtEnd &&
-      option.kind !== "Unseen" && option.kind !== "FunctionDrop",
-    ).map(option => option.gloss)
-    return { input: span.tgtText, selected, alternatives: [...new Set(alternatives)] }
-  }) : []
+  const words = review ? raw.spans.map(span => ({
+    input: span.tgtText,
+    positions: positions(span.tgtStart, span.tgtEnd),
+    selected: span.gloss,
+    // A 100% decision to abstain is not evidence for a translation.
+    support: span.kind === "Unseen" || span.kind === "FunctionDrop" || span.unresolved
+      ? null : span.distribution?.selectedProbability ?? null,
+    alternatives: (span.distribution?.options ?? [])
+      .filter(o => !o.selected && !o.partial && o.gloss.trim() &&
+        o.kind !== "Unseen" && o.kind !== "FunctionDrop")
+      .map(o => ({
+        positions: positions(o.tgtStart, o.tgtEnd),
+        output: o.gloss,
+        support: o.probability,
+      })),
+  })) : []
+  // The sentence shortlist can miss repeated occurrences. Keep the leading
+  // phrase readings for each set of anchors, including open patterns.
+  const phrases = result?.groups.flatMap(group => group.filter(({ unit }) =>
+    unit.positions.length > 1 || unit.output.words.length > 1,
+  ).slice(0, 3)).sort((a, b) => b.score - a.score)
   return {
     text: raw.text.trim(),
     words,
-    phrases: result?.shortlist.map(({ unit, state }) => ({
+    phrases: phrases?.map(({ unit, state, share }) => ({
+      positions: unit.positions,
+      support: share,
       input: unit.input.text,
       output: unit.output.text,
       pairedRows: unit.pairedRows,

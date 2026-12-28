@@ -83,12 +83,12 @@ export interface TtsProviderInfo {
   /** Whether the engine exposes named base voices. */
   hasNamedVoices: boolean
   /** A few words of value-prop for the engine card. */
-  blurb: string
+  blurbKey: MessageKey
   /** Short caveat shown under the blurb (key needed, performance, etc.). */
-  caveat?: string
+  caveatKey?: MessageKey
   /** Optional external info page; only set when a real page exists. */
   learnMoreUrl?: string
-  badge?: string
+  badgeKey?: MessageKey
   localModel?: "mms"
   requiresGeminiKey?: boolean
   /** BYOK engine whose key is the user's own, kept on this device (AQU-2299). */
@@ -102,8 +102,8 @@ export const TTS_PROVIDER_INFOS: readonly TtsProviderInfo[] = [
     shortTitle: "Inworld",
     tier: "cloud",
     hasNamedVoices: true,
-    badge: "Recommended",
-    blurb: "Hosted Inworld TTS 2 and Flash — multilingual, with Voice Design.",
+    badgeKey: "onboarding.checklist.aiProvider.recommendedBadge",
+    blurbKey: "audio.provider.inworldBlurb",
     hintKey: "audio.provider.inworldHint",
   },
   {
@@ -113,8 +113,8 @@ export const TTS_PROVIDER_INFOS: readonly TtsProviderInfo[] = [
     tier: "cloud",
     hasNamedVoices: true,
     requiresGeminiKey: true,
-    blurb: "Highest quality, promptable; many languages.",
-    caveat: "Needs your own Google AI key.",
+    blurbKey: "audio.provider.geminiBlurb",
+    caveatKey: "audio.provider.geminiCaveat",
     hintKey: "audio.provider.geminiHint",
   },
   {
@@ -124,9 +124,9 @@ export const TTS_PROVIDER_INFOS: readonly TtsProviderInfo[] = [
     tier: "cloud",
     hasNamedVoices: true,
     requiresElevenLabsKey: true,
-    badge: "Your key",
-    blurb: "Expressive multilingual voices, cloning and speech-to-speech.",
-    caveat: "Needs your own ElevenLabs API key.",
+    badgeKey: "audio.provider.yourKeyBadge",
+    blurbKey: "audio.provider.elevenLabsBlurb",
+    caveatKey: "audio.provider.elevenLabsCaveat",
     hintKey: "audio.provider.elevenLabsHint",
   },
   {
@@ -136,8 +136,8 @@ export const TTS_PROVIDER_INFOS: readonly TtsProviderInfo[] = [
     tier: "device",
     hasNamedVoices: true,
     localModel: "mms",
-    blurb: "Free, on-device; many languages.",
-    caveat: "One model per language; may affect performance.",
+    blurbKey: "audio.provider.mmsBlurb",
+    caveatKey: "audio.provider.mmsCaveat",
     hintKey: USE_SHERPA_MMS_MODELS
       ? "audio.provider.mmsHintSherpa"
       : HAS_HOSTED_MMS_MODELS

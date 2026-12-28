@@ -23,6 +23,7 @@ import type { PreparedImportFile } from "@/lib/import/import-service"
 import { decodeImportText } from "@/lib/import/ai-recipe"
 import { assertSourceUploadByteLength } from "@/lib/sync/source-upload"
 import { JsonKeyPickerPanel } from "./JsonKeyPickerPanel"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface JsonImportPanelProps {
   projectId: string
@@ -96,7 +97,7 @@ export function JsonImportPanel({
       setLeaves(found)
       setStep("keys")
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.failedToParseFile"))
+      setError(errorText(err, t("importExport.errors.failedToParseFile")))
     }
   }, [t])
 
@@ -129,7 +130,7 @@ export function JsonImportPanel({
       }
       await onImported(importedRefs.current)
     } catch (err) {
-      const message = err instanceof Error ? err.message : t("common.uploadFailed")
+      const message = errorText(err, t("common.uploadFailed"))
       setError(message)
       onCommitError?.(message)
       setStep("keys")

@@ -141,25 +141,32 @@ describe("the fold stops repeating what is featured", () => {
     expect(screen.queryByRole("radio", { name: /^WEBVTT/i })).not.toBeInTheDocument()
   })
 
-  it("leads with the sibling subtitle format and the metadata sheet", () => {
+  // COMEANDSEE batch 2 (D10, board 83 B): the sibling subtitle format is a
+  // card of its own now, so the fold leads with the metadata sheet.
+  it("leads with the metadata sheet; the sibling subtitle format has its own card", () => {
     dubbing()
+    expect(screen.getByTestId("export-sibling-card")).toHaveTextContent("SRT export")
     openFold()
     const radios = screen.getAllByRole("radio").map((r) => r.getAttribute("aria-label") ?? "")
-    const srt = radios.findIndex((l) => /SRT/i.test(l))
     const meta = radios.findIndex((l) => /Metadata/i.test(l))
     const tsv = radios.findIndex((l) => /TSV/i.test(l))
-    expect(srt).toBeGreaterThanOrEqual(0)
-    expect(srt).toBeLessThan(tsv)
+    expect(radios.some((l) => /SRT/i.test(l))).toBe(false)
     expect(meta).toBeLessThan(tsv)
   })
 
   it("mirrors for a file imported as SRT", () => {
     dubbing({ activeFileType: "srt", activeFileName: "episode.srt", projectFiles: [{ id: "f1", name: "episode.srt", type: "srt" }] })
+    expect(screen.getByTestId("export-sibling-card")).toHaveTextContent("VTT export")
     openFold()
     const radios = screen.getAllByRole("radio").map((r) => r.getAttribute("aria-label") ?? "")
-    // VTT is the sibling here, and SRT is the one featured above.
-    expect(radios.some((l) => /WEBVTT/i.test(l))).toBe(true)
+    expect(radios.some((l) => /WEBVTT/i.test(l))).toBe(false)
     expect(radios.some((l) => /^SRT/i.test(l))).toBe(false)
+  })
+
+  it("downloads the sibling format from its card", () => {
+    dubbing()
+    fireEvent.click(screen.getByText("SRT export"))
+    expect(screen.getByRole("button", { name: /Download episode\.srt/i })).toBeInTheDocument()
   })
 })
 
@@ -364,8 +371,9 @@ describe("the three sections open one at a time", () => {
       activeFileName: "episode.srt",
       projectFiles: [{ id: "f1", name: "episode.srt", type: "srt" }],
     })
-    expect(screen.getByText("SRT export")).toBeInTheDocument()
-    expect(screen.queryByText("VTT export")).not.toBeInTheDocument()
+    // The file's own card says SRT; the VTT one under it is the sibling's.
+    expect(screen.getByTestId("export-subtitle-card")).toHaveTextContent("SRT export")
+    expect(screen.getByTestId("export-subtitle-card")).not.toHaveTextContent("VTT export")
   })
 })
 
@@ -429,6 +437,45 @@ describe("subtitle VTT against audio VTT", () => {
     )
     dubbing({ audioSiblingName: null })
     openSection("VTT export")
+    expect(screen.getByRole("button", { name: /Download episode\.vtt/i })).toBeInTheDocument()
+  })
+})
+
+// ── COMEANDSEE slice 2, board 83: every file exports the same way ──
+
+describe("a Dub or Subtitles file exports like any file", () => {
+  const file = (name: string, over: Record<string, unknown> = {}) =>
+    dubbing({ activeFileName: name, cells: [recorded("d1", 10), recorded("d2", 12)], audioSiblingName: null, ...over })
+
+  it("has the plain title, its Audio card armed by its own takes, and its VTT card", () => {
+    file("207 · Dub")
+    expect(screen.getByRole("heading", { name: "Export" })).toBeInTheDocument()
+    const card = within(screen.getByTestId("export-audio-card"))
+    expect(card.getByRole("button", { name: /Export audio/i })).toBeEnabled()
+    openSection("VTT export")
+    expect(screen.getByRole("button", { name: /Download 207 · Dub\.vtt/i })).toBeInTheDocument()
+  })
+
+  it("opens a file that delivers Audio on its Audio card, Full episode first (D9, board 83 A)", () => {
+    file("207 · Dub", { delivers: "audio" })
+    expect(screen.getByTestId("export-audio-card")).toHaveAttribute("open")
+    expect(screen.getByRole("radio", { name: /Full episode/ })).toBeChecked()
+  })
+
+  it("offers Audio VTT on any file with an Import Source cues sibling (q247)", () => {
+    file("207 · Subtitles", { audioSiblingName: "207 · Subtitles · audio cues" })
+    openSection("VTT export")
+    expect(screen.getByRole("radio", { name: /Subtitle VTT/i })).toBeChecked()
+    const audio = screen.getByRole("radio", { name: /^Audio VTT/ })
+    fireEvent.click(audio)
+    expect(audio).toBeChecked()
+    expect(screen.getByRole("button", { name: /Download 207 · Subtitles_audio\.vtt/i })).toBeInTheDocument()
+  })
+
+  it("leaves a subtitle file without a sibling exactly as it was", () => {
+    dubbing({ audioSiblingName: null })
+    openSection("VTT export")
+    expect(screen.queryByRole("radio", { name: /Audio VTT/i })).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: /Download episode\.vtt/i })).toBeInTheDocument()
   })
 })

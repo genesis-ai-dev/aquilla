@@ -184,7 +184,7 @@ export const terminology = defineNamespace({
     "terminology.livingMemory.instructions.helpTitle": "Help writing the instructions",
     "terminology.livingMemory.instructions.helpFinish": "Add to instructions",
     // AQU-2342: the index is the four things the AI is given, plus the
-    // team's source documents (which no drafting prompt reads).
+    // team's source documents (which drafts quote only when the project says so).
     "terminology.livingMemory.section.terminology.description":
       "Key terms and their agreed renderings. Each AI draft is given the terms that appear in " +
       "the line it translates.",
@@ -193,8 +193,11 @@ export const terminology = defineNamespace({
       "What every AI draft is checked against after it is written. The drafting prompt names them too.",
     "terminology.livingMemory.section.knowledge.title": "Source documents",
     "terminology.livingMemory.section.knowledge.description":
-      "Style guides, background and other reference documents. The agent can read them, and " +
-      "style rules can be drawn from them; they are not added to drafting prompts.",
+      "Style guides, background and other reference documents. The agent can search them, " +
+      "style rules can be drawn from them, and AI drafts can use them if you turn that on.",
+    "terminology.livingMemory.knowledge.useInDraftingLabel": "Use these documents in AI drafts",
+    "terminology.livingMemory.knowledge.useInDraftingDescription":
+      "Each AI draft is given passages from these documents that share words with the text it translates.",
     "terminology.livingMemory.section.examples.title": "Examples",
 
     // ── Style-rule library + applicability (quality pane, AQU-934) ───────────
@@ -598,6 +601,13 @@ export const terminology = defineNamespace({
     "terminology.pronunciation.notAudio": "This file is not audio. Choose a sound file.",
     "terminology.pronunciation.saveFailed": "The recording was not saved. Try again.",
     "terminology.pronunciation.micFailed": "The microphone did not start. Allow microphone access and try again.",
+    // AQU-3025: InstructionsPane.tsx toasts.
+    "terminology.livingMemory.instructions.answersSavedNoProvider": "Answers saved — no AI provider configured",
+    "terminology.livingMemory.instructions.writeFailed": "Couldn't write the instructions",
+    "terminology.livingMemory.instructions.projectNoEndpoint": "Add an endpoint under Project settings → AI → AI model (advanced), or switch back to the default Aquilla provider.",
+    "terminology.livingMemory.instructions.projectNoKey": "Add the API key for your custom endpoint under Project settings → AI → AI model (advanced).",
+    "terminology.livingMemory.instructions.personalNoEndpoint": "Your personal AI provider has no endpoint. Fix or clear it under Settings → Personal AI provider.",
+    "terminology.livingMemory.instructions.personalNoKey": "Your personal AI provider needs an API key. Add or clear it under Settings → Personal AI provider.",
   },
   context: {
     _context: {
@@ -806,13 +816,21 @@ export const terminology = defineNamespace({
       "terminology.livingMemory.section.knowledge.title": {
         description:
           "Name of the Living Memory section holding the team's reference documents (style guides, " +
-          "background). Called source documents because they inform people and the agent, not drafts.",
+          "background). These are the team's sources of information, not the source text being translated.",
         maxLength: 24,
       },
       "terminology.livingMemory.section.knowledge.description": {
         description:
-          "One sentence under that name. Must say truthfully that drafting prompts do not include " +
-          "these documents; the agent can read them and style rules can be drawn from them.",
+          "One sentence under that name. Must say truthfully that AI drafts use these documents only " +
+          "when the project turns that on; the agent can always search them.",
+      },
+      "terminology.livingMemory.knowledge.useInDraftingLabel": {
+        description:
+          "Label of a switch above the project's reference documents. On: AI drafts are given matching " +
+          "passages from them. Off by default.",
+      },
+      "terminology.livingMemory.knowledge.useInDraftingDescription": {
+        description: "One sentence under that switch, saying what it does when on.",
       },
       "terminology.livingMemory.styleRules.loadError": {
         description:
@@ -1327,6 +1345,24 @@ export const terminology = defineNamespace({
           "Accessible name of the button that stops a recording of how a term is said, " +
           "shown while it plays.",
         placeholders: { term: "The term itself, in the project's source language." },
+      },
+      "terminology.livingMemory.instructions.answersSavedNoProvider": {
+        description: "Title of a warning toast: the person's answers are kept, but no AI can turn them into instructions.",
+      },
+      "terminology.livingMemory.instructions.writeFailed": {
+        description: "Title of an error toast: the AI failed to turn the person's answers into instructions.",
+      },
+      "terminology.livingMemory.instructions.projectNoEndpoint": {
+        description: "Text of a warning toast. An endpoint is the web address of an AI service. Use the same names as the settings screens.",
+      },
+      "terminology.livingMemory.instructions.projectNoKey": {
+        description: "Text of a warning toast. Use the same names as the settings screens.",
+      },
+      "terminology.livingMemory.instructions.personalNoEndpoint": {
+        description: "Text of a warning toast. An endpoint is the web address of an AI service. Use the same names as the settings screens.",
+      },
+      "terminology.livingMemory.instructions.personalNoKey": {
+        description: "Text of a warning toast. Use the same names as the settings screens.",
       },
     },
   },

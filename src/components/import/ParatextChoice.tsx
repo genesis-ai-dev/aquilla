@@ -17,6 +17,7 @@ import { detectCollisions, type CollisionResult } from "@/lib/import-collision"
 import { IMPORT_FAILED } from "@/lib/event-names"
 import { UsfmStructureFindings } from "./UsfmStructureFindings"
 import type { CollisionResolution } from "./import-dialog-types"
+import { errorText } from "@/lib/errors/user-error"
 
 interface ParatextChoiceProps {
   entries: ProjectEntry[]
@@ -82,7 +83,7 @@ export function ParatextChoice({
           project_id: projectId,
           error_message: err instanceof Error ? err.message : String(err),
         })
-        setError(err instanceof Error ? err.message : t("importExport.paratext.couldNotReadProject"))
+        setError(errorText(err, t("importExport.paratext.couldNotReadProject")))
       })
     return () => { cancelled = true }
   }, [entries, projectId, excludeFrontMatter, t, analytics])
@@ -94,7 +95,7 @@ export function ParatextChoice({
     let cancelled = false
     fetchTranslationsList()
       .then((list) => { if (!cancelled) setTranslations(list) })
-      .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : t("importExport.paratext.couldNotLoadSourceList")) })
+      .catch((err: unknown) => { if (!cancelled) setError(errorText(err, t("importExport.paratext.couldNotLoadSourceList"))) })
     return () => { cancelled = true }
   }, [initialMode, t])
 
@@ -147,7 +148,7 @@ export function ParatextChoice({
         project_id: projectId,
         error_message: err instanceof Error ? err.message : String(err),
       })
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed")); setMode("choose")
+      setError(errorText(err, t("importExport.errors.importFailed"))); setMode("choose")
     }
   }
 
@@ -170,7 +171,7 @@ export function ParatextChoice({
       try {
         setTranslations(await fetchTranslationsList())
       } catch (err) {
-        setError(err instanceof Error ? err.message : t("importExport.paratext.couldNotLoadSourceList"))
+        setError(errorText(err, t("importExport.paratext.couldNotLoadSourceList")))
       }
     }
   }
@@ -198,7 +199,7 @@ export function ParatextChoice({
         skipped.length ? skipped : undefined,
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("importExport.errors.importFailed")); setMode("pickSource")
+      setError(errorText(err, t("importExport.errors.importFailed"))); setMode("pickSource")
     }
   }
 

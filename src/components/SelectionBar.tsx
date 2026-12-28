@@ -13,7 +13,7 @@ import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { recordGroup, type StepInput } from "@/lib/history/history"
-import { AudioLines, Copy, Languages, Play, Sparkles, Wand2, X } from "lucide-react"
+import { ArrowDownToLine, AudioLines, Copy, Languages, Play, Sparkles, Trash2, Wand2, X } from "lucide-react"
 import { toast } from "@/components/ui/toast"
 import { Spinner } from "@/components/ui/spinner"
 import type { CellData } from "@/hooks/useCells"
@@ -61,6 +61,19 @@ import { lineName, lineNumber, lineReference, readLineNumbering } from "@/lib/ce
 import { createEditorStructureCache } from "@/lib/editor-structure-cache"
 import { BATCH_VALIDATE_ATTEMPTED } from "@/lib/event-names"
 import { showBulkValidateToast, type BulkRepetitionOutcome, type UseRepetitionValidation } from "@/hooks/useRepetitionValidation"
+import { enqueueTakeRemovals, type TakeRemoval } from "@/lib/audio/take-actions"
+import { notifyAudioAttachmentsChanged } from "@/lib/audio/audio-attachments-bus"
+import { slotSelections } from "@/lib/sync/cell-audio-read-types"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 
 /** "Voice together" failures whose usual body speaks of ONE line, in the
  *  words that fit the several lines this action voices. */
@@ -154,6 +167,14 @@ interface Props {
    */
   canHarmonize?: boolean
   /**
+   * COMEANDSEE slice 1 (board 80 C): on a Dub file, fill the selected empty
+   * lines from their linked subtitles. `countPullLinked` says how many of the
+   * selected lines it would fill; the button shows only when that is above 0.
+   * Both absent everywhere else.
+   */
+  onPullLinked?: (cells: CellData[]) => void
+  countPullLinked?: (cells: CellData[]) => number
+  /**
    * AQU-616: called right after a bulk validate/unvalidate enqueues its events,
    * so the parent can flush the outbox immediately + revalidate. Without this,
    * bulk validations sit in the outbox until the periodic ~5s flusher drains
@@ -192,7 +213,7 @@ function runRows(chosen: CellData[], lines: readonly CellData[]): CellData[] {
   return kept.length === chosen.length ? chosen : kept
 }
 
-export function SelectionBar({ project, cellStore, session, username, activeLane, myScopes, audioByCellId, linkedTakesByCell, completeBatch, audioMode, playbackLines, freeTiming = false, programmeTracks, clockRun = null, audioOnlyLane = false, orderedBy, mediaLayer = false, onVoiceTogether, onHarmonize, canHarmonize = true, onValidationCommitted, prepareBulkRepetitions, reportBulkRepetitions }: Props) {
+export function SelectionBar({ project, cellStore, session, username, activeLane, myScopes, audioByCellId, linkedTakesByCell, completeBatch, audioMode, playbackLines, freeTiming = false, programmeTracks, clockRun = null, audioOnlyLane = false, orderedBy, mediaLayer = false, onVoiceTogether, onHarmonize, canHarmonize = true, onPullLinked, countPullLinked, onValidationCommitted, prepareBulkRepetitions, reportBulkRepetitions }: Props) {
   const analytics = useAccountAnalytics()
   const t = useT()
   // AQU-1503: skip clauses join the way a list is written in the reader's
@@ -204,6 +225,8 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   // AQU-1722: the generate-voice dialog. It owns the voice choice, the
   // skip/overwrite decision and the cost estimate; this bar only opens it.
   const [voiceBatchOpen, setVoiceBatchOpen] = useState(false)
+  // AQU-3006: the confirmation dialog for bulk audio delete.
+  const [deleteAudioConfirmOpen, setDeleteAudioConfirmOpen] = useState(false)
   const commitAudioValidation = useAudioValidationCommit(session?.jwt ?? null)
 
   useEffect(() => {
@@ -571,6 +594,10 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
     [selectedCells],
   )
   const isBusy = running.kind !== "idle"
+  const pullLinkedCount = useMemo(
+    () => (countPullLinked ? countPullLinked(selectedCells) : 0),
+    [countPullLinked, selectedCells],
+  )
 
   /**
    * AQU-1459: the SAME permission `commitCompletedCells` applies, asked BEFORE
@@ -655,6 +682,43 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
     [audioByCellId, linkedTakesByCell],
   )
 
+  /**
+   * AQU-3006: the active takes the user may delete across the selection, and
+   * the count of validated takes for the confirmation warning.
+   *
+   * "Active take" means the selected audio id in each slot. Only cells where
+   * the user holds `cell.audio.remove` permission are included; the rest are
+   * counted as skipped so the confirmation can say so.
+   */
+  const { deleteAudioTargets, deleteAudioValidatedCount, deleteAudioSkippedCount } = useMemo(() => {
+    const targets: TakeRemoval[] = []
+    let validatedCount = 0
+    let skippedCount = 0
+    if (!audioByCellId && !linkedTakesByCell) {
+      return { deleteAudioTargets: targets, deleteAudioValidatedCount: 0, deleteAudioSkippedCount: 0 }
+    }
+    const canRemove = canPerform("cell.audio.remove", project.syncRole?.level ?? null)
+    const merged = audioByCellId ? mergeCellsWithAudio(selectedCells, audioByCellId) : selectedCells
+    for (const cell of merged) {
+      const entry = audioEntryFromCell(cell)
+      if (!entry) continue
+      const selections = slotSelections(entry)
+      const selectedIds = Object.values(selections).filter((id): id is string => Boolean(id))
+      if (selectedIds.length === 0) continue
+      if (!canRemove) {
+        skippedCount++
+        continue
+      }
+      for (const audioId of selectedIds) {
+        const att = entry.attachments[audioId]
+        if (!att) continue
+        targets.push({ projectId: project.id, fileId: cell.fileId, cellId: cell.id, audioId, slot: att.slot })
+        if ((att.validatorCount ?? 0) > 0) validatedCount++
+      }
+    }
+    return { deleteAudioTargets: targets, deleteAudioValidatedCount: validatedCount, deleteAudioSkippedCount: skippedCount }
+  }, [selectedCells, audioByCellId, linkedTakesByCell, project.id, project.syncRole?.level])
+
   /** Why the validate button is dark, in the selection's own terms. */
   const validateAudioDisabledReason = useMemo(() => {
     if (audioTakeTargets.length > 0) return null
@@ -662,6 +726,47 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
     if (audioRemoveTargets.length > 0) return t("editor.selection.validateAudioAllMine")
     return t("editor.selection.validateAudioNothingEligible")
   }, [audioTakeTargets, audioRemoveTargets, audioHasAnyTake, t])
+
+  /**
+   * AQU-3006: executed after the confirmation dialog is accepted. Removes all
+   * active takes across the selection in one outbox batch, then records a
+   * single Undo group so one Cmd-Z brings everything back.
+   */
+  const onDeleteAudioConfirmed = useCallback(async () => {
+    if (isBusy || deleteAudioTargets.length === 0) return
+    setRunning({ kind: "validate-audio" }) // reuse the busy state
+    try {
+      const fileIds = await enqueueTakeRemovals(deleteAudioTargets, username)
+      for (const fileId of fileIds) notifyAudioAttachmentsChanged(fileId)
+      const cellCount = new Set(deleteAudioTargets.map((r) => r.cellId)).size
+      recordGroup(
+        {
+          labelKey: "editor.history.stepDeleteAudioMany",
+          labelParams: { count: cellCount },
+          fileId: deleteAudioTargets[0]?.fileId ?? null,
+        },
+        deleteAudioTargets.map((r) => ({
+          kind: "take.remove" as const,
+          data: { cellId: r.cellId, audioId: r.audioId, slot: r.slot, wasSelected: true, selectedBefore: null },
+          labelKey: "editor.history.stepDeleteTake" as const,
+          fileId: r.fileId,
+        })),
+      )
+      if (deleteAudioSkippedCount > 0) {
+        toast.add({
+          type: "success",
+          title: t("editor.selection.deleteAudioSkippedToast", { count: cellCount, skipped: deleteAudioSkippedCount }),
+        })
+      } else {
+        toast.add({
+          type: "success",
+          title: t("editor.selection.deleteAudioDeletedToast", { count: cellCount }),
+        })
+      }
+    } finally {
+      setRunning({ kind: "idle" })
+    }
+  }, [deleteAudioTargets, deleteAudioSkippedCount, isBusy, username, t])
 
   const onValidateAudio = useCallback(async () => {
     if (isBusy || audioTakeTargets.length === 0) return
@@ -1310,6 +1415,46 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         onClick: () => { void onUnvalidateAudio() },
       },
     })
+
+    // AQU-3006: bulk audio delete — available whenever the file has audio,
+    // disabled when no selected cell has an active take to remove.
+    const deleteAudioCellCount = new Set(deleteAudioTargets.map((r) => r.cellId)).size
+    const deleteAudioDisabledReason = deleteAudioTargets.length === 0
+      ? t("editor.selection.deleteAudioNoTakes")
+      : null
+    actions.push({
+      id: "delete-audio",
+      sizeKey: `${deleteAudioCellCount}`,
+      inline: (
+        <AppTooltip content={deleteAudioDisabledReason}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setDeleteAudioConfirmOpen(true)}
+            disabled={isBusy || deleteAudioTargets.length === 0}
+            data-testid="selection-delete-audio-btn"
+          >
+            <Trash2 className="me-1 h-3.5 w-3.5" />
+            {t("editor.selection.deleteAudio")}
+            {deleteAudioCellCount > 0 && (
+              <span className="ms-1 rounded-md bg-muted px-1.5 py-0.5 tabular-nums text-muted-foreground">
+                {deleteAudioCellCount}
+              </span>
+            )}
+          </Button>
+        </AppTooltip>
+      ),
+      menu: {
+        id: "delete-audio",
+        label: t("editor.selection.deleteAudio"),
+        icon: Trash2,
+        badge: deleteAudioCellCount > 0 ? menuBadge(deleteAudioCellCount) : undefined,
+        disabled: isBusy || deleteAudioTargets.length === 0,
+        disabledReason: deleteAudioDisabledReason ?? undefined,
+        onClick: () => setDeleteAudioConfirmOpen(true),
+      },
+    })
   }
 
   // AQU-186: Harmonize affordance — appears when ≥ 1 selected cell has a
@@ -1346,6 +1491,42 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         disabled: isBusy || !canHarmonize,
         disabledReason: canHarmonize ? undefined : t("editor.selection.harmonizeNeedLead"),
         onClick: harmonize,
+      },
+    })
+  }
+
+  // COMEANDSEE slice 1 (board 80 C): offered in every lens and on an
+  // audio-only language too — a Dub starts audio only (Q84) and its script
+  // is still pulled. Last of the actions, so it is among the first to go
+  // under More when the bar is tight (question 130).
+  if (onPullLinked != null && pullLinkedCount > 0) {
+    const pull = () => onPullLinked(selectedCells)
+    actions.push({
+      id: "pull-linked",
+      sizeKey: `${pullLinkedCount}`,
+      inline: (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={pull}
+          disabled={isBusy}
+          data-testid="selection-pull-linked-btn"
+        >
+          <ArrowDownToLine className="me-1 h-3.5 w-3.5" />
+          {t("editor.dub.pullLinked")}
+          <span className="ms-1 rounded-md bg-muted px-1.5 py-0.5 tabular-nums text-muted-foreground">
+            {pullLinkedCount}
+          </span>
+        </Button>
+      ),
+      menu: {
+        id: "pull-linked",
+        label: t("editor.dub.pullLinked"),
+        icon: ArrowDownToLine,
+        badge: menuBadge(pullLinkedCount),
+        disabled: isBusy,
+        onClick: pull,
       },
     })
   }
@@ -1441,6 +1622,52 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
           onClose={() => setVoiceBatchOpen(false)}
         />
       )}
+      {/* AQU-3006: bulk audio delete confirmation dialog */}
+      {deleteAudioConfirmOpen && (() => {
+        const cellCount = new Set(deleteAudioTargets.map((r) => r.cellId)).size
+        return (
+          <AlertDialog
+            open={deleteAudioConfirmOpen}
+            onOpenChange={(next) => { if (!next) setDeleteAudioConfirmOpen(false) }}
+          >
+            <AlertDialogContent data-testid="delete-audio-confirm">
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {t("editor.selection.deleteAudioConfirmTitle", { count: cellCount })}
+                </AlertDialogTitle>
+                <AlertDialogDescription className="flex flex-col gap-2">
+                  <span>
+                    {t("editor.selection.deleteAudioConfirmBody", { takes: deleteAudioTargets.length })}
+                  </span>
+                  {deleteAudioValidatedCount > 0 && (
+                    <span className="font-medium text-destructive">
+                      {t("editor.selection.deleteAudioConfirmValidated", { count: deleteAudioValidatedCount })}
+                    </span>
+                  )}
+                  {deleteAudioSkippedCount > 0 && (
+                    <span>
+                      {t("editor.selection.deleteAudioConfirmSkipped", { count: deleteAudioSkippedCount })}
+                    </span>
+                  )}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+                <AlertDialogAction
+                  variant="destructive"
+                  data-testid="delete-audio-confirm-action"
+                  onClick={() => {
+                    setDeleteAudioConfirmOpen(false)
+                    void onDeleteAudioConfirmed()
+                  }}
+                >
+                  {t("editor.selection.deleteAudioConfirmAction")}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )
+      })()}
     </div>
   )
 }

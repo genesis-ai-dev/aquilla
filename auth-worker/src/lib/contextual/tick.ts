@@ -61,6 +61,7 @@ import type { PaidCallAdmit } from "../billing/agent-usage"
 import { deriveSpanSeeds, seedsFromBoundaries } from "./segment"
 import { lintSpanDraft } from "./lint-node"
 import { runSpan, spanPairs, EXAMPLES_TARGET } from "./pipeline"
+import { retrieveKnowledgeForDrafting } from "../../../../db/shared/knowledge"
 import { styleInstructionsForCells } from "../../../../db/shared/style-instructions"
 import { examplesForSpan } from "./bible-examples"
 import type { NeighborBrief, LayerAboveBlock } from "./closure"
@@ -759,6 +760,16 @@ async function loadParagraphStarts(
   r2?: ManifestR2Bucket,
 ): Promise<string[]> {
   try {
+    // AQU-2459: asked first, because a virtual file has rows for its edited
+    // lines only.
+    if (r2) {
+      const vFile = await loadVirtualSourceFile(db, r2, projectId, fileId)
+      if (vFile) {
+        return vFile.rows
+          .filter((r) => r.tombstoned_at == null && r.metadata?.paragraphStart === true)
+          .map((r) => r.cell_id)
+      }
+    }
     const { results } = await db
       .prepare(
         // AQU-1610: a source row is `side = 'source'`, whatever lane it is in.
@@ -768,16 +779,7 @@ async function loadParagraphStarts(
       )
       .bind(projectId, fileId)
       .all<{ cell_id: string }>()
-    if ((results ?? []).length > 0) return results.map((r) => r.cell_id)
-    if (r2) {
-      const vFile = await loadVirtualSourceFile(db, r2, projectId, fileId)
-      if (vFile) {
-        return vFile.rows
-          .filter((r) => r.tombstoned_at == null && r.metadata?.paragraphStart === true)
-          .map((r) => r.cell_id)
-      }
-    }
-    return []
+    return (results ?? []).map((r) => r.cell_id)
   } catch (err) {
     console.error("[contextual] failed to read paragraph starts (falling back):", err)
     return []
@@ -1064,6 +1066,11 @@ async function processSpan(
     cells: spanPairs(seed, shared.pairs),
     settings: { fileGenres: shared.ctx.fileGenres },
   })
+  const knowledge = await retrieveKnowledgeForDrafting(
+    db,
+    run.projectId,
+    spanPairs(seed, shared.pairs).map((p) => p.source),
+  )
   // AQU-1690: the facts this span's prompts carry, and (below) its metrics.
   const factsRow = bibleFactsTraceRow(seed.id, spanPairs(seed, shared.pairs), shared.bible)
   if (factsRow) deps.bible?.trace?.(factsRow)
@@ -1092,6 +1099,7 @@ async function processSpan(
       // log reaches the performer through the instructions.
       languageProfile: shared.ctx.languageProfile,
       ...(styleInstructions.length > 0 ? { styleInstructions } : {}),
+      ...(knowledge.length > 0 ? { knowledge } : {}),
       ...(shared.ctx.termMatching ? { termMatching: shared.ctx.termMatching } : {}),
       ...(shared.bible.state === "ready"
         ? {

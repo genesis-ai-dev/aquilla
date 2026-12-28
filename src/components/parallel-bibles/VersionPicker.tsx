@@ -81,7 +81,7 @@ export function VersionPicker({
                   onPick(tr.id)
                   setQuery("")
                 }}
-                className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent"
+                className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-start text-xs transition-colors hover:bg-accent"
               >
                 <span className="truncate">{tr.englishName || tr.name}</span>
                 <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{tr.id}</span>

@@ -7,9 +7,11 @@ import {
   audioDenominator,
   deadlineStatus,
   emptyPortfolioAggregate,
+  laneFigures,
   latestActivityAt,
   portfolioLaneMeasure,
   validatedPct,
+  type LaneFileCounted,
   type OrgPortfolioAggregate,
   type PortfolioAggregate,
 } from "./portfolio-metrics"
@@ -21,6 +23,8 @@ export {
   audioPct,
   deadlineStatus,
   isDeadlineOverdue,
+  laneCountedByFile,
+  laneFigures,
   latestActivityAt,
   portfolioActivityStatus,
   portfolioCountsByLanguage,
@@ -35,6 +39,7 @@ export {
   translatedPct,
   validatedPct,
   type DeadlineStatus,
+  type LaneFileCounted,
 } from "./portfolio-metrics"
 
 /**
@@ -89,6 +94,11 @@ export interface PortfolioLane {
    * Absent on older servers.
    */
   bothValidatedCells?: number
+  /**
+   * Question 276: the language counted file by file, sent only when one of its
+   * files delivers differently from it. Read through `laneFigures`.
+   */
+  byFile?: LaneFileCounted | null
 }
 
 export interface PortfolioProject {
@@ -451,13 +461,16 @@ export function isAudioOnlyView(p: PortfolioProject, lane: PortfolioLane | null)
  */
 export function portfolioShowsText(p: PortfolioProject, lane: PortfolioLane | null): boolean {
   const lanes = lane != null ? [lane] : (p.lanes ?? []).filter((l) => l.role !== "source")
-  if (!lanes.some((l) => l.delivers != null)) return !isAudioOnlyView(p, lane)
-  return lanes.some((l) => deliversView(l.delivers, isAudioOnlyView(p, l) ? "audio" : "text") !== "audio")
+  if (!lanes.some((l) => l.delivers != null || l.byFile)) return !isAudioOnlyView(p, lane)
+  return lanes.some((l) => l.byFile
+    ? l.byFile.countsText
+    : deliversView(l.delivers, isAudioOnlyView(p, l) ? "audio" : "text") !== "audio")
 }
 
 /** translated (has-content) fraction 0..1 for a single lane (0 when no cells). */
 export function laneTranslatedPct(lane: PortfolioLane): number {
-  return lane.totalCells > 0 ? lane.filledCells / lane.totalCells : 0
+  const text = laneFigures(lane).text
+  return text.total > 0 ? text.filled / text.total : 0
 }
 
 /**
@@ -471,8 +484,8 @@ export function laneStartedPct(lane: PortfolioLane): number {
 }
 
 /** Media redesign slice 1: a language that delivers audio and no text. */
-export function laneDeliversAudioOnly(lane: Pick<PortfolioLane, "delivers">): boolean {
-  return lane.delivers === "audio"
+export function laneDeliversAudioOnly(lane: PortfolioLane): boolean {
+  return !laneFigures(lane).countsText
 }
 
 /**
@@ -496,7 +509,8 @@ export function laneValidatedPct(lane: PortfolioLane): number {
  * table prints the two side by side, so it needs the text half on its own.
  */
 export function laneTextValidatedPct(lane: PortfolioLane): number {
-  return lane.totalCells > 0 ? lane.validatedCells / lane.totalCells : 0
+  const text = laneFigures(lane).text
+  return text.total > 0 ? text.validated / text.total : 0
 }
 
 /**

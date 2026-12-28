@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/lib/i18n/format'
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom"
@@ -252,7 +253,7 @@ it.each(['payment_grace', 'payment_failed', 'paid_period_ended', 'paid'] as cons
     // During the past-due grace Team stays on; only after it does the copy name Free.
     if (paid) expect(access).not.toHaveTextContent('Free')
     else expect(access).toHaveTextContent('Free')
-    if (reason === 'payment_grace') expect(access).toHaveTextContent(new Date('2026-10-08T00:00:00.000Z').toLocaleString())
+    if (reason === 'payment_grace') expect(access).toHaveTextContent(formatDateTime('2026-10-08T00:00:00.000Z'))
     expect(access).not.toHaveTextContent(/credits|25|50/)
     expect(screen.getByTestId('billing-plan')).toHaveTextContent('Team')
     expect(mockGet).not.toHaveBeenCalled()

@@ -74,7 +74,8 @@ CREATE TABLE organizations (
     created_at    TIMESTAMPTZ DEFAULT now(),
     updated_at    TIMESTAMPTZ DEFAULT now(),
     legacy_uuid   TEXT,
-    billing_scope TEXT CHECK (billing_scope IN ('personal', 'team'))
+    billing_scope TEXT CHECK (billing_scope IN ('personal', 'team')),
+    image_key     TEXT
 );
 
 CREATE TABLE org_members (
@@ -969,6 +970,11 @@ CREATE TABLE cells (
     -- and survives both. Nothing is deleted — text, translations, recordings,
     -- comments and validations all come back untouched on show.
     hidden_at         BIGINT,
+    -- COMEANDSEE slice 2 (migration 0221): on a Dub line, the exact text the
+    -- last Pull linked text put there (`pulled_from.text` on the commit).
+    -- Cleared when the line is emptied; kept across a person's edits, so the
+    -- app can tell "the subtitle changed" from "you edited it". NULL elsewhere.
+    pulled_text       TEXT,
     -- Replaces SQLite FTS5. Maintained automatically; no triggers needed.
     value_tsv         tsvector GENERATED ALWAYS AS (to_tsvector('simple', value)) STORED,
     -- Identity is lane_id (AQU-1420). The projection target_lang column was
@@ -1295,6 +1301,12 @@ CREATE TABLE cell_audio (
     -- gain_db, which then holds the line's average for older copies). Written
     -- by cell.audio.gain (absent keeps it) and split by cell.audio.cut.
     gain_points_json   TEXT,
+    -- Library step 2 slice 0 (0243): when this row was removed (the removing
+    -- event's server time), written with every `deleted = 1`. The R2 sweep
+    -- keeps a removed row's audio for REMOVED_AUDIO_KEEP_MS (30 days) after
+    -- it, so Undo never brings back a take with no sound. NULL: live, or
+    -- removed before 0243 (swept as before).
+    deleted_ts         BIGINT,
     PRIMARY KEY (project_id, file_id, cell_id, audio_id)
 );
 
@@ -3644,3 +3656,36 @@ CREATE TABLE IF NOT EXISTS published_chapter_loads (
   loads BIGINT NOT NULL DEFAULT 1,
   PRIMARY KEY (token, book, chapter, verses)
 );
+-- A published link can be limited to approved verses and can carry a licence.
+-- FALSE and NULL ("not stated") leave every existing link as it was.
+ALTER TABLE published_bibles ADD COLUMN IF NOT EXISTS approved_only BOOLEAN NOT NULL DEFAULT FALSE;
+-- A key from src/lib/published/licences.ts, or NULL when none was stated.
+ALTER TABLE published_bibles ADD COLUMN IF NOT EXISTS license TEXT;
+
+-- published_book_index for links limited to approved verses. A separate table,
+-- because the worker already running still upserts on that table's primary key.
+CREATE TABLE IF NOT EXISTS published_approved_book_index (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  lane_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  books JSONB NOT NULL,
+  PRIMARY KEY (project_id, lane_id, file_id)
+);
+
+-- 0244_org_fonts.sql: the organization font library for the paged InDesign preview.
+CREATE TABLE IF NOT EXISTS org_fonts (
+    id              TEXT PRIMARY KEY,
+    org_id          BIGINT NOT NULL,
+    postscript_name TEXT NOT NULL,
+    family          TEXT NOT NULL,
+    style           TEXT NOT NULL,
+    r2_key          TEXT NOT NULL,
+    content_sha256  TEXT NOT NULL,
+    byte_size       BIGINT NOT NULL,
+    uploaded_by     BIGINT NOT NULL,
+    uploaded_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_org_fonts_org_postscript
+    ON org_fonts (org_id, lower(postscript_name));

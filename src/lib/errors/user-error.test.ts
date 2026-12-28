@@ -9,6 +9,7 @@
 
 import { describe, it, expect, afterEach } from "vitest"
 import {
+  errorText,
   ERROR_CONTEXT_NOUNS,
   messageForStatus,
   isNetworkFailure,
@@ -20,6 +21,7 @@ import {
 // Side effect: installs every locale catalog synchronously, so the assertions
 // below see translated text rather than the English fallback (AQU-1991).
 import { CATALOGS } from "@/test-utils/all-catalogs"
+import { KeyedError, LocalizedError } from "./localized-error"
 import { en, type MessageKey } from "@/lib/i18n/messages/en"
 import { CATALOG_LOCALES, answerFromCatalogsForTests } from "@/lib/i18n/messages"
 import { translate } from "@/lib/i18n/translate"
@@ -340,5 +342,31 @@ describe("AQU-1821: localized context noun", () => {
         expect(message).toContain(catalog[ERROR_CONTEXT_NOUNS[context]] as string)
       }
     }
+  })
+})
+
+// ─── errorText (AQU-3025) ────────────────────────────────────────────────────
+
+describe("errorText", () => {
+  afterEach(() => window.localStorage.removeItem(LOCALE_STORAGE_KEY))
+
+  it("keeps a developer's English away from someone reading another language", () => {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, "fr")
+    expect(errorText(new Error("row 3 is undefined"), "Échec.")).toBe("Échec.")
+    expect(errorText(new Error("row 3 is undefined"))).not.toContain("row 3")
+  })
+
+  it("shows errors that carry translated words, and a translated reason for a refused request", () => {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, "fr")
+    expect(errorText(new LocalizedError("Le fichier est vide."), "Échec.")).toBe("Le fichier est vide.")
+    const keyed = new KeyedError("x is empty.", "error.upload.emptyFile")
+    expect(errorText(keyed, "Échec.")).toBe(CATALOGS.fr["error.upload.emptyFile"])
+    const refused = Object.assign(new Error("Not allowed here"), { status: 403 })
+    expect(errorText(refused, "Échec.")).toBe(messageForStatus(403, "").message)
+  })
+
+  it("still shows the thrown sentence to someone using English", () => {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, "en")
+    expect(errorText(new Error("Name is taken"), "Failed.")).toBe("Name is taken")
   })
 })

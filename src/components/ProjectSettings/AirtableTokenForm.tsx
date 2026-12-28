@@ -11,6 +11,7 @@ import { RevealableInput } from "@/components/ui/revealable-input"
 import { Spinner } from "@/components/ui/spinner"
 import { connectAirtable, type AirtableConnectionStatus } from "@/lib/airtable/api"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { errorText } from "@/lib/errors/user-error"
 
 /** Where a person makes a personal access token. */
 const AIRTABLE_CREATE_TOKEN_URL = "https://airtable.com/create/tokens"
@@ -50,7 +51,7 @@ export function AirtableTokenForm({
       setToken("")
       onConnected(status)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     } finally {
       setBusy(false)
     }

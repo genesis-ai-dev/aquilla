@@ -31,15 +31,14 @@ import {
   humanRoleName,
   ROLE,
   resolveRoleName,
-  roleHelpText,
   type RoleT,
 } from "@/lib/frontier/roles"
 import { NAV_PAGE_ICONS } from "@/lib/navigation/page-icons"
 import { useT } from "@/lib/i18n/I18nProvider"
+import type { MessageKey } from "@/lib/i18n/messages/en"
 
 // Shown on the disabled row-menu Remove item when the caller is not an org owner.
-const REMOVE_REQUIRES_OWNER_TOOLTIP =
-  "Only org owners can remove members from the organization. Ask an owner to remove someone."
+const REMOVE_REQUIRES_OWNER_TOOLTIP: MessageKey = "org.membersPage.orgTable.removeRequiresOwner"
 
 // AQU-952: promoting someone to Owner is the workspace-handover path — a
 // partner that Frontier pre-loaded a workspace for can be given full admin
@@ -50,16 +49,27 @@ const REMOVE_REQUIRES_OWNER_TOOLTIP =
 
 /** The role as its chip shows it (AQU-2332): the catalog's name, for the chip's note label. */
 function roleLabel(t: RoleT, roleLevel: number | null | undefined): string {
-  if (roleLevel == null) return "Unknown"
+  if (roleLevel == null) return t("org.access.unknownRole")
   return ALL_ROLE_LEVELS.includes(roleLevel as (typeof ALL_ROLE_LEVELS)[number])
     ? resolveRoleName(t, roleLevel)
     : humanRoleName(roleLevel)
 }
 
-function lockedOrgRoleTooltip(roleLevel: number | null | undefined): string {
-  const help = roleLevel != null ? roleHelpText(roleLevel) : ""
-  const prefix = help || "This member's org-level role is unknown."
-  return `${prefix} This permission is set at the org level and can only be changed by an org owner.`
+const ORG_ROLE_DESCRIPTION: Partial<Record<number, MessageKey>> = {
+  [ROLE.VIEWER]: "org.teamDetail.roleDescriptionViewer",
+  [ROLE.COMMENTER]: "org.teamDetail.roleDescriptionCommenter",
+  [ROLE.REVIEWER]: "org.teamDetail.roleDescriptionReviewer",
+  [ROLE.CONTRIBUTOR]: "org.teamDetail.roleDescriptionContributor",
+  [ROLE.PROJECT_LEAD]: "org.teamDetail.roleDescriptionProjectLead",
+  [ROLE.MAINTAINER]: "org.teamDetail.roleDescriptionMaintainer",
+  [ROLE.OWNER]: "org.teamDetail.roleDescriptionOwner",
+}
+
+function lockedOrgRoleTooltip(t: RoleT, roleLevel: number | null | undefined): string {
+  const key = roleLevel != null ? ORG_ROLE_DESCRIPTION[roleLevel] : undefined
+  return t("org.teamDetail.lockedOrgRoleTooltip", {
+    description: t(key ?? "org.teamDetail.lockedOrgRoleUnknownDescription"),
+  })
 }
 
 function CopyEmailButton({ email }: { email: string }) {
@@ -67,12 +77,12 @@ function CopyEmailButton({ email }: { email: string }) {
   return (
     <button
       type="button"
-      className="max-w-full truncate text-left text-muted-foreground hover:text-foreground"
+      className="max-w-full truncate text-start text-muted-foreground hover:text-foreground"
       aria-label={t("org.membersPage.orgTable.copyEmailAriaLabel", { email })}
       onClick={(e) => {
         e.stopPropagation()
         void navigator.clipboard.writeText(email).then(() => {
-          toast.add({ type: "success", title: "Email copied to clipboard" })
+          toast.add({ type: "success", title: t("org.membersPage.orgTable.emailCopied") })
         })
       }}
     >
@@ -149,7 +159,7 @@ export function OrgMembersTable({
                 {isOpen ? (
                   <ChevronDown className="size-3.5" />
                 ) : (
-                  <ChevronRight className="size-3.5" />
+                  <ChevronRight className="size-3.5 rtl:-scale-x-100" />
                 )}
               </button>
               <div className="flex min-w-0 flex-col">
@@ -205,7 +215,7 @@ export function OrgMembersTable({
             <span className="inline-flex items-center gap-2">
               {/* AQU-2260: why it is read-only opens on click, never on hover. */}
               <NoteOnClick
-                note={lockedOrgRoleTooltip(m.role.level)}
+                note={lockedOrgRoleTooltip(t, m.role.level)}
                 label={t("org.teamDetail.orgLevelRoleAriaLabel", { role: roleLabel(t, m.role.level) })}
               >
                 {label}
@@ -323,16 +333,16 @@ export function OrgMembersTable({
                 <Button
                   type="button"
                   variant="outline"
-                  className="ml-auto shrink-0"
+                  className="ms-auto shrink-0"
                   onClick={onAddToProjects}
                 >
-                  <UserPlus className="mr-1.5 size-4" />
+                  <UserPlus className="me-1.5 size-4" />
                   {t("org.membersPage.orgPage.addToProjectsButton")}
                 </Button>
               ) : null}
               {isOwner ? (
                 <Button
-                  className={canAddToProjects ? "shrink-0" : "ml-auto shrink-0"}
+                  className={canAddToProjects ? "shrink-0" : "ms-auto shrink-0"}
                   onClick={() => setAdding(true)}
                 >
                   {t("org.membersPage.orgTable.addMemberTitle")}
@@ -359,7 +369,7 @@ export function OrgMembersTable({
                   disabled={!canRemove}
                   align="start"
                   noteClassName="px-2 pb-1.5"
-                  tooltip={!isOwner ? REMOVE_REQUIRES_OWNER_TOOLTIP : undefined}
+                  tooltip={!isOwner ? t(REMOVE_REQUIRES_OWNER_TOOLTIP) : undefined}
                 >
                   <MenuItem
                     aria-label={
@@ -397,8 +407,8 @@ export function OrgMembersTable({
                 title={t("org.membersPage.orgTable.noMembersTitle")}
                 description={
                   isOwner
-                    ? "Add people by username, or invite someone by email."
-                    : "An org owner can add members to this organization."
+                    ? t("org.membersPage.orgTable.noMembersOwnerHint")
+                    : t("org.membersPage.orgTable.noMembersHint")
                 }
               />
             ) : (

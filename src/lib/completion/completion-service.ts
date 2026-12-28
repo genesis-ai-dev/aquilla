@@ -29,6 +29,7 @@ import {
   instructionsPromptBlock,
   type ValidatedPair,
 } from "./prompt-build"
+import { LocalizedError } from "@/lib/errors/localized-error"
 
 export {
   buildChecksBlock,
@@ -390,6 +391,8 @@ export function buildBatchPrompt(options: {
   styleInstructions?: string[]
   /** The Language profile — its filled slots join the checks hint. */
   languageProfile?: import("../../../db/shared/language-profile").LanguageProfile | null
+  /** Passages of the project's uploaded documents for these cells (AQU-2022). */
+  knowledge?: readonly import("../../../db/shared/prompt-blocks").KnowledgeHint[]
   /** Pre-filtered validated pairs from the project — prepended as a passage example. */
   validatedPairs?: ValidatedPair[]
   /** How to render few-shot examples. Default "source-and-target". */
@@ -509,6 +512,8 @@ export function buildParagraphPrompt(options: {
   styleInstructions?: string[]
   /** The Language profile — its filled slots join the checks hint. */
   languageProfile?: import("../../../db/shared/language-profile").LanguageProfile | null
+  /** Passages of the project's uploaded documents for these cells (AQU-2022). */
+  knowledge?: readonly import("../../../db/shared/prompt-blocks").KnowledgeHint[]
   /** The project instructions — injected right after the role text. */
   instructions?: string
   /** Format-specific output contract appended after project rules. */
@@ -656,7 +661,7 @@ export async function fetchModels(endpoint: string, apiKey?: string): Promise<st
   const headers: Record<string, string> = {}
   if (apiKey?.trim()) headers.Authorization = `Bearer ${apiKey.trim()}`
   const res = await fetch(modelsUrl, { headers })
-  if (!res.ok) throw new Error(t("rules.completion.failedToFetchModels", { status: res.status, statusText: res.statusText }))
+  if (!res.ok) throw new LocalizedError(t("rules.completion.failedToFetchModels", { status: res.status, statusText: res.statusText }))
   const data = await res.json()
   return data.data.map((m: { id: string }) => m.id)
 }
@@ -766,7 +771,7 @@ export async function complete(options: CompleteOptions): Promise<string> {
           })
         }
       }
-      throw new Error(t("rules.completion.completionFailed", { status: res.status, text }))
+      throw new LocalizedError(t("rules.completion.completionFailed", { status: res.status, text }))
     }
 
     // A/B experiment assignment (frontier default-model traffic only): surface
@@ -790,7 +795,7 @@ export async function complete(options: CompleteOptions): Promise<string> {
     return stripTrailingBareMarkers(data.choices[0]?.message?.content?.trim() || "")
   } catch (error) {
     if (request.didTimeout()) {
-      throw new Error(t("rules.completion.requestTimedOut"))
+      throw new LocalizedError(t("rules.completion.requestTimedOut"))
     }
     throw error
   } finally {
@@ -907,7 +912,7 @@ async function buildRequestTarget(
 ): Promise<{ url: string; headers: Record<string, string> }> {
   if (provider === "frontier") {
     if (!session?.jwt) {
-      throw new Error(t("rules.completion.signInRequired"))
+      throw new LocalizedError(t("rules.completion.signInRequired"))
     }
     return {
       url: FRONTIER_CHAT_URL,
@@ -917,7 +922,7 @@ async function buildRequestTarget(
   // custom: local, self-hosted, or third-party OpenAI-compatible (OpenRouter, OpenAI, Groq, ...)
   const customEndpoint = (settings.endpoint ?? "").trim()
   if (!customEndpoint) {
-    throw new Error(t("rules.completion.noCustomEndpoint"))
+    throw new LocalizedError(t("rules.completion.noCustomEndpoint"))
   }
   const { chatUrl } = normalizeOpenAIBaseUrl(customEndpoint)
   const headers: Record<string, string> = {}

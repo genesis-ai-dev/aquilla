@@ -26,6 +26,7 @@ import {
   humanizeSummaryKey,
   messageForChangesetError,
 } from "@/lib/agent/changeset-review"
+import { PageLanguageSwitcher } from "@/lib/i18n/PageLanguageSwitcher"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { fmtLabeledDateTime } from "@/lib/format-date"
 import { projectOverviewPath } from "@/lib/navigation/org-paths"
@@ -120,8 +121,9 @@ export function ApproveChangeset() {
   const isSignedOut = !sessionLoading && !jwt
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-2xl">
+    <div className="flex min-h-screen flex-col items-center bg-background p-4 sm:p-6">
+      <PageLanguageSwitcher />
+      <Card className="my-auto w-full max-w-2xl">
         <CardHeader>
           <CardTitle className="text-lg">{t("agent.changeset.approveAgentChanges")}</CardTitle>
         </CardHeader>
@@ -201,7 +203,7 @@ function BackToProjectLink({ data }: { data: ApprovalData | null }) {
       to={projectOverviewPath(data.projectId)}
       className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-2 hover:underline"
     >
-      <ArrowLeft className="h-3 w-3" />
+      <ArrowLeft className="h-3 w-3 rtl:-scale-x-100" />
       {t("agent.changeset.backTo", { projectName: data.projectName ?? "project" })}
     </Link>
   )

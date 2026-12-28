@@ -89,6 +89,8 @@ import {
   type LinkedFilePair,
 } from '../../../db/shared/link-file-provenance'
 import { loadAdoptedCellIds, runAdoption } from './link-adopt'
+import { buildVirtualFileProgressStmts } from './virtual-progress'
+import type { ManifestR2Bucket } from '../../../db/shared/virtual-source-store'
 import { repairMirroredCellEnvelopes } from './link-envelope'
 import type { StoredRevisionManifest } from './file-revision-apply'
 import { selectByCellKeys, type CellKey } from '../lib/cell-key-lookup'
@@ -1850,6 +1852,8 @@ export interface MirrorSyncOptions {
   /** AQU-2459: reads `file.revision` manifests from R2. An upstream revision
    *  with no reader fails the sync rather than skipping its cells. */
   readRevisionManifest?: RevisionManifestReader
+  /** AQU-2459: the bucket itself, for reading a virtual file whole. */
+  snapshots?: ManifestR2Bucket
 }
 
 /**
@@ -2069,6 +2073,7 @@ async function foldMirrorSync(
       mirrorEventId: (key) => deterministicMirrorEventId(downstreamProjectId, key),
       copyFileIdOf: (upstreamFileId) => deterministicDownstreamFileId(downstreamProjectId, upstreamFileId),
       outOfBudget: () => now() >= deadline,
+      snapshots: opts.snapshots,
     })
     total.ranSync = true
     total.cellsMirrored += outcome.cellsMirrored
@@ -2109,6 +2114,7 @@ async function foldMirrorSync(
       outOfBudget: () => total.windows > 0 && now() >= deadline,
       onWindow: addWindow,
       revisions: opts.readRevisionManifest,
+      snapshots: opts.snapshots,
     })
     if (outcome.status !== 'done') {
       // Out of budget, or the pending set changed under this run (a lead added
@@ -2149,6 +2155,7 @@ async function foldMirrorSync(
       untilSeq,
       head,
       revisions: opts.readRevisionManifest,
+      snapshots: opts.snapshots,
     })
     addWindow(window)
     total.toSeq = untilSeq
@@ -2164,6 +2171,8 @@ async function foldMirrorSync(
 interface RunBackfillArgs {
   /** AQU-2459: see MirrorSyncOptions.readRevisionManifest. */
   revisions?: RevisionManifestReader
+  /** AQU-2459: see MirrorSyncOptions.snapshots. */
+  snapshots?: ManifestR2Bucket
   downstreamProjectId: string
   upstreamProjectId: string
   consumes: LinkConsumes
@@ -2247,6 +2256,7 @@ async function runBackfill(db: AquillaDb, args: RunBackfillArgs): Promise<RunBac
       head: args.head,
       backfill: { fileIds, final: untilSeq >= cursor },
       revisions: args.revisions,
+      snapshots: args.snapshots,
     })
     args.onWindow(window)
     const next = serializeSourceLinkBackfill({ fileIds, doneSeq: untilSeq })
@@ -2349,6 +2359,8 @@ async function windowEndSeq(
 interface MirrorWindowArgs {
   /** AQU-2459: see MirrorSyncOptions.readRevisionManifest. */
   revisions?: RevisionManifestReader
+  /** AQU-2459: see MirrorSyncOptions.snapshots. */
+  snapshots?: ManifestR2Bucket
   downstreamProjectId: string
   upstreamProjectId: string
   consumes: LinkConsumes
@@ -2976,10 +2988,18 @@ async function mirrorWindow(db: AquillaDb, args: MirrorWindowArgs): Promise<Mirr
     touchedFiles.add(downstreamFileIdOf.get(upstreamFileId)!)
   }
   for (const fileId of touchedFiles) {
-    await db.batch([
-      fileCountersRecomputeStmt(db, downstreamProjectId, fileId, now),
-      ...fullProgressRecomputeStmts(db, downstreamProjectId, fileId, now),
-    ])
+    // AQU-2459: the link may write onto a virtual file the project joined to
+    // its upstream, and counting that file's rows would miss its other lines.
+    await db.batch(
+      (await buildVirtualFileProgressStmts(db, args.snapshots, {
+        projectId: downstreamProjectId,
+        fileId,
+        updatedAt: now,
+      })) ?? [
+        fileCountersRecomputeStmt(db, downstreamProjectId, fileId, now),
+        ...fullProgressRecomputeStmts(db, downstreamProjectId, fileId, now),
+      ],
+    )
   }
 
   // Cursor write: GREATEST(cursor, untilSeq) at the very end of the window

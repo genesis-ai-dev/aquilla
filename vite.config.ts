@@ -200,6 +200,10 @@ export default defineConfig(({ mode }) => ({
       "@base-ui/react/input",
       "@base-ui/react/menu",
       "@base-ui/react/scroll-area",
+      // Vite discovers these imports only when the FastBT worker starts.
+      // Pre-bundle both to keep the editor open on the first gloss.
+      "fast-backtranslation",
+      "fast-backtranslation/fastbt",
       // Audio AI deps imported only inside Web Workers. transformers stays
       // pre-bundled so the first transcribe click does not re-optimize the
       // main graph.
@@ -326,6 +330,11 @@ export default defineConfig(({ mode }) => ({
             "scripts/lib/listening-pids.test.ts",
             "scripts/lib/desktop-bundle.test.ts",
             "scripts/lib/desktop-release.test.ts",
+            "scripts/e2e-determinism.test.ts",
+            "scripts/hetzner-ci/hetzner-ci.test.ts",
+            "scripts/lib/seed-tables.test.ts",
+            "scripts/lib/tauri-csp.test.ts",
+            "scripts/perf/structure-ratchet.test.ts",
             // Owned by the "qa-biblica-python" project below: a Node-env test
             // that shells out to the QA runner's Python suite (AQU-2365).
             "agents/**",

@@ -28,6 +28,7 @@ import { ChatMarkdown } from "@/components/chat/ChatMarkdown"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { ROLE } from "@/lib/agent/role-floors"
 import type { AgentMemory } from "@/lib/agent/memory-api"
+import { errorText } from "@/lib/errors/user-error"
 
 export interface ApprovedMemoryListProps {
   memories: AgentMemory[]
@@ -138,7 +139,7 @@ function EditMemoryDialog({
     try {
       await onSave(content)
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save.")
+      setError(errorText(err))
       setBusy(false)
     }
   }
@@ -169,7 +170,7 @@ function EditMemoryDialog({
           </Button>
           <Button onClick={() => void handleSave()} disabled={busy || content === memory.content}>
             {busy && <Spinner data-icon="inline-start" />}
-            {busy ? "Saving…" : "Save"}
+            {t(busy ? "common.saving" : "common.save")}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -48,8 +48,8 @@ import {
 } from "@/lib/sync/ws-reconciler"
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { anyRescuedFromOfflineQueue, isRescuedFromOfflineQueue } from "@/lib/sync/offline-stall-rescue"
-import type { OutboxEventKind, OutboxPayloadFor, OutboxRawEvent } from "@/lib/sync/outbox-types"
 import { dependencyIds, orderDependenciesFirst } from "@/lib/sync/dependency-order"
+import type { OutboxEventKind, OutboxPayloadFor, OutboxRawEvent } from "@/lib/sync/outbox-types"
 import { cellRowId, events, localLaneKey, tables, type schema } from "./schema"
 import { catchUpProject, sameAsLocal, toCellSyncedArgs, type CatchUpDeps } from "./catch-up"
 import { createStaleLosers } from "./stale-losers"
@@ -375,13 +375,19 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     // A row rescued into IndexedDB when the leader stalled is the HTTP
     // flusher's to send (offline-stall-rescue.ts); sending it here too would
     // upload it twice and handle its result twice.
-    const pending = (
-      store.query(tables.eventQueue.select().where({ projectId, status: "pending" })) as readonly EventQueueRow[]
-    ).filter((row) => !isRescuedFromOfflineQueue(row.id)).toSorted(byQueueOrder)
+    // `clientTs` is a device clock: one that jumped backwards between two
+    // edits of a cell stamps the child older than its parent, and sent first
+    // the child is logged stale and the user's newest text lost. So parents
+    // go first whatever their stamps (dependency-order.ts), as search lays
+    // them; unrelated rows keep queue order.
+    const pending = orderDependenciesFirst(
+      (
+        store.query(tables.eventQueue.select().where({ projectId, status: "pending" })) as readonly EventQueueRow[]
+      ).filter((row) => !isRescuedFromOfflineQueue(row.id)).toSorted(byQueueOrder),
+      (row) => row.id,
+      dependencyIds,
+    )
     if (pending.length === 0) return "idle"
-    // Timestamps can run backwards (a reset device clock); a write must still
-    // go up after the queued write it chains on, or it comes back stale.
-    const ordered = orderDependenciesFirst(pending, (row) => row.id, dependencyIds)
 
     const file = store.query(tables.files.select().where({ projectId }).first())
     if (!file) return "retry"
@@ -390,7 +396,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     // other file with 403 "token scoped to different file". So each file's
     // rows go up in their own POSTs under their own token.
     const byFile = new Map<string, EventQueueRow[]>()
-    for (const r of ordered) {
+    for (const r of pending) {
       const fileId = r.fileId ?? file.id
       const group = byFile.get(fileId)
       if (group) group.push(r)

@@ -1,7 +1,9 @@
 // AQU-2489 (Sam, Nov 9): why a format cannot be written here, as a code for
-// the Export window to word, and in plain English for logs and for a window
-// that has no wording of its own yet. Kept apart from support.ts so the
+// the Export window to word (`CANNOT_WRITE_KEYS`), and in plain English for logs
+// and thrown errors. Kept apart from support.ts so the
 // writers can use it without importing each other.
+
+import type { MessageKey } from "@/lib/i18n/messages/en"
 
 export type CannotWriteReason =
   /** M4A: the browser has no audio encoder at all (Safari before 26, Firefox
@@ -37,7 +39,16 @@ const MESSAGES: Record<CannotWriteReason, string> = {
   "encoder-unavailable": "MP3 needs a file this app couldn't load. Check your connection and try again.",
 }
 
-/** The reason, in one plain sentence a person can act on. */
+/** The same sentences as catalog messages, for a window to show. */
+export const CANNOT_WRITE_KEYS: Record<CannotWriteReason, MessageKey> = {
+  "no-audio-encoder": "importExport.status.audioNoEncoder",
+  "no-aac-encoder": "importExport.status.audioNoAacEncoder",
+  "no-webassembly": "importExport.status.audioNoWebAssembly",
+  "webassembly-blocked": "importExport.status.audioWebAssemblyBlocked",
+  "encoder-unavailable": "importExport.status.audioEncoderUnavailable",
+}
+
+/** The reason, in one plain English sentence, for logs and thrown errors. */
 export function cannotWriteMessage(reason: CannotWriteReason): string {
   return MESSAGES[reason]
 }

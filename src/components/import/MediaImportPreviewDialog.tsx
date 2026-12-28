@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils"
 import { createMediaCueSpecs, type MediaTextSource, type MediaTextSourceOption } from "@/lib/import/media-cues"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { FramesAsHundredthsNotice, useFramesAsHundredths } from "./FramesAsHundredthsNotice"
+import { errorText } from "@/lib/errors/user-error"
 
 interface Props {
   mediaName: string
@@ -48,7 +49,7 @@ function cueIssue(cue: Cue, durationMs: number | undefined): string | null {
     createMediaCueSpecs([cue], durationMs)
     return null
   } catch (error) {
-    return (error instanceof Error ? error.message : String(error)).replace(/^Segment 1 /, "This caption ")
+    return errorText(error).replace(/^Segment 1 /, "This caption ")
   }
 }
 

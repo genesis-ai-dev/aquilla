@@ -261,7 +261,7 @@ describe('cell-field commands — role floors', () => {
     const contributor = await memberToken(tdb, ROLE.CONTRIBUTOR)
 
     const ok = await prepare(env, contributor, [
-      { kind: 'SetTranslation', fileId: FILE, cellId: 'cell-1', laneId: bridgeLane, value: 'una traducción' },
+      { kind: 'SetTranslation', fileId: FILE, cellId: 'cell-2', laneId: bridgeLane, value: 'una traducción' },
     ])
     expect(ok.res.status).toBe(200)
 

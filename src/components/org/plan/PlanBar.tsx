@@ -19,6 +19,7 @@ import type { ReactNode } from "react"
 import { cn } from "@/lib/utils"
 import { ProgressSplitBar } from "@/components/progress/ProgressSplitBar"
 import { audioProgressSegments, textProgressSegments } from "@/lib/progress/progress-palette"
+import { useFormat } from "@/lib/i18n/format"
 
 export type PlanBarTone = "text" | "audio"
 
@@ -53,12 +54,13 @@ export function PlanBar({ label, outer, inner, tone, aria, tips, showCounts = fa
   const segments = tone === "text"
     ? textProgressSegments({ validated: inner, translated: outer, total: 100 })
     : audioProgressSegments({ validated: inner, recorded: outer, total: 100 })
+  const format = useFormat()
   const bar = (
     // No `title`: the bar used to repeat its two percentages in a sentence on
     // hover, and the numbers now say more than that sentence did.
     <span className="flex items-center gap-2" aria-label={aria}>
       {label != null && (
-        <span className="w-6 shrink-0 text-[9.5px] font-semibold tracking-wider text-muted-foreground">
+        <span className="min-w-6 shrink-0 whitespace-nowrap text-[9.5px] font-semibold tracking-wider text-muted-foreground">
           {label}
         </span>
       )}
@@ -69,7 +71,7 @@ export function PlanBar({ label, outer, inner, tone, aria, tips, showCounts = fa
           is finished. A flex box rather than right-aligned text so the
           `Readout` inside can pin its divider to the slot's centre. */}
       <span className="flex w-[72px] shrink-0 items-center text-[11px] tabular-nums text-muted-foreground">
-        <Readout left={`${outer}%`} right={`${inner}%`} leftTip={tips?.outer} rightTip={tips?.inner} />
+        <Readout left={format.percent(outer / 100)} right={format.percent(inner / 100)} leftTip={tips?.outer} rightTip={tips?.inner} />
       </span>
     </span>
   )

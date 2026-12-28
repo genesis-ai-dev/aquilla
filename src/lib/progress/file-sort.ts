@@ -10,6 +10,8 @@
 
 import { getBookOrdinal, isKnownBookCode } from "@/lib/file-labeling/bible-book-names"
 import type { MessageKey } from "@/lib/i18n/messages/en"
+import { compareNames } from "@/lib/i18n/format"
+import { activeLocale } from "@/lib/i18n/standalone"
 
 export type FileSortMode = "last-updated" | "canonical" | "alphabetical"
 
@@ -71,7 +73,7 @@ export function sortFiles<T extends SortableFile>(files: readonly T[], mode: Fil
   const copy = [...files]
   switch (mode) {
     case "alphabetical":
-      copy.sort((a, b) => a.name.localeCompare(b.name))
+      copy.sort((a, b) => compareNames(a.name, b.name, activeLocale()))
       return copy
     case "canonical":
       copy.sort((a, b) => {
@@ -82,17 +84,17 @@ export function sortFiles<T extends SortableFile>(files: readonly T[], mode: Fil
           if (ob < 0) return -1
           if (oa !== ob) return oa - ob
         }
-        return a.name.localeCompare(b.name)
+        return compareNames(a.name, b.name, activeLocale())
       })
       return copy
     case "last-updated":
     default:
       copy.sort((a, b) => {
-        if (a.lastEditAt == null && b.lastEditAt == null) return a.name.localeCompare(b.name)
+        if (a.lastEditAt == null && b.lastEditAt == null) return compareNames(a.name, b.name, activeLocale())
         if (a.lastEditAt == null) return 1
         if (b.lastEditAt == null) return -1
         if (a.lastEditAt !== b.lastEditAt) return b.lastEditAt - a.lastEditAt
-        return a.name.localeCompare(b.name)
+        return compareNames(a.name, b.name, activeLocale())
       })
       return copy
   }

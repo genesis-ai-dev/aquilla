@@ -108,7 +108,7 @@ describe("useProjectLifecycle — toggle", () => {
       res = await result.current.toggle("jwt-token")
     })
     expect(res.ok).toBe(false)
-    expect((res as { ok: false; message: string }).message).toContain("network error")
+    expect((res as { ok: false; message: string }).message).toMatch(/couldn't reach the server/i)
     // After failure the hook reverts — isFrozen should be back to the server value
     expect(result.current.isFrozen).toBe(false)
   })

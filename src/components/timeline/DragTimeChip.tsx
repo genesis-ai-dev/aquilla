@@ -5,6 +5,7 @@
 
 import { cn } from "@/lib/utils"
 import { fmtDragTime } from "./format"
+import { useFormat } from "@/lib/i18n/format"
 
 export function DragTimeChip({
   mode,
@@ -23,6 +24,7 @@ export function DragTimeChip({
    *  did I move this?", not "where is it now". */
   deltaSec: number
 }) {
+  const format = useFormat()
   return (
     <span
       data-testid="tl-drag-chip"
@@ -34,7 +36,7 @@ export function DragTimeChip({
       {mode === "move"
         ? `${fmtDragTime(startSec)}–${fmtDragTime(endSec)}`
         : fmtDragTime(mode === "resize-l" ? startSec : endSec)}
-      {" "}({deltaSec >= 0 ? "+" : "−"}{Math.abs(deltaSec).toFixed(2)}s)
+      {" "}({deltaSec >= 0 ? "+" : "−"}{format.duration(Math.abs(deltaSec), "second", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
     </span>
   )
 }

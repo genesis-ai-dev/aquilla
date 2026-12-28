@@ -18,6 +18,7 @@
 import { AUTH_API_URL } from "./sync-token"
 import type { CurrentTargetLane, MemberLaneGrant } from "@/lib/lanes/grant-gap"
 import type { TeamLaneAttachment } from "@/lib/sync/assignment-lane"
+import { ServerMessageError } from "@/lib/errors/localized-error"
 
 /** A single lane/file write-restriction row on a project member. */
 export interface MemberScope {
@@ -371,7 +372,10 @@ export async function putMemberScopes(
     const detail = body as { error?: string; ambiguous?: string[]; unmatched?: string[] }
     const offenders = [...(detail.ambiguous ?? []), ...(detail.unmatched ?? [])]
     const message = detail.error ?? `HTTP ${res.status}`
-    throw new Error(offenders.length > 0 ? `${message}: ${offenders.join(", ")}` : message)
+    throw new ServerMessageError(
+      offenders.length > 0 ? `${message}: ${offenders.join(", ")}` : message,
+      res.status,
+    )
   }
   const body = (await res.json()) as {
     scopes?: MemberScope[]

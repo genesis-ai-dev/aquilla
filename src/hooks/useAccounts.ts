@@ -246,6 +246,8 @@ function useAccountsState(enabled = true) {
   }, [refresh])
   // Removing the active account auto-promotes another session; clear the
   // query cache so the UI reflects whatever account is now active (or none).
+  // The store forgets cached directories. Refresh immediately so the
+  // subscriber and this caller cannot both start clearing account data.
   const remove = useCallback(async (key: string) => {
     await removeSession(key)
     await refresh()

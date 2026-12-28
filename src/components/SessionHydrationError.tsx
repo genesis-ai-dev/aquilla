@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { PageLanguageSwitcher } from "@/lib/i18n/PageLanguageSwitcher"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 
 export function SessionHydrationError({
@@ -11,8 +12,9 @@ export function SessionHydrationError({
 }) {
   const t = useT()
   return (
-    <div className="flex min-h-screen items-center justify-center p-8">
-      <div role="alert" className="max-w-md space-y-4 text-center">
+    <div className="flex min-h-screen flex-col items-center p-4 sm:p-6">
+      <PageLanguageSwitcher />
+      <div role="alert" className="my-auto max-w-md space-y-4 text-center">
         <p className="text-sm text-muted-foreground">
           {t(messageKey)}
         </p>

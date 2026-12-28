@@ -15,6 +15,7 @@ import { RevealableInput } from "@/components/ui/revealable-input"
 import { Spinner } from "@/components/ui/spinner"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
+import type { MessageKey } from "@/lib/i18n/messages/en"
 import { FrontierAuthError } from "@/lib/frontier/auth"
 import { isFieldInvalid } from "@/lib/forms/field-state"
 import { useSubmitError } from "@/lib/forms/submit-error"
@@ -44,6 +45,13 @@ export function passwordStrength(password: string): "weak" | "medium" | "strong"
   if (score === 2) return "medium"
   return "strong"
 }
+
+/** The word shown for each strength. */
+export const PASSWORD_STRENGTH_LABEL = {
+  weak: "auth.resetPassword.strengthWeak",
+  medium: "auth.resetPassword.strengthMedium",
+  strong: "auth.resetPassword.strengthStrong",
+} as const satisfies Record<ReturnType<typeof passwordStrength>, MessageKey>
 
 function PasswordChecklist({ password, email }: { password: string; email: string }) {
   const t = useT()
@@ -84,8 +92,8 @@ function PasswordChecklist({ password, email }: { password: string; email: strin
           <div className="h-1 w-full rounded bg-muted overflow-hidden">
             <div className={`h-full rounded transition-all ${strengthColor} ${strengthWidth}`} />
           </div>
-          <p className="text-[10px] text-muted-foreground capitalize">
-            {t("auth.resetPassword.checklistStrengthPrefix", { strength })}
+          <p className="text-[10px] text-muted-foreground">
+            {t("auth.resetPassword.checklistStrengthPrefix", { strength: t(PASSWORD_STRENGTH_LABEL[strength]) })}
           </p>
         </div>
       )}

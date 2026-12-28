@@ -21,6 +21,7 @@ vi.mock('partyserver', () => ({
 }))
 
 import { handleSessionChangesetsRequest } from '../external/session-routes'
+import { resolveHumanOwnedCells } from '../external/preconditions'
 import { makeTestDb, type TestDb } from './helpers/pg-test-db'
 import { makeTestToken } from './helpers/auth'
 import { SURFACED_CAP } from '../external/store'
@@ -134,6 +135,28 @@ describe('session changesets — prepare', () => {
     const rows = await tdb.rows<{ credential_id: string; autonomy_mode: string }>('changesets')
     expect(rows[0].credential_id).toBe('session')
     expect(rows[0].autonomy_mode).toBe('ask')
+  })
+
+  it("lets a signed-in person replace a person's text: the human_owned skip is for API tokens", async () => {
+    const env = makeEnv(tdb.db)
+    const token = await sessionToken(1, 'alice', 400)
+    // Two rounds: the first import is a person's text by the time of the second.
+    for (const value of ['first', 'second']) {
+      const { body } = await call(env, req(token, '', 'POST', {
+        commands: [{
+          kind: 'SetTranslation', fileId: FILE, cellId: 'cell-1', laneId: 'deflane1', value,
+          importOrigin: { fileName: 'luke.usfm', importedAt: 1 },
+        }],
+      }))
+      expect(body.summary.warnings).toEqual([])
+      await insertConfirmation(tdb.db, { id: `conf-${value}`, changesetId: body.changeset.id, digest: body.digest })
+      const { res } = await call(env, req(token, `/${body.changeset.id}/commit`, 'POST'))
+      expect(res.status).toBe(200)
+    }
+    const lane = [{ fileId: FILE, cellId: 'cell-1', laneId: 'deflane1' }]
+    expect((await resolveHumanOwnedCells(tdb.db, PROJECT, lane)).size).toBeGreaterThan(0)
+    const target = (await tdb.rows<{ side: string; value: string }>('cells')).find((c) => c.side === 'target')
+    expect(target?.value).toBe('second')
   })
 
   it('rejects a missing/invalid sync token with the external error envelope', async () => {

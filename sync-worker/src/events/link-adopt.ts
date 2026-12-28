@@ -34,6 +34,7 @@
 
 import type { AquillaDb, AquillaStatement } from '../../../db/shim/postgres'
 import {
+  buildBulkSourceCellCreateStmt,
   buildEventProjectionStmts,
   contentHash,
   fileCountersRecomputeStmt,
@@ -47,8 +48,14 @@ import {
   type SeqEventInsertRow,
 } from './event-insert'
 import { fullProgressRecomputeStmts } from './progress-projection'
+import { buildVirtualFileProgressStmts } from './virtual-progress'
 import type { EventPayloads } from './types'
 import { loadFileSourceLines, matchLinkedFileLines } from '../../../db/shared/link-file-match'
+import {
+  loadVirtualSourceFile,
+  type LoadedVirtualFile,
+  type ManifestR2Bucket,
+} from '../../../db/shared/virtual-source-store'
 import {
   serializeSourceLinkAdoption,
   type SourceLinkAdoption,
@@ -114,6 +121,8 @@ export interface RunAdoptionArgs {
    *  as `mirrorEventId`. */
   copyFileIdOf?: (upstreamFileId: string) => string
   outOfBudget: () => boolean
+  /** AQU-2459: where virtual files keep their source text. */
+  snapshots?: ManifestR2Bucket
 }
 
 export interface RunAdoptionOutcome {
@@ -179,6 +188,7 @@ export async function runAdoption(db: AquillaDb, args: RunAdoptionArgs): Promise
     } else if (fileId) {
       const mirrored = await adoptFile(db, {
         downstreamProjectId, upstreamProjectId, upstreamFileId, fileId, head, mirrorEventId,
+        snapshots: args.snapshots,
       })
       joined = mirrored !== null
       cellsMirrored += mirrored ?? 0
@@ -310,9 +320,10 @@ async function adoptFile(
     fileId: string
     head: number
     mirrorEventId: (key: string) => string
+    snapshots?: ManifestR2Bucket
   },
 ): Promise<number | null> {
-  const { downstreamProjectId, upstreamProjectId, upstreamFileId, fileId, head, mirrorEventId } = args
+  const { downstreamProjectId, upstreamProjectId, upstreamFileId, fileId, head, mirrorEventId, snapshots } = args
 
   const live = await db
     .prepare(
@@ -327,8 +338,16 @@ async function adoptFile(
     return null
   }
 
-  const upstreamLines = await loadFileSourceLines(db, upstreamProjectId, upstreamFileId)
-  const localLines = await loadFileSourceLines(db, downstreamProjectId, fileId)
+  // AQU-2459: either file may keep its source in an R2 manifest, with `cells`
+  // rows for its edited lines only.
+  const upstreamVirtual = snapshots
+    ? await loadVirtualSourceFile(db, snapshots, upstreamProjectId, upstreamFileId)
+    : null
+  const localVirtual = snapshots
+    ? await loadVirtualSourceFile(db, snapshots, downstreamProjectId, fileId)
+    : null
+  const upstreamLines = await loadFileSourceLines(db, upstreamProjectId, upstreamFileId, upstreamVirtual)
+  const localLines = await loadFileSourceLines(db, downstreamProjectId, fileId, localVirtual)
   const match = matchLinkedFileLines(upstreamLines, localLines)
   if (!match.canReplace) {
     console.warn(
@@ -374,7 +393,7 @@ async function adoptFile(
 
   for (let start = 0; start < lines.length; start += ADOPT_CHUNK_LINES) {
     const chunk = lines.slice(start, start + ADOPT_CHUNK_LINES)
-    const rows = await db
+    const upstreamRows: readonly UpstreamLineRow[] = upstreamVirtual?.rows ?? (await db
       .prepare(
         `SELECT cell_id, value, value_html, type, canonical_ref, anchor_cell_id,
                 start_ms, end_ms, metadata, event_id, hidden_at
@@ -383,8 +402,8 @@ async function adoptFile(
             AND tombstoned_at IS NULL AND cell_id IN (${chunk.map(() => '?').join(', ')})`,
       )
       .bind(upstreamProjectId, upstreamFileId, ...chunk.map((line) => line.upstreamCellId))
-      .all<UpstreamLineRow>()
-    const rowOf = new Map(rows.results.map((row) => [row.cell_id, row]))
+      .all<UpstreamLineRow>()).results
+    const rowOf = new Map(upstreamRows.map((row) => [row.cell_id, row]))
 
     const eventRows: SeqEventInsertRow[] = []
     const persisted: PersistedEvent[] = []
@@ -452,6 +471,13 @@ async function adoptFile(
       persisted[i].serverSeq = baseSeq + i
     }
     const stmts: AquillaStatement[] = buildBulkEventInsertStmts(db, eventRows)
+    if (localVirtual) {
+      // A line of this project's own virtual file has no row for the mirror to
+      // land on. Write the line's current row first, so one whose text the
+      // upstream shares keeps its event id, as it does on a row-stored file.
+      const pairedIds = chunk.filter((pair) => pair.paired).map((pair) => pair.cellId)
+      stmts.push(...(await seedVirtualLineStmts(db, localVirtual, pairedIds)))
+    }
     for (const event of persisted) {
       buildEventProjectionStmts(db, event, stmts, { deferFileCounters: true })
     }
@@ -495,9 +521,65 @@ async function adoptFile(
     mirrored += eventRows.length
   }
 
-  await db.batch([
-    fileCountersRecomputeStmt(db, downstreamProjectId, fileId, now),
-    ...fullProgressRecomputeStmts(db, downstreamProjectId, fileId, now),
-  ])
+  await db.batch(
+    (await buildVirtualFileProgressStmts(db, snapshots, {
+      projectId: downstreamProjectId,
+      fileId,
+      updatedAt: now,
+    })) ?? [
+      fileCountersRecomputeStmt(db, downstreamProjectId, fileId, now),
+      ...fullProgressRecomputeStmts(db, downstreamProjectId, fileId, now),
+    ],
+  )
   return mirrored
+}
+
+/** AQU-2459: insert the `cells` rows a virtual file's lines do not have yet. */
+async function seedVirtualLineStmts(
+  db: AquillaDb,
+  file: LoadedVirtualFile,
+  cellIds: readonly string[],
+): Promise<AquillaStatement[]> {
+  if (cellIds.length === 0) return []
+  const { projectId, fileId } = file.head
+  const stored = await db
+    .prepare(
+      `SELECT cell_id FROM cells
+        WHERE project_id = ? AND file_id = ? AND side = 'source'
+          AND cell_id IN (${cellIds.map(() => '?').join(', ')})`,
+    )
+    .bind(projectId, fileId, ...cellIds)
+    .all<{ cell_id: string }>()
+  const have = new Set(stored.results.map((row) => row.cell_id))
+  const seeds: PersistedEvent<'source.cell.create'>[] = []
+  for (const cellId of cellIds) {
+    const row = file.byCellId.get(cellId)
+    if (!row || have.has(cellId)) continue
+    seeds.push({
+      id: row.event_id,
+      schemaVersion: ADOPT_SCHEMA_VERSION,
+      projectId,
+      fileId,
+      cellId,
+      parentId: null,
+      kind: 'source.cell.create',
+      author: row.last_editor ?? ADOPT_AUTHOR,
+      payload: {
+        cellId,
+        anchorCellId: row.anchor_cell_id,
+        value: row.value,
+        valueHtml: row.value_html ?? undefined,
+        type: row.type ?? undefined,
+        canonicalRef: row.canonical_ref ?? undefined,
+        startMs: row.start_ms ?? undefined,
+        endMs: row.end_ms ?? undefined,
+        medium: row.medium ?? undefined,
+        sequenceIndex: row.sequence_index ?? undefined,
+        metadata: row.metadata ?? undefined,
+      },
+      clientTs: row.last_edit_at,
+      serverTs: row.last_edit_at,
+    })
+  }
+  return seeds.length > 0 ? [buildBulkSourceCellCreateStmt(db, seeds)] : []
 }

@@ -35,6 +35,7 @@ import {
   type DraftReviewCommit,
   type DraftReviewSnapshot,
 } from "./agent-draft-review"
+import { errorText as caughtErrorText } from "@/lib/errors/user-error"
 
 interface AgentDraftReviewProps {
   projectId: string
@@ -216,7 +217,7 @@ function DraftReviewSession({ projectId, run, fileName, onBack, onReviewed, init
         case "rejected": return t("agentDraftReview.rejected")
       }
     }
-    return error instanceof Error ? error.message : String(error)
+    return caughtErrorText(error)
   }
 
   type PendingDraft = (typeof pending)[number]
@@ -325,7 +326,7 @@ function DraftReviewSession({ projectId, run, fileName, onBack, onReviewed, init
     <section className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4" aria-label={t("agentDraftReview.title")} aria-busy={loading}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button variant="ghost" size="sm" onClick={onBack} disabled={busy}>
-          <ArrowLeft data-icon="inline-start" />{t("agentWorkspace.backToConversation")}
+          <ArrowLeft data-icon="inline-start" className="rtl:-scale-x-100" />{t("agentWorkspace.backToConversation")}
         </Button>
         <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={loading || busy}>
           {t("common.refresh")}
@@ -368,11 +369,11 @@ function DraftReviewSession({ projectId, run, fileName, onBack, onReviewed, init
         <>
           <nav aria-label={t("agentDraftReview.title")} className="flex flex-wrap items-center justify-between gap-2">
             <Button variant="outline" size="sm" onClick={() => navigate(index - 1)} disabled={index <= 0 || busy}>
-              <ChevronLeft data-icon="inline-start" />{t("agentDraftReview.previous")}
+              <ChevronLeft data-icon="inline-start" className="rtl:-scale-x-100" />{t("agentDraftReview.previous")}
             </Button>
             <p aria-live="polite">{t("agentDraftReview.position", { position: index + 1, total: pending.length })}</p>
             <Button variant="outline" size="sm" onClick={() => navigate(index + 1)} disabled={index >= pending.length - 1 || busy}>
-              {t("agentDraftReview.next")}<ChevronRight data-icon="inline-end" />
+              {t("agentDraftReview.next")}<ChevronRight data-icon="inline-end" className="rtl:-scale-x-100" />
             </Button>
           </nav>
           {!canWrite ? <p>{t("agentDraftReview.readOnly")}</p> : null}

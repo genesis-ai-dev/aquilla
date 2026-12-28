@@ -152,6 +152,34 @@ function EnvironmentTag({ className }: { className?: string }) {
   )
 }
 
+/**
+ * q284 addition 4: the collapsed sidebar strip's stand-in for the cut-off
+ * environment chip — a small amber dot, named by its tooltip. Absent on
+ * production, like the chip.
+ */
+export function EnvironmentDot() {
+  const t = useT()
+  const kind = BACKEND.kind
+  if (kind === "production") return null
+  const description = t("nav.environment.dotTooltip", { label: t(ENVIRONMENT_LABEL_KEYS[kind]) })
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="img"
+            tabIndex={0}
+            aria-label={description}
+            data-slot="environment-dot"
+            className="block size-2 rounded-full bg-amber-500 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        }
+      />
+      <TooltipContent side="right">{description}</TooltipContent>
+    </Tooltip>
+  )
+}
+
 function useCopyBuildInfo(title: string) {
   const [copied, setCopied] = useState(false)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)

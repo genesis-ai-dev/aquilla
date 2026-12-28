@@ -218,7 +218,7 @@ function NavArrowButton({
         }}
         className={enabled ? undefined : disabledChrome}
       >
-        <Icon className="size-3.5" />
+        <Icon className="size-3.5 rtl:-scale-x-100" />
       </Button>
     </AppTooltip>
   )

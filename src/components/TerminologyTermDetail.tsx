@@ -73,7 +73,7 @@ function RenderingChip({
   )
   const editable = Boolean(onCycleStatus || onRemove)
   return (
-    <span className={cn(chipClass, editable && "pr-0.5")}>
+    <span className={cn(chipClass, editable && "pe-0.5")}>
       {onCycleStatus ? (
         <button
           type="button"
@@ -98,7 +98,7 @@ function RenderingChip({
         <button
           type="button"
           onClick={onRemove}
-          className="ml-0.5 rounded-sm p-0.5 opacity-60 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring outline-none"
+          className="ms-0.5 rounded-sm p-0.5 opacity-60 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring outline-none"
           aria-label={t("terminology.termDetail.removeRenderingAria", { rendering: rendering.rendering })}
         >
           <X className="size-2.5" aria-hidden />

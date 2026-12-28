@@ -23,6 +23,7 @@ import type { PassageRow } from "@/lib/agent/protocol"
 import { fetchAllFileCells } from "@/lib/sync/cells-read"
 import type { CellRow } from "@/lib/sync/cells-read-types"
 import { AppTooltip } from "@/components/ui/tooltip"
+import { errorText } from "@/lib/errors/user-error"
 
 const ROW_CAP = 12
 
@@ -143,7 +144,7 @@ export function PassageCard({ cardKey, rows, projectId, jwt, onActivity, fetchCe
       setExpanded(false)
       report(next, side)
     } catch (err) {
-      setNavError(err instanceof Error ? err.message : String(err))
+      setNavError(errorText(err))
     } finally {
       setLoading(false)
     }
@@ -175,7 +176,7 @@ export function PassageCard({ cardKey, rows, projectId, jwt, onActivity, fetchCe
               aria-label={t("editor.milestone.chapter.previous")}
               className="text-muted-foreground"
             >
-              <ChevronLeft />
+              <ChevronLeft className="rtl:-scale-x-100" />
             </Button>
             <Button
               type="button"
@@ -186,7 +187,7 @@ export function PassageCard({ cardKey, rows, projectId, jwt, onActivity, fetchCe
               aria-label={t("editor.milestone.chapter.next")}
               className="text-muted-foreground"
             >
-              <ChevronRight />
+              <ChevronRight className="rtl:-scale-x-100" />
             </Button>
           </span>
         )}

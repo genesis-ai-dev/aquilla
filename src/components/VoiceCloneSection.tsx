@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { FileAudio, Mic, Pause, Play, Square, Upload } from "lucide-react"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { Button } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { Badge } from "@/components/ui/badge"
@@ -25,6 +26,7 @@ import {
   fetchVoiceReference,
 } from "@/lib/audio/voice-clone"
 import { VOICE_PROJECT_SCOPE_FILE_ID } from "@/lib/audio/voice-project-scope"
+import { errorText } from "@/lib/errors/user-error"
 
 const AUDIO_EXTS = new Set(["wav", "webm", "mp3", "m4a", "ogg", "oga", "opus", "flac", "aac"])
 
@@ -63,6 +65,7 @@ const MAX_REFERENCE_BYTES = 8 * 1024 * 1024 // 8 MB — an instant clone only ne
 
 export function VoiceCloneSection({ voice, projectId, fileId, session, onChange, focusSignal }: Props) {
   const t = useT()
+  const fmt = useFormat()
   // Hand the 8 MB budget to the recorder so it becomes an early hard stop
   // (~78s of WAV, ~4min of webm/opus) instead of a rejection delivered after
   // the person has finished speaking. The reference follows the device's WAV
@@ -119,7 +122,7 @@ export function VoiceCloneSection({ voice, projectId, fileId, session, onChange,
         onChange({ referenceAudioId, referenceTakeKey: undefined })
         setStatus({ kind: "idle" })
       } catch (e) {
-        setStatus({ kind: "error", message: e instanceof Error ? e.message : String(e) })
+        setStatus({ kind: "error", message: errorText(e) })
       }
     },
     [projectId, tokenFileId, session, onChange, t],
@@ -236,7 +239,7 @@ export function VoiceCloneSection({ voice, projectId, fileId, session, onChange,
               <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
                 {isRecording ? (
                   <Button type="button" variant="destructive" onClick={() => recorder.stop()}>
-                    <Square className="me-1 h-3.5 w-3.5" /> {t("audio.clone.stopRecordingButton", { seconds: (recorder.elapsedMs / 1000).toFixed(1) })}
+                    <Square className="me-1 h-3.5 w-3.5" /> {t("audio.clone.stopRecordingButton", { seconds: fmt.number(recorder.elapsedMs / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}
                   </Button>
                 ) : (
                   <Button

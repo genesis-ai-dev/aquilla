@@ -14,6 +14,7 @@
  * instead. That is the normal case, not a degraded one.
  */
 import type { TranslationRule } from "@/lib/parsers/types"
+import { sliceGraphemes } from "@/lib/text/graphemes"
 
 import type { StyleRule } from "./style-rule-types"
 
@@ -41,7 +42,7 @@ function ruleName(instruction: string): string {
   const sentenceEnd = collapsed.search(/[.;:]\s|[.;:]$/)
   const firstSentence = sentenceEnd > 0 ? collapsed.slice(0, sentenceEnd) : collapsed
   if (firstSentence.length <= MAX_NAME_CHARS) return firstSentence
-  const slice = firstSentence.slice(0, MAX_NAME_CHARS)
+  const slice = sliceGraphemes(firstSentence, MAX_NAME_CHARS)
   const lastSpace = slice.lastIndexOf(" ")
   return `${(lastSpace > MAX_NAME_CHARS / 2 ? slice.slice(0, lastSpace) : slice).trimEnd()}…`
 }

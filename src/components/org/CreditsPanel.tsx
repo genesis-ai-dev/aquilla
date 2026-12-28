@@ -6,6 +6,7 @@ import { Section } from "@/components/ui/page"
 import { SegmentedCapBar, RailLegend } from "@/components/credits/credit-visuals"
 import { pctTextClass } from "@/components/credits/rails"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 
 /**
  * Credit cap usage panel for the org Overview (maintainer+ view).
@@ -108,6 +109,7 @@ function CapWindow({
   window: "day" | "week"
 }) {
   const { locale } = useI18n()
+  const format = useFormat()
   const pct = capUsagePct(total, cap)
   return (
     <div>
@@ -116,7 +118,7 @@ function CapWindow({
         <span className="text-xs tabular-nums" data-testid={`cap-${window}-total`}>
           <span className="font-semibold">{formatCredits(total, locale)}</span>
           <span className="text-muted-foreground"> / {formatCredits(cap, locale)}</span>
-          <span className={`ms-1.5 font-medium ${pctTextClass(pct)}`}>{pct}%</span>
+          <span className={`ms-1.5 font-medium ${pctTextClass(pct)}`}>{format.percent(pct / 100)}</span>
         </span>
       </div>
       <SegmentedCapBar byRail={byRail} cap={cap} />
@@ -140,6 +142,7 @@ function AgentCapRow({
   testId: string
 }) {
   const { locale } = useI18n()
+  const format = useFormat()
   const pct = capUsagePct(used, cap)
   return (
     <div className="flex items-center gap-2.5">
@@ -149,7 +152,7 @@ function AgentCapRow({
       </div>
       <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground" data-testid={testId}>
         <span className="font-medium text-foreground">{formatCredits(used, locale)}</span> / {formatCredits(cap, locale)}
-        <span className="ms-1">· {pct}%</span>
+        <span className="ms-1">· {format.percent(pct / 100)}</span>
       </span>
     </div>
   )

@@ -93,6 +93,38 @@ describe('Set Translation', () => {
     expect(result.status).toBe('committed');
     scope.done();
   });
+
+  const input = { projectId: 'prj_1', fileId: 'fil_1', cellId: 'c1', laneId: 'lan_tpi', value: 'Gutnius' };
+  const refuse = (details) =>
+    api().post(`${API}/projects/prj_1/changesets`).reply(400, { error: { code: 'validation_failed', message: 'Nothing was staged.', details } });
+
+  // Zapier turns a Zap off after repeated errors. A person having done the work
+  // already is an everyday outcome, so it must not be an error.
+  it('returns "skipped" instead of failing when a person owns the cell', async () => {
+    const warnings = [{ code: 'human_owned', fileId: 'fil_1', cellId: 'c1', message: 'A person wrote this.' }];
+    refuse({ reason: 'human_owned', warnings });
+
+    expect(await perform('set_translation', input)).toMatchObject({ status: 'skipped', appliedCount: 0, warnings });
+  });
+
+  it('still fails on any other refusal, so a broken Zap is not hidden', async () => {
+    refuse({ warnings: [{ code: 'human_owned' }, { code: 'missing_cell' }] });
+
+    await expect(perform('set_translation', input)).rejects.toThrow('Nothing was staged.');
+  });
+
+  it('sends overwriteHuman only when the user turned it on, and returns the approval link', async () => {
+    const command = { kind: 'SetTranslation', fileId: 'fil_1', cellId: 'c1', laneId: 'lan_tpi', value: 'Gutnius' };
+    const on = expectChangeset([{ ...command, overwriteHuman: true }], 428, { error: { code: 'confirmation_required', message: 'needs approval' } });
+    expect(await perform('set_translation', { ...input, overwriteHuman: true })).toMatchObject({
+      status: 'awaiting_approval', approvalUrl: 'https://aquilla.app/approve/cs_1',
+    });
+    on.done();
+
+    const off = expectChangeset([command]);
+    await perform('set_translation', { ...input, overwriteHuman: false });
+    off.done();
+  });
 });
 
 describe('AI-Draft Cells', () => {

@@ -158,17 +158,17 @@ function OrgInvitation({ token }: { token?: string }) {
         // the person to sign in as someone else.
         setEmailUnverified(true)
       } else if (status === 403) {
-        setError("This invite was sent to a different email address. Log in with the invited account.")
+        setError(t("org.joinOrgPage.wrongAccount"))
       } else if (status === 410) {
-        setError("This invite link has expired or was already used. Ask the org owner for a fresh one.")
+        setError(t("org.joinOrgPage.expiredOrUsed"))
       } else if (status === 404) {
-        setError("This invite link is invalid. Ask the org owner for a fresh one.")
+        setError(t("org.joinOrgPage.invalidLink"))
       } else if (status === 401 || isJwtExpired(jwt)) {
         setRejectedJwt(jwt)
         setPhase("initial")
         return
       } else {
-        setError("Couldn't join the organization. Please try again.")
+        setError(t("org.joinOrgPage.joinFailed"))
       }
       setPhase("error")
     }
@@ -276,7 +276,7 @@ function OrgInvitation({ token }: { token?: string }) {
         <CardHeader>
           <CardTitle role="heading" aria-level={1} className="flex items-center gap-2">
             <Users className="size-5" />{" "}
-            {preview?.orgName ? `Join ${preview.orgName}` : "Join organization"}
+            {preview.orgName ? t("org.joinOrgPage.joinTitle", { orgName: preview.orgName }) : t("org.joinOrgPage.joinTitleNoName")}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -285,7 +285,7 @@ function OrgInvitation({ token }: { token?: string }) {
             onClick={() => session?.jwt && void accept(session.jwt)}
             disabled={phase === "redeeming"}
           >
-            {phase === "redeeming" ? "Joining…" : "Accept invitation"}
+            {phase === "redeeming" ? t("org.joinOrgPage.joining") : t("auth.join.acceptInvitation")}
           </Button>
         </CardContent>
       </JoinOrgShell>
@@ -299,7 +299,7 @@ function OrgInvitation({ token }: { token?: string }) {
       <CardHeader>
         <CardTitle role="heading" aria-level={1} className="flex items-center gap-2">
           <Users className="size-5" />{" "}
-          {preview?.orgName ? `Join ${preview.orgName}` : "Join organization"}
+          {preview.orgName ? t("org.joinOrgPage.joinTitle", { orgName: preview.orgName }) : t("org.joinOrgPage.joinTitleNoName")}
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -307,8 +307,8 @@ function OrgInvitation({ token }: { token?: string }) {
         {authMode !== "forgot" && (
           <p className="text-sm text-muted-foreground">
             {authMode === "login"
-              ? "Log in to accept your invitation."
-              : "Create an account to accept your invitation."}
+              ? t("org.joinOrgPage.logInPrompt")
+              : t("org.joinOrgPage.signUpPrompt")}
           </p>
         )}
         {authMode === "login" ? (
@@ -338,8 +338,8 @@ function OrgInvitation({ token }: { token?: string }) {
             onClick={() => setAuthMode((m) => (m === "login" ? "signup" : "login"))}
           >
             {authMode === "login"
-              ? "Need an account? Sign up"
-              : "Already have an account? Log in"}
+              ? t("org.joinOrgPage.switchToSignUp")
+              : t("org.joinOrgPage.switchToLogIn")}
           </button>
         )}
       </CardContent>

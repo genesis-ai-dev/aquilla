@@ -178,7 +178,7 @@ describe("useSourceAudioAccess", () => {
     expect(getToken).toHaveBeenCalledWith(PROJECT_TOKEN_FILE_ID)
     expect((fetchMock.mock.calls[0]![1] as RequestInit).headers).toMatchObject({ Authorization: `Bearer tok-${PROJECT_TOKEN_FILE_ID}` })
     // What the workspace derives the Upload panel's media gate from.
-    const gates = mediaEmptyGates({ roleLevel: 600, captionRowsMode: false, canEditTracks: true, coversEveryLanguage: result.current })
+    const gates = mediaEmptyGates({ roleLevel: 600, captionRowsMode: false, coversEveryLanguage: result.current })
     expect(gates.sourceMediaNote).toBeNull()
     expect(gates.canUploadSourceMedia).toBe(true)
     // Opening a file then asks with that file's token.

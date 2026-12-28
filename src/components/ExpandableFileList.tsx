@@ -1,3 +1,6 @@
+import { buildFileLinks } from "@/lib/dub/dub-link"
+import { drawnFiles, joinedFileSets, joinedGroupName, orderWithJoinedGroups, planDrawnMove, slotInFullList, type JoinedGroup } from "@/lib/files/joined-files"
+import { useOpenReferencesMenu } from "@/components/timeline/ReferencesMenu"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { ChangeSignal } from "@/hooks/useStableCallback"
 import { fileDisplayName } from "@/lib/file-display-name"
@@ -7,11 +10,10 @@ import type { FileReference } from "@/lib/parsers/types"
 import { fileHasSections } from "@/lib/parsers/types"
 import { useSidebarExpansion, usePersistedToggleSet } from "@/hooks/useSidebarExpansion"
 import { FileRowSlot } from "./FileRowSlot"
+import { JoinedGroupRow } from "./FileRow"
 import { groupByCorpus } from "@/lib/sidebar/group-by-corpus"
 import {
   hasPlacedFiles,
-  planFileMove,
-  planFileNudge,
   planFileOrderReset,
   type SortIndexWrite,
 } from "@/lib/sidebar/file-sort-index"
@@ -57,6 +59,7 @@ import type { FileFilterFocusHandle } from "@/hooks/useFileFilterFocus"
 // re-declaration would have dropped it silently on the way to FileRow.
 import type { FileStats } from "@/lib/progress/file-summary-progress"
 import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
+import { fileDelivers } from "@/lib/lanes/file-delivers"
 
 /** What the Reset-order confirmation needs to remember while it is open: which
  *  group is being reset, how to label it, and the writes that will clear it. */
@@ -284,14 +287,43 @@ export function ExpandableFileList({
     for (const fileId of expanded) prefetchFileProgress(projectId, fileId, getTokenForFile, lane)
   }, [activeFileId, deferSectionProgress, expanded, getTokenForFile, lane, projectId])
 
+  // COMEANDSEE slice 1 (board 77): the Subtitles → Dub link marks.
+  const fileLinks = useMemo(() => buildFileLinks(files), [files])
   const groups = useMemo(() => {
     const needle = filter.trim().toLowerCase()
     // AQU-1937: the filter finds a file by what the row shows AND its stored name.
     const filtered = needle
       ? files.filter((f) => f.name.toLowerCase().includes(needle) || fileDisplayName(f).toLowerCase().includes(needle))
       : files
-    return groupByCorpus(filtered)
+    // Question 280: files joined by a reference are drawn together, under
+    // their shared group row (option 2), where the first of them sits.
+    const sets = joinedFileSets(files)
+    return groupByCorpus(filtered).map((group) => {
+      const { files: ordered, groups: joined } = orderWithJoinedGroups(group.files, sets)
+      return { ...group, files: ordered, joined }
+    })
   }, [files, filter])
+  const [foldedJoins, setFoldedJoins] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleJoin = (key: string) => setFoldedJoins((prev) => {
+    const next = new Set(prev)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    return next
+  })
+  const isFolded = (join: JoinedGroup) => foldedJoins.has(join.key)
+  // Opening a file inside a folded group unfolds it, so the open file's row is
+  // never hidden behind a fold it did not ask for.
+  const [unfoldedFor, setUnfoldedFor] = useState(activeFileId)
+  if (unfoldedFor !== activeFileId) {
+    setUnfoldedFor(activeFileId)
+    const holding = activeFileId
+      ? groups.flatMap((g) => [...g.joined.values()]).find((j) => j.fileIds.includes(activeFileId))
+      : undefined
+    if (holding && foldedJoins.has(holding.key)) {
+      setFoldedJoins((prev) => new Set([...prev].filter((key) => key !== holding.key)))
+    }
+  }
+  const openReferences = useOpenReferencesMenu()
 
   // AQU-1084: one-click jump to a Testament for full-Bible projects. Decided
   // with QA (2026-09-02): the control never hides or collapses anything on the
@@ -340,11 +372,16 @@ export function ExpandableFileList({
     const file = files.find((f) => f.id === resolution.fileId)
     const target = groups.find((group) => group.label === resolution.group)
     if (!file || !target) return null
+    const targetFiles = target.files.filter((f) => f.id !== file.id)
+    const targetDrawn = drawnFiles(targetFiles, target.joined, isFolded)
     return planFileRegroup({
       file,
       targetGroup: target.label,
-      targetFiles: target.files.filter((f) => f.id !== file.id),
-      toPosition: resolution.toPosition,
+      targetFiles,
+      // The slot is counted in the rows drawn; the write, over every file.
+      toPosition: resolution.toPosition === null
+        ? null
+        : slotInFullList(targetFiles, targetDrawn, resolution.toPosition),
     })
   }
 
@@ -378,7 +415,7 @@ export function ExpandableFileList({
     if (resolution.kind !== "move") return
     const target = groups.find((group) => group.label === resolution.group)
     if (!target) return
-    submit(planFileMove(target.files, resolution.fileId, resolution.toPosition))
+    submit(planDrawnMove(target.files, drawnFiles(target.files, target.joined, isFolded), resolution.fileId, resolution.toPosition))
   }
 
   const draggedName = drag ? files.find((file) => file.id === drag.fileId)?.name ?? "" : ""
@@ -493,6 +530,11 @@ export function ExpandableFileList({
             // above or below.
             const rowsSortable = reorderEnabled
             const preview = drop?.group === group.label ? drop : null
+            // Question 280: the rows drawn (a folded group shows its group row
+            // only), which the drag list, the insert marker and a drop all count
+            // in; and the steps Move up/down takes, a joined group being one.
+            const drawn = drawnFiles(group.files, group.joined, isFolded)
+            const steps = drawnFiles(group.files, group.joined, () => true)
             const dropState: GroupDropState =
               preview === null ? null : preview.refusal ? "refused" : "target"
             const dropMessage = preview === null ? null
@@ -618,16 +660,37 @@ export function ExpandableFileList({
                   <GroupFileRows
                     sortable={rowsSortable}
                     label={group.label}
-                    fileIds={group.files.map((file) => file.id)}
+                    fileIds={drawn.map((file) => file.id)}
                   >
-                    {group.files.map((file, position) => {
+                    {drawn.map((file, position) => {
                       const canExpand = fileHasSections(file)
                         || (file.id === activeFileId && hasActiveChapters === true)
                       const isExpanded = canExpand && expanded.has(file.id)
                       const isEditing = editingFileId === file.id
+                      // Question 280: a joined file sits under its group row.
+                      const join = group.joined.get(file.id)
+                      const joinFolded = join ? isFolded(join) : false
                       // Not while renaming: the row holds a text input, and a
                       // drag ancestor takes the pointer away from selecting inside it.
-                      const isDraggable = canDragFromGroup && !isEditing
+                      // A joined file moves with its group, so it is not dragged alone.
+                      const isDraggable = canDragFromGroup && !isEditing && !join
+                      const joinedRow = join && join.fileIds[0] === file.id ? (() => {
+                        const members = join.fileIds.map((id) => files.find((f) => f.id === id)).filter((f) => f !== undefined)
+                        // The open file when it is one of them, else the one
+                        // that refers to the other, so its cards are the ones shown.
+                        const target = members.find((f) => f.id === activeFileId)
+                          ?? members.find((f) => (f.references?.length ?? 0) > 0)
+                          ?? members[0]
+                        return (
+                          <JoinedGroupRow
+                            name={joinedGroupName(members.map((f) => fileDisplayName(f)))}
+                            count={members.length}
+                            collapsed={joinFolded}
+                            onToggle={() => toggleJoin(join.key)}
+                            onOpenReferences={openReferences && target ? (el) => openReferences(target.id, el) : undefined}
+                          />
+                        )
+                      })() : null
                       return (
                         <FileListRow
                           key={file.id}
@@ -638,6 +701,8 @@ export function ExpandableFileList({
                           handleLabel={isDraggable ? t("nav.fileList.reorderHandle", { name: file.name }) : null}
                           insertBefore={preview !== null && preview.refusal === null && preview.toPosition === position}
                         >
+                          {joinedRow}
+                          {!(join && joinFolded) && (
                           <div
                             onPointerEnter={() => prefetchFileProgress(projectId, file.id, getTokenForFile, lane)}
                             onFocusCapture={() => prefetchFileProgress(projectId, file.id, getTokenForFile, lane)}
@@ -647,8 +712,13 @@ export function ExpandableFileList({
                             active={file.id === activeFileId}
                             expanded={isExpanded}
                             expandable={canExpand}
+                            // Each file draws its own bar, re-stamped per file by the
+                            // workspace (`pairFileProgress`, `ownDeliversFileProgress`).
                             progress={fileProgress.get(file.id)}
                             unassigned={dimUnassigned && !assigned.has(file.id)}
+                            linkDirection={join ? undefined : fileLinks.get(file.id)?.direction}
+                            linkOtherName={join ? undefined : fileLinks.get(file.id)?.otherName}
+                            indent={join !== undefined}
                             hasSuggestion={suggestionFileIds.has(file.id)}
                             editing={isEditing}
                             onEditCommit={(name) => {
@@ -684,11 +754,14 @@ export function ExpandableFileList({
                             onApplySuggestion={
                               onApplySuggestion ? () => onApplySuggestion(file.id) : undefined
                             }
-                            reorder={canReorderGroup ? {
-                              onUp: () => submit(planFileNudge(group.files, file.id, -1)),
-                              onDown: () => submit(planFileNudge(group.files, file.id, 1)),
-                              canUp: position > 0,
-                              canDown: position < group.files.length - 1,
+                            // A joined file moves with its group, as for a drag:
+                            // no Move up/down. Others step over a joined group
+                            // as one row.
+                            reorder={canReorderGroup && !join ? {
+                              onUp: () => submit(planDrawnMove(group.files, steps, file.id, steps.indexOf(file) - 1)),
+                              onDown: () => submit(planDrawnMove(group.files, steps, file.id, steps.indexOf(file) + 1)),
+                              canUp: steps.indexOf(file) > 0,
+                              canDown: steps.indexOf(file) < steps.length - 1,
                             } : undefined}
                           />
                           {isExpanded && (
@@ -697,7 +770,8 @@ export function ExpandableFileList({
                               fileId={file.id}
                               validationCount={validationCount}
                               countStructural={countStructural}
-                              delivers={delivers}
+                              // Question 276: a file's own Delivers over its language's.
+                              delivers={fileDelivers(file, delivers ?? null)}
                               getTokenForFile={getTokenForFile}
                               getChapters={file.id === activeFileId ? getActiveChapterHealth : undefined}
                               chaptersSignal={file.id === activeFileId ? activeChapterHealthSignal : undefined}
@@ -717,6 +791,7 @@ export function ExpandableFileList({
                             />
                           )}
                           </div>
+                          )}
                         </FileListRow>
                       )
                     })}

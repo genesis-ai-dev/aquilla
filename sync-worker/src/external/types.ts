@@ -44,6 +44,8 @@ export type ExternalEnv = EventsRouteEnv & IdentityTransport & {
 export interface ChangesetWarning {
   code:
     | 'missing_cell'
+    /** A person wrote, approved or cleared the cell, so the command was skipped. */
+    | 'human_owned'
     | 'duplicate_command'
     | 'stale_pin'
     | 'rejected'
@@ -147,6 +149,9 @@ export interface StructureSummaryEntry {
 export interface ChangesetSummary {
   translationsAdded?: number
   translationsModified?: number
+  /** SetTranslation with overwriteHuman: how many of the cells above a person
+   *  owns today, so the approver sees whose work is being replaced. */
+  humanTranslationsReplaced?: number
   /** PlanImport: 1 (a changeset creates exactly one file). */
   filesCreated?: number
   /** PlanImport: number of source cells the file.create seeds. */

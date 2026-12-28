@@ -10,6 +10,9 @@
  * roster username, whatever its characters.
  */
 
+import { compareNames } from "@/lib/i18n/format"
+import { activeLocale } from "@/lib/i18n/standalone"
+
 export interface MentionCandidate {
   username: string
 }
@@ -39,7 +42,7 @@ export function mentionTokenAt(text: string, cursor: number): MentionToken | nul
 }
 
 function byUsername(a: MentionCandidate, b: MentionCandidate): number {
-  return a.username.localeCompare(b.username, undefined, { sensitivity: "base" })
+  return compareNames(a.username, b.username, activeLocale())
 }
 
 /**

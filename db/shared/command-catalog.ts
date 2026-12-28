@@ -68,12 +68,13 @@ export const COMMAND_CATALOG: readonly CommandCatalogEntry[] = [
     tier: 'prepared',
     agentReachable: true,
     paramsDoc: `### SetTranslation
-Params: \`{ fileId, cellId, value, valueHtml?, laneId }\` — batch many per changeset. \`laneId\` is required.
+Params: \`{ fileId, cellId, value, valueHtml?, laneId, overwriteHuman? }\` — batch many per changeset. \`laneId\` is required.
 Compiles to \`target.cell.commit\` through the /events perimeter.
 Gotchas:
 - \`laneId\` is \`lanes.id\`, from GET /api/v1/external/projects/:projectId (\`lanes\`). A language tag is not accepted. Omitting it is \`validation_failed\` and names the discovery endpoint.
 - Duplicate (cell, lane) targets in one changeset dedupe with a warning — last wins.
 - Committing resets the cell's validation state by design.
+- An API token skips a cell a person wrote, approved or cleared, with a \`human_owned\` warning. \`overwriteHuman: true\` replaces it, and the whole changeset then needs a person's approval, even in act mode.
 Example: \`{ "kind": "SetTranslation", "fileId": "f1", "cellId": "c3", "laneId": "a1b2c3d4", "value": "En el principio…" }\``,
   },
   {
@@ -380,7 +381,7 @@ The generalized escape hatch: stages role-allowed event kinds through the same p
 Allowed kinds:
 - Comments (200+): \`comment.create\` \`{ body, parentCommentId?, createdForTranslated? }\` (scope from the envelope: cell / file / project) · \`comment.edit\` \`{ commentId, body }\` · \`comment.delete\` \`{ commentId }\` · \`comment.resolve\` \`{ commentId, resolved }\`.
 - Quality waivers (400+): \`cell.waive\` \`{ ruleId, reason? }\` · \`cell.unwaive\` \`{ ruleId }\` — need fileId + cellId.
-- Validation † (400+, testimony — reviewed per item, never bulk): \`cell.validate\` \`{}\` · \`cell.unvalidate\` \`{ targetUsername? }\` — need fileId + cellId; removing someone else's validation needs maintainer (600).
+- Validation † (400+, testimony — reviewed per item, never bulk): \`cell.validate\` \`{}\` · \`cell.unvalidate\` \`{ targetUsername? }\` — need fileId + cellId; removing someone else's validation needs maintainer (600). A plan with \`cell.unvalidate\` staged by an API token always needs a person's approval, even in act mode.
 - Back-translation (400+): \`cell.backtranslation.set\` \`{ btText, btHtml?, polished? }\` — needs fileId + cellId.
 - Staleness (400+): \`target.cell.repin\` \`{}\` — needs fileId + cellId.
 - File lifecycle (500+): \`file.rename\` \`{ name }\` · \`file.delete\` \`{}\` · \`file.restore\` \`{}\` — need fileId.
@@ -680,7 +681,7 @@ The original keeps \`value.slice(0, offset)\` (a \`source.cell.commit\`, so its 
 \`targets\` is required and never inferred:
 - \`"blank"\` deletes the existing translations outright.
 - \`"divide"\` cuts each lane's translation at an explicit offset — \`targetOffsets: [{ laneId, offset }]\` must name EVERY visible lane that has a translation, by lane id, or the plan is rejected. A lane you leave out is never silently blanked.
-VALIDATION: both halves come out unvalidated either way — 'blank' removes the target rows that held the validation, and 'divide' re-commits them, which resets validation because the chain head moved.
+VALIDATION: both halves come out unvalidated either way — 'blank' removes the target rows that held the validation, and 'divide' re-commits them, which resets validation because the chain head moved. With 'divide', text a person wrote or approved stays protected from SetTranslation in both halves.
 Gotchas:
 - \`offset\` must be inside the text (both halves non-empty), else validation_failed at prepare.
 - Refused on cells carrying structured source/target HTML — a plain-text offset cannot cut markup safely; use \`"blank"\` and re-translate.

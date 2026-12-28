@@ -1,7 +1,7 @@
 // AQU-2266: a LangQuest version of several cards, as every reader of a take
 // has it: each card its own recording with no trims, the first the take and
 // the rest its pieces. Heard whole, in card order, everywhere.
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import { bookLine, MAIN, withCutTake, withTake } from "@/lib/export/as-heard/test-lines"
 import { asHeardTracks, buildAsHeardList } from "@/lib/export/as-heard/list"
@@ -17,9 +17,6 @@ import { buildProgramme } from "@/lib/timeline/programme"
 import { buildTimelineLayout } from "@/lib/timeline/layout"
 import { cellAudioVotes, pieceTrimLimitsMs, selectedPieceIds, type AudioAttachmentOut, type CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
 import { langquestAudioId } from "./plan"
-
-// The MP3 encoder's file, which nothing here writes with.
-vi.mock("@/lib/export/audio-format/mp3-lame", () => ({ lameLevelScale: () => 1 }))
 
 const CELL = "4f9c2a1e-7b3d-5e6f-8a9b-0c1d2e3f4a5b"
 // Not in alphabetical order, so sorting by id shows.

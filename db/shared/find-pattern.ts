@@ -101,13 +101,31 @@ export function findTextMatches(
   query: string,
   options: TextFindOptions = {},
 ): TextMatch[] {
-  if (!query) return []
+  return compileTextMatcher(query, options)?.(haystack) ?? []
+}
+
+/**
+ * `findTextMatches` with the pattern compiled once, for a caller that tests
+ * the same query against many values (the offline project search). Null for
+ * an empty query or a pattern that will not compile.
+ */
+export function compileTextMatcher(
+  query: string,
+  options: TextFindOptions = {},
+): ((haystack: string) => TextMatch[]) | null {
+  if (!query) return null
   let re: RegExp
   try {
     re = compileFind(query, options)
   } catch {
-    return []
+    return null
   }
+  return (haystack) => collectMatches(re, haystack)
+}
+
+/** Every non-empty hit of a global `re` in `haystack`. */
+function collectMatches(re: RegExp, haystack: string): TextMatch[] {
+  re.lastIndex = 0
   const out: TextMatch[] = []
   let m: RegExpExecArray | null
   while ((m = re.exec(haystack)) !== null) {

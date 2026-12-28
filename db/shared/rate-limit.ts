@@ -257,6 +257,36 @@ export async function bumpRateLimit(
 }
 
 /**
+ * Give back budget charged by `enforceRateLimit` in the current window. For a
+ * limit on FAILURES that still has to hold under concurrency: charge every
+ * attempt before the slow check so overlapping attempts are each counted, then
+ * refund the ones that turn out to be good. A refund that lands after the
+ * window rolled over matches no row, which is harmless. Best-effort.
+ */
+export async function refundRateLimit(
+  db: AquillaDb,
+  kind: string,
+  identifier: string,
+  cost = 1,
+  windowMinutes = RATE_LIMIT_WINDOW_MINUTES,
+): Promise<void> {
+  const windowSeconds = windowMinutes * 60
+  try {
+    await db
+      .prepare(
+        `UPDATE rate_limit_counters
+            SET hits = GREATEST(hits - ?, 0), updated_at = now()
+          WHERE kind = ? AND identifier = ?
+            AND window_start = ${WINDOW_START_SQL}`,
+      )
+      .bind(Math.max(1, Math.trunc(cost)), kind, identifier, windowSeconds, windowSeconds)
+      .run()
+  } catch (err) {
+    console.warn(`[rate-limit] refund ${kind} failed (non-fatal):`, err)
+  }
+}
+
+/**
  * Drop counter rows for windows that can no longer be hit. Runs on the
  * auth-worker 5-minute cron (index.ts `scheduled`) rather than opportunistically
  * off a request, the same move `pruneExpiredRevokedTokens` made. Non-throwing.

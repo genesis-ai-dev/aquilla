@@ -49,7 +49,7 @@ export function unstyledTarget(
   if (!metadata || !cell.originalHtml || slots.length === 0) return undefined
   let texts = distributeTranslationLikeSource(slots, plain)
   if (!texts) {
-    const home = slots.find((slot) => !slot.glue) ?? slots[0]!
+    const home = slots.find((slot) => !slot.glue) ?? slots[0]
     texts = new Map<number, string>(slots.map((slot) => [slot.index, ""]))
     texts.set(home.index, plain)
   }

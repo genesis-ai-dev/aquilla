@@ -89,6 +89,24 @@ describe("approvals queued offline", () => {
     await waitFor(() => expect(online.othersUnknown()).toBeUndefined())
   })
 
+  it("still counts in the stats handed to the store ahead of an outbox render", async () => {
+    store.commit(row("v1", "cell.validate", { editEventId: "head" }))
+    const { result } = renderHook(() => useCellsAuditStatsWithOverlay({
+      enabled: true, projectId: "p1", fileId: "f1", getTokenForFile, outboxRecords: NO_OUTBOX,
+    }))
+    await waitFor(() => expect(result.current.byCellId.get("c1")?.activeValidators).toEqual(["ann"]))
+
+    // Waivers always go through the outbox, so one line can wait in both queues.
+    const waive = { id: "w1", schemaVersion: 1, kind: "cell.waive", projectId: "p1", fileId: "f1", cellId: "c1",
+      author: "ann", clientTs: 2_000, payload: { ruleId: "r1" } } as const
+    const ahead = result.current.auditStatsForOutbox([
+      { id: "w1", enqueuedAt: 2_000, event: waive, attempts: 0, lastAttemptAt: null, lastError: null, status: "pending" },
+    ])?.get("c1")
+    expect(ahead?.waivers).toHaveLength(1)
+    expect(ahead?.activeValidators).toEqual(["ann"])
+    expect(result.current.auditStatsForOutbox([])).toBeNull()
+  })
+
   it("lapses when the line is edited again, and stays out of other lanes", async () => {
     store.commit(row("v1", "cell.validate", { editEventId: "head" }))
     const validators = open()

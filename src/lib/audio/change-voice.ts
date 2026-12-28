@@ -36,6 +36,7 @@ import { setTtsStatus, ttsStatusKey } from "./tts"
 import { SIGN_IN_TO_CHANGE_VOICE } from "./tts-engine-error"
 import { deleteCellAudio, fetchCellAudio, audioIdSeededWith, parseFrontierAudioUrl } from "./upload"
 import { newPieceAudioId } from "./cut-take"
+import { assertTakeOrderKnown } from "./take-parts"
 import { convertToLibraryVoice, type ConvertToLibraryVoiceResult } from "./voice-clone"
 import { convertElevenLabsSpeech } from "@/lib/sync/elevenlabs"
 import { elevenLabsConversionKey, elevenLabsSettingsOf, isElevenLabsVoice, ELEVENLABS_STS_MODEL } from "./elevenlabs/settings"
@@ -375,6 +376,7 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
   const cards = isCardTake(livePieces)
   const parts: NewPart[] = []
   if (cards) {
+    assertTakeOrderKnown(livePieces.map(([audioId, a]) => ({ ...a, audioId })))
     const done = new Map<string, Converted>()
     try {
       for (const [id, from] of livePieces) {
@@ -423,7 +425,7 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
   const rootId = parts[0].made.objectName
   const lane = args.targetLang ? { targetLang: args.targetLang } : {}
   const born = parts.map((part, i) => {
-    const audioId = i === 0 ? rootId : newPieceAudioId(cell.id, rootId)
+    const audioId = i === 0 ? rootId : newPieceAudioId(cell.id, rootId, cards ? i : null)
     const { made: { conv, mimeType, durationMs } } = part
     const attach = {
       projectId,
@@ -483,7 +485,6 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
       trimStartMs: part.trimStartMs ?? null,
       trimEndMs: part.trimEndMs ?? null,
       ...(i > 0 ? { pieceOf: rootId } : {}),
-      ...(from.cardTs != null ? { cardTs: from.cardTs } : {}),
       ...placedFields(place, placeEventId),
       ...(level.gainDb != null ? { gainDb: level.gainDb } : {}),
       ...(level.fadeInMs != null ? { fadeInMs: level.fadeInMs } : {}),

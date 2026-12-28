@@ -1,10 +1,11 @@
 // AQU-2266: a LangQuest version of several cards, as every reader of a take
 // has it: each card its own recording with no trims, the first the take and
 // the rest its pieces. Heard whole, in card order, everywhere.
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import type { CellData } from "@/hooks/useCells"
 import { bookLine, MAIN, withCutTake, withTake } from "@/lib/export/as-heard/test-lines"
 import { asHeardTracks, buildAsHeardList } from "@/lib/export/as-heard/list"
+import { measureTakes } from "@/lib/export/as-heard/run"
 import { previewAudioByCharacter } from "@/lib/export/audio-by-character"
 import { fileHasAudio } from "@/lib/audio/file-has-audio"
 import { takeRows } from "@/lib/audio/take-groups"
@@ -16,6 +17,9 @@ import { buildProgramme } from "@/lib/timeline/programme"
 import { buildTimelineLayout } from "@/lib/timeline/layout"
 import { cellAudioVotes, pieceTrimLimitsMs, selectedPieceIds, type AudioAttachmentOut, type CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
 import { langquestAudioId } from "./plan"
+
+// The MP3 encoder's file, which nothing here writes with.
+vi.mock("@/lib/export/audio-format/mp3-lame", () => ({ lameLevelScale: () => 1 }))
 
 const CELL = "4f9c2a1e-7b3d-5e6f-8a9b-0c1d2e3f4a5b"
 // Not in alphabetical order, so sorting by id shows.
@@ -146,5 +150,19 @@ describe("counted as recorded", () => {
     expect(cellAudioVotes(entry([1, 1, 0]))).toBe(0)
     expect(cellAudioVotes(entry([1, 2, 1]))).toBe(1)
     expect(fileHasAudio(new Map([[CELL, entry([0, 0, 0])]]), null)).toBe(true)
+  })
+})
+
+describe("an export of a version whose card order an older server can't tell", () => {
+  it("is left out and named, never written in a wrong order", async () => {
+    const io = { projectId: "p", fetchBytes: async () => new Uint8Array(1), decode: async () => new Float32Array(1) }
+    const measure = (line: CellData) => measureTakes({ cells: [line], tracks: [MAIN], timing: "recordings" }, io)
+    const known = lineOf(cards())
+    expect(await measure(known)).toEqual({ cells: [known], unreadable: [] })
+    // The second card was saved over: it is listed last, by when that was.
+    const replaced = lineOf([card(A, 500), card(C, 900), card("audio-x-2-new.wav", 700)])
+    const { cells: [line], unreadable } = await measure(replaced)
+    expect(unreadable).toEqual([expect.objectContaining({ cellId: CELL, audioId: A })])
+    expect(resolveTargetPieces(line)).toEqual([])
   })
 })

@@ -38,6 +38,7 @@ vi.mock("./bytes-cache", async () => ({
 
 import { denoiseSplitTake } from "./denoise-take"
 import { deleteCellAudio, fetchCellAudio, uploadCellAudio } from "./upload"
+import { ordersAtEveryMix } from "@/test-utils/card-mixes"
 import type { AudioAttachmentOut } from "@/lib/sync/cell-audio-read-types"
 
 const piece = (audioId: string, over: Partial<AudioAttachmentOut>): AudioAttachmentOut => ({
@@ -206,5 +207,34 @@ describe("denoiseSplitTake: a LangQuest version of several cards", () => {
     await expect(run()).rejects.toThrow("offline")
     expect(emitted.events).toEqual([])
     expect(deleteCellAudio).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([["states each card's place", true], ["does not, being older", false]])("plays in card order however much of it is read back, from a server that %s", async (_n, states) => {
+    emitted.events = []
+    painted.atts = []
+    vi.mocked(uploadCellAudio).mockImplementation(async (a) => ({ audioId: a.audioId, ext: a.ext, url: `frontier-audio://${a.audioId}.${a.ext}` }) as never)
+    const three = ["a", "b", "c"].map((id, i) => piece(`lq-c1-t-${id}`, {
+      url: `frontier-audio://lq-c1-t-${id}.wav`, slot: "recording", cardTs: 100 + i, trimStartMs: 900 - i * 300, ...(i > 0 ? { pieceOf: "lq-c1-t-a" } : {}),
+    }))
+    const clean = async (pieces: AudioAttachmentOut[]) => {
+      emitted.events = []
+      painted.atts = []
+      await denoiseSplitTake({ projectId: "p", fileId: "f", cellId: "c1", author: "sam", session: { jwt: "j", username: "sam", createdAt: "" }, pieces })
+      const attaches = emitted.events.filter((e) => e.kind === "attach").map((e) => e.input as { audioId: string; clientTs: number })
+      const ids = attaches.map((a) => a.audioId)
+      for (const order of ordersAtEveryMix(attaches, painted.atts as never, states)) expect(order).toEqual(ids)
+      expect(new Set(attaches.map((a) => a.clientTs)).size).toBe(3)
+      return painted.atts as unknown as AudioAttachmentOut[]
+    }
+    // And cleaned again: a version of a version.
+    await clean(await clean(three))
+  })
+
+  it("cleans nothing when nobody knows which card plays when", async () => {
+    vi.mocked(fetchCellAudio).mockClear()
+    // An older server: the second card was saved over in the Station.
+    const pieces = [cards[0], piece("lq-c1-t-c", { url: "frontier-audio://lq-c1-t-c.wav", pieceOf: "lq-c1-t-a" }), piece("audio-c1-9-new.wav", { url: "frontier-audio://audio-c1-9-new.wav", pieceOf: "lq-c1-t-a" })]
+    await expect(denoiseSplitTake({ projectId: "p", fileId: "f", cellId: "c1", author: "sam", session: { jwt: "j", username: "sam", createdAt: "" }, pieces })).rejects.toThrow()
+    expect(fetchCellAudio).not.toHaveBeenCalled()
   })
 })

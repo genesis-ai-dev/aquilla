@@ -6,6 +6,7 @@
  * the undo step all ask the same questions the same way, and the projection's
  * own refusal rule (sync-worker event-projection.ts) has exactly one mirror.
  */
+import { cardNumberOf } from "../../../db/shared/audio-id"
 import { buildAudioId } from "./upload"
 import { pieceGroupOf, type AudioAttachmentOut } from "@/lib/sync/cell-audio-read-types"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
@@ -96,9 +97,14 @@ export function levelBeforeCut(pieces: readonly { gainDb?: number | null; fadeIn
  * the take it is; the piece GROUP is stated by the server (`pieceOf`), never
  * guessed from this. Keeps the original's extension, as every stored id does.
  */
-export function newPieceAudioId(cellId: string, fromAudioId: string): string {
+export function newPieceAudioId(
+  cellId: string,
+  fromAudioId: string,
+  /** AQU-2266: its card in a LangQuest version; a cut's piece is the same card. */
+  card: number | null = cardNumberOf(fromAudioId),
+): string {
   const ext = /\.[a-z0-9]{2,5}$/i.exec(fromAudioId)?.[0] ?? ""
-  return `${buildAudioId(cellId)}${ext}`
+  return `${buildAudioId(cellId, card)}${ext}`
 }
 
 /** "Take 3 · 2" → "Take 3". A label with no piece number is its own base. */

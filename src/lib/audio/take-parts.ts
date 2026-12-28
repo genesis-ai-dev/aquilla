@@ -7,7 +7,9 @@
 
 import { effectiveAttachmentDurationMs } from "@/lib/timeline/lane-timing"
 import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
-import { isCardTake } from "@/lib/sync/piece-order"
+import { isCardTake, takeOrderKnown, type OrderablePiece } from "@/lib/sync/piece-order"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { t } from "@/lib/i18n/standalone"
 import type { CodexCellAttachment, WordTiming } from "@/lib/codex-editor/types"
 
 export interface TakePart {
@@ -67,6 +69,14 @@ export function cardPiecesOf(
   return isCardTake(selectedPieceIds(attachments, audioId).map((id) => [id, attachments[id]] as const))
     ? selectedTakeParts(attachments, audioId)
     : null
+}
+
+/**
+ * Stops a write that would keep a LangQuest version's cards in an order nobody
+ * knows: an older server does not say where a replaced card plays.
+ */
+export function assertTakeOrderKnown(pieces: readonly (OrderablePiece & { audioId: string })[]): void {
+  if (!takeOrderKnown(pieces.map((p) => [p.audioId, p] as const))) throw new LocalizedError(t("error.network.serverError"))
 }
 
 /** How long the whole take plays. */

@@ -86,6 +86,15 @@ describe("transcribing a LangQuest version of several cards", () => {
     expect(attach).not.toHaveBeenCalled()
   })
 
+  it("hears nothing when nobody knows which card plays when", async () => {
+    // An older server states no places, and the second card was saved over.
+    const cell = version({ [A]: { cardTs: undefined }, [B]: { isDeleted: true }, [C]: { cardTs: undefined } })
+    cell.attachments!["audio-cell1-9-new.wav"] = { ...cell.attachments![C], url: "frontier-audio://audio-cell1-9-new.wav" }
+    local.ids.add("audio-cell1-9-new")
+    expect((await run(cell)).kind).toBe("failed")
+    expect(runs).toHaveLength(0)
+  })
+
   it("is one line of Transcribe all, sent once, and its cost counts every card", async () => {
     const cell = version({ [C]: { trimEndMs: 1500 } })
     expect(batchAudioSeconds([cell])).toBeCloseTo(5.5)

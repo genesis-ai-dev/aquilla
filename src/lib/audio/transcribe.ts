@@ -18,6 +18,7 @@ import { applyCorrections } from "./transcript-corrections"
 import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { makeAudioSyncTokenFetcher } from "./sync-token-fetcher"
 import { cardPiecesOf, clipTag } from "./take-parts"
+import { takeOrderKnown } from "@/lib/sync/piece-order"
 import { keepSpans, resolvePcmWindow, type KeepSpan, type PcmTrimWindow } from "./pcm-window"
 import { hasSharedClipPcm, sharedClipWindow } from "./shared-clip-pcm"
 import { decodeSharedClipPcm } from "./shared-clip-decode"
@@ -608,6 +609,11 @@ export async function transcribeCellOutcome(args: TranscribeCellArgs): Promise<T
   // the line, not of the caller, so Transcribe all and the Transcribe view hear
   // it whole too.
   const cards = isSourceSegment || prerecognised ? null : cardPiecesOf(cell.attachments, audioId)
+  if (cards && !takeOrderKnown(cards.map((c) => [c.audioId, cell.attachments?.[c.audioId]] as const))) {
+    const message = t("error.network.serverError")
+    setTranscribeStatus(audioId, { kind: "error", message })
+    return { kind: "failed", message }
+  }
   const cardClips = cards?.map((c) => parseFrontierAudioUrl(c.url)) ?? []
   if (cardClips.some((c) => !c)) {
     const message = t("audio.error.notTranscribableLocation")

@@ -28,10 +28,21 @@ export function normaliseAudioIdSeed(seed: string): string {
  * Seed a dub take with its CELL id and an imported source clip with its FILE id —
  * `audioIdSeededWith` depends on exactly that.
  */
-export function buildAudioId(seed: string): string {
+export function buildAudioId(seed: string, card?: number | null): string {
   const ts = Date.now()
   const rnd = Math.random().toString(36).slice(2, 11)
-  return `audio-${normaliseAudioIdSeed(seed)}-${ts}-${rnd}`
+  return `audio-${normaliseAudioIdSeed(seed)}-${ts}-${card == null ? "" : `card${card}x`}${rnd}`
+}
+
+/**
+ * AQU-2266: which card of its version a piece made here is (the version's
+ * first piece is card 0 and has no number). A cleaned or re-voiced version is
+ * stored piece by piece, so its order must be readable from each piece alone:
+ * before the read lists them all, and from a server that does not state it.
+ */
+export function cardNumberOf(audioId: string): number | null {
+  const m = /-\d+-card(\d+)x[a-z0-9]*(?:\.[a-z0-9]+)?$/i.exec(audioId)
+  return m ? Number(m[1]) : null
 }
 
 /**

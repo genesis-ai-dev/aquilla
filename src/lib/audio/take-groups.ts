@@ -8,7 +8,7 @@
 
 import { audioIdSeededWith, isDenoisedAudioId } from "@/lib/audio/upload"
 import { pieceGroupOf, slotSelections, type AudioAttachmentOut, type CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
-import { inTakeOrder } from "@/lib/sync/piece-order"
+import { inTakeOrder, isCardTake } from "@/lib/sync/piece-order"
 import type { TFunction } from "@/lib/i18n/I18nProvider"
 import { DEFAULT_TARGET_TRACK_ID, slotForTrack, trackIdForSlot } from "@/lib/timeline/track-slots"
 
@@ -53,7 +53,24 @@ export function groupTakesByTrack(
     ...[...byTrack.entries()]
       .filter(([id]) => !named.has(id))
       .map(([id, takes]) => ({ trackId: id, name: "", takes })),
-  ].map((g) => ({ ...g, takes: g.takes.sort((a, b) => a.audioId.localeCompare(b.audioId)) }))
+  ].map((g) => ({ ...g, takes: takesById(g.takes) }))
+}
+
+/**
+ * Takes sorted by id, but a LangQuest version's cards stay in the order the
+ * read lists them (AQU-2266): their ids are the cards' hashes, and the listed
+ * order may be all that says which plays first.
+ */
+export function takesById<T extends AudioAttachmentOut>(takes: readonly T[]): T[] {
+  const groups = new Map<string, T[]>()
+  for (const a of takes) {
+    const group = pieceGroupOf(a, a.audioId)
+    groups.set(group, [...(groups.get(group) ?? []), a])
+  }
+  const cards = new Map([...groups].filter(([, g]) => isCardTake(g.map((a) => [a.audioId, a] as const))))
+  return [...takes]
+    .sort((a, b) => a.audioId.localeCompare(b.audioId))
+    .map((a) => cards.get(pieceGroupOf(a, a.audioId))?.shift() ?? a)
 }
 
 /**

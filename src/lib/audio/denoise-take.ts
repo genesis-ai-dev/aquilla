@@ -24,7 +24,9 @@ import { emitCellAudioAttach, emitCellAudioGain, emitCellAudioPlace, emitCellAud
 import type { VersionChanges } from "@/lib/sync/outbox-types"
 import { recordTakeAdded } from "@/lib/history/take-steps"
 import type { AudioAttachmentOut } from "@/lib/sync/cell-audio-read-types"
+import { isCardTake } from "@/lib/sync/piece-order"
 import { newPieceAudioId } from "./cut-take"
+import { assertTakeOrderKnown } from "./take-parts"
 import {
   injectOptimisticAudioAttachment,
   injectOptimisticAudioTrim,
@@ -298,6 +300,8 @@ export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<Deno
   const { projectId, fileId, cellId, pieces, author, targetLang } = args
   const [first] = pieces
   if (!first) throw new Error("Nothing to clean")
+  assertTakeOrderKnown(pieces)
+  const cards = isCardTake(pieces.map((p) => [p.audioId, p] as const))
   // One at a time: a decoded recording is large.
   const cleaned = new Map<string, Awaited<ReturnType<typeof cleanAndUpload>>>()
   try {
@@ -313,13 +317,16 @@ export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<Deno
   const born = pieces.map((piece, i) => ({
     piece,
     clip: cleaned.get(piece.url)!,
-    audioId: i === 0 ? rootClip.fullAudioId : newPieceAudioId(cellId, rootClip.fullAudioId),
+    audioId: i === 0 ? rootClip.fullAudioId : newPieceAudioId(cellId, rootClip.fullAudioId, cards ? i : null),
   }))
   const rootId = born[0].audioId
   const outs = new Map<string, AudioAttachmentOut>()
   const attached = new Set<string>()
+  let clientTs = 0
   try {
     for (const { piece, clip: { blob, durationMs, result }, audioId } of born) {
+      // No two pieces at the same moment: the read lists them by it.
+      clientTs = Math.max(Date.now(), clientTs + 1)
       const eventId = await emitCellAudioAttach({
         projectId, fileId, cellId, audioId,
         url: result.url,
@@ -336,6 +343,7 @@ export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<Deno
         ...(args.versionChanges ? { versionChanges: args.versionChanges } : {}),
         ...lane,
         author,
+        clientTs,
       })
       attached.add(result.url)
       // AQU-2494 (review, Nov 9): each cleaned piece keeps its own piece's
@@ -373,7 +381,6 @@ export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<Deno
         recordingsOffsetMs: piece.recordingsOffsetMs ?? null,
         ...(piece.label ? { label: piece.label } : {}),
         ...(audioId !== rootId ? { pieceOf: rootId } : {}),
-        ...(piece.cardTs != null ? { cardTs: piece.cardTs } : {}),
         ...(level.gainDb != null ? { gainDb: level.gainDb } : {}),
         ...(level.fadeInMs != null ? { fadeInMs: level.fadeInMs } : {}),
         ...(level.fadeOutMs != null ? { fadeOutMs: level.fadeOutMs } : {}),

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { ordersAtEveryMix } from "@/test-utils/card-mixes"
 import type { CellData } from "@/hooks/useCells"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import type { FrontierSession } from "@/lib/frontier/types"
@@ -669,7 +670,6 @@ describe("changeVoiceForCell on a LangQuest version of several cards", () => {
     expect(b.clientTs as number).toBeGreaterThan(a.clientTs as number)
     expect(c.clientTs as number).toBeGreaterThan(b.clientTs as number)
     expect(emitCellAudioGain).toHaveBeenCalledWith(expect.objectContaining({ audioId: b.audioId, gainDb: -3 }))
-    expect(injectOptimisticAudioAttachment.mock.calls.map(([, , o]) => (o as { cardTs: number }).cardTs)).toEqual([1, 2, 3])
     expect(emitCellAudioAttach).not.toHaveBeenCalled()
   })
 
@@ -702,5 +702,22 @@ describe("changeVoiceForCell on a LangQuest version of several cards", () => {
     await run(c, anna)
     expect(convertToLibraryVoice.mock.calls.map(([a]) => (a as { sourceAudioId: string }).sourceAudioId)).toEqual([`${A}.wav`, `${B}.wav`, `${C}.wav`])
     expect(attached().map((p) => [p.referenceAudioId, p.label])).toEqual([[A, "LangQuest v1 → Anna"], [B, "LangQuest v1 → Anna"], [C, "LangQuest v1 → Anna"]])
+  })
+
+  it.each([true, false])("plays in card order however much of it is read back (the server states the places: %s)", async (states) => {
+    await run(version({ [A]: { trimStartMs: 700 }, [B]: { trimStartMs: 300 } }))
+    const events = enqueueEvents.mock.calls[0][0] as Array<{ clientTs: number; payload: { audioId: string } }>
+    const own = injectOptimisticAudioAttachment.mock.calls.map(([, , o]) => o) as never[]
+    // The mocked event builder may keep the time beside the payload or in it.
+    const attaches = events.map((e) => ({ audioId: e.payload.audioId, clientTs: e.clientTs ?? (e.payload as { clientTs?: number }).clientTs }))
+    for (const order of ordersAtEveryMix(attaches, own, states)) expect(order).toEqual(attaches.map((a) => a.audioId))
+  })
+
+  it("converts nothing when nobody knows which card plays when", async () => {
+    // An older server states no places, and the second card was saved over.
+    const c = version({ [A]: { cardTs: undefined }, [B]: { isDeleted: true }, [C]: { cardTs: undefined } })
+    c.attachments!["audio-c-9-new.wav"] = card("audio-c-9-new.wav", 0, { cardTs: undefined })
+    await expect(run(c)).rejects.toThrow()
+    expect(convertToLibraryVoice).not.toHaveBeenCalled()
   })
 })

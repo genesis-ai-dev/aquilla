@@ -195,12 +195,16 @@ jobs:
           success() &&
           steps.prod.outputs.skip != 'true' &&
           steps.run_tutorials.outputs.published_count != '0' &&
-          secrets.COURSES_DISPATCH_TOKEN != ''
+          steps.run_tutorials.outputs.published_count != ''
         env:
           GH_TOKEN: ${{ secrets.COURSES_DISPATCH_TOKEN }}
           CALVER: ${{ steps.prod.outputs.calver }}
           COUNT: ${{ steps.run_tutorials.outputs.published_count }}
         run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::COURSES_DISPATCH_TOKEN is not set; skipping immediate dispatch (aquilla-courses will sync on its daily 21:30 UTC schedule)."
+            exit 0
+          fi
           curl -fsSL -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer $GH_TOKEN" \
@@ -211,8 +215,7 @@ jobs:
         if: >-
           always() &&
           steps.prod.outputs.skip != 'true' &&
-          secrets.DISCORD_WEBHOOK_URL != '' &&
-          (failure() || steps.run_tutorials.outputs.published_count != '0')
+          (failure() || (steps.run_tutorials.outputs.published_count != '0' && steps.run_tutorials.outputs.published_count != ''))
         env:
           WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
           JOB_STATUS: ${{ job.status }}
@@ -220,18 +223,22 @@ jobs:
           COUNT: ${{ steps.run_tutorials.outputs.published_count || '0' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          if [ -z "$WEBHOOK" ]; then
+            echo "::notice::DISCORD_WEBHOOK_URL is not set; skipping Discord notification."
+            exit 0
+          fi
           if [ "$JOB_STATUS" = "success" ]; then
             msg="🎬 **Aquilla Tutorials:** published **$COUNT** updated video(s) for \`$CALVER\`. Courses caption/duration sync triggered. (<$RUN_URL>)"
           else
             msg="⚠️ **Aquilla Tutorials BLOCKED** on \`$CALVER\`: one or more tutorial takes failed (previous live videos were preserved on R2). Inspect trace: <$RUN_URL>"
           fi
-          node -e '
+          MSG="$msg" node -e '
             fetch(process.env.WEBHOOK, {
               method: "POST",
               headers: { "content-type": "application/json" },
               body: JSON.stringify({ content: process.env.MSG }),
             }).catch(() => {});
-          ' MSG="$msg"
+          '
 
       # The videos, their captions and videos.json, to look at before the first
       # publish and whenever a run is not published.

@@ -382,8 +382,14 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
       for (const [id, from] of livePieces) {
         const originalId = originalCardId(cell.attachments, id)
         const original = cell.attachments![originalId]
-        const made = done.get(original.url) ?? await convert(originalId)
-        done.set(original.url, made)
+        let made = done.get(original.url)
+        if (!made) {
+          made = await convert(originalId)
+          // Re-voiced sample for sample. With one length missing, following the
+          // recordings would play the first card alone.
+          made.durationMs ??= original.durationMs
+          done.set(original.url, made)
+        }
         parts.push({
           from, made, referenceAudioId: originalId,
           label: pieceVoiceLabel(original.label, args.label, voice.name),

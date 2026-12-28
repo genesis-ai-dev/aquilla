@@ -275,7 +275,7 @@ import { CellAudioPlayControl } from "./cell/CellAudioPlayControl"
 import { audioBlockedReason, lineValidationTakes, myTakeVote } from "@/lib/audio/audio-validation-permissions"
 import { slotSelections } from "@/lib/sync/cell-audio-read-types"
 import { takePlayWindow } from "@/lib/audio/kept-window"
-import { takeWordTimes } from "@/lib/audio/take-parts"
+import { lineWordTimes } from "@/lib/audio/take-parts"
 import {
   MilestoneNavigator,
   type MilestoneNavigationItem,
@@ -8603,7 +8603,7 @@ function EditorRow({
   }, [cell.selectedBySlot, cell.selectedAudioId, cell.selectedGeneratedVoiceAudioId, cell.attachments])
   // AQU-2266: on the clock the take's player reports.
   const cellAudioTimings = useMemo(
-    () => takeWordTimes(cell.attachments, cell.selectedAudioId, cell.selectedAudioId ? cell.audioTimings?.[cell.selectedAudioId] : undefined),
+    () => lineWordTimes({ attachments: cell.attachments, audioTimings: cell.audioTimings }, cell.selectedAudioId),
     [cell.attachments, cell.selectedAudioId, cell.audioTimings],
   )
   // Nothing to show in the Recording tab: no take of this line's own (the
@@ -8617,9 +8617,10 @@ function EditorRow({
     ? cell.attachments?.[cell.selectedGeneratedVoiceAudioId]
     : undefined
   const hasGeneratedVoice = Boolean(selectedGeneratedVoice && !selectedGeneratedVoice.isDeleted)
-  const generatedVoiceTimings = cell.selectedGeneratedVoiceAudioId
-    ? cell.audioTimings?.[cell.selectedGeneratedVoiceAudioId]
-    : undefined
+  const generatedVoiceTimings = useMemo(
+    () => lineWordTimes({ attachments: cell.attachments, audioTimings: cell.audioTimings }, cell.selectedGeneratedVoiceAudioId),
+    [cell.attachments, cell.selectedGeneratedVoiceAudioId, cell.audioTimings],
+  )
 
   // Minimal CodexCell shape for the audio hook — useCellAudio only ever reads
   // cell.metadata.selectedAudioId and cell.metadata.attachments[selectedAudioId]

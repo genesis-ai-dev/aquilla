@@ -85,9 +85,11 @@ export function partsTotalSec(parts: readonly TakePart[]): number {
   return last ? last.atSec + last.lenSec : 0
 }
 
-/** The part playing at a moment of the take (its last one, past the end). */
+/** The part playing at a moment of the take (its last one, past the end). One
+ *  whose length nobody knows is never passed over: what follows it is not
+ *  placed until it is measured. */
 export function partIndexAt(parts: readonly TakePart[], sec: number): number {
-  for (let i = 0; i < parts.length - 1; i++) if (sec < parts[i].atSec + parts[i].lenSec) return i
+  for (let i = 0; i < parts.length - 1; i++) if (!(parts[i].lenSec > 0) || sec < parts[i].atSec + parts[i].lenSec) return i
   return parts.length - 1
 }
 
@@ -123,4 +125,13 @@ export function takeWordTimes(
       return [{ ...w, t0: at(w.t0), t1: at(w.t1) }]
     })
   })
+}
+
+/** `takeWordTimes` for the take a line has selected: its own, or its
+ *  generated voice. */
+export function lineWordTimes(
+  line: { attachments?: Record<string, CodexCellAttachment>; audioTimings?: Record<string, WordTiming[]> },
+  audioId: string | null | undefined,
+): WordTiming[] | undefined {
+  return audioId ? takeWordTimes(line.attachments, audioId, line.audioTimings?.[audioId]) : undefined
 }

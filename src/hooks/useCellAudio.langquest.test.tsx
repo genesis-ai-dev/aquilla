@@ -230,6 +230,57 @@ describe("useCellAudio: a LangQuest version of several cards", () => {
     expect(heard).toEqual([1, 1])
   })
 
+  it("goes on to the next card at a cleaned recording's stated length, not after the silence Remove noise leaves", async () => {
+    const clean = ids.map((id) => `dn-audio-${id}`)
+    clean.forEach((id, i) => reach.bytes.set(id, new Uint8Array(i + 1)))
+    const { attachments } = lineOf()
+    const lineWith = (urls: string[]) => ({
+      metadata: { selectedAudioId: ids[0], attachments: Object.fromEntries(ids.map((id, i) => [id, { ...attachments[id], url: buildFrontierAudioUrl(urls[i], "webm") }])) },
+    }) as unknown as CodexCell
+    const cleanedLine = lineWith(clean)
+    const playTo = async (r: ReturnType<typeof mount>, sec: number) => {
+      player().currentTime = sec
+      act(() => player().ontimeupdate?.())
+      await settle()
+      expect(r.current.error).toBeNull()
+    }
+    const cleaned = renderHook(() => useCellAudio(project, cleanedLine, "f1"))
+    const r = cleaned.result
+    await act(async () => { await r.current.play() })
+    // The cleaning's own delay: the last of the sound comes a moment late.
+    await playTo(r, 0.52)
+    expect(heard).toEqual([1])
+    await playTo(r, 0.54)
+    expect(heard).toEqual([1, 2])
+    await playTo(r, 0.74)
+    expect(heard).toEqual([1, 2, 3])
+    act(() => player().end())
+    await settle()
+    expect(r.current.isPlaying).toBe(false)
+    cleaned.unmount()
+    // Any other recording longer than it says plays to its real end.
+    const plain = mount(lineWith(ids))
+    await act(async () => { await plain.current.play() })
+    await playTo(plain, 0.7)
+    expect(heard).toEqual([1, 2, 3, 1])
+  })
+
+  it("plays every card when nobody knows how long they are", async () => {
+    const { attachments } = lineOf()
+    const cell = { metadata: { selectedAudioId: ids[0], attachments: Object.fromEntries(ids.map((id) => [id, { ...attachments[id], durationMs: undefined }])) } } as unknown as CodexCell
+    const r = mount(cell)
+    await act(async () => { await r.current.play() })
+    for (let i = 0; i < 2; i++) {
+      act(() => player().end())
+      await settle()
+    }
+    expect(heard).toEqual([1, 2, 3])
+    // Paused in the last one, it goes on there.
+    act(() => r.current.pause())
+    await act(async () => { await r.current.play() })
+    expect(heard).toEqual([1, 2, 3, 3])
+  })
+
   it("is drawn whole, with a line between the cards", () => {
     const { attachments } = lineOf()
     const w = piecesWindowSec(ids.map((id) => ({ audioId: id, ...attachments[id] })))

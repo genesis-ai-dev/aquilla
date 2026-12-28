@@ -26,7 +26,7 @@ vi.mock("@/lib/sync/events-emit", async (importOriginal) => ({
 import { __setTranscribeAudioForTests, joinClipPcm, transcribeCellOutcome, type TranscriptionOptions } from "./transcribe"
 import { needsTranscription, runTranscribeAll } from "./batch-audio"
 import { batchAudioSeconds } from "./zero-shot-batch"
-import { clipTag, takeWordTimes } from "./take-parts"
+import { clipTag, lineWordTimes, takeWordTimes } from "./take-parts"
 import { remapTranscriptTimings } from "./correct-transcript"
 
 const [A, B, C] = ["lq-cell1-t-zz", "lq-cell1-t-mm", "lq-cell1-t-aa"]
@@ -134,6 +134,14 @@ describe("the clocks", () => {
     const timings = [{ word: "one", t0: 0.2, t1: 0.6, start: 0, end: 3 }]
     const cut = version({ [A]: { trimEndMs: 900 }, [B]: { url: url(A), trimStartMs: 1200 }, [C]: { isDeleted: true } })
     expect(takeWordTimes(cut.attachments, A, timings)).toBe(timings)
+  })
+
+  it("a generated voice in several recordings follows its player the same way", () => {
+    // Cut in two, and its first piece saved over in the Station.
+    const cell = version({ [A]: { slot: "generatedVoice", trimStartMs: 500 }, [B]: { slot: "generatedVoice" }, [C]: { isDeleted: true } })
+    const voiced = { ...cell, selectedAudioId: undefined, selectedGeneratedVoiceAudioId: A, audioTimings: { [A]: [{ word: "one", t0: 0.7, t1: 0.9, start: 0, end: 3 }] } } as unknown as CellData
+    expect(lineWordTimes(voiced, voiced.selectedGeneratedVoiceAudioId)!.map((w) => Number(w.t0.toFixed(3)))).toEqual([0.2])
+    expect(lineWordTimes(voiced, undefined)).toBeUndefined()
   })
 
   it("a corrected transcript keeps each word's card", async () => {

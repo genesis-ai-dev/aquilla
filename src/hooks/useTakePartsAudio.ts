@@ -31,7 +31,7 @@ import { fetchPeaksSidecar, publishPeaksSidecarOnce, SIDECAR_BINS } from "@/lib/
 import { makeAudioSyncTokenFetcher } from "@/lib/audio/sync-token-fetcher"
 import { takeLevelsOf } from "@/lib/audio/take-level"
 import { partIndexAt, partsTotalSec, type TakePart } from "@/lib/audio/take-parts"
-import { fetchCellAudio, getCellAudioStreamUrl, parseFrontierAudioUrl } from "@/lib/audio/upload"
+import { fetchCellAudio, getCellAudioStreamUrl, isDenoisedAudioId, parseFrontierAudioUrl } from "@/lib/audio/upload"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import type { AudioError, PeaksState, UseCellAudioOptions, UseCellAudioResult } from "./useCellAudio"
@@ -40,6 +40,23 @@ import { useMirroredPlayback } from "./useMirroredPlayback"
 const NO_PARTS: readonly TakePart[] = []
 /** A seek lands this far inside the take's end, as on every take. */
 const END_GUARD_SEC = 0.05
+
+/** Remove noise brings the sound out this much late (its frames), so the last
+ *  of it is past the recording's stated length by as much. */
+const CLEANING_DELAY_SEC = 0.03
+
+/**
+ * Where on its recording a part gives way to `next`: the end of what it keeps,
+ * or the recording's own. A cleaned recording runs a third of a second on in
+ * silence past the length it states (denoise.ts, FLUSH_TAIL_MS), heard as a
+ * pause between two cards, so it gives way where its sound is over. Not any
+ * other: one that states too short a length still has sound to play.
+ */
+function handOverSec(part: TakePart, next: TakePart | undefined): number {
+  if (part.endSec != null) return part.endSec
+  const cleaned = isDenoisedAudioId(parseFrontierAudioUrl(part.url)?.audioId ?? "")
+  return next && cleaned && part.lenSec > 0 ? part.startSec + part.lenSec + CLEANING_DELAY_SEC : Infinity
+}
 
 const asAudioError = (e: unknown): AudioError =>
   e && typeof e === "object" && "kind" in e
@@ -261,7 +278,7 @@ export function useTakePartsAudio(
     const a = audioRef.current
     const part = partsRef.current[indexRef.current]
     if (!a || !part || openingRef.current) return false
-    if (part.endSec != null && a.currentTime >= part.endSec) { partOver(); return true }
+    if (a.currentTime >= handOverSec(part, partsRef.current[indexRef.current + 1])) { partOver(); return true }
     showTime(takeTime(), perFrame)
     return false
   }, [partOver, showTime, takeTime])
@@ -427,7 +444,7 @@ export function useTakePartsAudio(
       void fetchAhead(indexRef.current, openSeqRef.current)
       return
     }
-    await open(partIndexAt(partsRef.current, placeRef.current), placeRef.current)
+    await open(indexRef.current, placeRef.current)
   }, [applyLevel, fetchAhead, letGo, levelOf, open])
 
   const pause = useCallback(() => {

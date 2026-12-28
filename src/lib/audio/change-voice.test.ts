@@ -33,7 +33,8 @@ vi.mock("./bytes-cache", async () => ({
   ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCachePutBlob: vi.fn(async () => {}) }))
 vi.mock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
-vi.mock("@/lib/import", () => ({ probeDurationMsSafe: vi.fn(async () => 2400) }))
+const probeDurationMsSafe = vi.hoisted(() => vi.fn(async (): Promise<number | undefined> => 2400))
+vi.mock("@/lib/import", () => ({ probeDurationMsSafe }))
 vi.mock("./upload", async (orig) => ({
   ...(await orig<typeof import("./upload")>()),
   fetchCellAudio: vi.fn(async () => new Uint8Array([1, 2, 3])),
@@ -711,6 +712,12 @@ describe("changeVoiceForCell on a LangQuest version of several cards", () => {
     // The mocked event builder may keep the time beside the payload or in it.
     const attaches = events.map((e) => ({ audioId: e.payload.audioId, clientTs: e.clientTs ?? (e.payload as { clientTs?: number }).clientTs }))
     for (const order of ordersAtEveryMix(attaches, own, states)) expect(order).toEqual(attaches.map((a) => a.audioId))
+  })
+
+  it("stores each card's length, the original's where the new recording can't be measured", async () => {
+    probeDurationMsSafe.mockResolvedValueOnce(1234).mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined)
+    await run(version({ [A]: { durationMs: 1000 }, [B]: { durationMs: 2000 }, [C]: { durationMs: 3000 } }))
+    expect(attached().map((p) => p.durationMs)).toEqual([1234, 2000, 3000])
   })
 
   it("converts nothing when nobody knows which card plays when", async () => {

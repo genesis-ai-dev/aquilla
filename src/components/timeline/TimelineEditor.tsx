@@ -7,6 +7,7 @@
 // is the master clock, and the linked video lives beside the text table as
 // MediaVideoPane (AQU-646).
 
+import { FLUSH_PENDING_EDITS_EVENT } from "@/lib/sync/pending-edits"
 import {
   Fragment,
   useCallback,
@@ -3730,11 +3731,14 @@ export function TimelineEditor({
     window.addEventListener("keydown", onKeyDown, true)
     document.addEventListener("visibilitychange", onVisibility)
     window.addEventListener("pagehide", saveUnsavedOrders)
+    // The desktop quit keeps the window visible until the process exits.
+    window.addEventListener(FLUSH_PENDING_EDITS_EVENT, saveUnsavedOrders)
     return () => {
       window.removeEventListener("pointerdown", onPointerDown, true)
       window.removeEventListener("keydown", onKeyDown, true)
       document.removeEventListener("visibilitychange", onVisibility)
       window.removeEventListener("pagehide", saveUnsavedOrders)
+      window.removeEventListener(FLUSH_PENDING_EDITS_EVENT, saveUnsavedOrders)
       saveUnsavedOrders()
     }
   }, [fileId, saveUnsavedOrders, saveDragWrites])

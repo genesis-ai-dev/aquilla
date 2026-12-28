@@ -186,6 +186,39 @@ describe("IDML editor sanitation and configuration", () => {
     expect(legacyPlainOnly.error).toMatch(/plain text but no formatting anchors/i)
   })
 
+  it("opens a target whose slots survived an extra protected line break", () => {
+    const source =
+      `<p data-idml-version="2">`
+      + `<span data-idml-slot="0" data-idml-character-style="${STYLE_BODY}" data-idml-protected="slot">Alpha</span>`
+      + `<span data-idml-slot="1" data-idml-character-style="${STYLE_LOCKED}" data-idml-protected="slot" contenteditable="false">LOCK</span>`
+      + `</p>`
+    const target =
+      `<p data-idml-version="2">`
+      + `<span data-idml-slot="0" data-idml-character-style="${STYLE_BODY}" data-idml-protected="slot">Beta</span>`
+      + `<span data-idml-slot="1" data-idml-character-style="${STYLE_LOCKED}" data-idml-protected="slot" contenteditable="false">LOCK</span>`
+      + `<br data-idml-token="0" data-idml-token-kind="br" data-idml-protected="token" contenteditable="false">`
+      + `</p>`
+    const metadata: IdmlFormatMetadataV2 = {
+      version: 2,
+      slotCount: 2,
+      editableSlotIndexes: [0],
+      protectedTokenCount: 0,
+      anchorSequenceHash: createHash("sha256").update([
+        `slot:0:editable:${STYLE_BODY}`,
+        `slot:1:locked:${STYLE_LOCKED}`,
+      ].join("\u0000")).digest("hex"),
+    }
+    const prepared = prepareIdmlEditorContent(
+      { kind: "ready", context: { sourceHtml: source, metadata } },
+      target,
+      "BetaLOCK\n",
+    )
+    expect(prepared.error).toBeNull()
+    expect(prepared.html).toContain("Beta")
+    expect(prepared.html).not.toContain("data-idml-token")
+    expect(validateIdmlTranslation(source, prepared.html, metadata).valid).toBe(true)
+  })
+
   it("carries a display-only Bold/Italic catalog from cell metadata", () => {
     const configuration = resolveIdmlEditorConfiguration(
       {

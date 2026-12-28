@@ -23,7 +23,7 @@ import { createElement, forwardRef, useImperativeHandle, useMemo, type Component
 import { EditorTable } from "./EditorTable"
 import { EditorActionsProvider } from "@/context/EditorActionsContext"
 import { CellStore, WHOLE_FILE_NOTIFY_MS } from "@/hooks/useActiveCellStore"
-import type { ProjectRecord } from "@/lib/parsers/types"
+import type { ProjectRecord, RuleInfraction } from "@/lib/parsers/types"
 import type { CellRow } from "@/lib/sync/cells-read-types"
 import { setPerfLog } from "@/lib/perf-log"
 
@@ -131,18 +131,25 @@ function tableProps(store: CellStore): ComponentProps<typeof EditorTable> {
   } as ComponentProps<typeof EditorTable>
 }
 
+function tree(store: CellStore, queryClient: QueryClient, overrides: Partial<ComponentProps<typeof EditorTable>> = {}) {
+  return createElement(
+    QueryClientProvider,
+    { client: queryClient },
+    createElement(EditorActionsProvider, {
+      value: {},
+      children: createElement(EditorTable, { ...tableProps(store), ...overrides }),
+    }),
+  )
+}
+
 function mount(store: CellStore) {
   const queryClient = new QueryClient()
-  return render(
-    createElement(
-      QueryClientProvider,
-      { client: queryClient },
-      createElement(EditorActionsProvider, {
-        value: {},
-        children: createElement(EditorTable, tableProps(store)),
-      }),
-    ),
-  )
+  const view = render(tree(store, queryClient))
+  return {
+    ...view,
+    /** The same table with other props, as a workspace render hands them. */
+    update: (overrides: Partial<ComponentProps<typeof EditorTable>>) => view.rerender(tree(store, queryClient, overrides)),
+  }
 }
 
 /** Fire the table shell's coalesced whole-file wake-up (and each row's) and
@@ -200,5 +207,25 @@ describe("EditorTable — rows and the whole-file store version (AQU-2655)", () 
     expect(renders.get("c") ?? 0).toBeGreaterThan(rowsBefore.get("c") ?? 0)
     // "a" comes before the footnote: nothing it shows changed.
     expect(itemCalls.get("a")).toBe(itemsBefore.get("a"))
+  })
+
+  it("a per-cell map with one changed entry reaches that row, and no list item is re-run", async () => {
+    const store = makeStore()
+    const view = mount(store)
+    await settle()
+    const renders = window.__perfRowRenders!
+    const itemsBefore = new Map(itemCalls)
+    const rowsBefore = new Map(renders)
+
+    // What a health pass hands the table after "b" is committed: a new map,
+    // in which only "b"'s entry is new.
+    const infraction: RuleInfraction = { ruleId: "rule-1", cellId: "b", fileId: "file-1", reason: "target-forbids", spans: [] }
+    view.update({ infractions: new Map([["b", [infraction]]]) })
+    await settle()
+
+    expect(Object.fromEntries(itemCalls)).toEqual(Object.fromEntries(itemsBefore))
+    expect(renders.get("b") ?? 0).toBeGreaterThan(rowsBefore.get("b") ?? 0)
+    expect(renders.get("a")).toBe(rowsBefore.get("a"))
+    expect(renders.get("c")).toBe(rowsBefore.get("c"))
   })
 })

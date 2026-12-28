@@ -47,6 +47,7 @@ import adminProjectModelRoutes from "./admin-project-models"
 import { sendAdminElevationCodeEmail, sendRetentionReportEmail } from "../services/email"
 import { FEEDBACK_ROUTE_MAX_EMAILS, rowToRoute, type FeedbackRoute } from "../services/feedback-routes"
 import { hashPasswordWerkzeugScrypt, verifyPasswordWerkzeugScrypt } from "../utils/password"
+import { enforceRateLimit } from "../../../db/shared/rate-limit"
 import { loadRetentionMetrics } from "../lib/retention-load"
 import { buildRetentionReport, reportWindow } from "../lib/retention-report"
 import { DEFAULT_LLM_MODEL_ID } from "../lib/model-defaults"
@@ -59,6 +60,7 @@ import {
   readAdminListParams,
 } from "../lib/admin-directory"
 import {
+  ADMIN_ELEVATION_VERIFY_ATTEMPT_KIND,
   ADMIN_ELEVATION_VERIFY_MAX_FAILURES,
   countRecentEvents,
   recordAuthEvent,
@@ -231,6 +233,22 @@ async function verifyEmailProof(c: Context<AuthHonoEnv>, code: string, approval?
     recentFailures >= ADMIN_ELEVATION_VERIFY_MAX_FAILURES ||
     (await secondFactorGuessesSpent(c.env.AQUILLA_PG, dayBucket))
   ) {
+    return c.json(
+      { error: "rate_limited", message: "Too many attempts. Please try again later." },
+      429,
+    )
+  }
+  // [Pen test] Auth & session (2026-12-28): both counts above are written
+  // only after the scrypt compare below, so guesses sent together all passed
+  // them. Charge the attempt first, atomically. Fails closed: this is the
+  // step-up to the platform console, and an operator can wait out an outage.
+  const attempt = await enforceRateLimit(c.env.AQUILLA_PG, {
+    kind: ADMIN_ELEVATION_VERIFY_ATTEMPT_KIND,
+    identifier,
+    limit: ADMIN_ELEVATION_VERIFY_MAX_FAILURES,
+    failMode: "closed",
+  })
+  if (!attempt.allowed) {
     return c.json(
       { error: "rate_limited", message: "Too many attempts. Please try again later." },
       429,

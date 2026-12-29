@@ -226,6 +226,89 @@ describe("the markup-only save of an IDML translation (an empty metadata patch)"
   })
 })
 
+describe("target markup pinned to one lane and one edit", () => {
+  const LANE = "lane-ar"
+
+  async function seedNamedLane(t: TestDb, cellId: string): Promise<void> {
+    await t.pg.query(
+      `INSERT INTO lanes (id, project_id, role, name, legacy_tag) VALUES ($1, $2, 'target', 'Arabic', 'Arabic')
+       ON CONFLICT DO NOTHING`,
+      [LANE, PROJECT],
+    )
+    await t.pg.query(
+      `INSERT INTO cells (project_id, file_id, cell_id, side, lane_id, value, value_html, event_id, source_event_id, validated, last_editor, last_edit_at)
+       VALUES ($1, $2, $3, 'target', $4, 'النطاق', '<p>copied</p>', 'e-arabic', 'e-source-' || $3, 1, 'translator', 2000)`,
+      [PROJECT, FILE, cellId, LANE],
+    )
+  }
+
+  async function lanes(t: TestDb, cellId: string) {
+    const res = await t.pg.query<Record<string, unknown>>(
+      `SELECT lane_id = $4 AS arabic, value, value_html, event_id, validated, last_editor
+         FROM cells WHERE project_id = $1 AND file_id = $2 AND cell_id = $3 AND side = 'target'
+        ORDER BY arabic DESC`,
+      [PROJECT, FILE, cellId, LANE],
+    )
+    return res.rows
+  }
+
+  it("replaces the named lane's HTML and nothing else: not its validation, its author or another lane", async () => {
+    const t = await makeTestDb()
+    try {
+      await seedFile(t)
+      await seedSource(t, "cell-7", { as: "string", text: JSON.stringify(ENVELOPE) })
+      await seedValidatedTarget(t, "cell-7")
+      await seedNamedLane(t, "cell-7")
+      const [arabic, other] = await lanes(t, "cell-7")
+      const sourceBefore = await source(t, "cell-7")
+
+      await applyPatch(t, "cell-7", {
+        metadata: {},
+        targetMarkup: { html: PLACED_TARGET_HTML, editEventId: "e-arabic" },
+        targetLang: "Arabic",
+      })
+
+      expect(await lanes(t, "cell-7")).toEqual([{ ...arabic, value_html: PLACED_TARGET_HTML }, other])
+      expect(await source(t, "cell-7")).toEqual(sourceBefore)
+    } finally {
+      await t.close()
+    }
+  })
+
+  it("writes nothing once the translation has been edited since", async () => {
+    const t = await makeTestDb()
+    try {
+      await seedFile(t)
+      await seedSource(t, "cell-7", { as: "object", value: ENVELOPE })
+      await seedNamedLane(t, "cell-7")
+      const before = await lanes(t, "cell-7")
+
+      await applyPatch(t, "cell-7", {
+        metadata: {},
+        targetMarkup: { html: PLACED_TARGET_HTML, editEventId: "e-an-older-edit" },
+        targetLang: "Arabic",
+      })
+
+      expect(await lanes(t, "cell-7")).toEqual(before)
+    } finally {
+      await t.close()
+    }
+  })
+
+  it("refuses markup that does not say which edit it was built from", async () => {
+    const t = await makeTestDb()
+    try {
+      await seedFile(t)
+      await expect(applyPatch(t, "cell-7", {
+        metadata: {},
+        targetMarkup: { html: PLACED_TARGET_HTML } as { html: string; editEventId: string },
+      })).rejects.toThrow(/invalid targetMarkup/)
+    } finally {
+      await t.close()
+    }
+  })
+})
+
 describe("a metadata patch that carries keys", () => {
   const PATCH = { aquillaImport: { ...ENVELOPE.aquillaImport, reimportHidden: true }, cellLabel: "Gideon's call" }
 

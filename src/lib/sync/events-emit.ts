@@ -544,6 +544,43 @@ export async function emitIdmlTargetMarkup(inputs: IdmlTargetMarkupInput[]): Pro
   return events.map(({ eventId }) => eventId)
 }
 
+export interface PinnedIdmlTargetMarkupInput extends IdmlTargetMarkupInput {
+  /** The translation the markup was built from. The server drops the write
+   *  when a newer edit is the target's head by the time it arrives. */
+  editEventId: string
+  /** The lane the translation is in. `''` is omitted from the wire. */
+  targetLang: string
+  laneId?: string
+}
+
+/**
+ * `emitIdmlTargetMarkup` for any lane, pinned to the edit it was built from.
+ * For markup nobody asked for — a repair written because a file was opened —
+ * where a commit would put the reader's name on another person's translation
+ * and on its validation. Project lead and above, like the unpinned form.
+ */
+export async function emitPinnedIdmlTargetMarkup(
+  inputs: PinnedIdmlTargetMarkupInput[],
+): Promise<string[]> {
+  const events = await enqueueEvents(inputs.map((input) => ({
+    kind: "source.cell.metadata.patch" as const,
+    schemaVersion: METADATA_PATCH_SCHEMA_VERSION,
+    projectId: input.projectId,
+    fileId: input.fileId,
+    cellId: input.cellId,
+    parentId: null,
+    author: input.author,
+    payload: {
+      version: 1 as const,
+      metadata: {},
+      targetMarkup: { html: input.targetHtml, editEventId: input.editEventId },
+      ...targetLaneFields(input),
+    },
+    ...(input.clientTs !== undefined ? { clientTs: input.clientTs } : {}),
+  })))
+  return events.map(({ eventId }) => eventId)
+}
+
 export interface CellValidateInput {
   projectId: string
   fileId: string

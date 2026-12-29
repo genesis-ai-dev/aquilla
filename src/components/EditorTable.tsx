@@ -1645,7 +1645,8 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   const cellStoreVersion = useCellStoreVersion(cellStore)
   const audioFileId = readAtVersion(cellStoreVersion, () => cellStore.getFileId())
   useRepairInvalidIdmlTargets({
-    enabled: !isAnonymous && !audioOnlyLane,
+    enabled: !isAnonymous && !audioOnlyLane && canEdit
+      && canPerform("source.cell.metadata.patch", project.syncRole?.level ?? 0),
     projectId: project.id,
     fileId: audioFileId ?? "",
     author: username,
@@ -1654,7 +1655,6 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     store: cellStore,
     version: cellStoreVersion,
     getPendingTargetEventId,
-    onOptimisticEdit,
   })
   // AQU-1687, AQU-1689: Bible data. Voices (chips, rails), Who's Who (mention
   // tints, the Context tab) and the cell filter ("Show every line by …",

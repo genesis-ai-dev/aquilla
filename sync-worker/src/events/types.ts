@@ -388,6 +388,19 @@ export interface EventPayloads {
     valueHtml?: string
     /** Optional canonical current target HTML; text/history stay untouched. */
     targetHtml?: string
+    /**
+     * The same markup-only write for ONE lane, pinned to the translation it was
+     * built from: it lands only while `editEventId` is still the target's head,
+     * so markup worked out from an older reading never covers a newer edit.
+     * The lane is `laneId` / `targetLang` below. A separate field from
+     * `targetHtml` on purpose: a server that does not know it writes nothing,
+     * where a lane beside `targetHtml` would be ignored and the default lane
+     * overwritten.
+     */
+    targetMarkup?: { html: string; editEventId: string }
+    /** The lane `targetMarkup` addresses, as on `target.cell.commit`. */
+    targetLang?: string
+    laneId?: string
   }
   'source.cell.visibility.set': {
     /** true parks the cell (stamps hidden_at), false brings it back (NULL). */

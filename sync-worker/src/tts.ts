@@ -18,7 +18,8 @@
 
 import { audioObjectKey, isPathSafeId, r2KeyPrefix } from "./audio"
 import { listInworldSupportedLanguages } from "./inworld-supported-languages"
-import { verifyTokenForFile, verifyTokenForProject, WRITE_ROLE_LEVEL } from "./auth"
+import { verifyTokenForFile, verifyTokenForProject, WRITE_ROLE_LEVEL, type SyncTokenClaims } from "./auth"
+import { liveWriteGrantRefusal } from "./events/membership"
 import { runTtsGuard, recordTtsUsage, estimateTtsSecondsFromText } from "./tts-budget"
 import { recordCredit, runOrgCreditGuard } from "./credits"
 import {
@@ -59,7 +60,7 @@ const TTS_VOICE_MUTATION_MAX_PER_USER_PER_WINDOW = 30
 
 async function guardVoiceMutation(
   env: TtsEnv,
-  claims: { userId: number | string; role: number },
+  claims: SyncTokenClaims,
   bucket: "tts_voice_design" | "tts_voice_publish",
 ): Promise<Response | null> {
   if (claims.role < WRITE_ROLE_LEVEL) {
@@ -67,6 +68,10 @@ async function guardVoiceMutation(
   }
   const db = env.AQUILLA_PG
   if (!db) return new Response("database not configured", { status: 500 })
+  // [Pen test 2026-12-29] Still a member NOW, not only at mint time: a removed
+  // member must not keep spending the org's Inworld credits.
+  const revoked = await liveWriteGrantRefusal(db, claims, WRITE_ROLE_LEVEL)
+  if (revoked) return new Response(revoked, { status: 403 })
   // AQU-1843: atomic, and FAIL CLOSED — these call the paid Inworld API, so a
   // limiter outage must not uncap them.
   const limit = await enforceRateLimit(db, {

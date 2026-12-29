@@ -273,6 +273,12 @@ export interface OutboxEventPayloads {
     /** The default lane's target HTML. Its text, history, chain head and
      *  validation stay exactly as they were. */
     targetHtml?: string
+    /** The same markup-only write for the lane named below, projected only
+     *  while `editEventId` is still that translation's head. */
+    targetMarkup?: { html: string; editEventId: string }
+    /** The lane `targetMarkup` addresses. `''` is omitted from the wire. */
+    targetLang?: string
+    laneId?: string
   }
 
   "target.cell.create": {

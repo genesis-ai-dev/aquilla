@@ -291,4 +291,19 @@ describe("AQU-2132 — the audio sets belong to the file that was read", () => {
     s.replaceRows(twoChapters())
     expect(figures(s)[0]).toMatchObject({ translated: 10, audioRecorded: 10, audioValidated: 10 })
   })
+
+  // Review, Dec 28: ten lines, five with text and five with only a recording
+  // that carry old text votes, read "5 validated" of five nobody had checked.
+  it("a vote on a line with no text validates no text, and counts once the line has some", () => {
+    const text = new Set(["c1", "c2", "c3", "c4", "c5"])
+    const voted = (rows: CellRow[]) => rows.map((r) => (
+      r.side === "target" && ["c6", "c7", "c8"].includes(r.cellId) ? { ...r, validated: true } : r))
+    const s = store()
+    s.replaceRows(voted(twoChapters(text)))
+    feedAudio(s, chapterOneRecorded(() => 0), 1)
+    expect(figures(s)[0]).toMatchObject({ textTranslated: 5, validated: 0, audioRecorded: 10 })
+
+    s.replaceRows(voted(twoChapters(new Set([...text, "c6"]))))
+    expect(figures(s)[0]).toMatchObject({ textTranslated: 6, validated: 1 })
+  })
 })

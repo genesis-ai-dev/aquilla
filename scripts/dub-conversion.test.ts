@@ -139,6 +139,26 @@ describe("planProjectConversion", () => {
     }
   })
 
+  it("has nothing to do for a new-shape Dub whose lines are kept in file storage", () => {
+    const stored = { source_virtual: true }
+    const shapes: [string, string, Set<string>][] = [
+      // As the app names a new Dub, and the same one renamed by a person since.
+      [EP, `${EP} · Dub`, new Set()],
+      ["Another title", "Another dub", new Set([CUE])],
+    ]
+    for (const [subtitles, dub, converted] of shapes) {
+      const files = [file(SUB, subtitles, stored), cue(CUE, dub, SUB, stored)]
+      const plan = planProjectConversion(P, files, { byFile: new Map(), pairings: new Map(), converted })
+      expect([plan.refused, plan.episodes, plan.renames, plan.references, plan.characters, plan.voices])
+        .toEqual([[], [], [], [], [], []])
+      const text = formatProjectPlan(plan)
+      expect(text).toContain(`"${dub}" (${CUE}): already a Dub, nothing to do`)
+      expect(text).not.toMatch(/CANNOT CONVERT|no dubbing files|Nothing changes until/)
+    }
+    const asked = planProjectConversion(P, [file(SUB, EP, stored), cue(CUE, `${EP} · Dub`, SUB, stored)], undefined, { voicesForConverted: true })
+    expect(formatProjectPlan(asked)).toContain("its line voices were not checked")
+  })
+
   it("ignores a deleted cue file entirely", () => {
     const plan = planProjectConversion(P, [
       file(SUB, EP),

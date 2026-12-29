@@ -38,7 +38,8 @@
 // source lines in a revision manifest in object storage (files.source_virtual,
 // AQU-2459), and `cells` holds only the ones edited since. This script has a
 // database connection and no storage, so it cannot see who speaks such a line,
-// and it refuses the episode before writing anything.
+// and it refuses the episode before writing anything. A Dub already in the new
+// shape has nothing to convert, so it is reported as that and not refused.
 //
 // WHICH CUE FILE. Per Subtitles file, the newest live cue file (the greatest
 // id: UUIDv7, so the newest), the app's own rule (`newestDubBySubtitles` in
@@ -307,6 +308,8 @@ export interface ProjectConversionPlan {
   projectName: string | null
   episodes: ConvertEpisode[]
   refused: RefusedCueFile[]
+  /** Dubs already in the new shape whose lines this script cannot read. */
+  nothingToDo: { fileId: string; name: string; detail: string }[]
   /** Every rename to write, Subtitles before Dub per episode. */
   renames: FileRename[]
   /** M3: the characters to write, per Dub file. */
@@ -627,7 +630,9 @@ export async function loadLineVoices(
  * holds my JSON", and an entry written here changes the version but not the
  * JSON. At N + 1 such a save would lose its version check and still write its
  * older cast over these entries; at N + 2 it writes nothing and is told to
- * reload.
+ * reload. That hole is fixed in the app on its own branch
+ * (sam/fix-refused-save-overwrites-voices), after which + 1 would do. The + 2
+ * stays because this script may run against workers without the fix.
  *
  * Entries are rows (AQU-2940), so the size of the cast does not count toward
  * the 1 MB limit of AQU-2125. The limit on their number is still checked, as
@@ -735,6 +740,7 @@ export function planProjectConversion(
     projectName: project.projectName,
     episodes: [],
     refused: [],
+    nothingToDo: [],
     renames: [],
     characters: [],
     references: [],
@@ -776,7 +782,17 @@ export function planProjectConversion(
       })
     }
 
+    const convertedBefore = isDubName(cue.name) || (holdings.converted?.has(cue.id) ?? false)
     const inStorage = [anchor, cue].filter((f) => f.source_virtual)
+    if (inStorage.length > 0 && convertedBefore) {
+      plan.nothingToDo.push({
+        fileId: cue.id,
+        name: cue.name,
+        detail: "already a Dub, nothing to do" +
+          (opts.voicesForConverted ? "; its line voices were not checked, because its lines are kept in file storage" : ""),
+      })
+      continue
+    }
     if (inStorage.length > 0) {
       plan.refused.push({
         fileId: cue.id,
@@ -813,8 +829,7 @@ export function planProjectConversion(
     }
     const voices = holdings.voices?.get(cue.id) ?? null
     const status = subBecomes || dubBecomes || referenceWrites.length > 0 ? "convert" : "already-converted"
-    const carriesVoices = opts.voicesForConverted === true
-      || !(isDubName(cue.name) || holdings.converted?.has(cue.id))
+    const carriesVoices = opts.voicesForConverted === true || !convertedBefore
     if (voices?.entries.length && carriesVoices) plan.voices.push({ fileId: cue.id, entries: voices.entries })
     plan.episodes.push({
       status,
@@ -921,7 +936,8 @@ export function formatProjectPlan(plan: ProjectConversionPlan, opts: { attempted
     )
   }
   for (const r of plan.refused) out.push(`  CANNOT CONVERT "${r.name}" (${r.fileId}): ${r.detail}`)
-  if (plan.episodes.length === 0 && plan.refused.length === 0) out.push(`  no dubbing files`)
+  for (const d of plan.nothingToDo) out.push(`  "${d.name}" (${d.fileId}): ${d.detail}`)
+  if (plan.episodes.length + plan.refused.length + plan.nothingToDo.length === 0) out.push(`  no dubbing files`)
   const characterWrites = plan.characters.reduce((sum, c) => sum + c.changes.length, 0)
   const voiceWrites = plan.voices.reduce((sum, v) => sum + v.entries.length, 0)
   if (!opts.attempted && (plan.renames.length > 0 || characterWrites > 0 || voiceWrites > 0 || plan.references.length > 0)) {

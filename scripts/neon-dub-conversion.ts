@@ -4,9 +4,11 @@
 //
 // Per live audio cue file (the newest per Subtitles file): the subtitle file
 // "X" becomes "X · Subtitles" and the cue file "X · audio cues" becomes
-// "X · Dub". Names only: every line, take, approval, character, pairing and
-// film stays exactly where it is, and the Dub's Delivers stays unset (Audio).
-// A file that cannot convert is named with the reason and left alone.
+// "X · Dub". A heard line with no character, camera or voice of its own takes
+// its subtitles', and each file refers to the other. Every line, take,
+// approval, pairing and film stays exactly where it is, and the Dub's Delivers
+// stays unset (Audio). A file that cannot convert is named with the reason and
+// left alone.
 //
 //   pnpm neon:dub-conversion:dev
 //   pnpm neon:dub-conversion:dev -- --out /tmp/dub-conversion-dev.json
@@ -19,9 +21,10 @@
 // would change and --voices writes them (rules: `planLineVoices`).
 //
 // Do not pass --apply until a person has read the dry-run report. --apply
-// needs --only: one project per write. The write is ordinary `file.rename`
-// events (the app's own rename), so History and every open copy see a rename;
-// a re-run finds nothing left to rename. The plan and the write live in
+// needs --only: one project per write. Everything but the voices is written as
+// the app's own events (rename, character, references), so History and every
+// open copy see them; the voices are project settings. A re-run finds nothing
+// left to write. The plan and the write live in
 // `scripts/dub-conversion.ts` and are unit-tested; this file is the I/O.
 //
 // Flags: --apply  --voices  --production  --only <id>  --limit <n>  --author <name>  --out <file>
@@ -31,6 +34,7 @@ import {
   decideConversionGate,
   episodeFileIds,
   episodePairs,
+  loadConvertedDubs,
   loadInheritedCharacters,
   loadLineVoices,
   writeInheritedCharacters,
@@ -132,13 +136,16 @@ async function main(): Promise<void> {
       const holdings = await loadProjectHoldings(db, row.project_id, episodeFileIds(files))
       const pairs = episodePairs(files)
       holdings.inherited = await loadInheritedCharacters(db, row.project_id, pairs)
+      holdings.converted = await loadConvertedDubs(db, row.project_id, pairs)
       holdings.voices = await loadLineVoices(db, row.project_id, pairs)
       const plan = planProjectConversion({ projectId: row.project_id, projectName: row.project_name }, files, holdings, { voicesForConverted })
       const result: ProjectResult = { plan, applied: false, written: 0, characters: 0, voices: 0, references: 0 }
+      let attempted = false
       if (apply && (plan.renames.length > 0 || plan.characters.length > 0 || plan.voices.length > 0 || plan.references.length > 0)) {
+        attempted = true
         try {
-          // Voices first: the rename is what marks an episode converted, so a
-          // run that stops before it carries the voices again next time.
+          // Voices first: the renames and references are what mark an episode
+          // converted, so a run that stops before them plans the voices again.
           const takeVoices = new Set(plan.voices.map((v) => v.fileId))
           result.voices = await writeLineVoices(db, plan.projectId, pairs.filter((p) => takeVoices.has(p.dubId)))
           result.written = await writeRenames(db, plan.projectId, plan.renames, author)
@@ -151,14 +158,18 @@ async function main(): Promise<void> {
           result.error = err instanceof Error ? err.message : String(err)
         }
       }
-      console.log(formatProjectPlan(plan, { applied: result.applied }))
-      if (result.applied) {
-        console.log(`  renamed ${result.written} file${result.written === 1 ? "" : "s"}; ` +
+      console.log(formatProjectPlan(plan, { attempted }))
+      if (attempted) {
+        console.log(`  ${result.applied ? "" : "WRITTEN BEFORE IT STOPPED: "}renamed ${result.written} file${result.written === 1 ? "" : "s"}; ` +
           `${result.characters} heard line${result.characters === 1 ? "" : "s"} given a character or camera; ` +
           `${result.voices} voice entr${result.voices === 1 ? "y" : "ies"} written; ` +
           `${result.references} reference list${result.references === 1 ? "" : "s"} written`)
       }
-      if (result.error) console.log(`  FAILED: ${result.error} — re-run; renames already written are skipped`)
+      if (result.error) {
+        console.log(`  FAILED: ${result.error}\n` +
+          `  What is counted above is saved, and the step that failed may have saved part of its own. ` +
+          `Re-run the same command: it writes only what is still missing.`)
+      }
       results.push(result)
     }
 
@@ -172,7 +183,8 @@ async function main(): Promise<void> {
         `${refused} file(s) cannot convert, on ${results.length} project(s)`,
     )
     if (!apply && (renames > 0 || referenceLists > 0 || voiceEntries > 0)) {
-      console.log("Nothing changes until the deploy runs it for real: re-run with --apply --only <projectId> once this report is read.")
+      console.log("Nothing changes until the deploy runs it for real: " +
+        `re-run with --apply ${voicesForConverted ? "--voices " : ""}--only <projectId> once this report is read.`)
     }
     if (outPath) {
       writeFileSync(

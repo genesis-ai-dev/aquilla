@@ -30,6 +30,7 @@
 
 import { audioObjectKey, isPathSafeId, r2KeyPrefix } from "./audio"
 import { verifyTokenForFile, verifyTokenForProject, WRITE_ROLE_LEVEL, type SyncTokenClaims } from "./auth"
+import { liveWriteGrantRefusal } from "./events/membership"
 import { enforceRateLimit, userRateLimitIdentifier } from "../../db/shared/rate-limit"
 import {
   CUSTOM_VOICE_CONSENT_STATEMENT,
@@ -378,6 +379,9 @@ async function handleSts(request: Request, env: ElevenLabsEnv): Promise<Response
   if (verified.claims.projectId !== projectId) return new Response("token scoped to different project", { status: 403 })
   // Same floor as cell.audio.attach and /voice/convert: the result is a new take.
   if (verified.claims.role < WRITE_ROLE_LEVEL) return new Response("insufficient role", { status: 403 })
+  // [Pen test 2026-12-29] Still a member NOW, not only at mint time.
+  const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, verified.claims, WRITE_ROLE_LEVEL)
+  if (revoked) return new Response(revoked, { status: 403 })
   const config = keyFrom(request, env)
   if (config instanceof Response) return config
 
@@ -479,6 +483,9 @@ async function handleClone(request: Request, env: ElevenLabsEnv): Promise<Respon
   if (verified.claims.role < CUSTOM_VOICE_ROLE_LEVEL) {
     return new Response("cloning a voice requires maintainer role", { status: 403 })
   }
+  // [Pen test 2026-12-29] Still a member NOW, not only at mint time.
+  const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, verified.claims, CUSTOM_VOICE_ROLE_LEVEL)
+  if (revoked) return new Response(revoked, { status: 403 })
   if (body.consent?.confirmed !== true || body.consent.statementVersion !== CUSTOM_VOICE_CONSENT_VERSION) {
     return Response.json(
       { error: "consent_required", statementVersion: CUSTOM_VOICE_CONSENT_VERSION, statement: CUSTOM_VOICE_CONSENT_STATEMENT },

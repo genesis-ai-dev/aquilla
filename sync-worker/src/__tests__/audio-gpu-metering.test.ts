@@ -42,7 +42,8 @@ beforeEach(async () => {
   __resetAiSpendCeilingStateForTests()
   await t.pg.exec(`INSERT INTO users (id, username, email, password_hash) VALUES (1, 'alice', 'a@x', 'x');
     INSERT INTO organizations (id, name, owner_user_id) VALUES (${ORG}, 'o', 1);
-    INSERT INTO projects (id, name, org_id, created_by) VALUES ('p1', 'P', ${ORG}, 1)`)
+    INSERT INTO projects (id, name, org_id, created_by) VALUES ('p1', 'P', ${ORG}, 1);
+    INSERT INTO project_members (project_id, user_id, role_level, granted_by) VALUES ('p1', 1, 400, 1)`)
 })
 const originalFetch = globalThis.fetch
 afterEach(() => {

@@ -63,14 +63,32 @@ describe("replaceInIdmlCell (AQU-2923)", () => {
     expect(snapshot!.valueHtml).toContain('data-idml-token="0"')
   })
 
+  it("replaces in a cell whose copied paragraph had a different number of runs", async () => {
+    const units = await parseRepeatedParagraphUnits()
+    const copied: ReplaceableIdmlCell = {
+      id: units.twoSlots.id,
+      originalHtml: units.twoSlots.sourceHtml,
+      translatedHtml: repeatedParagraphTargetHtml(units.plain, "Objectives"),
+      translated: "Objectives",
+      metadata: { idml: units.twoSlots.metadata },
+    }
+
+    const snapshot = replaceInIdmlCell(copied, "Objectives", "Objective", "Objective")
+
+    expect(snapshot?.value).toBe("Objective")
+    expect(
+      validateIdmlTranslation(units.twoSlots.sourceHtml, snapshot!.valueHtml, units.twoSlots.metadata).valid,
+    ).toBe(true)
+  })
+
   it("returns undefined, rather than throwing, for a cell it cannot repair", async () => {
     const units = await parseRepeatedParagraphUnits()
     const unrepairable: ReplaceableIdmlCell = {
       id: units.twoSlots.id,
       originalHtml: units.twoSlots.sourceHtml,
-      // A shell from a paragraph with a different slot decomposition.
+      // Another paragraph's shell, and not the words the cell holds.
       translatedHtml: repeatedParagraphTargetHtml(units.plain, "Objectives"),
-      translated: "Objectives",
+      translated: "Objectives of the lesson",
       metadata: { idml: units.twoSlots.metadata },
     }
 

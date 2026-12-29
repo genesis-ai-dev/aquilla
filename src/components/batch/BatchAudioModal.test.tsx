@@ -42,7 +42,7 @@ function renderModal(overrides: Partial<Parameters<typeof BatchAudioModal>[0]> =
   return { onConfirm, onClose }
 }
 
-const confirm = () => screen.getByRole("button", { name: "Validate audio" })
+const confirm = () => screen.getByRole("button", { name: "Validate Audio" })
 const box = (name: string | RegExp) => screen.getByRole("checkbox", { name })
 
 describe("BatchAudioModal", () => {

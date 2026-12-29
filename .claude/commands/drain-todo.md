@@ -39,15 +39,18 @@ With `--dry-run`, list the planned moves and apply none.
 
 ## Step 3 — Pick one Todo issue
 
-1. `list_issues` with status `Todo` (this includes anything Step 2 just reverted to `Todo`). Drop every
-   issue labelled `HITL`: the label vetoes agent pickup whatever the status (`AGENTS.md` → "the pickup
-   contract"). If nothing is left, **stop**: there is no work. Do not invent any. Report each `HITL`
-   issue you dropped by id, so an empty run says why it is empty; leave them in `Todo` for a human.
+1. `list_issues` with status `Todo` (this includes anything Step 2 just reverted to `Todo`). Drop
+   `[qa-walk-failure:pr-N]` tickets and any `HITL` issue that has already been attempted once
+   (`stateHistory` contains `Dispatched`, `In Progress`, `Fixed`, or `Ready for QA` — see `AGENTS.md`
+   → "the pickup contract"). Unattempted `HITL` issues in `Todo` get one initial agent attempt. If
+   nothing is left, **stop**: there is no work. Do not invent any. Report each skipped `HITL` issue
+   by id, so an empty run says why it is empty; leave them for a human.
 2. Take the highest-priority, lowest-numbered issue. Skip (and report) any whose primary file has
    uncommitted or conflicting changes in the checkout, for example `src/components/ProjectCreateDialog.tsx`.
 3. **Immediately claim it** so no concurrent run double-picks it: `claim_issue` with its `id` (or
    `aq claim AQU-### --json`). The claim moves it `Todo` → `Dispatched` in one guarded write, and only
-   while it is still `Todo`, is not `HITL` and is not blocked. Never set `Dispatched` yourself. The
+   while it is still `Todo`, is not blocked, is not a walk-failure ticket, and (if tagged `HITL`) has
+   not already been attempted once. Never set `Dispatched` yourself. The
    existing assignee is kept; pass `assignee` (your name) only so an unassigned issue shows who took
    it (see `issue.md` Step 1).
    - **Lost claim:** the call fails with a conflict that names the issue's current status — another
@@ -83,7 +86,10 @@ not advance past `Fixed`.** Never claim `Fixed` if a verification gate was bypas
    to the issue is the branch: name it and its base commit in the handoff comment.
 2. Post a handoff comment: what you tried, what you ruled out, the blocker, concrete next steps, the branch.
 3. Set the status:
-   - work remains, nothing external blocks it → `Todo` (the next run resumes from the branch);
+   - for a `HITL` issue that did not finish cleanly → `Triage` (single attempt — hand off to a human
+     with a one-line reason);
+   - work remains on a non-`HITL` issue, nothing external blocks it → `Todo` (the next run resumes
+     from the branch);
    - an environment or access blocker (no Docker, no prod DB, missing credentials, a pre-push gate that
      fails the same way on a clean `origin/dev`) → `Blocked`, quoting it;
    - mistaken, already satisfied, or needs a human decision → `Triage`, with a one-line reason.

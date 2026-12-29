@@ -26,7 +26,8 @@ success state. **Do not manufacture work.**
   - **`Triage`** = the **human / HITL queue** (decisions,
     reviews, human-implementation, un-vetted issues). **The swarm never touches it** — intake is `Todo` only.
   - **`Todo`** = the pickup lane for humans and agents, the
-    swarm's only intake. `HITL`-labelled issues in it are a human's; the swarm skips them.
+    swarm's only intake. Unattempted `HITL`-labelled issues get one attempt before escalating to
+    `Triage`; previously attempted `HITL` issues and walk-failure tickets are skipped.
   - **`Dispatched`** = "Dev/AI has begun work; if it
     stalls it may be eligible to be picked up again." It is the swarm's **claim/lock**, taken with
     Leisure's guarded claim (`claim_issue` / `aq claim`, Step 5) and never by setting the status: an issue in
@@ -88,9 +89,10 @@ owner is stranded work, and an agent that "could not finish" must not leave it t
 1. `list_issues` for the project. **Eligible = status `Todo` only** —
    this is the agent-ready (AFK) queue and the swarm's sole intake (see `AGENTS.md` → "Agent-ready vs.
    human-in-the-loop").
-   - **Skip anything labelled `HITL`**, even in `Todo`. The label is a veto on top of status (see
-     `AGENTS.md`). Do not swarm, decompose, re-status, or de-label it; it waits in `Todo` for a human.
-     List it in the report so an empty intake says why.
+   - **Skip previously attempted `HITL` issues and `[qa-walk-failure:pr-N]` tickets**, even in `Todo`
+     (see `AGENTS.md`). Unattempted `HITL` issues get one attempt and escalate to `Triage` if they
+     cannot be cleanly resolved; never remove the `HITL` label. List skipped `HITL` issues in the
+     report so an empty intake says why.
    - **NEVER touch `Triage`**. That is the human / HITL queue — decisions, reviews, and
      human-implementation work live there and are out of scope for the swarm. Do not pick up, decompose,
      or re-status a Triage issue. If a `Todo` issue turns out to actually need a human decision, move it

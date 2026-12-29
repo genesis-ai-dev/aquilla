@@ -107,10 +107,10 @@ function fakeLeisure(existing: LeisureIssue | null) {
       return new Response(JSON.stringify({ total: existing ? 1 : 0, issues: existing ? [existing] : [] }), { status: 200 })
     }
     if (method === "POST" && url.endsWith("/v1/issues")) {
-      return new Response(JSON.stringify({ id: "AQU-5000", status: "Triage", title: body?.title ?? "" }), { status: 201 })
+      return new Response(JSON.stringify({ id: "AQU-5000", status: "Todo", title: body?.title ?? "" }), { status: 201 })
     }
     if (method === "PATCH" && url.includes("/v1/issues/")) {
-      return new Response(JSON.stringify({ id: existing?.id ?? "AQU-4000", status: existing?.status ?? "Triage" }), { status: 200 })
+      return new Response(JSON.stringify({ id: existing?.id ?? "AQU-4000", status: existing?.status ?? "Todo" }), { status: 200 })
     }
     return new Response(JSON.stringify({ error: "unexpected" }), { status: 404 })
   }) as typeof fetch
@@ -120,12 +120,12 @@ function fakeLeisure(existing: LeisureIssue | null) {
 describe("create versus update", () => {
   const [ticket] = planTickets([finding({})], holds)
 
-  it("creates in Triage with Bug, the dependency label and HITL", async () => {
+  it("creates in Todo with Bug, the dependency label and HITL", async () => {
     const { calls, client } = fakeLeisure(null)
     expect(await client.fileTicket(ticket)).toEqual({ identifier: "AQU-5000", action: "created" })
     const created = calls.find((c) => c.method === "POST" && c.url.endsWith("/v1/issues"))
     expect(created?.body).toMatchObject({
-      status: "Triage",
+      status: "Todo",
       project: "Prototype Debugging",
       labels: ["Bug", "Infra & Deploy", "HITL"],
       title: ticket.title,
@@ -144,7 +144,7 @@ describe("create versus update", () => {
 
   it("leaves a ticket untouched when its description already matches", async () => {
     const { calls, client } = fakeLeisure({
-      id: "AQU-4000", title: ticket.title, status: "Triage", description: `${ticket.body}\n`,
+      id: "AQU-4000", title: ticket.title, status: "Todo", description: `${ticket.body}\n`,
     })
     expect(await client.fileTicket(ticket)).toEqual({ identifier: "AQU-4000", action: "unchanged" })
     expect(calls.some((c) => c.method === "PATCH" || c.method === "POST")).toBe(false)

@@ -26,6 +26,8 @@ const para = (i: number, text: string) => ({ unitKey: `docx:p[${i}]`, positional
 async function setup() {
   const t = await makeTestDb({
     projects: [{ id: UPSTREAM, name: 'Upstream', created_by: 1 }],
+    // [Pen test 2026-12-29] the revisions route re-checks membership live.
+    project_members: [{ project_id: UPSTREAM, user_id: 1, role_level: 500, granted_by: 1 }],
     files: [{ id: FILE, project_id: UPSTREAM, name: 'doc.docx', event_id: 'ev-file', meta: JSON.stringify({ parserVersion: 'builtin:docx@1' }) }],
   })
   await t.db

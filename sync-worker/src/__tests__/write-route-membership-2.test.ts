@@ -8,9 +8,9 @@
 //   Project Lead floor  file revisions, import reconcile, morph import,
 //                       merge-sibling (host side; the fold cannot be undone)
 //   Maintainer floor    source word alignment, custom-voice training
-//   Contributor floor   diarization start, voice reference upload (and the
-//                       voice-convert / ElevenLabs / voice-design routes,
-//                       which share the same helper call)
+//   Contributor floor   diarization start, voice design, voice reference
+//                       upload (and voice convert, voice publish and the
+//                       ElevenLabs routes, which make the same helper call)
 //
 // Each test names a route, a removed or demoted caller with a still-valid
 // token, and what must not have happened afterwards.
@@ -24,6 +24,7 @@ import { handleSourceWordAlignmentRequest } from "../events/source-word-alignmen
 import { handleDiarizationRequest } from "../diarization"
 import { handleCustomVoiceRequest } from "../custom-voice"
 import { handleVoiceReferenceRequest } from "../voice-convert"
+import { handleTtsRequest } from "../tts"
 import { makeTestDb } from "./helpers/pg-test-db"
 import { makeTestToken } from "./helpers/auth"
 
@@ -150,6 +151,18 @@ const ROUTES: Route[] = [
         VOICE_FORGE_URL: "https://forge.invalid/convert",
         VOICE_FORGE_TOKEN: "t",
       } as Parameters<typeof handleCustomVoiceRequest>[1]),
+  },
+  {
+    name: "POST /voice/tts/design",
+    floor: 400,
+    call: (db, token) =>
+      handleTtsRequest(
+        post("/api/v1/voice/tts/design", token, {
+          projectId: PROJECT,
+          designPrompt: "A warm, unhurried narrator with a low and steady voice.",
+        }),
+        { AQUILLA_PG: db, SYNC_SECRET_KEY: SECRET, INWORLD_API_KEY: "k" } as Parameters<typeof handleTtsRequest>[1],
+      ),
   },
   {
     name: "PUT /voice/reference/:project/:clip",

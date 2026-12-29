@@ -272,28 +272,35 @@ So every issue carries a spec question:
 Whether an agent may pick an issue up is read off the **status**, with one veto: the
 **`HITL` label/tag**. There are no `ready-for-agent`/`ready-for-human` labels.
 
-- **`HITL` label = never agent work, whatever the status.** The label means a person owns the
-  issue (production data, live partner projects, a security perimeter, a decision). Agents
-  leave `HITL` issues alone: they do not work them, re-status them, or remove the label.
-  Removing the label is a human call.
+- **`HITL` label = one initial agent attempt in `Todo`, then human-owned.** The label marks
+  an issue that needs careful human review if automation cannot cleanly resolve it (held
+  dependencies, production data, live partner projects, a security perimeter, or a decision).
+  An unattempted `HITL` issue in `Todo` (no prior `Dispatched` / `In Progress` / `Fixed` /
+  `Ready for QA` entry in `stateHistory`) gets one agent attempt. If the attempt cannot finish,
+  stalls, needs a human decision, or its PR bounces back, it escalates to `Triage` for a human
+  — agents never retry a previously attempted `HITL` issue or remove the `HITL` label.
+  Removing the label is a human call. QA walk failure tickets (`[qa-walk-failure:pr-N]`) remain
+  human-owned and are always skipped by agents.
 
 - **`Triage` = the human queue, and the default birthplace of new issues.** Anything that
   needs a human *first* — an architectural or design decision, a review, external access, or
   hands-on human implementation — plus any un-vetted incoming issue. Leisure's `Triage` status
   sits *outside* the Backlog→Todo→… flow. **Agents never pick up a Triage issue.** **Every newly
   created issue — from `/issue debug|improve`, `/swarm` decomposition, scheduled routines, or
-  any other automation — is created in `Triage`, never in `Todo`.** The one exception is
-  `to-issues`: it classifies each slice itself, filing **HITL** slices in `Triage` and **AFK**
-  slices (acceptance criteria present, no human call outstanding) straight into `Todo`. `/triage`
+  any other automation — is created in `Triage`, never in `Todo`.** Exceptions:
+  `to-issues` classifies each slice itself (filing **HITL** slices in `Triage` and **AFK**
+  slices straight into `Todo`), and the weekly dependency audit (`scripts/audit-tickets.ts`)
+  files directly into `Todo` (with `HITL` on held packages). `/triage`
   moves an issue out of `Triage` only once it is ready to pick up (→ `Todo`), keeping the
-  `HITL` label if a human must do it.
+  `HITL` label if a human must review or take over on failure.
 - **`Todo` = the pickup lane, for humans and agents alike.** Fully specified, acceptance
-  criteria present, no human decision outstanding. Agents take only issues without the `HITL`
-  label; a `HITL` issue in `Todo` waits for a person. This is the **only** queue `/issue next`
-  and `/swarm` draw from — and
-  issues enter it **only by human promotion** (via `/triage` or an explicit human instruction)
-  or as a `to-issues` **AFK** slice; no other automation creates issues in `Todo`. `Backlog`
-  is agent-ready-but-deferred — promote it to `Todo` to enqueue it.
+  criteria present, ready to pick up. Agents take non-`HITL` issues plus any unattempted `HITL`
+  issue (one attempt; failure or bounceback escalates to `Triage`). Previously attempted `HITL`
+  issues and `[qa-walk-failure:pr-N]` tickets wait for a person. This is the **only** queue
+  `/issue next` and `/swarm` draw from — and
+  issues enter it by human promotion (via `/triage` or an explicit human instruction), as a
+  `to-issues` **AFK** slice, or via the weekly dependency audit (`scripts/audit-tickets.ts`).
+  `Backlog` is agent-ready-but-deferred — promote it to `Todo` to enqueue it.
 
 Category is orthogonal: tag every issue **`Bug`**, **`Feature`**, or **`Improvement`** (the
 `/triage` category role).
@@ -330,7 +337,7 @@ Status pipeline:
 | --- | --- | --- |
 | **Triage** | Human queue — needs review/decision, or not yet vetted. **New issues are created here (except `to-issues` AFK slices); work awaiting a human decision lives here.** | agents NEVER pick up from here |
 | **Backlog** | Captured & agent-ready, but deferred | promote to `Todo` to release it |
-| **Todo** | Pickup lane for humans and agents — fully specified w/ acceptance criteria. `HITL`-labelled issues here wait for a human. Entered by human promotion, or at creation only as a `to-issues` AFK slice | the ONLY queue `/issue next` & `/swarm` pull from; agents skip `HITL` |
+| **Todo** | Pickup lane for humans and agents — fully specified w/ acceptance criteria. Unattempted `HITL`-labelled issues get one agent attempt before escalating to `Triage`; previously attempted `HITL` issues wait for a human. Entered by human promotion, as a `to-issues` AFK slice, or via weekly dependency audit | the ONLY queue `/issue next` & `/swarm` pull from; agents skip previously attempted `HITL` and walk-failure tickets |
 | **Dispatched** | Dev/AI has **begun work** on the task | set by the claim when you pick the issue up (rule 1), never by hand |
 | **Fixed** | Fix committed on the ticket branch and verified locally; **not on `dev` yet** | set the moment the fix is committed |
 | **Ready for QA** | PR open against **`dev`** with a bot walk **PASS** at its head sha | set when the walk passes |
@@ -349,7 +356,8 @@ Rules:
 1. **Pick up work from `Todo` by claiming it** — the `claim_issue` MCP tool or
    `aq claim AQU-###` (no id = the head of the queue). The claim moves the issue to
    **`Dispatched`** (work begun) in one guarded write; do not set that status yourself. It
-   succeeds only while the ticket is still `Todo`, is not `HITL` and is not blocked, so two
+   succeeds only while the ticket is still `Todo`, is not blocked, is not a walk-failure ticket,
+   and (if tagged `HITL`) has not already been attempted once, so two
    agents can never both take the same ticket. With an id, a lost claim fails with a conflict
    that names the ticket's current status; without an id the result is
    `{ claimed: false, reason }`. **On a lost claim, pick another ticket — never force the

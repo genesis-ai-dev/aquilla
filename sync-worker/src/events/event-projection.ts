@@ -1463,6 +1463,31 @@ export function buildEventProjectionStmts(
             ),
         )
       }
+      if (p.targetMarkup !== undefined) {
+        const { html, editEventId } = p.targetMarkup
+        if (typeof html !== 'string' || typeof editEventId !== 'string' || !editEventId) {
+          throw new Error(`${event.kind} event ${event.id} has invalid targetMarkup`)
+        }
+        // Pinned to the head it was built from. The write moves no head, so the
+        // chain cannot arbitrate it: without the pin, markup worked out from an
+        // older reading would put the old words' HTML under a newer edit.
+        stmts.push(
+          db
+            .prepare(
+              `UPDATE cells SET value_html = ?
+               WHERE project_id = ? AND file_id = ? AND cell_id = ?
+                 AND side = 'target' AND event_id = ? AND ${targetLaneDualReadSql()}`,
+            )
+            .bind(
+              html,
+              event.projectId,
+              event.fileId,
+              event.cellId,
+              editEventId,
+              ...targetLaneDualReadBinds(event.projectId, p.targetLang ?? ''),
+            ),
+        )
+      }
       return ['cells']
     }
 

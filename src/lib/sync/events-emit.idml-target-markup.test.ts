@@ -11,7 +11,7 @@
 
 import { describe, it, expect, beforeEach } from "vitest"
 import "fake-indexeddb/auto"
-import { emitIdmlTargetMarkup, InsufficientRoleError } from "./events-emit"
+import { emitIdmlTargetMarkup, emitPinnedIdmlTargetMarkup, InsufficientRoleError } from "./events-emit"
 import { peekOutboxBatch, resetOutboxConnectionForTests } from "./outbox"
 import { setCqrsOutboxBridge } from "./cqrs-bridge"
 import { canPerform, ROLE } from "./role-policy"
@@ -45,6 +45,25 @@ describe("emitIdmlTargetMarkup", () => {
       cellId: "c1",
       parentId: null,
       payload: { version: 1, metadata: {}, targetHtml: HTML },
+    })
+  })
+
+  it("names the lane and the edit it was built from, and never the default-lane field", async () => {
+    await emitPinnedIdmlTargetMarkup([{
+      projectId: "p", fileId: "f", cellId: "c1", targetHtml: HTML, author: "lead",
+      editEventId: "edit-1", targetLang: "Arabic", laneId: "lane-ar",
+    }])
+
+    const [entry] = await peekOutboxBatch(10)
+    expect(entry.event).toMatchObject({ kind: "source.cell.metadata.patch", schemaVersion: 2, parentId: null })
+    // A server from before this field ignores it. Beside `targetHtml` it would
+    // write the Arabic markup onto the default lane.
+    expect(entry.event.payload).toEqual({
+      version: 1,
+      metadata: {},
+      targetMarkup: { html: HTML, editEventId: "edit-1" },
+      targetLang: "Arabic",
+      laneId: "lane-ar",
     })
   })
 

@@ -297,17 +297,26 @@ From `scripts/perf/surfaces-probe.ts` (4× throttle, 2 files / 400 cells unless 
     time. Set the scanner up when the editor mounts or the page is idle, not on the first
     key; check first whether the extension is wanted in a cell editor at all.
 
-45. **The committed row renders twice more for its infractions entry.** Since 2026-12-28 a
-    row follows its own entry of the table's `infractions` map, and a cell commit hands the
-    committed row a new entry twice: `[…,59,"RowWithUiState"]` twice in `plain.commit`'s
-    `commitLog` (97 in `glossary`), once after the commit's workspace render and once after
-    its validation's. `checkedEntry` (`src/hooks/useHealth.ts`) builds a new array whenever
-    the cell's text or status changes, and `mapsEqual` in the workspace compares entries by
-    identity. Not traced: whether either array differs in content from the one before it.
-    The validation changes the cell's status and not its text, so the second is the likely
-    duplicate; `infractionMapsEqual` in the same file already compares two lists by content.
-    If one is equal, keep the previous array for that cell (in `useHealth`'s cache, so every
-    reader gains) and the row does not draw: about 59 components and one commit each.
+45. **The committed row renders twice more after a commit, and neither render is free to
+    remove.** A cell commit redraws the committed row alone twice
+    (`[…,59,"RowWithUiState"]` twice in `plain.commit`'s `commitLog`, 97 in `glossary`), once
+    after the commit's workspace render and once after its validation's. *Traced 2026-12-29*
+    (what each row slice store was handed for the cell): the first is a real change, the
+    cell's rule spans move with the new text and its ribbon point goes `validated` →
+    `automatic`. The second hands the row a new infractions array with the same content
+    (`checkedEntry` in `src/hooks/useHealth.ts` rebuilds it when the status changes, and
+    `mapsEqual` in the workspace compares entries by identity), but also a ribbon point
+    that did change (`automatic` → `validated`), so the row draws either way. *Tried
+    2026-12-29, not kept:* keeping the previous array when the recheck is equal by content
+    (in `checkedEntry`, from the cache entry it replaces). The second commit stays and
+    shrinks, 59 → 36 components (97 → 36 in `glossary`): `commit.componentRenders` 1,209 →
+    1,187 and 1,400 → 1,338, `commit.reactCommits` and `rowRenders` unchanged, under the 10%
+    bar. It is a correct change of about ten lines, worth folding into whatever next touches
+    that cache, and not worth a run of its own. What would remove the commits: the ribbon
+    point and the infractions reaching the row in the commit that already redraws it for
+    its new text or status. Both are computed in the workspace's render and handed to the
+    table's stores after it, one commit late, which is item 2's remaining design (derive
+    them in the cell store), not a change to the row.
 
 ## Needs a person, not the routine
 

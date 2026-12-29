@@ -117,7 +117,7 @@ import {
   replaceMemberLaneScopes,
   syncMemberLaneGrants,
 } from "../services/lane-grants"
-import { resolveExplicitLaneChoice } from "../services/lane-choice"
+import { boundLaneChoiceToCaller, resolveExplicitLaneChoice } from "../services/lane-choice"
 import { createProjectShared } from "../../../db/shared/projects"
 import { readLaneTag } from "../../../db/shared/lane-ref"
 import { countedFileSql } from "../../../db/shared/counted-files"
@@ -1874,12 +1874,23 @@ async function grantProjectMemberOne(
   // AQU-1808: a new member below maintainer must say which lanes. A role
   // change does not ask again — the lanes they already hold stay put.
   // A new project lead is snapshotted onto the lanes that exist then.
-  const laneChoice = await resolveExplicitLaneChoice(env, [projectId], {
+  const requestedLanes = await resolveExplicitLaneChoice(env, [projectId], {
     role,
     allCurrentLanes: entry.allCurrentLanes,
     scopeLanes: entry.scopeLanes,
     requireChoice: !existing,
   })
+  if (!requestedLanes.ok) {
+    return { ok: false, username, code: requestedLanes.code, message: requestedLanes.error }
+  }
+  // [Pen test 2026-12-29] A lane-limited lead hands out only lanes they hold.
+  const laneChoice = await boundLaneChoiceToCaller(
+    env,
+    projectId,
+    { id: callerUserId, level: callerRole.level },
+    existing ? target.id : null,
+    requestedLanes,
+  )
   if (!laneChoice.ok) {
     return { ok: false, username, code: laneChoice.code, message: laneChoice.error }
   }
@@ -2360,12 +2371,17 @@ projects.post(
     // here rather than minting a link that grants the wrong lane or no lane.
     // AQU-1808: omitted lanes are refused when the project has current target
     // lanes. allCurrentLanes stores no scopes, which accept treats as every lane.
-    const laneChoice = await resolveExplicitLaneChoice(c.env, [projectId], {
+    const requestedLanes = await resolveExplicitLaneChoice(c.env, [projectId], {
       role: grantedRole,
       allCurrentLanes,
       scopeLanes,
       requireChoice: true,
     })
+    // [Pen test 2026-12-29] A lane-limited lead's link carries only lanes they
+    // hold: "every current lane" becomes every lane the lead can see.
+    const laneChoice = requestedLanes.ok
+      ? await boundLaneChoiceToCaller(c.env, projectId, { id: user.id, level: resolved.level }, null, requestedLanes)
+      : requestedLanes
     if (!laneChoice.ok) {
       return c.json(
         {

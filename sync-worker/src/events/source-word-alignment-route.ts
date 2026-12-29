@@ -27,6 +27,7 @@
 
 import { verifyTokenForDoc } from "../auth"
 import { ROLE } from "./role-policy"
+import { liveWriteGrantRefusal } from "./membership"
 import { loadVirtualSourceFile, type ManifestR2Bucket } from "../../../db/shared/virtual-source-store"
 
 export interface SourceWordAlignmentEnv {
@@ -135,6 +136,9 @@ export async function handleSourceWordAlignmentRequest(
     return readAlignment(env.AQUILLA_PG, projectId, fileId, env.SNAPSHOTS)
   }
   if (auth.claims.role < ROLE.MAINTAINER) return new Response("aligning the source needs the Maintainer role", { status: 403 })
+  // [Pen test 2026-12-29] Still a member NOW, not only at mint time.
+  const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, auth.claims, ROLE.MAINTAINER)
+  if (revoked) return new Response(revoked, { status: 403 })
   let body: unknown
   try {
     body = await request.json()

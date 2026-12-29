@@ -2790,6 +2790,9 @@ export class CellStore {
     if (this.derivedIndexesDirty || !snapshot || !source) return false
     const delta = Number(after) - Number(before)
     if (delta === 0) return true
+    // A vote counts only over text, so words arriving on (or leaving) a line
+    // with one move the validated figure too, which these deltas do not carry.
+    if (this.targetById.get(cellId)?.validated) return false
     const key = this.sectionLabelById.get(cellId)
     const entryIndex = this.navIndex.findIndex(entry => entry.key === key)
     const entry = this.navIndex[entryIndex]
@@ -2824,6 +2827,16 @@ export class CellStore {
     return true
   }
 
+  /** The target text a line shows: the edit in flight, else the saved row. */
+  private targetTextOf(cellId: string, target: CellRow | undefined): string {
+    const lane = this.ctx.lane ?? ""
+    const pending = this.pendingOverlay.get(cellId)
+    return this.optimisticEdits.get(targetOverlayKey(cellId, lane))?.value
+      ?? (pending?.targetLang === lane ? pending.value : undefined)
+      ?? target?.value
+      ?? ""
+  }
+
   /** A saved target can add/remove endorsements without changing structure
    * or filled state. Match the distinct file-progress and navigation rules:
    * file totals prefer audit validators, navigation uses the projected flag.
@@ -2839,7 +2852,9 @@ export class CellStore {
     const validatedDelta = Number(after.validated) - Number(before.validated)
     const levels = snapshot.file.validationLevels.map((_, i) =>
       Number(after.endorsements >= i + 1) - Number(before.endorsements >= i + 1))
-    const navigationDelta = Number(Boolean(next.validated)) - Number(Boolean(previous.validated))
+    // A vote on a line with no text validates no text (see the nav flags).
+    const navigationDelta = this.targetTextOf(cellId, next).trim()
+      ? Number(Boolean(next.validated)) - Number(Boolean(previous.validated)) : 0
     if (validatedDelta === 0 && levels.every(delta => delta === 0) && navigationDelta === 0) return true
     const key = this.sectionLabelById.get(cellId)
     const entryIndex = this.navIndex.findIndex(entry => entry.key === key)
@@ -3110,15 +3125,10 @@ export class CellStore {
     let unchanged = cached?.structure === derived
       && cached.countStructural === countStructural
       && cached.flags.length === ids.length
-    const activeLane = this.ctx.lane ?? ""
     for (let index = 0; index < ids.length; index++) {
       const cellId = ids[index]
       const target = this.targetById.get(cellId)
-      const pending = this.pendingOverlay.get(cellId)
-      const targetValue = this.optimisticEdits.get(targetOverlayKey(cellId, activeLane))?.value
-        ?? (pending?.targetLang === activeLane ? pending.value : undefined)
-        ?? target?.value
-        ?? ""
+      const targetValue = this.targetTextOf(cellId, target)
       // Navigation counts an audio take as translated, and uses the projected
       // validation flag. Keep these semantics distinct from file progress.
       //
@@ -3127,7 +3137,8 @@ export class CellStore {
       const hasText = targetValue.trim().length > 0
       const audio = this.ctx.audioProgressCellIds
       flags[index] = (hasText || this.ctx.ownTakeCellIds?.has(cellId) ? FLAG_TRANSLATED : 0)
-        | (target?.validated ? FLAG_VALIDATED : 0)
+        // An old vote on a line with no text validates no text.
+        | (hasText && target?.validated ? FLAG_VALIDATED : 0)
         | (hasText ? FLAG_TEXT_TRANSLATED : 0)
         | (audio?.recorded.has(cellId) ? FLAG_AUDIO_RECORDED : 0)
         | (audio?.audioValidated.has(cellId) ? FLAG_AUDIO_VALIDATED : 0)

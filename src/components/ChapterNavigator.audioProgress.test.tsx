@@ -128,7 +128,7 @@ describe("MilestoneNavigator audio figures (AQU-2110)", () => {
     expect(screen.queryByText("100% audio validated")).not.toBeInTheDocument()
   })
 
-  it("keeps the text figures exactly as before and adds the audio column beside them on a file with both", () => {
+  it("counts text alone in the text figures and adds the audio column beside them on a file with both", () => {
     render(
       <MilestoneNavigator
         items={[
@@ -142,13 +142,15 @@ describe("MilestoneNavigator audio figures (AQU-2110)", () => {
     openPicker()
 
     expect(columns()).toEqual({ text: 2, audio: 2 })
-    // The text pair, unchanged: `translated` still counts a take as before.
-    expect(screen.getByText("100% translated")).toHaveClass("sr-only")
+    // Six of ten lines have text; the four with only a recording are not
+    // translated text (Sam, 2026-09-22) and show in the audio column.
+    expect(screen.queryByText("100% translated")).not.toBeInTheDocument()
+    expect(screen.getByText("60% translated")).toHaveClass("sr-only")
     expect(screen.getByText("20% validated")).toHaveClass("sr-only")
     expect(screen.getByText("70% recorded")).toHaveClass("sr-only")
     expect(screen.getByText("70% audio validated")).toHaveClass("sr-only")
     expect(screen.getByRole("option", {
-      name: /Genesis 1 Verses 1–10 100% translated 20% validated 70% recorded 70% audio validated/,
+      name: /Genesis 1 Verses 1–10 60% translated 20% validated 70% recorded 70% audio validated/,
     })).toBeInTheDocument()
     // The unrecorded chapter of the same file shows the audio column too, at 0.
     expect(screen.getByRole("option", {

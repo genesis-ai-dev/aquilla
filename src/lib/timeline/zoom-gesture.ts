@@ -13,16 +13,18 @@
  * are ~±100+. Wheel keeps its dialed-in gain; pinch speed grows linearly with
  * the tick and is CAPPED (not cliffed) so a hard pinch is uniformly fast.
  */
-export function wheelZoomSpeed(deltaY: number): number {
+export function wheelZoomSpeed(deltaY: number, mouse = false): number {
   const mag = Math.abs(deltaY)
-  return mag >= 90 ? mag * 0.0022 : Math.min(mag * 0.019, 0.55)
+  // q277: a mouse notch (told apart in timeline/wheelInput.ts) always takes
+  // the wheel gain, whatever its size.
+  return mouse || mag >= 90 ? mag * 0.0022 : Math.min(mag * 0.019, 0.55)
 }
 
 /** The zoom one wheel event steers to from `from`, held to [min, max]. A
  *  negative deltaY (pinch out, wheel up) zooms in. `gain` scales the step
  *  (the timeline's row height uses half). */
-export function zoomFromWheel(from: number, deltaY: number, min: number, max: number, gain = 1): number {
-  const speed = wheelZoomSpeed(deltaY) * gain
+export function zoomFromWheel(from: number, deltaY: number, min: number, max: number, gain = 1, mouse = false): number {
+  const speed = wheelZoomSpeed(deltaY, mouse) * gain
   return Math.max(min, Math.min(max, from * Math.exp(deltaY < 0 ? speed : -speed)))
 }
 

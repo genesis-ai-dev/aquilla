@@ -4,6 +4,8 @@
 // grouped reads and the `file.rename` write against real Postgres (PGlite).
 import { PGlite } from "@electric-sql/pglite"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { loadProjectSettings } from "../db/shared/projects"
+import { TEST_PG_SESSION_SQL, testPgTemplate } from "../db/shared/test-pg-harness"
 import { PostgresDb, type AquillaDb, type PgExecutor } from "../db/shim/postgres"
 import {
   dubTargetName,
@@ -18,6 +20,9 @@ import {
   renameEventId,
   episodePairs,
   loadInheritedCharacters,
+  loadLineVoices,
+  planLineVoices,
+  writeLineVoices,
   writeInheritedCharacters,
   subtitlesTargetName,
   writeReferences,
@@ -198,6 +203,86 @@ describe("the file.rename event", () => {
     expect(e.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
     expect(renameEventId("p207", CUE, `${EP} · Subtitles`, 7)).not.toBe(e.id)
     expect(renameEventId("p207", CUE, `${EP} · Dub`, 8)).not.toBe(e.id)
+  })
+})
+
+describe("planLineVoices: a voice picked for one subtitle line", () => {
+  type Line = { id: string; metadata?: { cast_name: string } }
+  const line = (id: string, name?: string): Line => ({ id, ...(name ? { metadata: { cast_name: name } } : {}) })
+  /** One heard line `d`, the subtitles `subs` it performs, and a cast. */
+  const plan = (
+    tts: Parameters<typeof planLineVoices>[0],
+    subs: Line[],
+    dub: Line = line("d", "BAKER"),
+  ) => planLineVoices(tts, {
+    dubLines: [dub],
+    textForCue: new Map([["d", subs.map((s) => s.id)]]),
+    subtitles: new Map(subs.map((s) => [s.id, s])),
+  }, [])
+  const put = (voiceId: string, lane: string | null = null) => ({ cellId: "d", lane, voiceId })
+
+  it("carries the pick, and adds nothing where the character already says it", () => {
+    const cast = { "character:BAKER": "v-baker" }
+    expect(plan({ castAssignments: { ...cast, s: "v-pick" } }, [line("s", "BAKER")]).entries).toEqual([put("v-pick")])
+    // Cast by character: the name is enough. Also when the line repeats it.
+    expect(plan({ castAssignments: cast }, [line("s", "BAKER")])).toMatchObject({ entries: [], voicedBefore: 1, voicedAfter: 1 })
+    expect(plan({ castAssignments: { ...cast, s: "v-baker" } }, [line("s", "BAKER")]).entries).toEqual([])
+    // No cast at all, and a line with no subtitle.
+    expect(plan(undefined, [line("s", "BAKER")]).entries).toEqual([])
+    expect(plan({ castAssignments: { s: "v-pick" } }, []).entries).toEqual([])
+  })
+
+  it("counts a line voiced only through the carried pick", () => {
+    expect(plan({ castAssignments: { s: "v-pick" } }, [line("s", "BAKER")])).toMatchObject({ voicedBefore: 0, voicedAfter: 1 })
+  })
+
+  it("keeps the Dub line's own voice, its own 'no voice' included", () => {
+    expect(plan({ castAssignments: { s: "v-pick", d: "v-own" } }, [line("s", "BAKER")])).toMatchObject({ entries: [], keptOwn: 1 })
+    expect(plan({ castAssignments: { s: "v-pick", d: "" } }, [line("s", "BAKER")])).toMatchObject({ entries: [], keptOwn: 1 })
+    // A project-wide choice on the Dub line also stands against one language's pick.
+    expect(plan({ castAssignments: { d: "v-own" }, laneCastAssignments: { es: { s: "v-es" } } }, [line("s", "BAKER")]).entries).toEqual([])
+  })
+
+  it("carries a deliberate 'no voice' so the character does not take the line back", () => {
+    expect(plan({ castAssignments: { "character:BAKER": "v-baker", s: "" } }, [line("s", "BAKER")]))
+      .toMatchObject({ entries: [put("")], voicedBefore: 1, voicedAfter: 0 })
+  })
+
+  it("keeps each language's pick in that language", () => {
+    const tts = {
+      castAssignments: { "character:BAKER": "v-baker" },
+      laneCastAssignments: { "": { s: "v-default" }, es: { s: "v-es" }, fr: {} },
+    }
+    expect(plan(tts, [line("s", "BAKER")]).entries).toEqual([put("v-default", ""), put("v-es", "es")])
+    // Own voice in one language: the other language still takes its pick.
+    const own = { ...tts, laneCastAssignments: { ...tts.laneCastAssignments, es: { s: "v-es", d: "v-own" } } }
+    expect(plan(own, [line("s", "BAKER")]).entries).toEqual([put("v-default", "")])
+    // A language that recasts the character does not recast a project-wide line pick, on either file.
+    const recast = { castAssignments: { s: "v-baker", "character:BAKER": "v-baker" }, laneCastAssignments: { es: { "character:BAKER": "v-new" } } }
+    expect(plan(recast, [line("s", "BAKER")]).entries).toEqual([put("v-baker", "es")])
+    // A language sent back to its default on a line with a project-wide pick.
+    expect(plan({ castAssignments: { s: "v-pick" }, laneCastAssignments: { es: { s: "" } } }, [line("s", "BAKER")]).entries)
+      .toEqual([put("v-pick"), put("", "es")])
+  })
+
+  it("takes a voice from several subtitles only when they all have it", () => {
+    const subs = [line("s1", "BAKER"), line("s2", "BAKER")]
+    expect(plan({ castAssignments: { s1: "v-a", s2: "v-a" } }, subs).entries).toEqual([put("v-a")])
+    expect(plan({ castAssignments: { s1: "v-a", s2: "v-b" } }, subs)).toMatchObject({ entries: [], mixed: ["d"] })
+    // One of them unvoiced is also a disagreement.
+    expect(plan({ castAssignments: { s1: "v-a" } }, subs)).toMatchObject({ entries: [], mixed: ["d"] })
+    // Two characters, so the heard line has no name, but one voice for both.
+    const two = { castAssignments: { "character:BAKER": "v-a", "character:MILLER": "v-a" } }
+    expect(plan(two, [line("s1", "BAKER"), line("s2", "MILLER")], line("d")).entries).toEqual([put("v-a")])
+  })
+
+  it("leaves a Dub line that names another character with its own character", () => {
+    const tts = { castAssignments: { s: "v-pick", "character:MILLER": "v-miller" } }
+    expect(plan(tts, [line("s", "BAKER")], line("d", "MILLER")).entries).toEqual([])
+    expect(plan(tts, [line("s")], line("d", "MILLER")).entries).toEqual([])
+    // Only the Dub line is named and its character has no voice: the pick is all there is.
+    const picks = { castAssignments: { s: "v-pick" }, laneCastAssignments: { es: { s: "v-es" } } }
+    expect(plan(picks, [line("s")], line("d", "MILLER")).entries).toEqual([put("v-pick"), put("v-es", "es")])
   })
 })
 
@@ -408,5 +493,117 @@ describe("against Postgres", () => {
     expect(kinds.rows.map((r) => r.kind)).toEqual(["cast.assign", "cast.assign"])
     // A re-run finds nothing left to fill.
     expect(await writeInheritedCharacters(db, "p207", episodePairs(files), "maintenance")).toBe(0)
+  })
+
+  describe("line voices", () => {
+    const settingsDoc = {
+      other: "kept",
+      ttsSettings: {
+        voices: [{ id: "v-baker", name: "BAKER" }, { id: "v-pick", name: "Second" }],
+        castAssignments: { "character:BAKER": "v-baker", s0: "v-pick", s1: "" },
+        laneCastAssignments: { es: { s2: "v-pick" } },
+      },
+    }
+
+    beforeEach(async () => {
+      // A settings write touches many tables, so this runs on the real schema
+      // (db/shared/test-pg-harness.ts) and not on the short copy above.
+      await pg.close()
+      pg = new PGlite({
+        loadDataDir: await testPgTemplate(() => new PGlite()),
+        parsers: { 20: (v: string) => Number(v), 1700: (v: string) => Number(v) },
+      })
+      await pg.exec(TEST_PG_SESSION_SQL)
+      db = new PostgresDb(pgliteExecutor(pg)) as unknown as AquillaDb
+      await pg.query(`INSERT INTO projects (id, name, created_by) VALUES ('p207', 'Made-up series', 1)`)
+      await pg.query(
+        `INSERT INTO files (id, project_id, name, role, anchor_file_id, event_id)
+         VALUES ($1, 'p207', $3, 'source', NULL, 'seed'), ($2, 'p207', $4, 'audio-cues', $1, 'seed')`,
+        [SUB, CUE, EP, `${EP} · audio cues`],
+      )
+      for (let i = 0; i < 3; i++) {
+        await pg.query(
+          `INSERT INTO cells (project_id, file_id, cell_id, side, value, event_id, last_edit_at, metadata)
+           VALUES ('p207', $1, $3, 'source', 'made-up words', 'seed', 0, '{"cast_name":"BAKER"}'),
+                  ('p207', $2, $4, 'source', 'made-up words', 'seed', 0, NULL)`,
+          [SUB, CUE, `s${i}`, `c${i}`],
+        )
+        await pg.query(
+          `INSERT INTO cell_links (project_id, kind, from_file_id, from_cell_id, to_file_id, to_cell_id, origin, event_id, created_ts)
+           VALUES ('p207', 'text-audio', $1, $2, $3, $4, 'auto', 'seed', 0)`,
+          [SUB, `s${i}`, CUE, `c${i}`],
+        )
+      }
+      await pg.query(`INSERT INTO project_settings (project_id, settings, version) VALUES ('p207', $1, 7)`, [JSON.stringify(settingsDoc)])
+    })
+
+    const planNow = async (voicesForConverted = false) => {
+      const files = await loadProjectFiles(db, "p207")
+      const holdings = await loadProjectHoldings(db, "p207", episodeFileIds(files))
+      holdings.voices = await loadLineVoices(db, "p207", episodePairs(files))
+      return { files, plan: planProjectConversion({ projectId: "p207", projectName: null }, files, holdings, { voicesForConverted }) }
+    }
+
+    it("writes them once, keeps every other setting, and bumps the version once", async () => {
+      const { files, plan } = await planNow()
+      expect(plan.voices).toEqual([{ fileId: CUE, entries: [
+        { cellId: "c0", lane: null, voiceId: "v-pick" },
+        { cellId: "c1", lane: null, voiceId: "" },
+        { cellId: "c2", lane: "es", voiceId: "v-pick" },
+      ] }])
+      const text = formatProjectPlan(plan)
+      expect(text).toContain('3 heard lines take the voice picked on their subtitles (3 entries: 2 project-wide, 1 for one language, 1 of them "no voice")')
+      expect(text).toContain("heard lines with a voice: 0 now, 2 after")
+      expect(text).toContain("3 voice entries")
+
+      expect(await writeLineVoices(db, "p207", episodePairs(files))).toBe(3)
+      const { settings, version } = await loadProjectSettings(db, "p207")
+      expect(version).toBe(8)
+      expect(settings).toEqual({
+        ...settingsDoc,
+        ttsSettings: {
+          ...settingsDoc.ttsSettings,
+          castAssignments: { ...settingsDoc.ttsSettings.castAssignments, c0: "v-pick", c1: "" },
+          laneCastAssignments: { es: { s2: "v-pick", c2: "v-pick" } },
+        },
+      })
+      // Again: no entry, no version.
+      expect(await writeLineVoices(db, "p207", episodePairs(files))).toBe(0)
+      expect((await loadProjectSettings(db, "p207")).version).toBe(8)
+    })
+
+    it("plans again when someone saves settings in between, and their pick stands", async () => {
+      const files = await loadProjectFiles(db, "p207")
+      let raced = false
+      const racing = new Proxy(db, {
+        get(target, key) {
+          if (key !== "batch") return Reflect.get(target, key, target) as unknown
+          return async (stmts: Parameters<AquillaDb["batch"]>[0]) => {
+            if (!raced) {
+              raced = true
+              const doc = structuredClone(settingsDoc)
+              Object.assign(doc.ttsSettings.castAssignments, { c0: "v-baker" })
+              await pg.query(`UPDATE project_settings SET settings = $1, version = version + 1`, [JSON.stringify(doc)])
+            }
+            return target.batch(stmts)
+          }
+        },
+      })
+      expect(await writeLineVoices(racing, "p207", episodePairs(files))).toBe(2)
+      expect(raced).toBe(true)
+      const { settings } = await loadProjectSettings(db, "p207")
+      expect((settings.ttsSettings as typeof settingsDoc.ttsSettings).castAssignments).toMatchObject({ c0: "v-baker", c1: "" })
+    })
+
+    it("only reports them on an episode already converted, unless asked", async () => {
+      await pg.query(`UPDATE files SET name = $1 WHERE id = $2`, [`${EP} · Subtitles`, SUB])
+      await pg.query(`UPDATE files SET name = $1 WHERE id = $2`, [`${EP} · Dub`, CUE])
+      const held = (await planNow()).plan
+      expect(held.voices).toEqual([])
+      expect(formatProjectPlan(held)).toContain("not written, add --voices to write them")
+      const asked = (await planNow(true)).plan
+      expect(asked.voices[0]?.entries).toHaveLength(3)
+      expect(formatProjectPlan(asked)).toContain("heard lines with a voice: 0 now, 2 after")
+    })
   })
 })

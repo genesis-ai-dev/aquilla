@@ -67,6 +67,8 @@ const NAMED_LANE_KINDS = new Set<string>([
   "cell.lane.retime",
   "cell.backtranslation.set",
   "cell.gloss.set",
+  // Names a lane only when it carries that lane's target markup.
+  "source.cell.metadata.patch",
 ])
 
 export function archiveCheckApplies(kind: string): boolean {

@@ -26,6 +26,7 @@ import { withCors } from '../cors'
 import { r2KeyPrefix, type AudioEnv } from '../audio'
 import { verifyTokenForDoc } from '../auth'
 import { ROLE } from './role-policy'
+import { liveWriteGrantRefusal } from './membership'
 import { readTextBodyWithLimit } from '../../../shared/http-body-limit'
 import { MAX_IMPORT_REQUEST_BODY_BYTES } from '../../../shared/import-contract'
 import { withLongOperationTimeout } from '../../../db/shim/postgres'
@@ -154,6 +155,9 @@ export async function handleRevisionsRequest(
   if (auth.claims.role < ROLE.PROJECT_LEAD) {
     return withCors(new Response('role too low for source revision', { status: 403 }), request)
   }
+  // [Pen test 2026-12-29] Still a member NOW, not only at mint time.
+  const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, auth.claims, ROLE.PROJECT_LEAD)
+  if (revoked) return withCors(new Response(revoked, { status: 403 }), request)
   const author = auth.claims.username || `user:${auth.claims.userId}`
 
   const read = await readTextBodyWithLimit(request.headers, request.body, MAX_IMPORT_REQUEST_BODY_BYTES)

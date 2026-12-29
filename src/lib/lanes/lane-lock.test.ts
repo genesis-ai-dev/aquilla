@@ -113,7 +113,7 @@ describe("laneWriteLocked mirrors the server's archived-lane kind table", () => 
       "cell.waive", "cell.unwaive", "cell.audio.attach", "cell.audio.select",
       "cell.audio.remove", "cell.audio.rename", "cell.audio.trim", "cell.audio.even", "cell.audio.place",
       "cell.audio.cut", "cell.audio.measure", "cell.audio.validate", "cell.audio.unvalidate",
-      "cell.lane.retime", "cell.backtranslation.set",
+      "cell.lane.retime", "cell.backtranslation.set", "source.cell.metadata.patch",
     ]
     for (const kind of kinds) {
       expect(archiveCheckApplies(kind), kind).toBe(true)

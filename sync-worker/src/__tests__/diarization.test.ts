@@ -62,6 +62,11 @@ async function makeEnvWithDb(snapshots?: R2Bucket): Promise<{ env: DiarizationEn
       { id: "p1", name: "Test", created_by: 1 },
       { id: "p2", name: "Other", created_by: 1 },
     ],
+    // [Pen test 2026-12-29] /start re-checks membership live, so the callers
+    // these tests mint tokens for are members.
+    project_members: [1, 7, 42].flatMap((user_id) =>
+      ["p1", "p2"].map((project_id) => ({ project_id, user_id, role_level: 400, granted_by: 1 })),
+    ),
   })
   return {
     t,

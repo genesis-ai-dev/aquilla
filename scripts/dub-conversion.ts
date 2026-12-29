@@ -38,8 +38,8 @@
 // source lines in a revision manifest in object storage (files.source_virtual,
 // AQU-2459), and `cells` holds only the ones edited since. This script has a
 // database connection and no storage, so it cannot see who speaks such a line,
-// and it refuses the episode before writing anything. A Dub already in the new
-// shape has nothing to convert, so it is reported as that and not refused.
+// and it refuses the episode before writing anything. One that already
+// looks like a Dub is not refused, but reported as not checked.
 //
 // WHICH CUE FILE. Per Subtitles file, the newest live cue file (the greatest
 // id: UUIDv7, so the newest), the app's own rule (`newestDubBySubtitles` in
@@ -308,8 +308,8 @@ export interface ProjectConversionPlan {
   projectName: string | null
   episodes: ConvertEpisode[]
   refused: RefusedCueFile[]
-  /** Dubs already in the new shape whose lines this script cannot read. */
-  nothingToDo: { fileId: string; name: string; detail: string }[]
+  /** Files that look like Dubs already, whose lines this script cannot read. */
+  notChecked: { fileId: string; name: string; detail: string }[]
   /** Every rename to write, Subtitles before Dub per episode. */
   renames: FileRename[]
   /** M3: the characters to write, per Dub file. */
@@ -518,7 +518,7 @@ export function planLineVoices(
   tts: ProjectTtsSettings | undefined,
   { dubLines, textForCue, subtitles }: EpisodeLines,
   inherited: readonly InheritedCharacter[],
-  lanes: readonly VoiceLane[] = [],
+  lanes: readonly VoiceLane[],
 ): LineVoicePlan {
   const plan: LineVoicePlan = { entries: [], voicedBefore: 0, voicedAfter: 0, mixed: [], keptOwn: 0 }
   if (!tts) return plan
@@ -590,20 +590,24 @@ export function planLineVoices(
 const TARGET_LANES_SQL = `SELECT id, legacy_tag FROM lanes
    WHERE project_id = ? AND role = 'target' ORDER BY position, id`
 
+type EpisodePair = { subtitlesId: string; dubId: string }
+
+/** Every episode's lines, by its Dub file. */
+async function loadAllEpisodeLines(db: AquillaDb, projectId: string, pairs: readonly EpisodePair[]) {
+  const lines = new Map<string, EpisodeLines>()
+  for (const pair of pairs) lines.set(pair.dubId, await loadEpisodeLines(db, projectId, pair))
+  return lines
+}
+
 /** Each episode's line voices, and the voice settings they were judged on. */
-async function readLineVoices(
-  db: AquillaDb,
-  projectId: string,
-  pairs: readonly { subtitlesId: string; dubId: string }[],
-) {
+async function readLineVoices(db: AquillaDb, projectId: string, episodes: ReadonlyMap<string, EpisodeLines>) {
   const { settings } = await loadProjectSettings(db, projectId)
   const tts = settings.ttsSettings as ProjectTtsSettings | undefined
   const rows = await db.prepare(TARGET_LANES_SQL).bind(projectId).all<{ id: string; legacy_tag: string | null }>()
   const lanes = rows.results.map((r) => ({ id: r.id, legacyTag: r.legacy_tag }))
   const plans = new Map<string, LineVoicePlan>()
-  for (const pair of pairs) {
-    const lines = await loadEpisodeLines(db, projectId, pair)
-    plans.set(pair.dubId, planLineVoices(tts, lines, planInheritedCharacters(lines), lanes))
+  for (const [dubId, lines] of episodes) {
+    plans.set(dubId, planLineVoices(tts, lines, planInheritedCharacters(lines), lanes))
   }
   return { tts, plans }
 }
@@ -611,9 +615,9 @@ async function readLineVoices(
 export async function loadLineVoices(
   db: AquillaDb,
   projectId: string,
-  pairs: readonly { subtitlesId: string; dubId: string }[],
+  pairs: readonly EpisodePair[],
 ): Promise<Map<string, LineVoicePlan>> {
-  return (await readLineVoices(db, projectId, pairs)).plans
+  return (await readLineVoices(db, projectId, await loadAllEpisodeLines(db, projectId, pairs))).plans
 }
 
 /**
@@ -624,6 +628,12 @@ export async function loadLineVoices(
  * this runs nobody else's pick can land between the plan and the write: one
  * made before is in the plan and kept, one made during waits and lands on top.
  * An entry that exists is never replaced (`keep`).
+ *
+ * The lines themselves are read before the lock, so that a project with many
+ * episodes does not make everyone's settings saves wait for them. They may be
+ * a moment old: the lock would not hold them still anyway, since naming a
+ * line or pairing it does not touch the settings row. A line renamed or
+ * re-paired in that moment gets the voice it would have had just before.
  *
  * The version goes up by TWO. A whole-document save (`updateProjectSettingsShared`)
  * that loaded version N guards its cast rows with "the row is at N + 1 and
@@ -644,14 +654,16 @@ export async function writeLineVoices(
   pairs: readonly { subtitlesId: string; dubId: string }[],
 ): Promise<number> {
   if (!db.transaction) throw new Error("writing line voices needs a database handle with transactions")
-  if ([...(await loadLineVoices(db, projectId, pairs)).values()].every((p) => p.entries.length === 0)) return 0
+  const episodes = await loadAllEpisodeLines(db, projectId, pairs)
+  const before = await readLineVoices(db, projectId, episodes)
+  if ([...before.plans.values()].every((p) => p.entries.length === 0)) return 0
   // A project whose cast is still inside the settings document moves to rows
   // first, as it does on its first edit in the app. That changes where the
   // cast is stored, not what it says.
   await migrateProjectTts(db, projectId)
   return db.transaction(async (tx) => {
     await tx.prepare(`SELECT version FROM project_settings WHERE project_id = ? FOR UPDATE`).bind(projectId).first()
-    const { tts, plans } = await readLineVoices(tx, projectId, pairs)
+    const { tts, plans } = await readLineVoices(tx, projectId, episodes)
     const entries = [...plans.values()].flatMap((p) => p.entries)
     if (entries.length === 0) return 0
     const next = applyTtsOps(tts, entries.map((e): TtsOp => e.lane === null
@@ -740,7 +752,7 @@ export function planProjectConversion(
     projectName: project.projectName,
     episodes: [],
     refused: [],
-    nothingToDo: [],
+    notChecked: [],
     renames: [],
     characters: [],
     references: [],
@@ -785,11 +797,11 @@ export function planProjectConversion(
     const convertedBefore = isDubName(cue.name) || (holdings.converted?.has(cue.id) ?? false)
     const inStorage = [anchor, cue].filter((f) => f.source_virtual)
     if (inStorage.length > 0 && convertedBefore) {
-      plan.nothingToDo.push({
+      plan.notChecked.push({
         fileId: cue.id,
         name: cue.name,
-        detail: "already a Dub, nothing to do" +
-          (opts.voicesForConverted ? "; its line voices were not checked, because its lines are kept in file storage" : ""),
+        detail: "already looks like a Dub; its characters, references and voices were not checked, " +
+          "because its lines are kept in file storage",
       })
       continue
     }
@@ -936,8 +948,8 @@ export function formatProjectPlan(plan: ProjectConversionPlan, opts: { attempted
     )
   }
   for (const r of plan.refused) out.push(`  CANNOT CONVERT "${r.name}" (${r.fileId}): ${r.detail}`)
-  for (const d of plan.nothingToDo) out.push(`  "${d.name}" (${d.fileId}): ${d.detail}`)
-  if (plan.episodes.length + plan.refused.length + plan.nothingToDo.length === 0) out.push(`  no dubbing files`)
+  for (const d of plan.notChecked) out.push(`  "${d.name}" (${d.fileId}): ${d.detail}`)
+  if (plan.episodes.length + plan.refused.length + plan.notChecked.length === 0) out.push(`  no dubbing files`)
   const characterWrites = plan.characters.reduce((sum, c) => sum + c.changes.length, 0)
   const voiceWrites = plan.voices.reduce((sum, v) => sum + v.entries.length, 0)
   if (!opts.attempted && (plan.renames.length > 0 || characterWrites > 0 || voiceWrites > 0 || plan.references.length > 0)) {

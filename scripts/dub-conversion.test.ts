@@ -139,7 +139,7 @@ describe("planProjectConversion", () => {
     }
   })
 
-  it("has nothing to do for a new-shape Dub whose lines are kept in file storage", () => {
+  it("reports a new-shape Dub as not checked when its lines are kept in file storage", () => {
     const stored = { source_virtual: true }
     const shapes: [string, string, Set<string>][] = [
       // As the app names a new Dub, and the same one renamed by a person since.
@@ -152,11 +152,9 @@ describe("planProjectConversion", () => {
       expect([plan.refused, plan.episodes, plan.renames, plan.references, plan.characters, plan.voices])
         .toEqual([[], [], [], [], [], []])
       const text = formatProjectPlan(plan)
-      expect(text).toContain(`"${dub}" (${CUE}): already a Dub, nothing to do`)
-      expect(text).not.toMatch(/CANNOT CONVERT|no dubbing files|Nothing changes until/)
+      expect(text).toContain(`"${dub}" (${CUE}): already looks like a Dub; its characters, references and voices were not checked`)
+      expect(text).not.toMatch(/CANNOT CONVERT|nothing to do|no dubbing files|Nothing changes until/)
     }
-    const asked = planProjectConversion(P, [file(SUB, EP, stored), cue(CUE, `${EP} · Dub`, SUB, stored)], undefined, { voicesForConverted: true })
-    expect(formatProjectPlan(asked)).toContain("its line voices were not checked")
   })
 
   it("ignores a deleted cue file entirely", () => {
@@ -699,6 +697,29 @@ describe("against Postgres", () => {
       })
       expect(saved.status).toBe("conflict")
       expect(await cast()).toMatchObject({ c0: "v-pick", c1: "" })
+    })
+
+    it("does not read the episodes while it holds the lock", async () => {
+      const [pair] = episodePairs(await loadProjectFiles(db, "p207"))
+      let statements = 0
+      const counting = new Proxy(db, {
+        get(target, key) {
+          const value: unknown = Reflect.get(target, key, target)
+          if (key !== "transaction") return typeof value === "function" ? value.bind(target) as unknown : value
+          return (fn: (tx: AquillaDb) => Promise<number>) => target.transaction!((tx) => fn(new Proxy(tx, {
+            get(inner, name) {
+              if (name === "prepare") statements += 1
+              const own: unknown = Reflect.get(inner, name, inner)
+              return typeof own === "function" ? own.bind(inner) as unknown : own
+            },
+          })))
+        },
+      })
+      const others = Array.from({ length: 49 }, (_, i) => ({ ...pair, dubId: `other-${i}` }))
+      expect(await writeLineVoices(counting, "p207", [pair, ...others])).toBe(3)
+      // The lock, the settings (two), the languages, the version, and one
+      // insert per map written.
+      expect(statements).toBe(7)
     })
 
     it("writes none of them when one fails", async () => {

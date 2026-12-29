@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, fireEvent } from "@testing-library/react"
 import { renderWithTooltips, expectClickNote } from "@/test-utils/tooltip"
 import { ProjectCard } from "./ProjectCard"
-import type { ProjectRecord } from "@/lib/parsers/types"
+import type { DecaySettings, ProjectRecord } from "@/lib/parsers/types"
 
 // --- mock stubs -------------------------------------------------------
 
@@ -36,9 +36,10 @@ vi.mock("@/hooks/useProjectMembers", () => ({
 
 // useProjectHealth: controllable stub — default to loading/null
 let projectHealthStub: number | null = null
-const useProjectHealthMock = vi.fn((_projectId: string | null, _lane?: string) => ({ projectHealth: projectHealthStub, loading: false }))
+const useProjectHealthMock = vi.fn((_projectId: string | null, _lane?: string, _decaySettings?: DecaySettings) => ({ projectHealth: projectHealthStub, loading: false }))
 vi.mock("@/hooks/useProjectHealth", () => ({
-  useProjectHealth: (projectId: string | null, lane?: string) => useProjectHealthMock(projectId, lane),
+  useProjectHealth: (projectId: string | null, lane?: string, decaySettings?: DecaySettings) =>
+    useProjectHealthMock(projectId, lane, decaySettings),
 }))
 
 // --- helpers ----------------------------------------------------------
@@ -110,7 +111,7 @@ describe("ProjectCard health ring", () => {
       <ProjectCard project={localProject} onClick={() => {}} />,
     )
     // useProjectHealth must be called with null (no fetch) and no lane
-    expect(useProjectHealthMock).toHaveBeenCalledWith(null, undefined)
+    expect(useProjectHealthMock).toHaveBeenCalledWith(null, undefined, undefined)
     expect(screen.queryByText(/^\d+$/)).toBeNull()
   })
 
@@ -132,7 +133,18 @@ describe("ProjectCard health ring", () => {
       ],
     })
     render(<ProjectCard project={project} onClick={() => {}} />)
-    expect(useProjectHealthMock).toHaveBeenCalledWith("proj-1", "es")
+    expect(useProjectHealthMock).toHaveBeenCalledWith("proj-1", "es", undefined)
+  })
+
+  // AQU-2096: "Max hops" saved a value the card's /health-rollup request never
+  // carried, so the ring was always computed with the server default of 4.
+  it("hands the rollup the project's saved decay settings", () => {
+    const project = makeProject({ decaySettings: { maxHops: 1, perHopDecay: 0.5 } })
+    render(<ProjectCard project={project} onClick={() => {}} />)
+    expect(useProjectHealthMock).toHaveBeenCalledWith("proj-1", undefined, {
+      maxHops: 1,
+      perHopDecay: 0.5,
+    })
   })
 
   it("renders health 0 as absence of ring (HealthRing hides ring at 0)", () => {

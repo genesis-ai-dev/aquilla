@@ -70,10 +70,16 @@ export function useCellConfidence(args: {
   enabled: boolean
   /** Per-hop authority decay (project setting); server defaults to 0.8. */
   perHopDecay?: number
+  /**
+   * AQU-2096: propagation radius from validated anchors (project setting
+   * "Max hops"); server defaults to 4. Part of the refetch key, so saving a
+   * new value re-scores the file without a reload.
+   */
+  maxHops?: number
   /** The cell being edited right now; its mid-edit commits don't trigger a re-score. */
   focusedCellId?: string | null
 }): CellConfidenceResult {
-  const { projectId, fileId, getToken, cells, enabled, perHopDecay, focusedCellId } = args
+  const { projectId, fileId, getToken, cells, enabled, perHopDecay, maxHops, focusedCellId } = args
   const [healthMap, setHealthMap] = useState<Map<string, number>>(new Map())
   const [topNeighbor, setTopNeighbor] = useState<Map<string, string | null>>(new Map())
   const [lastTookMs, setLastTookMs] = useState<number | null>(null)
@@ -109,7 +115,7 @@ export function useCellConfidence(args: {
     const contentSig = Array.from(contentMap, ([id, fp]) => `${id}:${fp}`).join(",")
     return { toQuery, validatedSig, contentMap, contentSig }
   }, [cells, enabled])
-  const scopeKey = `${projectId}|${fileId}|${perHopDecay ?? ""}`
+  const scopeKey = `${projectId}|${fileId}|${perHopDecay ?? ""}|${maxHops ?? ""}`
   const sig = `${scopeKey}|${validatedSig}|${contentSig}`
 
   const cellsRef = useRef(cells)
@@ -188,7 +194,7 @@ export function useCellConfidence(args: {
       const token = await getTokenRef.current?.()
       if (!token || ctrl.signal.aborted) return
       try {
-        const res = await fetchCellConfidence({ projectId, fileId, jwt: token, cellIds: toQuery, perHopDecay, signal: ctrl.signal })
+        const res = await fetchCellConfidence({ projectId, fileId, jwt: token, cellIds: toQuery, perHopDecay, maxHops, signal: ctrl.signal })
         setHealthMap((prev) => {
           const next = new Map(prev)
           for (const [cid, conf] of Object.entries(res.confidence)) {

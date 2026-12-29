@@ -1,6 +1,7 @@
 // Typed fetch wrapper for the sync-worker AD-14 health-as-confidence route.
 //
 //   GET /api/v1/projects/:projectId/cell-confidence?cellIds=a,b,c[&topK=N]
+//     [&perHopDecay=0.8][&maxHops=4]
 //
 // Returns a per-cell confidence in [0, 1] — "does this look like a translation
 // that ought to be validated?" — derived on read from FTS5 similarity to the
@@ -40,6 +41,12 @@ export interface CellConfidenceArgs {
   topK?: number
   /** Per-hop authority decay (project-tunable). Server default 0.8. */
   perHopDecay?: number
+  /**
+   * AQU-2096: max propagation radius from validated anchors (project-tunable,
+   * Project Settings -> Health -> "Max hops"). Omitted, the server applies its
+   * own default of 4, which is what a project that never set the field gets.
+   */
+  maxHops?: number
   signal?: AbortSignal
 }
 
@@ -51,6 +58,7 @@ export async function fetchCellConfidence(
   qs.set("cellIds", args.cellIds.join(","))
   if (args.topK !== undefined) qs.set("topK", String(args.topK))
   if (args.perHopDecay !== undefined) qs.set("perHopDecay", String(args.perHopDecay))
+  if (args.maxHops !== undefined) qs.set("maxHops", String(args.maxHops))
 
   const url =
     `${syncWorkerHttpOrigin()}/api/v1/projects/${encodeURIComponent(args.projectId)}` +

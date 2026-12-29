@@ -450,14 +450,17 @@ function AudioProgressColumn({ audioRecorded, audioValidated, total }: {
  * the whole file. In "both", the text column keeps its place and the audio
  * column stands beside it; the popover grows by that column (see
  * `ComboboxContent` below) so titles keep the room AQU-1485 bought them.
+ *
+ * The text column counts TEXT: a line with only a recording is not translated
+ * text (Sam, 2026-09-22), and its work shows in the audio column.
  */
-function ProgressSummary({ view, translated, validated, total, audioRecorded = 0, audioValidated = 0 }: MilestoneProgress & {
+function ProgressSummary({ view, translated, textTranslated, validated, total, audioRecorded = 0, audioValidated = 0 }: MilestoneProgress & {
   view: MilestoneProgressView
 }) {
   return (
     <>
       {view !== "audio" && (
-        <TextProgressColumn translated={translated} validated={validated} total={total} besideAudio={view !== "text"} />
+        <TextProgressColumn translated={textTranslated ?? translated} validated={validated} total={total} besideAudio={view !== "text"} />
       )}
       {view !== "text" && (
         <AudioProgressColumn audioRecorded={audioRecorded} audioValidated={audioValidated} total={total} />

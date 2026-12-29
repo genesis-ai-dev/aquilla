@@ -112,8 +112,9 @@ export interface CellTakeBlockProps {
   /** A line above the take saying where it lives. Only a heard line's take
    *  needs one — the row's own audio is self-evident. */
   header?: React.ReactNode
-  /** Generated voice: no transcribe, no denoise, no correcting — it is not a
-   *  performance anybody recorded. */
+  /** Generated voice: no transcribe and no correcting — it is not a
+   *  performance anybody recorded. Its noise can be removed, as in the
+   *  Station: the cleaned take keeps its voice, place and level. */
   readOnlyTranscript?: boolean
   /**
    * Play this recording on the row's existing player. The cell highlight reads
@@ -269,11 +270,12 @@ function CellTakeBlockView({
   // TakeWaveform applies it to the player; this block used to play the whole
   // file (an untrimmed take, and on a source section the entire reading).
   const piecesWindow = useMemo(() => (split ? piecesWindowSec(split) : null), [split])
-  // A cleaned split take's original, for Revert to paint at once.
-  const originalId = split?.[0]?.referenceAudioId ?? null
+  // A cleaned take's original, for Revert to paint at once.
+  const originalId = (split ? split[0].referenceAudioId : attachment?.referenceAudioId) ?? null
   const originalAtt = originalId ? owner.attachments?.[originalId] : undefined
-  const originalTake = originalId && originalAtt && split
-    ? attachmentOutFrom(originalId, originalAtt, originalAtt.slot ?? split[0].slot)
+  const originalTake = originalId && originalAtt
+    ? attachmentOutFrom(originalId, originalAtt, originalAtt.slot ?? split?.[0].slot ?? attachment?.slot
+      ?? (isGeneratedTake(owner, selectedAudioId, attachment) ? GENERATED_VOICE_SLOT : "recording"))
     : null
   const kept: KeptWindow = piecesWindow
     ? { start: piecesWindow.start, end: piecesWindow.end, kind: "trim" }
@@ -699,7 +701,7 @@ function CellTakeBlockView({
               </Button>
             </AppTooltip>
           )}
-          {!readOnlyTranscript && !isSection && selectedAudioId && attachment && (
+          {!isSection && selectedAudioId && attachment && (
             <DenoiseButton
               projectId={project.id}
               fileId={owner.fileId}
@@ -710,7 +712,9 @@ function CellTakeBlockView({
               pieces={split ?? undefined}
               originalTake={originalTake}
               selectedUrl={attachment.url}
-              source={attachment}
+              // An AI voice whose slot isn't written down plays from the
+              // generated slot; the cleaned take must land in that one.
+              source={attachment.slot || !isGenerated ? attachment : { ...attachment, slot: GENERATED_VOICE_SLOT }}
               referenceAudioId={attachment.referenceAudioId ?? null}
               originalUrl={
                 attachment.referenceAudioId

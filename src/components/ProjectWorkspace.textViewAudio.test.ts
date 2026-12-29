@@ -20,10 +20,10 @@
  * every view) where the workspace's map does not have the line. The ⋯ menu's
  * "Transcribe all audio" and "Change voice for all" counts are left on the
  * workspace's map: keeping them out of the Text view was Sam's call
- * (AQU-490, Sep 21). So does "has a take of its own" (the chapter's
- * "% translated", Next unfinished, the empty-line rule, the remove-line Undo
- * guards): counting has its own decided rules, and changing what the Text
- * view counts is not this bundle's call (review, Nov 9, finding 2).
+ * (AQU-490, Sep 21). "Has a take of its own" (Next unfinished, the empty-line
+ * rule, the remove-line Undo guards) was left there too until Sam had it
+ * settled (Dec 28): it reads the lane's recordings in every view, and the
+ * chapter's "% translated" counts text alone, so both views say the same.
  *
  * The first half runs the readers' own steps on what the Text view has; the
  * second pins the workspace to them, as nothing renders ProjectWorkspace in
@@ -38,6 +38,7 @@ import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { resolveSynthTargets } from "@/lib/audio/linked-takes"
 import { playingInSlot } from "@/lib/history/take-steps"
 import { GENERATED_VOICE_SLOT } from "@/lib/timeline/track-slots"
+import { audioProgressCellIds } from "@/lib/progress/audio-progress-cells"
 import { linesWithRecordings } from "./project-workspace-helpers"
 
 const VOICE = "audio-l2-1794271992950-voice.mp3"
@@ -122,11 +123,13 @@ describe("pins the workspace to those readers", () => {
       .toMatch(/linesWithRecordings\(legacyCells, workspaceAudioByCellId, audioValidationByCellId\)/)
   })
 
-  it("a line with a take of its own is still read from the workspace's map, as before (review, Nov 9, finding 2)", () => {
-    const block = between("const ownTakeCellIds = useMemo(", "}, [")
-    expect(block).toMatch(/sharedSelections\(workspaceAudioByCellId\.values\(\)\)/)
-    expect(block).toMatch(/for \(const \[cellId, entry\] of workspaceAudioByCellId\)/)
-    expect(source).toMatch(/\}, \[workspaceAudioByCellId, activeFileId\]\)/)
+  it("a line with a take of its own is read from the lane's recordings, the same in both views (Sam, Dec 28)", () => {
+    expect(source).toMatch(/cellStore\.setOwnTakeCellIds\(audioProgressIds\.recorded\)/)
+    expect(between("const audioProgressIds = useMemo(", "\n  )\n"))
+      .toMatch(/audioProgressCellIds\(audioValidationByCellId, audioValidationRequirement, activeFileId\)/)
+    // …and not from the map the Text view may leave empty.
+    expect([...audioProgressCellIds(laneRead(), 1, "f1").recorded]).toEqual(["l2", "l3"])
+    expect(audioProgressCellIds(TEXT_VIEW_WORKSPACE_MAP, 1, "f1").recorded.size).toBe(0)
   })
 
   it("an extension's generated voice names the voice before it from the lane's read when the workspace has none", () => {

@@ -70,6 +70,9 @@ vi.mock("@/lib/audio/peaks-loader", async (orig) => ({
   loadPeaksFor: (...args: unknown[]) => loadPeaks(...(args as [])),
 }))
 
+const denoiseTake = vi.fn(async (..._args: unknown[]) => ({ audioId: "dn-x.wav", url: "frontier-audio://dn-x.wav", durationMs: 1000 }))
+vi.mock("@/lib/audio/denoise-take", () => ({ denoiseTake: (...a: unknown[]) => denoiseTake(...a), denoiseSplitTake: vi.fn() }))
+
 import { TakesStrip, nextTakeLabel } from "./TakesStrip"
 import type { ProjectRecord } from "@/lib/parsers/types"
 
@@ -600,7 +603,8 @@ describe("TakesStrip — generated (TTS) takes (round 8c)", () => {
       expect.objectContaining({ audioId: "audio-c1-1-t.webm", slot: "recording" }))
   })
 
-  it("generated rows show the sparkle and never offer denoise", () => {
+  // The Station cleans an AI voice, so the takes list offers it too.
+  it("a generated take offers Remove noise, and is cleaned as the voice it is, in its own slot", async () => {
     render(
       <TakesStrip
         {...common}
@@ -609,7 +613,37 @@ describe("TakesStrip — generated (TTS) takes (round 8c)", () => {
         sourceClip={SOURCE_CLIP}
       />,
     )
-    expect(screen.getAllByRole("button", { name: /Remove noise/ }).length).toBe(1) // recorded row only
+    const buttons = screen.getAllByRole("button", { name: /Remove noise/ })
+    expect(buttons).toHaveLength(2)
+    const row = buttons.find((b) => b.closest('[data-testid="take-row-audio-c1-2-g.wav"]')) ?? buttons[1]
+    fireEvent.click(row)
+    await waitFor(() => expect(denoiseTake).toHaveBeenCalledTimes(1))
+    expect(denoiseTake).toHaveBeenCalledWith(expect.objectContaining({
+      sourceAudioId: "audio-c1-2-g.wav",
+      source: expect.objectContaining({ slot: "generatedVoice", voiceId: "v1" }),
+    }))
+  })
+
+  it("Undo of cleaning an AI voice kept under a recording chooses that voice again in its own slot", async () => {
+    denoiseTake.mockClear()
+    render(
+      <TakesStrip
+        {...common}
+        takes={[namedTake("audio-c1-1-t.webm", "Take 1"), genTake("audio-c1-2-g.wav", 3000, "Take 2")]}
+        selectedAudioId="audio-c1-1-t.webm"
+        selectedGeneratedAudioId="audio-c1-2-g.wav"
+      />,
+    )
+    for (const n of [0, 1]) {
+      await waitFor(() => expect(screen.getAllByRole("button", { name: /Remove noise/ })[n]).toBeEnabled())
+      fireEvent.click(screen.getAllByRole("button", { name: /Remove noise/ })[n])
+      await waitFor(() => expect(denoiseTake).toHaveBeenCalledTimes(n + 1))
+    }
+    const before = Object.fromEntries(denoiseTake.mock.calls.map(([a]) => {
+      const call = a as { sourceAudioId: string; history: { selectedBefore: string | null } }
+      return [call.sourceAudioId, call.history.selectedBefore]
+    }))
+    expect(before).toEqual({ "audio-c1-1-t.webm": "audio-c1-1-t.webm", "audio-c1-2-g.wav": "audio-c1-2-g.wav" })
   })
 })
 

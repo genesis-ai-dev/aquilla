@@ -20,6 +20,7 @@
 
 import { isPathSafeId, r2KeyPrefix } from "./audio"
 import { verifyTokenForProject } from "./auth"
+import { liveWriteGrantRefusal } from "./events/membership"
 import { CUSTOM_VOICE_TRAIN_GPU, modalGpuRawCents } from "../../db/shared/audio-price-card"
 import { entitleProjectAiCall, releaseQuietly, settleQuietly } from "./ai-metering"
 import { enforceRateLimit, userRateLimitIdentifier } from "../../db/shared/rate-limit"
@@ -150,6 +151,9 @@ export async function handleCustomVoiceRequest(
   if (verified.claims.role < CUSTOM_VOICE_ROLE_LEVEL) {
     return new Response("training a custom voice requires maintainer role", { status: 403 })
   }
+  // [Pen test 2026-12-29] Still a member NOW, not only at mint time.
+  const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, verified.claims, CUSTOM_VOICE_ROLE_LEVEL)
+  if (revoked) return new Response(revoked, { status: 403 })
 
   let body: { speakerName?: unknown; referenceAudioIds?: unknown; consent?: { confirmed?: unknown; statementVersion?: unknown } }
   try {

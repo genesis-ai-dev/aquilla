@@ -132,6 +132,19 @@ const SCOPE_GATED_KINDS = new Set<string>([
   'cell.unvalidate',
 ])
 
+const TARGET_MARKUP_KIND = 'source.cell.metadata.patch'
+
+/**
+ * A metadata patch is a shared source write until it carries `targetMarkup`,
+ * which rewrites one lane's translation HTML. Then it answers to that lane's
+ * scopes and grants like any other target write.
+ */
+function isScopeGated(kind: string, payload: unknown): boolean {
+  if (SCOPE_GATED_KINDS.has(kind)) return true
+  return kind === TARGET_MARKUP_KIND
+    && (payload as { targetMarkup?: unknown } | null | undefined)?.targetMarkup !== undefined
+}
+
 /**
  * AQU-553: the target-language lane a scope-gated event addresses. For
  * `target.cell.*` this is `laneOfEvent` (reads `payload.targetLang`, '' for the
@@ -139,7 +152,7 @@ const SCOPE_GATED_KINDS = new Set<string>([
  * payload the same way but the kind isn't `target.cell.*`, so read it directly.
  */
 function scopeLaneOf(kind: string, payload: unknown): string {
-  if (kind === 'cell.validate' || kind === 'cell.unvalidate') {
+  if (kind === 'cell.validate' || kind === 'cell.unvalidate' || kind === TARGET_MARKUP_KIND) {
     const lang = (payload as { targetLang?: unknown } | null | undefined)?.targetLang
     return typeof lang === 'string' ? lang : ''
   }
@@ -159,7 +172,7 @@ function enforceFileScopes(
   scopes: ReadonlyArray<{ kind: 'lane' | 'file'; value: string }> | undefined,
   raw: RawEvent<EventKind>,
 ): { ok: false; status: 403; reason: string } | null {
-  if (!SCOPE_GATED_KINDS.has(raw.kind)) return null
+  if (!isScopeGated(raw.kind, raw.payload)) return null
   const fileScopes = (scopes ?? []).filter((s) => s.kind === 'file').map((s) => s.value)
   if (fileScopes.length === 0) return null
   if (!raw.fileId || !fileScopes.includes(raw.fileId)) {
@@ -191,7 +204,7 @@ function enforceScopes(
    */
   lanes: readonly LaneIdentity[],
 ): { ok: false; status: 403; reason: string } | null {
-  if (!SCOPE_GATED_KINDS.has(raw.kind)) return null
+  if (!isScopeGated(raw.kind, raw.payload)) return null
 
   const laneScopes = scopes.filter((s) => s.kind === 'lane').map((s) => s.value)
   if (laneScopes.length > 0) {
@@ -644,7 +657,7 @@ export async function authorize<K extends EventKind>(
   let roleForGate = tokenClaims.role
   if (
     wallOn &&
-    SCOPE_GATED_KINDS.has(raw.kind) &&
+    isScopeGated(raw.kind, raw.payload) &&
     tokenClaims.src !== 'platform' &&
     tokenClaims.role < ROLE.MAINTAINER
   ) {
@@ -664,7 +677,11 @@ export async function authorize<K extends EventKind>(
     if (decision.action === 'deny') {
       return { ok: false, status: 403, reason: decision.reason }
     }
-    if (decision.action === 'allow') roleForGate = decision.effectiveRole
+    // The grant raises the caller inside one lane. A metadata patch can carry
+    // shared source fields beside its markup, so there a grant only admits.
+    if (decision.action === 'allow' && raw.kind !== TARGET_MARKUP_KIND) {
+      roleForGate = decision.effectiveRole
+    }
   }
 
   // AQU-2647: a Project Lead or Contributor on any language lane meets that
@@ -1052,7 +1069,7 @@ export async function authorize<K extends EventKind>(
     // a file-only scoped caller still pays nothing.
     const hasLaneScope = tokenClaims.scopes.some((s) => s.kind === 'lane')
     const lanes =
-      db != null && hasLaneScope && SCOPE_GATED_KINDS.has(raw.kind)
+      db != null && hasLaneScope && isScopeGated(raw.kind, raw.payload)
         ? await targetLanesFor(db, raw.projectId, settings)
         : []
     const scopeRejection = enforceScopes(

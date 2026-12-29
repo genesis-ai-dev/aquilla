@@ -137,24 +137,24 @@ function groupSlots(
   const groups: PlacementSlot[][] = runs.map(() => [])
   let run = 0
   let covered = 0
-  let end = widths[0]!
+  let end = widths[0]
   for (const slot of slots) {
     const width = read(slot.text).length
     while (run < runs.length - 1 && covered >= end) {
       // A slot with no width of its own (apostrophe glue, a tab) stays with
       // the run it follows, unless the next run is just as empty.
-      const nextIsEmpty = widths[run + 1] === 0 && groups[run]!.length > 0
+      const nextIsEmpty = widths[run + 1] === 0 && groups[run].length > 0
       if (width === 0 && !nextIsEmpty) break
       run += 1
-      end += widths[run]!
+      end += widths[run]
       if (width === 0) break
     }
-    groups[run]!.push(slot)
+    groups[run].push(slot)
     covered += width
     if (covered > end) return undefined
   }
   const spelled = groups.every((group, index) => (
-    read(group.map((slot) => slot.text).join("")) === read(runs[index]!)
+    read(group.map((slot) => slot.text).join("")) === read(runs[index])
   ))
   return spelled ? groups : undefined
 }
@@ -167,7 +167,7 @@ export function splitAtWords(text: string, weights: readonly number[]): string[]
   const total = weights.reduce((sum, weight) => sum + weight, 0) || 1
   let home = 0
   let used = 0
-  let boundary = (weights[0]! / total) * text.length
+  let boundary = (weights[0] / total) * text.length
   tokens.forEach((token, position) => {
     while (home < weights.length - 1 && pieces[home] !== "") {
       const tokensLeft = tokens.length - position
@@ -175,7 +175,7 @@ export function splitAtWords(text: string, weights: readonly number[]): string[]
       const pastShare = used + token.length / 2 > boundary
       if (!pastShare && tokensLeft > homesLeft) break
       home += 1
-      boundary += (weights[home]! / total) * text.length
+      boundary += (weights[home] / total) * text.length
     }
     pieces[home] += token
     used += token.length
@@ -201,7 +201,7 @@ export function splitInsideWords(text: string, weights: readonly number[]): stri
   let home = 0
   let placed = 0
   let inHome = 0
-  let boundary = (weights[0]! / total) * inked
+  let boundary = (weights[0] / total) * inked
   for (const character of characters) {
     const ink = !/\s/u.test(character)
     if (ink && home < weights.length - 1 && inHome > 0) {
@@ -209,7 +209,7 @@ export function splitInsideWords(text: string, weights: readonly number[]): stri
       if (placed >= Math.round(boundary) || inked - placed <= homesLeft) {
         home += 1
         inHome = 0
-        boundary += (weights[home]! / total) * inked
+        boundary += (weights[home] / total) * inked
       }
     }
     pieces[home] += character
@@ -234,7 +234,7 @@ export function slotTextsFromRuns(
   let carried = ""
   let lastHome: PlacementSlot | undefined
   for (let index = 0; index < groups.length; index += 1) {
-    const group = groups[index]!
+    const group = groups[index]
     const text = carried + (runs[index]?.text ?? "")
     carried = ""
     for (const slot of group) texts.set(slot.index, "")
@@ -246,7 +246,7 @@ export function slotTextsFromRuns(
       continue
     }
     if (homes.length === 1) {
-      texts.set(homes[0]!.index, text)
+      texts.set(homes[0].index, text)
     } else {
       if (new Set(homes.map((slot) => characterStyleKey(slot.style))).size > 1) {
         return "one Codex run covers package runs in different character styles"
@@ -267,8 +267,8 @@ export function slotTextsFromRuns(
 
 function sameRuns(source: readonly CodexSegment[], target: readonly CodexSegment[]): boolean {
   return source.length === target.length && source.every((segment, index) => (
-    segment.index === target[index]!.index
-    && characterStyleKey(segment.style) === characterStyleKey(target[index]!.style)
+    segment.index === target[index].index
+    && characterStyleKey(segment.style) === characterStyleKey(target[index].style)
   ))
 }
 
@@ -300,8 +300,8 @@ function restyledCharacters(
   let restyled = 0
   for (let index = 0; index < expected.length; index += 1) {
     if (expected[index] === actual[index]) continue
-    const [character, style] = expected[index]!.split("\u0000")
-    if (!actual[index]!.startsWith(`${character}\u0000`)) return undefined
+    const [character, style] = expected[index].split("\u0000")
+    if (!actual[index].startsWith(`${character}\u0000`)) return undefined
     if (style !== "*") restyled += 1
   }
   return restyled
@@ -457,7 +457,7 @@ export function placeCodexTarget(
   if (homes.length === 1) {
     // One run holds every word, so there is nothing to decide.
     const texts = new Map<number, string>(slots.map((slot) => [slot.index, ""]))
-    texts.set(homes[0]!.index, target.plain)
+    texts.set(homes[0].index, target.plain)
     return finish(texts, "single", target.plain)
   }
   return { kind: "unplaced", reason }

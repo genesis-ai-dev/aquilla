@@ -33,4 +33,12 @@ describe("double-space", () => {
     )).toBeNull()
     expect(withoutIdmlBreakNewlines("สวัสดี \n", html)).toBe("สวัสดี ")
   })
+
+  it("drops the newline left behind when a copied line break was taken back out", () => {
+    const repaired = `<p data-idml-version="2"><span data-idml-slot="0" data-idml-character-style="S" data-idml-protected="slot">النطاق</span></p>`
+    expect(withoutIdmlBreakNewlines("النطاق\n", repaired)).toBe("النطاق")
+    // A line break the translator typed inside the slot is still theirs.
+    const typed = repaired.replace("النطاق", "النطاق<br>")
+    expect(withoutIdmlBreakNewlines("النطاق\n", typed)).toBe("النطاق\n")
+  })
 })

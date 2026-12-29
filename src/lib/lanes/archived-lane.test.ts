@@ -39,6 +39,11 @@ describe("laneTagForArchiveCheck", () => {
     expect(laneTagForArchiveCheck("cell.lane.retime", { targetLang: "es" })).toBe("es")
   })
 
+  it("freezes a markup save only when it names the lane it writes to", () => {
+    expect(laneTagForArchiveCheck("source.cell.metadata.patch", { metadata: {}, targetLang: "es" })).toBe("es")
+    expect(laneTagForArchiveCheck("source.cell.metadata.patch", { metadata: { cellLabel: "x" } })).toBeNull()
+  })
+
   it("does not freeze source edits, comments, file ops, cell.retime, or assignments", () => {
     expect(laneTagForArchiveCheck("source.cell.commit", { targetLang: "es" })).toBeNull()
     expect(laneTagForArchiveCheck("comment.create", { targetLang: "es" })).toBeNull()

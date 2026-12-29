@@ -38,6 +38,7 @@
 //     (infra/modal/diarization.py).
 
 import { verifyTokenForFile, WRITE_ROLE_LEVEL, type SyncTokenClaims } from "./auth"
+import { liveWriteGrantRefusal } from "./events/membership"
 import { audioObjectKey, isPathSafeId, safeAudioContentType } from "./audio"
 import { secureCompare as constantTimeEqual } from "./lib/secure-compare"
 import { DIARIZATION_GPU, modalGpuRawCents } from "../../db/shared/audio-price-card"
@@ -471,6 +472,13 @@ async function requireFileToken(
   }
   if (opts?.minRole != null && verified.claims.role < opts.minRole) {
     return { ok: false, response: new Response("insufficient role", { status: 403 }) }
+  }
+  // [Pen test 2026-12-29] Still a member NOW, not only at mint time.
+  // Only where a floor is asked for: that is the billed job start, not the
+  // status read.
+  if (opts?.minRole != null) {
+    const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, verified.claims, opts.minRole)
+    if (revoked) return { ok: false, response: new Response(revoked, { status: 403 }) }
   }
   return { ok: true, claims: verified.claims }
 }

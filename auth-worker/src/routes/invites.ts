@@ -42,7 +42,8 @@ import {
   parseScopeLanes,
   serializeScopeLanes,
 } from "../services/invite-scopes"
-import { resolveExplicitLaneChoice } from "../services/lane-choice"
+import { LANE_NOT_HELD, lanesHeldByLimitedCaller, resolveExplicitLaneChoice } from "../services/lane-choice"
+import { loadTargetLaneIdentities } from "../../../db/shared/lane-visibility"
 import { grantInviteMembership } from "../services/invite-membership"
 import { emailBoundInviteUnverified } from "../services/verified-email-invite"
 import { maskEmail } from "../../../db/shared/mask-email"
@@ -110,11 +111,13 @@ invites.post(
 
     // Permission check on every project. Bail at the first denial so the
     // caller can't probe project ids by token.
+    const callerLevels = new Map<string, number>()
     for (const pid of projectIds) {
       const resolved = await resolveProjectRole(c.env, user, pid)
       if (!resolved) {
         return c.json({ error: `project not found: ${pid}` }, 404)
       }
+      callerLevels.set(pid, resolved.level)
       if (resolved.level < INVITE_MIN_ROLE) {
         return c.json(
           {
@@ -151,6 +154,32 @@ invites.post(
         },
         400,
       )
+    }
+    // [Pen test 2026-12-29] A lane-limited lead's link carries only lanes they
+    // hold. One lane list serves every project on the token, so it cannot be
+    // narrowed for one project and left whole for another: a list that would
+    // reach a lane the caller does not hold is refused instead.
+    for (const pid of projectIds) {
+      const held = await lanesHeldByLimitedCaller(c.env, pid, { id: user.id, level: callerLevels.get(pid) ?? 0 })
+      if (held == null) continue
+      const allowed = new Set(held)
+      const named = laneChoice.kind === "lanes" ? new Set(laneChoice.laneIds) : null
+      const beyond = (await loadTargetLaneIdentities(c.env.AQUILLA_PG, pid))
+        .map((lane) => lane.id)
+        .filter((id) => !allowed.has(id) && (named == null || named.has(id)))
+      if (beyond.length > 0) {
+        return c.json(
+          {
+            error:
+              named == null
+                ? "You can only grant lanes you hold. Choose the lanes for this link."
+                : "You can only grant lanes you hold.",
+            code: LANE_NOT_HELD,
+            unmatched: beyond,
+          },
+          400,
+        )
+      }
     }
     const scopeLanesJson = serializeScopeLanes(laneChoice.kind === "lanes" ? laneChoice.laneIds : [])
 

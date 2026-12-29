@@ -41,6 +41,7 @@
 // auth-worker compare by JSON text, which is why the order is kept.
 
 import type { AquillaDb, AquillaStatement } from '../shim/postgres'
+import { SETTINGS_WRITE_GUARD, SETTINGS_WRITE_MARK, newSettingsWriteMark } from './settings-write-guard'
 import {
   TTS_ENTRY_MAPS,
   TTS_LANE_ENTRY_MAP,
@@ -365,8 +366,8 @@ export type TtsRowChange =
  * The statements for `changes`, to run in ONE batch with the settings-row
  * write that goes with them.
  *
- * `guardSql` / `guardBind` are the caller's "the settings row I just wrote is
- * the stored one" condition (see `SETTINGS_ROW_GUARD` in ./projects.ts). Every
+ * `guardSql` / `guardBind` are the caller's "my settings write went through"
+ * condition (see ./settings-write-guard.ts). Every
  * statement carries it, so a write that lost its race changes no row.
  *
  * Each change is set-based: the items travel as ONE JSON parameter and
@@ -655,7 +656,12 @@ function parseDocument(text: string): Record<string, unknown> | null {
   }
 }
 
-/** "The settings row written earlier in this batch is the stored one." */
+/**
+ * "The stored settings row is the moved one." Only for the move below, which
+ * leaves the version alone and writes with `keep`: if another caller finished
+ * the same move first, this is true and the rows it would add are already
+ * there. A save must use ./settings-write-guard.ts instead.
+ */
 const STORED_ROW_GUARD = `EXISTS (
     SELECT 1 FROM project_settings
      WHERE project_id = ? AND version = ? AND settings = ?
@@ -1079,6 +1085,7 @@ export async function writeTtsOps(
     )
     const version = row?.version ?? 0
     const newVersion = version + 1
+    const mark = newSettingsWriteMark()
     const head = row
       ? db
           .prepare(
@@ -1086,20 +1093,20 @@ export async function writeTtsOps(
                 SET settings = ?, version = version + 1,
                     updated_at = CURRENT_TIMESTAMP, updated_by = ?
               WHERE project_id = ? AND version = ? AND settings = ?
-              RETURNING version`,
+              RETURNING version, ${SETTINGS_WRITE_MARK}`,
           )
-          .bind(nextJson, input.updatedBy, input.projectId, version, row.settings)
+          .bind(nextJson, input.updatedBy, input.projectId, version, row.settings, mark)
       : db
           .prepare(
             `INSERT INTO project_settings (project_id, settings, version, updated_by)
              VALUES (?, ?, ?, ?)
              ON CONFLICT (project_id) DO NOTHING
-             RETURNING version`,
+             RETURNING version, ${SETTINGS_WRITE_MARK}`,
           )
-          .bind(input.projectId, nextJson, newVersion, input.updatedBy)
+          .bind(input.projectId, nextJson, newVersion, input.updatedBy, mark)
     const [written] = await db.batch([
       head,
-      ...ttsRowStmts(db, input.projectId, changes, STORED_ROW_GUARD, [input.projectId, newVersion, nextJson]),
+      ...ttsRowStmts(db, input.projectId, changes, SETTINGS_WRITE_GUARD, [mark]),
     ])
     if (changedRows(written)) return { status: 'ok', version: newVersion }
   }
@@ -1178,6 +1185,7 @@ export async function storeSettingsDocument(
     )
     const version = Number(row?.version ?? 0)
     const newVersion = version + 1
+    const mark = newSettingsWriteMark()
     // The row read above, the rows read after it, and this write are three
     // statements. Anything that changed in between moved the version or the
     // text, so the swap fails and everything is read again.
@@ -1187,21 +1195,21 @@ export async function storeSettingsDocument(
             `UPDATE project_settings
                 SET settings = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP
               WHERE project_id = ? AND version = ? AND settings = ?
-              RETURNING version`,
+              RETURNING version, ${SETTINGS_WRITE_MARK}`,
           )
-          .bind(nextJson, input.projectId, version, row.settings)
+          .bind(nextJson, input.projectId, version, row.settings, mark)
       : db
           .prepare(
             `INSERT INTO project_settings (project_id, settings, version, updated_at)
              VALUES (?, ?, ?, CURRENT_TIMESTAMP)
              ON CONFLICT (project_id) DO NOTHING
-             RETURNING version`,
+             RETURNING version, ${SETTINGS_WRITE_MARK}`,
           )
-          .bind(input.projectId, nextJson, newVersion)
+          .bind(input.projectId, nextJson, newVersion, mark)
     const [written] = await db.batch([
       head,
       ...(plan.kind === 'rows'
-        ? ttsRowStmts(db, input.projectId, plan.changes, STORED_ROW_GUARD, [input.projectId, newVersion, nextJson])
+        ? ttsRowStmts(db, input.projectId, plan.changes, SETTINGS_WRITE_GUARD, [mark])
         : []),
     ])
     if (changedRows(written)) return { status: 'ok', bytes: nextJson.length }

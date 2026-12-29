@@ -34,7 +34,14 @@ import { loadVoiceRefs } from "../../../db/shared/media-refs"
 import { loadProjectSettings, updateProjectSettingsShared } from "../../../db/shared/projects"
 import { MAX_TTS_SETTINGS_BYTES, MAX_TTS_VOICES } from "../../../db/shared/tts-settings-caps"
 import type { TtsOp } from "../../../db/shared/tts-ops"
-import { migrateProjectTts, projectsWithDocumentTts, ttsReadingDifference } from "../../../db/shared/tts-settings-rows"
+import {
+  migrateProjectTts,
+  projectsWithDocumentTts,
+  storeSettingsDocument,
+  ttsReadingDifference,
+  writeTtsOps,
+} from "../../../db/shared/tts-settings-rows"
+import type { AquillaDb } from "../../../db/shim/postgres"
 import { emptyInheritedFromLink } from "../../../src/lib/sync/inherited-settings"
 
 type Json = Record<string, unknown>
@@ -550,6 +557,94 @@ describe("AQU-2940: concurrent edits", () => {
     const read = (await clientRead()).settings
     expect(read.validationCount).toBe(5)
     expect(castOf(read)[cellId(30)]).toBe("v-mary")
+  })
+})
+
+describe("a save refused as a conflict writes nothing", () => {
+  const db = env.AQUILLA_PG as unknown as AquillaDb
+  const put = (key: string, value: string): TtsOp => ({ op: "entry.put", map: "castAssignments", key, value })
+  /** Bob casts line 30 in the app: the version moves, the settings JSON does not. */
+  const bobCasts = () => writeTtsOps(db, { projectId: "p1", updatedBy: 2, ops: [put(cellId(30), "v-mary")] })
+  /** The database as a save sees it when `first` commits just before its write. */
+  const beforeEachWrite = (first: () => Promise<unknown>) => new Proxy(db, {
+    get(target, key) {
+      const value: unknown = Reflect.get(target, key, target)
+      if (typeof value !== "function") return value
+      const call = value.bind(target) as (...args: unknown[]) => unknown
+      if (key !== "batch") return call
+      return async (...args: unknown[]) => {
+        await first()
+        return call(...args)
+      }
+    },
+  })
+  /** Alice's copy: line 31 recast, one voice renamed, one line dropped. */
+  const alicesCopy = (settings: Json): Json => {
+    const cast: Json = { ...castOf(settings), [cellId(31)]: "narrator" }
+    delete cast[cellId(32)]
+    const voices = voicesOf(settings).map((v) => (v.id === "v-jesus" ? { ...v, name: "Renamed" } : v))
+    return { ...settings, ttsSettings: { ...tts(settings), voices, castAssignments: cast } }
+  }
+
+  it("updateProjectSettingsShared: a save that changes only voices, racing a voice edit", async () => {
+    await seed(realShape(bigCast(100)))
+    await migrateProjectTts(db, "p1")
+    const read = await loadProjectSettings(db, "p1")
+    const saved = await updateProjectSettingsShared(beforeEachWrite(bobCasts), {
+      projectId: "p1", settings: alicesCopy(read.settings), ifMatchVersion: read.version, updatedBy: 1,
+    })
+    expect(saved.status).toBe("conflict")
+    const after = await loadProjectSettings(db, "p1")
+    expect(after.version).toBe(read.version + 1)
+    expect(after.settings.ttsSettings).toEqual({
+      ...tts(read.settings), castAssignments: { ...castOf(read.settings), [cellId(30)]: "v-mary" },
+    })
+    // The answer carries what is stored, and saving again on it goes through.
+    if (saved.status !== "conflict") return
+    expect(saved.current).toEqual(after)
+    const again = await updateProjectSettingsShared(db, {
+      projectId: "p1", settings: alicesCopy(after.settings), ifMatchVersion: after.version, updatedBy: 1,
+    })
+    expect(again.status).toBe("ok")
+    const final = await loadProjectSettings(db, "p1")
+    expect(final.version).toBe(read.version + 2)
+    expect(final.settings).toEqual(alicesCopy(after.settings))
+  })
+
+  it("storeSettingsDocument: a store that loses every attempt", async () => {
+    await seed(realShape(bigCast(100)))
+    await migrateProjectTts(db, "p1")
+    const read = await loadProjectSettings(db, "p1")
+    const document = alicesCopy(JSON.parse((await storedDocument()).text) as Json)
+    document.ttsSettings = tts(alicesCopy(read.settings))
+    const stored = await storeSettingsDocument(beforeEachWrite(bobCasts), { projectId: "p1", settings: document })
+    expect(stored.status).toBe("conflict")
+    expect((await loadProjectSettings(db, "p1")).settings.ttsSettings).toEqual({
+      ...tts(read.settings), castAssignments: { ...castOf(read.settings), [cellId(30)]: "v-mary" },
+    })
+    expect((await storeSettingsDocument(db, { projectId: "p1", settings: document })).status).toBe("ok")
+    expect((await loadProjectSettings(db, "p1")).settings.ttsSettings).toEqual(document.ttsSettings)
+  })
+
+  it("writeTtsOps: an edit that also sets a value the document holds, losing every attempt", async () => {
+    await seed(realShape(bigCast(100)))
+    await migrateProjectTts(db, "p1")
+    const read = await loadProjectSettings(db, "p1")
+    const ops: TtsOp[] = [put(cellId(31), "narrator"), { op: "doc.set", key: "defaultVoiceId", value: "narrator" }]
+    const result = await writeTtsOps(beforeEachWrite(bobCasts), { projectId: "p1", updatedBy: 1, ops })
+    expect(result.status).toBe("conflict")
+    expect(castOf((await loadProjectSettings(db, "p1")).settings)).toEqual({ ...castOf(read.settings), [cellId(30)]: "v-mary" })
+  })
+
+  it("a save that wins its race is the move from the document, its own changes included", async () => {
+    await seed(realShape(bigCast(100)))
+    const read = await loadProjectSettings(db, "p1")
+    const saved = await updateProjectSettingsShared(db, {
+      projectId: "p1", settings: alicesCopy(read.settings), ifMatchVersion: read.version, updatedBy: 1,
+    })
+    expect(saved.status).toBe("ok")
+    expect(await count("project_tts_voices")).toBe(5)
+    expect((await loadProjectSettings(db, "p1")).settings.ttsSettings).toEqual(tts(alicesCopy(read.settings)))
   })
 })
 

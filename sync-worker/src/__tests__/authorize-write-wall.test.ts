@@ -26,6 +26,22 @@ function commit(targetLang: string): RawEvent<"target.cell.commit"> {
   }
 }
 
+function markup(targetLang: string, extra: Record<string, unknown> = {}): RawEvent<"source.cell.metadata.patch"> {
+  return {
+    ...commit(targetLang),
+    schemaVersion: 2,
+    kind: "source.cell.metadata.patch",
+    parentId: null,
+    payload: {
+      version: 1,
+      metadata: {},
+      targetMarkup: { html: "<p>hola</p>", editEventId: "00000000-0000-7000-0000-000000000000" },
+      targetLang,
+      ...extra,
+    },
+  }
+}
+
 async function db() {
   const { db } = await makeTestDb({
     lanes: [
@@ -127,5 +143,30 @@ describe("AQU-1415 write wall", () => {
       "1",
     )
     expect(res).toMatchObject({ ok: false, status: 403 })
+  })
+
+  it("holds one lane's target markup to that lane's grant", async () => {
+    const database = await db()
+    const lead = await token({ role: 500, laneGrants: [{ lane: ES, level: 500 }] })
+    expect((await authorize(lead, markup("es"), SECRET, database, undefined, "1")).ok).toBe(true)
+    expect(await authorize(lead, markup("fr"), SECRET, database, undefined, "1"))
+      .toMatchObject({ ok: false, status: 403 })
+    // Naming the lane by id is the same write.
+    expect(await authorize(lead, markup("fr", { targetLang: undefined, laneId: FR }), SECRET, database, undefined, "1"))
+      .toMatchObject({ ok: false, status: 403 })
+  })
+
+  it("holds target markup to a lane scope with the wall off", async () => {
+    const database = await db()
+    const scoped = await token({ role: 500, scopes: [{ kind: "lane", value: ES }] })
+    expect((await authorize(scoped, markup("es"), SECRET, database, undefined, undefined)).ok).toBe(true)
+    expect(await authorize(scoped, markup("fr"), SECRET, database, undefined, undefined))
+      .toMatchObject({ ok: false, status: 403 })
+  })
+
+  it("does not let a lane grant raise a contributor to a patch of the shared source", async () => {
+    const contributor = await token({ role: 400, laneGrants: [{ lane: ES, level: 500 }] })
+    expect(await authorize(contributor, markup("es", { valueHtml: "<p>source</p>" }), SECRET, await db(), undefined, "1"))
+      .toMatchObject({ ok: false, status: 403 })
   })
 })

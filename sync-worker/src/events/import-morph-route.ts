@@ -14,6 +14,7 @@
 
 import { verifyDocScope, verifySyncToken } from '../auth'
 import { ROLE } from './role-policy'
+import { liveWriteGrantRefusal } from './membership'
 import { withCors } from '../cors'
 import { MAX_IMPORT_REQUEST_BODY_BYTES } from '../../../shared/import-contract'
 import { readTextBodyWithLimit } from '../../../shared/http-body-limit'
@@ -125,6 +126,9 @@ export async function handleBulkMorphImportRequest(
   if (!scope.ok) {
     return withCors(new Response(scope.reason, { status: scope.status }), request)
   }
+  // [Pen test 2026-12-29] Still a member NOW, not only at mint time.
+  const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, auth.claims, ROLE.PROJECT_LEAD)
+  if (revoked) return withCors(new Response(revoked, { status: 403 }), request)
 
   // Validate and build upsert statements.
   const stmts: AquillaStatement[] = []

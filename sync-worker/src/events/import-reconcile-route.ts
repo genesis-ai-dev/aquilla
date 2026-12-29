@@ -42,6 +42,7 @@ import { fullProgressRecomputeStmts } from './progress-projection'
 import { buildForkClone, targetEventKey, type ForkTargetRow, type ForkValidatorRow } from './import-reconcile-fork'
 import { buildReviewEvents } from './import-reconcile-review'
 import { ROLE } from './role-policy'
+import { liveWriteGrantRefusal } from './membership'
 import { buildImportValidationStmts, importValidationAllowed, VALIDATED_ON_IMPORT_KEY } from './import-validation'
 import type { EventPayloads } from './types'
 import { MAX_IMPORT_REQUEST_BODY_BYTES } from '../../../shared/import-contract'
@@ -884,6 +885,9 @@ export async function handleImportReconcileRequest(
   // body names.
   const scope = verifyDocScope(auth.claims, { projectId: body.projectId, fileId: body.fileId })
   if (!scope.ok) return withCors(new Response(scope.reason, { status: scope.status }), request)
+  // [Pen test 2026-12-29] Still a member NOW, not only at mint time.
+  const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, auth.claims, ROLE.PROJECT_LEAD)
+  if (revoked) return withCors(new Response(revoked, { status: 403 }), request)
 
   if (body.cells.length > MAX_RECONCILE_CELLS) {
     return withCors(new Response(`re-import exceeds ${MAX_RECONCILE_CELLS} cells`, { status: 413 }), request)

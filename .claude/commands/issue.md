@@ -56,10 +56,10 @@ Parse `$ARGUMENTS`:
 - **`next`** (or empty) → claim the head of the queue: `claim_issue` with no `id` (or
   `aq claim --json`). It takes the highest-priority / lowest-numbered `Todo` issue from
   the agent-ready queue (**never `Triage`/`Backlog`**), across every project — the V1 projects
-  and `Prototype Debugging` alike — and moves it to `Dispatched` in the same guarded write. It
-  skips anything tagged `HITL` (a veto on top of status, per `AGENTS.md` → "the pickup
-  contract") and anything blocked. `get_next_issue` / `aq next --json` only preview the
-  queue; they claim nothing.
+  and `Prototype Debugging` alike — and moves it to `Dispatched` in the same guarded write. Unattempted
+  `HITL` tickets in `Todo` get one initial attempt; it skips previously attempted `HITL` tickets,
+  `[qa-walk-failure:pr-N]` tickets, and anything blocked (`AGENTS.md` → "the pickup contract").
+  `get_next_issue` / `aq next --json` only preview the queue; they claim nothing.
   - `{ claimed: true, ticket }` → that issue is yours and already `Dispatched`. Operate on it;
     Step 1 does not claim it again.
   - `{ claimed: false, reason }` → nothing was taken. `todo_queue_empty` and
@@ -104,9 +104,9 @@ If the issue is in `Backlog` or `Todo`, or Step 0's `next` just claimed it for y
   "One ticket = one branch = one worktree").
 - **Claim it — do not set the status yourself.** `claim_issue` with `id: "AQU-###"` (or
   `aq claim AQU-### --json`) moves it `Todo` → **`Dispatched`** (work has begun) in one
-  guarded write. It succeeds only while the issue is still `Todo`, is not `HITL` and is not
-  blocked (`AGENTS.md` → "Issue workflow", rule 1). Skip this bullet if Step 0's `next`
-  already claimed the issue.
+  guarded write. It succeeds only while the issue is still `Todo`, is not blocked, is not a
+  walk-failure ticket, and (if tagged `HITL`) has not already been attempted once (`AGENTS.md` →
+  "Issue workflow", rule 1). Skip this bullet if Step 0's `next` already claimed the issue.
   - **Keep the existing assignee** — whoever held the issue in `Todo` keeps it through
     `Fixed` and beyond, and the claim never replaces it; never reassign it to yourself/the
     runner. Pass `assignee` (your name) on the claim only so an unassigned issue shows who

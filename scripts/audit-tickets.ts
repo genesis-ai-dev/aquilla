@@ -186,7 +186,7 @@ export function ticketBody(group: AuditGroup, hold: Hold | null): string {
     "**Does it ship?** Unknown. The audit looks at production dependencies only, so this package is not dev-only in the lockfile, but that does not say whether it reaches a deployed bundle. Trace the path before deciding.",
     "",
     hold
-      ? `**Held package.** \`docs/DEPENDENCY-RULES.md\` has a rule that covers this one (${hold.heading}). A person decides; agents skip this ticket.\n\n${hold.quote.split("\n").map((l) => (l ? `> ${l}` : ">")).join("\n")}`
+      ? `**Held package.** \`docs/DEPENDENCY-RULES.md\` has a rule that covers this one (${hold.heading}). Agents get one initial attempt within these rules (e.g. an in-range override or reachability allowlist without breaking the hold); if a held-package change is required or the attempt fails/bounces back, escalate to \`Triage\` for a human.\n\n${hold.quote.split("\n").map((l) => (l ? `> ${l}` : ">")).join("\n")}`
       : null,
     hold ? "" : null,
     "+++ Agent notes",
@@ -195,7 +195,7 @@ export function ticketBody(group: AuditGroup, hold: Hold | null): string {
     "",
     ...fixOptions(group),
     "",
-    "Hard rules: never a major version bump without a human. Never touch a held package (see `docs/DEPENDENCY-RULES.md`). Do not change the allowlist for a package that ships without a written reachability argument.",
+    "Hard rules: never a major version bump without a human. Respect any hold in `docs/DEPENDENCY-RULES.md` (do not bump a held package across its hold; escalate to `Triage` if no safe override or allowlist applies). Do not change the allowlist for a package that ships without a written reachability argument.",
     "",
     "Verification before the PR is ready:",
     "",
@@ -260,7 +260,7 @@ export class AuditLeisureClient extends LeisureClient {
       body: {
         title: ticket.title,
         description: ticket.body,
-        status: "Triage",
+        status: "Todo",
         project: "Prototype Debugging",
         labels: ["Bug", ...DEPENDENCY_LABELS, ...(ticket.labels.includes("HITL") ? ["HITL"] : [])],
       },
@@ -331,13 +331,13 @@ async function main() {
     lines.push(
       args.includes("--dry-run") ? "Dry run: nothing was filed." : "LEISURE_TOKEN is not set: nothing was filed.",
       "",
-      "Tickets that would be filed or updated in Leisure (state Triage):",
+      "Tickets that would be filed or updated in Leisure (state Todo):",
       listing(tickets),
     )
   } else {
     const client = new AuditLeisureClient(token)
     let failed = 0
-    lines.push("Leisure tickets (state Triage):", "")
+    lines.push("Leisure tickets (state Todo):", "")
     for (const ticket of tickets) {
       try {
         const result = await client.fileTicket(ticket)

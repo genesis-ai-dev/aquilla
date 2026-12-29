@@ -21,12 +21,13 @@ What stays is the weekly audit:
 - `.github/audit-allowlist.json` records advisories we accept, each with a
   written reason and a `reviewBy` date. Past that date an entry stops
   suppressing anything.
-- Each scheduled run files one Linear ticket per package and directory with
+- Each scheduled run files one Leisure ticket per package and directory with
   un-allowlisted advisories (`scripts/audit-tickets.ts`). Tickets start in
-  Triage, so a person reads them before an agent can pick one up from Todo.
-  A package covered by a hold below gets the `HITL` label. An existing ticket
-  is updated when its advisories change; the workflow never moves, reopens or
-  closes one.
+  `Todo` so agents can pick them up directly. A package covered by a hold below
+  gets the `HITL` label: agents get one initial attempt within the rules below,
+  and any failed, stalled, or bounced-back attempt escalates to `Triage` for a
+  human. An existing ticket is updated when its advisories change; the workflow
+  never moves, reopens or closes one.
 
 The audit reports advisories. It proposes no upgrades and it does not watch for
 new releases. Two things are not covered: GitHub Actions pins and the Docker

@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/resizable"
 import { useIsDockPinned } from "@/hooks/useIsLgUp"
 import { readSidebarOpen, useSidebarHeldOpen, writeSidebarOpen } from "@/lib/sidebar-open"
+import { useDockRailPosition } from "@/hooks/useDockRailPosition"
 import { useAppFrame } from "@/hooks/useAppFrame"
 import { usePhoneTyping } from "@/hooks/usePhoneTyping"
 import { useAppShellTitlebar } from "@/hooks/useAppShellTitlebar"
@@ -56,8 +57,11 @@ const DOCK_MAX_WIDTH = 520
 const DOCK_DEFAULT_WIDTH = 256
 /** Organization pages' sidebar (w-56). */
 const PAGE_SIDEBAR_WIDTH = 224
-/** Closed: the dock takes no room. */
-const DOCK_COLLAPSED_WIDTH = 0
+/** The tab column (LeftDock's `w-10`), for people who keep the tabs on the
+ *  side. It comes on top of the panel's width and stays while the dock is
+ *  closed. With the tabs across the top there is none, and a closed dock takes
+ *  no room. Stored widths are always the panel's own, without the column. */
+const DOCK_COLUMN_WIDTH = 40
 /** q284 addition 1: how long the pointer rests on the button or the edge before the
  *  overlay slides out, and how long after leaving it before it goes back. */
 const PEEK_OPEN_DELAY_MS = 250
@@ -207,18 +211,25 @@ export function AppShell({
   ) : null)
 
   const dockPanelRef = usePanelRef()
-  // Changing defaultSize re-registers the panel and ends an active drag.
-  const [initialDockWidth] = useState(() => railCollapsed
-    ? DOCK_COLLAPSED_WIDTH
-    : readStoredDockWidth(dockStorageKey))
-  /** The dock's last reported width, to tell a reopening clamp from a drag. */
-  const snappedState = useRef<boolean | null>(null)
-  const dockSizeRef = useRef<number | null>(null)
-  const [videoHeight] = useState(() => readStoredVideoHeight())
   // Below 700px the sidebar leaves the page and opens as a sheet from a
   // PanelLeft control beside the breadcrumbs.
   const dockPinned = useIsDockPinned()
   const mobileNav = Boolean(dockContent) && !dockPinned
+  const { position: railPosition } = useDockRailPosition()
+  const columnMode = useDockResize && !mobileNav && railPosition === "left"
+  const columnWidth = columnMode ? DOCK_COLUMN_WIDTH : 0
+  /** The column width the panel was last sized for. */
+  const sizedColumnRef = useRef(columnWidth)
+  // The panel group takes new limits one commit after they change; sizing the
+  // panel before that would clamp it to the old ones.
+  const [limitsColumn, setLimitsColumn] = useState(columnWidth)
+  useLayoutEffect(() => setLimitsColumn(columnWidth), [columnWidth])
+  // Changing defaultSize re-registers the panel and ends an active drag.
+  const [initialDockWidth] = useState(() => columnWidth + (railCollapsed ? 0 : readStoredDockWidth(dockStorageKey)))
+  /** The dock's last reported width, to tell a reopening clamp from a drag. */
+  const snappedState = useRef<boolean | null>(null)
+  const dockSizeRef = useRef<number | null>(null)
+  const [videoHeight] = useState(() => readStoredVideoHeight())
   const [pageSidebarOpen, setPageSidebarOpen] = useState(readSidebarOpen)
   const heldOpen = useSidebarHeldOpen()
   const setSidebarClosed = useCallback((closed: boolean) => {
@@ -232,8 +243,10 @@ export function AppShell({
   // Sam, Dec 22: one button opens the sidebar beside the page and closes it.
   // Closed, only that button is left, at the start of the top bar. With a
   // mouse, resting on it or on the far edge slides the sidebar out over the
-  // page (q262 / q284).
-  const stripMode = Boolean(dockContent) && !mobileNav && (useDockResize ? Boolean(railCollapsed) : !pageSidebarOpen && !heldOpen)
+  // page (q262 / q284). With the tabs in a column on the side, closed leaves
+  // that column in the page, one click from any panel, and nothing slides out.
+  const columnClosed = columnMode && Boolean(railCollapsed)
+  const stripMode = Boolean(dockContent) && !mobileNav && !columnMode && (useDockResize ? Boolean(railCollapsed) : !pageSidebarOpen && !heldOpen)
   // The sidebar beside the page (open or closed): the history cluster sits in
   // the top bar beside the breadcrumbs instead of the logo row.
   const dockChrome = Boolean(dockContent) && !mobileNav
@@ -251,11 +264,16 @@ export function AppShell({
     rtl,
     // Closed, the header starts at the window's edge and clears the traffic
     // lights; the sidebar's own row does when it slides out.
-    sidebarClosed: stripMode,
+    sidebarClosed: stripMode || columnClosed,
+    closedColumnWidth: columnWidth,
   })
   const titlebar = useMacTitlebarOverlay()
   const headerClearsLights = titlebar.inset && !rtl
-  const resolvedLogo = insetSidebarRow ? null : brandLogo
+  // The closed column keeps the open/close button at its top, unless the
+  // traffic lights are there: then it stands in the top bar just past them.
+  // Either way it does not move when the sidebar opens or closes.
+  const columnToggleInHeader = columnClosed && insetSidebarRow
+  const resolvedLogo = insetSidebarRow || columnClosed ? null : brandLogo
 
   // ---- slide-out -------------------------------------------------------
   const [peekWanted, setPeekWanted] = useState(false)
@@ -265,7 +283,7 @@ export function AppShell({
   // then stays, so a search, a filter or a window opened from it (New voice,
   // recording) survives the sidebar sliding back or being closed.
   const [peekContent, setPeekContent] = useState(false)
-  if ((peeking || !stripMode) && !peekContent) setPeekContent(true)
+  if ((peeking || !(stripMode || columnClosed)) && !peekContent) setPeekContent(true)
   const overlayRef = useRef<HTMLDivElement | null>(null)
   const expandRef = useRef<HTMLButtonElement | null>(null)
   const peekTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -424,15 +442,23 @@ export function AppShell({
     else setSidebarClosed(false)
   }, [clearPeekTimer, setSidebarClosed])
   useLayoutEffect(() => {
-    if (stripMode || !focusToggleRef.current) return
+    // Closed to the column (a drag, say) with focus in the panel, now hidden.
+    const inPanel = columnClosed && overlayRef.current?.querySelector('[data-slot="left-dock-panel"]')?.contains(document.activeElement)
+    if (stripMode || !(focusToggleRef.current || inPanel)) return
     focusToggleRef.current = false
-    dockToggleRef.current?.querySelector("button")?.focus({ preventScroll: true })
-  }, [stripMode])
+    const toggle = columnToggleInHeader ? expandRef.current : dockToggleRef.current?.querySelector("button")
+    toggle?.focus({ preventScroll: true })
+  }, [stripMode, columnClosed, columnToggleInHeader])
+  const hideDock = () => {
+    // Closing to the column can move the button too (beside the traffic lights).
+    focusToggleRef.current = columnMode
+    setSidebarClosed(true)
+  }
   const dockStripValue = useMemo<DockStripValue>(() => ({
     strip: stripMode,
-    contentShown: stripMode && peekContent,
+    contentShown: (stripMode || columnClosed) && peekContent,
     setPin: (pin) => { pinRef.current = pin },
-  }), [stripMode, peekContent])
+  }), [stripMode, columnClosed, peekContent])
   const overlayWidth = readStoredDockWidth(dockStorageKey)
 
   // A pick inside the sheet can navigate by query alone — choosing an Agent
@@ -469,20 +495,18 @@ export function AppShell({
 
   // Keep the resizable dock panel in sync with tab collapse/expand.
   useEffect(() => {
-    if (!useDockResize || mobileNav) return
+    if (!useDockResize || mobileNav || limitsColumn !== columnWidth) return
     const panel = dockPanelRef.current
     if (!panel) return
+    // Tabs moved between the top and the side: same panel, more or less column.
+    const columnChanged = sizedColumnRef.current !== columnWidth
+    sizedColumnRef.current = columnWidth
     if (snappedState.current === Boolean(railCollapsed)) {
       snappedState.current = null
-      return
+      if (!columnChanged) return
     }
-    if (railCollapsed) {
-      panel.resize(DOCK_COLLAPSED_WIDTH)
-      return
-    }
-    const width = readStoredDockWidth(dockStorageKey)
-    panel.resize(width)
-  }, [railCollapsed, useDockResize, dockStorageKey, dockPanelRef, mobileNav])
+    panel.resize(columnWidth + (railCollapsed ? 0 : readStoredDockWidth(dockStorageKey)))
+  }, [railCollapsed, useDockResize, dockStorageKey, dockPanelRef, mobileNav, columnWidth, limitsColumn])
 
   // Status / playback sit at the bottom of the MAIN column (not under `aside`)
   // so the transport/volume share the editor's right edge when drawers/sidebars
@@ -553,6 +577,23 @@ export function AppShell({
     </AppTooltip>
   )
 
+  // Closed: opens the sidebar beside the page on its last panel.
+  const expandButton = (
+    <AppTooltip content={expandLabel} side="bottom">
+      <Button
+        ref={expandRef}
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label={expandLabel}
+        className="shrink-0 text-muted-foreground hover:text-foreground"
+        onClick={pinDock}
+      >
+        <PanelLeftOpen className="size-4 rtl:-scale-x-100" />
+      </Button>
+    </AppTooltip>
+  )
+
   // Closing: the same button, in the same spot, while the sidebar is open.
   const hideLabel = i18n?.t("nav.dock.hidePanel") ?? "Hide sidebar panel"
   const hideButton = (
@@ -563,7 +604,7 @@ export function AppShell({
         size="icon"
         aria-label={hideLabel}
         className="shrink-0 text-muted-foreground hover:text-foreground"
-        onClick={() => setSidebarClosed(true)}
+        onClick={hideDock}
       >
         <PanelLeftClose className="size-4 rtl:-scale-x-100" />
       </Button>
@@ -595,6 +636,7 @@ export function AppShell({
         <div
           data-slot="app-shell-sidebar-chrome"
           {...sidebarChromeProps}
+          style={columnClosed ? undefined : sidebarChromeProps.style}
           className={cn(
             // Align every chrome child on the same vertical midline — no fixed
             // height; natural content size with items-center.
@@ -604,15 +646,18 @@ export function AppShell({
               // top bar while the sidebar is closed, so it never moves.
               ? "justify-between ps-3 pe-2"
               : "justify-between px-2",
+            // Centred over the column, and as tall closed (without the logo) as open.
+            columnMode && "min-h-11 ps-1",
+            columnClosed && "pe-1",
           )}
         >
           <div ref={dockToggleRef} className="flex min-w-0 items-center">
-            {dockChrome && (stripMode ? keepOpenButton : hideButton)}
+            {dockChrome && !columnToggleInHeader && (stripMode ? keepOpenButton : columnClosed ? expandButton : hideButton)}
             {resolvedLogo}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {/* Not beside the traffic lights, so the row fits a 200px dock. */}
-            {!insetSidebarRow && <BetaBadge />}
+            {!insetSidebarRow && !columnClosed && <BetaBadge />}
             {/* Beside the page, history lives in the top bar (q284). */}
             {!dockChrome && <NavHistoryControls orientation="horizontal" />}
           </div>
@@ -634,6 +679,7 @@ export function AppShell({
         data-slot="app-shell-sidebar-footer"
         className={cn(
           "flex shrink-0 flex-col gap-1 px-2 pb-2",
+          columnClosed && "w-10 items-center px-0",
         )}
       >
         {/* The build label gets a line to itself. Nothing else can share it:
@@ -642,9 +688,12 @@ export function AppShell({
             taken — so a 68px Help+localization pair beside it starves the
             label however the row is justified. A preview walk measured
             exactly that, with the label fitted to 13px ("v0"). */}
+        {/* No room for it in the closed column: the dot stands in for its data
+            warning. It stays mounted so the floating label stands down. */}
+        {columnClosed && <div className="flex h-4 items-center empty:hidden"><EnvironmentDot /></div>}
         <div
           data-slot="app-shell-sidebar-release-row"
-          className="flex min-w-0 max-w-full items-center"
+          className={cn("flex min-w-0 max-w-full items-center", columnClosed && "hidden")}
         >
           <VersionTag />
         </div>
@@ -658,14 +707,16 @@ export function AppShell({
           {/* Always-present left child: the chip renders null off the Tauri
               runtime (i.e. in every browser), and without a placeholder
               `justify-between` would drop Help and localization to the start
-              edge instead of holding them at the end. Hidden in the 40px rail
-              for the same reason as BetaBadge above — no room for a text chip. */}
-          <div className="flex min-w-0 items-center">
+              edge instead of holding them at the end. Hidden in the closed
+              column for the same reason as BetaBadge — no room for a text chip. */}
+          <div className={cn("flex min-w-0 items-center", columnClosed && "hidden")}>
             <ConnectivityStatusChip />
           </div>
           <div
             className={cn(
               "flex shrink-0 items-center gap-1",
+              // Two 32px controls do not fit side by side in the column.
+              columnClosed && "flex-col",
             )}
           >
             <HelpMenu compact showTour={!useDockResize} />
@@ -708,23 +759,12 @@ export function AppShell({
         {stripMode ? (
           <div className={cn("flex shrink-0 items-center gap-2", !headerClearsLights && "ps-3")}>
             <div ref={buttonZoneRef} data-slot="app-shell-sidebar-button" className="flex" {...hotZoneProps}>
-              <AppTooltip content={expandLabel} side="bottom">
-                <Button
-                  ref={expandRef}
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={expandLabel}
-                  className="text-muted-foreground hover:text-foreground"
-                  onClick={pinDock}
-                >
-                  <PanelLeftOpen className="size-4 rtl:-scale-x-100" />
-                </Button>
-              </AppTooltip>
+              {expandButton}
             </div>
             <EnvironmentDot />
           </div>
         ) : null}
+        {columnToggleInHeader ? expandButton : null}
         {dockChrome && nav ? (
           <div data-slot="app-shell-header-history" className="flex shrink-0 items-center gap-1 ps-3">
             <NavHistoryControls orientation="horizontal" />
@@ -819,28 +859,35 @@ export function AppShell({
             panelRef={dockPanelRef}
             defaultSize={initialDockWidth}
             collapsible
-            collapsedSize={DOCK_COLLAPSED_WIDTH}
-            minSize={DOCK_MIN_WIDTH}
-            maxSize={DOCK_MAX_WIDTH}
+            collapsedSize={columnWidth}
+            minSize={columnWidth + DOCK_MIN_WIDTH}
+            maxSize={columnWidth + DOCK_MAX_WIDTH}
             groupResizeBehavior="preserve-pixel-size"
             onResize={(size) => {
+              // The tabs just moved to or from the side: this is the old size
+              // under the new limits, until the effect above sizes the panel.
+              if (sizedColumnRef.current !== columnWidth) {
+                dockSizeRef.current = size.inPixels
+                return
+              }
               // Reopening from the rail, the panel is first clamped up to its
               // minimum before the effect above restores the stored width.
               // That clamp is not a choice: storing it would reopen the panel
               // at 200 px every time.
-              const closed = Math.round(size.inPixels) <= DOCK_COLLAPSED_WIDTH
+              const closed = Math.round(size.inPixels) <= columnWidth
               if (dockSizeRef.current !== null && closed !== Boolean(railCollapsed) && snappedState.current !== closed) {
                 snappedState.current = closed
                 onDockSnap?.(closed)
               }
               if (closed) pendingWidthRef.current = null
-              const fromRail = (dockSizeRef.current ?? 0) <= DOCK_COLLAPSED_WIDTH
+              const fromRail = Math.round(dockSizeRef.current ?? 0) <= columnWidth
               dockSizeRef.current = size.inPixels
-              if (!railCollapsed && !fromRail && size.inPixels >= DOCK_MIN_WIDTH) {
+              const panelWidth = size.inPixels - columnWidth
+              if (!railCollapsed && !fromRail && panelWidth >= DOCK_MIN_WIDTH) {
                 // While dragging, wait for the release: a drag that ends up
                 // closing the dock passes through its minimum on the way.
-                if (mouseDownRef.current) pendingWidthRef.current = size.inPixels
-                else writeStoredDockWidth(dockStorageKey, size.inPixels)
+                if (mouseDownRef.current) pendingWidthRef.current = panelWidth
+                else writeStoredDockWidth(dockStorageKey, panelWidth)
               }
             }}
           >

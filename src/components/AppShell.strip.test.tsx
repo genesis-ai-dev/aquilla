@@ -10,11 +10,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createPortal } from "react-dom"
 import { MemoryRouter, useNavigate } from "react-router-dom"
 import { AppShell } from "./AppShell"
-import { LeftDock } from "./LeftDock"
+import { LeftDock, type DockTab } from "./LeftDock"
+import { useDockTabs } from "@/hooks/useDockTabs"
 import { DOCK_PINNED_QUERY } from "@/hooks/useIsLgUp"
 
 vi.mock("@/components/AccountSwitcher", () => ({ AccountSwitcher: () => null }))
-vi.mock("@/hooks/useDockRailPosition", () => ({ useDockRailPosition: () => ({ position: "top" }) }))
+const preferences = vi.hoisted(() => ({ position: "top" as "top" | "left" }))
+vi.mock("@/hooks/useDockRailPosition", () => ({ useDockRailPosition: () => preferences }))
 
 const originalMatchMedia = window.matchMedia
 
@@ -360,5 +362,141 @@ describe("AppShell collapsed strip overlay", () => {
     expect(document.querySelector('[data-slot="app-shell-sidebar-edge"]')).toBeNull()
     expect(document.querySelector('[data-slot="app-shell-header-history"]')).toBeNull()
     expect(screen.getByRole("button", { name: "Open sidebar" })).toBeInTheDocument()
+  })
+})
+
+describe("AppShell with the tabs in a column on the side", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    stubLgUp(true)
+    preferences.position = "left"
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    window.matchMedia = originalMatchMedia
+    preferences.position = "top"
+  })
+
+  function Workspace({ initial = null }: { initial?: DockTab | null }) {
+    const { activeTab, lastOpenTab, setActiveTab } = useDockTabs(initial ?? "files", initial !== null)
+    return (
+      <MemoryRouter initialEntries={["/project/p1/editor"]}>
+        <AppShell
+          logoSlot={<span>logo</span>}
+          header={<div>header</div>}
+          statusBar={null}
+          leftDock={
+            <LeftDock
+              activeTab={activeTab}
+              restoreTab={lastOpenTab}
+              onActiveTabChange={setActiveTab}
+              agentBadge={3}
+              filesPanel={<input aria-label="Filter" />}
+              agentPanel={<div>Conversations panel</div>}
+              searchPanel={<input aria-label="Find" />}
+            />
+          }
+          railCollapsed={activeTab === null}
+          onDockSnap={(closed) => setActiveTab(closed ? null : lastOpenTab)}
+          dockStorageKey="p1"
+          main={<div data-testid="page">page</div>}
+        />
+      </MemoryRouter>
+    )
+  }
+  const icon = (name: string) => screen.getByRole("button", { name })
+
+  it("keeps the column in the page while closed, one click from any panel, badge included", () => {
+    render(<Workspace />)
+    expect(sidebar()).not.toHaveClass("fixed")
+    expect(sidebar()).not.toHaveAttribute("inert")
+    expect(sidebar()).not.toHaveAttribute("data-peek")
+    expect(screen.getByLabelText("3 unread")).toBeInTheDocument()
+    expect(screen.queryByText("Conversations panel")).toBeNull()
+
+    fireEvent.click(icon("Agent"))
+    expect(screen.getByText("Conversations panel")).toBeVisible()
+    fireEvent.click(icon("Agent"))
+    expect(icon("Agent")).toHaveAttribute("aria-pressed", "false")
+    expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeInTheDocument()
+  })
+
+  it("never slides out: no edge, and resting on the column or its button does nothing", () => {
+    render(<Workspace />)
+    expect(strip()).toBeNull()
+    expect(document.querySelector('[data-slot="app-shell-sidebar-button"]')).toBeNull()
+    enter(sidebar())
+    enter(icon("Expand sidebar"))
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(sidebar()).not.toHaveAttribute("data-peek")
+    expect(icon("Expand sidebar")).toBeInTheDocument()
+  })
+
+  it("opens and closes from one button at the top of the column, keeping focus on it", () => {
+    render(<Workspace />)
+    const chrome = () => document.querySelector<HTMLElement>('[data-slot="app-shell-sidebar-chrome"]')!
+    expect(chrome()).toContainElement(icon("Expand sidebar"))
+    expect(chrome()).toHaveClass("min-h-11", "ps-1")
+    fireEvent.click(icon("Expand sidebar"))
+    expect(screen.getByLabelText("Filter")).toBeVisible()
+    expect(chrome()).toHaveClass("min-h-11", "ps-1")
+    expect(document.activeElement).toBe(icon("Hide sidebar panel"))
+    fireEvent.click(icon("Hide sidebar panel"))
+    expect(document.activeElement).toBe(icon("Expand sidebar"))
+  })
+
+  it("uses the compact footer while closed", () => {
+    render(<Workspace />)
+    const slot = (name: string) => document.querySelector(`[data-slot="app-shell-sidebar-${name}"]`)
+    expect(slot("footer")).toHaveClass("w-10")
+    expect(slot("release-row")).toHaveClass("hidden")
+    fireEvent.click(icon("Files"))
+    expect(slot("footer")).not.toHaveClass("w-10")
+    expect(slot("release-row")).not.toHaveClass("hidden")
+  })
+
+  it("keeps what was typed when closed, and when the tabs move while open or closed", () => {
+    const { rerender } = render(<Workspace initial="search" />)
+    const typed = () => expect(screen.getByLabelText("Find")).toHaveValue("Sea")
+    const move = (position: "top" | "left") => {
+      preferences.position = position
+      rerender(<Workspace initial="search" />)
+    }
+    fireEvent.change(screen.getByLabelText("Find"), { target: { value: "Sea" } })
+    move("top")
+    typed()
+    move("left")
+    typed()
+    fireEvent.click(icon("Search"))
+    typed()
+    move("top")
+    typed()
+    expect(peek()).toBe("closed")
+    move("left")
+    typed()
+    expect(sidebar()).not.toHaveAttribute("data-peek")
+    fireEvent.click(icon("Search"))
+    typed()
+  })
+
+  it("opens the tab that was picked in the slid-out sidebar before the tabs moved", () => {
+    preferences.position = "top"
+    const { rerender } = render(<Workspace />)
+    enter(strip())
+    act(() => { vi.advanceTimersByTime(260) })
+    fireEvent.click(icon("Search"))
+    fireEvent.change(screen.getByLabelText("Find"), { target: { value: "Sea" } })
+    preferences.position = "left"
+    rerender(<Workspace />)
+    fireEvent.click(icon("Expand sidebar"))
+    expect(screen.getByLabelText("Find")).toHaveValue("Sea")
+    expect(icon("Search")).toHaveAttribute("aria-pressed", "true")
+  })
+
+  it("leaves the narrow window's sheet as it was", () => {
+    stubLgUp(false)
+    render(<Workspace />)
+    expect(sidebar()).toBeNull()
+    expect(icon("Open sidebar")).toBeInTheDocument()
   })
 })

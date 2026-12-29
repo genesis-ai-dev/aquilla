@@ -15,11 +15,12 @@ name: Dependency audit
 # This audit replaced Dependabot version updates. Upgrades are now done by hand
 # in a pull request that cites docs/DEPENDENCY-RULES.md. A failure used to show
 # only as a red run in the Actions tab (it went unread for five weeks), so each
-# scheduled run now files one Leisure ticket per (directory, package) in Triage,
+# scheduled run now files one Leisure ticket per (directory, package) in Todo,
 # via scripts/audit-tickets.ts. It reuses the Jev nightly's Leisure client and
 # fingerprint marker: an existing ticket is updated when its advisory set
 # changes, and never moved, reopened or closed. Held packages get the HITL
-# label (the list is read from docs/DEPENDENCY-RULES.md).
+# label (the list is read from docs/DEPENDENCY-RULES.md), giving agents one
+# initial attempt before escalating to Triage on failure or PR bounceback.
 #
 # LEISURE_TOKEN lives only in the `adversarial-nightly` environment, which is
 # restricted to the dev branch, so the job runs in that environment and no new

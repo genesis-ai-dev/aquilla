@@ -315,7 +315,7 @@ export function AssignedToMe() {
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title={t("org.assignedToMe.dueColumnLabel")} />
         ),
-        meta: { className: "w-[7rem]" },
+        meta: { className: "w-[9rem]" },
         cell: ({ row }) => (
           <div className="flex flex-col items-start gap-0.5">
             <DateTooltip

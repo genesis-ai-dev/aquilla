@@ -169,6 +169,13 @@ function makeStubDb(
             if (sql.includes("FROM organizations o")) {
               return FREE_ORG_PLAN_ROW as unknown as T
             }
+            // [Pen test 2026-12-29] Voice design/publish re-check membership
+            // live. This stub models no membership tables, so it answers the
+            // existence probe the way a fixture without a project row does and
+            // the check falls back to the token (events/membership.ts). The
+            // refusal itself is pinned on a real schema in
+            // write-route-membership-2.test.ts.
+            if (sql.includes("SELECT 1 AS present FROM projects")) return null
             if (sql.includes("FROM projects")) {
               return (projectOrgId != null ? { org_id: projectOrgId } : null) as unknown as T
             }

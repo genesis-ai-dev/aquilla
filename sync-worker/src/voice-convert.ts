@@ -28,6 +28,7 @@
 
 import { audioObjectKey, isPathSafeId, r2KeyPrefix, safeAudioContentType } from "./audio"
 import { verifyTokenForFile, verifyTokenForProject, WRITE_ROLE_LEVEL } from "./auth"
+import { liveWriteGrantRefusal } from "./events/membership"
 import { LIBRARY_VOICE_CONVERT_GPU, modalGpuRawCents } from "../../db/shared/audio-price-card"
 import { entitleProjectAiCall, releaseQuietly, settleQuietly } from "./ai-metering"
 // Shared with the Inworld proxy: both bound their one upstream subrequest with
@@ -173,6 +174,9 @@ export async function handleVoiceReferenceRequest(
     if (verified.claims.role < WRITE_ROLE_LEVEL) {
       return new Response("insufficient role", { status: 403 })
     }
+    // [Pen test 2026-12-29] Still a member NOW, not only at mint time.
+    const revokedRef = await liveWriteGrantRefusal(env.AQUILLA_PG, verified.claims, WRITE_ROLE_LEVEL)
+    if (revokedRef) return new Response(revokedRef, { status: 403 })
     // AQU-1854: this PUT buffered the whole body with no size check at all —
     // the only unbounded audio write left in the worker. Reject on the declared
     // length first (mirrors /audio's PUT), then backstop after buffering, since
@@ -320,6 +324,9 @@ export async function handleVoiceConvertRequest(
   if (verified.claims.role < WRITE_ROLE_LEVEL) {
     return new Response("insufficient role", { status: 403 })
   }
+  // [Pen test 2026-12-29] Still a member NOW, not only at mint time.
+  const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, verified.claims, WRITE_ROLE_LEVEL)
+  if (revoked) return new Response(revoked, { status: 403 })
   // A custom voice is a real person's voice, trained under one project's consent
   // record (custom-voice.ts). It is usable only from that project.
   if (isCustomVoiceId(libraryVoiceId)

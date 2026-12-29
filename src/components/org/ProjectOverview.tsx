@@ -49,7 +49,7 @@ import {
 } from "@/lib/offline/download"
 import { cacheProjectMediaOffline, type CacheProjectMediaResult } from "@/lib/offline/media-cache"
 import { readPortfolioRowSeed } from "@/lib/frontier/portfolio-seed"
-import { getPortfolio, translatedPct, aiDraftedPct, audioDenominator, audioPct, audioValidatedPct, audioValidatedOfRecordedPct, recordedMinutes, deadlineStatus, laneFigures, laneTranslatedPct, laneValidatedPct, portfolioShowsText, portfolioLaneMeasure, portfolioText, portfolioTextMeasure, textValidatedPct, type PortfolioProject, type PortfolioLane } from "@/lib/frontier/portfolio"
+import { getPortfolio, translatedPct, aiDraftedPct, audioDenominator, audioPct, audioValidatedPct, audioValidatedOfRecordedPct, recordedMinutes, deadlineStatus, laneFigures, laneTranslatedPct, portfolioShowsText, portfolioText, type PortfolioProject, type PortfolioLane } from "@/lib/frontier/portfolio"
 import { OverviewLaneTable } from "./OverviewLaneTable"
 import { extraRegistryLanes } from "@/lib/lanes/registry-lanes"
 import { isLaneArchived } from "@/components/project-lane-archive"
@@ -1589,10 +1589,10 @@ export function ProjectOverview() {
     [projectLanes, project?.targetLanguage, t],
   )
   // Media redesign slice 1: the view's languages say what it shows.
-  // Validated is the lines DONE by what each language delivers; for a Text
-  // language that is its validated text, exactly as before. On "All" both
-  // text tiles count only the languages that deliver text, over one
-  // denominator; an Audio language reads in the audio tiles (Sam, Oct 22).
+  // Translated and Validated are the text's own figures, whatever else a
+  // language delivers: its recordings have "Audio validated" beside them
+  // (Sam, Dec 29). On "All" both count only the languages that deliver text,
+  // over one denominator; an Audio language reads in the audio tiles (Oct 22).
   // AQU-2116 + media redesign: an audio-only language shows only its audio
   // figures — the Translated/Validated/AI-drafted tiles, bars and Customize
   // entries drop out. What each language delivers decides; one nobody has
@@ -1601,16 +1601,9 @@ export function ProjectOverview() {
   const showAudio = hasAudio
   const viewText = activeLane
     ? laneFigures(activeLane).text
-    : audio ? portfolioText(audio) : { filled: 0, total: 0 }
-  const viewDone = activeLane
-    ? portfolioLaneMeasure(activeLane)
-    : audio ? portfolioTextMeasure(audio) : { total: 0, started: 0, done: 0, headline: 0 }
+    : audio ? portfolioText(audio) : { filled: 0, total: 0, validated: 0 }
   const tileTranslatedPct = activeLane ? laneTranslatedPct(activeLane) : audio ? translatedPct(audio) : 0
-  const tileValidatedPct = activeLane ? laneValidatedPct(activeLane) : audio ? textValidatedPct(audio) : 0
-  // A Text and audio language's line is done when both halves are, which reads
-  // lower than the "Text validated" and "Audio validated" beside it.
-  const validatedNeedsBoth = (activeLane ? [activeLane] : (audio?.lanes ?? []))
-    .some((lane) => lane.role !== "source" && lane.delivers === "text_and_audio")
+  const tileValidatedPct = viewText.total > 0 ? viewText.validated / viewText.total : 0
   const CROSS_LANE_TOOLTIP = t("org.projectOverview.crossLaneTooltip")
   // AQU-1951: audio follows the language tab as text does. Each take belongs
   // to a language (AQU-1591), so the lane's own recordings replace the
@@ -2411,7 +2404,6 @@ export function ProjectOverview() {
                             label={t("org.orgHome.table.validatedHeaderLabel")}
                             pct={tileValidatedPct}
                             tone="textValidated"
-                            tooltip={validatedNeedsBoth ? t("org.projectOverview.validatedBothTooltip") : undefined}
                           />
                         )}
                       </>
@@ -2492,8 +2484,8 @@ export function ProjectOverview() {
                         {statVisible("validated") && (
                           <StatBar
                             label={t("org.orgHome.table.validatedHeaderLabel")}
-                            value={viewDone.done}
-                            total={viewDone.total}
+                            value={viewText.validated}
+                            total={viewText.total}
                             tone="textValidated"
                             suffix={t("org.projectOverview.cellsSuffix")}
                           />

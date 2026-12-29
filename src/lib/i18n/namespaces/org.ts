@@ -873,8 +873,6 @@ export const org = defineNamespace({
     "org.projectOverview.hasAudioTooltip":
       "Percentage of cells that have at least one audio recording attached. This is coverage, not " +
       "validation — see 'Audio validated' for review status.",
-    "org.projectOverview.validatedBothTooltip":
-      "In a language that delivers text and audio, a line counts here only when both its text and its recording are validated.",
     "org.projectOverview.audioValidated": "Audio validated",
     "org.projectOverview.audioValidatedTooltip":
       "Share of all cells whose selected recording has been validated. Counted against every cell, the same way as Validated, so it agrees with the Plan below.",

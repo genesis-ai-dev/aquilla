@@ -7,10 +7,11 @@
 // that can only be decided after the rollup still aggregate, then limit.
 
 import type { AquillaDb } from "../../../db/shim/postgres"
-import { countedFileSql, inCountedFileSql } from "../../../db/shared/counted-files"
+import { countedFileSql, inAudioCountedFileSql, inCountedFileSql } from "../../../db/shared/counted-files"
 import { STALE_MS } from "../../../src/lib/frontier/portfolio-metrics"
+import { fileDeliversSql } from "../../../src/lib/lanes/lane-delivers"
 import { countTargetLanesByOrg } from "./billing/words"
-import { lessStructural } from "../services/org-permissions"
+import { lessStructural, portfolioMeasures } from "../services/org-permissions"
 
 export const ADMIN_PAGE_MAX = 100
 export const ADMIN_PAGE_DEFAULT = 50
@@ -475,6 +476,23 @@ function projectCheapWhere(params: AdminListParams): Frag {
   return andFrags(parts)
 }
 
+/**
+ * A progress row whose recordings are the work: its file (for a cue sheet, the
+ * file it belongs to) delivers audio in this language. The org dashboard's rule
+ * (`fetchPortfolioLanes`): a dubbing project records on its hidden cue sheet,
+ * so without it a team recording every day read "Stalled" here and "On track"
+ * there.
+ */
+const COUNTS_RECORDINGS_SQL = `(${inAudioCountedFileSql("fsp", "uncounted_audio_activity_file")}
+  AND EXISTS (
+    SELECT 1
+      FROM lanes al
+      JOIN files af ON af.project_id = fsp.project_id AND af.id = fsp.file_id
+      LEFT JOIN files home ON home.project_id = af.project_id AND home.id = af.anchor_file_id AND af.role = 'audio-cues'
+     WHERE al.project_id = fsp.project_id AND al.id = fsp.lane_id AND al.role = 'target'
+       AND ${fileDeliversSql("COALESCE(home.meta, af.meta)", "al.delivers")} IN ('audio', 'text_and_audio')
+  ))`
+
 function projectRollup(where: Frag): Frag {
   return concat(
     frag(
@@ -490,8 +508,11 @@ function projectRollup(where: Frag): Frag {
                 MAX(f.last_edit_at),
                 (SELECT MAX(fsp.updated_at) FROM file_section_progress fsp
                   WHERE fsp.project_id = p.id AND fsp.scope = 'file'
-                    AND ${inCountedFileSql("fsp", "uncounted_activity_file")})
+                    AND (${inCountedFileSql("fsp", "uncounted_activity_file")} OR ${COUNTS_RECORDINGS_SQL}))
               ) AS last_activity_at,
+              EXISTS (SELECT 1 FROM file_section_progress fsp
+                       WHERE fsp.project_id = p.id AND fsp.scope = 'file' AND fsp.audio_count > 0
+                         AND ${COUNTS_RECORDINGS_SQL}) AS has_recordings,
               ${SHARED_SQL} AS shared
          FROM projects p
          LEFT JOIN organizations o ON o.id = p.org_id
@@ -525,7 +546,7 @@ function projectCheapOrder(params: AdminListParams): string {
 function attentionWhere(now: number): Frag {
   const end = deadlineEnd("f.deadline_at")
   return frag(
-    `f.archived_at IS NULL AND ((${end}) IS NOT NULL AND (${end}) <= to_timestamp(? / 1000.0) + interval '7 days' OR (f.filled_cells > 0 AND (f.last_activity_at IS NULL OR f.last_activity_at < ?)))`,
+    `f.archived_at IS NULL AND ((${end}) IS NOT NULL AND (${end}) <= to_timestamp(? / 1000.0) + interval '7 days' OR ((f.filled_cells > 0 OR f.has_recordings) AND (f.last_activity_at IS NULL OR f.last_activity_at < ?)))`,
     now,
     now - STALE_MS,
   )
@@ -542,7 +563,6 @@ function projectHeavyOrder(params: AdminListParams, now: number): Frag {
   const fraction = "CASE WHEN f.total_cells > 0 THEN f.validated_cells::float8 / f.total_cells ELSE 0 END"
   if (params.sort === "org") return frag(orderBy("NULLIF(BTRIM(f.org_name), '')", dir, "f.id ASC"))
   if (params.sort === "creator") return frag(orderBy("NULLIF(BTRIM(f.creator_username), '')", dir, "f.id ASC"))
-  if (params.sort === "validated") return frag(`${fraction} ${dirSql(dir)}, f.id ASC`)
   if (params.sort === "wordCount") return frag(`f.word_count ${dirSql(dir)}, f.id ASC`)
   if (params.sort === "edited") return frag(orderBy("f.last_edit_at", dir, "f.id ASC"))
   if (params.sort === "status") {
@@ -550,7 +570,7 @@ function projectHeavyOrder(params: AdminListParams, now: number): Frag {
       `CASE WHEN f.archived_at IS NOT NULL THEN -1 ELSE
          (CASE WHEN (${end}) IS NOT NULL AND (${end}) <= to_timestamp(? / 1000.0) THEN 3000 ELSE 0 END)
          + (CASE WHEN (${end}) IS NOT NULL AND (${end}) > to_timestamp(? / 1000.0) AND (${end}) <= to_timestamp(? / 1000.0) + interval '7 days' THEN 1500 ELSE 0 END)
-         + (CASE WHEN f.filled_cells > 0 AND (f.last_activity_at IS NULL OR f.last_activity_at < ?) THEN 1000 ELSE 0 END)
+         + (CASE WHEN (f.filled_cells > 0 OR f.has_recordings) AND (f.last_activity_at IS NULL OR f.last_activity_at < ?) THEN 1000 ELSE 0 END)
          + (1 - (${fraction})) * 100
          + LEAST(f.word_count::float8 / 10000, 1) * 50
        END ${dirSql(dir)}, f.id ASC`,
@@ -607,6 +627,23 @@ function mapProject(row: ProjectSqlRow): AdminProjectRecord {
   }
 }
 
+/**
+ * The rows with the org dashboard's own figures in place of the file counters
+ * (`portfolioMeasures`), so a project reads the same Validated in both.
+ */
+async function toProjectRecords(db: AquillaDb, rows: ProjectSqlRow[]): Promise<AdminProjectRecord[]> {
+  const projects = rows.map(mapProject)
+  const measures = await portfolioMeasures(db, projects.filter((p) => !p.archived))
+  return projects.map((p) => {
+    const m = measures.get(p.id)
+    return m ? { ...p, totalCells: m.total, filledCells: m.started, validatedCells: m.done } : p
+  })
+}
+
+function validatedShare(p: AdminProjectRecord): number {
+  return p.totalCells > 0 ? p.validatedCells / p.totalCells : 0
+}
+
 function normalizedProjectSort(params: AdminListParams): AdminListParams {
   if (params.sort) return params
   if (params.limit == null) return params
@@ -627,7 +664,7 @@ export async function listAdminProjects(
       db,
       concat(projectRollup(where), frag(legacy ? " ORDER BY p.created_at DESC" : ` ORDER BY ${projectCheapOrder(query)}`)),
     )
-    return { projects: rows.map(mapProject), total: rows.length, overdue: null }
+    return { projects: await toProjectRecords(db, rows), total: rows.length, overdue: null }
   }
   if (query.limit != null && !projectNeedsRollup(query)) {
     const from = concat(
@@ -651,12 +688,15 @@ export async function listAdminProjects(
     )
     const position = new Map(idList.map((id, index) => [id, index]))
     rolled.sort((a, b) => (position.get(a.id ?? "") ?? 0) - (position.get(b.id ?? "") ?? 0))
-    return { projects: rolled.map(mapProject), total: Number(count?.n ?? 0), overdue: null }
+    return { projects: await toProjectRecords(db, rolled), total: Number(count?.n ?? 0), overdue: null }
   }
 
   const attention = query.lens === "needs-attention" ? attentionWhere(now) : frag("TRUE")
   const overdue = overdueWhere(now)
   const order = projectHeavyOrder(query, now)
+  // Validated is measured after the query, language by language, so its sort is
+  // too: every matching row comes back, and the page is cut from the result.
+  const sortHere = query.sort === "validated"
   const heavy = concat(
     frag("WITH rolled AS MATERIALIZED ("),
     projectRollup(where),
@@ -668,14 +708,20 @@ export async function listAdminProjects(
     attention,
     frag(" ORDER BY "),
     order,
-    query.limit == null ? frag("") : frag(" LIMIT ? OFFSET ?", query.limit, query.offset),
+    query.limit == null || sortHere ? frag("") : frag(" LIMIT ? OFFSET ?", query.limit, query.offset),
     frag(") page ON TRUE"),
   )
   const rows = await all<ProjectSqlRow>(db, heavy)
   const total = Number(rows[0]?.total ?? 0)
   const overdueCount = Number(rows[0]?.overdue ?? 0)
+  let projects = await toProjectRecords(db, rows.filter((row) => row.id != null))
+  if (sortHere) {
+    const sign = query.dir === "desc" ? -1 : 1
+    projects.sort((a, b) => sign * (validatedShare(a) - validatedShare(b)) || (a.id < b.id ? -1 : 1))
+    if (query.limit != null) projects = projects.slice(query.offset, query.offset + query.limit)
+  }
   return {
-    projects: rows.filter((row) => row.id != null).map(mapProject),
+    projects,
     total,
     overdue: query.lens === "needs-attention" ? overdueCount : null,
   }

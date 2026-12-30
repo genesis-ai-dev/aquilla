@@ -162,6 +162,7 @@ export const workspace = defineNamespace({
     // had any.
     "workspace.status.noAccess":
       "Either this project does not exist, or you do not have access. Ask a project manager to invite or re-invite you if this is unexpected. {backLink}.",
+    "workspace.fileNotFound": "The file in that link isn't in this project. It may have been deleted.",
     "workspace.backToDashboard": "Back to dashboard",
 
     // -- hooks/useProjectSettings: patch() error fallback when called with no
@@ -1111,6 +1112,10 @@ export const workspace = defineNamespace({
           "Shown instead of the editor when a request for the project failed with a " +
           "server/network error (as opposed to a genuine 404) — the project may still " +
           "exist. Paired with a 'Retry' button (common.retry).",
+      },
+      "workspace.fileNotFound": {
+        description:
+          "Toast shown when the address names a file the project does not have, just before the app opens another of its files or its file list.",
       },
       "workspace.status.noAccess": {
         description:

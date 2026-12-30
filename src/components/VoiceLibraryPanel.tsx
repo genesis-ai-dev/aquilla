@@ -69,7 +69,7 @@ const FALLBACK_SCROLLPORT = { width: 320, height: 480 }
 export interface CastMemberStats {
   /** Lines assigned to this cast member in the current file. */
   assigned: number
-  /** Of the assigned lines, how many already have generated audio. */
+  /** Of the assigned lines, how many already have generated or recorded audio. */
   voiced: number
 }
 

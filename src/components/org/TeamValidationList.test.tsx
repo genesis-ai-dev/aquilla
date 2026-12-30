@@ -19,6 +19,12 @@ const row = (assignmentId: string, username: string, validated: number): Validat
 const rows = [row("v1", "carol", 2), row("v2", "dana", 5)]
 
 describe("TeamValidationList", () => {
+  it("draws the recordings' bar too, so an all-text-approved row is not a full bar beside what is left", () => {
+    render(<TeamValidationList validations={[{ ...row("v3", "carol", 7), validation: { text: counts(7, 7, 0, 0), audio: counts(7, 0, 0, 0) } }]} showLane={false} />)
+    expect(screen.getByTestId("validation-bar-textValidated")).toHaveStyle({ width: "100%" })
+    expect(screen.getByTestId("validation-bar-audioValidated")).toHaveStyle({ width: "0%" })
+  })
+
   it("has an × on each row for whoever may unassign, and none for anyone else", () => {
     const { rerender } = render(<TeamValidationList validations={rows} showLane={false} onRemove={vi.fn(async () => {})} />)
     expect(screen.getByTestId("overview-team-validation-remove-v1")).toHaveAccessibleName("Remove assignment: GEN 1 (carol)")

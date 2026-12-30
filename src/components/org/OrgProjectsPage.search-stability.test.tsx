@@ -25,6 +25,7 @@ vi.mock("@/components/ProjectCreateDialog", () => ({ ProjectCreateDialog: () => 
 vi.mock("@/hooks/useOrgSettings", () => ({
   useOrgSettings: () => ({ allowSelfAssignment: false, version: 1 }),
 }))
+const directoryError: { current: string | null } = { current: null }
 const org = { id: 1, name: "Dev Org", role: { level: 700, name: "owner" } }
 const orgContext = {
   activeOrg: org,
@@ -51,7 +52,7 @@ vi.mock("@/hooks/useOrgPortfolio", () => ({
 vi.mock("@/hooks/useProjectDirectory", () => ({
   useProjectDirectory: (opts: { query: string; refreshKey?: number }) => {
     directoryCalls.push({ query: opts.query, refreshKey: opts.refreshKey })
-    return { projects: [], loading: false, searching: false, loadingMore: false, error: null, hasMore: false, loadMore: () => {} }
+    return { projects: [], loading: false, searching: false, loadingMore: false, error: directoryError.current, hasMore: false, loadMore: () => {} }
   },
 }))
 vi.mock("./OrgProjectsDataTable", () => ({
@@ -109,5 +110,21 @@ describe("OrgProjectsPage — the table's callbacks survive a keystroke (AQU-265
     act(() => onLanesChanged!())
     expect(bumpRefresh).toHaveBeenCalledTimes(1)
     expect(directoryCalls.at(-1)?.refreshKey).toBe(before + 1)
+  })
+
+  it("a failed load offers Retry, which reads the list again", () => {
+    directoryError.current = "Something went wrong on the server."
+    try {
+      render(
+        <MemoryRouter>
+          <OrgProjectsPage />
+        </MemoryRouter>,
+      )
+      const before = directoryCalls.at(-1)?.refreshKey ?? 0
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+      expect(directoryCalls.at(-1)?.refreshKey).toBe(before + 1)
+    } finally {
+      directoryError.current = null
+    }
   })
 })

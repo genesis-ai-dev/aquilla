@@ -31,6 +31,23 @@ export function validationHasAudio(v: ValidationProgress): boolean {
   return v.audio.total > v.audio.waiting || v.audio.validated > 0
 }
 
+/**
+ * The share of an assignment that is done, 0..1. A validate assignment with
+ * recordings in it is text and recordings both: its `cellsDone` counts the
+ * text alone, which read 100% with every recording still to approve.
+ */
+export function assignmentDoneFraction(a: {
+  cellsDone: number
+  cellsTotal: number
+  kind?: AssignmentKind
+  validation?: ValidationProgress
+}): number {
+  const v = isValidationRow(a) && validationHasAudio(a.validation) ? a.validation : null
+  const done = v ? v.text.validated + v.audio.validated : a.cellsDone
+  const total = v ? v.text.total + v.audio.total : a.cellsTotal
+  return total > 0 ? done / total : 0
+}
+
 /** Is this row a validate assignment carrying its counts? */
 export function isValidationRow<T extends { kind?: AssignmentKind; validation?: ValidationProgress }>(
   row: T,

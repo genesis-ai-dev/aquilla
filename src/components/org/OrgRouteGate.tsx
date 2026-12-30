@@ -39,7 +39,7 @@ export function OrgRouteGate() {
   const t = useT()
   const { orgId: orgIdParam } = useParams<{ orgId: string }>()
   const orgKey = orgKeyFromParam(orgIdParam)
-  const { orgs, guestOrgs, isLoading, accessibleProjectsLoading, error, offline } = useActiveOrg()
+  const { orgs, guestOrgs, isLoading, accessibleProjectsLoading, error, offline, orgRefused } = useActiveOrg()
   const { session, loading: sessionLoading } = useFrontierSession()
   const { isAdmin: isPlatformAdmin, loading: platformAdminLoading } = usePlatformAdmin()
   const jwt = session?.jwt ?? null
@@ -112,7 +112,9 @@ export function OrgRouteGate() {
     if (accessibleProjectsLoading || platformAdminLoading) {
       return <OrgShellLoadingTemplate testId="org-route-loading" label={t("org.routeGate.loading")} />
     }
-    if (isPlatformAdmin) {
+    // An operator can open any org that exists. One the server says is not
+    // there got an ordinary, empty org page with a working New project button.
+    if (isPlatformAdmin && !orgRefused(orgKey)) {
       return <Outlet />
     }
     return <OrgAccessProblem reason="missing" orgId={orgKey} />

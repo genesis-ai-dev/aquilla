@@ -193,6 +193,21 @@ describe("OrgAccessPage folder tree", () => {
     expect(folderRow(project)).toHaveTextContent("project")
   })
 
+  it("says how many reach a place from above where nobody was added at it", async () => {
+    const node = payload.tree[0].children[0].children[0].children[0]
+    const before = { direct: node.directGrantees, inherited: node.inherited }
+    node.directGrantees = []
+    node.inherited = [{ userId: "9", displayName: "naladda", roleLevel: 300, isGuest: false, from: project }] as unknown as typeof node.inherited
+    try {
+      renderPage()
+      await screen.findByTestId("access-folder-tree")
+      expect(within(folderRow(node.scope)).getByTestId("folder-people")).toHaveTextContent("No one added · 1 from above")
+    } finally {
+      node.directGrantees = before.direct
+      node.inherited = before.inherited
+    }
+  })
+
   it("stacks up to three avatars of the people added at a place, then +n", async () => {
     const extra = [3, 5, 8].map((n) => ({ userId: `x${n}`, displayName: `Extra ${n}`, roleLevel: 100, isGuest: false, source: "direct" as const }))
     const projectNode = payload.tree[0].children[0].children[0]

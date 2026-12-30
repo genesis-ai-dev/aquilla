@@ -141,6 +141,20 @@ describe("AQU-2323 person inspector", () => {
     expect(on.noAccess.places.some((p) => p.scope.id === "ezra-fr")).toBe(true)
   })
 
+  it("a language row that only repeats the project's role reads as the project's, as in the folder tree and the count", async () => {
+    // What adding a person at a project writes: the project row, and one row
+    // per language of it at the same role (AQU-2322). Neither is a grant of
+    // its own, so "Granted here" on them made four rows of two grants.
+    await run(`INSERT INTO project_member_lane_roles (project_id, user_id, lane, role_level, granted_by) VALUES ('r2', ${LENA}, 'ezra-es', 500, 1), ('r2', ${LENA}, 'ezra-fr', 500, 1)`)
+    const { body } = await inspect("owner", LENA)
+    expect(at(body, "project:r2")?.role).toMatchObject({ roleLevel: 500, kind: "direct" })
+    for (const lane of ["lane:ezra-es", "lane:ezra-fr"]) {
+      expect(at(body, lane)?.role).toMatchObject({ roleLevel: 500, kind: "inherited", via: { type: "project", id: "r2" } })
+    }
+    expect(body.counts.grants).toBe(1)
+    expect(flat(body.tree).filter((n) => n.role.kind === "direct")).toHaveLength(1)
+  })
+
   it("every miss is the same 403: a person off the viewer's roster, a foreign org, no such user, an invite id", async () => {
     // external (9) holds only a direct row on p2, which lena cannot see.
     const misses = [

@@ -8,19 +8,23 @@
 // SidebarProjectSection row); clicking it opens the list in a popover. It is a member-facing affordance (any role);
 // project_lead+ can additionally assign work via AssignModal.
 
-import { useEffect, useState, useCallback } from "react"
+import { useEffect, useMemo, useState, useCallback } from "react"
 import { ClipboardList } from "lucide-react"
 import { AssignmentLaneBadge } from "@/components/AssignmentLaneBadge"
 import { Badge } from "@/components/ui/badge"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Spinner } from "@/components/ui/spinner"
 import { DateTooltip } from "@/components/ui/date-tooltip"
+import { ProjectDeadlineStatuses } from "@/components/ProjectStatus"
+import { ValidationBars } from "@/components/org/ValidationBars"
+import { deadlineStatus } from "@/lib/frontier/portfolio-metrics"
+import { assignmentDoneFraction, isValidationRow, validationHasAudio, validationLeftOverall } from "@/lib/assignments/validation-progress"
 import { fmtDeadlineDate } from "@/lib/format-date"
 import { getMyAssignments, type MyAssignment } from "@/lib/sync/assignments"
 import { cn } from "@/lib/utils"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { useFormat } from "@/lib/i18n/format"
-import { progressPercent } from "@/lib/progress/progress-percent"
+import { progressPercentOfFraction } from "@/lib/progress/progress-percent"
 import { PROGRESS_BG } from "@/lib/progress/progress-palette"
 import { errorText } from "@/lib/errors/user-error"
 
@@ -49,6 +53,8 @@ export function ProjectAssignedToMe({
   const t = useT()
   const format = useFormat()
   const [assignments, setAssignments] = useState<MyAssignment[]>([])
+  /** When they were read: the clock the Overdue marks are measured against. */
+  const [now, setNow] = useState(0)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
@@ -59,11 +65,27 @@ export function ProjectAssignedToMe({
     setLoading(true)
     setError(null)
     void getMyAssignments(jwt, projectId)
-      .then((data) => { if (!cancelled) setAssignments(data) })
+      .then((data) => {
+        if (cancelled) return
+        setAssignments(data)
+        setNow(Date.now())
+      })
       .catch((e) => { if (!cancelled) setError(errorText(e)) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [jwt, projectId, refreshKey])
+
+  // Soonest due first, as on "Assigned to me"; undated work after it, in the
+  // server's order.
+  const rows = useMemo(
+    () => [...assignments].sort((a, b) => {
+      if (a.deadline === b.deadline) return 0
+      if (!a.deadline) return 1
+      if (!b.deadline) return -1
+      return a.deadline < b.deadline ? -1 : 1
+    }),
+    [assignments],
+  )
 
   const handleRowClick = useCallback(
     (a: MyAssignment) => {
@@ -110,8 +132,11 @@ export function ProjectAssignedToMe({
           ) : error ? (
             <p className="px-2 py-1 text-xs text-destructive">{error}</p>
           ) : (
-            assignments.map((a) => {
-              const pct = progressPercent(a.cellsDone, a.cellsTotal)
+            rows.map((a) => {
+              const pct = progressPercentOfFraction(assignmentDoneFraction(a))
+              // A validate assignment with recordings: text and recordings both.
+              const both = isValidationRow(a) && validationHasAudio(a.validation) ? a.validation : null
+              const left = both ? validationLeftOverall(both) : 0
               return (
                 // AQU-2260 (Sam, Oct 29): the row says nothing on hover. The
                 // assigner's note, which only the hover used to carry, is
@@ -146,14 +171,22 @@ export function ProjectAssignedToMe({
                   </div>
                   {/* Progress bar. AQU-1764: done cells are VALIDATED
                       cells — the shared palette's text-validated blue. */}
-                  <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-muted">
-                    <div
-                      className={`h-full rounded-full transition-[width] ${PROGRESS_BG.textValidated}`}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
+                  {both ? (
+                    <ValidationBars validation={both} className="mt-1" />
+                  ) : (
+                    <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className={`h-full rounded-full transition-[width] ${PROGRESS_BG.textValidated}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  )}
                   <p className="mt-0.5 text-[10px] text-muted-foreground">
-                    {t("workspace.assignedToMe.cellsProgress", { done: a.cellsDone, total: a.cellsTotal })}
+                    {!both
+                      ? t("workspace.assignedToMe.cellsProgress", { done: a.cellsDone, total: a.cellsTotal })
+                      : left > 0
+                        ? t("org.validationProgress.left", { count: left })
+                        : t("org.projectOverview.plan.nothingLeft")}
                     {a.deadline ? (
                       <>
                         {" · "}
@@ -167,6 +200,11 @@ export function ProjectAssignedToMe({
                       </>
                     ) : null}
                   </p>
+                  <ProjectDeadlineStatuses
+                    deadline={deadlineStatus({ deadlineAt: a.deadline }, now)}
+                    className="mt-0.5 [&_span]:text-xs"
+                    testId={`assigned-deadline-${a.assignmentId}`}
+                  />
                   {a.note ? (
                     <p
                       className="mt-0.5 whitespace-pre-wrap break-words text-[10px] text-muted-foreground"

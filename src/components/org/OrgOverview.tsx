@@ -8,7 +8,7 @@ import { OrgShellLoadingTemplate } from "./OrgShellLoadingTemplate"
 import { OrgBreadcrumb } from "./OrgBreadcrumb"
 import { useActiveOrg } from "@/context/OrgContext"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
-import { startedPct, validatedPct } from "@/lib/frontier/portfolio"
+import { latestActivityAt, startedPct, validatedPct } from "@/lib/frontier/portfolio"
 import { listMyPendingInvites, type MyPendingInvite } from "@/lib/sync/invites"
 import { WorkloadRollup } from "./WorkloadRollup"
 import { UsageRollup } from "./UsageRollup"
@@ -184,7 +184,7 @@ function OrgOverviewOnline() {
         }))
         .sort(
           (a, b) =>
-            (b.project.lastEditAt ?? 0) - (a.project.lastEditAt ?? 0) ||
+            (latestActivityAt(b.project) ?? 0) - (latestActivityAt(a.project) ?? 0) ||
             format.compare(a.project.name, b.project.name),
         ),
     [portfolio.projects, portfolio.now, format],
@@ -238,7 +238,8 @@ function OrgOverviewOnline() {
         header: t("org.orgProjectsDataTable.updatedColumn"),
         cell: ({ row }) => (
           <DateTooltip
-            value={row.original.project.lastEditAt}
+            // The Projects list's own "Updated": validating and recording count.
+            value={latestActivityAt(row.original.project)}
             label={t("org.orgProjectsDataTable.updatedColumn")}
             className="text-sm text-muted-foreground"
           />
@@ -332,7 +333,7 @@ function OrgOverviewOnline() {
                   </dl>
                   <dl className={cn(METRIC_GROUP, "grid-cols-2")}>
                     <OverviewMetric label={t("org.orgHome.stalled")} value={portfolio.stalledCount} />
-                    <OverviewMetric overdue label={t("org.orgHome.overdue")} value={portfolio.overdueCount} />
+                    <OverviewMetric overdue label={t("org.orgHome.overdueProjects")} value={portfolio.overdueCount} />
                   </dl>
                 </div>
               </div>

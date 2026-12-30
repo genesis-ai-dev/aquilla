@@ -67,13 +67,14 @@ function deferred<T>() {
 
 function Probe() {
   const navigate = useNavigate()
-  const { activeOrg, activeGuestOrg, refresh } = useActiveOrg()
+  const { activeOrg, activeGuestOrg, refresh, orgRefused } = useActiveOrg()
   const lookup = useOrgLookup(9)
   return (
     <div>
       <span data-testid="active">{activeOrg ? `${activeOrg.id}:${activeOrg.name}` : "none"}</span>
       <span data-testid="guest">{activeGuestOrg?.id ?? "none"}</span>
       <span data-testid="lookup">{lookup.pending ? "pending" : lookup.org?.name ?? "none"}</span>
+      <span data-testid="refused">{String(orgRefused(9))}</span>
       <button onClick={() => navigate("/orgs/10/projects")}>open-org-10</button>
       <button onClick={() => { void refresh() }}>reload-orgs</button>
     </div>
@@ -182,6 +183,18 @@ describe("an org the caller can open without belonging to it", () => {
     await waitFor(() => expect(getOrg).toHaveBeenCalledTimes(2))
     await act(async () => {})
     expect(text("lookup")).toBe("aaaaa")
+  })
+
+  it("calls an org refused when the server says so, and not when the read failed", async () => {
+    getOrg.mockRejectedValue(new Error("Failed to fetch"))
+    const { view } = renderAt("/orgs/9/projects")
+    await waitFor(() => expect(text("lookup")).toBe("none"))
+    expect(text("refused")).toBe("false")
+    view.unmount()
+
+    getOrg.mockResolvedValue(null)
+    renderAt("/orgs/9/projects")
+    await waitFor(() => expect(text("refused")).toBe("true"))
   })
 
   it("does not look up a guest org, which is named from the project directory", async () => {

@@ -40,6 +40,7 @@ export const transcribe = defineNamespace({
     "transcribe.runAllProgress": "{done} of {total}",
     "transcribe.stop": "Stop",
     "transcribe.empty": "This file has no audio yet. Record or import audio, then come back to transcribe it.",
+    "transcribe.emptyRecordingsInMedia": "This file's recordings are in the Media view. Its own lines have no audio to transcribe here.",
     "transcribe.signIn": "Sign in to transcribe",
     "transcribe.select": "Select line {line}",
     "transcribe.selectNone": "Clear selection",
@@ -106,6 +107,11 @@ export const transcribe = defineNamespace({
         placeholders: { done: "Rows finished so far.", total: "Rows it will work through." },
       },
       "transcribe.stop": { description: "Toolbar button: stop the run after the current rows.", maxLength: 16 },
+      "transcribe.emptyRecordingsInMedia": {
+        description:
+          "Shown in place of the list when a film's recordings are kept on the film's timeline and not on the lines " +
+          "this view lists. A button under it opens the Media view (editor.media.openMediaView).",
+      },
       "transcribe.select": {
         description: "Accessible name of a row's checkbox. Ticked rows can be cleaned up together.",
         placeholders: { line: "The line's label, for example a verse reference." },

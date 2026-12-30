@@ -426,7 +426,10 @@ export function useProjectTts(
       // (`castLines` reads every line), for when it is shown again.
       if (isHiddenCell(c)) continue
       const vid = assignedCastVoiceId(laneSettings, c.id) ?? defaultVoiceId
-      bump(vid, Boolean(c.selectedGeneratedVoiceAudioId))
+      // Recorded or generated, on the line or on the heard lines performing it
+      // (`hasOwnTake`): a dubbing file's takes all live on its heard lines, so
+      // the generated pointer alone said "0 voiced" beside a full audio track.
+      bump(vid, Boolean(c.hasOwnTake || c.selectedGeneratedVoiceAudioId))
     }
     return m
   }, [cells, laneSettings, defaultVoiceId])

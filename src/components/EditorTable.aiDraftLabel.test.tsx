@@ -1,17 +1,14 @@
 /**
- * AQU-1041: a cell whose target is an untouched AI draft must render its header
- * exactly like a human-typed draft — no "AI draft · review required" tag.
- *
- * Regression guard: the header used to render an amber `Badge` gated on
- * `cell.aiDrafted`. Removing the tag is display-only — the `aiDrafted`
- * provenance itself must survive, because the org overview's AI-drafted stat
- * and the selection bar's bulk-validate eligibility both read it. So this file
- * asserts both halves: nothing AI-flavoured is visible on the cell, AND the
- * provenance is still on the store's cell view.
+ * AQU-2863: a line whose current translation came from AI shows one quiet
+ * "AI draft" word in its header — muted text, not the amber "AI draft · review
+ * required" badge AQU-1041 removed. The word reads `cell.aiDrafted`, the same
+ * provenance the org overview's AI-drafted stat and bulk-validate read, so it
+ * goes away when that does (a person's commit, or a validation, clears it on
+ * the server — event-projection, AQU-292).
  */
 
 import { describe, it, expect, afterEach, vi } from "vitest"
-import { render, screen, cleanup } from "@testing-library/react"
+import { render, screen, cleanup, act } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ReactNode } from "react"
 import { EditorTable } from "./EditorTable"
@@ -21,9 +18,7 @@ import { en } from "@/lib/i18n/messages/en"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import type { CellRow } from "@/lib/sync/cells-read-types"
 
-/** The badge keys are plain (non-plural) messages; narrow for the DOM matchers. */
-const message = (key: "editor.ai.draftBadge" | "editor.ai.draftBadgeAria"): string =>
-  en[key] as string
+const AI_DRAFT = en["editor.ai.draftBadge"] as string
 
 // happy-dom has no real layout engine, so LegendList may decide no rows are
 // visible. Replace it with a trivial "render every row" stand-in.
@@ -122,15 +117,19 @@ function renderTable(store: CellStore) {
   )
 }
 
-describe("EditorTable — AQU-1041 no AI-draft tag on the cell", () => {
-  it("renders no AI-draft tag for an untouched AI draft", async () => {
+describe("EditorTable — AQU-2863 quiet AI-draft word on the line", () => {
+  it("shows a muted 'AI draft' word, with no pill, for a line the AI drafted", async () => {
     renderTable(makeStore(true))
     await screen.findByText("hello")
 
-    expect(screen.queryByText(message("editor.ai.draftBadge"))).toBeNull()
-    expect(screen.queryByLabelText(message("editor.ai.draftBadgeAria"))).toBeNull()
-    // Nothing else on the cell may reintroduce the tag under another string.
+    const label = screen.getByText(AI_DRAFT)
+    expect(label).toHaveAttribute("data-ai-draft-label")
+    expect(label.className).toContain("text-muted-foreground")
+    // Quiet: no badge, capsule, border or fill (AQU-1041's amber tag stays gone).
+    expect(label.className).not.toMatch(/\b(bg-|border|rounded)/)
     expect(document.body.textContent).not.toMatch(/review required/i)
+    // Clear of the row's ⋯ button, or it reads "AI draft…".
+    expect(label).toHaveClass("md:me-3")
   })
 
   it("keeps the aiDrafted provenance that bulk-validate and the org stats read", async () => {
@@ -141,11 +140,26 @@ describe("EditorTable — AQU-1041 no AI-draft tag on the cell", () => {
     expect(store.getCellView("cell-1")?.aiDrafted).toBe(true)
   })
 
-  it("renders the same header for a human-typed draft (no regression)", async () => {
+  it("shows nothing for a line a person wrote", async () => {
     renderTable(makeStore(false))
     await screen.findByText("hello")
 
-    expect(screen.queryByText(message("editor.ai.draftBadge"))).toBeNull()
-    expect(document.body.textContent).not.toMatch(/review required/i)
+    expect(screen.queryByText(AI_DRAFT)).toBeNull()
+  })
+
+  it("drops the word once a person saves their own text over the AI's", async () => {
+    const store = makeStore(true)
+    renderTable(store)
+    await screen.findByText(AI_DRAFT)
+
+    act(() => {
+      store.replaceRows(
+        makeRows(true).map((r) => (r.side === "target" ? { ...r, value: "salut", aiDrafted: false, lastEditAt: 3 } : r)),
+        { full: true, maxServerSeq: 2 },
+      )
+    })
+
+    await screen.findByText("salut")
+    expect(screen.queryByText(AI_DRAFT)).toBeNull()
   })
 })

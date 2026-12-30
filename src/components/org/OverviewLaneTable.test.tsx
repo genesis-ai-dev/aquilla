@@ -389,10 +389,10 @@ describe("OverviewLaneTable validation columns (AQU-2178)", () => {
     const row = screen.getByTestId("overview-lane-archived-row-fr")
     // No column headings there, so each figure says which half it is.
     expect(within(row).getByTestId("overview-lane-archived-text-validated-fr")).toHaveTextContent(
-      "30% text validated",
+      "30% of text validated",
     )
     expect(within(row).getByTestId("overview-lane-archived-audio-validated-fr")).toHaveTextContent(
-      "10% audio validated",
+      "10% of audio validated",
     )
   })
 })

@@ -194,17 +194,17 @@ describe("AgentDocumentContext uses the live editor contract", () => {
     const data = workspace()
     const view = render(<AgentDocumentContext workspace={data} />)
     const row = screen.getByRole("article", { name: "MRK 1:1" })
-    const button = within(row).getByRole("button", { name: "Not validated — MRK 1:1. Click to validate." })
+    const button = within(row).getByRole("button", { name: "Text not validated — MRK 1:1. Click to validate." })
     expect(button).toHaveClass("h-6", "w-6")
     expect(button.closest('[data-testid="target-header-lane"]')).not.toBeNull()
     expect(within(row).getByTestId("health-ribbon")).toBeInTheDocument()
     fireEvent.click(button)
     await waitFor(() => expect(data.onValidationChange).toHaveBeenCalledWith("c1", true))
-    expect(within(row).getByRole("button", { name: "Validated by you, MRK 1:1. Click to see the list, where you can remove your validation." })).toHaveAttribute("aria-pressed", "true")
+    expect(within(row).getByRole("button", { name: "Text validated by you, MRK 1:1. Click to see the list, where you can remove your validation." })).toHaveAttribute("aria-pressed", "true")
     expect(within(screen.getByRole("article", { name: "MRK 1:2" })).queryByRole("button", { name: /Click to validate/ })).not.toBeInTheDocument()
     view.rerender(<AgentDocumentContext workspace={{ ...data, cells: data.cells.map((cell) => ({ ...cell, canValidate: false })) }} />)
     // The pane can still validate, so the list keeps its "Remove your validation".
-    expect(within(row).getByRole("button", { name: "Validated by you, MRK 1:1. Click to see the list, where you can remove your validation." })).toHaveAttribute("aria-disabled", "true")
+    expect(within(row).getByRole("button", { name: "Text validated by you, MRK 1:1. Click to see the list, where you can remove your validation." })).toHaveAttribute("aria-disabled", "true")
   })
 
   it("keeps draft/regenerate/setup actions and blocks anonymous, unavailable and busy generation", () => {

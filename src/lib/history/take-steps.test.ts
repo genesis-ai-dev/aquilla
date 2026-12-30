@@ -12,6 +12,7 @@ import {
   registerStepKinds,
   resetHistoryForTests,
   setHistoryScope,
+  redoLast,
   undoLast,
   type StepHandler,
 } from "./history"
@@ -416,42 +417,136 @@ describe("pieces the Station saved (AQU-2492, review round 2)", () => {
     expect(await h["take.remove"].redo(stationRemove)).toEqual(DONE)
   })
 
-  // AQU-2541: carol approved bob's saved piece; bob undoes his Save. The
-  // version's half is skipped (her approval), so the old piece must not come
-  // back either: both would play the same stretch.
-  it("someone else approved the saved piece: the Undo of the Save leaves both halves, and nothing plays twice", async () => {
-    const { takes, ctx, h } = sequence({ T: { url: ORIG, trimEndMs: 1000, durationMs: 4000 }, P2: { url: ORIG, trimStartMs: 1000, durationMs: 4000, pieceOf: "T", isDeleted: true }, S2: { ...S2, validators: ["carol"] } })
-    ctx.approvedByOthers = (_c, id) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob") ?? null
-    const skipped = { kind: "skipped", reason: "approved", by: "carol" }
-    // Newest part first, as the group runs them.
-    expect(await h["take.remove"].undo(stationRemove)).toEqual(skipped)
-    expect(await h["take.add"].undo(stationAdd)).toEqual(skipped)
-    expect(takes.P2.isDeleted).toBe(true)
-    expect(takes.S2.isDeleted).toBeFalsy()
-    expect(ctx.select).not.toHaveBeenCalled()
-  })
+  // AQU-2541: the two halves of a Save over a piece, run as the Undo and
+  // Redo run them: through the group, with the records save.ts writes.
+  // Half of the two undone left the old piece and the new one playing the
+  // same stretch.
+  describe("the Save's two halves go together (AQU-2541)", () => {
+    const savedAdd: TakeAddData = { ...stationAdd, joined: ["P2", "T"] }
+    const savedRemove: TakeRemoveData = { ...stationRemove, approvedBy: { P2: [] } }
+    const recordSave = (add: TakeAddData, remove: TakeRemoveData) =>
+      recordGroup({ labelKey: "editor.history.stepStationSaveOver", fileId: "f1" }, [
+        { kind: "take.add", data: add, labelKey: "editor.history.stepStationVersion", fileId: "f1" },
+        { kind: "take.remove", data: remove, labelKey: "editor.history.stepDeleteTake", fileId: "f1" },
+      ])
+    const afterSave = (extra: Record<string, Take> = {}, s2: Take = S2) => {
+      const world = sequence({ T: { url: ORIG, trimEndMs: 1000, durationMs: 4000 }, P2: { url: ORIG, trimStartMs: 1000, durationMs: 4000, pieceOf: "T", isDeleted: true }, S2: s2, ...extra })
+      world.ctx.approvedByOthers = (_c, id, except) => (live(world.takes, id)?.validators ?? []).find((v) => v !== "bob" && !except?.includes(v)) ?? null
+      return { ...world, off: registerStepKinds(world.h as Record<string, StepHandler<never>>) }
+    }
+    const expectUntouched = (takes: Record<string, Take>, ctx: TakeStepContext) => {
+      expect(takes.P2.isDeleted).toBe(true)
+      expect(takes.S2.isDeleted).toBeFalsy()
+      expect(ctx.select).not.toHaveBeenCalled()
+      expect(ctx.remove).not.toHaveBeenCalled()
+    }
 
-  it("a whole take saved over is not held by an approval of the new one: the old take comes back beside it", async () => {
-    const { takes, ctx, h } = sequence({ W: { url: ORIG, isDeleted: true }, V: { url: STN, validators: ["carol"] } })
-    ctx.approvedByOthers = (_c, id) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob") ?? null
-    const wholeRemove: TakeRemoveData = { cellId: "c1", audioId: "W", slot: "recording", wasSelected: true, selectedBefore: "W", replacedBy: "V" }
-    expect(await h["take.remove"].undo(wholeRemove)).toEqual(DONE)
-    expect(takes.W.isDeleted).toBe(false)
-  })
+    it("someone else approved the saved piece: the Undo leaves both halves, and nothing plays twice", async () => {
+      const { takes, ctx, off } = afterSave({}, { ...S2, validators: ["carol"] })
+      recordSave(savedAdd, savedRemove)
+      const r = await undoLast()
+      off()
+      expect(r?.outcome).toEqual({ kind: "skipped", reason: "approved", by: "carol" })
+      expectUntouched(takes, ctx)
+    })
 
-  it("…and the Redo the same: someone else approved the old piece after the Undo, so neither half goes", async () => {
-    const { takes, ctx, h } = sequence({ T: { url: ORIG, trimEndMs: 1000, durationMs: 4000 }, P2: { url: ORIG, trimStartMs: 1000, durationMs: 4000, pieceOf: "T", validators: ["alice", "carol"] }, S2: { ...S2, isDeleted: true } })
-    ctx.approvedByOthers = (_c, id, except) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob" && !except?.includes(v)) ?? null
-    const add = { ...stationAdd, replacesApprovedBy: ["alice"] }
-    const remove = { ...stationRemove, approvedBy: { P2: ["alice"] } }
-    const skipped = { kind: "skipped", reason: "approved", by: "carol" }
-    // Oldest part first, as the group redoes them.
-    expect(await h["take.add"].redo(add)).toEqual(skipped)
-    expect(await h["take.remove"].redo(remove)).toEqual(skipped)
-    expect(takes.S2.isDeleted).toBe(true)
-    // The approvals it had at the Save are not new.
-    takes.P2 = { ...takes.P2, validators: ["alice"] }
-    expect(await h["take.add"].redo(add)).toEqual(DONE)
+    // Dan cut the take's FIRST piece after bob's Save: a change to the take,
+    // so the new piece's half is skipped, and the old piece's with it.
+    it("a change since to the take holds both halves back", async () => {
+      const { takes, ctx, off } = afterSave({ T: { url: ORIG, trimEndMs: 500, durationMs: 4000 }, T3: { url: ORIG, trimStartMs: 500, trimEndMs: 1000, durationMs: 4000, pieceOf: "T" } })
+      recordSave(savedAdd, savedRemove)
+      const r = await undoLast()
+      off()
+      expect(r?.outcome).toEqual(CHANGED)
+      expectUntouched(takes, ctx)
+    })
+
+    it("with nothing changed since, both halves are undone", async () => {
+      const { takes, ctx, off } = afterSave()
+      recordSave(savedAdd, savedRemove)
+      const r = await undoLast()
+      off()
+      expect(r?.outcome).toEqual(DONE)
+      expect(takes.P2.isDeleted).toBe(false)
+      expect(takes.S2.isDeleted).toBe(true)
+      expect(ctx.remove).toHaveBeenCalledWith("c1", "S2")
+    })
+
+    it("the Redo the same: someone else approved the old piece after the Undo, so neither half is redone", async () => {
+      const { takes, ctx, off } = afterSave()
+      recordSave(savedAdd, { ...savedRemove, approvedBy: { P2: ["alice"] } })
+      expect((await undoLast())?.outcome).toEqual(DONE)
+      takes.P2 = { ...takes.P2, validators: ["alice", "carol"] }
+      vi.mocked(ctx.select).mockClear()
+      vi.mocked(ctx.remove).mockClear()
+      const r = await redoLast()
+      expect(r?.outcome).toEqual({ kind: "skipped", reason: "approved", by: "carol" })
+      expect(takes.P2.isDeleted).toBe(false)
+      expect(takes.S2.isDeleted).toBe(true)
+      expect(ctx.select).not.toHaveBeenCalled()
+      expect(ctx.remove).not.toHaveBeenCalled()
+      off()
+    })
+
+    it("…and the approvals the old piece had at the Save are not new: the Redo goes", async () => {
+      const { takes, off } = afterSave()
+      recordSave(savedAdd, { ...savedRemove, approvedBy: { P2: ["alice"] } })
+      expect((await undoLast())?.outcome).toEqual(DONE)
+      takes.P2 = { ...takes.P2, validators: ["alice"] }
+      expect((await redoLast())?.outcome).toEqual(DONE)
+      off()
+      expect(takes.P2.isDeleted).toBe(true)
+      expect(takes.S2.isDeleted).toBe(false)
+    })
+
+    // Third review: a half whose work someone already did holds nothing
+    // back. Dan brought the old piece back; bob's Undo still takes the new
+    // piece away, or both would play.
+    it("the old piece already brought back: the Undo still takes the new piece away", async () => {
+      const { takes, ctx, off } = afterSave()
+      takes.P2 = { ...takes.P2, isDeleted: false }
+      recordSave(savedAdd, savedRemove)
+      const r = await undoLast()
+      off()
+      expect(r?.outcome).toEqual({ kind: "done", partial: { skipped: 1 } })
+      expect(takes.S2.isDeleted).toBe(true)
+      expect(takes.P2.isDeleted).toBe(false)
+      expect(ctx.remove).toHaveBeenCalledWith("c1", "S2")
+    })
+
+    it("…and the new piece already brought back: the Redo still takes the old piece away", async () => {
+      const { takes, ctx, off } = afterSave()
+      recordSave(savedAdd, savedRemove)
+      expect((await undoLast())?.outcome).toEqual(DONE)
+      takes.S2 = { ...takes.S2, isDeleted: false }
+      vi.mocked(ctx.remove).mockClear()
+      const r = await redoLast()
+      off()
+      expect(r?.outcome).toEqual({ kind: "done", partial: { skipped: 1 } })
+      expect(takes.P2.isDeleted).toBe(true)
+      expect(takes.S2.isDeleted).toBe(false)
+      expect(ctx.remove).toHaveBeenCalledWith("c1", "P2")
+    })
+
+    // Finding 4 stays: a Save over a WHOLE take pairs nothing. Carol approved
+    // the new take V; bob's Undo brings the old take W back beside it, and V
+    // keeps the slot. The delete notes W's stretch, as the Station writes it.
+    it("a Save over a whole take: the old take comes back beside the approved new one", async () => {
+      const { takes, ctx, h } = sequence({ W: { url: ORIG, durationMs: 4000, isDeleted: true }, V: { url: STN, validators: ["carol"] } })
+      ctx.approvedByOthers = (_c, id) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob") ?? null
+      ctx.selectedIn = () => "V"
+      const off = registerStepKinds(h as Record<string, StepHandler<never>>)
+      const overAdd: TakeAddData = { cellId: "c1", audioId: "V", slot: "recording", selectedBefore: "W" }
+      const overRemove: TakeRemoveData = { cellId: "c1", audioId: "W", slot: "recording", wasSelected: true, selectedBefore: "W", approvedBy: { W: [] }, stretches: { W: { pieceOf: "W", url: ORIG, startMs: 0, endMs: 4000 } }, replacedBy: "V" }
+      recordSave(overAdd, overRemove)
+      const r = await undoLast()
+      off()
+      expect(r?.outcome).toEqual({ kind: "done", partial: { skipped: 1 } })
+      expect(takes.W.isDeleted).toBe(false)
+      expect(takes.V.isDeleted).toBeFalsy()
+      // The approved take keeps playing; the old one waits beside it.
+      expect(ctx.select).toHaveBeenLastCalledWith("c1", "recording", "V")
+    })
   })
 
   // Review, round 2, item 1: dev cut; bob saved the second half over and then

@@ -453,7 +453,6 @@ import {
 } from "@/lib/cell-editing-gate"
 import { useDcsUpstreamCursor } from "@/hooks/useDcsUpstreamCursor"
 import { MIN_ADDABLE_SPAN_SEC } from "@/lib/timeline/lane-timing"
-import { isOwnSelection, sharedSelections } from "@/lib/audio/own-take"
 import {
   buildLinkedTakes,
   divergentVoiceTargets,
@@ -13224,7 +13223,7 @@ export function ProjectWorkspace() {
    * AQU-646: the cell's last recording is gone, so the row that recording
    * justified has to stop counting.
    *
-   * The client display reverts by itself — the cell leaves `ownTakeCellIds` and
+   * The client display reverts by itself — the cell leaves the recorded set and
    * the store's status flip stops applying. The SERVER does not: the target row
    * created by `ensureTargetRowForTake` keeps `validated = 1` if anyone
    * validated it, so assignment progress and approved counts would go on
@@ -14490,39 +14489,6 @@ export function ProjectWorkspace() {
     if (cueAudioFailed) revalidateCueAudio()
   }, [cellsError, retryCells, audioValidationFailed, revalidateAudioValidation, cueAudioFailed, revalidateCueAudio])
 
-  // AQU-646: tell the cell store which lines carry a recording of their OWN, so
-  // a dub with no text counts as translated work in the status bar, file
-  // progress, validation status and the rule engine.
-  //
-  // The own-take rule (own-take.ts) is what keeps this honest: the imported
-  // source clip is seeded with the FILE's id and shared across every cell, so
-  // it can never put a cell in this set. Without that check a subtitle file
-  // with one attached video would report itself fully translated. AQU-2411: a
-  // take migrated from Codex, whose id carries no line id, does count.
-  const ownTakeCellIds = useMemo(() => {
-    const ids = new Set<string>()
-    const shared = sharedSelections(workspaceAudioByCellId.values())
-    for (const [cellId, entry] of workspaceAudioByCellId) {
-      // AQU-490: EVERY slot, not just `recording`.
-      //
-      // This read `entry.selectedAudioId` — the default track alone — so a
-      // line whose only take sits on an added target-audio track was invisible
-      // to the text view while every server counter called it recorded. The
-      // board said the line was done and the editor showed nothing on it, and
-      // "go to first unrecorded" walked straight past it.
-      //
-      // It matters more now than it did: Sam's rule is that EVERY track
-      // holding a chosen take must be validated, which cannot mean anything
-      // while the text view cannot see the tracks.
-      for (const selected of Object.values(slotSelections(entry))) {
-        if (isOwnSelection({ id: cellId, fileId: activeFileId }, selected, entry.attachments[selected], shared)) {
-          ids.add(cellId)
-          break
-        }
-      }
-    }
-    return ids
-  }, [workspaceAudioByCellId, activeFileId])
   /**
    * Media redesign slice 2: which lines are recorded and approved in the open
    * language, from the lane-scoped read (the one bulk validation uses, loaded
@@ -14545,12 +14511,6 @@ export function ProjectWorkspace() {
     [laneCountsRecordings, activeLaneDelivers, audioValidationByCellId, activeFileId, audioCueSibling, audioCues,
       cueAudioByCellId, cueLinks.cuesForText, project, takesOnCues],
   )
-  useEffect(() => {
-    // In a language that counts its recordings, "carries a take of its own"
-    // is the lane's recorded set, so every reader of `hasOwnTake` agrees with
-    // the counts. A Text language keeps the attachment rule above.
-    cellStore.setOwnTakeCellIds(laneCountsRecordings ? laneTakes.recorded : ownTakeCellIds)
-  }, [cellStore, ownTakeCellIds, laneCountsRecordings, laneTakes])
   useEffect(() => {
     setDubbingPerformed(laneTakes.performed)
   }, [laneTakes.performed])
@@ -14693,6 +14653,25 @@ export function ProjectWorkspace() {
   )
   useEffect(() => {
     cellStore.setAudioProgressCellIds(audioProgressIds)
+  }, [cellStore, audioProgressIds])
+
+  // AQU-646: tell the cell store which lines carry a recording of their OWN, so
+  // a dub with no text counts as translated work in the status bar, file
+  // progress, validation status and the rule engine.
+  //
+  // The own-take rule (own-take.ts) is what keeps this honest: the imported
+  // source clip is seeded with the FILE's id and shared across every cell, so
+  // it can never put a cell in this set. Without that check a subtitle file
+  // with one attached video would report itself fully translated. AQU-2411: a
+  // take migrated from Codex, whose id carries no line id, does count.
+  //
+  // It is the RECORDED set above, one membership test for both. It used to be
+  // read off `workspaceAudioByCellId`, which the text lens leaves empty for
+  // anyone who may not restructure cells: for them a line with only a
+  // recording had no take in the Text view and had one in the Media view, so
+  // "next unfinished" and the empty-line check disagreed between the two.
+  useEffect(() => {
+    cellStore.setOwnTakeCellIds(audioProgressIds.recorded)
   }, [cellStore, audioProgressIds])
 
   /**

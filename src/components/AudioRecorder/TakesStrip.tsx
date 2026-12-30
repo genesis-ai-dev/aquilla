@@ -607,15 +607,23 @@ export function TakesStrip({
     setDenoisingId(att.audioId)
     try {
       const { denoiseSplitTake, denoiseTake } = await import("@/lib/audio/denoise-take")
-      // Decision 11: an Undo step, naming the take that played in the slot the
-      // cleaned one lands in (none when another slot's take was playing).
-      const playing = takes.find((t) => t.audioId === (optimisticSelectedId ?? activeTakeId))
-      const playingIn = (slot: string) => (playing && playing.slot === slot ? (playing.pieceOf ?? playing.audioId) : null)
+      // Decision 11: an Undo step, naming the take the cleaned one's slot held.
+      // Read per slot: an AI voice stays chosen in its own slot while a
+      // recording made over it plays, and Undo has to choose it again there.
+      const heldIn = (slot: string): string | null => {
+        const playing = takes.find((t) => t.audioId === (optimisticSelectedId ?? activeTakeId))
+        if (playing?.slot === slot) return playing.pieceOf ?? playing.audioId
+        const chosen = slot === GENERATED_VOICE_SLOT ? selectedGeneratedAudioId : slot === RECORDING_SLOT ? selectedAudioId : null
+        if (!chosen) return null
+        const row = takes.find((t) => t.audioId === chosen)
+        if (row && row.slot !== slot) return null
+        return row?.pieceOf ?? chosen
+      }
       // AQU-1767: a split take is cleaned whole and keeps its cuts.
       if (pieces && pieces.length > 1) {
         await denoiseSplitTake({
           projectId, fileId, cellId, pieces, author, session, ...(targetLang ? { targetLang } : {}),
-          history: { selectedBefore: playingIn(pieces[0].slot) },
+          history: { selectedBefore: heldIn(pieces[0].slot) },
         })
         return
       }
@@ -628,7 +636,7 @@ export function TakesStrip({
         ...(targetLang ? { targetLang } : {}),
         // AQU-2327: the cleaned take keeps this one's track, kept part and places.
         source: att,
-        history: { selectedBefore: playingIn(att.slot ?? RECORDING_SLOT) },
+        history: { selectedBefore: heldIn(att.slot ?? RECORDING_SLOT) },
       })
     } catch {
       // Failure leaves the original untouched; the strip simply doesn't gain a
@@ -636,7 +644,7 @@ export function TakesStrip({
     } finally {
       setDenoisingId((cur) => (cur === att.audioId ? null : cur))
     }
-  }, [session, denoisingId, projectId, fileId, cellId, author, targetLang, takes, optimisticSelectedId, activeTakeId])
+  }, [session, denoisingId, projectId, fileId, cellId, author, targetLang, takes, optimisticSelectedId, activeTakeId, selectedAudioId, selectedGeneratedAudioId])
 
   // Round 8: names are PERSISTED (att.label) — never derived from position.
   // Strip-local overrides show a rename/backfill instantly (a bus inject
@@ -1208,7 +1216,7 @@ export function TakesStrip({
                   </>
                 )}
               </span>
-              {!isPiece && !isCleaned && !isGenerated && (
+              {!isPiece && !isCleaned && (
                 <AppTooltip content={t("audio.takesStrip.removeNoiseTooltip")}>
                   <Button
                     type="button"

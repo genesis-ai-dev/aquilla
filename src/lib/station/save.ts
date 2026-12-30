@@ -241,11 +241,12 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
               ...(p.pieceOf ? { joined: [p.fromAudioId, ...(p.otherPieces ?? [])] } : {}),
               // AQU-2492 (review, round 2): a new piece stands for the stretch
               // of the piece it replaces, which its Redo takes away again.
+              // AQU-2541: `replaces` on every Save over a piece, so its Undo and
+              // Redo hold the two halves together (take-steps.ts, `together`).
+              ...(p.pieceOf ? { replaces: p.fromAudioId } : {}),
               ...(p.pieceOf && p.replacedStretch
-                ? { replaces: p.fromAudioId, stretches: { [audioId]: { ...p.replacedStretch, pieceOf: p.pieceOf } } }
+                ? { stretches: { [audioId]: { ...p.replacedStretch, pieceOf: p.pieceOf } } }
                 : {}),
-              // AQU-2541: the approvals it had, as the take.remove below notes them.
-              ...(p.pieceOf && p.approvedBy ? { replacesApprovedBy: [...p.approvedBy] } : {}),
             },
             { fileId: p.fileId },
           )
@@ -270,6 +271,8 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
           }
         }
       },
+      // AQU-2541: on each line saved over a piece, the two halves are undone
+      // and redone together or not at all (take-steps.ts, `together`).
       { alwaysGroup: over || args.placements.length > 1 || args.placements.some((p) => p.pieceOf) },
     )
   } catch (err) {

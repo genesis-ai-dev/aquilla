@@ -86,6 +86,10 @@ export interface CloudProjectSummary {
   archivedAt?: string | null
   /** Present on the single-project endpoint; used to show "archived by X" in Trash. */
   archivedBy?: { id: number; username: string } | null
+  /** When the project was created (ISO 8601). Returned by the single-project
+   *  endpoint; absent on the list endpoint / older servers, where the record
+   *  counts as brand new. */
+  createdAt?: string | null
   /** Active/inactive lifecycle state (migration 0033). Absent = assume active
    *  (older API versions that don't return the field). */
   isActive?: boolean
@@ -505,7 +509,7 @@ export function minimalProjectRecord(summary: CloudProjectSummary): ProjectRecor
     orgId: summary.orgId ?? null,
     sourceLanguage: "",
     targetLanguage: "",
-    createdAt: now,
+    createdAt: summary.createdAt ?? now,
     files: (summary.files ?? []).map((f) => ({
       id: f.id,
       name: f.name,

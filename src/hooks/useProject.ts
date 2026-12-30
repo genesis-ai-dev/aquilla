@@ -33,7 +33,7 @@ import { clearProjectTargetLanes, setProjectTargetLanes } from "@/lib/sync/proje
  * from it, and goes without one the copy no longer has (put back to its
  * default), rather than keeping a value from an earlier read.
  */
-const DEVICE_ONLY_KEYS = ["audioMediaStrategy", "syncSettings", "decaySettings"] as const
+const DEVICE_ONLY_KEYS = ["audioMediaStrategy", "syncSettings", "decaySettings", "defaultPromptNudgeDismissedAt"] as const
 
 /**
  * Overlay the DEVICE-LOCAL fields (the ones that live only on the IDB record,

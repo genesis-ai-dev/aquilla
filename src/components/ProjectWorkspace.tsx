@@ -23168,7 +23168,9 @@ export function ProjectWorkspace() {
                 {t("workspace.loadingLanguagesBanner")}
               </div>
             )}
-            {project && (
+            {/* Only once the settings have answered: until then a project that
+                has its instructions looks as if it had none. */}
+            {project && settingsFetched && (
               <SystemPromptNudge
                 project={project}
                 onProjectUpdated={handleProjectUpdated}

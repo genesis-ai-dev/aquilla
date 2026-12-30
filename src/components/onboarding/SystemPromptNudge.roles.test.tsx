@@ -1,10 +1,11 @@
 // AQU-2675: the "no translation instructions yet" banner shows only to people
 // who may change those instructions (the project-settings floor that Living
 // Memory → Instructions uses), not to every member.
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import { SystemPromptNudge } from "./SystemPromptNudge"
 import { ROLE } from "@/lib/frontier/roles"
+import { _resetDbForTesting, getProject } from "@/lib/store/project-index"
 import type { ProjectRecord } from "@/lib/parsers/types"
 
 const TWO_DAYS_AGO = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
@@ -42,5 +43,13 @@ describe("SystemPromptNudge audience (AQU-2675)", () => {
   it("shows the banner to someone who can edit the instructions", () => {
     renderNudge(ROLE.MAINTAINER)
     expect(screen.getByRole("button", { name: "Customize" })).toBeInTheDocument()
+  })
+
+  // A project opened from the server has no copy in this browser yet.
+  it("keeps a dismissal on a project this browser has no copy of", async () => {
+    await _resetDbForTesting()
+    renderNudge(ROLE.MAINTAINER)
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+    await waitFor(async () => expect((await getProject("p1"))?.defaultPromptNudgeDismissedAt).toBeTruthy())
   })
 })

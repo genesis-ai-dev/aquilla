@@ -2,7 +2,7 @@ import { Sparkles, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { projectTranslationInstructions } from "@/lib/instructions/project-instructions"
 import type { ProjectRecord } from "@/lib/parsers/types"
-import { patchProject } from "@/lib/store/project-index"
+import { patchProject, updateProject } from "@/lib/store/project-index"
 import { SETTINGS_EDIT_ROLE_FLOOR } from "@/hooks/useProjectSettings"
 import { useT } from "@/lib/i18n/I18nProvider"
 
@@ -47,11 +47,15 @@ export function SystemPromptNudge({ project, onProjectUpdated, onCustomize }: Sy
   if (!shouldShowSystemPromptNudge(project)) return null
 
   async function dismiss() {
-    const updated = await patchProject(project.id, (p) => ({
-      ...p,
-      defaultPromptNudgeDismissedAt: new Date().toISOString(),
-    }))
-    if (updated) onProjectUpdated(updated)
+    const defaultPromptNudgeDismissedAt = new Date().toISOString()
+    let updated = await patchProject(project.id, (p) => ({ ...p, defaultPromptNudgeDismissedAt }))
+    if (!updated) {
+      // A project opened from the server usually has no copy in this browser
+      // yet; start one, or the dismissal is lost.
+      updated = { ...project, defaultPromptNudgeDismissedAt }
+      await updateProject(updated)
+    }
+    onProjectUpdated(updated)
   }
 
   return (

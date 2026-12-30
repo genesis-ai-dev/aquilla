@@ -136,6 +136,27 @@ describe("DenoiseButton", () => {
     expect(notify).toHaveBeenCalledWith("f1")
   })
 
+  it("revert of a cleaned AI voice paints the original as that voice, in its own slot", async () => {
+    render(
+      <DenoiseButton
+        {...base}
+        selectedAudioId="dn-audio-c.webm"
+        selectedUrl="frontier-audio://dn-audio-c.webm"
+        referenceAudioId="audio-g.wav"
+        originalUrl="frontier-audio://audio-g.wav"
+        originalDurationMs={1500}
+        source={{ slot: "generatedVoice", voiceId: "v-ana" }}
+      />,
+    )
+    fireEvent.click(screen.getByText("Revert"))
+    await waitFor(() => expect(inject).toHaveBeenCalledTimes(1))
+    expect(inject).toHaveBeenCalledWith(
+      "f1", "c1",
+      expect.objectContaining({ audioId: "audio-g.wav", slot: "generatedVoice", voiceId: "v-ana" }),
+      expect.anything(),
+    )
+  })
+
   // AQU-2492 (review, Nov 9): going back to the original left no Undo step,
   // so ⌘Z after it undid something else.
   it("going back to the original is an Undo step: the cleaned take plays again", async () => {
@@ -201,6 +222,27 @@ describe("DenoiseButton", () => {
     expect(emitSelect).toHaveBeenCalledWith(expect.objectContaining({ audioId: "audio-t.webm", slot: "track-narrator" }))
     expect(inject).toHaveBeenCalledWith("f1", "c1", expect.objectContaining({ audioId: "audio-t.webm", slot: "track-narrator" }), expect.anything())
     expect(steps[0]).toMatchObject({ data: { cellId: "c1", slot: "track-narrator", before: "dn-audio-t.webm", after: "audio-t.webm" } })
+  })
+
+  it("a whole take's original is painted as it reads, with its trims and place", async () => {
+    const originalTake = {
+      audioId: "gen-a.wav", url: "frontier-audio://gen-a.wav", slot: "generatedVoice", mimeType: null, voiceId: "v1",
+      referenceAudioId: null, durationMs: 9000, trimStartMs: 3000, trimEndMs: 5000, targetOffsetMs: 200,
+    }
+    render(
+      <DenoiseButton
+        {...base}
+        selectedAudioId="dn-gen-a.wav"
+        selectedUrl="frontier-audio://dn-gen-a.wav"
+        referenceAudioId="gen-a.wav"
+        originalUrl="frontier-audio://gen-a.wav"
+        originalDurationMs={9000}
+        originalTake={originalTake as never}
+        source={{ slot: "generatedVoice", voiceId: "v1" }}
+      />,
+    )
+    fireEvent.click(screen.getByText("Revert"))
+    await waitFor(() => expect(inject).toHaveBeenCalledWith("f1", "c1", originalTake, expect.anything()))
   })
 
   it("a refused revert records nothing", async () => {

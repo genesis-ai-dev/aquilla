@@ -20,10 +20,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import {
   flushOutboxBatch,
   flushOutboxUntilSettled,
+  OUTBOX_BATCH_FLUSH_LOCK,
   releaseElevationHolds,
   subscribeStaleSiblings,
   subscribeAppliedEvents,
 } from "./outbox-flush"
+import { FakeLocks, FLUSH_LOCK } from "./offline-gate/harness"
 import { createFlushAppliedTracker } from "./flush-applied"
 import { createLiveApplier } from "./live-apply"
 import { CellStore } from "@/hooks/useActiveCellStore"
@@ -2246,5 +2248,97 @@ describe("OPS-44 elevation-required mint", () => {
     expect(result).toMatchObject({ accepted: 1 })
     expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).events.map((e: CqrsRawEvent) => e.id))
       .toEqual(["behind"])
+  })
+})
+
+describe("AQU-3033 cross-tab batch flush serialization", () => {
+  const originalLocks = Object.getOwnPropertyDescriptor(navigator, "locks")
+
+  beforeEach(async () => {
+    _eventSeq = 0
+    await resetIdb()
+  })
+
+  afterEach(() => {
+    if (originalLocks) {
+      Object.defineProperty(navigator, "locks", originalLocks)
+    } else {
+      Object.defineProperty(navigator, "locks", { value: undefined, configurable: true })
+    }
+  })
+
+  it("serializes against another tab holding OUTBOX_BATCH_FLUSH_LOCK so the same batch is not double-POSTed", async () => {
+    const locks = new FakeLocks()
+    Object.defineProperty(navigator, "locks", { value: locks, configurable: true })
+
+    await enqueueOutboxEvents([makeEvent("e1", "f1"), makeEvent("e2", "f1")])
+
+    // Simulate Tab A already inside OUTBOX_BATCH_FLUSH_LOCK posting [e1, e2].
+    let releaseTabA!: () => void
+    let tabAEntered!: () => void
+    const tabAReady = new Promise<void>((resolve) => { tabAEntered = resolve })
+    const tabAFlushing = locks.request(OUTBOX_BATCH_FLUSH_LOCK, { mode: "exclusive" }, async () => {
+      tabAEntered()
+      await new Promise<void>((resolve) => { releaseTabA = resolve })
+      // Tab A finishes its POST and removes the accepted records from shared IDB.
+      await removeOutboxEvents(["e1", "e2"])
+    })
+    await tabAReady
+
+    // Tab B calls inline flushOutboxBatch while Tab A holds the cross-tab batch lock.
+    const tabBFetch = vi.fn()
+    const tabBFlush = flushOutboxBatch({
+      getTokenForFile: TOKEN_FN,
+      fetchImpl: tabBFetch as unknown as typeof fetch,
+    })
+
+    // Tab B must wait behind Tab A rather than peeking and POSTing in parallel.
+    await Promise.resolve()
+    expect(tabBFetch).not.toHaveBeenCalled()
+
+    releaseTabA()
+    await tabAFlushing
+    const result = await tabBFlush
+
+    // Once Tab A releases the lock, Tab B peeks an empty outbox and POSTs nothing.
+    expect(result).toMatchObject({ posted: 0, accepted: 0, networkError: false })
+    expect(tabBFetch).not.toHaveBeenCalled()
+  })
+
+  it("does not deadlock when called inside useOutboxFlusher's leader lock and falls back if Web Locks rejects", async () => {
+    const locks = new FakeLocks()
+    Object.defineProperty(navigator, "locks", { value: locks, configurable: true })
+
+    await enqueueOutboxEvent(makeEvent("e1", "f1"))
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({ accepted: [{ id: "e1" }], rejected: [] }),
+    )
+
+    // Holding the long-lived leader lock must not block OUTBOX_BATCH_FLUSH_LOCK.
+    const leaderResult = await locks.request(FLUSH_LOCK, { mode: "exclusive" }, () =>
+      flushOutboxBatch({
+        getTokenForFile: TOKEN_FN,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      }),
+    )
+    expect(leaderResult).toMatchObject({ posted: 1, accepted: 1 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // If the Web Locks API rejects before entering the callback (e.g. SecurityError),
+    // fall back to running unlocked instead of dropping the flush.
+    Object.defineProperty(navigator, "locks", {
+      value: {
+        request: () => Promise.reject(new DOMException("SecurityError", "SecurityError")),
+      },
+      configurable: true,
+    })
+    await enqueueOutboxEvent(makeEvent("e2", "f1"))
+    fetchMock.mockResolvedValueOnce(jsonResponse({ accepted: [{ id: "e2" }], rejected: [] }))
+    const fallbackResult = await flushOutboxBatch({
+      getTokenForFile: TOKEN_FN,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    })
+    expect(fallbackResult).toMatchObject({ posted: 1, accepted: 1 })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })

@@ -362,19 +362,38 @@ export const TABLE_START_ROWS = 10
 
 /**
  * Guess the row a sheet's table starts at (0 = the first), for a sheet with a
- * title above its column names. Only a guess: the mapping screen lets a person
- * change it. In order: the first row holding two column names we know; the
- * first row, when it holds one; the first row with more than one column, when
- * everything above it has a single one.
+ * title above its column names. Rows above the guess are not imported, so it
+ * moves off the first row only on good evidence; the mapping screen lets a
+ * person change it. In order:
+ *  - the first row, when it names one of several columns;
+ *  - the first row holding two names we know, under emptier rows;
+ *  - the first row, when it is a column name by itself;
+ *  - the first row with several cells filled, when most rows after it have too.
  */
 export function guessTableStart(rows: string[][]): number {
   const known = new Set(Object.values(COLUMN_NAMES).flat())
-  const top = rows.slice(0, TABLE_START_ROWS)
+  const filled = (row: string[]) => row.filter((cell) => cell.trim() !== "").length
   const namesIn = (row: string[]) => row.filter((cell) => known.has(cell.trim().toLowerCase())).length
+  const mostRowsAfter = (index: number, hasColumns: (row: string[]) => boolean) => {
+    const after = rows.slice(index + 1).filter((row) => filled(row) > 0)
+    return after.filter(hasColumns).length * 2 > after.length
+  }
+  const top = rows.slice(0, TABLE_START_ROWS)
+  if (top.length === 0) return 0
+  const firstIsName = namesIn(top[0]) > 0
+  if (firstIsName && filled(top[0]) > 1) return 0
+
   const named = top.findIndex((row) => namesIn(row) >= 2)
-  if (named !== -1) return named
-  if (top.length > 0 && top[0].length > 1 && namesIn(top[0]) > 0) return 0
-  return Math.max(0, top.findIndex((row) => row.length > 1))
+  if (
+    named > 0 &&
+    top.slice(0, named).every((row) => filled(row) < filled(top[named])) &&
+    // By width, not filled cells: nobody may have translated a line yet.
+    (!firstIsName || mostRowsAfter(named, (row) => row.length > 1))
+  ) return named
+  if (firstIsName) return 0
+
+  const several = top.findIndex((row) => filled(row) > 1)
+  return several > 0 && mostRowsAfter(several, (row) => filled(row) > 1) ? several : 0
 }
 
 /**

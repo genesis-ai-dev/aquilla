@@ -9,10 +9,42 @@ import {
   parseCsvToSheet,
   parseXlsxToSheets,
   applyColumnMapping,
+  guessTableStart,
   mappedRowsToStrings,
   matchPairedRowsToSourceCells,
   splitCastName,
 } from "./spreadsheet"
+
+// ─── Where the table starts ──────────────────────────────────────────────────
+
+describe("guessTableStart", () => {
+  const start = (csv: string) => guessTableStart(csv.split("\n").map((line) => line.split(",")))
+
+  it.each([
+    ["a title above the names", "Chapter one\nref,source,target\nGEN 1:1,Hello,Bonjour", 1],
+    ["a title and a blank line", "Chapter one\n\nref,source,target\nGEN 1:1,Hello,Bonjour", 2],
+    ["a title padded to the table's width", "Chapter one,,\nref,source,target\nGEN 1:1,Hello,Bonjour", 1],
+    ["a table nobody has translated yet", "Chapter one\nsource,target\nHello,\nBye,", 1],
+    ["a title that is itself a column name", "Translation\nsource,target\nHello,Bonjour\nBye,Salut", 1],
+    ["names we do not know, over full rows", "Chapter one\nTexte,Traduction\nHello,Bonjour\nBye,Salut", 1],
+  ])("finds the table under %s", (_what, csv, row) => {
+    expect(start(csv)).toBe(row)
+  })
+
+  // Starting too low drops lines without a word, so a doubtful sheet starts at
+  // its first row.
+  it.each([
+    ["one column with a stray second cell", "Source\nHello\nWorld,check this\nBye"],
+    ["one column without a name and a stray second cell", "Hello\nWorld,check this\nBye\nAgain"],
+    ["one column with a line of two known words", "Source\nHello\nstart,end\nBye\nAgain"],
+    ["one column padded with empty cells", "Hello,\nWorld,check this\nBye,\nAgain,"],
+    ["a word list whose words are column names", "hello,hola\nstart,end\nbye,salut"],
+    ["a first row holding one known name", "source,notes\nstart,end\nbye,salut"],
+    ["an empty sheet", ""],
+  ])("starts at the first row: %s", (_what, csv) => {
+    expect(start(csv)).toBe(0)
+  })
+})
 
 // ─── AQU-439: splitCastName ──────────────────────────────────────────────────
 

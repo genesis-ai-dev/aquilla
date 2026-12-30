@@ -3,6 +3,7 @@
 
 import { GENERATED_VOICE_SLOT, RECORDING_SLOT } from "@/lib/timeline/track-slots"
 import type { GainPoint } from "@/lib/audio/volume-line"
+import { inTakeOrder, isCardTake } from "./piece-order"
 
 export interface AudioAttachmentOut {
   audioId: string
@@ -127,6 +128,9 @@ export interface AudioAttachmentOut {
    *  them, false when a transcription or an AI cleanup wrote them, absent when
    *  unknown (written before migration 0217). */
   transcriptByPerson?: boolean
+  /** AQU-2266: a LangQuest card's place in its version — the smaller plays
+   *  first (piece-order.ts). Absent on every other take. */
+  cardTs?: number
 }
 
 /** AQU-1767: the piece group a take belongs to — its root's id. */
@@ -152,6 +156,9 @@ export function selectedPieceIds(
           slot?: string
           trimStartMs?: number | null
           isDeleted?: boolean
+          url?: string
+          referenceAudioId?: string | null
+          cardTs?: number
         }
       >
     | undefined,
@@ -165,7 +172,23 @@ export function selectedPieceIds(
     .filter(([id, a]) => !a.isDeleted && a.slot === picked.slot && pieceGroupOf(a, id) === group)
     .map(([id]) => id)
   if (!ids.includes(selectedId)) ids.push(selectedId)
-  return ids.sort((x, y) => (attachments[x]?.trimStartMs ?? 0) - (attachments[y]?.trimStartMs ?? 0))
+  // AQU-2266: a LangQuest version's cards in card order (piece-order.ts).
+  return inTakeOrder(ids.map((id) => [id, attachments[id]] as const)).map(([id]) => id)
+}
+
+/**
+ * AQU-2266: the pieces of `audioId`'s take that share its clock, in clip
+ * order. For a take someone cut, all of them; for a LangQuest version, whose
+ * cards are separate recordings, this card alone (or the parts it was cut
+ * into). Whatever measures one piece against another asks this.
+ */
+export function recordingPieceIds(
+  attachments: Parameters<typeof selectedPieceIds>[0],
+  audioId: string | null | undefined,
+): string[] {
+  const ids = selectedPieceIds(attachments, audioId)
+  if (!audioId || !attachments || !isCardTake(ids.map((id) => [id, attachments[id]] as const))) return ids
+  return ids.filter((id) => attachments[id]?.url === attachments[audioId]?.url)
 }
 
 /**
@@ -187,14 +210,17 @@ export function pieceTrimLimitsMs(
           trimStartMs?: number | null
           trimEndMs?: number | null
           isDeleted?: boolean
+          url?: string
+          referenceAudioId?: string | null
+          cardTs?: number
         }
       >
     | undefined,
   audioId: string,
 ): { minStartMs: number | null; maxEndMs: number | null } {
-  const ids = selectedPieceIds(attachments, audioId)
-  const i = ids.indexOf(audioId)
   const self = attachments?.[audioId]
+  const ids = recordingPieceIds(attachments, audioId)
+  const i = ids.indexOf(audioId)
   if (!attachments || !self || i < 0) return { minStartMs: null, maxEndMs: null }
   const prev = i > 0 ? attachments[ids[i - 1]] : undefined
   const next = i < ids.length - 1 ? attachments[ids[i + 1]] : undefined

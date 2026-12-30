@@ -861,6 +861,7 @@ import {
   useVisibleCellIds as useEditorViewportVisibleCellIds,
   useTrackedCellRef as useEditorViewportTrackedCellRef,
 } from "@/hooks/useEditorViewportStore"
+import { inTakeOrder } from "@/lib/sync/piece-order"
 import { LocalizedError } from "@/lib/errors/localized-error"
 import { errorText } from "@/lib/errors/user-error"
 
@@ -17043,10 +17044,8 @@ export function ProjectWorkspace() {
         const { denoiseSplitTake, denoiseTake } = await import("@/lib/audio/denoise-take")
         const atts = cur.owner.cell.attachments ?? {}
         const group = cur.att.pieceOf ?? audioId
-        const pieces = Object.entries(atts)
-          .filter(([id, a]) => !a.isDeleted && (a.pieceOf ?? id) === group)
+        const pieces = inTakeOrder(Object.entries(atts).filter(([id, a]) => !a.isDeleted && (a.pieceOf ?? id) === group))
           .map(([id, a]) => attachmentOutFrom(id, a, a.slot ?? "recording"))
-          .sort((a, b) => (a.trimStartMs ?? 0) - (b.trimStartMs ?? 0))
         const lane = activeLane ? { targetLang: activeLane } : {}
         const selectedBefore = audioId
         // Item 30: a version the Station made — its History row names it.

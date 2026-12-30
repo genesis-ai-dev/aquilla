@@ -115,7 +115,8 @@ const cell = {
 } as unknown as CellData
 
 const take = (id: string, over: Record<string, unknown> = {}) => ({
-  audioId: id, url: `frontier-audio://${id}`, slot: "recording", label: null, mimeType: "audio/wav",
+  // A cut leaves its pieces in the one recording.
+  audioId: id, url: `frontier-audio://${over.pieceOf ?? id}`, slot: "recording", label: null, mimeType: "audio/wav",
   voiceId: null, referenceAudioId: null, durationMs: 3600, trimStartMs: null, trimEndMs: null, ...over,
 })
 

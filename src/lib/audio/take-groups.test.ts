@@ -32,6 +32,16 @@ describe("groupTakesByTrack", () => {
   })
 })
 
+// AQU-2266: with no place stated (an older server) the listed order is all
+// there is, and Join stores what this lists.
+it("a LangQuest version's cards stay in the order they are listed, not by id", () => {
+  const cards = ["lq-c1-t-zz", "lq-c1-t-mm", "lq-c1-t-aa"].map((id, i) => att(id, "recording", i > 0 ? { pieceOf: "lq-c1-t-zz" } : {}))
+  const all = [att("audio-c1-b.wav", "recording"), ...cards, att("audio-c1-a.wav", "recording")]
+  const [{ takes }] = groupTakesByTrack(Object.fromEntries(all.map((a) => [a.audioId, a])), "f1", tracks)
+  expect(takes.map((a) => a.audioId)).toEqual(["audio-c1-a.wav", "audio-c1-b.wav", ...cards.map((a) => a.audioId)])
+  expect(piecesOf(takes, "lq-c1-t-zz")).toEqual(cards)
+})
+
 describe("which take plays", () => {
   const group = groupTakesByTrack({
     "audio-c1-rec.wav": att("audio-c1-rec.wav", "recording"),

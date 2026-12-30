@@ -5,7 +5,6 @@ import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
 // selectedAudioId change. Also exposes currentTime/seek and lazy peak
 // decoding so that waveform UI and the play button can share one controller.
 
-import { isOnline } from "@/lib/offline/connectivity"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
@@ -25,7 +24,6 @@ import {
   notifyActiveAudioChanged,
   otherCopyOf,
   playingElsewhere,
-  subscribeActiveAudio,
 } from "@/lib/audio/audio-coordinator"
 import {
   isMixed, mixElement, mixerVolume, mixerWakeWait, mixIfAwake, onMixerVolume, playUnmixed, setPlayerMuted, setPlayerVolume, wakeMixer,
@@ -34,6 +32,10 @@ import {
 import { takeLevelsOf, type LevelledTake } from "@/lib/audio/take-level"
 import { getOutputContext } from "@/lib/audio/output-context"
 import { micIsHeld } from "@/lib/audio/mic-hold"
+import { isRemoteMediaUrl, mediaUnreachable } from "@/lib/audio/media-reach"
+import { selectedTakeParts } from "@/lib/audio/take-parts"
+import { useMirroredPlayback } from "./useMirroredPlayback"
+import { useTakePartsAudio } from "./useTakePartsAudio"
 import type { CodexCell } from "@/lib/codex-editor/types"
 import type { ProjectRecord } from "@/lib/parsers/types"
 
@@ -149,21 +151,6 @@ export const SEEK_END_GUARD_SEC = 0.05
  *  "error" it is not retryable, so UI must not offer a retry affordance. */
 export type PeaksState = "idle" | "loading" | "ready" | "error" | "missing" | "offline"
 
-/** External http(s) clip attached by URL (timeline media layer) — streamed
- *  straight from its source, never copied into R2. Playback uses the media
- *  element directly (no CORS needed); byte-level features (peaks,
- *  transcription) fetch the bytes and need the host to allow CORS. */
-const isRemoteMediaUrl = (url: string): boolean =>
-  url.startsWith("https://") || url.startsWith("http://")
-
-/** True only when we KNOW media can't be fetched: no network interface, or
- *  the desktop probe says the backend is down. Unknown (web, first probe
- *  pending) is not unreachable — the fetch gets its chance. */
-async function mediaUnreachable(): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return true
-  return (await isOnline()) === false
-}
-
 export interface UseCellAudioResult {
   /** "cloud" = server pointer exists but bytes not yet fetched. */
   state: "idle" | "cloud" | "loading" | "ready" | "error"
@@ -206,7 +193,31 @@ export interface UseCellAudioOptions {
   timeKey?: (t: number) => unknown
 }
 
+/** No take: what the player of one recording is handed for a take that is
+ *  several (its hooks still run, and do nothing). */
+const NO_TAKE = {} as CodexCell
+
+/**
+ * The player of a line's take. A take in one recording, cut or not, plays from
+ * that recording; one whose pieces are separate recordings (AQU-2266: a
+ * LangQuest version's cards) plays them one after another as one take, on the
+ * take's own clock.
+ */
 export function useCellAudio(
+  project: ProjectRecord,
+  cell: CodexCell,
+  fileId: string,
+  opts: UseCellAudioOptions = {},
+): UseCellAudioResult {
+  const attachments = cell.metadata?.attachments
+  const selectedAudioId = cell.metadata?.selectedAudioId
+  const parts = useMemo(() => selectedTakeParts(attachments, selectedAudioId), [attachments, selectedAudioId])
+  const recording = useRecordingAudio(project, parts ? NO_TAKE : cell, fileId, opts)
+  const inParts = useTakePartsAudio(project, parts, attachments, fileId, opts)
+  return parts ? inParts : recording
+}
+
+function useRecordingAudio(
   project: ProjectRecord,
   cell: CodexCell,
   fileId: string,
@@ -1074,45 +1085,7 @@ export function useCellAudio(
   pauseRef.current = pause
   seekRef.current = seek
 
-  // ── One take, one playback ──────────────────────────────────────────────
-  // While another copy of this take is the one last played (the Audio view
-  // card above the Recording tab, the recorder over either), this copy shows
-  // that playback as its own — playing or paused, at that copy's position —
-  // and its button, play and scrub all go there (see play, pause, seek).
-  const [mirrored, setMirrored] = useState<ActiveAudioController | null>(null)
-  const [mirrorPlaying, setMirrorPlaying] = useState(false)
-  const [mirrorTime, setMirrorTimeState] = useState(0)
-  const lastMirrorKeyRef = useRef<{ key: unknown } | null>(null)
-  const setMirrorTime = useCallback((t: number, perFrame = false) => {
-    const keyOf = timeKeyRef.current
-    if (keyOf) {
-      const key = keyOf(t)
-      if (perFrame && lastMirrorKeyRef.current && Object.is(lastMirrorKeyRef.current.key, key)) return
-      lastMirrorKeyRef.current = { key }
-    }
-    setMirrorTimeState(t)
-  }, [])
-  useEffect(() => {
-    const self = coordinatorControllerRef.current
-    if (!self) return
-    const check = () => {
-      const other = otherCopyOf(self, copyKeyRef.current())
-      setMirrored(other)
-      setMirrorPlaying(Boolean(other?.isPlaying()))
-      if (other?.currentTime) setMirrorTime(other.currentTime())
-    }
-    check()
-    return subscribeActiveAudio(check)
-  }, [clipKey, setMirrorTime])
-  useEffect(() => {
-    if (!mirrorPlaying || !mirrored?.currentTime) return
-    let frame = requestAnimationFrame(function follow() {
-      // Stale once the coordinator has moved on; the check above clears it.
-      if (getActiveAudio() === mirrored) setMirrorTime(mirrored.currentTime?.() ?? 0, true)
-      frame = requestAnimationFrame(follow)
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [mirrored, mirrorPlaying, setMirrorTime])
+  const { mirrored, mirrorPlaying, mirrorTime } = useMirroredPlayback(coordinatorControllerRef, copyKeyRef, clipKey, timeKeyRef)
   const mirroring = mirrored != null
 
   // The element (or the decode) reports the real length, but a waveform

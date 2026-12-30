@@ -44,7 +44,7 @@ import {
   tickProgrammeFilm,
   updateQueueCells,
   useIsQueueCurrentCell,
-  useQueueCellPlayhead,
+  useQueueWordTime,
   useQueueCurrentCellId,
   type PlayContext,
 } from "./play-queue"
@@ -1219,7 +1219,7 @@ describe("the lines table over the film's tail", () => {
     linkFilm(12, cells)
     const shownPlaying = renderHook(() => useIsQueueCurrentCell("b2"))
     const currentLine = renderHook(() => useQueueCurrentCellId())
-    const wordClock = renderHook(() => useQueueCellPlayhead("b2"))
+    const wordClock = renderHook(() => useQueueWordTime(cells.find((c) => c.id === "b2")))
 
     await act(async () => {
       startQueue(ctxFor(cells), 0)

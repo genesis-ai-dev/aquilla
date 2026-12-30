@@ -17,6 +17,7 @@ import { checkExportLength, exportFormatOf, prepareExportFormat, type ExportForm
 import { resolveTargetPieces } from "@/lib/audio/track-audio"
 import { hasTiming } from "@/lib/timeline/derive"
 import { GENERATED_VOICE_SLOT, RECORDING_SLOT, isDefaultTrackSlot } from "@/lib/timeline/track-slots"
+import { takeOrderKnown } from "@/lib/sync/piece-order"
 import { isTakeValidated } from "@/lib/sync/cell-audio-read-types"
 import { buildAsHeardList, splitAsHeardList, type AsHeardArgs, type AsHeardLine, type AsHeardList } from "./list"
 import { throwIfAborted, type AsHeardIo, type SkippedClip } from "./render"
@@ -113,11 +114,13 @@ export async function measureTakes(
   // place whatever its length, so it is never fetched to be measured (a
   // Bible book's thousand verses were downloaded only to be left out).
   const cellOf = new Map(args.cells.map((c) => [c.id, c]))
+  const unordered = withoutUnorderedTakes(args)
+  args = { ...args, cells: unordered.cells }
   const unmeasured = buildAsHeardList({ ...args, timing: "source" }).unmeasured.filter((u) => {
     const cell = cellOf.get(u.cellId)
     return !(args.timing === "source" && cell && !hasTiming(cell))
   })
-  if (unmeasured.length === 0) return { cells: [...args.cells], unreadable: [] }
+  if (unmeasured.length === 0) return { cells: [...args.cells], unreadable: unordered.unreadable }
   const byCell = new Map<string, string[]>()
   for (const u of unmeasured) byCell.set(u.cellId, [...(byCell.get(u.cellId) ?? []), u.audioId])
   type Unread = { reason: string; undecodable?: true }
@@ -146,7 +149,7 @@ export async function measureTakes(
     }
     return length
   }
-  const unreadable: MeasuredUnread[] = []
+  const unreadable: MeasuredUnread[] = unordered.unreadable
   const cells: CellData[] = []
   const slotOf = new Map(unmeasured.map((u) => [`${u.cellId}\u0000${u.audioId}`, u.slot]))
   for (const cell of args.cells) {
@@ -172,6 +175,26 @@ export async function measureTakes(
     }
     cells.push(withoutFailedTakes({ ...cell, attachments }, failedSlots))
   }
+  return { cells, unreadable }
+}
+
+/**
+ * AQU-2266: a LangQuest version whose cards' order nobody knows (an older
+ * server does not say where a replaced card plays) is reported and left
+ * silent, as a take that cannot be read is: never written in a wrong order.
+ */
+function withoutUnorderedTakes(args: Pick<AsHeardArgs, "cells" | "tracks">): { cells: CellData[]; unreadable: MeasuredUnread[] } {
+  const unreadable: MeasuredUnread[] = []
+  const cells = args.cells.map((cell) => {
+    const slots = new Set<string>()
+    for (const { slot } of args.tracks) {
+      const pieces = resolveTargetPieces({ ...cell, hidden: false } as CellData, isDefaultTrackSlot(slot) ? undefined : slot)
+      if (takeOrderKnown(pieces.map((p) => [p.audioId, cell.attachments?.[p.audioId]] as const))) continue
+      slots.add(slot)
+      unreadable.push({ cellId: cell.id, audioId: pieces[0].audioId, reason: "the order of its cards is not known yet", slot })
+    }
+    return withoutFailedTakes(cell, slots)
+  })
   return { cells, unreadable }
 }
 

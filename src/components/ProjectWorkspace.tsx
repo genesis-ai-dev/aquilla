@@ -133,7 +133,7 @@ import { bookGenre } from "@/lib/scripture/book-genres"
 import { useOrgSettings } from "@/hooks/useOrgSettings"
 import { effectiveRepetitionPropagation, resolveProjectPolicy } from "@/lib/sync/project-org-policy"
 import { useActiveOrg } from "@/context/OrgContext"
-import { resolveEditorFileId } from "@/lib/navigation/editor-file-restore"
+import { resolveEditorFileId, routeFileStanding } from "@/lib/navigation/editor-file-restore"
 import { resolveOverlayFileId } from "@/lib/navigation/overlay-file-restore"
 import {
   ALL_ORGS_PARAM,
@@ -1248,6 +1248,7 @@ export function ProjectWorkspace() {
     roleLevel: serverRoleLevel,
     settingsFetched,
     provisional: projectProvisional,
+    fileListRead,
   } = useProject(projectId!)
   // AQU-1083: the effective policy for this project — its own answer, else its
   // org's, else count them. Both legs come from the settings hook, which is
@@ -1579,6 +1580,7 @@ export function ProjectWorkspace() {
   }, [hydratedProject, optimisticRenames.size])
 
   const fileIds = useMemo(() => projectFiles.map((f) => f.id), [projectFiles])
+  const hydratedFileIds = useMemo(() => (hydratedProject?.files ?? []).map((f) => f.id), [hydratedProject?.files])
   useEffect(() => {
     if (!selectedFileId || fileIds.length === 0 || fileIds.includes(selectedFileId)) return
     setSelectedFileId(null)
@@ -1669,6 +1671,9 @@ export function ProjectWorkspace() {
     // had when the session began. Choosing a file from it, or leaving one it
     // does not list, waits for this project's own read.
     if (projectProvisional) return
+    // Moving straight to another project keeps this page mounted, with the
+    // last project's record on it until the new one is read.
+    if (project.id !== projectId) return
 
     // The in-project overlay surfaces (/comments, /terminology, /agent,
     // /memory[/:section]) deliberately carry no file in the URL — don't treat
@@ -1710,10 +1715,15 @@ export function ProjectWorkspace() {
     // A file is already in the URL: leave it unless the project genuinely
     // doesn't have it (and it isn't a still-pending optimistic import).
     if (routeFileId) {
-      const known =
-        fileIds.includes(routeFileId) ||
-        optimisticFileIdsRef.current.has(routeFileId)
-      if (known) {
+      const standing = routeFileStanding({
+        projectId,
+        fileId: routeFileId,
+        shownFileIds: [...fileIds, ...optimisticFileIdsRef.current],
+        recordFileIds: hydratedFileIds,
+        read: fileListRead,
+      })
+      if (standing === "wait") return
+      if (standing === "open") {
         openedFileIdRef.current = routeFileId
         pendingNavRef.current = null
         return
@@ -1789,6 +1799,8 @@ export function ProjectWorkspace() {
     // `fileIds` is derived from `projectFiles`, so it already tracks the file
     // list settling; the effect body no longer reads `projectFiles` itself.
     fileIds,
+    hydratedFileIds,
+    fileListRead,
     workspaceTabs.tabs,
     redirectTo,
     projectProvisional,

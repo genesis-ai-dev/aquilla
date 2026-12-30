@@ -102,6 +102,11 @@ export interface UseProjectOptions {
   enabled?: boolean
 }
 
+export interface ProjectFileListRead {
+  projectId: string
+  fileIds: readonly string[]
+}
+
 export function useProject(projectId: string, options?: UseProjectOptions) {
   const enabled = options?.enabled ?? true
   // AQU-1325: fall back to the record a previous resolve of this project
@@ -119,6 +124,11 @@ export function useProject(projectId: string, options?: UseProjectOptions) {
   const initialProject = initial.project
   const [project, setProject] = useState<ProjectRecord | null>(initialProject)
   const [provisional, setProvisional] = useState(initial.listed != null)
+  // The file list this mount's own last read brought back, and for which
+  // project. Null until one lands: what is painted before that (a directory
+  // record, an earlier resolve, the project the page was on before) can be
+  // missing files.
+  const [fileListRead, setFileListRead] = useState<ProjectFileListRead | null>(null)
   const [status, setStatus] = useState<ProjectLoadStatus>(initialProject ? "ready" : "loading")
   // AQU-334: the caller's role as returned by THIS load's GET /:projectId (or
   // its list-endpoint fallback) — always populated together with `project` on
@@ -191,8 +201,8 @@ export function useProject(projectId: string, options?: UseProjectOptions) {
       const result = await resolveProjectForRead(projectId, session.jwt, { shareWithSiblings })
       if (cancelled) return
       setOfflineCopyPending(result.offlineCopyPending === true)
-      setProvisional(false)
       if (!result.ok) {
+        setProvisional(false)
         if (result.reason === "unauthenticated") {
           void notifySessionExpiredIfCurrent(session.jwt)
         }
@@ -217,7 +227,11 @@ export function useProject(projectId: string, options?: UseProjectOptions) {
       const hydrated = await overlayDeviceLocalSettings(minimalProjectRecord(result.project))
       if (cancelled) return
       rememberResolvedProject(hydrated)
+      // Together with the record: a render between the two would take the
+      // directory's file list for the project's own.
+      setProvisional(false)
       setProject(hydrated)
+      setFileListRead({ projectId, fileIds: hydrated.files.map((f) => f.id) })
       setRoleLevel(result.project.role.level)
       setPm(result.project.pm ?? null)
       setStatus("ready")
@@ -383,6 +397,9 @@ export function useProject(projectId: string, options?: UseProjectOptions) {
      *  on it — its file list and role are as old as the session, and the org
      *  floors the single-project read carries are absent. */
     provisional,
+    /** The file list from this mount's own last read (null before one lands).
+     *  The only evidence that a project does not have a file. */
+    fileListRead,
     /** True when the project is not accessible (403/404). Use `status === "unreachable"`
      *  to distinguish server-down from a genuinely missing/forbidden project. */
     isError: status === "not-found" || status === "forbidden",

@@ -67,6 +67,14 @@
       "reason": "The flagged copy (2.2.0) is reached only through @livestore/peer-deps, a convenience package that exists to satisfy peer dependencies; no source file imports it. The OpenTelemetry code livestore actually loads resolves @opentelemetry/core 2.11.0, which the audit does not flag.",
       "addedOn": "2026-11-13",
       "reviewBy": "2026-12-13"
+    },
+    {
+      "ghsa": "RUSTSEC-2026-0592",
+      "module": "url",
+      "severity": "unrated",
+      "reason": "RUSTSEC-2026-0592 is a stack overflow in Url::origin() on nested blob: URLs (url 2.5.8). The desktop app (src-tauri) never calls Url::origin(): the only call sites in src/auth.rs use Url::parse(), url.scheme(), url.host_str(), url.path(), url.port(), url.username(), url.password(), url.fragment(), url.query(), and url::form_urlencoded::parse(). The vulnerable code path is not reachable. Dependency path: url is a direct dependency in src-tauri/Cargo.toml (url = \"2\") and also a transitive dependency through reqwest, tauri, and other crates. Fixed in url >=2.5.9; upgrade when cargo is available in the build environment.",
+      "addedOn": "2026-12-30",
+      "reviewBy": "2027-01-30"
     }
   ]
 }

@@ -8871,6 +8871,7 @@ export const bn: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "এর জন্য অবদানকারী বা তার উপরের ভূমিকা দরকার।",
   "terminology.livingMemory.projectLeadRequiredTooltip": "এর জন্য প্রকল্প প্রধান বা তার উপরের ভূমিকা দরকার।",
   "terminology.livingMemory.loadingCountAria": "সংখ্যা লোড হচ্ছে",
+  "terminology.livingMemory.laneSwitchesEditor": "এডিটরেও বদলায়।",
   "terminology.livingMemory.validatedCount": {"forms":{"one":"{count}টি যাচাইকৃত","other":"{count}টি যাচাইকৃত"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "পরিভাষা পৃষ্ঠায় যান",
   "terminology.livingMemory.loadErrorPrefix": "পুরো প্রকল্প স্মৃতি লোড হয়নি: {message}",

@@ -8826,6 +8826,7 @@ export const th: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "ต้องมีบทบาทผู้มีส่วนร่วมขึ้นไป",
   "terminology.livingMemory.projectLeadRequiredTooltip": "ต้องมีบทบาทหัวหน้าโปรเจกต์ขึ้นไป",
   "terminology.livingMemory.loadingCountAria": "กำลังโหลดจำนวน",
+  "terminology.livingMemory.laneSwitchesEditor": "สลับตัวแก้ไขด้วย",
   "terminology.livingMemory.validatedCount": {"forms":{"other":"รับรองแล้ว {count} รายการ"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "ไปยังหน้าคำศัพท์",
   "terminology.livingMemory.loadErrorPrefix": "ไม่สามารถโหลดความทรงจำโปรเจกต์ทั้งหมดได้: {message}",

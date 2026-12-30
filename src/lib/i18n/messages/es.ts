@@ -8825,6 +8825,7 @@ export const es: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "Esto requiere el rol de Colaborador o superior.",
   "terminology.livingMemory.projectLeadRequiredTooltip": "Esto requiere el rol de Líder de proyecto o superior.",
   "terminology.livingMemory.loadingCountAria": "Cargando recuento",
+  "terminology.livingMemory.laneSwitchesEditor": "También cambia el editor.",
   "terminology.livingMemory.validatedCount": {"forms":{"one":"{count} validada","many":"{count} validadas","other":"{count} validadas"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "Ir a la página de terminología",
   "terminology.livingMemory.loadErrorPrefix": "No se pudo cargar la memoria completa del proyecto: {message}",

@@ -8899,6 +8899,7 @@ export const zh_Hant: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "需要貢獻者以上的角色。",
   "terminology.livingMemory.projectLeadRequiredTooltip": "需要專案負責人以上的角色。",
   "terminology.livingMemory.loadingCountAria": "正在載入數量",
+  "terminology.livingMemory.laneSwitchesEditor": "也會切換編輯器。",
   "terminology.livingMemory.validatedCount": {"forms":{"other":"已驗證 {count} 個"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "前往術語頁面",
   "terminology.livingMemory.loadErrorPrefix": "無法載入完整的專案記憶：{message}",

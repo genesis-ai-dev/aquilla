@@ -192,10 +192,10 @@ describe("BookHealthSpine", () => {
     expect(rec).toHaveAccessibleName("Cell 1: recorded, not validated yet; no text yet")
     // AQU-2260 third pass: no hover title on a tick; its name is for screen readers.
     expect(rec).not.toHaveAttribute("title")
-    expect(recOk).toHaveAccessibleName("Cell 2: recording approved; no text yet")
+    expect(recOk).toHaveAccessibleName("Cell 2: recording validated; no text yet")
     expect(typed).toHaveAccessibleName("Cell 3: translated, not validated yet; not recorded yet")
     expect(textOk).toHaveAccessibleName("Cell 4: text validated; recorded, not validated yet")
-    expect(done).toHaveAccessibleName("Cell 5: text validated; recording approved")
+    expect(done).toHaveAccessibleName("Cell 5: text validated; recording validated")
     // The colours are today's: the label is the only change.
     expect(rec.style.backgroundColor).toBe("var(--progress-text-translated)")
     expect(done.style.backgroundColor).toBe("var(--progress-text-validated)")

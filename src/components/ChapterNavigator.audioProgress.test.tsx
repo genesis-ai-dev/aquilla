@@ -72,14 +72,14 @@ describe("progressViewFor (AQU-2110)", () => {
 })
 
 describe("MilestoneNavigator audio figures (AQU-2110)", () => {
-  it("reads an audio-only chapter as 100% recorded and 100% audio validated, in the audio tones, with no text figures", () => {
+  it("reads an audio-only chapter as 100% recorded and 100% of audio validated, in the audio tones, with no text figures", () => {
     render(<MilestoneNavigator items={audioOnly} activeKey="scripture:GEN:1" onSelect={() => {}} />)
     openPicker()
 
     // The figure that used to stay at 0% validated.
-    expect(screen.getByText("100% audio validated")).toHaveClass("sr-only")
+    expect(screen.getByText("100% of audio validated")).toHaveClass("sr-only")
     expect(screen.getByText("100% recorded")).toHaveClass("sr-only")
-    expect(screen.getByText("0% audio validated")).toHaveClass("sr-only")
+    expect(screen.getByText("0% of audio validated")).toHaveClass("sr-only")
     expect(screen.getByText("0% recorded")).toHaveClass("sr-only")
 
     // No text pair for a file whose text figures can never move.
@@ -90,7 +90,7 @@ describe("MilestoneNavigator audio figures (AQU-2110)", () => {
     // Light magenta = recorded, dark magenta = audio validated; never the text blues.
     for (const [wording, fill] of [
       ["100% recorded", PROGRESS_BG.audioRecorded],
-      ["100% audio validated", PROGRESS_BG.audioValidated],
+      ["100% of audio validated", PROGRESS_BG.audioValidated],
     ]) {
       const line = screen.getByText(wording).closest("[title]")!
       expect(line.querySelector("[data-progress-swatch]")!.className, wording).toContain(fill)
@@ -98,8 +98,8 @@ describe("MilestoneNavigator audio figures (AQU-2110)", () => {
     }
 
     // Announced as the row's accessible name, like the text pair always was.
-    expect(screen.getByRole("option", { name: /Genesis 1 Verses 1–10 100% recorded 100% audio validated/ })).toBeInTheDocument()
-    expect(screen.getByRole("option", { name: /Genesis 2 Verses 1–10 0% recorded 0% audio validated/ })).toBeInTheDocument()
+    expect(screen.getByRole("option", { name: /Genesis 1 Verses 1–10 100% recorded 100% of audio validated/ })).toBeInTheDocument()
+    expect(screen.getByRole("option", { name: /Genesis 2 Verses 1–10 0% recorded 0% of audio validated/ })).toBeInTheDocument()
   })
 
   it("reads a partly validated chapter as its line count — 3 of 10 is 30%", () => {
@@ -111,7 +111,7 @@ describe("MilestoneNavigator audio figures (AQU-2110)", () => {
       />,
     )
     openPicker()
-    expect(screen.getByText("30% audio validated")).toHaveClass("sr-only")
+    expect(screen.getByText("30% of audio validated")).toHaveClass("sr-only")
     expect(screen.getByText("30%")).toBeInTheDocument()
   })
 
@@ -124,8 +124,8 @@ describe("MilestoneNavigator audio figures (AQU-2110)", () => {
       />,
     )
     openPicker()
-    expect(screen.getByText("99% audio validated")).toHaveClass("sr-only")
-    expect(screen.queryByText("100% audio validated")).not.toBeInTheDocument()
+    expect(screen.getByText("99% of audio validated")).toHaveClass("sr-only")
+    expect(screen.queryByText("100% of audio validated")).not.toBeInTheDocument()
   })
 
   it("counts text alone in the text figures and adds the audio column beside them on a file with both", () => {
@@ -146,15 +146,15 @@ describe("MilestoneNavigator audio figures (AQU-2110)", () => {
     // translated text (Sam, 2026-09-22) and show in the audio column.
     expect(screen.queryByText("100% translated")).not.toBeInTheDocument()
     expect(screen.getByText("60% translated")).toHaveClass("sr-only")
-    expect(screen.getByText("20% validated")).toHaveClass("sr-only")
+    expect(screen.getByText("20% of text validated")).toHaveClass("sr-only")
     expect(screen.getByText("70% recorded")).toHaveClass("sr-only")
-    expect(screen.getByText("70% audio validated")).toHaveClass("sr-only")
+    expect(screen.getByText("70% of audio validated")).toHaveClass("sr-only")
     expect(screen.getByRole("option", {
-      name: /Genesis 1 Verses 1–10 60% translated 20% validated 70% recorded 70% audio validated/,
+      name: /Genesis 1 Verses 1–10 60% translated 20% of text validated 70% recorded 70% of audio validated/,
     })).toBeInTheDocument()
     // The unrecorded chapter of the same file shows the audio column too, at 0.
     expect(screen.getByRole("option", {
-      name: /Genesis 2 Verses 1–10 20% translated 0% validated 0% recorded 0% audio validated/,
+      name: /Genesis 2 Verses 1–10 20% translated 0% of text validated 0% recorded 0% of audio validated/,
     })).toBeInTheDocument()
     // The popover grew by the column so titles keep their room (AQU-1485).
     expect(screen.getByRole("listbox").closest("[class*='14rem+2rem+2rem+4rem']")).not.toBeNull()
@@ -201,8 +201,8 @@ describe("MilestoneNavigator audio figures (AQU-2110)", () => {
     render(<MilestoneNavigator items={[story]} activeKey="story:u1" onSelect={() => {}} />)
     fireEvent.click(screen.getByRole("combobox", { name: /Current story: Story u1/ }))
 
-    expect(screen.getByRole("option", { name: /Cells 1–50 100% recorded 50% audio validated/ })).toBeInTheDocument()
-    expect(screen.getByRole("option", { name: /Cells 51–60 100% recorded 50% audio validated/ })).toBeInTheDocument()
+    expect(screen.getByRole("option", { name: /Cells 1–50 100% recorded 50% of audio validated/ })).toBeInTheDocument()
+    expect(screen.getByRole("option", { name: /Cells 51–60 100% recorded 50% of audio validated/ })).toBeInTheDocument()
     expect(columns().text).toBe(0)
   })
 })

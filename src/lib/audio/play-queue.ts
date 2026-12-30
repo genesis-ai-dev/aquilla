@@ -3137,6 +3137,10 @@ function progLayersSync(atSec: number): void {
       // AQU-2432: a line's own take is never fired as its own tail while it
       // is still its line's — it rings on from its line's end (`progRingOn`).
       if (l.tail && progMainEntry(l.cellId)) continue
+      // AQU-2266: only the timers' own slack is left of it: it has been heard
+      // and let go of a hair early (the next card came in), so it is over. Not
+      // so, a page that froze there played its last moment a second time.
+      if (atSec > l.startSec && l.endSec - atSec <= TIMER_SLACK_SEC + SAME_MOMENT_SEC) continue
       // (Stage 3): joined wherever the run is, its tail too — a position is
       // exact, so the last fraction of a second after a jump is no echo.
       const plan = layerFire(l, Math.max(0, atSec - l.startSec))

@@ -268,6 +268,37 @@ describe('POST /events seq allocation', () => {
     expect(Number(victim?.n)).toBe(0)
     expect(await pendingCount()).toBe(0)
   })
+
+  it('AQU-3033: pure-replay POST /events does not allocate or burn server_seq values', async () => {
+    const events = [
+      routeCommit('evt-replay-1', null, 'one'),
+      routeCommit('evt-replay-2', 'evt-replay-1', 'two'),
+    ]
+    const first = await post(events)
+    expect(first.status).toBe(200)
+
+    const counterBefore = await t.db
+      .prepare('SELECT last_seq FROM project_seq_counters WHERE project_id = ?')
+      .bind(ROUTE_PROJECT)
+      .first<{ last_seq: number | string }>()
+    expect(Number(counterBefore?.last_seq)).toBe(2)
+
+    const replay = await post(events)
+    expect(replay.status).toBe(200)
+    const body = (await replay.json()) as {
+      accepted: Array<{ id: string }>
+      rejected: Array<{ id: string }>
+    }
+    expect(body.accepted.map((a) => a.id)).toEqual(['evt-replay-1', 'evt-replay-2'])
+    expect(body.rejected).toEqual([])
+
+    const counterAfter = await t.db
+      .prepare('SELECT last_seq FROM project_seq_counters WHERE project_id = ?')
+      .bind(ROUTE_PROJECT)
+      .first<{ last_seq: number | string }>()
+    expect(Number(counterAfter?.last_seq)).toBe(2)
+    expect(await pendingCount()).toBe(0)
+  })
 })
 
 // ── Task 5: bulk import settles its allocation in-batch ────────────────────

@@ -772,7 +772,14 @@ export interface EventsWriteInternalOpts {
   /** Envelope written to `events.provenance` in the SAME transaction as the
    *  events, so a changeset's event is never readable without its origin. */
   provenance?: Record<string, unknown>
+  /** Test seam: override delay (ms) between Postgres 40P01 deadlock retries. */
+  deadlockRetryDelayMs?: number
 }
+
+/** Postgres SQLSTATE for `deadlock_detected`. */
+const PG_DEADLOCK_CODE = '40P01'
+/** Max retries per chunk on Postgres 40P01 (4 total attempts). */
+const DEADLOCK_MAX_RETRIES = 3
 
 async function buildFileCounterRecomputeStmts(
   db: AquillaDb,
@@ -1061,10 +1068,14 @@ export async function handleEventsWriteRequest(
   // event naming a different project is rejected before dispatch, so no event
   // is ever stamped with a seq from a foreign range.
   //
-  // Allocation is therefore lazy: it happens once, on the first authorized
-  // event, still before any write transaction opens.
+  // Allocation is therefore lazy: `requestProjectId` pins the single-project
+  // guard on the first authorized event, while `allocateSeqRange` waits until
+  // the first event that is not already a replay (AQU-3033), still before any
+  // write transaction opens. Pure-replay requests allocate zero seqs.
+  let requestProjectId: string | null = null
   let allocProjectId: string | null = null
   let seqBase = 0
+  let seqOffset = 0
 
   const accepted: AcceptedEntry[] = []
   /** `event.applied`-shaped frames for every committed entry — built once,
@@ -1419,10 +1430,9 @@ export async function handleEventsWriteRequest(
     ) {
       appliedRowsWalled = true
     }
-    if (allocProjectId === null) {
-      allocProjectId = eventProjectId
-      seqBase = await allocateSeqRange(db, allocProjectId, rawEvents.length)
-    } else if (eventProjectId !== allocProjectId) {
+    if (requestProjectId === null) {
+      requestProjectId = eventProjectId
+    } else if (eventProjectId !== requestProjectId) {
       rejected.push({
         id: rawEvent.id ?? '(unknown)',
         status: 400,
@@ -1504,10 +1514,18 @@ export async function handleEventsWriteRequest(
       continue
     }
 
+    // AQU-3033: allocate only once we have an authorized, non-replay event to
+    // write, sizing the block to the remaining entries in this request. Pure
+    // replays (e.g. retries) never touch `project_seq_counters`/`seq_allocations`.
+    if (allocProjectId === null) {
+      allocProjectId = requestProjectId
+      seqBase = await allocateSeqRange(db, allocProjectId, rawEvents.length - eventIndex)
+    }
+
     // Assign server_ts (monotone within request) and the pre-allocated
     // server_seq for this event's slot in the request's block.
     const serverTs = nextServerTs++
-    const serverSeq = seqBase + eventIndex
+    const serverSeq = seqBase + seqOffset++
 
     // AD-2 parent-chain decision. The candidate hasn't been INSERTed yet,
     // so `isWinningChild` looks for a prior sibling with the same
@@ -2667,6 +2685,35 @@ export async function handleEventsWriteRequest(
     const runBatch = (stmts: AquillaStatement[]) =>
       db.batchPipelined ? db.batchPipelined(stmts) : db.batch(stmts)
 
+    // AQU-3033: retry a rolled-back chunk on transient Postgres 40P01 deadlock
+    // (e.g. concurrent writers hitting the same cell/event rows). Postgres
+    // rolls back the whole transaction on 40P01 and `PgStatement`s are
+    // immutable, so re-running the same chunk is safe and idempotent: if a
+    // twin committed meanwhile, `ON CONFLICT (id) DO NOTHING` + `flagChainLosers`
+    // classifies it cleanly as a replay; if a competing edit won the head,
+    // `chain_claims` + `flagChainLosers` reports `stale[]`.
+    const runBatchWithDeadlockRetry = async (stmts: AquillaStatement[]) => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await runBatch(stmts)
+        } catch (err) {
+          if (dbFailureInfo(err).code !== PG_DEADLOCK_CODE || attempt >= DEADLOCK_MAX_RETRIES) {
+            throw err
+          }
+          const delayMs =
+            internalOpts?.deadlockRetryDelayMs !== undefined
+              ? internalOpts.deadlockRetryDelayMs
+              : 25 * (attempt + 1) + Math.floor(Math.random() * 25)
+          console.warn(
+            `[events] Postgres deadlock (40P01) on chunk commit (attempt ${attempt + 1}/${DEADLOCK_MAX_RETRIES + 1}); retrying in ${delayMs}ms`,
+          )
+          if (delayMs > 0) {
+            await new Promise<void>((resolve) => setTimeout(resolve, delayMs))
+          }
+        }
+      }
+    }
+
     // AQU-1832: what each coalesced pass rewrote for this request, and when.
     // Filled from the pass's RETURN VALUE, which the coalescer hands to every
     // request that pass answers — under AQU-1826 the pass answering us may have
@@ -2693,7 +2740,7 @@ export async function handleEventsWriteRequest(
     try {
       for (const chunk of chunks) {
         // Appended last so the per-entry offsets into `results` stay true.
-        const results = await runBatch(
+        const results = await runBatchWithDeadlockRetry(
           internalOpts?.provenance
             ? [...chunk.stmts, provenanceStmt(db, internalOpts.provenance, chunk.entries.map((e) => e.id))]
             : chunk.stmts,

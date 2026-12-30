@@ -20,7 +20,7 @@ import { VoiceSidebar } from "./VoiceSidebar"
 import { openClickedTake } from "./take-click"
 import { TargetAudioLane } from "../timeline/TargetAudioLane"
 import { buildTimelineLayout } from "@/lib/timeline/layout"
-import { __resetStationTargetForTests, getStationTarget, type StationTarget } from "@/lib/station/target"
+import { __resetStationTargetForTests, getStationTarget, openHiddenPick, openInStation, type StationTarget } from "@/lib/station/target"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import type { ProjectTtsApi } from "@/hooks/useProjectTts"
@@ -36,7 +36,7 @@ const line = (fileId: string, id: string, startTime: number, recorded: boolean) 
 const openRecorder = vi.fn()
 
 /** `takesFile`: the file the recordings hang on (the cues', or the open file itself). */
-function Workspace({ takesFile }: { takesFile: string }) {
+function Workspace({ takesFile, stationShowing = true }: { takesFile: string; stationShowing?: boolean }) {
   const [tab, setTab] = useState<string | null>(null)
   const [inspected, setInspected] = useState<StationTarget | null>(null)
   const [picked, setPicked] = useState<readonly string[]>([])
@@ -56,7 +56,7 @@ function Workspace({ takesFile }: { takesFile: string }) {
         onPickGhost={(id) => { setPicked([id]); setInspected(null); setTab("voices") }}
         onSelectTake={(cellId, audioId) => openClickedTake(
           { fileId: takesFile, cellId, audioId: audioId! },
-          { openFileId: OPEN_FILE, stationShowing: true },
+          { openFileId: OPEN_FILE, stationShowing },
           { inspect: setInspected, clearPicked: () => setPicked([]), bringForward: () => setTab("voices") },
         )}
       />
@@ -95,6 +95,17 @@ describe.each([
     } else {
       expect(screen.getByTestId("tab")).toHaveTextContent("closed")
     }
+  })
+
+  // Sam's choice (Nov 30): a click never brings a hidden Station up.
+  it("with the Station hidden, a click only remembers the recording for when it next shows", () => {
+    const before = { fileId: takesFile, cellId: "z", audioId: takeId("z") }
+    act(() => openInStation(before))
+    render(<Workspace takesFile={takesFile} stationShowing={false} />)
+    act(() => { fireEvent.click(screen.getByTestId("tl-target-a")) })
+    expect(getStationTarget()).toEqual(before)
+    act(() => { openHiddenPick() })
+    expect(getStationTarget()).toEqual({ fileId: takesFile, cellId: "a", audioId: takeId("a") })
   })
 
   it("the mic beside Make speech opens the recorder on that line, and nothing else", () => {

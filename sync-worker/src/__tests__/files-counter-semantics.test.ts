@@ -24,6 +24,7 @@ import {
   fileCountersRecomputeStmt,
   projectFileCountersRecomputeStmt,
 } from '../events/event-projection'
+import { EMPTY_LINE_VOTES_FILES_SQL, recountEmptyLineVotes, type EmptyLineVotesFile } from '../events/empty-line-votes-recount'
 import { makeTestDb } from './helpers/pg-test-db'
 import { makeTestToken } from './helpers/auth'
 import type { RawEvent } from '../events/types'
@@ -227,6 +228,30 @@ describe('files.approved_count — target cells with validated=1', () => {
     await validateCell(db, 'cell-v0', 'evt-ctr-vv0', 'evt-ctr-cv0', 'bob')
     const counts = await readFileCounts(db)
     expect(Number(counts?.approved_count)).toBe(0)
+  })
+
+  it('corrects a file counted before that rule: dry run writes nothing, apply once, then nothing left', async () => {
+    const { db, rows } = await makeTestDb()
+    await seedFile(db)
+    await commitCell(db, 'cell-v0', 'evt-ctr-cv0', '')
+    await validateCell(db, 'cell-v0', 'evt-ctr-vv0', 'evt-ctr-cv0', 'bob')
+    await db.prepare('UPDATE files SET approved_count = 1').run()
+    const { results: selected } = await db.prepare(EMPTY_LINE_VOTES_FILES_SQL).all<EmptyLineVotesFile>()
+    expect(selected).toEqual([{ project_id: PROJECT, id: FILE, source_virtual: false }])
+    const before = [await rows('files'), await rows('file_section_progress'), await rows('project_seq_counters')]
+    expect(await recountEmptyLineVotes(db, undefined, selected[0], { apply: false, now: 9 })).toBe('changed')
+    expect([await rows('files'), await rows('file_section_progress'), await rows('project_seq_counters')]).toEqual(before)
+    expect(await recountEmptyLineVotes(db, undefined, selected[0], { apply: true, now: 9 })).toBe('changed')
+    expect(Number((await readFileCounts(db))?.approved_count)).toBe(0)
+    expect(await recountEmptyLineVotes(db, undefined, selected[0], { apply: true, now: 10 })).toBe('already-right')
+  })
+
+  it('does not select a file whose votes are all on lines with text', async () => {
+    const { db } = await makeTestDb()
+    await seedFile(db)
+    await commitCell(db, 'cell-v1', 'evt-ctr-cv1', 'text to validate')
+    await validateCell(db, 'cell-v1', 'evt-ctr-vv1', 'evt-ctr-cv1', 'bob')
+    expect((await db.prepare(EMPTY_LINE_VOTES_FILES_SQL).all()).results).toEqual([])
   })
 
   it('counts validated cells across different cellIds', async () => {

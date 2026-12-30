@@ -178,7 +178,7 @@ import { ttsStatusKey, getTtsStatus } from "./tts"
 import type { ProjectRecord } from "@/lib/parsers/types"
 
 let _transcribeCancelFlag = false
-let _synthCancelFlag = false
+let _synthCancel = new AbortController()
 let _measureCancelFlag = false
 
 export function cancelBatchTranscribe() {
@@ -186,18 +186,19 @@ export function cancelBatchTranscribe() {
 }
 
 export function cancelBatchSynth() {
-  _synthCancelFlag = true
+  _synthCancel.abort()
 }
 
-/** AQU-1722: arm the synth cancel flag for a fresh run. Shared by
- *  `runSynthAll` and the selection-driven voice batch, which share the flag
- *  because they share the one progress slot the banner's Cancel targets. */
-export function resetBatchSynthCancel() {
-  _synthCancelFlag = false
+/** AQU-1722: arm the synth cancel for a fresh run, and return its signal.
+ *  Shared by `runSynthAll` and the selection-driven voice batch, which share
+ *  it because they share the one progress slot the banner's Cancel targets. */
+export function resetBatchSynthCancel(): AbortSignal {
+  _synthCancel = new AbortController()
+  return _synthCancel.signal
 }
 
 export function isBatchSynthCancelled(): boolean {
-  return _synthCancelFlag
+  return _synthCancel.signal.aborted
 }
 
 export function cancelBatchMeasure() {
@@ -854,7 +855,7 @@ export async function runSynthAll(args: SynthAllArgs): Promise<void> {
 
   if (targets.length === 0) return
 
-  _synthCancelFlag = false
+  const signal = resetBatchSynthCancel()
 
   await runBatchJobs(
     targets,
@@ -868,10 +869,11 @@ export async function runSynthAll(args: SynthAllArgs): Promise<void> {
         text: t.text,
         voiceCellId: t.voiceCellId,
         surface: "generate-all", // AQU-1572
+        signal,
       }),
     {
       kind: "synth",
-      isCancelled: () => _synthCancelFlag,
+      isCancelled: () => signal.aborted,
       onItemDone: () => { /* per-cell badge handles its own state */ },
     },
   )

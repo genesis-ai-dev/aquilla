@@ -55,8 +55,9 @@ export interface MakeSpeechActions {
   /** Whether the line has target text right now (read again after a translate). */
   hasText(cellId: string): boolean
   translate(cellId: string): Promise<boolean>
-  speak(cellId: string, readerVoiceId: string | null, delivery?: LineDelivery): Promise<boolean>
-  revoice(cellId: string, characterVoiceId: string): Promise<boolean>
+  /** `signal` is the run's Stop, for a step that is waiting to try again. */
+  speak(cellId: string, readerVoiceId: string | null, delivery?: LineDelivery, signal?: AbortSignal): Promise<boolean>
+  revoice(cellId: string, characterVoiceId: string, signal?: AbortSignal): Promise<boolean>
   /** Why a step that resolved false failed, when the engine wrote it down. */
   failureReason?(cellId: string, step: MakeSpeechStep): string | undefined
 }
@@ -147,10 +148,13 @@ export async function runMakeSpeech(
     for (const step of steps) {
       set(cellId, { kind: "running", step })
       failed = await runStep(cellId, step, () => step === "speak"
-        ? actions.speak(cellId, recipe.readerVoiceId, recipe.delivery)
-        : actions.revoice(cellId, recipe.characterVoiceId ?? ""), actions)
+        ? actions.speak(cellId, recipe.readerVoiceId, recipe.delivery, signal)
+        : actions.revoice(cellId, recipe.characterVoiceId ?? "", signal), actions)
       if (failed) break
     }
+    // Stopped while waiting to try again: nothing went wrong, so it is back to
+    // waiting, like the lines the run never reached.
+    if (signal?.aborted && failed?.kind === "failed" && !failed.reason) failed = { kind: "waiting" }
     set(cellId, failed ?? { kind: "done" })
   }
   return result

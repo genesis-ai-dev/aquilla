@@ -76,6 +76,8 @@ export interface GenerateAndAttachArgs {
    *  its line's start on a line with times, so a place an older recording left
    *  on the line can't pull it early. */
   place?: TakePlace | null
+  /** AQU-2924: a run's Stop, for a line waiting to try again. */
+  signal?: AbortSignal
 }
 
 /** AQU-2491 (review, Nov 9): the new voice's own place, right after its attach. */
@@ -135,6 +137,7 @@ export async function generateAndAttachCellVoice(
       text: spoken.text,
       targetLanguage: args.geminiContext?.targetLanguage,
       getSyncToken,
+      ...(args.signal ? { signal: args.signal } : {}),
     })
     // A Voice library voice has no TTS timbre of its own: the stock voice reads
     // the line in the target language, then the voice forge re-voices that clip

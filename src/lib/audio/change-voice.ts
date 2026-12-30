@@ -39,6 +39,7 @@ import { newPieceAudioId } from "./cut-take"
 import { assertTakeOrderKnown } from "./take-parts"
 import { convertToLibraryVoice, type ConvertToLibraryVoiceResult } from "./voice-clone"
 import { convertElevenLabsSpeech } from "@/lib/sync/elevenlabs"
+import { isStopped } from "./elevenlabs/pacing"
 import { elevenLabsConversionKey, elevenLabsSettingsOf, isElevenLabsVoice, ELEVENLABS_STS_MODEL } from "./elevenlabs/settings"
 
 const VOICE_CHANGED_PREFIX = "vc-"
@@ -259,6 +260,8 @@ export interface ChangeVoiceArgs {
   recordStep?: boolean
   /** AQU-2499: the take picked (an added track's, the Station's); else the line's own. */
   audioId?: string
+  /** AQU-2924: a run's Stop, for a line waiting to try again. */
+  signal?: AbortSignal
 }
 
 export interface ChangeVoiceResult {
@@ -346,6 +349,7 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
         sourceAudioId: storedAudioId,
         modelId: ELEVENLABS_STS_MODEL,
         voiceSettings: elevenLabsSettingsOf(voice),
+        ...(args.signal ? { signal: args.signal } : {}),
       }, getSyncToken)
     }
     const mimeType = conv.ext === "mp3" ? "audio/mpeg" : "audio/wav"
@@ -528,7 +532,7 @@ export async function changeCellVoice(args: ChangeVoiceArgs): Promise<boolean> {
     setTtsStatus(statusKey, { kind: "idle" })
     return true
   } catch (e) {
-    setTtsStatus(statusKey, { kind: "error", message: e instanceof Error ? e.message : String(e) })
+    setTtsStatus(statusKey, isStopped(e, args.signal) ? { kind: "idle" } : { kind: "error", message: e instanceof Error ? e.message : String(e) })
     return false
   }
 }

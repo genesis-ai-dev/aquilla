@@ -248,7 +248,7 @@ describe("MakeSpeechPanel", () => {
     )
     fireEvent.click(within(screen.getByTestId("make-speech-tags")).getByRole("button", { name: "whispers" }))
     fireEvent.click(screen.getByRole("button", { name: "Make speech for 1 line" }))
-    await waitFor(() => expect(actions.speak).toHaveBeenCalledWith("a", "layla", { settings: {}, tags: ["whispers"] }))
+    await waitFor(() => expect(actions.speak).toHaveBeenCalledWith("a", "layla", { settings: {}, tags: ["whispers"] }, expect.any(AbortSignal)))
     expect(onSaveDelivery).toHaveBeenCalledWith(["a"], { settings: {}, tags: ["whispers"] })
   })
 

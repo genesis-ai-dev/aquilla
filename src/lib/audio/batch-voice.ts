@@ -249,7 +249,7 @@ export async function runBatchVoice(args: RunBatchVoiceArgs): Promise<BatchVoice
   if (plan.targets.length === 0) return result
 
   const attempted = new Set<string>()
-  resetBatchSynthCancel()
+  const signal = resetBatchSynthCancel()
 
   await runBatchJobs(
     plan.targets,
@@ -264,6 +264,7 @@ export async function runBatchVoice(args: RunBatchVoiceArgs): Promise<BatchVoice
         text: t.text,
         ...(args.targetLang ? { targetLang: args.targetLang } : {}),
         surface: "selection",
+        signal,
       })
       if (ok) {
         result.generated++
@@ -274,6 +275,11 @@ export async function runBatchVoice(args: RunBatchVoiceArgs): Promise<BatchVoice
       // give the line's failure a name the reader can act on.
       const st = getTtsStatus(ttsStatusKey(t.cell.id))
       if (st.kind !== "error") {
+        // Cancelled while waiting to try again: it never ran.
+        if (signal.aborted) {
+          attempted.delete(t.cell.id)
+          return
+        }
         // Idle after a false return is the consent-denied path: a declined
         // model download, which must never be painted as a fault.
         result.skipped.push({ cellId: t.cell.id, reason: "declined" })

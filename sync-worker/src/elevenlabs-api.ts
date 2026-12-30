@@ -67,6 +67,8 @@ export class ElevenLabsUpstreamError extends Error {
   readonly code: ElevenLabsErrorCode
   /** The permission a restricted key lacks (`elevenlabs_missing_permission` only). */
   readonly permission: string | null
+  /** How long ElevenLabs asked us to wait (`elevenlabs_rate_limited`), when it said. */
+  retryAfterSeconds: number | null = null
   constructor(status: number, code: ElevenLabsErrorCode, message: string, permission: string | null = null) {
     super(message)
     this.name = "ElevenLabsUpstreamError"
@@ -76,11 +78,21 @@ export class ElevenLabsUpstreamError extends Error {
   }
 }
 
-/** The JSON body every ElevenLabs failure is answered with. */
+/** A Retry-After header (seconds, or a date) as seconds; null when absent or unreadable. */
+function parseRetryAfter(header: string | null): number | null {
+  if (!header) return null
+  const seconds = Number(header)
+  if (Number.isFinite(seconds)) return seconds >= 0 ? seconds : null
+  const at = Date.parse(header)
+  return Number.isFinite(at) ? Math.max(0, Math.ceil((at - Date.now()) / 1000)) : null
+}
+
+/** The JSON body every ElevenLabs failure is answered with. The wait goes in
+ *  the body because the browser may not read Retry-After across origins (cors.ts). */
 export function elevenLabsErrorResponse(err: ElevenLabsUpstreamError): Response {
   return Response.json(
-    { error: err.code, message: err.message, ...(err.permission ? { permission: err.permission } : {}) },
-    { status: err.status, ...(err.status === 429 ? { headers: { "Retry-After": "30" } } : {}) },
+    { error: err.code, message: err.message, ...(err.permission ? { permission: err.permission } : {}), ...(err.retryAfterSeconds != null ? { retryAfterSeconds: err.retryAfterSeconds } : {}) },
+    { status: err.status, ...(err.status === 429 ? { headers: { "Retry-After": String(err.retryAfterSeconds ?? 30) } } : {}) },
   )
 }
 
@@ -128,7 +140,8 @@ export function mapElevenLabsError(
 
   if (
     upstreamStatus === 402
-    || /quota_exceeded|insufficient_credits|character_limit/.test(codes)
+    // `daily_generation_limit_reached` is a 429, but waiting a moment won't help.
+    || /quota_exceeded|insufficient_credits|character_limit|daily_generation_limit/.test(codes)
   ) {
     return new ElevenLabsUpstreamError(402, "elevenlabs_quota_exceeded", "ElevenLabs account is out of characters")
   }
@@ -199,7 +212,9 @@ async function upstream(
   if (!res.ok) {
     const body = await res.text().catch(() => "")
     console.warn(`[elevenlabs] ${context} upstream answered ${res.status}`)
-    throw mapElevenLabsError(res.status, body, context)
+    const mapped = mapElevenLabsError(res.status, body, context)
+    if (mapped.code === "elevenlabs_rate_limited") mapped.retryAfterSeconds = parseRetryAfter(res.headers.get("Retry-After"))
+    throw mapped
   }
   return res
 }

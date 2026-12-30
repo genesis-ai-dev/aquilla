@@ -340,6 +340,17 @@ describe("runBatchVoice", () => {
     expect(getBatchProgress()).toBeNull()
   })
 
+  it("a line cancelled while it waited to try again was never run, not declined (AQU-2924)", async () => {
+    mockGenerate.mockImplementation(async ({ signal }) => {
+      cancelBatchSynth()
+      expect(signal?.aborted).toBe(true)
+      return false
+    })
+    const plan = planBatchVoice({ cells: [cell("a")], existing: "skip", isInFlight: () => false })
+    const result = await runBatchVoice({ plan, project, session, username: "u", voiceId: "v1" })
+    expect(result).toMatchObject({ cancelled: true, notAttempted: ["a"], skipped: [], failures: [] })
+  })
+
   it("honours the shared Cancel — the banner stops this batch too", async () => {
     mockGenerate.mockImplementation(async () => {
       cancelBatchSynth()

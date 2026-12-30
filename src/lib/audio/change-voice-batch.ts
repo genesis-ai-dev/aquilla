@@ -57,10 +57,10 @@ export function planChangeVoiceAll(
   return { targets, skipped }
 }
 
-let _cancelFlag = false
+let _cancel = new AbortController()
 
 export function cancelBatchChangeVoice() {
-  _cancelFlag = true
+  _cancel.abort()
 }
 
 export interface ChangeVoiceAllArgs {
@@ -85,7 +85,8 @@ export async function runChangeVoiceAll(args: ChangeVoiceAllArgs): Promise<Chang
   const result: ChangeVoiceAllResult = { converted: 0, failed: 0, skipped }
   if (targets.length === 0) return result
 
-  _cancelFlag = false
+  _cancel = new AbortController()
+  const { signal } = _cancel
   await runBatchJobs(
     targets,
     async ({ cell, voice }) => {
@@ -99,13 +100,15 @@ export async function runChangeVoiceAll(args: ChangeVoiceAllArgs): Promise<Chang
         // as a one-line Change voice does; without it a second language's
         // takes were filed under the default one.
         ...(args.targetLang ? { targetLang: args.targetLang } : {}),
+        signal,
       })
       if (ok) result.converted++
-      else result.failed++
+      // Cancelled while waiting to try again is not a failure.
+      else if (!signal.aborted || getTtsStatus(ttsStatusKey(cell.id)).kind === "error") result.failed++
     },
     {
       kind: "changeVoice",
-      isCancelled: () => _cancelFlag,
+      isCancelled: () => signal.aborted,
       onItemDone: () => { /* per-cell badge handles its own state */ },
     },
   )

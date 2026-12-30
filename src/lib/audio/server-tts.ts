@@ -27,6 +27,8 @@ export interface ServerTtsArgs {
   /** The lane's language, for engines that take one. */
   targetLanguage?: string
   getSyncToken: SyncTokenForFile
+  /** AQU-2924: a run's Stop, for a line waiting to try again. */
+  signal?: AbortSignal
 }
 
 export interface ServerTtsResult {
@@ -53,6 +55,7 @@ export async function synthesizeServerTts(args: ServerTtsArgs): Promise<ServerTt
       modelId: ref.modelId ?? DEFAULT_ELEVENLABS_MODEL,
       voiceSettings: elevenLabsSettingsOf(voice),
       ...(languageCode ? { languageCode } : {}),
+      ...(args.signal ? { signal: args.signal } : {}),
     }, args.getSyncToken)
     return { result, ext: "mp3", mimeType: "audio/mpeg" }
   }

@@ -43,6 +43,8 @@ export interface RegenerateVoiceArgs {
   /** AQU-2577: how to deliver this take (speed, tags), over the line's stored delivery. */
   lineDelivery?: LineDelivery
   surface: TelemetrySurface
+  /** AQU-2924: a run's Stop, for a line waiting to try again. */
+  signal?: AbortSignal
 }
 
 /**
@@ -86,6 +88,7 @@ async function regenerate(args: RegenerateVoiceArgs): Promise<boolean> {
     // generated-voice slot.
     slot: isDefaultTrackSlot(targetSlot) ? undefined : targetSlot,
     ...(laneTag ? { targetLang: laneTag } : {}),
+    ...(args.signal ? { signal: args.signal } : {}),
     history: {
       selectedBefore: playingInSlot(entry, isDefaultTrackSlot(targetSlot) ? GENERATED_VOICE_SLOT : targetSlot),
     },

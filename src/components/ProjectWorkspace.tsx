@@ -16668,7 +16668,7 @@ export function ProjectWorkspace() {
     // AQU-2577: resolves to whether a take was made, and `quiet` leaves the
     // toasts to the caller — Make speech runs this for many lines and shows
     // its own per-line progress.
-    async (cellId: string, slot: string, opts?: { voiceId?: string; quiet?: boolean; delivery?: LineDelivery }): Promise<boolean> => {
+    async (cellId: string, slot: string, opts?: { voiceId?: string; quiet?: boolean; delivery?: LineDelivery; signal?: AbortSignal }): Promise<boolean> => {
       if (!project || !frontierSession) return false
       const owner = resolveTakeCellRef.current(cellId)
       if (!owner) return false
@@ -16699,6 +16699,7 @@ export function ProjectWorkspace() {
         voiceCellId: readAloud?.voiceCellId ?? undefined,
         ...(opts?.voiceId ? { voiceId: opts.voiceId } : {}),
         ...(opts?.delivery ? { lineDelivery: opts.delivery } : {}),
+        ...(opts?.signal ? { signal: opts.signal } : {}), // AQU-2924
       }).catch(() => false))
       // Make speech reports its own progress. A single line keeps one toast:
       // "Generating…" becomes the result, including when generation fails.
@@ -16762,7 +16763,7 @@ export function ProjectWorkspace() {
   )
 
   const handleChangeTimelineVoice = useCallback(
-    async (cellId: string, opts?: { voice?: Voice; quiet?: boolean; audioId?: string }): Promise<boolean> => {
+    async (cellId: string, opts?: { voice?: Voice; quiet?: boolean; audioId?: string; signal?: AbortSignal }): Promise<boolean> => {
       if (!project || !frontierSession) return false
       const owner = resolveTakeCellRef.current(cellId)
       if (!owner) return false
@@ -16789,6 +16790,7 @@ export function ProjectWorkspace() {
         ...(activeLane ? { targetLang: activeLane } : {}),
         recordStep: true, // decision 11: an Undo step
         ...(opts?.audioId ? { audioId: opts.audioId } : {}), // AQU-2499
+        ...(opts?.signal ? { signal: opts.signal } : {}), // AQU-2924
       }))
       if (ok) {
         if (!opts?.quiet) toast.add({ type: "success", title: t("editor.timeline.changeVoiceDone", { name: voice.name }) })
@@ -17179,13 +17181,14 @@ export function ProjectWorkspace() {
       const owner = resolveTakeCellRef.current(cellId)
       return owner ? Boolean(await handleCompleteSingle(owner.cell)) : false
     },
-    speak: (cellId, readerVoiceId, delivery) =>
+    speak: (cellId, readerVoiceId, delivery, signal) =>
       handleRegenerateTimelineVoice(cellId, RECORDING_SLOT, {
         quiet: true,
         ...(readerVoiceId ? { voiceId: readerVoiceId } : {}),
         ...(delivery ? { delivery } : {}),
+        ...(signal ? { signal } : {}),
       }),
-    revoice: async (cellId, characterVoiceId) => {
+    revoice: async (cellId, characterVoiceId, signal) => {
       const voice = findVoice(tts.laneSettings, characterVoiceId)
       if (!voice) throw new LocalizedError(t("audio.makeSpeech.cloneVoiceGone"))
       // The take just spoken reaches the line on the next read of its takes,
@@ -17202,7 +17205,7 @@ export function ProjectWorkspace() {
       const blocker = cell ? changeVoiceBlocker(cell, voice) : "no-take"
       if (blocker === "not-trained") throw new LocalizedError(t("audio.makeSpeech.cloneNotCloneable", { name: voice.name }))
       if (blocker === "no-take") throw new LocalizedError(t("audio.makeSpeech.cloneNoTake"))
-      return handleChangeTimelineVoice(cellId, { voice, quiet: true })
+      return handleChangeTimelineVoice(cellId, { voice, quiet: true, ...(signal ? { signal } : {}) })
     },
     failureReason: (cellId, step) => {
       if (step === "translate") {

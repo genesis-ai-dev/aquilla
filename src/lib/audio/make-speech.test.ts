@@ -92,6 +92,43 @@ describe("runMakeSpeech", () => {
   })
 })
 
+describe("Stop while a line waits to try again (AQU-2924)", () => {
+  const waitForStop = (signal?: AbortSignal) => new Promise<boolean>((resolve) => {
+    signal?.addEventListener("abort", () => resolve(false))
+  })
+
+  it("puts the line back to waiting, not failed, and starts no other", async () => {
+    const abort = new AbortController()
+    const spoken: string[] = []
+    const result = runMakeSpeech(["a", "b"], recipe(), {
+      hasText: () => true,
+      translate: async () => true,
+      speak: (id, _voice, _delivery, signal) => { spoken.push(id); return waitForStop(signal) },
+      revoice: async () => true,
+      failureReason: () => undefined,
+    }, () => {}, abort.signal)
+    abort.abort()
+    expect(Object.fromEntries(await result)).toEqual({ a: { kind: "waiting" }, b: { kind: "waiting" } })
+    expect(spoken).toEqual(["a"])
+  })
+
+  it("reaches the cloning step too, and still reports a real failure", async () => {
+    const abort = new AbortController()
+    const result = runMakeSpeech(["a"], recipe(), {
+      hasText: () => true,
+      translate: async () => true,
+      speak: async () => true,
+      revoice: (_id, _voice, signal) => {
+        const stopped = waitForStop(signal)
+        abort.abort()
+        return stopped
+      },
+      failureReason: () => "ElevenLabs rejected the key",
+    }, () => {}, abort.signal)
+    expect((await result).get("a")).toEqual({ kind: "failed", step: "revoice", reason: "ElevenLabs rejected the key" })
+  })
+})
+
 describe("the remembered recipe", () => {
   it("keeps the voices and the clone toggle, never the delivery", () => {
     saveMakeSpeechRecipe("p1", { ...recipe({ clone: false }), delivery: { settings: { speed: 1.2 }, tags: [] } })

@@ -329,10 +329,10 @@ export function LivingMemoryPage({
 
   // The editor's lane switcher, over the same lanes: switching here switches
   // the editor's lane too (one shared lane, AQU-1509). Nothing to choose below
-  // two lanes, so nothing renders. The note under it says what a switch moves.
+  // two lanes, so nothing renders. The note beside it says what a switch moves.
   const lanePicker =
     laneOptions && laneOptions.length >= 2 && onActiveLaneChange ? (
-      <div className="flex min-w-0 flex-col items-start gap-0.5">
+      <div className="flex min-w-0 items-center gap-2">
         <LaneCombobox
           options={laneOptions}
           value={activeLane ?? ""}
@@ -358,7 +358,7 @@ export function LivingMemoryPage({
             </button>
           }
         />
-        <p className="text-[10px] text-muted-foreground">{t("terminology.livingMemory.laneSwitchesEditor")}</p>
+        <p className="hidden min-w-0 truncate text-xs text-muted-foreground sm:block">{t("terminology.livingMemory.laneSwitchesEditor")}</p>
       </div>
     ) : null
 

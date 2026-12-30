@@ -23180,12 +23180,11 @@ export function ProjectWorkspace() {
                 {t("workspace.loadingLanguagesBanner")}
               </div>
             )}
-            {/* Only once the settings have answered: until then a project that
-                has its instructions looks as if it had none. */}
-            {project && settingsFetched && (
+            {/* Only once THIS project's settings have answered: until then a
+                project that has its instructions looks as if it had none. */}
+            {project && projectSettings.fetchedProjectId === project.id && (
               <SystemPromptNudge
                 project={project}
-                onProjectUpdated={handleProjectUpdated}
                 onCustomize={handleNudgeCustomize}
               />
             )}

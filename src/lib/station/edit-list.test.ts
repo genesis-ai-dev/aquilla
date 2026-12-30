@@ -132,6 +132,15 @@ describe("the Station's times", () => {
     expect(parseStationTime("1:75")).toBeNull()
   })
 
+  it("reads milliseconds when zoomed in to them (q193), and still the hundredth forms", () => {
+    expect(parseStationTime("0:01.611", true)).toBe(1.611)
+    expect(parseStationTime("1.6114", true)).toBe(1.611)
+    expect(parseStationTime("0:01.61", true)).toBe(1.61)
+    expect(parseStationTime("1:02.35", true)).toBe(62.35)
+    expect(parseStationTime("0:01.611")).toBe(1.61)
+    expect(parseStationTime("1:75", true)).toBeNull()
+  })
+
   it("the ruler's step follows the span, coarser for long recordings", () => {
     expect(rulerStep(0.5)).toBe(0.1)
     expect(rulerStep(4)).toBe(0.5)

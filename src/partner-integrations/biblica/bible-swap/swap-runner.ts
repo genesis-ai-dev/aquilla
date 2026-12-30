@@ -20,7 +20,8 @@ import {
   deserializeVersificationPlan,
   mergeBibleHeadingStylesIntoStudyStylesXml,
   mergeBibleSmallCapsCharacterStylesIntoStudyStylesXml,
-  stampPortugueseHyphenationLanguage,
+  applyTranslatedBibleTypography,
+  applyTranslatedBiblePreferences,
   retargetFootnoteCharacterFonts,
   rewriteAllCapsSenhor,
   normalizeBibleStoryXmlGlyphs,
@@ -307,11 +308,20 @@ export async function applyBibleSwapToIdml(
       bibleStylesXml,
     )
     mergedStylesXml = retargetFootnoteCharacterFonts(mergedStylesXml)
-    if (language === "portuguese") {
-      mergedStylesXml = stampPortugueseHyphenationLanguage(mergedStylesXml)
-    }
+    mergedStylesXml = applyTranslatedBibleTypography(mergedStylesXml, bibleStylesXml)
     if (mergedStylesXml !== studyStylesXml) {
       studyZip.file("Resources/Styles.xml", mergedStylesXml)
+    }
+  }
+
+  const studyPrefsFile = studyZip.file("Resources/Preferences.xml")
+  const biblePrefsFile = bibleZip.file("Resources/Preferences.xml")
+  if (studyPrefsFile && biblePrefsFile) {
+    const studyPrefsXml = await studyPrefsFile.async("text")
+    const biblePrefsXml = await biblePrefsFile.async("text")
+    const nextPrefsXml = applyTranslatedBiblePreferences(studyPrefsXml, biblePrefsXml)
+    if (nextPrefsXml !== studyPrefsXml) {
+      studyZip.file("Resources/Preferences.xml", nextPrefsXml)
     }
   }
 

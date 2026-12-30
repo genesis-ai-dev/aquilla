@@ -3,6 +3,7 @@ import { defineNamespace, plural } from "./types"
 export const nav = defineNamespace({
   keys: {
     "nav.projects": "Projects",
+    "nav.homeLinkAria": "{brand} — home",
     "nav.settings": "Settings",
     "nav.search": "Search",
 
@@ -63,6 +64,7 @@ export const nav = defineNamespace({
     "nav.dock.agentUnread": "{count} unread",
     "nav.dock.expandSidebar": "Expand sidebar",
     "nav.dock.hidePanel": "Hide sidebar panel",
+    "nav.dock.keepOpen": "Keep sidebar open",
     "nav.shell.openSidebar": "Open sidebar",
     "nav.shell.navigation": "Navigation",
 
@@ -126,11 +128,6 @@ export const nav = defineNamespace({
     "nav.workspaceActions.completeAll.confirmLabel": "Draft all",
     "nav.workspaceActions.batchValidate.label": "Batch validate text…",
     "nav.workspaceActions.batchValidateAudio.label": "Batch validate audio…",
-    "nav.workspaceActions.batchValidateAudio.title": "Validate every take in this file?",
-    "nav.workspaceActions.batchValidateAudio.description": plural({
-      one: "Adds your validation to {takes} take that you have not signed off yet. Generated voices are skipped.",
-      other: "Adds your validation to {takes} takes that you have not signed off yet. Generated voices are skipped.",
-    }, "takes"),
     "nav.workspaceActions.batchValidate.title": "Batch validate text",
     // AQU-1507: the old `…batchValidate.description` promised the file's whole
     // unvalidated count — untranslated cells and cells already signed off by
@@ -273,7 +270,7 @@ export const nav = defineNamespace({
     "nav.workspaceActions.deleteFile.description":
       "Move \"{name}\" to Recently deleted? Cells and audio are kept for 30 days. " +
       "You can restore the file or permanently delete it from \"Recently deleted\" " +
-      "in the sidebar's More menu.",
+      "in the sidebar.",
     "nav.workspaceActions.deleteFile.confirmLabel": "Move to Recently deleted",
 
     // -- ProjectWorkspace: fileMenuItems (chapter-row "File options" ⋯ menu) --
@@ -314,11 +311,15 @@ export const nav = defineNamespace({
     "nav.environment.unknown": "Unknown backend",
     "nav.environment.tooltip":
       "Not production. This app is reading and writing {host}, so nothing you see here is production data.",
+    "nav.environment.dotTooltip": "{label}: this is not the real site",
 
     // -- TabStrip: open-file tabs above the editor --
     "nav.tabStrip.openFiles": "Open files",
     "nav.tabStrip.closeTab": "Close {label}",
     "nav.tabStrip.untitledFile": "Untitled file",
+
+    // -- FileRow --
+    "nav.fileRow.linkedFromOrgFiles": "Linked from organization files",
 
     // -- sidebar/FileSectionGrid: per-section rows under an expanded file --
     "nav.fileSectionGrid.progressUnavailable": "Progress unavailable.",
@@ -384,10 +385,12 @@ export const nav = defineNamespace({
     "nav.fileRow.collapse": "Collapse",
     "nav.fileRow.expand": "Expand",
     "nav.fileRow.importedAsTooltip": "{name} (imported as {originalName})",
+    "nav.fileRow.linksTo": "Links to {name}",
+    "nav.fileRow.linkedFrom": "Linked from {name}",
     "nav.fileRow.progressAriaLabel": "{translated}% translated, {validated}% validated",
-    "nav.fileRow.audioProgressAriaLabel": "{recorded}% recorded, {audioValidated}% audio validated",
+    "nav.fileRow.audioProgressAriaLabel": "{recorded}% recorded, {audioValidated}% of audio validated",
     "nav.fileRow.progressWithAudioAriaLabel":
-      "{translated}% translated, {validated}% validated, {recorded}% recorded, {audioValidated}% audio validated",
+      "{translated}% translated, {validated}% of text validated, {recorded}% recorded, {audioValidated}% of audio validated",
     "nav.fileRow.fileActions": "File actions",
     // Export menu item reuses nav.workspaceActions.export (same phrase, same act).
     // Assign-work menu item reuses dialog.assign.title (same phrase, same act).
@@ -406,6 +409,7 @@ export const nav = defineNamespace({
     "nav.fileList.noFilesImported": "No files imported yet.",
     "nav.fileList.expandGroup": "Expand {group}",
     "nav.fileList.collapseGroup": "Collapse {group}",
+    "nav.fileList.joinedCount": plural({ one: "{count} file", other: "{count} files" }),
     "nav.fileList.renameGroup": "Rename {group}",
     "nav.fileList.ungroupedLabel": "Ungrouped",
     "nav.fileList.jumpToTestament": "Jump to testament",
@@ -485,8 +489,8 @@ export const nav = defineNamespace({
     "nav.outbox.eventReorderCell": "Reorder cell",
     "nav.outbox.eventSourceEdit": "Source edit",
     "nav.outbox.eventNewSourceCell": "New source cell",
-    "nav.outbox.eventValidate": "Validate",
-    "nav.outbox.eventUnvalidate": "Unvalidate",
+    "nav.outbox.eventValidate": "Validate Text",
+    "nav.outbox.eventUnvalidate": "Unvalidate Text",
     "nav.outbox.eventNewComment": "New comment",
     "nav.outbox.eventEditComment": "Edit comment",
     "nav.outbox.eventDeleteComment": "Delete comment",
@@ -495,8 +499,8 @@ export const nav = defineNamespace({
     "nav.outbox.eventAttachAudio": "Attach audio",
     "nav.outbox.eventSelectAudio": "Select audio",
     "nav.outbox.eventRemoveAudio": "Remove audio",
-    "nav.outbox.eventValidateAudio": "Validate recording",
-    "nav.outbox.eventUnvalidateAudio": "Unvalidate recording",
+    "nav.outbox.eventValidateAudio": "Validate Audio",
+    "nav.outbox.eventUnvalidateAudio": "Unvalidate Audio",
     "nav.outbox.previewEditRef": "→ edit {id}",
     "nav.outbox.previewAudioSlot": "{slot} slot",
     "nav.outbox.previewAudio": "audio",
@@ -505,6 +509,7 @@ export const nav = defineNamespace({
     "nav.outbox.timeMinutesAgo": "{min}m ago",
     "nav.outbox.timeHoursAgo": "{hr}h ago",
     "nav.outbox.timeDaysAgo": "{d}d ago",
+    "nav.liveness.liveSynced": "Live · synced {time}",
     "nav.outbox.cellDetailLabel": "Cell",
     "nav.outbox.eventDetailLabel": "Event",
     "nav.outbox.errorDetailLabel": "Error",
@@ -528,6 +533,13 @@ export const nav = defineNamespace({
         description:
           "Sidebar link to the list of translation projects the user belongs to. Plural " +
           "noun naming a destination, not an action.",
+      },
+      "nav.homeLinkAria": {
+        description:
+          "Accessible name of the logo link at the top of the sidebar, which goes to the home page.",
+        placeholders: {
+          brand: "The product's name, not translated.",
+        },
       },
       "nav.settings": {
         description:
@@ -744,16 +756,24 @@ export const nav = defineNamespace({
       },
       "nav.dock.expandSidebar": {
         description:
-          "Tooltip and accessible name for the button on the collapsed 40px icon rail " +
-          "that restores the last open dock panel (or the first available one).",
+          "Tooltip and accessible name for the button at the start of the top bar while the " +
+          "sidebar is closed. Clicking it opens the sidebar beside the page, which moves over.",
       },
       "nav.dock.hidePanel": {
-        description: "Hide the sidebar's content panel while keeping its icon rail and the current main view.",
+        description:
+          "Tooltip and accessible name for the button at the top of the open sidebar " +
+          "that closes it, giving the page the full width.",
+      },
+      "nav.dock.keepOpen": {
+        description:
+          "Tooltip and accessible name for the button at the top of the sidebar while it " +
+          "has slid out over the page because the pointer rests on its button or the edge. " +
+          "Clicking it keeps the sidebar open (pinned) and moves the page over.",
       },
       "nav.shell.openSidebar": {
         description:
           "Tooltip and accessible name for the PanelLeft control to the left of the " +
-          "header breadcrumbs. Below the lg breakpoint (1024px) it opens the org sidebar " +
+          "header breadcrumbs. In a narrow window (below 700px) it opens the org sidebar " +
           "or the editor dock in a left sheet.",
       },
       "nav.shell.navigation": {
@@ -898,21 +918,12 @@ export const nav = defineNamespace({
       },
       "nav.workspaceActions.batchValidateAudio.label": {
         description:
-          "Menu item that adds the current user's validation to every recording "
-          + "in the open file. SEPARATE from the text action beside it — signing "
+          "Menu item that opens the dialog for adding the current user's "
+          + "validation to the open file's recordings, by chapter or all at "
+          + "once. SEPARATE from the text action beside it — signing "
           + "off a translation says nothing about whether anyone has listened to "
           + "its recording. The word is 'validate', never 'approve'.",
         maxLength: 26,
-      },
-      "nav.workspaceActions.batchValidateAudio.title": {
-        description: "Confirmation dialog title for the bulk recording validation above.",
-      },
-      "nav.workspaceActions.batchValidateAudio.description": {
-        description:
-          "Confirmation body for bulk recording validation. Says how many takes "
-          + "will be signed off, and that text-to-speech takes are left out — "
-          + "those are reviewed one at a time, like AI-drafted text.",
-        placeholders: { takes: "How many recordings this will validate." },
       },
       "nav.workspaceActions.batchValidate.title": {
         description: "Heading of the confirmation dialog for the action above.",
@@ -1255,6 +1266,14 @@ export const nav = defineNamespace({
           "non-production on purpose. Short.",
         maxLength: 16,
       },
+      "nav.environment.dotTooltip": {
+        description:
+          "Tooltip and accessible name for the small amber dot at the foot of the " +
+          "collapsed sidebar strip, shown only when the app is not on production. " +
+          "{label} is the warning chip's own text (e.g. 'Local data', 'Preview data'). " +
+          "'the real site' means the production app people use.",
+        placeholders: { label: "The environment chip's text, e.g. 'Local data'." },
+      },
       "nav.environment.tooltip": {
         description:
           "Tooltip and accessible name for the non-production warning chip, spelling " +
@@ -1565,6 +1584,19 @@ export const nav = defineNamespace({
       "nav.fileRow.expand": {
         description: "Accessible name for the chevron toggle in its collapsed state.",
       },
+      "nav.fileRow.linksTo": {
+        description:
+          "Tooltip on the small link mark after a subtitle file's name in the sidebar: " +
+          "this subtitle file is linked to a dub file (the dubbing workflow; the dub file " +
+          "takes its text and characters from it). Short.",
+        placeholders: { name: "The linked dub file's name (user content)." },
+      },
+      "nav.fileRow.linkedFrom": {
+        description:
+          "Tooltip on the small link mark after a dub file's name in the sidebar: this dub " +
+          "file is linked from a subtitle file (the dubbing workflow). Short.",
+        placeholders: { name: "The subtitle file's name (user content)." },
+      },
       "nav.fileRow.importedAsTooltip": {
         description:
           "Tooltip on a file's name showing both its current (possibly renamed) name " +
@@ -1587,7 +1619,7 @@ export const nav = defineNamespace({
         description:
           "AQU-2111: the same slot's label on a file whose target language has no " +
           "written form, so the row draws only the audio bar. 'Recorded' is lines " +
-          "that have a take; 'audio validated' is lines whose recording has been " +
+          "that have a take; 'of audio validated' is lines whose recording has been " +
           "signed off.",
         placeholders: {
           recorded: "Percent of the file's lines with a recording, 0-100.",
@@ -1597,10 +1629,12 @@ export const nav = defineNamespace({
       "nav.fileRow.progressWithAudioAriaLabel": {
         description:
           "AQU-2111: the same slot's label on a file that has both target text and " +
-          "recordings, so the row draws a text bar above an audio bar.",
+          "recordings, so the row draws a text bar above an audio bar. AQU-2862: " +
+          "each validated figure names its kind ('of text validated', 'of audio " +
+          "validated'), because a bare 'validated' could mean either.",
         placeholders: {
           translated: "Percent of the file's cells translated, 0-100.",
-          validated: "Percent of the file's cells validated, 0-100.",
+          validated: "Percent of the file's cells whose text is validated, 0-100.",
           recorded: "Percent of the file's lines with a recording, 0-100.",
           audioValidated: "Percent of the file's lines whose audio is validated, 0-100.",
         },
@@ -1631,6 +1665,10 @@ export const nav = defineNamespace({
           "Screen-reader-only text on a dimmed file row (AQU-894), carrying the same " +
           "meaning the dimming carries visually. Both sentences matter: the second one " +
           "is what keeps it from being heard as a locked file.",
+      },
+      "nav.fileRow.linkedFromOrgFiles": {
+        description:
+          "Tooltip and accessible label on a small link icon shown beside a file in the project sidebar when the file was linked from Organization files.",
       },
       "nav.fileRow.notAssignedTooltip": {
         description:
@@ -1671,6 +1709,13 @@ export const nav = defineNamespace({
       "nav.fileList.collapseGroup": {
         description: "Mirrors nav.fileList.expandGroup for the currently-expanded state.",
         placeholders: { group: "The corpus/group's own label." },
+      },
+      "nav.fileList.joinedCount": {
+        description:
+          "Muted count at the right end of the row that groups files joined by a reference in the " +
+          "files sidebar (for example a dub file and its subtitles file). Says how many files the group holds.",
+        placeholders: { count: "How many files are in the group, usually 2." },
+        maxLength: 14,
       },
       "nav.fileList.renameGroup": {
         description:
@@ -1885,8 +1930,8 @@ export const nav = defineNamespace({
       "nav.outbox.eventReorderCell": { description: "Row title for a target cell reorder." },
       "nav.outbox.eventSourceEdit": { description: "Row title for an edit to a source (not target) cell." },
       "nav.outbox.eventNewSourceCell": { description: "Row title for a newly created source cell." },
-      "nav.outbox.eventValidate": { description: "Row title for marking a cell's translation validated." },
-      "nav.outbox.eventUnvalidate": { description: "Row title for removing a cell's validated mark." },
+      "nav.outbox.eventValidate": { description: "Row title for marking a cell's translation validated. AQU-2862: 'Validate Text', the twin of eventValidateAudio ('Validate Audio'), since the outbox lists both kinds." },
+      "nav.outbox.eventUnvalidate": { description: "Row title for removing a cell's text validation." },
       "nav.outbox.eventNewComment": { description: "Row title for a newly posted comment." },
       "nav.outbox.eventEditComment": { description: "Row title for an edited comment." },
       "nav.outbox.eventDeleteComment": { description: "Row title for a deleted comment." },
@@ -1895,7 +1940,7 @@ export const nav = defineNamespace({
       "nav.outbox.eventAttachAudio": { description: "Row title for attaching an audio recording to a cell." },
       "nav.outbox.eventSelectAudio": { description: "Row title for choosing which attached audio take is active." },
       "nav.outbox.eventRemoveAudio": { description: "Row title for removing an attached audio recording." },
-      "nav.outbox.eventValidateAudio": { description: "Row title for marking one audio take validated. The word is 'validate', never 'approve' (AQU-290 glossary)." },
+      "nav.outbox.eventValidateAudio": { description: "Row title for marking one audio take validated. AQU-2862: 'Validate Audio', the twin of eventValidate ('Validate Text'). The word is 'validate', never 'approve' (AQU-290 glossary)." },
       "nav.outbox.eventUnvalidateAudio": { description: "Row title for withdrawing a validation from one audio take." },
       "nav.outbox.previewEditRef": {
         description:
@@ -1926,6 +1971,12 @@ export const nav = defineNamespace({
       "nav.outbox.timeDaysAgo": {
         description: "Relative-time label for events a day or more old.",
         placeholders: { d: "Whole days elapsed." },
+      },
+      "nav.liveness.liveSynced": {
+        description:
+          "Note and accessible name of the small green status dot on the Living Memory page: the page " +
+          "is connected, and when it last received a change. Opens on a click of the dot.",
+        placeholders: { time: "How long ago the last change arrived, already translated, e.g. '12s ago' or 'just now'." },
       },
       "nav.outbox.cellDetailLabel": {
         description: "Field label in a row's expanded detail panel, before the raw cell id.",

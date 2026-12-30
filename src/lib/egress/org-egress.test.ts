@@ -91,6 +91,13 @@ const makeDeps = (over: Partial<RunOrgEgressDeps> = {}): RunOrgEgressDeps => ({
   fetchFiles: async (projectId) => [fileSummary("f1", { projectId })],
   fetchSettings: settingsNone,
   fetchAudioAttachments: async () => ({ cells: {} }),
+  // AQU-2488 (second review, Nov 9): the cells read, for the cache key's
+  // digest of what the export is built from (one line per file).
+  loadCellFiles: async ({ projectFiles }) =>
+    projectFiles.map((f) => ({
+      fileId: f.id, fileName: f.name,
+      cells: [{ id: "c1", fileId: f.id, original: "Hello", translated: "Bonjour", context: "", group: "", type: "verse", status: "unvalidated", validationStatus: "none", activeValidators: [], validationHistory: [], history: [], threads: [] }],
+    })),
   buildExport: makeBuildExport(),
   now: () => new Date(2026, 7, 13),
   ...over,
@@ -478,6 +485,47 @@ describe("runOrgEgress — audio + settings freshness (files projection is blind
     }
   })
 
+  it("writes a project only in the ticked languages it has", async () => {
+    const buildExport = makeBuildExport()
+    await runOrgEgress(
+      args({ options: { ...options, lanes: ["fr", "es"] }, selections: [{ ...sel("p1", "One", ["f1"]), lanes: ["es"] }] }),
+      makeDeps({ buildExport }),
+    )
+    expect(buildExport.mock.calls[0][1].lanes).toEqual(["es"])
+  })
+
+  it("leaves out a project with none of the ticked languages, and says why", async () => {
+    const buildExport = makeBuildExport()
+    const { manifest } = await runOrgEgress(
+      args({
+        options: { ...options, lanes: ["fr"] },
+        selections: [{ ...sel("p1", "One", ["f1"]), lanes: ["es"] }, { ...sel("p2", "Two", ["f1"]), lanes: ["fr"] }],
+      }),
+      makeDeps({ buildExport }),
+    )
+    expect(buildExport).toHaveBeenCalledTimes(1)
+    expect(manifest.projects[0].errors[0]).toMatch(/none of the chosen languages/)
+    expect(manifest.projects[1].errors).toEqual([])
+  })
+
+  it("still writes the original files of a project with none of the ticked languages", async () => {
+    const buildExport = makeBuildExport()
+    const run = (lanes: string[]) => runOrgEgress(
+      args({
+        options: { ...options, lanes, includeSourceDocs: true },
+        selections: [{ ...sel("p1", "One", ["f1"]), lanes: ["es"] }],
+      }),
+      makeDeps({ buildExport }),
+    )
+    const { manifest } = await run(["fr"])
+    expect(buildExport.mock.calls[0][1]).toMatchObject({ lanes: [], includeSourceDocs: true })
+    expect(manifest.projects[0].errors[0]).toMatch(/only its original files/)
+    // Originals only, with no language ticked, is a plain choice: the same
+    // files, from the cache, without the note.
+    const plain = (await run([])).manifest.projects[0]
+    expect(plain).toMatchObject({ fromCache: true, errors: [] })
+  })
+
   it("bypasses the cache entirely (no read, no write) when a listing fetch fails, and says so", async () => {
     const buildExport = makeBuildExport()
     const t1 = new Date(2026, 7, 13)
@@ -506,6 +554,67 @@ describe("runOrgEgress — audio + settings freshness (files projection is blind
     ])
     // The healthy first-run entry is untouched — the failed run didn't write.
     expect((await readEgressCache("p1"))?.cachedAt).toBe(t1.getTime())
+  })
+
+  // AQU-2488 (review, Nov 9): a file is exported the way it plays, so its
+  // Timing choice, its film, its track list and the project's own timing
+  // setting all change its audio, and none of them moves the files projection.
+  it("rebuilds when the file's Timing, film or tracks change, or the project's timing setting", async () => {
+    const buildExport = makeBuildExport()
+    const run = (file: Partial<EgressProjectSelection["files"][number]>, audioTimingMode?: "audioFirst" | "dubbing") =>
+      runOrgEgress(
+        args({
+          options: audioOptions,
+          selections: [{ ...sel("p1", "Project One", ["f1"]), files: [{ id: "f1", name: "f1.SFM", type: "usfm", ...file }] }],
+        }),
+        makeDeps({
+          buildExport,
+          fetchAudioAttachments: async () => listing("a1"),
+          fetchSettings: async () => ({
+            version: 1, updatedAt: "2026-08-13T00:00:00Z", updatedBy: null,
+            settings: audioTimingMode ? { audioTimingMode } : {},
+          }),
+        }),
+      )
+    const fromCache = async (file: Partial<EgressProjectSelection["files"][number]>, mode?: "audioFirst" | "dubbing") =>
+      (await run(file, mode)).manifest.projects[0].fromCache
+    expect(await fromCache({})).toBe(false)
+    expect(await fromCache({})).toBe(true)
+    expect(await fromCache({ timingMode: "audioFirst" }), "the file's Timing choice").toBe(false)
+    expect(await fromCache({ timingMode: "audioFirst", coreMediaUrl: "https://films/ep1.m3u8" }), "its film").toBe(false)
+    expect(
+      await fromCache({ timingMode: "audioFirst", coreMediaUrl: "https://films/ep1.m3u8", trackOverrides: { "trk-music": { name: "Music" } } as never }),
+      "its tracks",
+    ).toBe(false)
+    expect(
+      await fromCache({ timingMode: "audioFirst", coreMediaUrl: "https://films/ep1.m3u8", trackOverrides: { "trk-music": { name: "Music" } } as never }, "audioFirst"),
+      "the project's timing setting",
+    ).toBe(false)
+    expect(
+      await fromCache({ timingMode: "audioFirst", coreMediaUrl: "https://films/ep1.m3u8", trackOverrides: { "trk-music": { name: "Music" } } as never }, "audioFirst"),
+    ).toBe(true)
+  })
+
+  // AQU-2488 (review, Nov 9): the project's old project-wide timing is what
+  // the workspace reads to decide how a file that never chose plays. It is
+  // already fetched here. AQU-2488 (second review, Nov 9): whether a file
+  // carries an audio cue file comes with the file, from the projects list
+  // (second-review.test.ts, from what the server sends): this test used to
+  // fake a files listing with a cue file in it, which the server never sends.
+  it("hands the builder the project's timing setting", async () => {
+    const buildExport = makeBuildExport()
+    await runOrgEgress(
+      args({ options: audioOptions }),
+      makeDeps({
+        buildExport,
+        fetchAudioAttachments: async () => listing("a1"),
+        fetchSettings: async () => ({
+          version: 1, updatedAt: "2026-08-13T00:00:00Z", updatedBy: null, settings: { audioTimingMode: "audioFirst" },
+        }),
+      }),
+    )
+    const deps = buildExport.mock.calls[0][2]
+    expect(deps.projectAudioTimingMode).toBe("audioFirst")
   })
 
   it("rebuilds when ttsSettings change — voice names shape audio entry names, not the files projection", async () => {

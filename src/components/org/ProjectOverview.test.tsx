@@ -569,7 +569,7 @@ describe("ProjectOverview status chip placement", () => {
     getPortfolio.mockResolvedValue([portfolioWithDeadline("2033-12-31")])
     renderOverview()
 
-    await screen.findByText(fmtDeadlineDate("2033-12-31"))
+    await screen.findByText(fmtDeadlineDate("2033-12-31", undefined, "en"))
     expect(screen.getAllByText("On track")).toHaveLength(1)
     expect(
       within(screen.getByRole("heading", { name: "John" }).parentElement!).getByText("On track"),
@@ -585,7 +585,7 @@ describe("ProjectOverview status chip placement", () => {
     getPortfolio.mockResolvedValue([portfolioWithDeadline("2026-07-01")])
     renderOverview()
 
-    await screen.findByText(fmtDeadlineDate("2026-07-01"))
+    await screen.findByText(fmtDeadlineDate("2026-07-01", undefined, "en"))
     expect(screen.getAllByText(label)).toHaveLength(1)
     expect(
       within(screen.getByRole("heading", { name: "John" }).parentElement!).queryByText(label),
@@ -972,6 +972,34 @@ describe("ProjectOverview per-metric conditionality (AQU-168)", () => {
     // 20 of 45: 44%. The old mix, 26 of 90, would read 29%.
     expect(screen.getAllByText("44%").length).toBeGreaterThan(0)
     expect(screen.queryByText("29%")).not.toBeInTheDocument()
+  })
+
+  // Sam, Dec 29: Validated is the text's own figure. Its recording has "Audio
+  // validated" beside it, so a line does not have to wait for both.
+  it("counts validated text in Validated, whether or not the recording is validated too", async () => {
+    fetchSyncToken.mockResolvedValue({ token: "tok" })
+    fetchProjectFiles.mockResolvedValue([])
+    useProject.mockReturnValue({
+      project: projectRecord({ level: 400, files: [{ id: "f1", name: "RUT", type: "usfm", createdAt: "x", cellCount: 50 }] }),
+      status: "ready", refresh,
+    })
+    getPortfolio.mockResolvedValue([{
+      id: "p1", name: "Both", totalCells: 50,
+      filledCells: 40, validatedCells: 30, aiDraftedCells: 0,
+      audioTotalCells: 50, audioCells: 20, validatedAudioCells: 5, recordsAudio: true,
+      recordedMs: 90000, lastEditAt: null, deadlineAt: null,
+      sourceLanguage: null, targetLanguage: null,
+      lanes: [{
+        lane: "fr", role: "target", name: "French", laneId: "ln-fr", position: 1,
+        totalCells: 50, filledCells: 40, validatedCells: 30, lastEditAt: null,
+        audioCells: 20, validatedAudioCells: 5, audioTotalCells: 50, recordsAudio: true,
+        delivers: "text_and_audio", bothValidatedCells: 1,
+      }],
+    }])
+    renderOverview()
+
+    await waitFor(() => expect(screen.getByTestId("stat-bar-textValidated")).toHaveTextContent("30/50 cells"))
+    expect(screen.getByTestId("stat-bar-audioValidated")).toHaveTextContent("5/50 cells")
   })
 
   // AQU-489: a PM who has never seen the dashboard must be able to name what
@@ -1398,7 +1426,7 @@ describe("ProjectOverview PM assignment", () => {
     }])
     renderOverview()
 
-    await screen.findByText(fmtDeadlineDate("2026-07-01"))
+    await screen.findByText(fmtDeadlineDate("2026-07-01", undefined, "en"))
     const meta = screen.getByTestId("overview-project-meta")
     expect(within(meta).queryByRole("button", { name: "Change" })).not.toBeInTheDocument()
     expect(within(meta).queryByRole("button", { name: "Clear" })).not.toBeInTheDocument()
@@ -2866,7 +2894,7 @@ describe("ProjectOverview lane table + tabs (AQU-538 §3.3)", () => {
     // since an archived row has no column headings. AQU-2178: it names which
     // half it is, and a Text language that has recorded nothing shows only the
     // text one — no audio phrase, rather than "0% audio validated".
-    expect(sw).toHaveTextContent("8% text validated")
+    expect(sw).toHaveTextContent("8% of text validated")
     expect(sw).not.toHaveTextContent("audio validated")
     const archivedBars = sw.querySelectorAll('[data-slot="progress-split-bar"]')
     expect(archivedBars).toHaveLength(1)
@@ -3303,9 +3331,12 @@ describe("plan board on the overview", () => {
     fetchProjectPlan.mockResolvedValue({ projectId: "p1", lane: "Spanish", validationCount: 1, revision: 1, units: [] })
     renderOverview()
     // The arrow is its own span (it mirrors under RTL), so match the whole line.
-    expect(await screen.findByText((_, el) =>
-      el?.tagName === "P" && /^English\s*→\s*Spanish$/.test(el.textContent?.trim() ?? ""),
-    )).toBeInTheDocument()
+    const pair = await screen.findByText((_, el) =>
+      el?.tagName === "P" && /^English\s*→\s*Spanish, French$/.test(el.textContent?.trim() ?? ""),
+    )
+    // Without isolation the names stay left to right around the mirrored
+    // arrow, and an Arabic reader sees the pair backwards.
+    expect([...pair.querySelectorAll("bdi")].map((el) => el.textContent)).toEqual(["English", "Spanish, French"])
   })
 
   it("summarises how many units are done without naming the unit", async () => {

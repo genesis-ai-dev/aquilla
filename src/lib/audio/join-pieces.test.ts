@@ -15,7 +15,9 @@ vi.mock("@/lib/audio/upload", async (orig) => {
     }),
   }
 })
-vi.mock("@/lib/audio/bytes-cache", () => ({ audioCacheGet: vi.fn(async () => null) }))
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
+  audioCacheGet: vi.fn(async () => null), audioCachePut: vi.fn(async () => {}) }))
 vi.mock("@/lib/sync/events-emit", () => ({
   emitCellAudioAttach: vi.fn(async (input: Record<string, unknown>) => { attaches.push(input); return "ev" }),
   emitCellAudioPlace: vi.fn(async (input: Record<string, unknown>) => { places.push(input); return "ev-place" }),
@@ -79,6 +81,16 @@ describe("wholeRecordingOf", () => {
 
 /** The line the pieces are on: 10 s into its file, 10 s long. */
 const LINE_C1 = { id: "c1", fileId: "f1", startTime: 10, endTime: 20 } as unknown as CellData
+
+it("joinTakePieces stores nothing when nobody knows which card plays when (AQU-2266)", async () => {
+  const card = (audioId: string) => ({ audioId, url: `frontier-audio://${audioId}.wav`, durationMs: 1000, ...(audioId === "lq-c1-t-a" ? {} : { pieceOf: "lq-c1-t-a" }) })
+  const args = { session, projectId: "p1", fileId: "f1", cellId: "c1", slot: "recording", username: "dev", line: LINE_C1, onLayer: false }
+  // An older server, and the second card was saved over in the Station.
+  await expect(joinTakePieces({ ...args, pieces: ["lq-c1-t-a", "lq-c1-t-c", "audio-c1-9-new"].map(card) })).rejects.toThrow()
+  expect(uploads).toEqual([])
+  await joinTakePieces({ ...args, pieces: ["lq-c1-t-a", "lq-c1-t-c"].map(card) })
+  expect(uploads).toHaveLength(1)
+})
 
 describe("joinTakePieces", () => {
   const args = { session, projectId: "p1", fileId: "f1", cellId: "c1", slot: "recording", targetLang: "za", username: "dev", line: LINE_C1, onLayer: false }

@@ -4,6 +4,7 @@ export const language = defineNamespace({
   keys: {
     "language.label": "Language",
     "language.switchTo": "Switch language to {language}",
+    "language.switcher.current": "Language: {language}",
     "language.switcher.chrome": "Quick language switch",
     "language.switcher.settingsRow": "UI language",
   },
@@ -36,6 +37,17 @@ export const language = defineNamespace({
             "Name of the target UI language, already written in that language's own " +
             "script (its endonym) — e.g. 'ไทย', 'العربية'. Do not translate the " +
             "substituted value.",
+        },
+      },
+      "language.switcher.current": {
+        description:
+          "Accessible name of the language switcher at the top of pages people open " +
+          "signed out: login, sign-up, password reset, invites and shared links. The " +
+          "button shows a globe and the current language's name.",
+        placeholders: {
+          language:
+            "Name of the current UI language in that language's own script (its " +
+            "endonym), e.g. 'Français'. Do not translate the substituted value.",
         },
       },
       "language.switcher.chrome": {

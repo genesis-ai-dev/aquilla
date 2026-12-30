@@ -29,7 +29,7 @@ export interface CellAudioReadEnv {
   LANE_READ_WALL?: string
 }
 
-import { collapseCellAudioRows, type AudioRowRaw } from "./cell-audio-collapse"
+import { cardGroupsNeedingLineage, collapseCellAudioRows, type AudioRowRaw, type CardLineageRow } from "./cell-audio-collapse"
 import { audioLaneDualReadBinds, audioLaneDualReadSql } from "./lane-id-sql"
 import {
   canReadRequestedLane,
@@ -128,7 +128,7 @@ export async function handleCellAudioReadRequest(
     `SELECT a.cell_id, a.audio_id, a.slot, a.url, a.mime_type, a.voice_id,
             a.reference_audio_id, a.duration_ms, a.label, a.trim_start_ms,
             a.trim_end_ms, a.target_offset_ms, a.recordings_offset_ms, a.gain_db, a.fade_in_ms,
-            a.fade_out_ms, a.loudness_lufs, a.true_peak_db, a.loudness_from_ms, a.loudness_to_ms, a.even_target_lufs, a.timings_json, a.selected,
+            a.fade_out_ms, a.loudness_lufs, a.true_peak_db, a.loudness_from_ms, a.loudness_to_ms, a.even_target_lufs, a.gain_points_json, a.timings_json, a.selected,
             a.created_ts, a.validator_count, a.role, a.created_by, a.piece_of,
             a.asr_text, a.asr_model, a.transcript_ai, a.transcript_by_person, a.voice_model,
             COALESCE(v.names, ARRAY[]::text[]) AS validators,
@@ -151,7 +151,20 @@ export async function handleCellAudioReadRequest(
     .bind(projectId, fileId, ...laneFilterBinds, ...(wall?.binds ?? []))
     .all<AudioRowRaw>()
 
-  const cells = collapseCellAudioRows(res.results ?? [])
+  const rows = res.results ?? []
+  // AQU-2266: a LangQuest version with a card cut or replaced since: its
+  // removed rows say where that card plays. No other file asks this.
+  const versions = cardGroupsNeedingLineage(rows)
+  const lineage = versions.length === 0
+    ? []
+    : (await env.AQUILLA_PG.prepare(
+        `SELECT cell_id, audio_id, url, reference_audio_id, piece_of, created_ts
+           FROM cell_audio
+          WHERE project_id = ? AND file_id = ?
+            AND COALESCE(piece_of, audio_id) IN (SELECT jsonb_array_elements_text(?::text::jsonb))`,
+      ).bind(projectId, fileId, JSON.stringify(versions)).all<CardLineageRow>()).results ?? []
+
+  const cells = collapseCellAudioRows(rows, lineage)
 
   return Response.json({ cells })
 }

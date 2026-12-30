@@ -266,6 +266,17 @@ ALTER TABLE entries ADD COLUMN IF NOT EXISTS serial_number TEXT;
     ])
   })
 
+  it("accepts whole-Bible publications without a file after migration 0234", () => {
+    const schemaSql = readFileSync(
+      path.resolve(import.meta.dirname, "..", "db", "postgres", "schema.sql"),
+      "utf8",
+    )
+    const expected = expectedSchemaContract(schemaSql, [])
+    const live = cloneAsLive(expected)
+    live.tables.get("published_bibles")!.set("file_id", { nullable: true })
+    expect(diffSchemaContract(expected, live)).toEqual([])
+  })
+
   it("expects project_tts_entries.seq in the real schema.sql to be NOT NULL", () => {
     const schemaSql = readFileSync(
       path.resolve(import.meta.dirname, "..", "db", "postgres", "schema.sql"),

@@ -312,7 +312,7 @@ describe("AgentWorkbench optional document context", () => {
     expect(screen.getByText("beginning", { selector: "strong" })).toBeInTheDocument()
     expect(screen.getByText("inizio", { selector: "em" })).toBeInTheDocument()
     expect(screen.getAllByTestId("health-ribbon")).toHaveLength(2)
-    expect(screen.getByRole("button", { name: "Not validated — MRK 1:1. Click to validate." })).toBeEnabled()
+    expect(screen.getByRole("button", { name: "Text not validated — MRK 1:1. Click to validate." })).toBeEnabled()
     expect(screen.queryAllByRole("separator")).toHaveLength(0)
   })
 
@@ -358,7 +358,7 @@ describe("AgentWorkbench optional document context", () => {
     render(<AgentWorkbench {...props} />)
     fireEvent.click(screen.getByRole("tab", { name: "Document" }))
 
-    fireEvent.click(screen.getByRole("button", { name: "Not validated — MRK 1:1. Click to validate." }))
+    fireEvent.click(screen.getByRole("button", { name: "Text not validated — MRK 1:1. Click to validate." }))
     expect(props.workspace?.onValidationChange).toHaveBeenCalledWith("c1", true)
   })
 

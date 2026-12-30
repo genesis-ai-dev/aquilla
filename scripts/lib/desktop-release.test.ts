@@ -5,10 +5,13 @@ import { describe, expect, it } from "vitest"
 import {
   bumpVersionFile,
   manifestProblems,
+  nextFreeVersion,
   nextPatchVersion,
   parseUpdaterManifest,
   planCut,
+  readVersionFile,
   REQUIRED_PLATFORMS,
+  tagProblems,
   VERSION_FILES,
   verifyUpdaterSignature,
 } from "./desktop-release"
@@ -46,6 +49,78 @@ describe("planCut", () => {
     expect(() => planCut({ ...base, headVersion: "0.2.4-beta" })).toThrow(/MAJOR\.MINOR\.PATCH/)
     expect(nextPatchVersion("1.9.9")).toBe("1.9.10")
   })
+
+  // AQU-2975. A backport tagged v0.2.5 on a history that was not dev's, so dev
+  // sat at 0.2.4 with 0.2.5 already in users' hands. The plain next patch was
+  // that occupied version: the cut planned to publish a shell that exists, and
+  // the run after the bump merged asked for another bump instead of tagging.
+  it("skips a version a backport already tagged, and the merged bump then tags once", () => {
+    const backport = { ...base, taggedVersions: ["0.2.3", "0.2.4", "0.2.5"], changedSinceTag: ["src-tauri/src/lib.rs"] }
+    expect(planCut(backport)).toMatchObject({ action: "bump", from: "0.2.4", to: "0.2.6" })
+    expect(planCut(backport).reason).toMatch(/0\.2\.5 is already taken/)
+
+    // Merging that bump leaves dev at 0.2.6, which has no tag: tag it, once.
+    const merged = { ...backport, headVersion: "0.2.6" }
+    expect(planCut(merged)).toMatchObject({ action: "tag", version: "0.2.6" })
+    expect(planCut({ ...merged, taggedVersions: [...backport.taggedVersions, "0.2.6"], changedSinceTag: [] }).action).toBe("none")
+  })
+
+  it("skips a run of taken versions, whatever order they were tagged in", () => {
+    const plan = planCut({
+      ...base,
+      headVersion: "0.2.8",
+      taggedVersions: ["0.2.10", "0.2.8", "0.2.9"],
+      changedSinceTag: ["src-tauri/src/lib.rs"],
+    })
+    expect(plan).toMatchObject({ action: "bump", to: "0.2.11" })
+    expect(plan.reason).toMatch(/0\.2\.9 to 0\.2\.10 are already taken/)
+    expect(nextFreeVersion("1.9.9", ["1.9.10", "1.9.11"])).toBe("1.9.12")
+    expect(nextFreeVersion("1.9.9", [])).toBe("1.9.10")
+  })
+
+  it("treats a draft release and an in-flight bump as taken, not free", () => {
+    // A draft is a release that is already reserved; tagging over it would
+    // replace what the earlier run is about to publish.
+    const plan = planCut({ ...base, changedSinceTag: ["src-tauri/src/lib.rs"], reservedVersions: ["0.2.5", "v0.2.6"] })
+    expect(plan).toMatchObject({ action: "bump", to: "0.2.6" })
+    expect(planCut({ ...base, changedSinceTag: ["src-tauri/src/lib.rs"], reservedVersions: ["0.2.5", "0.2.6"] })).toMatchObject({ to: "0.2.7" })
+  })
+})
+
+// The plan can be an hour old when the tag is pushed: the bump's checks take
+// that long, and a backport, another run or a person can take the version in
+// between. The tag push is what builds, signs and offers a shell to every
+// installed app, so it is re-checked against freshly fetched tags (AQU-2975).
+describe("tagProblems", () => {
+  const copies = Object.fromEntries(VERSION_FILES.map((f) => [f, "0.2.6"]))
+  const base = { version: "0.2.6", taggedVersions: ["0.2.4", "0.2.5"], versionCopies: copies }
+
+  it("passes a free version whose four copies all agree", () => {
+    expect(tagProblems(base)).toEqual([])
+  })
+
+  it("refuses a version tagged after the plan was made, and says what to do", () => {
+    const problems = tagProblems({ ...base, taggedVersions: ["0.2.4", "0.2.5", "0.2.6"] })
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toMatch(/v0\.2\.6 already exists/)
+    expect(problems[0]).toMatch(/re-run desktop-release-cut/)
+  })
+
+  it("refuses a version a draft release or an open bump has reserved", () => {
+    expect(tagProblems({ ...base, reservedVersions: ["0.2.6"] })[0]).toMatch(/reserved by a draft release or an open version bump/)
+  })
+
+  it("refuses when a version copy disagrees or cannot be read", () => {
+    expect(tagProblems({ ...base, versionCopies: { ...copies, "src-tauri/Cargo.toml": "0.2.5" } })[0]).toMatch(
+      /Cargo\.toml carries 0\.2\.5, not 0\.2\.6/,
+    )
+    expect(tagProblems({ ...base, versionCopies: { ...copies, "src-tauri/Cargo.lock": null } })[0]).toMatch(/could not be read/)
+    expect(tagProblems({ ...base, versionCopies: {} })).toHaveLength(VERSION_FILES.length)
+  })
+
+  it("refuses a version it cannot even parse, without reporting anything else", () => {
+    expect(tagProblems({ ...base, version: "0.2.6-rc1" })).toEqual([expect.stringMatching(/not MAJOR\.MINOR\.PATCH/)])
+  })
 })
 
 // scripts/app-version.test.ts fails CI when the copies disagree; the bump has
@@ -65,6 +140,24 @@ describe("bumpVersionFile", () => {
 
   it("fails instead of leaving a copy behind when a file no longer holds the version", () => {
     expect(() => bumpVersionFile("src-tauri/Cargo.toml", '[package]\nname = "app"\nversion = "9.9.9"\n', "0.2.4", "0.2.5")).toThrow(/not found/)
+  })
+
+  // tagProblems compares the four copies through this reader, so what it reads
+  // out of the repo's real files is what decides whether a tag is allowed.
+  it("reads back the version every file actually carries", () => {
+    const shell = (JSON.parse(readFileSync(path.join(root, "src-tauri/tauri.conf.json"), "utf8")) as { version: string }).version
+    for (const file of VERSION_FILES) {
+      expect(readVersionFile(file, readFileSync(path.join(root, file), "utf8")), file).toBe(shell)
+    }
+    const next = nextPatchVersion(shell)
+    for (const file of VERSION_FILES) {
+      const bumped = bumpVersionFile(file, readFileSync(path.join(root, file), "utf8"), shell, next)
+      expect(readVersionFile(file, bumped), file).toBe(next)
+    }
+  })
+
+  it("reads null rather than a wrong version when a file no longer holds one", () => {
+    expect(readVersionFile("src-tauri/Cargo.lock", 'name = "other"\nversion = "0.2.4"\n')).toBeNull()
   })
 
   it("leaves a dependency that happens to share the version alone", () => {

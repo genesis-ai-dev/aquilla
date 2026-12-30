@@ -1287,7 +1287,7 @@ export function AutopilotActivityInspector({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full sm:max-w-2xl!" data-testid="autopilot-activity-inspector">
+      <SheetContent side="end" className="w-full sm:max-w-2xl!" data-testid="autopilot-activity-inspector">
         <SheetHeader className="pe-12">
           <div className="flex items-center gap-1">
             <SheetTitle>{t("autopilot.inspector.title")}</SheetTitle>

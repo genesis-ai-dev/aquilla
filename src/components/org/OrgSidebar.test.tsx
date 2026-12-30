@@ -212,8 +212,8 @@ describe("OrgSidebar is not redrawn by the page that holds it (AQU-2654)", () =>
   })
 })
 
-describe("OrgSidebar pending cursor", () => {
-  it("prints one cursor at the end of the nav until every permission check has landed", async () => {
+describe("OrgSidebar while permissions load", () => {
+  it("holds an empty row at the end of the nav, with no cursor, until every permission check has landed", async () => {
     listMyOrgs.mockResolvedValue([{ id: 1, name: "Come and See", role: { level: 700, name: "owner" } }])
     fetchAccessibleProjects.mockResolvedValue([])
     platformAdmin.loading = true
@@ -221,8 +221,7 @@ describe("OrgSidebar pending cursor", () => {
       renderSidebar("/orgs/1")
       await screen.findByRole("link", { name: "Overview" })
       expect(screen.getByTestId("org-sidebar-pending")).toBeInTheDocument()
-      expect(document.querySelectorAll("[data-slot='loading-cursor']")).toHaveLength(1)
-      // A secondary cursor: it never prints a surrounding loading label.
+      expect(document.querySelectorAll("[data-slot='loading-cursor']")).toHaveLength(0)
       expect(screen.getByTestId("org-sidebar-pending").textContent).toBe("")
     } finally {
       platformAdmin.loading = false
@@ -507,5 +506,22 @@ describe("OrgSidebar settings link — AQU-1338 ambiguous link purpose", () => {
     const link = await screen.findByRole("link", { name: "Organization settings" })
     expect(link).toHaveTextContent("Organization settings")
     expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument()
+  })
+})
+
+describe("OrgSidebar Files link — org-level files tree", () => {
+  it("shows Files below Projects for Maintainers and Owners and hides it for Contributors and Guests", async () => {
+    listMyOrgs.mockResolvedValue([{ id: 1, name: "Come and See", role: { level: 600, name: "maintainer" } }])
+    fetchAccessibleProjects.mockResolvedValue([])
+
+    const first = renderSidebar("/orgs/1")
+    const filesLink = await screen.findByRole("link", { name: "Files" })
+    expect(filesLink).toHaveAttribute("href", "/orgs/1/files")
+    first.unmount()
+
+    listMyOrgs.mockResolvedValue([{ id: 1, name: "Come and See", role: { level: 400, name: "contributor" } }])
+    renderSidebar("/orgs/1")
+    await screen.findByRole("link", { name: "Projects" })
+    expect(screen.queryByRole("link", { name: "Files" })).not.toBeInTheDocument()
   })
 })

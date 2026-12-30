@@ -138,7 +138,7 @@ export interface EditorActionsContextValue {
    * noise. Context rather than a row prop: rows only forward it, and it is
    * identity-stable in the workspace.
    */
-  onTakeSaved?: (cellId: string) => void
+  onTakeSaved?: (cellId: string, audioId?: string) => void
   /**
    * AQU-2432 (review, Nov 9): the number the text table's # column shows for
    * a line (null: it numbers it nothing), so the timeline's marker for a line
@@ -234,7 +234,9 @@ export interface EditorActionsContextValue {
    * "Edit text": Project Lead and up on a cloud project whose source is neither
    * live-linked nor DCS-pinned).
    */
-  onSetCellHidden?: (cellId: string, hidden: boolean) => void
+  /** AQU-2503: showing asks first when there is a choice to make, unless
+   *  `ask` is false (the extension API: it shows with the default). */
+  onSetCellHidden?: (cellId: string, hidden: boolean, opts?: { ask?: boolean }) => void
   /**
    * AQU-2308: open "Set a new milestone…" with this cell as the range's start.
    *
@@ -264,6 +266,38 @@ export interface EditorActionsContextValue {
    *  a toggle: the lock is project-wide, so they should see its scope before
    *  changing it (Sam, 2026-09-09). */
   onOpenTimingSettings?: () => void
+  /**
+   * COMEANDSEE slice 1 (board 80, Q95): Pull linked text, on a Dub file only.
+   * Absent on every other file. The row still applies its own `editable` gate
+   * before offering the entry; `offered` answers only "is there something to
+   * pull into this line". Both readers take the line's current text from the
+   * row, which has it, so the workspace never reads the store per row.
+   */
+  pullLinkedText?: PullLinkedTextActions
+}
+
+export interface PullLinkedTextActions {
+  /** The line is empty and its linked subtitles have text in this language. */
+  offered(cellId: string, text: string): boolean
+  /** Fill this one line (the row's ⋯ › Pull linked text). */
+  pull(cellId: string): void
+  /** The line holds exactly its linked subtitles' text: the "pulled from" mark. */
+  holdsLinked(cellId: string, text: string): boolean
+  /** The Subtitles file's name, for the mark. */
+  subtitlesName: string
+  /**
+   * COMEANDSEE slice 2 (board 80 I): the line was pulled, and its linked
+   * subtitles' text has changed since — "subtitle changed · Pull again",
+   * drawn instead of the "pulled from" mark. False without a pull record
+   * (never pulled, emptied since, or an older server), which is slice 1.
+   */
+  changedFor(cellId: string, text: string): boolean
+  /**
+   * Board 80 I / I2: Pull again. An untouched line (it still holds exactly
+   * what was pulled) is refilled at once, as one Undo step; a line edited
+   * since the pull asks first ("Pull again into line N?").
+   */
+  pullAgain(cellId: string): void
 }
 
 const EditorActionsContext = createContext<EditorActionsContextValue>({})

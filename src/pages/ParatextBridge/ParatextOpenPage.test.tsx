@@ -65,6 +65,7 @@ vi.mock("@/components/import/ParatextChoice", () => ({
 
 import { ParatextOpenPage } from "./ParatextOpenPage"
 import { resetPendingParatextImportsForTests } from "@/lib/paratext-bridge/pending-import"
+import { getValidateOnImport, setValidateOnImport } from "@/lib/import/validate-on-import"
 
 const PATH = "/Users/karl/Paratext9Projects/TPP1"
 const SETTINGS = `<ScriptureText><Guid>abc</Guid><Name>TPP1</Name><FullName>Test Project</FullName><Language>English</Language><Encoding>65001</Encoding><FileNamePrePart></FileNamePrePart><FileNamePostPart>TPP1.SFM</FileNamePostPart><FileNameBookNameForm>41MAT</FileNameBookNameForm></ScriptureText>`
@@ -162,5 +163,20 @@ describe("ParatextOpenPage", () => {
     await act(async () => { screen.getByText("import").click() })
     await waitFor(() => expect(putLink).toHaveBeenCalled())
     expect(Object.keys(localStorage).filter((k) => k.startsWith("aq.paratext-pending-import"))).toEqual([])
+  })
+
+  // AQU-2997: the text Paratext already holds lands validated by default.
+  it("opens with validate-on-import on, even after an import dialog opt-out, and lets the user clear it", async () => {
+    setValidateOnImport(false)
+    org = { activeOrgId: 7, isLoading: false }
+    render(page())
+    await confirmDestination()
+    await screen.findByTestId("choice")
+    const box = screen.getByRole("checkbox")
+    expect(getValidateOnImport()).toBe(true)
+    expect(box.getAttribute("aria-checked") ?? String((box as HTMLInputElement).checked)).toBe("true")
+    await act(async () => { box.click() })
+    expect(getValidateOnImport()).toBe(false)
+    setValidateOnImport(true)
   })
 })

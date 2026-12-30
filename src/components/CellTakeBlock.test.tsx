@@ -209,6 +209,22 @@ describe("validation", () => {
   })
 })
 
+// On dev the approve check's label named the line by its internal id, which
+// is what a screen reader read out. It names the line as its row does.
+describe("the approve check's label", () => {
+  it("names the line as its row reads it, never by its internal id", () => {
+    draw({ cellRef: "row 4" })
+    const check = screen.getByTestId("cell-take-validation").querySelector("[aria-label]")
+    expect(check?.getAttribute("aria-label")).toContain("row 4")
+    expect(check?.getAttribute("aria-label")).not.toContain("cue-1")
+  })
+
+  it("a holder with its own reference is named by it", () => {
+    draw({ owner: { ...cueOwner(), context: "GEN 1:3" } as CellData, cellRef: "row 4" })
+    expect(screen.getByTestId("cell-take-validation").querySelector("[aria-label]")?.getAttribute("aria-label")).toContain("GEN 1:3")
+  })
+})
+
 // Sam, 2026-09-26: off the timeline a take wears its TRACK'S colour, the one
 // stored with its file — not grey.
 describe("its colour", () => {
@@ -478,6 +494,20 @@ describe("train a voice from this recording", () => {
   })
 })
 
+// The Station cleans an AI voice; the Recording tab showed the same take with
+// no Remove noise.
+describe("remove noise from an AI voice", () => {
+  it("is offered on a take whose transcript is read-only", () => {
+    const owner = cueOwner()
+    const id = owner.selectedAudioId!
+    draw({
+      readOnlyTranscript: true,
+      owner: { ...owner, attachments: { [id]: { ...owner.attachments![id]!, voiceId: "v-ana" } } } as CellData,
+    })
+    expect(screen.getByRole("button", { name: "Remove noise" })).toBeInTheDocument()
+  })
+})
+
 describe("what its line says (Sam, 2026-09-30)", () => {
   it("names the track before the take when it is given one", () => {
     draw({ trackName: "Track" })
@@ -515,9 +545,9 @@ describe("what its line says (Sam, 2026-09-30)", () => {
 })
 
 describe("what it offers", () => {
-  it("renders whatever header it is given — which heard line this is", () => {
-    draw({ header: <span>Heard line · 1:03.4–1:05.9</span> })
-    expect(screen.getByText("Heard line · 1:03.4–1:05.9")).toBeInTheDocument()
+  it("renders whatever header it is given — which paired line this is", () => {
+    draw({ header: <span>Paired line · 1:03.4–1:05.9</span> })
+    expect(screen.getByText("Paired line · 1:03.4–1:05.9")).toBeInTheDocument()
   })
 
   it("offers no transcribing on a synthesized voice — nobody performed it", () => {
@@ -673,7 +703,7 @@ describe("the take that plays", () => {
     })
     const stamp = screen.getByTestId("cell-take-recorded")
     expect(stamp).toHaveTextContent("sam")
-    expect(stamp).toHaveTextContent(fmtShortCalendarDate(Date.parse("2026-09-28T10:00:00Z")))
+    expect(stamp).toHaveTextContent(fmtShortCalendarDate(Date.parse("2026-09-28T10:00:00Z"), undefined, "en"))
     expect(stamp.querySelector("[title]")).toBeNull()
     expect(screen.getByText("Text changed")).toBeInTheDocument()
   })

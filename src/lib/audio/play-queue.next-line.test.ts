@@ -10,7 +10,8 @@ vi.mock("./upload", async (importOriginal) => ({
   probeCellAudioPresent: async () => "unknown",
   getCellAudioStreamUrl: async () => null,
 }))
-vi.mock("./bytes-cache", () => ({
+vi.mock("./bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: async () => null,
   audioCachePut: async () => undefined,
 }))
@@ -28,6 +29,10 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
+import { withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
+withQueueAudioContext()
 
 class FakeAudio {
   static instances: FakeAudio[] = []

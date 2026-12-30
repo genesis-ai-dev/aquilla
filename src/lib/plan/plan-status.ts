@@ -19,7 +19,7 @@ import {
 } from "@/lib/frontier/portfolio"
 import { getBookName, isKnownBookCode, getBookOrdinal } from "@/lib/file-labeling/bible-book-names"
 import { progressPercent } from "@/lib/progress/progress-percent"
-import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
+import { deliversRecordsAudio, effectiveDelivers, type LaneDelivers } from "@/lib/lanes/lane-delivers"
 
 /** One row of the plan: progress for the active lane plus the PM's marks. */
 export interface PlanUnit {
@@ -50,6 +50,11 @@ export interface PlanUnit {
    * a worker that predates it, which reads as none.
    */
   bothValidatedCount?: number
+  /**
+   * Question 276: the FILE's own Delivers (files.meta), over its language's;
+   * null or absent when it follows the language. See `effectiveDelivers`.
+   */
+  delivers?: LaneDelivers | null
   lastEditAt: number | null
   /** Calendar date 'YYYY-MM-DD', lane-independent. Null when unplanned. */
   targetDate: string | null
@@ -201,7 +206,12 @@ export function planUnitExpectsAudio(
  */
 export function audioFileIds(units: readonly PlanUnit[], recordsAudio = false): ReadonlySet<string> {
   const ids = new Set<string>()
-  for (const u of units) if (recordsAudio || planUnitExpectsAudio(u)) ids.add(u.fileId)
+  for (const u of units) {
+    // Question 276: a file with a Delivers of its own owes audio by that, as
+    // its language's switch would say for it (`deliversRecordsAudio`).
+    const records = u.delivers ? deliversRecordsAudio(u.delivers) : recordsAudio
+    if (records || planUnitExpectsAudio(u)) ids.add(u.fileId)
+  }
   return ids
 }
 
@@ -264,18 +274,20 @@ export function textFileIds(
    */
   delivers?: LaneDelivers | null,
 ): ReadonlySet<string> {
-  if (delivers === "audio") return new Set()
-  if (delivers === "text_and_audio") return new Set(units.map((u) => u.fileId))
-  const audioFiles = audioFileIds(units)
+  // Question 276: each FILE says by its own Delivers over the language's
+  // (`effectiveDelivers`); only a file that says nothing is judged on evidence.
+  const evidenceAudio = new Set<string>()
+  for (const u of units) if (planUnitExpectsAudio(u)) evidenceAudio.add(u.fileId)
   const filesWithText = new Set<string>()
-  const allFiles = new Set<string>()
+  const said = new Map<string, LaneDelivers | null>()
   for (const u of units) {
-    allFiles.add(u.fileId)
+    said.set(u.fileId, effectiveDelivers(u.delivers, delivers))
     if (u.filledCount > 0) filesWithText.add(u.fileId)
   }
   const ids = new Set<string>()
-  for (const fileId of allFiles) {
-    if (filesWithText.has(fileId) || !audioFiles.has(fileId)) ids.add(fileId)
+  for (const [fileId, fileDelivers] of said) {
+    if (fileDelivers === "audio") continue
+    if (fileDelivers === "text_and_audio" || filesWithText.has(fileId) || !evidenceAudio.has(fileId)) ids.add(fileId)
   }
   return ids
 }
@@ -535,6 +547,18 @@ export interface PlanDoneCheck {
   short: boolean
   /** The validated share of the medium holding the unit back, 0–100. */
   validatedPct: number
+  /**
+   * The half the pause names: the medium with work left, or both. An empty
+   * unit names the medium it owes (text where it owes both). Null when the
+   * unit is not short.
+   */
+  shortOn: "text" | "audio" | "both" | null
+  /** Each medium's own validated share, 0–100; 0 for a medium not judged. */
+  textPct: number
+  audioPct: number
+  /** The halves judged: what the file owes, plus what the book holds. */
+  judgesText: boolean
+  judgesAudio: boolean
 }
 
 /**
@@ -556,19 +580,44 @@ export interface PlanDoneCheck {
  * On the COUNTS, never a rounded percentage (AQU-1493): 1,194 of 1,200 once
  * rounded to 100 and went through without a word. An empty unit still pauses.
  */
-export function planDoneCheck(u: PlanUnit, hasAudio: boolean, hasText = true): PlanDoneCheck {
-  const { worst } = planUnitShortfall(u, hasAudio, hasText)
+export function planDoneCheck(u: PlanUnit, owesAudio: boolean, owesText = true): PlanDoneCheck {
+  // ONE RULE BOTH WAYS (Sam, Nov 27, Work Review q119): a half is judged when
+  // the file owes it OR the book already holds some of it. AQU-2674 judged a
+  // Text language's book on takes it holds; the mirror judges an Audio
+  // language's book on text it holds, though the board owes no text there.
+  // A book holding none of a half is never judged on it, so a finished
+  // audio-only book still goes straight through (the partner's Leviticus).
+  const hasText = owesText || u.filledCount > 0
+  const hasAudio = owesAudio || planUnitExpectsAudio(u)
+  const f = planUnitShortfall(u, hasAudio, hasText)
+  const textPct = hasText ? planPct(u.validatedCount, u.totalCount) : 0
+  // The count `planUnitShortfall` judges audio on, out of the cue sheet where
+  // there is one.
+  const audioDone = AUDIO_JUDGED_ON_RECORDED ? u.audioCount : u.audioValidatedCount
+  const audioPct = hasAudio ? planPct(audioDone, planAudioTotal(u)) : 0
   const shares: number[] = []
-  if (hasText) shares.push(planPct(u.validatedCount, u.totalCount))
-  if (hasAudio) {
-    // The count `planUnitShortfall` judges audio on, out of the cue sheet
-    // where there is one.
-    const audioDone = AUDIO_JUDGED_ON_RECORDED ? u.audioCount : u.audioValidatedCount
-    shares.push(planPct(audioDone, planAudioTotal(u)))
-  }
+  if (hasText) shares.push(textPct)
+  if (hasAudio) shares.push(audioPct)
+  const short = u.totalCount === 0 || f.worst > 0
+  // The same terms the shortfall counts, split by medium, so the words name
+  // the half that is short and never a finished one.
+  const textShort = f.toTranslate + f.toValidate > 0
+  const audioShort = f.toRecord + f.toAudioValidate > 0
+  const shortOn = !short
+    ? null
+    : textShort && audioShort
+      ? "both"
+      : audioShort || (!textShort && hasAudio && !hasText)
+        ? "audio"
+        : "text"
   return {
-    short: u.totalCount === 0 || worst > 0,
+    short,
     validatedPct: shares.length > 0 ? Math.min(...shares) : 0,
+    shortOn,
+    textPct,
+    audioPct,
+    judgesText: hasText,
+    judgesAudio: hasAudio,
   }
 }
 
@@ -854,7 +903,7 @@ export function filterPlanUnits(units: readonly PlanUnit[], filter: PlanFilter):
  * Rows still draw their bar only when their own file is in `audioFileIds`.
  */
 export function planHasAudio(units: readonly PlanUnit[], recordsAudio = false): boolean {
-  return recordsAudio ? units.length > 0 : units.some(planUnitExpectsAudio)
+  return audioFileIds(units, recordsAudio).size > 0
 }
 
 /**

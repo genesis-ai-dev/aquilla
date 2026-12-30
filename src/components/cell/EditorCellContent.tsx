@@ -58,7 +58,11 @@ export function UsfmNoteChip({
   const t = useT()
   const label =
     note.noteKind === "xref" ? "†" : note.caller && note.caller !== "+" && note.caller !== "-" ? note.caller : String(ordinal)
-  const kindLabel = note.noteKind === "xref" ? "Cross reference" : note.noteKind === "endnote" ? "Endnote" : "Footnote"
+  const kindLabel = t(
+    note.noteKind === "xref"
+      ? "editor.note.crossReference"
+      : note.noteKind === "endnote" ? "editor.note.endnote" : "editor.note.footnote",
+  )
   const tooltipContent = (
     <div className="max-w-72 text-xs">
       <div className="mb-0.5 flex items-center gap-1.5">

@@ -5,6 +5,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { DOCK_PINNED_QUERY } from "@/hooks/useIsLgUp"
 import { MemoryRouter } from "react-router-dom"
 import { act, render, screen, fireEvent, within, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -31,6 +32,8 @@ vi.mock("@/lib/i18n/I18nProvider", async (importActual) => {
     },
   }
 })
+const preferences = vi.hoisted(() => ({ position: "top" as "top" | "left" }))
+vi.mock("@/hooks/useDockRailPosition", () => ({ useDockRailPosition: () => preferences }))
 vi.mock("@/hooks/useMacTitlebarOverlay", async (importActual) => ({
   ...(await importActual<typeof import("@/hooks/useMacTitlebarOverlay")>()),
   useMacTitlebarOverlay: () => titlebar.value,
@@ -40,7 +43,8 @@ const originalMatchMedia = window.matchMedia
 
 function stubLgUp(matches: boolean) {
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-    matches: query === "(min-width: 1024px)" ? matches : false,
+    // A mouse screen: the dock is pinned from lg up (q332 query included).
+    matches: query === "(min-width: 1024px)" || query === DOCK_PINNED_QUERY ? matches : false,
     media: query,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -69,6 +73,7 @@ describe("AppShell macOS overlay title bar", () => {
     window.matchMedia = originalMatchMedia
     titlebar.value = { overlay: false, inset: false }
     forceRtl.value = false
+    preferences.position = "top"
     tauriWindow.startDragging.mockClear()
     tauriInvoke.mockClear()
   })
@@ -93,7 +98,8 @@ describe("AppShell macOS overlay title bar", () => {
   it.each([
     // [layout, lgUp, railCollapsed, inset, header padding, sidebar row padding, rail top padding, logo shown]
     ["expanded sidebar", true, false, true, "", "76px", "", false],
-    ["collapsed rail", true, true, true, "28px", "", "40px", true],
+    // Closed, the header starts at the window's edge; the overlay's row clears them too.
+    ["closed sidebar", true, true, true, "76px", "76px", "", false],
     ["narrow window, sidebar in sheet", false, false, true, "76px", null, null, null],
     ["native fullscreen (lights hidden)", true, false, false, "", "", "", true],
   ] as const)("keeps the traffic-light corner clear: %s", (_, lgUp, railCollapsed, inset, headerPad, rowPad, railTop, logoShown) => {
@@ -111,6 +117,11 @@ describe("AppShell macOS overlay title bar", () => {
     expect(row!.style.paddingLeft).toBe(rowPad)
     expect(row!.style.paddingTop).toBe(railTop)
     expect(screen.queryByTestId("logo") !== null).toBe(logoShown)
+    if (railCollapsed && lgUp) {
+      // Its own inset steps aside for the lights', so it lands on the overlay's button.
+      const start = screen.getByRole("button", { name: "Expand sidebar" }).closest(".gap-2")!
+      expect(start.classList.contains("ps-3")).toBe(!inset)
+    }
   })
 
   // RTL flips the in-flow sidebar to the right edge, but the lights stay at
@@ -118,7 +129,7 @@ describe("AppShell macOS overlay title bar", () => {
   it.each([
     // [layout, railCollapsed, header padding, rail top padding]
     ["expanded sidebar", false, "76px", ""],
-    ["collapsed rail", true, "76px", ""],
+    ["closed sidebar", true, "76px", ""],
   ] as const)("keeps the traffic-light corner clear in an RTL locale: %s", (_, railCollapsed, headerPad, railTop) => {
     stubLgUp(true)
     titlebar.value = { overlay: true, inset: true }
@@ -144,6 +155,36 @@ describe("AppShell macOS overlay title bar", () => {
     expect(row.style.paddingRight).toBe("")
     expect(row.style.paddingTop).toBe(railTop)
     expect(screen.getByTestId("logo")).toBeInTheDocument()
+  })
+
+  // The closed tab column is 40px wide, under the lights: its button stands in
+  // the header, just past them (40 + 36 = 76, where it is while open).
+  it.each([
+    // [layout, inset, rtl, header padding, button in the header]
+    ["windowed", true, false, "36px", true],
+    ["native fullscreen", false, false, "", false],
+    ["RTL, the column on the far side", true, true, "76px", false],
+  ] as const)("keeps the closed tab column and its button clear of the lights: %s", (_, inset, rtl, headerPad, inHeader) => {
+    stubLgUp(true)
+    titlebar.value = { overlay: true, inset }
+    forceRtl.value = rtl
+    preferences.position = "left"
+    render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/project/p1/editor"]}>
+          <AppShell header={<div>header</div>} statusBar={null} leftDock={<div>dock</div>} railCollapsed main={<div />} />
+        </MemoryRouter>
+      </I18nProvider>,
+    )
+    const header = document.querySelector<HTMLElement>('[data-slot="app-shell-header"]')!
+    const row = document.querySelector<HTMLElement>('[data-slot="app-shell-sidebar-chrome"]')!
+    expect(header.style.paddingLeft).toBe(headerPad)
+    expect(row.style.paddingLeft).toBe("")
+    // The empty row still holds the lights' height, so the icons start below.
+    expect(row).toHaveClass("min-h-11")
+    const button = screen.getByRole("button", { name: "Expand sidebar" })
+    expect(header.contains(button)).toBe(inHeader)
+    expect(row.contains(button)).toBe(!inHeader)
   })
 
   it("clears the traffic lights in the left-edge sidebar sheet in an RTL locale", async () => {
@@ -180,14 +221,6 @@ describe("AppShell macOS overlay title bar", () => {
     renderOverlayShell()
     const row = document.querySelector<HTMLElement>('[data-slot="app-shell-sidebar-chrome"]')!
     expect(within(row).queryByText(/beta/i)).toBeNull()
-  })
-
-  it("does not pad the header for a collapsed org aside, which stays full width", () => {
-    stubLgUp(true)
-    titlebar.value = { overlay: true, inset: true }
-    renderOverlayShell({ railCollapsed: true, leftDock: false })
-    const header = document.querySelector<HTMLElement>('[data-slot="app-shell-header"]')!
-    expect(header.style.paddingLeft).toBe("")
   })
 
   it("drags the window from empty header space without swallowing the press", () => {

@@ -13,13 +13,14 @@ import { t } from "../i18n/standalone"
 import type { MondayAddColumnsResult, MondayBoardStructure } from "../monday/api"
 import type { MondayMetricKey } from "../monday/types"
 import type { AirtableMapping } from "./types"
+import { LocalizedError } from "../errors/localized-error"
 
 function authHeaders(jwt: string): HeadersInit {
   return { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` }
 }
 
 /** A non-2xx the caller should surface. `reason` and the flags come from the server's body. */
-export class AirtableApiError extends Error {
+export class AirtableApiError extends LocalizedError {
   readonly status: number
   readonly reason: string | null
   readonly missingScopes: string[]

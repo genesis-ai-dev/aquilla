@@ -13,6 +13,9 @@
 // an extra target-audio track arrived with its slot intact and was pointed at
 // by nothing at all.
 
+import { isCardAudioId } from '../../../db/shared/audio-id'
+import { parseStoredLine, type GainPointPayload } from './volume-line'
+
 interface AudioRowRaw {
   cell_id: string
   audio_id: string
@@ -39,6 +42,8 @@ interface AudioRowRaw {
   loudness_from_ms?: number | string | null
   loudness_to_ms?: number | string | null
   even_target_lufs?: number | null
+  /** AQU-2668 (0233): the take's volume line, JSON text. Optional, absent = none. */
+  gain_points_json?: string | null
   timings_json: string | null
   selected: number
   created_ts: number
@@ -108,6 +113,9 @@ export interface AttachmentOut {
   loudnessFromMs?: number
   loudnessToMs?: number
   evenTargetLufs?: number
+  /** AQU-2668: present only when the take has a volume line — points on its
+   *  recording's clock; then `gainDb` is the line's average (older copies). */
+  gainPoints?: GainPointPayload[]
   /**
    * AQU-490: how many people have validated this take, and who.
    *
@@ -167,6 +175,89 @@ export interface AttachmentOut {
    *  transcription or an AI cleanup wrote them. Absent when unknown (written
    *  before 0217). */
   transcriptByPerson?: boolean
+  /** AQU-2266: a LangQuest card's place in its version — the smaller plays
+   *  first. Sent only for a version of several pieces. */
+  cardTs?: number
+}
+
+/**
+ * AQU-2266: every row a LangQuest version has had, removed ones too. A card
+ * replaced by a new recording (the Station's Save), or cut and its first part
+ * deleted, is a newer row that must still play in its card's place, and only
+ * the removed row says where that was.
+ */
+export interface CardLineageRow {
+  cell_id: string
+  audio_id: string
+  url: string
+  reference_audio_id: string | null
+  piece_of: string | null
+  created_ts: number
+}
+
+const groupKeyOf = (r: Pick<AudioRowRaw, 'cell_id' | 'audio_id' | 'piece_of'>): string =>
+  `${r.cell_id}\u0000${r.piece_of ?? r.audio_id}`
+const isCardRow = (r: Pick<AudioRowRaw, 'audio_id' | 'piece_of' | 'reference_audio_id'>): boolean =>
+  isCardAudioId(r.audio_id) || isCardAudioId(r.piece_of) || isCardAudioId(r.reference_audio_id)
+
+/** Is it a card, or made from one: cleaned, re-voiced, then cleaned again? */
+function madeFromCard(rows: readonly AudioRowRaw[]): (r: AudioRowRaw) => boolean {
+  const byId = new Map(rows.map((r) => [`${r.cell_id}\u0000${r.audio_id}`, r]))
+  return (r) => {
+    const seen = new Set<AudioRowRaw>()
+    for (let at: AudioRowRaw | undefined = r; at && !seen.has(at);
+      at = at.reference_audio_id ? byId.get(`${at.cell_id}\u0000${at.reference_audio_id}`) : undefined) {
+      if (isCardRow(at)) return true
+      seen.add(at)
+    }
+    return false
+  }
+}
+
+/** The versions whose card order the live rows alone can't tell (their ids). */
+export function cardGroupsNeedingLineage(rows: readonly AudioRowRaw[]): string[] {
+  const out = new Set<string>()
+  const ofCard = madeFromCard(rows)
+  for (const r of rows) if (r.piece_of && !isCardAudioId(r.audio_id) && ofCard(r)) out.add(r.piece_of)
+  return [...out]
+}
+
+/** Each live piece of a LangQuest version → when its CARD was stored. */
+function cardPlaces(rows: readonly AudioRowRaw[], lineage: readonly CardLineageRow[]): Map<AudioRowRaw, number> {
+  const ofCard = madeFromCard(rows)
+  const groups = new Map<string, { live: AudioRowRaw[]; known: Map<string, CardLineageRow | AudioRowRaw>; card: boolean }>()
+  for (const r of rows) {
+    const key = groupKeyOf(r)
+    let g = groups.get(key)
+    if (!g) groups.set(key, (g = { live: [], known: new Map(), card: false }))
+    g.live.push(r)
+    g.known.set(r.audio_id, r)
+    g.card ||= ofCard(r)
+  }
+  for (const r of lineage) groups.get(groupKeyOf(r))?.known.set(r.audio_id, r)
+  const out = new Map<AudioRowRaw, number>()
+  for (const { live, known, card } of groups.values()) {
+    if (!card || live.length < 2) continue
+    // The first row of each recording: a cut's second part shares its card's.
+    const firstOf = new Map<string, CardLineageRow | AudioRowRaw>()
+    for (const r of known.values()) {
+      const first = firstOf.get(r.url)
+      if (!first || Number(r.created_ts) < Number(first.created_ts)) firstOf.set(r.url, r)
+    }
+    for (const row of live) {
+      // Back from a replacement to the card it replaced.
+      let at = firstOf.get(row.url)!
+      const seen = new Set<string>([at.url])
+      for (;;) {
+        const from = at.reference_audio_id ? known.get(at.reference_audio_id) : undefined
+        if (!from || seen.has(from.url)) break
+        seen.add(from.url)
+        at = firstOf.get(from.url)!
+      }
+      out.set(row, Number(at.created_ts))
+    }
+  }
+  return out
 }
 
 function parseTranscriptAi(raw: string | null | undefined): AttachmentOut["transcriptAi"] {
@@ -263,7 +354,12 @@ export interface CellAudioOut {
 export type { AudioRowRaw }
 
 /** Fold the file's rows into the per-cell response body. */
-export function collapseCellAudioRows(rows: readonly AudioRowRaw[]): Record<string, CellAudioOut> {
+export function collapseCellAudioRows(
+  rows: readonly AudioRowRaw[],
+  /** AQU-2266: the rows of `cardGroupsNeedingLineage`'s versions. */
+  lineage: readonly CardLineageRow[] = [],
+): Record<string, CellAudioOut> {
+  const cardTs = cardPlaces(rows, lineage)
   const cells: Record<string, CellAudioOut> = {}
   const rowsById = new Map<string, AudioRowRaw>()
   for (const r of rows) {
@@ -299,6 +395,10 @@ export function collapseCellAudioRows(rows: readonly AudioRowRaw[]): Record<stri
       ...(r.loudness_from_ms != null ? { loudnessFromMs: Number(r.loudness_from_ms) } : {}),
       ...(r.loudness_to_ms != null ? { loudnessToMs: Number(r.loudness_to_ms) } : {}),
       ...(r.even_target_lufs != null ? { evenTargetLufs: Number(r.even_target_lufs) } : {}),
+      ...(() => {
+        const gainPoints = parseStoredLine(r.gain_points_json)
+        return gainPoints ? { gainPoints } : {}
+      })(),
       // AQU-490. The defaults are the pre-0096 reading of a row: no votes, a
       // dub, no known recorder. `role` is narrowed rather than cast, so a
       // value the schema's CHECK could not produce still lands on 'dub' — the
@@ -313,6 +413,7 @@ export function collapseCellAudioRows(rows: readonly AudioRowRaw[]): Record<stri
       asrText: r.asr_text ?? null,
       asrModel: r.asr_model ?? null,
       ...(r.voice_model ? { voiceModel: r.voice_model } : {}),
+      ...(cardTs.has(r) ? { cardTs: cardTs.get(r)! } : {}),
       transcriptAi: parseTranscriptAi(r.transcript_ai),
       ...(r.transcript_by_person == null ? {} : { transcriptByPerson: r.transcript_by_person === true || r.transcript_by_person === 't' || r.transcript_by_person === 'true' }),
     }
@@ -335,7 +436,12 @@ export function collapseCellAudioRows(rows: readonly AudioRowRaw[]): Record<stri
       // produces; if old data holds one, the last row still wins as before.
       const sameGroup =
         priorRow != null && (priorRow.piece_of ?? priorRow.audio_id) === (r.piece_of ?? r.audio_id)
-      if (!sameGroup || Number(r.trim_start_ms ?? 0) < Number(priorRow.trim_start_ms ?? 0)) {
+      // AQU-2266: a LangQuest version's first piece is its first CARD.
+      const [mine, theirs] = [cardTs.get(r), priorRow ? cardTs.get(priorRow) : undefined]
+      const earlier = mine != null && theirs != null && mine !== theirs
+        ? mine < theirs
+        : Number(r.trim_start_ms ?? 0) < Number(priorRow?.trim_start_ms ?? 0)
+      if (!sameGroup || earlier) {
         entry.selectedBySlot[r.slot] = r.audio_id
       }
     }

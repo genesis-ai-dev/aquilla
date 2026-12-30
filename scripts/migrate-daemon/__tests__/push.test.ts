@@ -75,6 +75,8 @@ function plan(planPath: string, over: Partial<MaterializeResult> = {}): Material
 
 interface Calls {
   ingest: string[][]
+  /** The laneLanguages each ingest call carried, in call order. */
+  laneLanguages: unknown[]
   finalize: number
   /** AQU-557: the file scope each finalize was given, in call order. */
   finalizeFileIds: string[][]
@@ -87,12 +89,13 @@ function fakeSync(opts: {
   ingest?: (events: IngestEvent[], n: number) => void
   ids?: string[][]
 } = {}): { sync: SyncClient; calls: Calls } {
-  const calls: Calls = { ingest: [], finalize: 0, finalizeFileIds: [], settings: 0, upsert: 0, eventCount: 0 }
+  const calls: Calls = { ingest: [], laneLanguages: [], finalize: 0, finalizeFileIds: [], settings: 0, upsert: 0, eventCount: 0 }
   let n = 0
   const impl = {
     upsertProject: async () => { calls.upsert++ },
-    ingest: async (_projectId: string, events: IngestEvent[]) => {
+    ingest: async (_projectId: string, events: IngestEvent[], _eventsOnly?: boolean, laneLanguages?: unknown) => {
       n++
+      calls.laneLanguages.push(laneLanguages)
       opts.ingest?.(events, n)
       calls.ingest.push(events.map((e) => e.id))
       return { status: 200, ms: 10, accepted: events.length }
@@ -152,6 +155,15 @@ describe("pushJob", () => {
     expect(r.pushed).toBe(3)
     expect(r.verified).toBe(true)
     expect(logs.some((m) => m.includes("a.idml"))).toBe(true)
+  })
+
+  it("sends the plan's lane languages with every chunk (Dec 11)", async () => {
+    const planPath = await writePlan("langs.ndjson", ["e1", "e2", "e3"], ["p1"])
+    const { sync, calls } = fakeSync()
+    const laneLanguages = { source: "English", target: "French" }
+    await pushJob(deps(sync), { job: JOB, project: PROJECT, plan: plan(planPath, { laneLanguages }) })
+    expect(calls.laneLanguages.length).toBeGreaterThan(1)
+    expect(calls.laneLanguages.every((l) => JSON.stringify(l) === JSON.stringify(laneLanguages))).toBe(true)
   })
 
   it("scopes finalize to the files the push actually touched", async () => {

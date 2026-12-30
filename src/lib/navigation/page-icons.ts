@@ -29,6 +29,7 @@ import {
   Building2,
   Download,
   FileText,
+  Folder,
   FolderOpen,
   House,
   KeyRound,
@@ -54,6 +55,7 @@ import { parseOrgPath, ALL_ORGS_PARAM } from "@/lib/navigation/org-paths"
 export const NAV_PAGE_ICONS = {
   overview: House,
   projects: Library,
+  files: Folder,
   teams: SquareUserRound,
   assigned: ListTodo,
   members: Users,
@@ -74,6 +76,7 @@ const LABEL_ICONS: Record<string, LucideIcon> = {
   "All organizations": NAV_PAGE_ICONS.organizations,
   Overview: NAV_PAGE_ICONS.overview,
   Projects: NAV_PAGE_ICONS.projects,
+  Files: NAV_PAGE_ICONS.files,
   Teams: NAV_PAGE_ICONS.teams,
   Team: NAV_PAGE_ICONS.team,
   "Assigned to me": NAV_PAGE_ICONS.assigned,
@@ -143,6 +146,8 @@ export function deriveNavIcon(pathname: string): LucideIcon {
         return NAV_PAGE_ICONS.overview
       case "projects":
         return NAV_PAGE_ICONS.projects
+      case "files":
+        return NAV_PAGE_ICONS.files
       case "archived":
         return NAV_PAGE_ICONS.archived
       case "egress":

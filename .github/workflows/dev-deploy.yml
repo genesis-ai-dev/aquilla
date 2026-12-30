@@ -150,7 +150,7 @@ jobs:
           owner: genesis-ai-dev
           repositories: aquilla-bots
           permission-contents: write
-      - name: Dispatch dev QA walks and Linear lifecycle
+      - name: Dispatch dev QA walks and Leisure lifecycle
         if: steps.dispatch_app.outputs.token != ''
         continue-on-error: true
         env:

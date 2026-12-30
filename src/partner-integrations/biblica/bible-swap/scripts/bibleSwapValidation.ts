@@ -12,6 +12,7 @@ import {
     applyLanguagePlanRefinements,
     buildBibleSwapSharedResources,
     buildVersificationPlan,
+    getBibleSwapLanguageStrategy,
     normalizeBibleStoryXmlGlyphs,
 } from "../index";
 import {
@@ -86,6 +87,13 @@ export const LANGUAGE_FIXTURES: Record<string, LanguageFixture> = {
             "MAT-JOHN": "40MAT_43JHN_hindi.idml",
         }),
     },
+    russian: {
+        language: "russian",
+        bibleDir: `${BIBLE_ROOT}/Russian Full Bible`,
+        volumes: standardVolumes("rusNRT23-FB_lux#2", {
+            "MAT-JOHN": "40MAT-42JHN_rusNRT23-FB_lux#2.idml",
+        }),
+    },
 };
 
 export const PORTUGUESE_VOLUMES = LANGUAGE_FIXTURES.portuguese.volumes;
@@ -153,11 +161,16 @@ export async function swapAndValidateVolume(
     // has to be the same string the swap actually reads.
     const bibleXml = normalizeBibleStoryXmlGlyphs(await loadMainStory(bible));
 
-    const plan = applyLanguagePlanRefinements(
-        language,
-        pair.volume,
-        buildVersificationPlan(studyXml, bibleXml)
-    );
+    // The stream engine follows the Bible's own order and reads no plan;
+    // building one takes over a minute per volume.
+    const plan =
+        getBibleSwapLanguageStrategy(language).structureEngine === "stream"
+            ? undefined
+            : applyLanguagePlanRefinements(
+                  language,
+                  pair.volume,
+                  buildVersificationPlan(studyXml, bibleXml)
+              );
     const shared = buildBibleSwapSharedResources(bibleXml, "structure", language);
     const { xml: exportXml } = applyBibleSwapWithShared(
         studyXml,

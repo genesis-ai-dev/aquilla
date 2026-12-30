@@ -5,7 +5,7 @@
 // Built by the timeline's own level code (mixer.ts), never a copy of its maths.
 
 import { clipLevelOf, joinedLevelsOf, type ClipLevels } from "./mixer"
-import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
+import { recordingPieceIds } from "@/lib/sync/cell-audio-read-types"
 
 /** The stored fields a take's level is read from (CodexCellAttachment's). */
 export interface LevelledTake {
@@ -18,6 +18,9 @@ export interface LevelledTake {
   pieceOf?: string | null
   slot?: string
   isDeleted?: boolean
+  url?: string
+  referenceAudioId?: string | null
+  cardTs?: number
   role?: string | null
 }
 
@@ -39,7 +42,7 @@ export function takeLevelsOf(
 ): ClipLevels | null {
   const att = audioId ? attachments?.[audioId] : undefined
   if (!attachments || !att || att.role === "source") return null
-  const ids = selectedPieceIds(attachments, audioId)
+  const ids = recordingPieceIds(attachments, audioId)
   if (ids.length <= 1) return clipLevelOf(att)
   const ends = ids.map((id) => {
     const ms = attachments[id].trimEndMs ?? attachments[id].durationMs ?? null
@@ -53,6 +56,7 @@ export function takeLevelsOf(
     const end = on(ends[i])
     const gapBeforeSec = start - prevEnd
     prevEnd = end
-    return { start, end, gapBeforeSec, att: attachments[id] }
+    // A piece placed over the one before (a joined clock that overlaps them).
+    return { start, end, ...(gapBeforeSec < 0 ? { overlapBeforeSec: -gapBeforeSec } : { gapBeforeSec }), att: attachments[id] }
   }))
 }

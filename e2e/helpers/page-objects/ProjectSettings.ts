@@ -16,6 +16,22 @@ export class ProjectSettings {
     this.page = page
   }
 
+  async publishBible(projectId: string, name: string): Promise<URL> {
+    const page = this.page
+    await page.goto("/project/" + projectId + "/settings/experimental")
+    const toggle = page.getByRole("switch", { name: /Public Bible links/ })
+    await expect(toggle).toBeVisible({ timeout: 30000 })
+    await toggle.click()
+    await expect(page.getByRole("radio", { name: "Entire Bible" })).toBeChecked()
+    // The journey publishes text nobody has approved.
+    await page.getByRole("checkbox", { name: "Approved verses only" }).uncheck()
+    await page.getByLabel("Bible name", { exact: true }).fill(name)
+    await page.getByRole("button", { name: "Publish", exact: true }).click()
+    const link = page.getByLabel("Seed Bible link for " + name)
+    await expect(link).toBeVisible()
+    return new URL(await link.inputValue())
+  }
+
   /**
    * Navigate from the open workspace ("/project/:id/editor") into Settings →
    * General, where the Languages section renders. Mirrors the header Settings

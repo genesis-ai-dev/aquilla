@@ -355,6 +355,9 @@ export function lineValidationTakes<C extends OwnedCell>(
   reasonText: (reason: "role" | "allowlist" | "self" | "unrecorded") => string,
   nameOf: (cue: C) => string,
   trackNameOf: (owner: OwnedCell, slot: string) => string,
+  /** The app's own "Take N" in the reader's language: joined into a longer
+   *  label here, it can no longer be recognised where the label is shown. */
+  takeNameOf: (label: string | null) => string | null = (label) => label,
 ): LineValidation {
   const takes: AudioValidationTake[] = []
   const ownerOf = new Map<string, TakeOwner>()
@@ -365,7 +368,7 @@ export function lineValidationTakes<C extends OwnedCell>(
   }
   // "Track · Take 1", or just the track for a take with no name of its own.
   const onTrack = (owner: OwnedCell, take: AudioValidationTake) =>
-    [trackNameOf(owner, take.slot), take.label].filter(Boolean).join(" · ")
+    [trackNameOf(owner, take.slot), takeNameOf(take.label)].filter(Boolean).join(" · ")
   const own = mainTrackFirst(audioValidationTakes(audioEntryFromCell(cell), project, policy, reasonText))
   for (const take of own) {
     add(cell, own.length > 1 ? { ...take, label: onTrack(cell, take) } : take)

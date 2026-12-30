@@ -40,6 +40,7 @@ export const SHARED_SETTING_LABELS: Record<string, MessageKey> = {
   memberProgressViewMinRole: "projectSettings.visibility.progressLabel",
   autopilotEnabled: "autopilot.settings.autopilotLabel",
   smartExtensionsEnabled: "extensions.flag.label",
+  publishedBiblesEnabled: "projectSettings.published.flagLabel",
   smartEditsEnabled: "smartEdits.flagLabel",
   languageProfile: "bibleData.profile.title",
   projectFacts: "projectDecisions.title",

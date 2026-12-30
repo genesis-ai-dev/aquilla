@@ -37,6 +37,7 @@ import { fileScopeRefusal } from '../audio-write-guard'
 import { stampToolProvenance, toolClaimVerified } from './tool-provenance'
 import { EXTENSION_DATA_ROLE } from '../../../shared/tools/file-extension'
 import { withCors } from '../cors'
+import { buildImportValidationStmts, importValidationAllowed, VALIDATED_ON_IMPORT_KEY } from './import-validation'
 import {
   buildEventProjectionStmts,
   buildBulkSourceCellCreateStmt,
@@ -257,6 +258,8 @@ interface ImportBody {
   cells: ImportCell[]
   /** Bilingual genesis commits paired to source cells in this same chunk. */
   targets?: ImportTarget[]
+  /** AQU-2997: validate `targets` as they land, when the importer may validate here. */
+  validateTargets?: boolean
   /** Hide the file in the same transaction that creates it. */
   stageEventId?: string
   /** Smart Extensions apiRev 7: the extension running this import, with its
@@ -1102,6 +1105,12 @@ export async function handleBulkImportRequest(
   }
 
   const targetEvents: PersistedEvent<'target.cell.commit'>[] = []
+  // AQU-2997: settled once for the request, before any event is built, so a
+  // refused flag is never stored.
+  const validateTargets =
+    body.validateTargets === true &&
+    (body.targets?.length ?? 0) > 0 &&
+    (await importValidationAllowed(db, body.projectId, auth.claims.role, author))
   const sourceParentByCell = new Map<string, string>(
     cellEvents.map((event) => [event.cellId!, event.id]),
   )
@@ -1152,6 +1161,7 @@ export async function handleBulkImportRequest(
         sourceEventId: target.parentId,
         ...(sourceContentHash ? { sourceContentHash } : {}),
         ...(target.targetLang ? { targetLang: target.targetLang } : {}),
+        ...(validateTargets ? { [VALIDATED_ON_IMPORT_KEY]: true as const } : {}),
       },
       clientTs,
       serverTs: serverTs++,
@@ -1296,6 +1306,8 @@ export async function handleBulkImportRequest(
     for (let i = 0; i < targetEvents.length; i += BULK_ROWS) {
       stmts.push(buildBulkTargetCellCommitStmt(db, targetEvents.slice(i, i + BULK_ROWS)))
     }
+    // AQU-2997: validate the imported translation in this same batch.
+    stmts.push(...buildImportValidationStmts(db, targetEvents))
 
     // Keep each data request to the event log + direct projections only. The
     // pipelined transaction removes avoidable Hyperdrive↔Neon round trips while

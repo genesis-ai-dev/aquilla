@@ -78,6 +78,16 @@ describe("ExportDialog — validation/health flags never block export (AQU-654)"
       .toHaveTextContent(/1 outstanding validation flag\b/i)
   })
 
+  it("says lines with no translation as that, apart from the other flags", () => {
+    const { rerender } = render(<ExportDialog {...BASE_PROPS} outstandingInfractionCount={1} untranslatedLineCount={253} />)
+    const note = screen.getByTestId("export-nonblocking-health-note")
+    expect(note).toHaveTextContent(/253 lines in this file have no translation yet/i)
+    expect(note).toHaveTextContent(/1 outstanding validation flag\b/i)
+    rerender(<ExportDialog {...BASE_PROPS} untranslatedLineCount={1} />)
+    expect(screen.getByTestId("export-nonblocking-health-note")).toHaveTextContent(/1 line in this file has no translation yet/i)
+    expect(screen.queryByText(/outstanding validation flag/i)).toBeNull()
+  })
+
   it("renders no advisory when there are no outstanding infractions", () => {
     render(<ExportDialog {...BASE_PROPS} outstandingInfractionCount={0} />)
     expect(screen.queryByTestId("export-nonblocking-health-note")).not.toBeInTheDocument()

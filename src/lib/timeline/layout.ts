@@ -22,6 +22,7 @@ import {
   pullFloorSec,
   roomFloorSec,
   roomsForMove,
+  slotPieces,
   type BuildProgrammeOptions,
   type Programme,
   type ProgrammeLayer,
@@ -30,7 +31,7 @@ import {
 } from "./programme"
 import { isDefaultTrackSlot } from "./track-slots"
 import type { CellData } from "@/hooks/useCells"
-import { isHiddenCell } from "@/lib/cells/hidden"
+import { isVisibleCell } from "@/lib/cells/hidden"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import type { AudioTimingMode } from "@/lib/parsers/types"
 
@@ -191,11 +192,12 @@ function audioFirstLayout(
   dialogue: readonly CellData[],
   opts?: BuildProgrammeOptions,
 ): TimelineLayout {
-  const programme = buildProgramme(dialogue, opts)
+  // AQU-2503 (Sam, Nov 9): a hidden line is not laid out — the same rule as
+  // the transport's (`programmeLines`). The workspace hands the timeline no
+  // hidden line at all; this keeps the drawing right if one ever arrives.
+  const lines = dialogue.some((c) => !isVisibleCell(c)) ? dialogue.filter(isVisibleCell) : dialogue
+  const programme = buildProgramme(lines, opts)
   const slotOf = (cell: CellData): ProgrammeSlot | null => programme.byCellId.get(cell.id) ?? null
-  /** AQU-2432 (review, Nov 9): the hidden lines, which a drag never narrows. */
-  let hiddenIds: ReadonlySet<string> | null = null
-  const hiddenOf = (): ReadonlySet<string> => (hiddenIds ??= new Set(dialogue.filter(isHiddenCell).map((c) => c.id)))
   /** AQU-2432: the line before a line, for the start of the take before it. */
   let indexById: Map<string, number> | null = null
   const prevSlotOf = (slot: ProgrammeSlot): ProgrammeSlot | null => {
@@ -205,7 +207,9 @@ function audioFirstLayout(
   }
   /** AQU-2252: the take as a layer of its line, or null for the main take. */
   const layerOf = (slot: ProgrammeSlot, audioId: string | undefined): ProgrammeLayer | null =>
-    audioId != null ? (slot.layers?.find((l) => l.audioId === audioId) ?? null) : null
+    // AQU-2266: a piece of the main take in a recording of its own plays as a
+    // layer, and is drawn and moved as the piece it is.
+    audioId != null ? (slot.layers?.find((l) => l.audioId === audioId && !isDefaultTrackSlot(l.slot)) ?? null) : null
   const lineStartOf = (cell: CellData): number =>
     typeof cell.startTime === "number" && Number.isFinite(cell.startTime) ? cell.startTime : 0
   /** AQU-2252: the pieces of the line's split take on `layer`'s track, in
@@ -220,9 +224,12 @@ function audioFirstLayout(
   /** Which piece of the line's split take starts `trimStartSec` into the
    *  recording, or -1 (a take never split). A piece is known by where it
    *  starts in the recording; pieces never share audio, so no two start in
-   *  the same place. */
-  const pieceIndexOf = (slot: ProgrammeSlot, trimStartSec: number): number =>
-    slot.targetPieces ? slot.targetPieces.findIndex((p) => Math.abs(p.start - trimStartSec) < 1e-6) : -1
+   *  the same place. AQU-2266: pieces that are separate recordings may all
+   *  start at zero, so each of those is known by its id. */
+  const pieceIndexOf = (slot: ProgrammeSlot, trimStartSec: number, audioId: string | undefined): number =>
+    slot.ownPieces
+      ? slot.ownPieces.findIndex((p) => p.audioId === audioId)
+      : slot.targetPieces ? slot.targetPieces.findIndex((p) => Math.abs(p.start - trimStartSec) < 1e-6) : -1
   const trimStartOf = (att: Att): number =>
     att?.trimStartMs != null && Number.isFinite(att.trimStartMs) && att.trimStartMs > 0
       ? att.trimStartMs / 1000
@@ -292,8 +299,8 @@ function audioFirstLayout(
     // slot in the order they come in the recording — the way its joined copy
     // plays them. AQU-1758: each where it was placed (`atSec`), the gaps
     // between them silence.
-    const pieces = slot.targetPieces
-    const at = pieceIndexOf(slot, trimStartSec)
+    const pieces = slotPieces(slot)
+    const at = pieceIndexOf(slot, trimStartSec, audioId)
     if (pieces && at >= 0) {
       const start = slot.startSec + pieces[at].atSec
       return {
@@ -407,7 +414,7 @@ function audioFirstLayout(
       // AQU-1758: a line with no times of its own stores the pause from its
       // slot's start (a line start of 0), on the take — or on the piece, for
       // a split take, each piece in the one place both timings read it from.
-      const at = pieceIndexOf(slot, trimStartOf(att))
+      const at = pieceIndexOf(slot, trimStartOf(att), audioId)
       return lineStartOf(cell) + (at >= 0 ? pieceLeadSecForMove(slot, at, audibleStartSec) : leadSecForMove(slot, audibleStartSec))
     },
     takeRole: (cell, audioId) => {
@@ -427,13 +434,13 @@ function audioFirstLayout(
       if (layer && !layer.setsLength) return null
       // A piece of a cut take: between the pieces either side of it (AQU-1758
       // pieces keep their clip order); the first, against the take before it.
-      const placed: readonly { atSec: number }[] = layer ? trackPiecesOf(slot, layer) : (slot.targetPieces ?? [])
-      const at = layer ? placed.indexOf(layer) : pieceIndexOf(slot, trimStartOf(att))
+      const placed: readonly { atSec: number }[] = layer ? trackPiecesOf(slot, layer) : (slotPieces(slot) ?? [])
+      const at = layer ? placed.indexOf(layer) : pieceIndexOf(slot, trimStartOf(att), audioId)
       const after = at >= 0 && placed[at + 1] ? slot.startSec + placed[at + 1].atSec : null
       if (at > 0) return { floorSec: slot.startSec + placed[at - 1].atSec, ceilSec: after }
       // AQU-2432 (Sam, Nov 9): against an unrecorded line the take's own place
       // stops at its line's start; the drag may go on, closing that line's room.
-      const roomFloor = roomFloorSec(programme, slot, hiddenOf())
+      const roomFloor = roomFloorSec(programme, slot)
       return {
         floorSec: pullFloorSec(prevSlotOf(slot), layer ? layer.slot : null),
         ceilSec: after,
@@ -447,9 +454,9 @@ function audioFirstLayout(
       if (layer && !layer.setsLength) return null
       // Only a take, or a cut take's first piece: a later piece moves between
       // the pieces either side of it, inside its own line.
-      const at = layer ? trackPiecesOf(slot, layer).indexOf(layer) : pieceIndexOf(slot, trimStartOf(att))
+      const at = layer ? trackPiecesOf(slot, layer).indexOf(layer) : pieceIndexOf(slot, trimStartOf(att), audioId)
       if (at > 0) return null
-      return roomsForMove(programme, slot, fromStartSec, toStartSec, hiddenOf())
+      return roomsForMove(programme, slot, fromStartSec, toStartSec)
     },
   }
 }

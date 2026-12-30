@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createTimelineTextTrackImporter, importTimelineTextTrack } from './timeline-text'
+import { createTimelineTextTrackImporter } from './timeline-text'
 import { extractSrtStrings } from '../parsers/subtitle'
 import { alignScriptParagraphs, scriptAlignmentCues } from '../audio/script-alignment'
 import { deriveTracksForFile } from '../timeline/tracks'
@@ -112,7 +112,7 @@ describe('caption attachment producer and publication consumer', () => {
       expect(uploaded.cellCount).toBe(2)
       const replacementText = '1\n00:00:01,000 --> 00:00:02,500\nReviewed replacement.'
       let lostResponse = false
-      const replaced = await importTimelineTextTrack({
+      const replaced = await createTimelineTextTrackImporter({
         projectId: 'p', anchorFileId: 'media', name: 'Reviewed captions', durationMs: 4000,
         trackId: uploaded.trackId,
         overwrite: { contentFileId: uploaded.fileId, segmentCount: 2 },
@@ -135,7 +135,7 @@ describe('caption attachment producer and publication consumer', () => {
           }
           return response
         },
-      })
+      })()
       expect(lostResponse).toBe(true)
       const currentFiles = await store.rows('files')
       const currentParent = currentFiles.find(file => file.id === 'media')

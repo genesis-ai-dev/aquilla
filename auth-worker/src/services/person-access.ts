@@ -90,6 +90,9 @@ function indexTree(tree: readonly PlaceNode[]): Map<string, Indexed> {
 /**
  * Effective role at every place in `places`, without names of places the
  * viewer cannot see. `visible` is the set of `type:id` keys of their tree.
+ * `laneGranted` is the languages given to them on their own (AQU-2322): a row
+ * that only repeats what the project gives is the project's, here as in the
+ * folder tree and the grant count.
  */
 function rolesAt(
   world: OrgWorld,
@@ -97,6 +100,7 @@ function rolesAt(
   laneRows: readonly LaneRow[],
   places: ReadonlyMap<string, Indexed>,
   visible: ReadonlySet<string>,
+  laneGranted: ReadonlySet<string>,
 ): Map<string, Omit<PersonPlaceRole, "redundantDirect">> {
   const shown = (ref: ScopeRef): ScopeRef =>
     visible.has(key(ref)) ? ref : { type: ref.type, id: ref.type === "org" ? ref.id : "", name: "", hidden: true }
@@ -159,7 +163,7 @@ function rolesAt(
     const projectVia = project && project.kind === "inherited" && project.via ? project.via : projectRef
     const row = laneRows.find((r) => r.projectId === projectId && r.laneId === scope.id && r.roleLevel >= 100)
     const projectLevel = project?.roleLevel ?? 0
-    if (row && row.roleLevel >= projectLevel) {
+    if (row && laneGranted.has(scope.id) && row.roleLevel >= projectLevel) {
       const opensWithoutRow = world.wallOn !== true || projectLevel >= 600
       out.set(k, { roleLevel: level, kind: "direct", via: null, alsoVia: opensWithoutRow && row.roleLevel === projectLevel ? [projectVia] : [] })
     } else {
@@ -191,7 +195,13 @@ export function buildPersonAccess(input: {
   const { world, target } = input
   const places = indexTree(input.tree)
   const visible = new Set(places.keys())
-  const base = rolesAt(world, target.grants, target.laneGrants, places, visible)
+  const laneGranted = new Set(
+    input.entries.flatMap((entry) => {
+      const last = entry.scopePath[entry.scopePath.length - 1]
+      return last?.type === "lane" && entry.origin.kind === "direct" ? [last.id] : []
+    }),
+  )
+  const base = rolesAt(world, target.grants, target.laneGrants, places, visible, laneGranted)
 
   const grants: PersonGrantCard[] = []
   for (const entry of input.entries) {
@@ -208,6 +218,7 @@ export function buildPersonAccess(input: {
         ref.type === "lane" ? target.laneGrants.filter((r) => r.laneId !== ref.id) : target.laneGrants,
         places,
         visible,
+        laneGranted,
       )
       for (const [k, place] of places) {
         if ((base.get(k)?.roleLevel ?? null) === (without.get(k)?.roleLevel ?? null)) continue

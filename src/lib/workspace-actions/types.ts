@@ -40,7 +40,7 @@ export interface WorkspaceActionContext {
     /** AQU-1109: cells with a take and an assigned character or trained
      *  voice, including ones already converted. */
     voiceChangeable?: number
-    /** AQU-490: takes this viewer could still validate, policy applied. */
+    /** AQU-490: takes the audio dialog could offer this viewer, policy applied. */
     validatableTakes?: number
   }
   /**
@@ -76,9 +76,10 @@ export interface WorkspaceActionRunArgs {
   runCompleteAll: () => void
   runExport: () => void
   runBatchValidate: () => void
-  /** AQU-490: bulk AUDIO validation. Separate from the text one on purpose —
-   *  a reviewer signing off translations has not listened to the takes. */
-  runBatchValidateAudio: () => void
+  /** AQU-490: open the bulk AUDIO validation dialog. Separate from the text
+   *  one on purpose — a reviewer signing off translations has not listened to
+   *  the takes. */
+  openBatchValidateAudio: () => void
   runTranscribeAll: () => void
   runSynthAll: () => void
   runChangeVoiceAll: () => void

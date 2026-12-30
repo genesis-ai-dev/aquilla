@@ -765,7 +765,7 @@ describe("the date under each validator", () => {
     const list = await screen.findByRole("dialog")
 
     // The day and the clock time, not the day alone (Matthew, 2026-10-30).
-    expect(validatorRow(list, "bo")).toHaveTextContent(fmtShortCalendarDateTime(boVoted))
+    expect(validatorRow(list, "bo")).toHaveTextContent(fmtShortCalendarDateTime(boVoted, undefined, "en"))
     // No stamp for cy: the name alone, never a blank line or "Invalid Date".
     expect(validatorRow(list, "cy").textContent).toBe("cy")
   })
@@ -781,8 +781,8 @@ describe("the date under each validator", () => {
     const list = await screen.findByRole("dialog")
 
     const [first, second] = within(list).getAllByText(/^bo/).map((el) => el.closest("li")!)
-    expect(first).toHaveTextContent(fmtShortCalendarDateTime(onFirst))
-    expect(second).toHaveTextContent(fmtShortCalendarDateTime(onSecond))
+    expect(first).toHaveTextContent(fmtShortCalendarDateTime(onFirst, undefined, "en"))
+    expect(second).toHaveTextContent(fmtShortCalendarDateTime(onSecond, undefined, "en"))
     // The sub-headings still name their takes above their own lists.
     expect(within(list).getByText("Take 1")).toBeInTheDocument()
     expect(within(list).getByText("Take 2")).toBeInTheDocument()
@@ -794,7 +794,7 @@ describe("the date under each validator", () => {
     await userEvent.click(button()!)   // now it opens the list
     const list = await screen.findByRole("dialog")
     // The day only: the click and this line can straddle a minute boundary.
-    expect(validatorRow(list, "ana")).toHaveTextContent(fmtShortCalendarDate(Date.now()))
+    expect(validatorRow(list, "ana")).toHaveTextContent(fmtShortCalendarDate(Date.now(), undefined, "en"))
   })
 })
 
@@ -828,7 +828,7 @@ describe("the two validated-by lists are spaced alike", () => {
         />
       </I18nProvider>,
     )
-    await userEvent.click(screen.getByRole("button", { name: /Validated by others/ }))
+    await userEvent.click(screen.getByRole("button", { name: /Text validated by others/ }))
     const textList = (await screen.findAllByRole("dialog")).find((el) => el !== audioList)!
 
     expect(boxClasses(audioRow)).toBe(boxClasses(validatorRow(textList, "bo")))

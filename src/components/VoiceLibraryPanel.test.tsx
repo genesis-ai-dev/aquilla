@@ -476,3 +476,30 @@ describe("VoiceLibraryPanel — large library (AQU-1940)", () => {
     expect(screen.getByText("Voice 11")).toBeTruthy()
   })
 })
+
+// COMEANDSEE batch 2 (M5, board 9): the character sheet is imported from Voices.
+describe("VoiceLibraryPanel: Import character sheet", () => {
+  it("sits under New voice when offered, and opens the import", () => {
+    const narrator = makeVoice()
+    const onImportCharacters = vi.fn()
+    renderWithTooltips(
+      <VoiceLibraryPanel
+        projectId="dev-project"
+        settings={{ provider: "gemini", voices: [narrator], defaultVoiceId: narrator.id }}
+        onSettingsChange={vi.fn()}
+        onImportCharacters={onImportCharacters}
+      />,
+    )
+    fireEvent.click(screen.getByTestId("voices-import-characters"))
+    expect(onImportCharacters).toHaveBeenCalledOnce()
+    expect(screen.getByTestId("voices-import-characters")).toHaveTextContent("Import character sheet")
+  })
+
+  it("is not offered without a handler", () => {
+    const narrator = makeVoice()
+    renderWithTooltips(
+      <VoiceLibraryPanel projectId="dev-project" settings={{ provider: "gemini", voices: [narrator], defaultVoiceId: narrator.id }} onSettingsChange={vi.fn()} />,
+    )
+    expect(screen.queryByTestId("voices-import-characters")).toBeNull()
+  })
+})

@@ -120,7 +120,7 @@ const ScopedChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fun
     }
     const fail = () => {
       finish(false)
-      draftStore.setSendError("Could not send your message. Your draft has been kept; try again.")
+      draftStore.setSendError(t("agent.dock.sendFailed"))
     }
     try {
       const result = onSendRef.current({ text, chips })
@@ -147,7 +147,7 @@ const ScopedChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fun
     editorProps: {
       attributes: {
         role: "textbox",
-        "aria-label": "Ask the agent",
+        "aria-label": t("agent.dock.composerLabel"),
         "data-slot": "input-group-control",
         class: cn(
           "w-full max-h-32 min-h-9 overflow-y-auto px-3 py-2 focus:outline-none",
@@ -238,7 +238,7 @@ const ScopedChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fun
         {attachmentBar}
         {draft.persistenceError && (
           <p role="alert" className="text-xs text-destructive">
-            {draft.persistenceError}
+            {t(draft.persistenceError)}
           </p>
         )}
         {draft.sendError && (
@@ -257,7 +257,7 @@ const ScopedChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fun
                 )}
                 aria-hidden
               >
-                {placeholder ?? "Ask the agent…"}
+                {placeholder ?? t("agent.dock.composerFallbackPlaceholder")}
               </span>
             )}
           </div>

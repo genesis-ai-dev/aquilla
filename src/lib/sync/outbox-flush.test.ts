@@ -20,16 +20,19 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import {
   flushOutboxBatch,
   flushOutboxUntilSettled,
+  OUTBOX_BATCH_FLUSH_LOCK,
   releaseElevationHolds,
   subscribeStaleSiblings,
   subscribeAppliedEvents,
 } from "./outbox-flush"
+import { FakeLocks, FLUSH_LOCK } from "./offline-gate/harness"
 import { createFlushAppliedTracker } from "./flush-applied"
 import { createLiveApplier } from "./live-apply"
 import { CellStore } from "@/hooks/useActiveCellStore"
 import type { CellRow } from "./cells-read-types"
 import {
   enqueueOutboxEvent,
+  enqueueOutboxEvents,
   outboxPendingCount,
   readOutboxCounts,
   peekOutboxBatch,
@@ -728,6 +731,52 @@ describe("flushOutboxBatch", () => {
     expect(await outboxPendingCount()).toBe(2)
   })
 
+  // -- Parents before children ---------------------------------------------
+
+  describe("a device clock that ran backwards", () => {
+    afterEach(() => vi.restoreAllMocks())
+
+    const enqueueAt = async (at: number, event: CqrsRawEvent) => {
+      const now = vi.spyOn(Date, "now").mockReturnValue(at)
+      await enqueueOutboxEvent(event)
+      now.mockRestore()
+    }
+    const postedIds = (fetchMock: ReturnType<typeof vi.fn>) =>
+      (JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string).events as CqrsRawEvent[])
+        .map((e) => e.id)
+
+    it("still sends a parent before the child stamped older than it", async () => {
+      await enqueueAt(2_000, makeEvent("parent", "f1", { parentId: "head" }))
+      await enqueueAt(1_000, makeEvent("child", "f1", { parentId: "parent" }))
+      await enqueueAt(1_500, makeEvent("other", "f1", { cellId: "cell-2", parentId: "head-2" }))
+      const fetchMock = vi.fn().mockResolvedValue(
+        jsonResponse({ accepted: [{ id: "parent" }, { id: "child" }, { id: "other" }], rejected: [] }),
+      )
+      await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch })
+      expect(postedIds(fetchMock)).toEqual(["parent", "child", "other"])
+    })
+
+    it("pulls in a parent that sits outside the oldest-first window", async () => {
+      await enqueueAt(1, makeEvent("child", "f1", { parentId: "parent" }))
+      for (let i = 0; i < 200; i++) {
+        await enqueueAt(10 + i, makeEvent(`filler-${i}`, "f2", { cellId: `c${i}`, parentId: null }))
+      }
+      await enqueueAt(10_000, makeEvent("parent", "f1", { parentId: "head" }))
+      const fetchMock = vi.fn().mockResolvedValue(
+        jsonResponse({ accepted: [{ id: "parent" }, { id: "child" }], rejected: [] }),
+      )
+      await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch })
+      expect(postedIds(fetchMock)).toEqual(["parent", "child"])
+    })
+
+    it("sends a child whose parent is no longer waiting, as before", async () => {
+      await enqueueAt(1_000, makeEvent("child", "f1", { parentId: "already-sent" }))
+      const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ accepted: [{ id: "child" }], rejected: [] }))
+      await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch })
+      expect(postedIds(fetchMock)).toEqual(["child"])
+    })
+  })
+
   // -- Starvation: document current "oldest file wins" behavior --------------
 
   it(
@@ -859,6 +908,40 @@ describe("flushOutboxBatch", () => {
     await enqueueOutboxEvent(makeEvent("e2", "f1"))
     await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch })
     expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  // WHY: on desktop the offline adapter announces a rescued copy's loss once
+  // its winner is in the local copy; announced here first, the editor re-read
+  // the still-protected pre-offline row and chained on it (review of #2402).
+  it("leaves the stale notice for a copy rescued from the offline queue to the offline adapter", async () => {
+    markRescuedFromOfflineQueue([{ id: "e1", projectId: "proj" }])
+    try {
+      await enqueueOutboxEvent(makeEvent("e1", "f1"))
+      await enqueueOutboxEvent(makeEvent("e2", "f1"))
+      const fetchMock = vi.fn().mockResolvedValue(
+        jsonResponse({
+          accepted: [{ id: "e1" }, { id: "e2" }],
+          rejected: [],
+          stale: [{ id: "e1", fileId: "f1", cellId: "c1" }, { id: "e2", fileId: "f1", cellId: "c2" }],
+        }),
+      )
+      const onStaleSiblings = vi.fn()
+      const listener = vi.fn()
+      const unsub = subscribeStaleSiblings(listener)
+      try {
+        await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch, onStaleSiblings })
+      } finally {
+        unsub()
+      }
+      expect(listener).toHaveBeenCalledWith([{ id: "e2", fileId: "f1", cellId: "c2" }])
+      // The toast still hears of both.
+      expect(onStaleSiblings).toHaveBeenCalledWith([
+        { id: "e1", fileId: "f1", cellId: "c1" },
+        { id: "e2", fileId: "f1", cellId: "c2" },
+      ])
+    } finally {
+      forgetStallRescueForTests()
+    }
   })
 
   it("serializes concurrent callers per tab: the same pending rows are POSTed once, not twice", async () => {
@@ -1403,6 +1486,97 @@ describe("flushOutboxBatch", () => {
     const rows = await peekOutboxBatch(10)
     expect(rows.find((r) => r.id === "valid")).toBeUndefined()
     expect(rows.find((r) => r.id === "poison")?.status).toBe("failed")
+  })
+
+  // WHY: the parents-first reorder used to run before this check, so a
+  // refused head whose parent was queued after it (an old device clock) got
+  // a parent put ahead of it and went out inside a full batch again.
+  it("AQU-1368: a refused head is still posted alone when its parent was queued after it", async () => {
+    await enqueueOutboxEvent(makeEvent("poison", "f1", { parentId: "parent" }))
+    await enqueueOutboxEvent(makeEvent("parent", "f1"))
+    await enqueueOutboxEvent(makeEvent("other", "f1", { cellId: "cell-2" }))
+
+    const bodies: string[][] = []
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const events: CqrsRawEvent[] = JSON.parse(init.body as string).events
+      bodies.push(events.map((e) => e.id))
+      if (events.some((e) => e.id === "poison")) {
+        return jsonResponse({
+          accepted: [],
+          rejected: events.map((e) => ({ id: e.id, status: 500, reason: "DB batch failed" })),
+        })
+      }
+      return jsonResponse({ accepted: events.map((e) => ({ id: e.id })), rejected: [] })
+    })
+    const deps = { getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch }
+
+    // Round 1: parents first, all together, all refused.
+    await flushOutboxBatch(deps)
+    expect(bodies[0]).toEqual(["parent", "poison", "other"])
+    // Round 2: the poison has burnt an attempt, so it is isolated — after
+    // the write it chains on, which goes alone first.
+    await flushOutboxBatch(deps)
+    expect(bodies[1]).toEqual(["parent"])
+    // Round 3: the poison alone.
+    await flushOutboxBatch(deps)
+    expect(bodies[2]).toEqual(["poison"])
+  })
+
+  it("sends ancestors outside the 200-row peek before an older-stamped child", async () => {
+    await enqueueOutboxEvents([
+      makeEvent("child", "f1", { parentId: "parent" }),
+      ...Array.from({ length: 201 }, (_, i) => makeEvent("other-" + i, "f2")),
+      makeEvent("parent", "f1", { parentId: "root" }),
+      makeEvent("root", "f1"),
+    ])
+    const sent: string[] = []
+    const post = async (_url: string, init: RequestInit) => {
+      const events: CqrsRawEvent[] = JSON.parse(init.body as string).events
+      sent.push(...events.map((event) => event.id))
+      return jsonResponse({ accepted: events.map(({ id }) => ({ id })), rejected: [] })
+    }
+    await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: post as typeof fetch })
+    expect(sent).toEqual(["root", "parent", "child"])
+  })
+
+  // WHY: a batch refused whole burns an attempt on every record in it, the
+  // innocent ones too. Isolating such a child posted it before its parent
+  // (an old device clock queued it first), so it came back stale and the
+  // user's newer text was lost (review of #2402).
+  it("AQU-1368: an innocent refused head goes out after the parent it chains on", async () => {
+    await enqueueOutboxEvent(makeEvent("child", "f1", { parentId: "parent" }))
+    await enqueueOutboxEvent(makeEvent("parent", "f1"))
+    await enqueueOutboxEvent(makeEvent("poison", "f1", { cellId: "cell-2" }))
+
+    const bodies: string[][] = []
+    const serverHeads = new Set<string>()
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const events: CqrsRawEvent[] = JSON.parse(init.body as string).events
+      bodies.push(events.map((e) => e.id))
+      if (events.some((e) => e.id === "poison")) {
+        return jsonResponse({
+          accepted: [],
+          rejected: events.map((e) => ({ id: e.id, status: 500, reason: "DB batch failed" })),
+        })
+      }
+      // Like the server: a child whose parent never landed comes back stale.
+      const stale = events.filter((e) => e.parentId && !serverHeads.has(e.parentId))
+      for (const e of events) if (!stale.includes(e)) serverHeads.add(e.id)
+      return jsonResponse({
+        accepted: events.filter((e) => !stale.includes(e)).map((e) => ({ id: e.id })),
+        rejected: [],
+        stale: stale.map((e) => ({ id: e.id })),
+      })
+    })
+    const deps = { getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch }
+
+    await flushOutboxBatch(deps)
+    expect(bodies[0]).toEqual(["parent", "child", "poison"])
+    await flushOutboxBatch(deps)
+    expect(bodies[1]).toEqual(["parent"])
+    await flushOutboxBatch(deps)
+    expect(bodies[2]).toEqual(["child"])
+    expect(serverHeads.has("child")).toBe(true)
   })
 
   it("AQU-1368: a transient failure does NOT trigger single-event isolation (no throughput regression)", async () => {
@@ -2074,5 +2248,97 @@ describe("OPS-44 elevation-required mint", () => {
     expect(result).toMatchObject({ accepted: 1 })
     expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).events.map((e: CqrsRawEvent) => e.id))
       .toEqual(["behind"])
+  })
+})
+
+describe("AQU-3033 cross-tab batch flush serialization", () => {
+  const originalLocks = Object.getOwnPropertyDescriptor(navigator, "locks")
+
+  beforeEach(async () => {
+    _eventSeq = 0
+    await resetIdb()
+  })
+
+  afterEach(() => {
+    if (originalLocks) {
+      Object.defineProperty(navigator, "locks", originalLocks)
+    } else {
+      Object.defineProperty(navigator, "locks", { value: undefined, configurable: true })
+    }
+  })
+
+  it("serializes against another tab holding OUTBOX_BATCH_FLUSH_LOCK so the same batch is not double-POSTed", async () => {
+    const locks = new FakeLocks()
+    Object.defineProperty(navigator, "locks", { value: locks, configurable: true })
+
+    await enqueueOutboxEvents([makeEvent("e1", "f1"), makeEvent("e2", "f1")])
+
+    // Simulate Tab A already inside OUTBOX_BATCH_FLUSH_LOCK posting [e1, e2].
+    let releaseTabA!: () => void
+    let tabAEntered!: () => void
+    const tabAReady = new Promise<void>((resolve) => { tabAEntered = resolve })
+    const tabAFlushing = locks.request(OUTBOX_BATCH_FLUSH_LOCK, { mode: "exclusive" }, async () => {
+      tabAEntered()
+      await new Promise<void>((resolve) => { releaseTabA = resolve })
+      // Tab A finishes its POST and removes the accepted records from shared IDB.
+      await removeOutboxEvents(["e1", "e2"])
+    })
+    await tabAReady
+
+    // Tab B calls inline flushOutboxBatch while Tab A holds the cross-tab batch lock.
+    const tabBFetch = vi.fn()
+    const tabBFlush = flushOutboxBatch({
+      getTokenForFile: TOKEN_FN,
+      fetchImpl: tabBFetch as unknown as typeof fetch,
+    })
+
+    // Tab B must wait behind Tab A rather than peeking and POSTing in parallel.
+    await Promise.resolve()
+    expect(tabBFetch).not.toHaveBeenCalled()
+
+    releaseTabA()
+    await tabAFlushing
+    const result = await tabBFlush
+
+    // Once Tab A releases the lock, Tab B peeks an empty outbox and POSTs nothing.
+    expect(result).toMatchObject({ posted: 0, accepted: 0, networkError: false })
+    expect(tabBFetch).not.toHaveBeenCalled()
+  })
+
+  it("does not deadlock when called inside useOutboxFlusher's leader lock and falls back if Web Locks rejects", async () => {
+    const locks = new FakeLocks()
+    Object.defineProperty(navigator, "locks", { value: locks, configurable: true })
+
+    await enqueueOutboxEvent(makeEvent("e1", "f1"))
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({ accepted: [{ id: "e1" }], rejected: [] }),
+    )
+
+    // Holding the long-lived leader lock must not block OUTBOX_BATCH_FLUSH_LOCK.
+    const leaderResult = await locks.request(FLUSH_LOCK, { mode: "exclusive" }, () =>
+      flushOutboxBatch({
+        getTokenForFile: TOKEN_FN,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      }),
+    )
+    expect(leaderResult).toMatchObject({ posted: 1, accepted: 1 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // If the Web Locks API rejects before entering the callback (e.g. SecurityError),
+    // fall back to running unlocked instead of dropping the flush.
+    Object.defineProperty(navigator, "locks", {
+      value: {
+        request: () => Promise.reject(new DOMException("SecurityError", "SecurityError")),
+      },
+      configurable: true,
+    })
+    await enqueueOutboxEvent(makeEvent("e2", "f1"))
+    fetchMock.mockResolvedValueOnce(jsonResponse({ accepted: [{ id: "e2" }], rejected: [] }))
+    const fallbackResult = await flushOutboxBatch({
+      getTokenForFile: TOKEN_FN,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    })
+    expect(fallbackResult).toMatchObject({ posted: 1, accepted: 1 })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })

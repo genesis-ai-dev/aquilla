@@ -2,6 +2,7 @@
  * POST batches to /events; groups by fileId for per-file sync JWT scope.
  */
 
+import { noteAcceptedTranscripts } from "@/lib/audio/queued-transcripts"
 import { ELEVATION_HOLD_REASON, type CqrsRawEvent } from "./outbox-types"
 import {
   markOutboxAttempt,
@@ -17,7 +18,11 @@ import {
 } from "./outbox"
 import { sanitizeStoredEvents } from "./outbox-sanitize"
 import { dependencyIds, offlineQueueWaitingIds } from "./offline-routing"
-import { noteRescuedOutcomes } from "./offline-stall-rescue"
+import { orderDependenciesFirst } from "./dependency-order"
+import { notifyStaleSiblings, subscribeStaleSiblings, type StaleSiblingEntry } from "./stale-siblings"
+
+export type { StaleSiblingEntry }
+import { isRescuedFromOfflineQueue, noteRescuedOutcomes } from "./offline-stall-rescue"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { syncWorkerHttpOrigin } from "./sync-worker-url"
 import { parseAppliedEventFrame } from "./ws-reconciler"
@@ -78,11 +83,6 @@ interface PostBody {
   applied?: unknown[]
 }
 
-export interface StaleSiblingEntry {
-  id: string
-  fileId: string | null
-  cellId: string | null
-}
 
 /** AQU-633: an event the server refused with a 403 (non-retryable) and that the
  *  flusher quarantined. Carries the server's `reason` so the UI can tell the
@@ -279,6 +279,25 @@ function isPlatformViewToken(mint: TokenMintResult): boolean {
   return mint.role?.source === "platform" && mint.role.level < ROLE.CONTRIBUTOR
 }
 
+/**
+ * The write the head (`records[0]`) chains on, transitively, that has no
+ * queued dependency of its own in `records` — the head itself when it chains
+ * on nothing queued here.
+ */
+function oldestQueuedAncestor(records: readonly OutboxRecord[]): OutboxRecord {
+  const byId = new Map(records.map((r) => [r.id, r]))
+  const seen = new Set<string>()
+  let current = records[0]
+  for (;;) {
+    seen.add(current.id)
+    const parent = dependencyIds(current.event)
+      .map((id) => byId.get(id))
+      .find((r): r is OutboxRecord => r !== undefined && !seen.has(r.id))
+    if (!parent) return current
+    current = parent
+  }
+}
+
 function groupOldestFileFirst(records: OutboxRecord[]): OutboxRecord[] {
   if (records.length === 0) return []
   // AQU-1368: ISOLATE A HEAD THE SERVER HAS ALREADY REFUSED.
@@ -345,7 +364,6 @@ export type FlushOutboxResult = {
   staleSourceCount: number
 }
 
-type StaleSiblingsListener = (entries: StaleSiblingEntry[]) => void
 /** `sent` is the batch the flush posted, by event id — what a frame alone
  *  does not say about its event (a validation's author and `editEventId`). */
 type AppliedListener = (frames: AppliedEventFrame[], sent: ReadonlyMap<string, OutboxRecord>) => void
@@ -364,7 +382,6 @@ export function subscribeAppliedEvents(listener: AppliedListener): () => void {
   appliedListeners.add(listener)
   return () => { appliedListeners.delete(listener) }
 }
-const staleSiblingsListeners = new Set<StaleSiblingsListener>()
 
 /**
  * Tab-wide stale-sibling notification. `deps.onStaleSiblings` only reaches
@@ -375,10 +392,7 @@ const staleSiblingsListeners = new Set<StaleSiblingsListener>()
  * listeners (subject to the same `shouldSurface` gate) so the workspace can
  * treat stale as a rejection regardless of which caller posted the batch.
  */
-export function subscribeStaleSiblings(listener: StaleSiblingsListener): () => void {
-  staleSiblingsListeners.add(listener)
-  return () => { staleSiblingsListeners.delete(listener) }
-}
+export { subscribeStaleSiblings }
 
 type RejectedListener = (entries: RejectedEntry[]) => void
 const rejectedListeners = new Set<RejectedListener>()
@@ -399,19 +413,54 @@ export function subscribeRejected(listener: RejectedListener): () => void {
   return () => { rejectedListeners.delete(listener) }
 }
 
-// Per-tab serialization. Many inline `flushOutboxBatch` calls run outside the
-// Web Lock held by useOutboxFlusher, so two callers could peek the same
-// pending rows and POST them twice. Callers queue behind the running flush;
-// the queued run is a no-op when the earlier one drained the queue.
+/**
+ * AQU-3033: short-lived exclusive Web Lock acquired for a single outbox batch
+ * flush, distinct from `useOutboxFlusher`'s long-lived leader lock
+ * (`aquilla-cqrs-outbox-flush`).
+ *
+ * `useOutboxFlusher` holds the leader lock for the tab's lifetime and calls
+ * `flushOutboxBatch` inside it whenever another tab announces an enqueue over
+ * BroadcastChannel (AQU-2932). Meanwhile, the editing tab calls inline
+ * `flushOutboxBatch` outside the leader lock. Without this per-batch lock,
+ * both tabs peek the same IndexedDB rows and POST identical batches to
+ * `POST /events` at the same millisecond — doubling write traffic and causing
+ * Postgres 40P01 deadlocks on concurrent writes to the same cell/event rows.
+ *
+ * Kept separate from the leader lock so `useOutboxFlusher` calling
+ * `flushOutboxBatch` inside its own leader callback never self-deadlocks.
+ */
+export const OUTBOX_BATCH_FLUSH_LOCK = "aquilla-cqrs-outbox-flush-batch"
+
+async function withCrossTabFlushLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined
+  if (!locks || typeof locks.request !== "function") return fn()
+  let entered = false
+  try {
+    return await locks.request(OUTBOX_BATCH_FLUSH_LOCK, { mode: "exclusive" }, async () => {
+      entered = true
+      return await fn()
+    })
+  } catch (err) {
+    // Only fall back when the Web Locks API itself rejected (e.g. SecurityError
+    // in a restricted/opaque context) before entering our callback; errors
+    // thrown by `fn` itself must propagate normally.
+    if (entered) throw err
+    return fn()
+  }
+}
+
+// Per-tab serialization. Combined with `withCrossTabFlushLock`, calls in this
+// tab wait in FIFO order and also serialize against flushes in other tabs
+// (whether triggered by `useOutboxFlusher` or by inline `flushOutboxBatch`).
 let flushChain: Promise<unknown> = Promise.resolve()
 
 /**
  * Flush one batch: oldest slice grouped by file of the oldest row.
  * Returns accepted count (0 if nothing to send or no token).
- * Serialized per tab — see `flushChain`.
+ * Serialized per tab (`flushChain`) and across tabs (`OUTBOX_BATCH_FLUSH_LOCK`).
  */
 export function flushOutboxBatch(deps: FlushDeps): Promise<FlushOutboxResult> {
-  const run = flushChain.then(() => flushOutboxBatchUnserialized(deps))
+  const run = flushChain.then(() => withCrossTabFlushLock(() => flushOutboxBatchUnserialized(deps)))
   flushChain = run.catch(() => undefined)
   return run
 }
@@ -506,11 +555,24 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
   const shouldSurface = (): boolean => deps.ownerScope?.shouldSurface?.() ?? true
   const fetchFn = deps.fetchImpl ?? fetch
   const offlineWaiting = isTauriRuntime() ? await offlineQueueWaitingIds() : null
-  const records = await peekPendingOutboxBatch(MAX_BATCH * 2, outboxScope, holdBackFor(offlineWaiting))
+  const records = await peekPendingOutboxBatch(MAX_BATCH * 2, outboxScope, holdBackFor(offlineWaiting), true)
   if (records.length === 0 || !(await isCredentialCurrent())) {
     return { posted: 0, accepted: 0, networkError: false, authError: false, quarantined: 0, staleSiblingCount: 0, staleSourceCount: 0 }
   }
-  const batch = groupOldestFileFirst(records)
+  // Records queued before monotonic stamps (or by another device clock) can
+  // still sit ahead of the write they chain on. The peek includes pending
+  // ancestors beyond the timestamp window so we can send parents first.
+  //
+  // The AQU-1368 check comes first: a head the server already refused is
+  // posted alone. Reordering first could put another record ahead of it,
+  // and then the refused one would go out inside a full batch again. Alone,
+  // but not ahead of a queued write it chains on: a batch refused whole
+  // bumps attempts on innocent children too, and posting one before its
+  // parent would only come back stale. Its oldest queued ancestor goes
+  // alone instead; the head follows in a later round.
+  const batch = (records[0].attempts ?? 0) > 0
+    ? [oldestQueuedAncestor(records)]
+    : groupOldestFileFirst(orderDependenciesFirst(records, (r) => r.id, (r) => dependencyIds(r.event)))
   const fileId = batch[0].event.fileId
   if (!fileId) {
     // AQU-228: comment.* events with project scope carry no fileId in the
@@ -784,7 +846,11 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
       // caller can deep-link to the affected cells.
       if (shouldSurface()) {
         deps.onStaleSiblings?.(body.stale)
-        for (const listener of staleSiblingsListeners) listener(body.stale)
+        // A copy rescued from the desktop offline queue is announced by the
+        // offline adapter once its winner is in the local copy (rescued-rows.ts):
+        // told now, the editor would re-read a row that queued write still
+        // protects, show the pre-offline text and chain the next edit on it.
+        notifyStaleSiblings(body.stale.filter((s) => !isRescuedFromOfflineQueue(s.id)))
       }
     }
     // F5: surface stale-source pins to the caller so a "source changed" hint can appear.
@@ -808,6 +874,13 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
         deps.onApplied?.(frames, sent)
         for (const listener of appliedListeners) listener(frames, sent)
       }
+    }
+    // AQU-2523: a transcript that has arrived is not made again while the read
+    // catches up. Told of every ACCEPTED event, not the frames above: a replay
+    // is accepted with no frame.
+    if (acceptedIds.size > 0 && shouldSurface()) {
+      const staleIds = new Set((body.stale ?? []).map((s) => s.id))
+      noteAcceptedTranscripts(batch.filter((r) => acceptedIds.has(r.id) && !staleIds.has(r.id)).map((r) => r.event))
     }
     // A copy rescued from the desktop offline queue goes back to it when
     // refused, where the user retries or discards it; the offline adapter

@@ -467,9 +467,17 @@ describe("buildReleaseBranch against a scratch repo", () => {
   it("cuts what the planner plans for direct commits, and the next plan reads the picks back", () => {
     const catalog = "src/lib/i18n/messages/fr.ts"
     const shell = "src-tauri/tauri.conf.json"
-    mergePr(1, catalog, "k1\n")
-    const catalogs = directCommit("chore(i18n): localize labels", catalog, "k1\nk2\n")
-    const m2 = mergePr(2, catalog, "k1\nk2\nk3\n")
+    // Catalogs as the importer writes them: the planner reads the bytes, and
+    // anything else under a catalog's name is code to it, not a catalog.
+    const fr = (...keys: string[]) => catalogModuleText("fr", keys.map((key) => `  ${JSON.stringify(key)}: "fr",`))
+    // Their English is on the release line already, so the cut leaves no key out.
+    write("src/lib/i18n/namespaces/a.ts", ["export const a = defineNamespace({", "  keys: {", '    "a.k1": "one",', '    "a.k2": "two",', '    "a.k3": "three",', "  },", "})", ""].join("\n"))
+    git("add", "-A")
+    git("commit", "-qm", "i18n base")
+    git("tag", "-f", "2026.09.28.01")
+    mergePr(1, catalog, fr("a.k1"))
+    const catalogs = directCommit("chore(i18n): localize labels", catalog, fr("a.k1", "a.k2"))
+    const m2 = mergePr(2, catalog, fr("a.k1", "a.k2", "a.k3"))
     const bump = directCommit("chore(desktop): bump shell", shell, "0.2.3\n")
     mergePr(3, shell, "0.2.4\n")
     git("update-ref", "refs/remotes/origin/dev", "dev")
@@ -486,7 +494,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
     // #2 appends below the direct commit's line. It lands because the commit
     // was picked first, in dev order, as is (one parent, so no -m 1).
     expect(built.picked.map((p) => p.number ?? p.sha)).toEqual([1, catalogs, 2])
-    expect(git("show", `${built.sha}:${catalog}`)).toBe("k1\nk2\nk3")
+    expect(`${git("show", `${built.sha}:${catalog}`)}\n`).toBe(fr("a.k1", "a.k2", "a.k3"))
     expect(git("log", "--format=%b", `${base}..${built.sha}`)).toContain(`(cherry picked from commit ${catalogs})`)
     // #3 was built on the held commit, and its reason says which one.
     const short = bump.slice(0, 9)
@@ -817,6 +825,63 @@ describe("buildReleaseBranch against a scratch repo", () => {
       expect(built.partial.map((p) => [p.kind, p.leftOut, p.why])).toEqual([
         ["partial", { keys: [WAITING], needs: ["#1"] }, `1 catalog key(s) left out until their English source is on the release line (${WAITING}); needs #1`],
       ])
+      nothingInProgress()
+    })
+
+    // 2026-12-17: #2407 added a key at the end of a block in both English and
+    // catalogs; #2413 (catalog-only) moved it up into canonical order; #2419
+    // later reworded it at that canonical position. When #2413 was partially
+    // picked ahead of #2407 and finished after #2407 landed, restoreCatalogKeys
+    // previously left #2407's misplaced line alone and committed #2413 empty,
+    // causing #2419 (and every i18n commit after it) to conflict.
+    it("repositions a key added by the held PR when finishing a partial pick, so later catalog edits pick cleanly", () => {
+      // Enough intervening keys that moving WAITING from bottom to top is two
+      // separate hunks (>3 context lines apart), matching #2407 + #2413 where
+      // git cherry-pick applied the insertion cleanly ahead of #2407.
+      const middle = ["nav.outbox.a", "nav.outbox.b", "nav.outbox.c", "nav.outbox.d", "nav.outbox.allSynced"]
+      commit("extra nav keys", {
+        [NAV]: namespace("nav", ["nav.outbox.title", ...middle]),
+        [FR]: catalog("fr", ["common.save", "nav.outbox.title", ...middle]),
+        [HASHES]: hashes(["common.save", "nav.outbox.title", ...middle]),
+      })
+      git("tag", "-f", "2026.09.28.01")
+
+      // #1 (held): adds English key AND an initial catalog entry at the bottom of the block.
+      mergedPr(1, {
+        [NAV]: namespace("nav", ["nav.outbox.title", WAITING, ...middle]),
+        [FR]: catalog("fr", ["common.save", "nav.outbox.title", ...middle, WAITING]),
+        [HASHES]: hashes(["common.save", "nav.outbox.title", ...middle, WAITING]),
+      })
+      // #2 (catalog-only, like #2413): moves WAITING up into canonical order.
+      const canonical = ["common.save", "nav.outbox.title", WAITING, ...middle]
+      mergedPr(2, { [FR]: catalog("fr", canonical) })
+      // #3 (ready filler so cut 1 actually ships).
+      mergedPr(3, { "docs/three.md": "3\n" })
+
+      const first = planned([1])
+      const built1 = cut(first)
+      expect(built1.picked.map((p) => p.number)).toEqual([3])
+      expect(built1.partial.map((p) => [p.number, p.leftOut])).toEqual([[2, { keys: [WAITING], needs: ["#1"] }]])
+      git("tag", "2026.09.29.01", built1.sha)
+
+      // #4 (catalog-only, like #2419): rewords WAITING at its canonical position.
+      const reworded = catalogModuleText("fr", [
+        `  "common.save": "fr for common.save",`,
+        `  "nav.outbox.title": "fr for nav.outbox.title",`,
+        `  ${JSON.stringify(WAITING)}: "fr updated",`,
+        ...middle.map((k) => `  ${JSON.stringify(k)}: ${JSON.stringify(`fr for ${k}`)},`),
+      ])
+      mergedPr(4, { [FR]: reworded })
+
+      // #1 is now ready: #1 lands, #2 finishes by moving WAITING into canonical
+      // order, and #4 picks cleanly right after with zero conflict.
+      const second = planned([])
+      expect(second.prs.map((p) => p.number)).toEqual([1, 2, 4])
+      const built2 = cut(second)
+      expect(built2.picked.map((p) => p.number)).toEqual([1, 2, 4])
+      expect(built2.unpicked).toEqual([])
+      expect(built2.partial).toEqual([])
+      expect(show(built2.sha, FR)).toBe(reworded)
       nothingInProgress()
     })
   })

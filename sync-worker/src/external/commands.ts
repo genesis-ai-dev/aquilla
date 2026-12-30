@@ -100,6 +100,12 @@ import {
   type ReviewStyleRulesCommand,
 } from './commands-style-rules'
 import {
+  KNOWLEDGE_DOC_REQUIRED_ROLE,
+  isKnowledgeDocCommand,
+  validateKnowledgeDocCommand,
+  type AddKnowledgeDocumentCommand,
+} from './commands-knowledge-doc'
+import {
   isStructureCommandKind,
   structureCommandFloor,
   validateStructureCommand,
@@ -211,6 +217,9 @@ export interface SetTranslationCommand {
    *  server-minted `ai_suggestion` + `ai_draft` (mode = 'agent') from these
    *  two bounded strings only so external pipelines can still mark AI drafts. */
   externalAiDraft?: ExternalAiDraftInput
+  /** Replace the text even when a person owns the cell. Forces ask mode, so a
+   *  person approves the changeset before it is applied. */
+  overwriteHuman?: true
 }
 
 export const EXTERNAL_AI_MODEL_MAX = 120
@@ -352,6 +361,7 @@ export interface LinkMediaCommand {
 export type Command =
   | MemoryCommand
   | ReviewStyleRulesCommand
+  | AddKnowledgeDocumentCommand
   | SetTranslationCommand
   | PlanImportCommand
   | CreateProjectCommand
@@ -579,6 +589,10 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
         }
         externalAiDraft = parsed
       }
+      if (c.overwriteHuman !== undefined && typeof c.overwriteHuman !== 'boolean') {
+        issues.push({ index, message: 'SetTranslation.overwriteHuman must be true or false when present' })
+        return
+      }
       commands.push({
         kind: 'SetTranslation',
         fileId: c.fileId,
@@ -588,6 +602,7 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
         laneId: c.laneId,
         ...(importOrigin ? { importOrigin } : {}),
         ...(externalAiDraft ? { externalAiDraft } : {}),
+        ...(c.overwriteHuman ? { overwriteHuman: true as const } : {}),
       })
       return
     }
@@ -1023,6 +1038,12 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
       if (cmd) commands.push(cmd)
       return
     }
+    // AQU-2968 AddKnowledgeDocument — receipt-only, sole command.
+    if (isKnowledgeDocCommand(c as { kind: string })) {
+      const cmd = validateKnowledgeDocCommand(c, index, issues)
+      if (cmd) commands.push(cmd)
+      return
+    }
     if (isStructureCommandKind(c.kind)) {
       const cmd = validateStructureCommand(c, index, issues)
       if (cmd) commands.push(cmd)
@@ -1223,6 +1244,9 @@ export function requiredRoleForCommand(
   // AQU-2195: style-rule review is the in-app review floor (PROJECT_LEAD).
   if (isStyleRuleCommand(c)) {
     return STYLE_RULE_REVIEW_ROLE
+  }
+  if (isKnowledgeDocCommand(c)) {
+    return KNOWLEDGE_DOC_REQUIRED_ROLE
   }
   // InsertCell / DeleteCell / SplitCell: PROJECT_LEAD, for the same reason
   // EmitEvents floors source.cell.* there — this surface never runs the app's

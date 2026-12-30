@@ -25,8 +25,8 @@ export const aquillaData: BrandData = {
   },
   deploy: { domain: "aquilla.app", ogImage: "/aquilla-og-1200x630.png", ogImageWidth: 1200, ogImageHeight: 630 },
   marketing: {
-    onboardingHeadline: "Welcome to Aquilla",
-    onboardingSubhead: "Translators, lifted — the steering system your team can live in.",
+    onboardingName: "Aquilla",
+    onboardingSubhead: { key: "onboarding.step.welcome.subheadAquilla" },
   },
   theme: {
     light: {

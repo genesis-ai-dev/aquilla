@@ -47,19 +47,23 @@ import { isOrgMemberCommand, type OrgMemberCommand } from './commands-org-member
 import { commitOrgMember } from './org-members-engine'
 import { commitMemoryCommand, isMemoryCommand } from './commands-memory'
 import { commitStyleRuleCommand, isStyleRuleCommand } from './commands-style-rules'
+import { isKnowledgeDocCommand } from './commands-knowledge-doc'
+import { commitKnowledgeDocCommand } from './knowledge-doc-engine'
 import { commitEmitEvents } from './emit-events-engine'
 import { commitCellFields } from './cell-fields-engine'
 import { isCellFieldCommand, type CellFieldCommand } from './commands-cell-fields'
 import { commitStructure } from './structure-engine'
 import {
   buildProvenance,
+  markChangesetStale,
   receiptOnlyGates,
   stampProvenance,
   writeCommittedReceipt,
   type EventsWriteResponse,
 } from './commit-gates'
 import { changesetAuthorityDenied } from './authority'
-import { resolveCellStates, type CellState } from './preconditions'
+import { resolveCellStates, resolveHumanOwnedCells, type CellPrecondition, type CellState } from './preconditions'
+import { SESSION_CREDENTIAL_ID } from './session-routes'
 import { isPlanSatisfied } from './supersede'
 import { resolveSupersedeState } from './supersede-state'
 import { compilePlanImport } from './import-manifest'
@@ -364,6 +368,12 @@ export async function commitChangesetCore(
     return commitStyleRuleCommand(db, cred, cs, styleRuleCmd, channel)
   }
 
+  // AQU-2968 AddKnowledgeDocument: receipt-only; re-checks its MAINTAINER floor.
+  const knowledgeDocCmd = cs.commands.find(isKnowledgeDocCommand)
+  if (knowledgeDocCmd) {
+    return commitKnowledgeDocCommand(db, env, cred, cs, knowledgeDocCmd, channel)
+  }
+
   // ── Live role/membership precheck (§2) ────────────────────────────────────
   // Resolve the caller's CURRENT role and require the floor of the command kinds
   // being committed. The /events perimeter re-checks per-event roles as the
@@ -403,6 +413,9 @@ export async function commitChangesetCore(
   //     re-apply safe regardless.
   let confirmationId: string | null = cs.confirmationId ?? null
   let liveStates: Map<string, CellState> | null = null
+  const guarded = cs.credentialId === SESSION_CREDENTIAL_ID
+    ? []
+    : cs.commands.filter((c): c is SetTranslationCommand => c.kind === 'SetTranslation' && !c.overwriteHuman)
   if (cs.status === 'staged') {
     // Expiry.
     if (new Date(cs.expiresAt).getTime() < Date.now()) {
@@ -449,6 +462,25 @@ export async function commitChangesetCore(
           : 'project state changed since prepare',
         { drift, status: superseded ? 'superseded' : 'stale' },
       )
+    }
+
+    // A validation does not move the chain head, so the drift check above misses
+    // a person approving a cell after prepare. Once writing has started the plan
+    // may be partly applied, so such cells are skipped one by one below.
+    if (guarded.length > 0) {
+      const owned = await resolveHumanOwnedCells(db, projectId, guarded)
+      const humanOwned = guarded
+        .filter((c) => owned.has(laneCellKey(c.fileId, c.cellId, c.laneId)))
+        .map((c) => ({ fileId: c.fileId, cellId: c.cellId }))
+      if (humanOwned.length > 0) {
+        await markChangesetStale(db, id)
+        return errorResponse(
+          'plan_stale',
+          'Nothing was changed. A person now owns some of these translations. ' +
+            'Prepare the change again to skip them.',
+          { humanOwned, status: 'stale' },
+        )
+      }
     }
 
     // races-F1 (burn-without-apply): flip to 'committing' FIRST — this guarded
@@ -595,12 +627,15 @@ export async function commitChangesetCore(
   // AQU-2459 Phase B: on a crash-retry (status='committing'), the staged drift
   // gate above was skipped; hydrate virtual source content hashes if needed so
   // re-posted target.cell.commit events still pin sourceContentHash.
+  const ownedWarnings: ChangesetWarning[] = []
   if (liveStates === null && env.SNAPSHOTS && cs.preconditions.length > 0) {
     liveStates = await resolveCellStates(db, projectId, cs.preconditions, env.SNAPSHOTS)
   }
   const laneRows = (await loadProjectSettings(db, projectId)).lanes ?? []
   const eventsByFile = new Map<string, RawEvent<'target.cell.commit'>[]>()
   const allEventIds: string[] = []
+  /** Events that must not replace a person's text, by event id. */
+  const guardedPins = new Map<string, CellPrecondition>()
   const clientTs = Date.now()
   for (const pre of cs.preconditions) {
     const preKey = laneCellKey(pre.fileId, pre.cellId, pre.laneId)
@@ -656,6 +691,7 @@ export async function commitChangesetCore(
       clientTs,
     }
     allEventIds.push(ev.id)
+    if (guarded.length > 0 && !cmd.overwriteHuman) guardedPins.set(ev.id, pre)
     const list = eventsByFile.get(pre.fileId)
     if (list) list.push(ev)
     else eventsByFile.set(pre.fileId, [ev])
@@ -699,11 +735,37 @@ export async function commitChangesetCore(
           }
           const applied = allEventIds.filter((eid) => acceptedIds.has(eid))
           await stampProvenance(db, buildProvenance(request, cs, confirmationId, channel, viaSupportAccess), applied)
-          await recordPartialApply(db, id, applied, cs.summary.warnings, 'could not refresh the internal write token')
+          await recordPartialApply(db, id, applied, [...cs.summary.warnings, ...ownedWarnings], 'could not refresh the internal write token')
           return toErrorResponse(err)
         }
       }
-      const chunk = events.slice(i, i + SET_TRANSLATION_EVENTS_CHUNK)
+      // A large plan takes many posts, and a retry skips the staged gate above,
+      // so ownership is read again before each post. This narrows the race, it
+      // does not close it: an approval that lands between this read and the
+      // write below moves no chain head, so nothing refuses the write.
+      const planned = events.slice(i, i + SET_TRANSLATION_EVENTS_CHUNK)
+      const newlyOwned = await findNewlyOwned(
+        db, projectId, planned.flatMap((e) => guardedPins.get(e.id) ?? []),
+      )
+      const chunk = planned.filter((e) => {
+        const pin = guardedPins.get(e.id)
+        return !pin || !newlyOwned.has(pin)
+      })
+      for (const pin of newlyOwned) {
+        ownedWarnings.push({
+          code: 'human_owned',
+          fileId: pin.fileId,
+          cellId: pin.cellId,
+          message: 'A person approved this translation before the change was applied, so it was skipped.',
+        })
+      }
+      if (chunk.length === 0) {
+        // The last post normally settles the counters earlier posts deferred.
+        if (isLastChunk && fileAcceptedCount > 0) {
+          await recomputeFileCountersAfterPartialCommit(env, projectId, fileId, ctx)
+        }
+        continue
+      }
       const req = new Request('https://internal/events', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -711,6 +773,7 @@ export async function commitChangesetCore(
       })
       const res = await handleEventsWriteRequest(req, env, ctx, {
         deferFileRecompute: !isLastChunk,
+        provenance: buildProvenance(request, cs, confirmationId, channel, viaSupportAccess),
         ...(isLastChunk && fileAcceptedCount > 0
           ? { extraRecomputeFiles: [{ projectId, fileId }] }
           : {}),
@@ -737,7 +800,7 @@ export async function commitChangesetCore(
             : `events perimeter refused the batch (HTTP ${res.status})`
         const applied = allEventIds.filter((eid) => acceptedIds.has(eid))
         await stampProvenance(db, buildProvenance(request, cs, confirmationId, channel, viaSupportAccess), applied)
-        await recordPartialApply(db, id, applied, cs.summary.warnings, reason)
+        await recordPartialApply(db, id, applied, [...cs.summary.warnings, ...ownedWarnings], reason)
         return errorResponse('job_failed', `apply stopped partway: ${reason}`, {
           appliedCount: applied.length,
           totalCount: allEventIds.length,
@@ -772,7 +835,7 @@ export async function commitChangesetCore(
   await stampProvenance(db, provenance, appliedIds)
 
   // ── Receipt ───────────────────────────────────────────────────────────────
-  const warnings: ChangesetWarning[] = [...cs.summary.warnings]
+  const warnings: ChangesetWarning[] = [...cs.summary.warnings, ...ownedWarnings]
   warnings.push(...rejectedWarnings(rejected, where))
   for (const eid of [...staleFromPerimeter, ...staleSource]) {
     warnings.push({ code: 'stale_pin', fileId: '', cellId: '', message: `event ${eid} landed stale` })
@@ -797,6 +860,21 @@ export async function commitChangesetCore(
     .run()
 
   return Response.json({ receipt })
+}
+
+/** The pins whose cell a person owns while its head is still the pinned one: our
+ *  event has not landed, so it is the old text the person approved. */
+async function findNewlyOwned(
+  db: AquillaDb,
+  projectId: string,
+  pins: readonly CellPrecondition[],
+): Promise<Set<CellPrecondition>> {
+  if (pins.length === 0) return new Set()
+  const owned = await resolveHumanOwnedCells(db, projectId, pins)
+  const candidates = pins.filter((p) => owned.has(laneCellKey(p.fileId, p.cellId, p.laneId)))
+  const states = await resolveCellStates(db, projectId, candidates)
+  return new Set(candidates.filter((p) =>
+    states.get(laneCellKey(p.fileId, p.cellId, p.laneId))?.targetHeadEventId === p.targetHeadEventId))
 }
 
 /** Events per POST to the /events perimeter for `SetTranslation` commits —
@@ -1110,7 +1188,9 @@ export async function applyPlanImport(
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ events: chunk }),
     })
-    const res = await handleEventsWriteRequest(req, env, ctx)
+    const res = await handleEventsWriteRequest(req, env, ctx, {
+      provenance: buildProvenance(request, cs, confirmationId, channel, viaSupportAccess),
+    })
     if (!res) {
       return {
         ok: false, fileId, receipt: null, rejected,
@@ -1225,7 +1305,9 @@ export async function applyPlanImport(
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ events: chunk }),
       })
-      const teRes = await handleEventsWriteRequest(teReq, env, ctx)
+      const teRes = await handleEventsWriteRequest(teReq, env, ctx, {
+        provenance: buildProvenance(request, cs, confirmationId, channel, viaSupportAccess),
+      })
       if (!teRes) {
         return {
           ok: false, fileId, receipt: null, rejected,
@@ -1342,7 +1424,9 @@ export async function applyPlanImport(
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ events: [revealEvent] }),
     })
-    const revealResponse = await handleEventsWriteRequest(revealRequest, env, ctx)
+    const revealResponse = await handleEventsWriteRequest(revealRequest, env, ctx, {
+      provenance: buildProvenance(request, cs, confirmationId, channel, viaSupportAccess),
+    })
     if (!revealResponse) {
       return {
         ok: false, fileId, receipt: null, rejected,
@@ -1822,7 +1906,9 @@ async function commitLinkMedia(
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ events }),
     })
-    const res = await handleEventsWriteRequest(req, env, ctx)
+    const res = await handleEventsWriteRequest(req, env, ctx, {
+      provenance: buildProvenance(request, cs, confirmationId, channel, viaSupportAccess),
+    })
     if (!res) return errorResponse('job_failed', 'events perimeter did not respond')
     const out = (await res.json()) as EventsWriteResponse
     for (const a of out.accepted) acceptedIds.add(a.id)

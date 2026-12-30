@@ -55,6 +55,16 @@ export const fileIdFor = (projectKey: string, relPath: string): string =>
 export const fileCreateEventId = (projectId: string, fileId: string): string =>
   u5(`file-create:${projectId}:${fileId}`)
 
+/** event id for the one-time repair of a file migrated before the migration
+ *  named files and linked films (scripts/neon-repair-codex-migration.ts):
+ *  one `file.rename` and one `file.video.set` per file, ever, so a second run
+ *  of the repair is a replay. */
+export const codexRepairEventId = (
+  projectId: string,
+  fileId: string,
+  kind: "file.rename" | "file.video.set",
+): string => u5(`codex-repair:v1:${kind}:${projectId}:${fileId}`)
+
 /** event id for the genesis `source.cell.create`. */
 export const sourceCellCreateEventId = (
   projectId: string,

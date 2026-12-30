@@ -132,7 +132,7 @@ export function renderReport({ sha, phase, suite, runUrl, jobStatus, releaseRef,
           const checksPass = checks && Object.keys(checks).length > 0 && Object.values(checks).every((value) => value === true)
           const passed = sameBuild && test.status === "passed" && evidence?.outcome?.verdict === "passed"
             && checksPass && evidence?.inputObserved === true
-            && !["driver_error", "timed_out", "budget_exhausted", "incomplete"].includes(evidence?.agent?.status)
+            && !["driver_error", "timed_out", "budget_exhausted", "incomplete", "blocked"].includes(evidence?.agent?.status)
             && typeof evidence?.agent?.status === "string"
           verdict = passed ? "VERIFIED PASS" : sameBuild && evidence?.outcome?.verdict === "product_failure"
             ? "PRODUCT FAILURE" : "INCONCLUSIVE"

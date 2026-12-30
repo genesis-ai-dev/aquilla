@@ -159,7 +159,7 @@ function ConflictDialog({
             {t("editor.repetition.conflictBody", { count: prompt.targetCount })}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <blockquote className="line-clamp-3 border-l-2 pl-3 text-sm text-muted-foreground">
+        <blockquote className="line-clamp-3 border-s-2 ps-3 text-sm text-muted-foreground">
           {prompt.source}
         </blockquote>
         <RadioGroup value={pick} onValueChange={(value) => setPick(String(value))} className="gap-1">
@@ -201,7 +201,9 @@ function ConflictDialog({
   )
 }
 
-function ConflictOption({
+/** One radio row of a choice dialog. AQU-2503: also the rows of the window
+ *  that brings a hidden line back (components/timeline/ShowLineDialog). */
+export function ConflictOption({
   value,
   selected,
   children,

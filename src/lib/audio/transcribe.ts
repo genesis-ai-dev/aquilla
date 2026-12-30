@@ -11,11 +11,14 @@ import { alignChunks } from "./timings"
 import { whisperLanguageFromTag } from "./language"
 import { noteModelDownloading, noteModelDownloadSettled } from "./prefetch"
 import { setTranscribeStatus } from "./transcribe-status"
-import { fetchCellAudio, parseFrontierAudioUrl, audioIdSeededWith } from "./upload"
-import { audioCacheGet, audioCachePut } from "./bytes-cache"
+import { parseFrontierAudioUrl, audioIdSeededWith } from "./upload"
+import { audioCacheGet } from "./bytes-cache"
+import { getTakeBytes } from "./take-bytes"
 import { applyCorrections } from "./transcript-corrections"
 import { loadTranscriptCorrections } from "@/lib/store/transcript-corrections-store"
 import { makeAudioSyncTokenFetcher } from "./sync-token-fetcher"
+import { cardPiecesOf, clipTag } from "./take-parts"
+import { takeOrderKnown } from "@/lib/sync/piece-order"
 import { keepSpans, resolvePcmWindow, type KeepSpan, type PcmTrimWindow } from "./pcm-window"
 import { hasSharedClipPcm, sharedClipWindow } from "./shared-clip-pcm"
 import { decodeSharedClipPcm } from "./shared-clip-decode"
@@ -46,7 +49,9 @@ export interface TranscriptionProgress {
 
 export interface TranscriptionResult {
   text: string
-  chunks: Array<{ text: string; start: number; end: number }>
+  /** `clip`: with `TranscriptionOptions.clips`, which of them it was said in;
+   *  `start`/`end` are then on that recording's own clock. */
+  chunks: Array<{ text: string; start: number; end: number; clip?: number }>
   /** Hosted only: the model the server actually ran. */
   model?: string
   /** Hosted Omnilingual: the word times were spread, not aligned. */
@@ -85,6 +90,12 @@ export interface TranscriptionOptions {
    * them. Absent = the whole window.
    */
   keep?: readonly KeepSpan[]
+  /**
+   * AQU-2266: a take of several recordings (a LangQuest version's cards), in
+   * the order they play, in place of `bytes`. They are heard as one, in one
+   * run, and each word comes back with the clip it was said in.
+   */
+  clips?: ReadonlyArray<{ bytes: Uint8Array; trim: PcmTrimWindow }>
   /** The Transcribe button. A stored Cancel stays quiet on save, and this
    *  press brings the download prompt back. */
   askAgain?: boolean
@@ -95,6 +106,9 @@ export interface TranscriptionOptions {
   /** AQU-1681: with `sharedClipKey`, the caller may pass no bytes when the
    *  clip is already decoded; this reads them if it is not after all. */
   loadClipBytes?: () => Promise<Uint8Array>
+  /** AQU-2835: with `sharedClipKey`, the whole recording's length, ms, when
+   *  known (its attachment's `durationMs`), for the decode-memory check. */
+  clipDurationMs?: number | null
   /** AQU-1681: hosted only — wait out the per-user limit instead of failing
    *  (see `HostedTranscriptionOptions.onRateLimited`). */
   onRateLimited?: (retryAfterSeconds: number) => Promise<void>
@@ -236,20 +250,52 @@ export async function readClipBytes(args: {
   audioId: string
   ext: string
   session: FrontierSession | null
+  /** AQU-2837: Cancel. */
+  signal?: AbortSignal
+  /** AQU-2837: the download's bytes so far (nothing when it was on this device). */
+  onProgress?: (received: number, total: number | null) => void
 }): Promise<Uint8Array> {
-  const local = await audioCacheGet(args.audioId, args.ext)
-  if (local) return local
-  const fetched = await fetchCellAudio({
+  // AQU-2835: through the one take reader (cache, then a stall-limited
+  // download, then the cache again).
+  return getTakeBytes({
     projectId: args.projectId,
     fileId: args.fileId,
     audioId: args.audioId,
     ext: args.ext,
     getSyncToken: makeAudioSyncTokenFetcher(() => args.session),
+    ...(args.signal ? { signal: args.signal } : {}),
+    ...(args.onProgress ? { onProgress: args.onProgress } : {}),
   })
-  // Write through so a later transcribe/play hits the cache (mirrors
-  // useCellAudio.ensureBytes). Non-fatal if OPFS is unavailable.
-  void audioCachePut(args.audioId, args.ext, fetched)
-  return fetched
+}
+
+/**
+ * AQU-2266: several clips' kept parts as one buffer, and a stretch of that
+ * buffer back on the clock of the clip it was said in (the one its middle is
+ * in, kept within what that clip plays).
+ */
+export function joinClipPcm(
+  clips: ReadonlyArray<{ pcm: Float32Array; startSec: number }>,
+  sampleRate: number,
+): { pcm: Float32Array; place: (start: number, end: number) => { clip: number; start: number; end: number } } {
+  const at: number[] = []
+  let total = 0
+  for (const { pcm } of clips) {
+    at.push(total)
+    total += pcm.length
+  }
+  const pcm = new Float32Array(total)
+  clips.forEach((c, i) => pcm.set(c.pcm, at[i]))
+  return {
+    pcm,
+    place: (start, end) => {
+      const mid = ((start + end) / 2) * sampleRate
+      let k = 0
+      while (k + 1 < clips.length && mid >= at[k + 1]) k++
+      const len = clips[k].pcm.length / sampleRate
+      const on = (sec: number) => clips[k].startSec + Math.max(0, Math.min(len, sec - at[k] / sampleRate))
+      return { clip: k, start: on(start), end: on(end) }
+    },
+  }
 }
 
 /**
@@ -260,19 +306,32 @@ export async function transcribeAudio(
   bytes: Uint8Array,
   opts: TranscriptionOptions = {},
 ): Promise<TranscriptionResult> {
-  const toPcm = () => opts.sharedClipKey && opts.trim
+  let place: ReturnType<typeof joinClipPcm>["place"] | null = null
+  const joined = async (): Promise<Float32Array> => {
+    // One decode at a time: a decoded recording is large.
+    const heard: { pcm: Float32Array; startSec: number }[] = []
+    for (const { bytes: clip, trim } of opts.clips!) {
+      heard.push({ pcm: await audioBytesToWhisperPcm(clip, trim), startSec: (trim.trimStartMs ?? 0) / 1000 })
+    }
+    const all = joinClipPcm(heard, WHISPER_SAMPLE_RATE)
+    place = all.place
+    return all.pcm
+  }
+  const onClips = (r: TranscriptionResult): TranscriptionResult =>
+    place ? { ...r, chunks: r.chunks.map((c) => ({ ...c, ...place!(c.start, c.end) })) } : r
+  const toPcm = () => opts.clips ? joined() : opts.sharedClipKey && opts.trim
     ? sharedClipWindow(
         opts.sharedClipKey,
         opts.trim,
         () => (bytes.byteLength > 0 || !opts.loadClipBytes ? bytes : opts.loadClipBytes()),
         // AQU-1886: a long recording is decoded a minute at a time, so the
         // one decode a batch does is itself bounded.
-        (whole) => decodeSharedClipPcm(whole, (clip) => audioBytesToWhisperPcm(clip)),
+        (whole) => decodeSharedClipPcm(whole, (clip) => audioBytesToWhisperPcm(clip), { clipDurationMs: opts.clipDurationMs }),
       )
     : audioBytesToWhisperPcm(bytes, opts.trim)
   if (usesHostedTranscription(opts.session, opts.projectId)) {
     const kept = keepSpans(await toPcm(), opts.keep, WHISPER_SAMPLE_RATE)
-    return onWindowClock(await transcribeHosted(kept.pcm, {
+    return onClips(onWindowClock(await transcribeHosted(kept.pcm, {
       jwt: opts.session!.jwt,
       projectId: opts.projectId!,
       username: opts.session!.username,
@@ -282,12 +341,12 @@ export async function transcribeAudio(
       ...(opts.hostedModel ? { model: opts.hostedModel } : {}),
       ...(opts.hostedQuietFallback ? { quietFallback: opts.hostedQuietFallback } : {}),
       ...(opts.onRateLimited ? { onRateLimited: opts.onRateLimited } : {}),
-    }), kept.toWindowSec)
+    }), kept.toWindowSec))
   }
   const consented = await requestAiModelConsent(WHISPER_MODEL, { askAgain: opts.askAgain })
   if (!consented) throw new AiModelConsentDeniedError(WHISPER_MODEL.id)
   const kept = keepSpans(await toPcm(), opts.keep, WHISPER_SAMPLE_RATE)
-  return onWindowClock(await runWhisperOnPcm(kept.pcm, opts), kept.toWindowSec)
+  return onClips(onWindowClock(await runWhisperOnPcm(kept.pcm, opts), kept.toWindowSec))
 }
 
 /** AQU-1767: word times from a joined buffer, put back on the window's clock. */
@@ -546,6 +605,30 @@ export async function transcribeCellOutcome(args: TranscribeCellArgs): Promise<T
     return { kind: "failed", message }
   }
 
+  // AQU-2266: a LangQuest version is heard whole, every card in order. Asked of
+  // the line, not of the caller, so Transcribe all and the Transcribe view hear
+  // it whole too.
+  const cards = isSourceSegment || prerecognised ? null : cardPiecesOf(cell.attachments, audioId)
+  if (cards && !takeOrderKnown(cards.map((c) => [c.audioId, cell.attachments?.[c.audioId]] as const))) {
+    const message = t("error.network.serverError")
+    setTranscribeStatus(audioId, { kind: "error", message })
+    return { kind: "failed", message }
+  }
+  const cardClips = cards?.map((c) => parseFrontierAudioUrl(c.url)) ?? []
+  if (cardClips.some((c) => !c)) {
+    const message = t("audio.error.notTranscribableLocation")
+    setTranscribeStatus(audioId, { kind: "error", message })
+    return { kind: "failed", message }
+  }
+  if (!session?.jwt) {
+    for (const c of cardClips) {
+      if (await audioCacheGet(c!.audioId, c!.ext)) continue
+      const message = t("audio.error.signInToTranscribe")
+      setTranscribeStatus(audioId, { kind: "error", message })
+      return { kind: "failed", message }
+    }
+  }
+
   setTranscribeStatus(audioId, { kind: "loading", loaded: 0, total: 0, file: "" })
 
   const readBytes = async (): Promise<Uint8Array> =>
@@ -553,7 +636,16 @@ export async function transcribeCellOutcome(args: TranscribeCellArgs): Promise<T
 
   const t0 = Date.now()
   try {
-    const bytes = clipHeld ? new Uint8Array(0) : await readBytes()
+    const bytes = clipHeld || cards ? new Uint8Array(0) : await readBytes()
+    const clips: { bytes: Uint8Array; trim: PcmTrimWindow }[] = []
+    for (const [i, card] of (cards ?? []).entries()) {
+      const { audioId: id, ext } = cardClips[i]!
+      const att = cell.attachments?.[card.audioId]
+      clips.push({
+        bytes: await readClipBytes({ projectId, fileId: cell.fileId, audioId: id, ext, session }),
+        trim: { trimStartMs: att?.trimStartMs ?? null, trimEndMs: att?.trimEndMs ?? null },
+      })
+    }
 
     setTranscribeStatus(audioId, { kind: "transcribing" })
 
@@ -575,8 +667,8 @@ export async function transcribeCellOutcome(args: TranscribeCellArgs): Promise<T
     // are shifted back by the head trim below.
     // AQU-1767: a split take's window runs from its first piece's start to its
     // last piece's end, and only the pieces themselves are kept within it.
-    const split = !isSourceSegment && args.pieces && args.pieces.length > 1 ? splitTakeWindow(args.pieces) : null
-    const takeTrim = split
+    const split = !cards && !isSourceSegment && args.pieces && args.pieces.length > 1 ? splitTakeWindow(args.pieces) : null
+    const takeTrim = cards ? undefined : split
       ? split.trim
       : !isSourceSegment && attachment &&
         ((attachment.trimStartMs ?? 0) > 0 || attachment.trimEndMs != null)
@@ -612,8 +704,9 @@ export async function transcribeCellOutcome(args: TranscribeCellArgs): Promise<T
       ...(args.hostedQuietFallback ? { hostedQuietFallback: args.hostedQuietFallback } : {}),
       trim,
       ...(split ? { keep: split.keep } : {}),
+      ...(cards ? { clips } : {}),
       // Read only if the held clip went away in the meantime.
-      ...(sharedClipKey && trim ? { sharedClipKey, loadClipBytes: readBytes } : {}),
+      ...(sharedClipKey && trim ? { sharedClipKey, loadClipBytes: readBytes, clipDurationMs: attachment?.durationMs } : {}),
       ...(args.onRateLimited ? { onRateLimited: args.onRateLimited } : {}),
       onProgress: (p) => {
         setTranscribeStatus(audioId, {
@@ -662,7 +755,9 @@ export async function transcribeCellOutcome(args: TranscribeCellArgs): Promise<T
       const aligned = alignChunks(result.chunks, isSourceSegment ? transcriptText : cell.translated)
       const timings = takeHeadSec > 0
         ? aligned.map((w) => ({ ...w, t0: w.t0 + takeHeadSec, t1: w.t1 + takeHeadSec }))
-        : aligned
+        : cards
+          ? aligned.map((w, i) => ({ ...w, clip: clipTag(cards[result.chunks[i].clip ?? 0].url) }))
+          : aligned
       storedTimings = timings
       // Signed-out transcribes (cache hit) have no session — the emit queues
       // to the local outbox and can throw a role-gate error. That is caught:

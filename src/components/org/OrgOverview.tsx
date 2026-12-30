@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { Link, useNavigate } from "react-router-dom"
+import { Link, Navigate, useNavigate } from "react-router-dom"
 import { type ColumnDef } from "@tanstack/react-table"
 import { FolderKanban } from "lucide-react"
 import { AppShell } from "@/components/AppShell"
@@ -8,7 +8,7 @@ import { OrgShellLoadingTemplate } from "./OrgShellLoadingTemplate"
 import { OrgBreadcrumb } from "./OrgBreadcrumb"
 import { useActiveOrg } from "@/context/OrgContext"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
-import { startedPct, validatedPct } from "@/lib/frontier/portfolio"
+import { latestActivityAt, startedPct, validatedPct } from "@/lib/frontier/portfolio"
 import { listMyPendingInvites, type MyPendingInvite } from "@/lib/sync/invites"
 import { WorkloadRollup } from "./WorkloadRollup"
 import { UsageRollup } from "./UsageRollup"
@@ -43,6 +43,7 @@ import {
 } from "@/components/admin/shared"
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { portfolioAttentionReasons, type ProjectAttentionReason } from "@/lib/project-status"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 import { SignedOutWorkspace } from "./SignedOutWorkspace"
@@ -88,7 +89,18 @@ const METRIC_GROUP = "grid min-w-0 rounded-lg border bg-card text-card-foregroun
  * credits. The full searchable directory also lives on `/orgs/:id/projects`.
  */
 export function OrgOverview() {
+  const { offline } = useActiveOrg()
+  // Desktop, offline: stats and rollups are server-only; the projects page
+  // lists what's downloaded. Relative to this route, not `activeOrgId`: that
+  // comes from the path in an effect, so the first render can still carry the
+  // previous id (or none) and would mount the online page's server requests.
+  if (offline) return <Navigate to="../projects" replace />
+  return <OrgOverviewOnline />
+}
+
+function OrgOverviewOnline() {
   const { t } = useI18n()
+  const format = useFormat()
   const { activeOrg, activeOrgId, accessibleProjects, isLoading: orgLoading } = useActiveOrg()
   const { session, loading: sessionLoading } = useFrontierSession()
   const jwt = session?.jwt ?? null
@@ -172,10 +184,10 @@ export function OrgOverview() {
         }))
         .sort(
           (a, b) =>
-            (b.project.lastEditAt ?? 0) - (a.project.lastEditAt ?? 0) ||
-            a.project.name.localeCompare(b.project.name),
+            (latestActivityAt(b.project) ?? 0) - (latestActivityAt(a.project) ?? 0) ||
+            format.compare(a.project.name, b.project.name),
         ),
-    [portfolio.projects, portfolio.now],
+    [portfolio.projects, portfolio.now, format],
   )
   const projectColumns = useMemo<ColumnDef<OverviewProjectRow>[]>(
     () => [
@@ -226,7 +238,8 @@ export function OrgOverview() {
         header: t("org.orgProjectsDataTable.updatedColumn"),
         cell: ({ row }) => (
           <DateTooltip
-            value={row.original.project.lastEditAt}
+            // The Projects list's own "Updated": validating and recording count.
+            value={latestActivityAt(row.original.project)}
             label={t("org.orgProjectsDataTable.updatedColumn")}
             className="text-sm text-muted-foreground"
           />
@@ -281,7 +294,7 @@ export function OrgOverview() {
                             {t("org.orgHome.pendingInvitations.invitedByAs", { username: inv.createdBy })}{" "}
                             <RoleLabel name={inv.role.name} />
                             {inv.expiresAt
-                              ? ` · expires ${new Date(inv.expiresAt).toLocaleDateString()}`
+                              ? ` · ${t("common.expiresOn", { date: format.date(inv.expiresAt) })}`
                               : ""}
                           </p>
                         </div>
@@ -320,7 +333,7 @@ export function OrgOverview() {
                   </dl>
                   <dl className={cn(METRIC_GROUP, "grid-cols-2")}>
                     <OverviewMetric label={t("org.orgHome.stalled")} value={portfolio.stalledCount} />
-                    <OverviewMetric overdue label={t("org.orgHome.overdue")} value={portfolio.overdueCount} />
+                    <OverviewMetric overdue label={t("org.orgHome.overdueProjects")} value={portfolio.overdueCount} />
                   </dl>
                 </div>
               </div>

@@ -20,6 +20,7 @@
 // Adding a "here are the endpoints / command kinds" section to this string
 // would defeat the point. Let the API answer that question.
 
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import type { CredentialAccess, CredentialMode } from "./credentials"
 
 /** Placeholder used when the plaintext token isn't available (the show-once
@@ -71,7 +72,7 @@ API base: ${base}
 Token:    ${tok}
 Header:   Authorization: Bearer ${tok}
 ${readOnly ? "Access:   " : "Mode:     "}${modeLine}
-Scope:    ${scopeLabel}
+Scope:    ${stripBidiIsolates(scopeLabel)}
 
 Don't take my word for what this API can do — ask it. Before anything else, fetch ${base} itself. It needs no auth and returns a machine-readable map of the live API: every endpoint, the read/write model, the full error-code list, and how to connect over MCP. The server generates that map from what it is actually running, so it is always current. This message isn't — it's a snapshot from whenever I pasted it. Where the two disagree, the API is right.
 

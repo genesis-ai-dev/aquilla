@@ -333,14 +333,14 @@ describe("OrgHome loading template", () => {
         </OrgProvider>
       </MemoryRouter>,
     )
-    expect(screen.getByTestId("org-home-loading-template")).toBeInTheDocument()
+    expect(screen.getByTestId("org-home-loading")).toBeInTheDocument()
     const header = document.querySelector("[data-slot='app-shell-header']")
     expect(header).not.toBeNull()
     // The real breadcrumb, nothing else: no profile chip, no loading chrome.
     expect(header!.textContent).toContain("All organizations")
     expect(header!.querySelectorAll("nav")).toHaveLength(1)
     expect(header!.children).toHaveLength(1)
-    expect(document.querySelectorAll("[data-slot='loading-cursor']").length).toBeGreaterThan(0)
+    expect(document.querySelectorAll("[data-slot='loading-cursor']")).toHaveLength(1)
   })
 })
 
@@ -487,7 +487,7 @@ describe("OrgOverview / OrgProjects", () => {
     // The loading template shows the real breadcrumb (so the org name is
     // visible early): wait for the template itself to leave.
     await waitFor(() => {
-      expect(screen.queryByTestId("org-home-loading-template")).not.toBeInTheDocument()
+      expect(screen.queryByTestId("org-home-loading")).not.toBeInTheDocument()
       expect(screen.queryByTestId("org-overview-loading-template")).not.toBeInTheDocument()
     })
     expect(screen.getAllByText("Come and See").length).toBeGreaterThan(0)
@@ -594,6 +594,19 @@ describe("OrgOverview / OrgProjects", () => {
     expect(within(staleProject.closest("tr")!).queryByRole("img", { name: /needs attention/i }))
       .not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /view projects/i })).not.toBeInTheDocument()
+  })
+
+  it("dates a project by its latest activity, as the Projects list does, not by its last text edit", async () => {
+    const { getPortfolio } = await import("@/lib/frontier/portfolio")
+    const rows = await getPortfolio("jwt", 1)
+    // Recorded in just now; its text was last typed a month ago.
+    vi.mocked(getPortfolio).mockResolvedValueOnce(rows.map((row) =>
+      row.id === "stalled-1" ? { ...row, lanes: [{ lane: "", lastEditAt: Date.now() + 1000 }] } as unknown as typeof row : row))
+    renderMemberOverview()
+    const table = await screen.findByTestId("org-overview-projects-table")
+    const recorded = within(table).getByText("Legacy Translation")
+    const typed = within(table).getByText("New Testament")
+    expect(recorded.compareDocumentPosition(typed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it("shows every project in a continuous list, with no show-more pager", async () => {

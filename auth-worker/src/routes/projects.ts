@@ -23,6 +23,7 @@
 // `c.env.AQUILLA_PG` no-op gracefully if the binding is absent (test envs).
 
 import { parseFileLabel } from "../../../shared/tools/file-extension"
+import { parseOrgFileLink, type OrgFileLinkMeta } from "../../../shared/org-files"
 import { Hono } from "hono"
 import { roleRequiredBody } from "../lib/role-denial"
 import { zValidator } from "@hono/zod-validator"
@@ -91,7 +92,11 @@ import { resolveInviteToken } from "../services/invite-ref"
 import { lookupUserByUsernameOrEmail } from "../services/user-lookup"
 import { looksLikeEmail, maskEmail } from "../../../db/shared/mask-email"
 import { auditMembershipChange, isAdminActor, priorMembershipRole } from "../services/admin-audit"
-import { sendProjectInviteEmail } from "../services/email"
+import {
+  DEFAULT_INVITE_TTL_DAYS,
+  emailProjectInvite,
+  insertProjectInvite,
+} from "../services/project-invite-create"
 import {
   MAX_INVITE_SCOPE_LANES,
   MAX_LANE_VALUE_LENGTH,
@@ -112,7 +117,7 @@ import {
   replaceMemberLaneScopes,
   syncMemberLaneGrants,
 } from "../services/lane-grants"
-import { resolveExplicitLaneChoice } from "../services/lane-choice"
+import { boundLaneChoiceToCaller, resolveExplicitLaneChoice } from "../services/lane-choice"
 import { createProjectShared } from "../../../db/shared/projects"
 import { readLaneTag } from "../../../db/shared/lane-ref"
 import { countedFileSql } from "../../../db/shared/counted-files"
@@ -177,6 +182,12 @@ interface FileProjection {
   /** The file's audio timing mode (file.timing.set), read from files.meta.
    *  Omitted when unset → client falls back to the project-level default. */
   timingMode?: "dubbing" | "audioFirst"
+  /** The file's own Delivers (file.delivers.set), read from files.meta, over
+   *  its language's (question 276, Sam, Dec 10). Omitted when it has none. */
+  delivers?: "text" | "audio" | "text_and_audio"
+  /** The file's added references (file.references.set), read from
+   *  files.meta: the other files it shows as read-only rows. Omitted when none. */
+  references?: string[]
   /**
    * What the audio-VTT import did about drift, read from
    * `meta.aquillaImport.audioVtt.timebase`. Only ever present on an audio-cue
@@ -197,6 +208,7 @@ interface FileProjection {
    *  string here on purpose, so a kind persisted by a newer client survives the
    *  round trip instead of being narrowed away. */
   trackOverrides?: Record<string, { kind?: string; name?: string; order?: number; groupId?: string }>
+  orgFileLink?: OrgFileLinkMeta
 }
 
 /**
@@ -259,15 +271,20 @@ export async function loadFilesByProject(
     let sortIndex: number | undefined
     let coreMediaUrl: string | undefined
     let timingMode: "dubbing" | "audioFirst" | undefined
+    let delivers: "text" | "audio" | "text_and_audio" | undefined
+    let references: string[] | undefined
     let audioVttTimebase: FileProjection["audioVttTimebase"]
     let trackOverrides: FileProjection["trackOverrides"]
     let displayLabel: string | undefined
+    let orgFileLink: OrgFileLinkMeta | undefined
     if (f.meta) {
       try {
         const m = JSON.parse(f.meta) as {
           orderedBy?: string
           coreMediaUrl?: unknown
           timingMode?: unknown
+          delivers?: unknown
+          references?: unknown
           trackOverrides?: unknown
           source_text_direction?: string
           target_text_direction?: string
@@ -276,6 +293,7 @@ export async function loadFilesByProject(
           aquillaImport?: {
             hasScriptureContent?: unknown
             audioVtt?: { timebase?: unknown }
+            origin?: unknown
           }
           corpusMarker?: unknown
           parserVersion?: unknown
@@ -283,6 +301,7 @@ export async function loadFilesByProject(
           extension?: { label?: unknown }
         }
         displayLabel = parseFileLabel(m.extension?.label) ?? undefined
+        orgFileLink = parseOrgFileLink(m.aquillaImport?.origin)
         if (m.orderedBy) orderedBy = m.orderedBy
         // AQU-1596: read through the declared-languages contract, which
         // prefers the canonical keys and still accepts the legacy spellings
@@ -301,6 +320,11 @@ export async function loadFilesByProject(
         if (typeof m.sortIndex === "number" && Number.isFinite(m.sortIndex)) sortIndex = m.sortIndex
         if (typeof m.coreMediaUrl === "string" && m.coreMediaUrl.trim()) coreMediaUrl = m.coreMediaUrl
         if (m.timingMode === "dubbing" || m.timingMode === "audioFirst") timingMode = m.timingMode
+        if (m.delivers === "text" || m.delivers === "audio" || m.delivers === "text_and_audio") delivers = m.delivers
+        if (Array.isArray(m.references)) {
+          const ids = m.references.filter((id): id is string => typeof id === "string" && id.length > 0)
+          if (ids.length > 0) references = ids
+        }
         // `scale` is the only required field: a drift measured from the words
         // is exact even when neither frame rate could be named, so the labels
         // are optional by design and a record without a finite scale is noise.
@@ -354,9 +378,12 @@ export async function loadFilesByProject(
       ...(targetTextDirection ? { targetTextDirection } : {}),
       ...(coreMediaUrl ? { coreMediaUrl } : {}),
       ...(timingMode ? { timingMode } : {}),
+      ...(delivers ? { delivers } : {}),
+      ...(references ? { references } : {}),
       ...(audioVttTimebase ? { audioVttTimebase } : {}),
       ...(trackOverrides ? { trackOverrides } : {}),
       ...(displayLabel ? { displayLabel } : {}),
+      ...(orgFileLink ? { orgFileLink } : {}),
     })
     byProject.set(f.project_id, list)
   }
@@ -1847,12 +1874,23 @@ async function grantProjectMemberOne(
   // AQU-1808: a new member below maintainer must say which lanes. A role
   // change does not ask again — the lanes they already hold stay put.
   // A new project lead is snapshotted onto the lanes that exist then.
-  const laneChoice = await resolveExplicitLaneChoice(env, [projectId], {
+  const requestedLanes = await resolveExplicitLaneChoice(env, [projectId], {
     role,
     allCurrentLanes: entry.allCurrentLanes,
     scopeLanes: entry.scopeLanes,
     requireChoice: !existing,
   })
+  if (!requestedLanes.ok) {
+    return { ok: false, username, code: requestedLanes.code, message: requestedLanes.error }
+  }
+  // [Pen test 2026-12-29] A lane-limited lead hands out only lanes they hold.
+  const laneChoice = await boundLaneChoiceToCaller(
+    env,
+    projectId,
+    { id: callerUserId, level: callerRole.level },
+    existing ? target.id : null,
+    requestedLanes,
+  )
   if (!laneChoice.ok) {
     return { ok: false, username, code: laneChoice.code, message: laneChoice.error }
   }
@@ -2320,13 +2358,12 @@ projects.post(
       grantedRole = LINK_ROLE_CAP
     }
 
-    const token = crypto.randomUUID().replace(/-/g, "")
     // Honor client-requested TTL. null = no expiry; undefined = server default (30 days).
     const expiresAt =
       expires_in_days === null
         ? null
         : new Date(
-            Date.now() + (expires_in_days !== undefined ? expires_in_days : 30) * 24 * 60 * 60 * 1000
+            Date.now() + (expires_in_days ?? DEFAULT_INVITE_TTL_DAYS) * 24 * 60 * 60 * 1000
           ).toISOString()
 
     // AQU-1607: stored as lane ids. A legacy tag naming exactly one of this
@@ -2334,12 +2371,17 @@ projects.post(
     // here rather than minting a link that grants the wrong lane or no lane.
     // AQU-1808: omitted lanes are refused when the project has current target
     // lanes. allCurrentLanes stores no scopes, which accept treats as every lane.
-    const laneChoice = await resolveExplicitLaneChoice(c.env, [projectId], {
+    const requestedLanes = await resolveExplicitLaneChoice(c.env, [projectId], {
       role: grantedRole,
       allCurrentLanes,
       scopeLanes,
       requireChoice: true,
     })
+    // [Pen test 2026-12-29] A lane-limited lead's link carries only lanes they
+    // hold: "every current lane" becomes every lane the lead can see.
+    const laneChoice = requestedLanes.ok
+      ? await boundLaneChoiceToCaller(c.env, projectId, { id: user.id, level: resolved.level }, null, requestedLanes)
+      : requestedLanes
     if (!laneChoice.ok) {
       return c.json(
         {
@@ -2353,48 +2395,26 @@ projects.post(
     }
     const scopeLanesJson = serializeScopeLanes(laneChoice.kind === "lanes" ? laneChoice.laneIds : [])
 
+    let token: string
     try {
-      await c.env.AQUILLA_PG.prepare(
-        `INSERT INTO project_invites
-           (token, project_id, role_level, created_by, expires_at, email, scope_lanes)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-        .bind(token, projectId, grantedRole, user.id, expiresAt, email ?? null, scopeLanesJson)
-        .run()
+      token = await insertProjectInvite(c.env, {
+        projectId,
+        inviter: user,
+        role: grantedRole,
+        expiresAt,
+        email: email ?? null,
+        scopeLanesJson,
+      })
     } catch (err) {
       console.error("[invites] create failed:", err)
       return c.json({ error: "Failed to create invite" }, 500)
     }
-    await auditMembershipChange(c.env, user, {
-      action: "project.invite.create",
-      where: { scope: "project", projectId },
-      roleBefore: null,
-      roleAfter: grantedRole,
-      email: email ?? null,
-    })
 
     // Deliver the invite link by email (best-effort; no-op without the EMAIL binding).
     if (email) {
-      const baseUrl = c.env.BASE_URL || "https://aquilla.app"
-      const joinUrl = `${baseUrl}/join/${token}`
-      // AQU-471: also resolve the org name so the invite email can read
-      // "{inviter} invited you to {project} in {org}". LEFT JOIN so a
-      // personal (org-less) project still returns the project row.
-      const proj = await c.env.AQUILLA_PG.prepare(
-        `SELECT p.name AS name, o.name AS org_name
-           FROM projects p
-           LEFT JOIN organizations o ON o.id = p.org_id
-          WHERE p.id = ?`,
+      const emailPromise = emailProjectInvite(c.env, { projectId, inviter: user, email, token }).catch(
+        (err) => console.warn("[invites] invite email failed:", err),
       )
-        .bind(projectId)
-        .first<{ name: string; org_name: string | null }>()
-      const emailPromise = sendProjectInviteEmail(
-        c.env,
-        email,
-        joinUrl,
-        proj?.name ?? "a project",
-        { invitedBy: user.username, orgName: proj?.org_name ?? null },
-      ).catch((err) => console.warn("[invites] invite email failed:", err))
       // waitUntil only exists with a real ExecutionContext (prod); the test
       // harness has none and the getter throws, so fall back to letting the
       // best-effort promise settle on its own.

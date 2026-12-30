@@ -197,6 +197,22 @@ export type EventKind =
   // with is per-file too. Non-chain-mutating; maintainer floor (structural,
   // same clearance as project settings).
   | 'file.timing.set'
+  // A file's own Delivers, over its language's (question 276, Sam, Dec 10),
+  // stored in files.meta JSON. Non-chain-mutating; project lead floor, like the
+  // language's Delivers choice and the file's timing.
+  | 'file.delivers.set'
+  // The other files of the project this file shows beside its own lines, as
+  // read-only reference rows (References panel, "Add a reference"), stored in
+  // files.meta JSON as the whole list. One-way; the import-made anchor
+  // (anchorFileId) is separate. Non-chain-mutating; project lead floor.
+  | 'file.references.set'
+  // The timebase correction a file's line times carry (Sam, Dec 11): the
+  // 24-against-23.976 fix "Import an audio VTT" recorded at import, now also
+  // made when a file is linked with a reference. Stored at
+  // files.meta.aquillaImport.audioVtt.timebase, the same place the import
+  // wrote it; null removes it (Undo). Non-chain-mutating; the floor of a line
+  // retime, raised with it while the timings are locked (timing-authority).
+  | 'file.timebase.set'
   // Sidebar folder / corpus group for a file, stored in files.meta JSON.
   // Non-chain-mutating; contributor-level — same class as file.rename (label
   // cleanup), not track structure. Null clears the file back to Ungrouped.
@@ -372,6 +388,19 @@ export interface EventPayloads {
     valueHtml?: string
     /** Optional canonical current target HTML; text/history stay untouched. */
     targetHtml?: string
+    /**
+     * The same markup-only write for ONE lane, pinned to the translation it was
+     * built from: it lands only while `editEventId` is still the target's head,
+     * so markup worked out from an older reading never covers a newer edit.
+     * The lane is `laneId` / `targetLang` below. A separate field from
+     * `targetHtml` on purpose: a server that does not know it writes nothing,
+     * where a lane beside `targetHtml` would be ignored and the default lane
+     * overwritten.
+     */
+    targetMarkup?: { html: string; editEventId: string }
+    /** The lane `targetMarkup` addresses, as on `target.cell.commit`. */
+    targetLang?: string
+    laneId?: string
   }
   'source.cell.visibility.set': {
     /** true parks the cell (stamps hidden_at), false brings it back (NULL). */
@@ -449,6 +478,13 @@ export interface EventPayloads {
      */
     sourceContentHash?: string | null
     /**
+     * AQU-2997: set by an import of an existing translation. The projection
+     * records one validation by the importer on this commit, in the same
+     * transaction (events/import-validation.ts). The perimeter strips it when
+     * the importer may not validate on this project.
+     */
+    validatedOnImport?: true
+    /**
      * AQU-292 / AI provenance: when true, tags this commit as machine-drafted
      * (the `cell.commit.llm-accept` variant per AD-2). Set by the AI completion
      * path (useCompletion → commitCompletedCell). Human edits omit this field
@@ -482,6 +518,16 @@ export interface EventPayloads {
      */
     propagated_from_cell_id?: string
     /**
+     * COMEANDSEE slice 2 (board 80 I) / pull provenance: set on the commits a
+     * Dub's "Pull linked text" (and its Redo, and "Pull again") emits — the
+     * Subtitles file pulled from and the exact text pulled. The projection
+     * keeps `text` in `cells.pulled_text` (migration 0221); a commit whose
+     * value is empty after trim clears it, and any other commit leaves it as
+     * it was. Not enforced by the perimeter: a pull is an ordinary target
+     * commit that already passed the contributor floor.
+     */
+    pulled_from?: { fileId: string; text: string }
+    /**
      * AQU-186 / harmonization: when present, tags this commit as a harmonize
      * sweep event (cell.commit.harmonize variant per AD-2). The route layer
      * uses this field to enforce harmonize_min_role and to trigger the AD-14
@@ -509,6 +555,10 @@ export interface EventPayloads {
      * why (unlike `ai_draft`) the caller may set it.
      */
     imported_origin?: ImportedOriginProvenance
+    /** Server-minted by the Agent API's SplitCell: an agent moved these words,
+     *  but a person wrote or approved them. Ignored without the server's agent
+     *  provenance stamp (external/event-origin.ts `carriesHumanText`). */
+    human_text?: true
     harmonize_origin?: {
       /** Stable id of the built-in check or custom rule that drove the sweep. */
       rule_or_check_id: string
@@ -660,7 +710,7 @@ export interface EventPayloads {
      */
     trimStartMs?: number
     trimEndMs?: number
-    timings?: { word: string; t0: number; t1: number; start: number; end: number }[]
+    timings?: { word: string; t0: number; t1: number; start: number; end: number; clip?: string }[]
     /**
      * AQU-646: ASR transcript of this clip (its trim window). Only sent for
      * `medium:"media"` source segments — the projection writes it to the
@@ -788,6 +838,16 @@ export interface EventPayloads {
     gainDb: number | null
     fadeInMs: number | null
     fadeOutMs: number | null
+    /**
+     * AQU-2668 (Sam, Nov 19): the take's volume LINE — points `{ atMs, db }`
+     * on its recording's clock, straight in dB between them
+     * (events/volume-line.ts checks it). With points, they are the volume
+     * and `gainDb` is their average: what an older copy plays. null or []
+     * clears the line (flat at `gainDb`). ABSENT KEEPS IT: every client
+     * before AQU-2668 sends none, and its fade or volume edit must not wipe
+     * a line it cannot see.
+     */
+    gainPoints?: Array<{ atMs: number; db: number | null; curve?: number; shape?: "s" }> | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
@@ -866,6 +926,19 @@ export interface EventPayloads {
     newLabel?: string
     /** Optional rename of the first piece in the same step ("Take 3 · 1"). */
     firstLabel?: string
+    /**
+     * AQU-2668: the take's volume line split at the cut (the app's
+     * `splitLineAt`): each piece's half, with a point at the cut on both.
+     * Absent (an older client, or a take with no line): the first piece keeps
+     * its line and the new piece gets the same line, which plays the same,
+     * since the points are on the recording's clock.
+     */
+    firstGainPoints?: Array<{ atMs: number; db: number | null; curve?: number; shape?: "s" }> | null
+    secondGainPoints?: Array<{ atMs: number; db: number | null; curve?: number; shape?: "s" }> | null
+    /** Review N2: the line the halves were split from (required with them).
+     *  They land only while the take still has it, so a colleague's newer
+     *  line is never overwritten. */
+    splitFromGainPoints?: Array<{ atMs: number; db: number | null; curve?: number; shape?: "s" }> | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
@@ -1371,6 +1444,20 @@ export interface EventPayloads {
   // ProjectWideSettings.audioTimingMode, else "dubbing").
   'file.timing.set': {
     timingMode: 'dubbing' | 'audioFirst' | null
+  }
+  // COMEANDSEE slice 2: set/clear the file's own Delivers, stored in
+  // files.meta JSON; null clears it (the file follows its language again).
+  'file.delivers.set': {
+    delivers: 'text' | 'audio' | 'text_and_audio' | null
+  }
+  // The file's added references: the whole list of file ids, in the order
+  // they were added, stored in files.meta.references; [] removes the key.
+  'file.references.set': {
+    references: string[]
+  }
+  // The file's recorded timebase correction; null removes it.
+  'file.timebase.set': {
+    timebase: { fromFps?: string; toFps?: string; scale: number } | null
   }
   // Stage 1: ONE track's presentation delta, merged per-field into
   // files.meta.trackOverrides[trackId]. `patch: null` deletes the entry —

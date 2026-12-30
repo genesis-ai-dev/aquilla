@@ -43,6 +43,7 @@ import {
   type NoteReferenceMetadata,
 } from "@/lib/notes/note-metadata"
 import { isTranslationNotesFile } from "@/lib/notes/note-files"
+import { errorText } from "@/lib/errors/user-error"
 
 // Sentinel fileId for project-scoped token mints (no specific file).
 // Must match the "__project__" sentinel used by useComments,
@@ -171,7 +172,7 @@ export function TranslationNotesSidebar({
 
       setNotes(allNotes)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("editor.translationNotes.loadFailed"))
+      setError(errorText(err, t("editor.translationNotes.loadFailed")))
     } finally {
       setLoading(false)
     }
@@ -258,7 +259,7 @@ export function TranslationNotesSidebar({
             {[...byFile.values()].map(({ fileName, notes: fileNotes }) => (
               <div key={fileName}>
                 {byFile.size > 1 && (
-                  <div className="sticky top-0 bg-muted/60 px-3 py-1 text-xs text-muted-foreground">
+                  <div className="sticky top-0 bg-muted px-3 py-1 text-xs text-muted-foreground">
                     {fileName}
                   </div>
                 )}

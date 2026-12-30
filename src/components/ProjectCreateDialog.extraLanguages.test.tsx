@@ -508,7 +508,7 @@ describe("ProjectCreateDialog — self-contained target language chips (AQU-538)
       expect.objectContaining({
         type: "warning",
         title:
-          "Project created; adding extra languages failed — add them in Settings → Languages.",
+          "Project created; adding extra languages failed — add them in Project settings → Languages.",
       }),
     )
   })

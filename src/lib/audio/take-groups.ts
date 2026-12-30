@@ -8,6 +8,8 @@
 
 import { audioIdSeededWith, isDenoisedAudioId } from "@/lib/audio/upload"
 import { pieceGroupOf, slotSelections, type AudioAttachmentOut, type CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
+import { inTakeOrder, isCardTake } from "@/lib/sync/piece-order"
+import type { TFunction } from "@/lib/i18n/I18nProvider"
 import { DEFAULT_TARGET_TRACK_ID, slotForTrack, trackIdForSlot } from "@/lib/timeline/track-slots"
 
 export interface TakeGroup {
@@ -51,7 +53,24 @@ export function groupTakesByTrack(
     ...[...byTrack.entries()]
       .filter(([id]) => !named.has(id))
       .map(([id, takes]) => ({ trackId: id, name: "", takes })),
-  ].map((g) => ({ ...g, takes: g.takes.sort((a, b) => a.audioId.localeCompare(b.audioId)) }))
+  ].map((g) => ({ ...g, takes: takesById(g.takes) }))
+}
+
+/**
+ * Takes sorted by id, but a LangQuest version's cards stay in the order the
+ * read lists them (AQU-2266): their ids are the cards' hashes, and the listed
+ * order may be all that says which plays first.
+ */
+export function takesById<T extends AudioAttachmentOut>(takes: readonly T[]): T[] {
+  const groups = new Map<string, T[]>()
+  for (const a of takes) {
+    const group = pieceGroupOf(a, a.audioId)
+    groups.set(group, [...(groups.get(group) ?? []), a])
+  }
+  const cards = new Map([...groups].filter(([, g]) => isCardTake(g.map((a) => [a.audioId, a] as const))))
+  return [...takes]
+    .sort((a, b) => a.audioId.localeCompare(b.audioId))
+    .map((a) => cards.get(pieceGroupOf(a, a.audioId))?.shift() ?? a)
 }
 
 /**
@@ -94,8 +113,9 @@ export interface TakeRow {
   pieces: AudioAttachmentOut[]
 }
 
-const clipOrder = (a: AudioAttachmentOut, b: AudioAttachmentOut) =>
-  (a.trimStartMs ?? 0) - (b.trimStartMs ?? 0) || a.audioId.localeCompare(b.audioId)
+/** Clip order, or card order for a LangQuest version (AQU-2266). */
+const inOrder = (pieces: readonly AudioAttachmentOut[]): AudioAttachmentOut[] =>
+  inTakeOrder(pieces.map((p) => [p.audioId, p] as const), ([a], [b]) => a.localeCompare(b)).map(([, p]) => p)
 
 /** `takes` as takes: each split take once, in the order its first piece came. */
 export function takeRows(takes: readonly AudioAttachmentOut[]): TakeRow[] {
@@ -107,7 +127,7 @@ export function takeRows(takes: readonly AudioAttachmentOut[]): TakeRow[] {
     if (list) list.push(att)
     else byGroup.set(group, [att])
   }
-  return [...byGroup.entries()].map(([group, pieces]) => ({ group, pieces: pieces.sort(clipOrder) }))
+  return [...byGroup.entries()].map(([group, pieces]) => ({ group, pieces: inOrder(pieces) }))
 }
 
 /** The live pieces of the take `audioId` belongs to, in clip order (just it, if never split). */
@@ -123,6 +143,22 @@ export function piecesOf(takes: readonly AudioAttachmentOut[], audioId: string |
 export function takeBaseLabel(label: string | null | undefined): string | null {
   if (!label) return null
   return label.replace(/\s·\s\d+$/, "")
+}
+
+/**
+ * How a take's name reads on screen. The app's own numbered names ("Take 3",
+ * "Take 3 · 2") are STORED in English on purpose: the next number, the pieces of
+ * a split take and other people's screens all read them back. So they are
+ * translated here, at display; a name somebody typed is theirs and stays as is.
+ */
+export function takeDisplayName(label: string | null | undefined, t: TFunction): string | null {
+  if (!label) return null
+  const numbered = /^Take (\d+)(?: · (\d+))?$/.exec(label)
+  if (!numbered) return label
+  const [, number, piece] = numbered
+  return piece
+    ? t("audio.takesStrip.numberedTakePiece", { number, piece })
+    : t("audio.takesStrip.numberedTake", { number })
 }
 
 const NUMBERED = /\s·\s\d+$/

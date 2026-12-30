@@ -107,7 +107,7 @@ export function StatusBar({
 
   return (
     <footer className={cn(
-      "relative z-10 flex items-center gap-2 px-4 py-2 text-sm text-muted-foreground",
+      "relative z-10 flex items-center gap-2 px-4 py-2 max-md:flex-wrap text-sm text-muted-foreground",
       className,
     )}>
       <span className="flex items-center gap-2.5" data-testid="status-bar-counts">
@@ -167,7 +167,8 @@ export function StatusBar({
           {showText && unvalidated > 0 && (
             <Badge variant="secondary" className="text-foreground" data-testid="status-bar-unvalidated">
               <span aria-hidden className={`size-2 shrink-0 rounded-[2px] ${PROGRESS_BG.textTranslated}`} />
-              {t("workspace.statusBar.unvalidatedBadge", {
+              {/* AQU-2862: beside the audio badges, the text ones say "text". */}
+              {t(showAudio ? "workspace.statusBar.textUnvalidatedBadge" : "workspace.statusBar.unvalidatedBadge", {
                 count: bidiIsolate(formatNumber(unvalidated, locale)),
               })}
             </Badge>
@@ -175,9 +176,13 @@ export function StatusBar({
           {showText && validated > 0 && (
             <Badge variant="secondary" className="text-foreground" data-testid="status-bar-validated">
               <span aria-hidden className={`size-2 shrink-0 rounded-[2px] ${PROGRESS_BG.textValidated}`} />
-              {t("terminology.livingMemory.validatedCount", {
-                count: bidiIsolate(formatNumber(validated, locale)),
-              })}
+              {showAudio
+                ? t("workspace.statusBar.textValidatedBadge", {
+                  count: bidiIsolate(formatNumber(validated, locale)),
+                })
+                : t("terminology.livingMemory.validatedCount", {
+                  count: bidiIsolate(formatNumber(validated, locale)),
+                })}
             </Badge>
           )}
           {/* AQU-2111: the audio twins, in the palette's magenta tones — light

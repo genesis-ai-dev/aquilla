@@ -21,24 +21,22 @@ test("the dock snaps both ways and keeps resizing until the pointer is released"
   }
 
   const y = await beginDrag()
-  await move(55, y, 48)
+  await move(55, y, 0)
   await move(155, y, 200)
   await move(340, y, 340)
-  await move(55, y, 48)
+  await move(55, y, 0)
   await alice.mouse.up()
 
-  const railY = await beginDrag()
-  await move(155, railY, 200)
-  await move(320, railY, 320)
+  // Closed, only the button in the top bar is left.
+  const expand = alice.getByRole("button", { name: "Expand sidebar", exact: true })
+  await expand.click()
+  await expect.poll(width).toBeGreaterThanOrEqual(200)
+  const againY = await beginDrag()
+  await move(320, againY, 320)
   await alice.mouse.up()
 
-  // WebKit's ephemeral context may show a storage warning over the title bar.
-  const storageWarning = alice.getByText("Private browsing is restricting local storage.", { exact: false })
-  if (await storageWarning.isVisible()) {
-    await storageWarning.locator("xpath=../..").getByRole("button", { name: "Dismiss" }).click()
-  }
   await dock.getByRole("button", { name: "Hide sidebar panel", exact: true }).click()
-  await expect.poll(width).toBe(48)
-  await dock.getByRole("button", { name: "Expand sidebar", exact: true }).click()
+  await expect.poll(width).toBe(0)
+  await expand.click()
   await expect.poll(width).toBe(320)
 })

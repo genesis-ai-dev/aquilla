@@ -43,8 +43,10 @@ import {
   enterFullScreen,
   foldRegion,
   fullScreenRegion,
+  leftPanelOpened,
   movePanel,
   readStoredDock,
+  reopenWhenBlank,
   restoreFromFullScreen,
   showPanel,
   startDockLayout,
@@ -59,6 +61,10 @@ import {
 import type { StartingLayout } from "./media-layout-start"
 import {
   clearStoredTimelinePaneHeight,
+  fitTimelinePaneHeight,
+  fittedTimelinePaneHeight,
+  hasStoredTimelinePaneHeight,
+  noteFittedTimelinePaneHeight,
   MEDIA_BODY_MIN_HEIGHT,
   readStoredTimelinePaneHeight,
   TIMELINE_PANE_MAX_SHARE,
@@ -104,11 +110,18 @@ export interface UseMediaDockInput {
   timelineStacked: boolean
   /** A film is linked and shown (`shouldShowVideoPane`). */
   filmPresent: boolean
+  /** The file refers to another file, or another refers to it (COMEANDSEE
+   *  batch 3): the References tab. Absent: no tab. */
+  referencesPresent?: boolean
   /** The sizes this file starts from, by its kind (media-layout-start.ts). */
   start: StartingLayout
   left: DockLeftPanel
   /** Blur whatever is being edited before the text goes out of sight. */
   onBeforeHideText?: () => void
+  /** AQU-2341 (review, Nov 9): the expanded search results are drawn over the
+   *  whole view, so its keys stand down: they rearranged a view nobody could
+   *  see, and ⌘⇧F went to full screen here instead of to the search. */
+  covered?: boolean
 }
 
 /** Which region a DOM node belongs to, from the `data-media-region` on each. */
@@ -184,9 +197,23 @@ function moveKeepingScroll(root: HTMLElement, into: HTMLElement): void {
   }
 }
 
+/**
+ * q329: whether a gesture's end leaves the timeline at a height the person
+ * chose. Never while the file has no fit yet (nothing to tell it from), and
+ * never within a couple of pixels of its fit: a gesture on another divider
+ * (the film's) settles every panel, the timeline included, at about the same
+ * height, and must not freeze the fit. Already stored: the person chose.
+ */
+export function timelineDividerMoved(fileId: string | null, tlPx: number): boolean {
+  if (!fileId) return false
+  if (hasStoredTimelinePaneHeight(fileId)) return true
+  const fitted = fittedTimelinePaneHeight(fileId)
+  return fitted !== undefined && Math.abs(tlPx - fitted) > 2
+}
+
 export function useMediaDock(input: UseMediaDockInput) {
-  const { fileId, timelineStacked, filmPresent, start, left, onBeforeHideText } = input
-  const presence = useMemo(() => ({ film: filmPresent }), [filmPresent])
+  const { fileId, timelineStacked, filmPresent, referencesPresent = false, start, left, onBeforeHideText, covered = false } = input
+  const presence = useMemo(() => ({ film: filmPresent, references: referencesPresent }), [filmPresent, referencesPresent])
 
   const [layout, setLayout] = useState<DockLayout>(() => readStoredDock(fileId) ?? startDockLayout())
   // Per file, read on switch: the panels do not remount with the file. Read
@@ -210,15 +237,31 @@ export function useMediaDock(input: UseMediaDockInput) {
   const view: DockView = useMemo(() => dockView(layout, presence), [layout, presence])
   const leftFolded = !left.isRail || left.tab === null
   const fullRegion = timelineStacked ? fullScreenRegion(view, leftFolded) : null
-  const canRestore = timelineStacked && canRestoreFrom(view, leftFolded)
+  const canRestore = timelineStacked && canRestoreFrom(view, left.isRail && left.tab === null)
 
-  // Opening the left panel by hand ends full screen: the note goes, and every
-  // control reads Full screen again.
+  // Opening the left panel by hand ends full screen, and every control reads
+  // Full screen again. AQU-2497 (review, Nov 9): it takes only the left panel
+  // off the note. The left panel opens on every load, and this dropped the
+  // whole note, so a reload lost the way back to the film and the text.
+  // (enterFull folds the left panel in the same commit as it writes the note,
+  // or this would take the left panel off a note just written.)
+  const leftOnNote = layout.fullUndo.some((u) => u.startsWith("left:"))
   useEffect(() => {
-    if (left.isRail && left.tab !== null && layout.fullUndo.length > 0) {
-      setLayout((l) => (l.fullUndo.length ? { ...l, fullUndo: [] } : l))
-    }
-  }, [left.isRail, left.tab, layout.fullUndo.length])
+    if (left.isRail && left.tab !== null && leftOnNote) setLayout(leftPanelOpened)
+  }, [left.isRail, left.tab, leftOnNote])
+
+  // AQU-2497 (review, Nov 9): never blank. The film removed while it had the
+  // whole view (cleared, its link undone, a teammate clearing it) left no
+  // region open; what full screen folded comes back, the left panel with it.
+  // Also mends a file that was saved blank. The sizes follow on the next
+  // frame, from the effect that sizes an open region left at zero.
+  useEffect(() => {
+    if (!timelineStacked || view.openRegions.length > 0) return
+    const mended = reopenWhenBlank(layout, presence)
+    if (mended.layout === layout) return
+    setLayout(mended.layout)
+    if (mended.leftTab && left.isRail && left.tab === null) left.setTab(mended.leftTab)
+  }, [layout, left, presence, timelineStacked, view])
 
   const tlRef = usePanelRef()
   const bodyRef = usePanelRef()
@@ -231,7 +274,10 @@ export function useMediaDock(input: UseMediaDockInput) {
   /** The film's area: the one whose width is remembered, while both areas show. */
   const filmArea: DockArea | null =
     view.isOpen("ll") && view.isOpen("lr") ? (view.areaOf("film") && view.present.includes("film") ? view.areaOf("film") : null) : null
-  const tlHeight = () => readStoredTimelinePaneHeight(fileId ?? "", start.timelineHeight)
+  // The person's own height, else this file's last fit to its tracks (q329),
+  // else the kind's starting height until the first fit.
+  const tlHeight = () =>
+    readStoredTimelinePaneHeight(fileId ?? "", (fileId ? fittedTimelinePaneHeight(fileId) : undefined) ?? start.timelineHeight)
   const filmWidth = () => readStoredVideoPaneWidth(fileId, start.videoWidth)
 
   const safeSize = useCallback((region: DockRegion | "body"): number | null => {
@@ -317,7 +363,7 @@ export function useMediaDock(input: UseMediaDockInput) {
       el.dataset.mediaPanel = panel
       return el
     }
-    return { film: make("film"), text: make("text"), station: make("station") } as Record<DockPanel, HTMLDivElement | null>
+    return { film: make("film"), text: make("text"), station: make("station"), references: make("references") } as Record<DockPanel, HTMLDivElement | null>
   })
   // Moving a host and showing or hiding it changes the node itself, which a
   // value from state may not have done to it; the DOM work reaches the same
@@ -595,7 +641,7 @@ export function useMediaDock(input: UseMediaDockInput) {
         return
       }
       const tl = lastOpenRef.current.tl
-      if (tl && view.isOpen("tl") && view.bodyOpen) writeStoredTimelinePaneHeight(fileId ?? "", tl)
+      if (tl && view.isOpen("tl") && view.bodyOpen && timelineDividerMoved(fileId, tl)) writeStoredTimelinePaneHeight(fileId ?? "", tl)
       const fw = filmArea ? lastOpenRef.current[filmArea] : undefined
       if (fw && filmArea) writeStoredVideoPaneWidth(fileId, fw)
     },
@@ -702,13 +748,90 @@ export function useMediaDock(input: UseMediaDockInput) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per file / lens, not per fold
   }, [fileId, timelineStacked, filmPresent])
 
+  /**
+   * q329 (Sam, Dec 20): until the person drags the divider on this file, the
+   * timeline ends a little below its last track, on every screen, and follows
+   * the tracks as they are added, removed or made taller. Measured, not
+   * computed: the ruler and the tracks are the timeline's canvas, and the
+   * difference between it and the part of the panel it scrolls in is exactly
+   * the empty space (or the overflow) to take away (or add).
+   *
+   * Only the canvas is watched, never the panel itself, so a drag in progress
+   * is never pulled back: the drag's end stores the person's height, and from
+   * then on this stands down for that file ("Reset layout" brings it back).
+   */
+  const fitTimeline = useCallback(() => {
+    const { view: v, timelineStacked: stacked } = latest.current
+    if (!stacked || !v.isOpen("tl") || !v.bodyOpen) return
+    if (!fileId || hasStoredTimelinePaneHeight(fileId)) return
+    const root = timelineContentRef.current
+    const scroll = root?.querySelector<HTMLElement>('[data-testid="tl-scroll"]')
+    const canvas = scroll?.querySelector<HTMLElement>('[data-testid="tl-canvas"]')
+    const current = safeSize("tl")
+    const body = safeSize("body")
+    if (!scroll || !canvas || current === null || body === null || scroll.clientHeight === 0) return
+    const next = fitTimelinePaneHeight({
+      currentPx: current,
+      contentPx: canvas.offsetHeight,
+      viewportPx: scroll.clientHeight,
+      groupPx: current + body,
+    })
+    if (next === null) return
+    const id = fileId
+    noteFittedTimelinePaneHeight(id, next)
+    if (Math.abs(next - current) > 1) safeResize("tl", next)
+    // Note where the group actually settled it (its own rules can move it a
+    // pixel or two), so a later gesture elsewhere is not read as a choice.
+    requestAnimationFrame(() => {
+      const settled = safeSize("tl")
+      if (settled !== null && settled > 0) noteFittedTimelinePaneHeight(id, settled)
+    })
+  }, [fileId, safeResize, safeSize])
+
+  useEffect(() => {
+    if (!timelineStacked || !fileId) return
+    let observer: ResizeObserver | null = null
+    let retry: ReturnType<typeof setTimeout> | null = null
+    let frame = 0
+    let tries = 0
+    // After the sizes above have gone on (they run on the next frame).
+    const soon = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(fitTimeline)
+      })
+    }
+    const watch = () => {
+      const canvas = timelineContentRef.current?.querySelector<HTMLElement>('[data-testid="tl-canvas"]')
+      if (!canvas) {
+        // The tracks render after the file's audio loads.
+        if (tries++ < 40) retry = setTimeout(watch, 250)
+        return
+      }
+      if (typeof ResizeObserver !== "undefined") {
+        observer = new ResizeObserver(soon)
+        observer.observe(canvas)
+      }
+      soon()
+    }
+    watch()
+    window.addEventListener("resize", soon)
+    return () => {
+      observer?.disconnect()
+      if (retry) clearTimeout(retry)
+      cancelAnimationFrame(frame)
+      window.removeEventListener("resize", soon)
+    }
+  }, [fileId, timelineStacked, filmPresent, layout, fitTimeline])
+
   // ——— The Panels menu, and the keyboard
 
   const [panelsOpen, setPanelsOpen] = useState(false)
   const keys = useRef({ toggleFull, fold, restore, show, canRestore, fullRegion })
   keys.current = { toggleFull, fold, restore, show, canRestore, fullRegion }
   useEffect(() => {
-    if (!timelineStacked) return
+    // AQU-2341 (review, Nov 9): no keys while the search results cover the view.
+    if (!timelineStacked || covered) return
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       const mod = e.metaKey || e.ctrlKey
@@ -727,13 +850,18 @@ export function useMediaDock(input: UseMediaDockInput) {
         else k.fold(region)
         return
       }
-      if (e.key === "Escape" && !mod && !e.altKey && k.canRestore && !isTyping(e.target) && !somethingModalOpen() && !panelOwnsEscape(e.target)) {
+      // AQU-2497 (review, Nov 9): Esc restores only while one region has the
+      // whole view. The note outlives full screen (the Panels menu's Restore
+      // is the way back after it), and an Esc taken on it at any other time
+      // also unfolded panels when it was meant for blade mode, a selection, a
+      // toast or Record now, which stand down on a key already taken.
+      if (e.key === "Escape" && !mod && !e.altKey && k.fullRegion !== null && k.canRestore && !isTyping(e.target) && !somethingModalOpen() && !panelOwnsEscape(e.target)) {
         e.preventDefault()
         k.restore()
         return
       }
       if (e.altKey && !mod && !e.shiftKey && !isTyping(e.target)) {
-        const target = ({ Digit1: "timeline", Digit2: "film", Digit3: "text", Digit4: "station" } as const)[e.code as "Digit1"]
+        const target = ({ Digit1: "timeline", Digit2: "film", Digit3: "text", Digit4: "station", Digit5: "references" } as const)[e.code as "Digit1"]
         if (target) {
           e.preventDefault()
           k.show(target)
@@ -744,7 +872,7 @@ export function useMediaDock(input: UseMediaDockInput) {
     // also fire in the media view, where ⌘⇧F is full screen.
     window.addEventListener("keydown", onKey, true)
     return () => window.removeEventListener("keydown", onKey, true)
-  }, [timelineStacked])
+  }, [timelineStacked, covered])
 
   // ——— The console seam, in the shape of __aqQueueState: what the browser
   // pass reads, and how the next Safari-only bug gets diagnosed.

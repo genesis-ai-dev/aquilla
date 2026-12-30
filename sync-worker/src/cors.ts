@@ -14,6 +14,7 @@
 const BROWSER_PATH_PREFIXES = [
   "/events",
   "/checking",
+  "/published",
   "/cells/",
   "/cell-validators",
   "/import",

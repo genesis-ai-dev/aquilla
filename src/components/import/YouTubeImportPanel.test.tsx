@@ -110,6 +110,26 @@ describe("YouTubeImportPanel", () => {
     if (!("rawBytes" in prepared)) throw new Error("Caption artifact is missing")
     expect(new TextDecoder().decode(prepared.rawBytes)).toBe(SRT_CONTENT)
   })
+  // AQU-2498 (review, Nov 9): in an Arabic or Urdu interface a cue's two
+  // times sat in a right-to-left cell, where "1.000–2.000" is laid out end
+  // first. Each range is its own left-to-right run.
+  it("in a right-to-left interface, shows each cue's times start first", async () => {
+    document.documentElement.dir = "rtl"
+    try {
+      renderPanel()
+      fillYouTubeLink("https://youtu.be/dQw4w9WgXcQ")
+      fireEvent.click(screen.getByLabelText("Import a caption export"))
+      await selectFile(makeFile(SRT_CONTENT, "Captions.srt"))
+      await act(async () => {
+        fireEvent.click(await screen.findByRole("button", { name: /preview captions/i }))
+      })
+      await waitFor(() => expect(screen.getByText(/hello world/i)).toBeInTheDocument())
+      expect(screen.getByText("1.000–2.000").closest("[dir]")?.getAttribute("dir")).toBe("ltr")
+    } finally {
+      document.documentElement.dir = ""
+    }
+  })
+
   it("warns about times written as frame numbers in hundredths, and imports them converted (AQU-2197)", async () => {
     const onImported = vi.fn()
     renderPanel({ onImported })
@@ -121,14 +141,14 @@ describe("YouTubeImportPanel", () => {
     })
     expect(await screen.findByTestId("frames-as-hundredths")).toHaveTextContent(/frame numbers written as hundredths/)
     // The preview table shows the converted time.
-    expect(screen.getByText(`${SAMPLE_CUE.startAt24.toFixed(3)}–${SAMPLE_CUE.endAt24.toFixed(3)}`)).toBeInTheDocument()
+    expect(screen.getByText(`${SAMPLE_CUE.startAt23976.toFixed(3)}–${SAMPLE_CUE.endAt23976.toFixed(3)}`)).toBeInTheDocument()
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /import captions/i }))
     })
     await waitFor(() => expect(onImported).toHaveBeenCalled())
     const prepared = vi.mocked(createYouTubeCaptionCommit).mock.calls.at(-1)![0]
     const cue = prepared.strings.find(c => c.original === SAMPLE_CUE.text)!
-    expect(cue.start).toBeCloseTo(SAMPLE_CUE.startAt24, 6)
+    expect(cue.start).toBeCloseTo(SAMPLE_CUE.startAt23976, 6)
   })
 
   it("keeps the preview when publication fails and retries its commit", async () => {

@@ -8,6 +8,7 @@ import { t } from "@/lib/i18n/standalone"
 import type { CellData } from "@/hooks/useCells"
 import { DEFAULT_CREDIT_MARKUP, estimateZeroShotCredits, shareOfRemainingCredits } from "./omni-cost-estimate"
 import { fetchZsStatus } from "./omni-warmup"
+import { cardPiecesOf } from "./take-parts"
 
 /** A take whose length is not known yet is counted as a full ZS window. */
 const UNKNOWN_TAKE_SEC = 30
@@ -16,6 +17,12 @@ const UNKNOWN_TAKE_SEC = 30
 export function batchAudioSeconds(cells: readonly CellData[]): number {
   let total = 0
   for (const cell of cells) {
+    // AQU-2266: a LangQuest version is sent whole: every card's kept part.
+    const cards = cardPiecesOf(cell.attachments, cell.selectedAudioId)
+    if (cards) {
+      total += cards.reduce((sum, p) => sum + (p.lenSec || UNKNOWN_TAKE_SEC), 0)
+      continue
+    }
     const attachment = cell.selectedAudioId ? cell.attachments?.[cell.selectedAudioId] : undefined
     const endMs = attachment?.trimEndMs ?? attachment?.durationMs
     const startMs = attachment?.trimStartMs ?? 0

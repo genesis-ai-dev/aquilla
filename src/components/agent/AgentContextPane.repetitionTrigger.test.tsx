@@ -110,7 +110,7 @@ describe("AgentContextPane — AQU-1497 the workbench's validation control fills
     const h = handlers()
     renderPane(h, { ...REPEATED, validationStatus: "full-self", activeValidators: ["alice"] })
 
-    fireEvent.click(await screen.findByRole("button", { name: /Validated/ }))
+    fireEvent.click(await screen.findByRole("button", { name: /Text validated/ }))
     fireEvent.click(await screen.findByRole("button", { name: "Remove your validation" }))
 
     await waitFor(() => expect(h.onValidationChange).toHaveBeenCalledWith("cell-1", false))
@@ -137,7 +137,7 @@ describe("AgentContextPane — AQU-1571 a refused vote is blocked with its reaso
     const h = handlers()
     renderPane(h, { ...REPEATED, canValidate: false, validationBlock: "self" })
 
-    const button = await screen.findByRole("button", { name: /^Not validated — .*\.$/ })
+    const button = await screen.findByRole("button", { name: /^Text not validated — .*\.$/ })
     expect(button).toHaveAttribute("aria-disabled", "true")
     // AQU-2260 (Sam, Oct 29): the reason opens on a click, never on hover,
     // and the click sends nothing.

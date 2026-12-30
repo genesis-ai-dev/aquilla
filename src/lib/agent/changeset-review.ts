@@ -51,15 +51,7 @@ export function isDecidedChangesetStatus(status: string): boolean {
  *  healthy row inflating them is exactly the signal loss P1 §1 forbids. */
 const HEALTHY_STATUSES = new Set(["committed", "superseded"])
 
-/** Status vocabulary for the card chip.
- *
- *  The shipped labels stay English literals: they are the legacy card's
- *  original hardcoded strings, matched verbatim by e2e/RTL selectors, and
- *  several of them ("Approved", "Expired") already exist as catalog values on
- *  other surfaces — keying them means reviewed `DUPLICATE_EXCEPTIONS` entries,
- *  which is an i18n-coverage pass of its own, not this change.
- *  `superseded` is new, so it goes through the catalog like every other new
- *  string here. */
+/** Status vocabulary for the card chip. */
 export function changesetStatusLabel(
   t: TFunction,
   status: string,
@@ -67,19 +59,19 @@ export function changesetStatusLabel(
 ): string {
   switch (status) {
     case "committing":
-      return "Applying"
+      return t("agent.changeset.statusApplying")
     case "committed":
-      return "Committed"
+      return t("agent.changeset.statusCommitted")
     case "discarded":
-      return "Discarded"
+      return t("agent.changeset.statusDiscarded")
     case "stale":
-      return "Stale"
+      return t("agent.changeset.statusStale")
     case "superseded":
       return t("agent.changeset.statusSuperseded")
     case "expired":
-      return "Expired"
+      return t("agent.changeset.statusExpired")
     default:
-      return approvedLocally ? "Approved" : "Pending review"
+      return t(approvedLocally ? "agent.changeset.statusApproved" : "agent.changeset.statusPending")
   }
 }
 
@@ -115,7 +107,7 @@ export function changesetStatusBadgeClass(status: string): string {
  */
 export function messageForChangesetError(err: unknown): string {
   if (!(err instanceof ChangesetApiError)) {
-    return "Couldn't reach the server. Check your connection and try again."
+    return standaloneT("auth.join.networkError")
   }
   if (err.status === 403) return standaloneT("error.changeset.notAuthorized")
   if (err.status === 404) return standaloneT("error.changeset.notFound")

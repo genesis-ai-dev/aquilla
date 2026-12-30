@@ -86,7 +86,7 @@ describe("TargetAudioLane — a take's right-click menu (AQU-1767)", () => {
       expect(await screen.findByTestId(`tl-take-menu-${id}`), id).toBeInTheDocument()
     }
     expect(screen.getByTestId("tl-take-menu-split").textContent).toBe("Split here")
-    expect(screen.getByTestId("tl-take-menu-vote").textContent).toContain("Approve this take")
+    expect(screen.getByTestId("tl-take-menu-vote").textContent).toContain("Validate this take")
     expect(screen.getByTestId("tl-take-menu-delete").textContent).toContain("Delete take")
   })
 
@@ -159,7 +159,7 @@ describe("TargetAudioLane — a take's right-click menu (AQU-1767)", () => {
     )
     rightClick("tl-target-c1", 80)
     const item = await screen.findByTestId("tl-take-menu-vote")
-    expect(item.textContent).toContain("Remove my approval")
+    expect(item.textContent).toContain("Remove my validation")
     fireEvent.click(item)
     expect(voted.vote).toHaveBeenCalledWith("c1", TAKE, false)
     unmount()
@@ -186,7 +186,7 @@ describe("TargetAudioLane — a take's right-click menu (AQU-1767)", () => {
     )
     rightClick("tl-target-c1", 80)
     const item = await screen.findByTestId("tl-take-menu-vote")
-    expect(item.textContent).toContain("Approved automatically — approve it yourself")
+    expect(item.textContent).toContain("Validated automatically — validate it yourself")
     fireEvent.click(item)
     expect(auto.vote).toHaveBeenCalledWith("c1", TAKE, true)
   })
@@ -212,7 +212,7 @@ describe("TargetAudioLane — a take's right-click menu (AQU-1767)", () => {
     expect((await screen.findByTestId("tl-take-menu-delete")).textContent).toContain("Delete this piece")
     // Decision 7: a piece is approved and renamed on its own, and the rename
     // box opens holding the piece's own name, numbered by where it sits.
-    expect(screen.getByTestId("tl-take-menu-vote").textContent).toContain("Approve this piece")
+    expect(screen.getByTestId("tl-take-menu-vote").textContent).toContain("Validate this piece")
     expect(actions.voteState).toHaveBeenCalledWith("c1", PIECE)
     fireEvent.click(screen.getByTestId("tl-take-menu-vote"))
     expect(actions.vote).toHaveBeenCalledWith("c1", PIECE, true)
@@ -389,9 +389,10 @@ describe("TargetAudioLane — Change voice on a recording several lines share", 
   })
 })
 
-// Sam's decision: a hidden line is not recorded onto from its take.
-describe("TargetAudioLane — a hidden line's take menu", () => {
-  it("offers no re-record", async () => {
+// AQU-2503 (Sam, Nov 9): a hidden line never reaches the timeline, so a take's
+// menu has no "hidden" case any more: it offers re-record as on any take.
+describe("TargetAudioLane — a take's menu has no hidden case (AQU-2503)", () => {
+  it("offers re-record whatever it is handed", async () => {
     render(
       <TargetAudioLane
         {...base}
@@ -401,7 +402,7 @@ describe("TargetAudioLane — a hidden line's take menu", () => {
     )
     rightClick("tl-target-c1", 80)
     expect(await screen.findByTestId("tl-take-menu-rename")).toBeInTheDocument()
-    expect(screen.queryByTestId("tl-take-menu-rerecord")).toBeNull()
+    expect(screen.getByTestId("tl-take-menu-rerecord")).toBeInTheDocument()
   })
 })
 
@@ -669,7 +670,7 @@ describe("TargetAudioLane — items you cannot use say why (AQU-2585)", () => {
     ["change-voice", "changeVoice", "Change voice"],
     ["rename", "rename", "Rename…"],
     ["delete", "remove", "Delete take"],
-    ["vote", "vote", "Approve this take"],
+    ["vote", "vote", "Validate this take"],
   ] as const
 
   const isDisabled = (el: HTMLElement) => el.getAttribute("aria-disabled") === "true" || el.hasAttribute("data-disabled")
@@ -719,7 +720,7 @@ describe("TargetAudioLane — items you cannot use say why (AQU-2585)", () => {
     if (voteWorks) {
       rightClick("tl-target-c1", 80)
       const vote = await screen.findByTestId("tl-take-menu-vote")
-      expect(vote.textContent).toBe("Approve this take")
+      expect(vote.textContent).toBe("Validate this take")
       fireEvent.click(vote)
       expect(actions.vote).toHaveBeenCalledWith("c1", TAKE, true)
     } else {
@@ -757,7 +758,7 @@ describe("TargetAudioLane — items you cannot use say why (AQU-2585)", () => {
       <TargetAudioLane {...base} items={[{ cell: oneTake(), kind: "take", audioId: TAKE }]} onCutTarget={vi.fn()} takeMenu={actions} />,
     )
     rightClick("tl-target-c1", 80)
-    await expectReasonBehindInfo("vote", "Approve this take", reason)
+    await expectReasonBehindInfo("vote", "Validate this take", reason)
     expect(actions.vote).not.toHaveBeenCalled()
   })
 
@@ -808,7 +809,7 @@ describe("TargetAudioLane — items you cannot use say why (AQU-2585)", () => {
       <TargetAudioLane {...base} items={[{ cell: oneTake(), kind: "take", audioId: TAKE }]} onCutTarget={vi.fn()} takeMenu={actions} />,
     )
     rightClick("tl-target-c1", 80)
-    await expectReasonBehindInfo("vote", "Remove my approval", reason)
+    await expectReasonBehindInfo("vote", "Remove my validation", reason)
     expect(actions.vote).not.toHaveBeenCalled()
   })
 

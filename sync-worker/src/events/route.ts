@@ -25,7 +25,7 @@ import type { RealtimeMessage, ProjectionTable } from './realtime'
 import { authorize, type AuthorizedEvent } from './authorize'
 import { stampToolProvenance } from './tool-provenance'
 import { dispatchEvent, type DispatchOutcome } from './dispatch'
-import { allocateSeqRange, buildBulkEventInsertStmt, buildSettleSeqRangeStmt } from './event-insert'
+import { allocateSeqRange, buildBulkEventInsertStmt, buildSettleSeqRangeStmt, provenanceStmt } from './event-insert'
 import {
   CELL_ROW_COLUMNS,
   mapCellRow,
@@ -91,6 +91,13 @@ import {
 import { effectiveMediaSettings } from './media-settings'
 import { makeRequestCache } from './request-cache'
 import type { WritePathSettings } from './write-path-settings'
+import {
+  buildImportValidationStmts,
+  importValidationRefusal,
+  isAiMarkedCommit,
+  isValidatedOnImport,
+  withoutImportValidation,
+} from './import-validation'
 import { dbFailureInfo, reportServerRejections } from './rejection-telemetry'
 import { reportStaleSiblings } from './stale-sibling-telemetry'
 import { loadOrgValidationDefaults, type OrgValidationDefaults } from '../../../db/shared/validation-threshold'
@@ -378,21 +385,29 @@ interface CellKey {
   cellId: string
 }
 
-function cellKeyOf(projectId: string, fileId: string, cellId: string): string {
-  return `${projectId}\0${fileId}\0${cellId}`
+/**
+ * AQU-2459 Phase B: the kinds whose projection UPDATEs the cell's
+ * `side = 'source'` row, so on a virtual source file (no source rows until
+ * one is touched) the row must be seeded from the manifest first. A character
+ * (`cast.assign`, from a character sheet, a Dub taking its subtitles'
+ * characters, or the cast picker) and a typed label (`cell.label.set`) write
+ * that row too; without the seed they were accepted and then lost.
+ */
+export function seedsVirtualSourceRow(kind: string): boolean {
+  if (kind.startsWith('source.cell.')) return kind !== 'source.cell.create'
+  return (
+    kind === 'cell.audio.attach' ||
+    kind === 'cast.assign' ||
+    kind === 'cell.label.set' ||
+    // Timing edits write the source-side row too: without it a moved line
+    // (or one lane's timing) on a freshly imported file is lost on reload.
+    kind === 'cell.retime' ||
+    kind === 'cell.lane.retime'
+  )
 }
 
-/**
- * Kinds whose projection writes `UPDATE cells ... WHERE side = 'source'`.
- * On a virtual source file that row is not in Postgres until this request
- * seeds it from the manifest. `cast.assign` and `cell.label.set` do not
- * start with `source.cell.`, so they used to match zero rows: the event
- * was logged, the cast was saved, and the line stayed unassigned (AQU-2876).
- */
-function eventSeedsVirtualSourceRow(kind: string): boolean {
-  if (kind === 'source.cell.create') return false
-  if (kind.startsWith('source.cell.')) return true
-  return kind === 'cell.audio.attach' || kind === 'cast.assign' || kind === 'cell.label.set'
+function cellKeyOf(projectId: string, fileId: string, cellId: string): string {
+  return `${projectId}\0${fileId}\0${cellId}`
 }
 
 /**
@@ -754,7 +769,17 @@ export interface EventsWriteInternalOpts {
    *  (e.g. final chunk after earlier deferred chunks, even if the final chunk
    *  had 0 accepted events). */
   extraRecomputeFiles?: ReadonlyArray<{ projectId: string; fileId: string }>
+  /** Envelope written to `events.provenance` in the SAME transaction as the
+   *  events, so a changeset's event is never readable without its origin. */
+  provenance?: Record<string, unknown>
+  /** Test seam: override delay (ms) between Postgres 40P01 deadlock retries. */
+  deadlockRetryDelayMs?: number
 }
+
+/** Postgres SQLSTATE for `deadlock_detected`. */
+const PG_DEADLOCK_CODE = '40P01'
+/** Max retries per chunk on Postgres 40P01 (4 total attempts). */
+const DEADLOCK_MAX_RETRIES = 3
 
 async function buildFileCounterRecomputeStmts(
   db: AquillaDb,
@@ -1043,10 +1068,14 @@ export async function handleEventsWriteRequest(
   // event naming a different project is rejected before dispatch, so no event
   // is ever stamped with a seq from a foreign range.
   //
-  // Allocation is therefore lazy: it happens once, on the first authorized
-  // event, still before any write transaction opens.
+  // Allocation is therefore lazy: `requestProjectId` pins the single-project
+  // guard on the first authorized event, while `allocateSeqRange` waits until
+  // the first event that is not already a replay (AQU-3033), still before any
+  // write transaction opens. Pure-replay requests allocate zero seqs.
+  let requestProjectId: string | null = null
   let allocProjectId: string | null = null
   let seqBase = 0
+  let seqOffset = 0
 
   const accepted: AcceptedEntry[] = []
   /** `event.applied`-shaped frames for every committed entry — built once,
@@ -1200,10 +1229,10 @@ export async function handleEventsWriteRequest(
       chainCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
     }
     // AQU-2459 Phase B: non-chained source mutations (e.g. source.cell.visibility.set,
-    // source.cell.metadata.patch, source.cell.reanchor, cell.audio.attach,
-    // cast.assign, cell.label.set) still UPDATE cells WHERE side = 'source'
-    // and must materialize a sparse overlay row when the file is virtual.
-    if (typeof e.kind === 'string' && eventSeedsVirtualSourceRow(e.kind)) {
+    // source.cell.metadata.patch, source.cell.reanchor, cell.audio.attach) still
+    // UPDATE cells WHERE side = 'source' and must materialize a sparse overlay
+    // row when the file is virtual.
+    if (typeof e.kind === 'string' && seedsVirtualSourceRow(e.kind)) {
       virtualSeedCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
     }
     // FRO-476: local source.cell.commit is the kind the live-mode lock
@@ -1401,10 +1430,9 @@ export async function handleEventsWriteRequest(
     ) {
       appliedRowsWalled = true
     }
-    if (allocProjectId === null) {
-      allocProjectId = eventProjectId
-      seqBase = await allocateSeqRange(db, allocProjectId, rawEvents.length)
-    } else if (eventProjectId !== allocProjectId) {
+    if (requestProjectId === null) {
+      requestProjectId = eventProjectId
+    } else if (eventProjectId !== requestProjectId) {
       rejected.push({
         id: rawEvent.id ?? '(unknown)',
         status: 400,
@@ -1486,10 +1514,18 @@ export async function handleEventsWriteRequest(
       continue
     }
 
+    // AQU-3033: allocate only once we have an authorized, non-replay event to
+    // write, sizing the block to the remaining entries in this request. Pure
+    // replays (e.g. retries) never touch `project_seq_counters`/`seq_allocations`.
+    if (allocProjectId === null) {
+      allocProjectId = requestProjectId
+      seqBase = await allocateSeqRange(db, allocProjectId, rawEvents.length - eventIndex)
+    }
+
     // Assign server_ts (monotone within request) and the pre-allocated
     // server_seq for this event's slot in the request's block.
     const serverTs = nextServerTs++
-    const serverSeq = seqBase + eventIndex
+    const serverSeq = seqBase + seqOffset++
 
     // AD-2 parent-chain decision. The candidate hasn't been INSERTed yet,
     // so `isWinningChild` looks for a prior sibling with the same
@@ -2122,6 +2158,25 @@ export async function handleEventsWriteRequest(
     }
 
     if (rawEvent.kind === 'target.cell.commit' && candidate.fileId && candidate.cellId) {
+      // AQU-2997: an import's commit may ask to be validated as it lands. The
+      // validation role floor and the named-validator list decide that here;
+      // a refused flag is removed before the event is stored, so the commit
+      // still saves and simply arrives unvalidated. Self-validation is not
+      // consulted (see events/import-validation.ts for why).
+      let importValidated = isValidatedOnImport(candidate.payload)
+      if (importValidated) {
+        // An AI proposal is never an import (isAiMarkedCommit): refused before
+        // the settings are read, whatever the caller's role.
+        const refused =
+          isAiMarkedCommit(candidate.payload) ||
+          importValidationRefusal(await readProjectSettings(rawEvent.projectId), callerRole, callerUsername) !== null
+        if (refused) {
+          importValidated = false
+          const stripped = withoutImportValidation(authResult.event.event.payload)
+          candidate.payload = stripped
+          authResult.event.event.payload = stripped
+        }
+      }
       const targetEvent = candidate as PersistedEvent<'target.cell.commit'>
       const laneTag = laneOfEvent(targetEvent.kind, targetEvent.payload)
       const chainSlot =
@@ -2152,7 +2207,13 @@ export async function handleEventsWriteRequest(
         dirtyEntry: {
           project: targetEvent.projectId,
           file: targetEvent.fileId!,
-          tables: new Set<ProjectionTable>(updateProjection ? ['events', 'cells', 'files'] : ['events']),
+          tables: new Set<ProjectionTable>(
+            !updateProjection
+              ? ['events']
+              : importValidated
+                ? ['events', 'cells', 'files', 'cell_validators']
+                : ['events', 'cells', 'files'],
+          ),
         },
         author: authResult.event.claims.username,
         viaExternal: authResult.event.claims.src === 'external',
@@ -2211,7 +2272,7 @@ export async function handleEventsWriteRequest(
       updateProjection &&
       rawEvent.fileId &&
       rawEvent.cellId &&
-      eventSeedsVirtualSourceRow(rawEvent.kind)
+      seedsVirtualSourceRow(rawEvent.kind)
     ) {
       const ck = cellKeyOf(rawEvent.projectId, rawEvent.fileId, rawEvent.cellId)
       if (unmaterializedVirtualSources.has(ck)) {
@@ -2532,6 +2593,11 @@ export async function handleEventsWriteRequest(
             projected.map((g) => g.bulkTargetCommit!.event),
           ),
         )
+        // AQU-2997: validate the import's commits in this same transaction.
+        // Appended last so `bulkMeta`'s statement indexes above stay true.
+        bulkStmts.push(
+          ...buildImportValidationStmts(db, projected.map((g) => g.bulkTargetCommit!.event)),
+        )
       }
 
       chunks.push({
@@ -2619,6 +2685,35 @@ export async function handleEventsWriteRequest(
     const runBatch = (stmts: AquillaStatement[]) =>
       db.batchPipelined ? db.batchPipelined(stmts) : db.batch(stmts)
 
+    // AQU-3033: retry a rolled-back chunk on transient Postgres 40P01 deadlock
+    // (e.g. concurrent writers hitting the same cell/event rows). Postgres
+    // rolls back the whole transaction on 40P01 and `PgStatement`s are
+    // immutable, so re-running the same chunk is safe and idempotent: if a
+    // twin committed meanwhile, `ON CONFLICT (id) DO NOTHING` + `flagChainLosers`
+    // classifies it cleanly as a replay; if a competing edit won the head,
+    // `chain_claims` + `flagChainLosers` reports `stale[]`.
+    const runBatchWithDeadlockRetry = async (stmts: AquillaStatement[]) => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await runBatch(stmts)
+        } catch (err) {
+          if (dbFailureInfo(err).code !== PG_DEADLOCK_CODE || attempt >= DEADLOCK_MAX_RETRIES) {
+            throw err
+          }
+          const delayMs =
+            internalOpts?.deadlockRetryDelayMs !== undefined
+              ? internalOpts.deadlockRetryDelayMs
+              : 25 * (attempt + 1) + Math.floor(Math.random() * 25)
+          console.warn(
+            `[events] Postgres deadlock (40P01) on chunk commit (attempt ${attempt + 1}/${DEADLOCK_MAX_RETRIES + 1}); retrying in ${delayMs}ms`,
+          )
+          if (delayMs > 0) {
+            await new Promise<void>((resolve) => setTimeout(resolve, delayMs))
+          }
+        }
+      }
+    }
+
     // AQU-1832: what each coalesced pass rewrote for this request, and when.
     // Filled from the pass's RETURN VALUE, which the coalescer hands to every
     // request that pass answers — under AQU-1826 the pass answering us may have
@@ -2644,7 +2739,12 @@ export async function handleEventsWriteRequest(
 
     try {
       for (const chunk of chunks) {
-        const results = await runBatch(chunk.stmts)
+        // Appended last so the per-entry offsets into `results` stay true.
+        const results = await runBatchWithDeadlockRetry(
+          internalOpts?.provenance
+            ? [...chunk.stmts, provenanceStmt(db, internalOpts.provenance, chunk.entries.map((e) => e.id))]
+            : chunk.stmts,
+        )
         flagChainLosers(chunk, results)
         committedEntries.push(...chunk.entries)
       }

@@ -7,7 +7,9 @@
 // breaks or — worse — a caller swallows a 403 and thinks a token was created.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { listCredentials, mintCredential, revokeCredential } from "./credentials"
+import { notifySessionExpiredIfCurrent } from "../frontier/session-expiry"
+vi.mock("../frontier/session-expiry", () => ({ notifySessionExpiredIfCurrent: vi.fn() }))
+import { listCredentials, mintCredential, revokeCredential, updateTokenNotice, nextTokenExpiry } from "./credentials"
 
 const ORIG = global.fetch
 
@@ -129,4 +131,52 @@ describe("revokeCredential", () => {
     ;(global.fetch as any).mockResolvedValueOnce(new Response("not found", { status: 404 }))
     await expect(revokeCredential("test-jwt", "missing")).rejects.toThrow(/404/)
   })
+})
+
+describe("session loss while handling expiring tokens", () => {
+  const jwt = "active-session"
+  it.each([
+    ["list", () => listCredentials(jwt)],
+    ["replace", () => mintCredential(jwt, { mode: "ask", name: "new" })],
+    ["revoke", () => revokeCredential(jwt, "old")],
+    ["acknowledge", () => updateTokenNotice(jwt, { id: "old", acknowledged: true })],
+    ["dismiss", () => updateTokenNotice(jwt, { ids: ["old"] })],
+    ["notice", () => nextTokenExpiry(jwt)],
+  ] as const)("routes %s through session recovery only for a 401", async (_, action) => {
+    vi.mocked(notifySessionExpiredIfCurrent).mockClear()
+    for (const status of [403, 503, 401]) {
+      vi.mocked(global.fetch).mockResolvedValueOnce(new Response("error", { status }))
+      await expect(action()).rejects.toThrow()
+      expect(notifySessionExpiredIfCurrent).toHaveBeenCalledTimes(status === 401 ? 1 : 0)
+    }
+    expect(notifySessionExpiredIfCurrent).toHaveBeenCalledWith(jwt)
+  })
+})
+
+describe("interrupted or incomplete responses", () => {
+  it.each([
+    ["revocation", () => revokeCredential("jwt", "token"), { ok: false }],
+    ["acknowledgement", () => updateTokenNotice("jwt", { id: "a", acknowledged: true }), {}],
+    ["dismissal", () => updateTokenNotice("jwt", { ids: [] }), { error: "temporary" }],
+    ["list", () => listCredentials("jwt"), { credentials: "unavailable" }],
+    ["expiry notices", () => nextTokenExpiry("jwt"), { expired: {}, next: null }],
+    ["replacement", () => mintCredential("jwt", { name: "new", mode: "ask" }), { credential: {} }],
+  ] as const)("does not report success or render a broken %s", async (_, action, body) => {
+    vi.mocked(global.fetch).mockResolvedValueOnce(Response.json(body))
+    await expect(action()).rejects.toThrow()
+  })
+})
+
+it("keeps real expiry dates for display and translates the worker clock once at fetch", async () => {
+  const serverTime = Date.now() - 3600000
+  const expiresAt = new Date(serverTime + 60000).toISOString()
+  vi.mocked(global.fetch).mockResolvedValueOnce(Response.json({ serverTime, credentials: [
+    { id: "timed", expiresAt }, { id: "permanent", expiresAt: null },
+  ] }))
+  const before = Date.now()
+  const [timed, permanent] = await listCredentials("jwt")
+  expect(timed.expiresAt).toBe(expiresAt)
+  expect(timed.localDeadline).toBeGreaterThanOrEqual(before + 60000)
+  expect(timed.localDeadline).toBeLessThanOrEqual(Date.now() + 60000)
+  expect(permanent.localDeadline).toBeUndefined()
 })

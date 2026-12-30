@@ -9,6 +9,7 @@
  * testable without a component, and lets a step saved yesterday be undone
  * today by whatever workspace is open now.
  */
+import { sameLine, splitLineAt, type GainPoint } from "@/lib/audio/volume-line"
 import { completeStep, historyView, matchingSteps, recordStep, type StepHandler, type StepOutcome } from "./history"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import { clearTakeUndone, markTakeUndone } from "@/lib/audio/undone-takes"
@@ -61,8 +62,36 @@ export interface CutRecord {
 }
 
 export interface TakeWindowData { cellId: string; audioId: string; before: TakeWindow; after: TakeWindow }
-/** AQU-2327: a take's volume (dB) and fades (ms), as stored (null = none). */
-export interface TakeLevel { gainDb: number | null; fadeInMs: number | null; fadeOutMs: number | null }
+/** AQU-2327: a take's volume (dB) and fades (ms), as stored (null = none).
+ *  AQU-2668: and its volume line — null = none; ABSENT = the step doesn't
+ *  speak for it (a step saved before the line, or an edit of the fades or the
+ *  flat volume alone), so it is neither checked nor written. */
+export interface TakeLevel { gainDb: number | null; fadeInMs: number | null; fadeOutMs: number | null; gainPoints?: GainPoint[] | null }
+
+/** Does the take have this level (AQU-2668: its line only when the level names one)? */
+export function hasTakeLevel(att: { gainDb?: number | null; fadeInMs?: number | null; fadeOutMs?: number | null; gainPoints?: readonly GainPoint[] | null }, l: TakeLevel): boolean {
+  return (att.gainDb ?? null) === l.gainDb && (att.fadeInMs ?? null) === l.fadeInMs && (att.fadeOutMs ?? null) === l.fadeOutMs &&
+    (l.gainPoints === undefined || sameLine(att.gainPoints, l.gainPoints))
+}
+
+/**
+ * What a cut at `atMs` leaves each piece of a take with this level, as the
+ * server's cut stores it: AQU-2494's rule for the volume and fades
+ * (`levelsAfterCut`: the volume on both, the fade-in on the first piece, the
+ * fade-out on the new one); AQU-2668: each gets its half of the line
+ * (`splitLineAt`). A level with no line named names none here. `window` is
+ * the take's kept part before the cut (the fades are held to their piece).
+ */
+export function levelsCutAt(
+  level: TakeLevel,
+  atMs: number,
+  window: { trimStartMs?: number | null; trimEndMs?: number | null; durationMs?: number | null } = {},
+): { first: TakeLevel; second: TakeLevel } {
+  const cut = levelsAfterCut({ ...level, ...window }, atMs)
+  if (level.gainPoints === undefined) return cut
+  const { first, second } = splitLineAt(level.gainPoints, atMs)
+  return { first: { ...cut.first, gainPoints: first }, second: { ...cut.second, gainPoints: second } }
+}
 /** AQU-2664: evening a take out (or clearing it): the loudness it is evened
  *  out to before and after, null = not evened out. Its own step, as it is its
  *  own stage: it never carries or checks the take's volume and fades. */
@@ -291,7 +320,7 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
     const att = ctx.readTake(d.cellId, d.audioId)
     if (!att) return GONE
     if (!ctx.applyGain) return { kind: "skipped", reason: "unavailable" }
-    if ((att.gainDb ?? null) !== from.gainDb || (att.fadeInMs ?? null) !== from.fadeInMs || (att.fadeOutMs ?? null) !== from.fadeOutMs) return CHANGED
+    if (!hasTakeLevel(att, from)) return CHANGED
     await ctx.applyGain(d.cellId, d.audioId, to)
     return DONE
   }
@@ -364,11 +393,11 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
   // AQU-2494 (review, Nov 9): …and each still has the volume and fades the cut
   // gave it. A level changed on either piece since is work the join would
   // throw away (the new piece goes, and the first gets the old level back).
-  const sameLevel = (att: CodexCellAttachment, l: TakeLevel) =>
-    (att.gainDb ?? null) === l.gainDb && (att.fadeInMs ?? null) === l.fadeInMs && (att.fadeOutMs ?? null) === l.fadeOutMs
+  // AQU-2668: and its half of the line (`levelsCutAt`).
+  const sameLevel = (att: CodexCellAttachment, l: TakeLevel) => hasTakeLevel(att, l)
   const levelsIntact = (c: CutRecord, first: CodexCellAttachment, second: CodexCellAttachment | null): boolean => {
     if (!c.before.level) return true
-    const cut = levelsAfterCut({ ...c.before.level, trimStartMs: first.trimStartMs, trimEndMs: c.before.trimEndMs, durationMs: first.durationMs }, c.atMs)
+    const cut = levelsCutAt(c.before.level, c.atMs, { trimStartMs: first.trimStartMs, trimEndMs: c.before.trimEndMs, durationMs: first.durationMs })
     if (sameLevel(first, cut.first) && (second == null || sameLevel(second, cut.second))) return true
     // AQU-2494 (review, Nov 9), finding 5: or as a sync worker from before
     // levels went with a cut stores it — the take's whole level left on the
@@ -469,25 +498,86 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
   const secondHalf = (c: CutRecord, first: CodexCellAttachment) => new Map([[c.newAudioId, halves(c, first).second]])
   const firstOf = (c: CutRecord) => ctx.readTake(c.cellId, c.audioId) as CodexCellAttachment
 
+  // AQU-2541: each step's guard on its own, so the Undo of a Station Save
+  // over a piece can ask both halves before it writes anything (`check`,
+  // `together`, history.ts) and does both or neither.
+  const addUndoGuard = (d: TakeAddData): StepOutcome | null => {
+    const ids = [d.audioId, ...(d.pieces ?? [])]
+    const live = ids.filter((id) => ctx.readTake(d.cellId, id))
+    if (live.length === 0) return GONE
+    // Someone else's approval is a change: undoing would throw it away.
+    for (const id of live) {
+      const by = ctx.approvedByOthers?.(d.cellId, id)
+      if (by) return { kind: "skipped", reason: "approved", by }
+    }
+    // Cut, trimmed or partly removed since: someone has worked on it.
+    if (live.length !== ids.length) return CHANGED
+    // AQU-2493 (review, Nov 9): a piece that joined a cut take counts
+    // only the pieces that came after it; the ones it joined were there.
+    const group = ctx.liveGroup?.(d.cellId, d.audioId)
+    if (group && group.some((id) => !ids.includes(id) && !(d.joined ?? []).includes(id))) return CHANGED
+    const first = ctx.readTake(d.cellId, d.audioId)
+    if (d.window && first && !sameWindow(first, d.window)) return CHANGED
+    return null
+  }
+  const addRedoGuard = (d: TakeAddData): StepOutcome | null => {
+    const ids = [d.audioId, ...(d.pieces ?? [])]
+    // Somebody brought it back already.
+    if (ids.some((id) => ctx.readTake(d.cellId, id))) return CHANGED
+    // AQU-2492 (review, round 2): a piece the Station saved never comes
+    // back over a stretch another piece of its take plays now; the piece
+    // it replaced goes again in this same step.
+    if (bringsBackDouble(d.cellId, ids, d.stretches, d.replaces)) return CHANGED
+    return null
+  }
+  const removeUndoGuard = (d: TakeRemoveData): StepOutcome | null => {
+    // Deleted takes are not sent to the browser, so "still deleted" is
+    // "not live". Somebody who brought it back already wins.
+    const ids = [d.audioId, ...(d.pieces ?? [])]
+    if (ids.some((id) => ctx.readTake(d.cellId, id))) return CHANGED
+    // AQU-2492 (review, Nov 12): a piece never comes back over a stretch
+    // another piece of its take plays now (the take was joined since).
+    // The take that replaced it in this same step goes with this Undo.
+    if (bringsBackDouble(d.cellId, ids, d.stretches, d.replacedBy)) return CHANGED
+    return null
+  }
+  const removeRedoGuard = (d: TakeRemoveData): StepOutcome | null => {
+    const live = [d.audioId, ...(d.pieces ?? [])].filter((id) => ctx.readTake(d.cellId, id))
+    if (live.length === 0) return GONE
+    // AQU-2492 (review, Nov 9): someone else approved it after the Undo
+    // brought it back. Deleting it again would throw their approval away,
+    // the same rule as undoing a new take (gap 25). Finding 8: the
+    // approvals it had when it was deleted came back with it and are not
+    // new (as the cut's Redo); a delete recorded before they were noted
+    // redoes as it did then.
+    if (d.approvedBy) {
+      for (const id of live) {
+        const by = ctx.approvedByOthers?.(d.cellId, id, d.approvedBy[id] ?? [])
+        if (by) return { kind: "skipped", reason: "approved", by }
+      }
+    }
+    return null
+  }
+
   const handlers: Record<string, StepHandler<never>> = {
     "take.add": {
+      check: (d: TakeAddData, which) => {
+        if (which === "undo") return addUndoGuard(d)
+        // Someone brought it back already: its Redo's work holds.
+        if ([d.audioId, ...(d.pieces ?? [])].every((id) => ctx.readTake(d.cellId, id))) return DONE
+        return addRedoGuard(d)
+      },
+      // AQU-2541: a piece the Station saved over another piece (`replaces`,
+      // written only for a piece) goes together with that piece's delete,
+      // which names it (`replacedBy`): half of the two would leave both
+      // playing the same audio. A whole take saved over pairs with nothing:
+      // its Undo brings the old take back beside a new one someone approved,
+      // which keeps the slot (finding 4), and nothing plays twice.
+      together: (d: TakeAddData) => (d.replaces ? `${d.cellId}\u0000${d.audioId}` : null),
       async undo(d: TakeAddData) {
         const ids = [d.audioId, ...(d.pieces ?? [])]
-        const live = ids.filter((id) => ctx.readTake(d.cellId, id))
-        if (live.length === 0) return GONE
-        // Someone else's approval is a change: undoing would throw it away.
-        for (const id of live) {
-          const by = ctx.approvedByOthers?.(d.cellId, id)
-          if (by) return { kind: "skipped", reason: "approved", by }
-        }
-        // Cut, trimmed or partly removed since: someone has worked on it.
-        if (live.length !== ids.length) return CHANGED
-        // AQU-2493 (review, Nov 9): a piece that joined a cut take counts
-        // only the pieces that came after it; the ones it joined were there.
-        const group = ctx.liveGroup?.(d.cellId, d.audioId)
-        if (group && group.some((id) => !ids.includes(id) && !(d.joined ?? []).includes(id))) return CHANGED
-        const first = ctx.readTake(d.cellId, d.audioId)
-        if (d.window && first && !sameWindow(first, d.window)) return CHANGED
+        const held = addUndoGuard(d)
+        if (held) return held
         const playingNow = ctx.selectedIn(d.cellId, d.slot)
         for (const id of ids) {
           markTakeUndone(id)
@@ -508,12 +598,8 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
       },
       async redo(d: TakeAddData) {
         const ids = [d.audioId, ...(d.pieces ?? [])]
-        // Somebody brought it back already.
-        if (ids.some((id) => ctx.readTake(d.cellId, id))) return CHANGED
-        // AQU-2492 (review, round 2): a piece the Station saved never comes
-        // back over a stretch another piece of its take plays now; the piece
-        // it replaced goes again in this same step.
-        if (bringsBackDouble(d.cellId, ids, d.stretches, d.replaces)) return CHANGED
+        const held = addRedoGuard(d)
+        if (held) return held
         // Choosing a removed take is how it comes back, playing, as the action
         // left it (a cut take's pieces are chosen one by one).
         for (const id of ids) {
@@ -610,15 +696,17 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
       },
     } as StepHandler<never>,
     "take.remove": {
+      check: (d: TakeRemoveData, which) => {
+        if (which === "redo") return removeRedoGuard(d)
+        // Someone brought it back already: its Undo's work holds.
+        if ([d.audioId, ...(d.pieces ?? [])].every((id) => ctx.readTake(d.cellId, id))) return DONE
+        return removeUndoGuard(d)
+      },
+      together: (d: TakeRemoveData) => (d.replacedBy ? `${d.cellId}\u0000${d.replacedBy}` : null),
       async undo(d: TakeRemoveData) {
-        // Deleted takes are not sent to the browser, so "still deleted" is
-        // "not live". Somebody who brought it back already wins.
         const ids = [d.audioId, ...(d.pieces ?? [])]
-        if (ids.some((id) => ctx.readTake(d.cellId, id))) return CHANGED
-        // AQU-2492 (review, Nov 12): a piece never comes back over a stretch
-        // another piece of its take plays now (the take was joined since).
-        // The take that replaced it in this same step goes with this Undo.
-        if (bringsBackDouble(d.cellId, ids, d.stretches, d.replacedBy)) return CHANGED
+        const held = removeUndoGuard(d)
+        if (held) return held
         // Choosing a deleted take is how it comes back (the projection
         // un-deletes on select) — and only the piece named, so a split take's
         // pieces are chosen one by one. If it was not the one playing, give the
@@ -632,27 +720,21 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
         // this was. The slot is handed back by a take that is live, never by
         // naming a deleted first piece (choosing it would bring it back).
         if (d.wasSelected && playingNow === null) return DONE
-        // Finding 4: nor to the take that replaced it in this step.
-        if (d.wasSelected && d.replacedBy && playingNow === d.replacedBy) return DONE
+        // Finding 4: nor to the take that replaced it in this step, which this
+        // Undo removes too. AQU-2541: unless someone else approved that one, so
+        // it stays: then it keeps the slot, and the old take waits beside it.
+        // (Without this the approved take stopped playing, and a Redo, which
+        // only takes the old one away again, left the line with nothing playing.)
+        const stays = d.replacedBy ? ctx.approvedByOthers?.(d.cellId, d.replacedBy) : null
+        if (d.wasSelected && d.replacedBy && playingNow === d.replacedBy && !stays) return DONE
         const back = playingNow === null ? null : liveOf(d.cellId, playingNow)
         if (playingNow === null || back) await ctx.select(d.cellId, d.slot, back)
         return DONE
       },
       async redo(d: TakeRemoveData) {
+        const held = removeRedoGuard(d)
+        if (held) return held
         const live = [d.audioId, ...(d.pieces ?? [])].filter((id) => ctx.readTake(d.cellId, id))
-        if (live.length === 0) return GONE
-        // AQU-2492 (review, Nov 9): someone else approved it after the Undo
-        // brought it back. Deleting it again would throw their approval away,
-        // the same rule as undoing a new take (gap 25). Finding 8: the
-        // approvals it had when it was deleted came back with it and are not
-        // new (as the cut's Redo); a delete recorded before they were noted
-        // redoes as it did then.
-        if (d.approvedBy) {
-          for (const id of live) {
-            const by = ctx.approvedByOthers?.(d.cellId, id, d.approvedBy[id] ?? [])
-            if (by) return { kind: "skipped", reason: "approved", by }
-          }
-        }
         for (const id of live) await ctx.remove(d.cellId, id)
         return DONE
       },

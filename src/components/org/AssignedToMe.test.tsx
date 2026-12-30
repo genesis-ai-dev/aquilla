@@ -114,6 +114,19 @@ function renderInbox() {
 }
 
 describe("AssignedToMe", () => {
+  it("marks the viewer's own late work Overdue, and not work that is not due or has no date", async () => {
+    const base = { projectId: "pa", projectName: "John", fileId: "f1", fileName: "01-JHN.usfm", scopeKind: "books" as const, targetLang: "", note: null, cellsTotal: 10, cellsDone: 4, createdAt: 200 }
+    mockGetMy.mockResolvedValue([
+      { ...base, assignmentId: "late", scopeLabel: "Late", deadline: "2020-01-01" },
+      { ...base, assignmentId: "far", scopeLabel: "Far", deadline: "2999-01-01" },
+      { ...base, assignmentId: "none", scopeLabel: "Undated", deadline: null },
+    ])
+    renderInbox()
+    expect(await screen.findByTestId("assigned-deadline-late")).toHaveTextContent("Overdue")
+    expect(screen.queryByTestId("assigned-deadline-far")).toBeNull()
+    expect(screen.queryByTestId("assigned-deadline-none")).toBeNull()
+  })
+
   it("shows a loading skeleton while assignments are unresolved", async () => {
     // Every call must stay pending, not just the first: OrgProvider can
     // resolve the active org after mount, which re-runs the fetch effect,
@@ -217,7 +230,7 @@ describe("AssignedToMe", () => {
     expect(screen.getByText("4/10 cells · 40%")).toBeInTheDocument()
     expect(screen.getByText("5/5 cells · 100%")).toBeInTheDocument()
     // Deadline DateTooltip: month + day, year only when it isn't this year.
-    expect(screen.getByText(fmtDeadlineDate("2026-06-30"))).toBeInTheDocument()
+    expect(screen.getByText(fmtDeadlineDate("2026-06-30", undefined, "en"))).toBeInTheDocument()
     expect(mockGetMy).toHaveBeenCalledWith("jwt", 1)
   })
 

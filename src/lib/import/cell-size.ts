@@ -18,6 +18,7 @@
 import { MAX_CELL_TEXT_BYTES, utf8ByteLength } from "../../../shared/import-contract"
 import type { BulkImportCell, TargetCommit } from "../sync/bulk-import"
 import { t } from "../i18n/standalone"
+import { LocalizedError } from "../errors/localized-error"
 
 /** Which side of a cell blew the ceiling — the user-facing message says so,
  *  because a huge source and a huge pre-filled target need different fixes. */
@@ -106,7 +107,7 @@ export function assertImportCellsWithinSizeLimit(
     listed.push(t("importExport.errors.oversizedCellsMore", { count: remaining }))
   }
 
-  throw new Error(t("importExport.errors.oversizedCells", {
+  throw new LocalizedError(t("importExport.errors.oversizedCells", {
     fileName,
     count: oversized.length,
     maxSize: formatKB(MAX_CELL_TEXT_BYTES),

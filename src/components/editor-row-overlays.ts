@@ -68,6 +68,7 @@ export function applyRowOverlays(
         ...(attachment.recordedBy != null ? { recordedBy: attachment.recordedBy } : {}),
         // AQU-1767: see mergeCellsWithAudio — the same list, the same rule.
         ...(attachment.pieceOf ? { pieceOf: attachment.pieceOf } : {}),
+        ...(attachment.cardTs != null ? { cardTs: attachment.cardTs } : {}),
         // AQU-2733 (browser pass, Nov 25): what ASR heard and the AI-cleanup
         // mark, as mergeCellsWithAudio carries them. Without them every row
         // read its transcript as never corrected, so Transcribe again and the
@@ -85,6 +86,8 @@ export function applyRowOverlays(
         ...(attachment.gainDb != null ? { gainDb: attachment.gainDb } : {}),
         ...(attachment.fadeInMs != null ? { fadeInMs: attachment.fadeInMs } : {}),
         ...(attachment.fadeOutMs != null ? { fadeOutMs: attachment.fadeOutMs } : {}),
+        // AQU-2668: and its volume line.
+        ...(attachment.gainPoints?.length ? { gainPoints: attachment.gainPoints } : {}),
         // AQU-2664: the reading and the evened-out target, for the same reason.
         ...(attachment.loudnessLufs != null ? { loudnessLufs: attachment.loudnessLufs } : {}),
         ...(attachment.truePeakDb != null ? { truePeakDb: attachment.truePeakDb } : {}),

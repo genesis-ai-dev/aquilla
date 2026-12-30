@@ -2,6 +2,7 @@
 // callback (no Y.Doc), remains read-only under a remote lock, and surfaces
 // the remote-changed banner.
 
+import { flushPendingEdits } from "@/lib/sync/pending-edits"
 import { describe, it, expect, vi, afterEach } from "vitest"
 import { render, fireEvent, cleanup, act } from "@testing-library/react"
 import {
@@ -172,6 +173,35 @@ describe("TranslatedEditor — plain TipTap commit path", () => {
 
     // Nothing left to flush: the idle timer must not fire a second commit,
     // and neither must unmount.
+    act(() => { vi.advanceTimersByTime(COMMIT_IDLE_MS + 100) })
+    unmount()
+    expect(commits).toHaveLength(1)
+    vi.useRealTimers()
+  })
+
+  // WHY: the desktop quit holds the window open and visible while the offline
+  // store drains, so neither pagehide nor visibilitychange fires; the quit
+  // handshake asks editors to commit through this event instead.
+  it("flushes a pending edit when asked to before a desktop quit", async () => {
+    vi.useFakeTimers()
+    const commits: { value: string; valueHtml: string }[] = []
+    const { container, unmount } = render(
+      <TranslatedEditor
+        cellId="cell-quit"
+        initialPlain="verse text"
+        onCommit={(snap) => { commits.push(snap) }}
+      />,
+    )
+    await act(async () => { await Promise.resolve() })
+    const pm = container.querySelector(".ProseMirror") as HTMLElement
+    act(() => { fireEvent.focus(pm) })
+    const tiptap = (pm as unknown as { editor?: { commands: { insertContent: (c: string) => boolean } } }).editor
+    act(() => { tiptap?.commands.insertContent("!") })
+    expect(commits).toHaveLength(0)
+
+    act(() => { flushPendingEdits() })
+    expect(commits.map((c) => c.value)).toEqual(["!verse text"])
+
     act(() => { vi.advanceTimersByTime(COMMIT_IDLE_MS + 100) })
     unmount()
     expect(commits).toHaveLength(1)

@@ -1,55 +1,20 @@
 import { FRONTIER_BASE } from "./auth";
+import { fetchWithTimeout } from "@/lib/sync/fetch-timeout";
 import { UserError } from "@/lib/errors/user-error";
 import { throwIfElevationRequired } from "./elevation";
 import type { MemberGrantResult } from "./members";
 
 /**
- * Default timeout for org/members fetches. Errors out as
- * "request timed out after Ns" instead of leaving the UI hung on a
- * "Loading…" spinner indefinitely. Long enough to tolerate a CF Worker
- * cold start (typically <1s but occasionally several seconds), short
- * enough that a true network/worker failure surfaces quickly.
+ * Default timeout for org/members fetches: 15 s. Errors out as "request timed
+ * out after Ns" instead of leaving the UI hung on a "Loading…" spinner
+ * indefinitely. Long enough to tolerate a CF Worker cold start, short enough
+ * that a true network/worker failure surfaces quickly.
+ *
+ * AQU-2836: the helper now lives in src/lib/sync/fetch-timeout.ts, with a stall
+ * timeout, a total cap and retries for requests that need them (uploads, long
+ * reads); every existing import keeps working through this re-export.
  */
-const DEFAULT_TIMEOUT_MS = 15_000;
-
-function withTimeout(ms: number = DEFAULT_TIMEOUT_MS): { signal: AbortSignal; cancel: () => void } {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
-  return {
-    signal: controller.signal,
-    cancel: () => clearTimeout(timer),
-  };
-}
-
-/**
- * fetch wrapper that aborts after `ms` and converts the AbortError into a
- * clear "request timed out" error. The plain DOMException("AbortError")
- * is unhelpful in catch blocks; this maps it to something the UI can
- * surface verbatim.
- */
-export async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-  ms: number = DEFAULT_TIMEOUT_MS
-): Promise<Response> {
-  const { signal: timeoutSignal, cancel } = withTimeout(ms);
-  const callerSignal = init.signal;
-  const signal =
-    callerSignal && typeof AbortSignal.any === "function"
-      ? AbortSignal.any([callerSignal, timeoutSignal])
-      : timeoutSignal;
-  try {
-    return await fetch(url, { ...init, signal });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      if (callerSignal?.aborted) throw err;
-      throw new Error(`Request timed out after ${ms / 1000}s — server may be unreachable`);
-    }
-    throw err;
-  } finally {
-    cancel();
-  }
-}
+export { fetchWithTimeout }
 
 export interface OrgRole {
   level: number;
@@ -94,6 +59,9 @@ export interface OrgSummary {
   viaPlatformAdmin?: boolean
   /** The caller's own personal workspace. Pinned first in the org switcher. */
   personal?: boolean
+  /** q307: the org's own image, a path on the identity server (orgImageSrc
+   *  turns it into a URL); null or missing = coloured initials. */
+  imageUrl?: string | null
 }
 
 export async function listMyOrgs(jwt: string): Promise<OrgSummary[]> {
@@ -147,6 +115,38 @@ export async function createOrg(jwt: string, name: string): Promise<OrgSummary> 
 export async function renameOrg(jwt: string, orgId: number, name: string): Promise<void> {
   const res = await fetchWithTimeout(`${FRONTIER_BASE}/api/v2/orgs/${orgId}`, { method: "PATCH", headers: authHeaders(jwt), body: JSON.stringify({ name }) })
   if (!res.ok) throw new UserError(res.status, "", "org")
+}
+
+/** Thrown by uploadOrgImage when the server refuses the file itself (type or size). */
+export class OrgImageRejectedError extends Error {
+  readonly reason: "unsupported_type" | "file_too_large"
+  constructor(reason: "unsupported_type" | "file_too_large") {
+    super(reason)
+    this.name = "OrgImageRejectedError"
+    this.reason = reason
+  }
+}
+
+/** PUT /api/v2/orgs/:orgId/image — Owners and Admins. Returns the new imageUrl. */
+export async function uploadOrgImage(jwt: string, orgId: number, image: Blob, fileName: string): Promise<string> {
+  const form = new FormData()
+  form.set("file", image, fileName)
+  const res = await fetchWithTimeout(
+    `${FRONTIER_BASE}/api/v2/orgs/${orgId}/image`,
+    // No Content-Type: the browser writes the multipart boundary itself.
+    { method: "PUT", headers: { Authorization: `Bearer ${jwt}` }, body: form },
+    60_000,
+  )
+  if (res.status === 415) throw new OrgImageRejectedError("unsupported_type")
+  if (res.status === 413) throw new OrgImageRejectedError("file_too_large")
+  if (!res.ok) throw new UserError(res.status, await res.text().catch(() => ""), "org")
+  return ((await res.json()) as { imageUrl: string }).imageUrl
+}
+
+/** DELETE /api/v2/orgs/:orgId/image — back to the coloured initials. */
+export async function removeOrgImage(jwt: string, orgId: number): Promise<void> {
+  const res = await fetchWithTimeout(`${FRONTIER_BASE}/api/v2/orgs/${orgId}/image`, { method: "DELETE", headers: authHeaders(jwt) })
+  if (!res.ok) throw new UserError(res.status, await res.text().catch(() => ""), "org")
 }
 
 /** 409 from DELETE /api/v2/orgs/:orgId — the org still has project rows. */

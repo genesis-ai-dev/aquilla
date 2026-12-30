@@ -10,9 +10,7 @@
  * `src/lib/` can't call the `useT()` hook, so this module stays pure and
  * returns a `NavTitle` descriptor — either a catalog `key` a component
  * resolves with `t()`, or `raw` text that isn't a translatable UI string (the
- * title-cased last URL segment; a value read verbatim from
- * `ORG_SETTINGS_SECTION_TITLES`, which is its own untranslated English source
- * outside this module's scope). `deriveNavTitle` is a back-compat wrapper
+ * title-cased last URL segment). `deriveNavTitle` is a back-compat wrapper
  * that resolves a `key` against the English base catalog directly — it does
  * NOT localize, it only removes the second, independent copy of these
  * strings this file used to hard-code. It exists because one call site
@@ -71,12 +69,12 @@ export function deriveNavTitleKey(pathname: string): NavTitle {
         if (parts.length === 1) return key("editor.navTitle.organizationSettings")
         if (parts[1] === "knowledge") return key("knowledgeBase.title")
         if (parts[1] === "rules") return key("rules.orgSettings.title")
+        if (parts[1] === "fonts") return key("documentPreview.fonts.title")
         // Retired per-floor slugs (`export`, `roster`, …) alias onto
-        // `/settings/security`. Titles still come from a separate, unkeyed
-        // English source (src/pages/settings/constants.ts).
+        // `/settings/security`.
         const slug = ORG_SETTINGS_SECTION_ALIASES[parts[1]] ?? parts[1]
         const sectionTitle = ORG_SETTINGS_SECTION_TITLES[slug as OrgSettingsSection]
-        return sectionTitle ? raw(sectionTitle) : key("nav.settings")
+        return key(sectionTitle ?? "nav.settings")
       }
       case "members":
         return parts[1] === "matrix" ? key("editor.navTitle.membersMatrix") : key("editor.navTitle.members")

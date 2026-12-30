@@ -71,6 +71,8 @@ type AiCommitPayload = {
   transcription?: string
   ai_suggestion?: true
   ai_draft?: { interventionId?: string }
+  /** AQU-2997: the import that wrote this text validated it as it landed. */
+  validatedOnImport?: true
 }
 
 function mapEventsToEntries(
@@ -104,7 +106,10 @@ function mapEventsToEntries(
         source: payload?.ai_suggestion ? "llm" : "human",
         ...(interventionId ? { interventionId } : {}),
         author: e.author,
-        validated: false,
+        // AQU-2997: an import's commit carries its own validation, so there is
+        // no `cell.validate` to find. A later unvalidate still clears it below.
+        validated: payload?.validatedOnImport === true,
+        ...(payload?.validatedOnImport === true ? { validatedOnImport: true } : {}),
         eventId: e.id,
         // `onChain === null` means we couldn't compute (no head id passed) —
         // treat everything as on-chain rather than risk false stale flags.
@@ -117,7 +122,10 @@ function mapEventsToEntries(
       if (!targetId) continue
       const idx = indexByCommitId.get(targetId)
       if (idx === undefined) continue
-      entries[idx] = { ...entries[idx], validated: e.kind === "cell.validate" }
+      const { validatedOnImport: _fromImport, ...entry } = entries[idx]
+      // A person's later decision replaces the import's, so the entry stops
+      // saying the import made it.
+      entries[idx] = { ...entry, validated: e.kind === "cell.validate" }
     }
   }
   return entries

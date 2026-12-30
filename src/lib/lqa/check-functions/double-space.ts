@@ -22,6 +22,24 @@ function findAll(text: string): { start: number; end: number; matchedText: strin
   return out
 }
 
+/**
+ * An IDML forced line break is stored as a trailing `\n` on the translation
+ * and omitted from the source plain text. That newline is the break, not
+ * extra whitespace the translator typed.
+ *
+ * So is one with no break in the markup at all: a repetition fill copied it
+ * from a paragraph that had one, and the repair took the break back out of the
+ * HTML without editing the translation. A newline the translator did type is a
+ * `<br>` in the markup and is still reported.
+ */
+export function withoutIdmlBreakNewlines(text: string, html: string | undefined): string {
+  if (!html || !text.endsWith("\n")) return text
+  const breakIsProtected = html.includes('data-idml-token-kind="br"')
+  const breakIsGone = html.includes('data-idml-protected="slot"') && !/<br\b/i.test(html)
+  if (!breakIsProtected && !breakIsGone) return text
+  return text.replace(/\n+$/g, "")
+}
+
 export function runCheck(source: string, target: string): InfractionSpan[] | null {
   const targetHits = findAll(target)
   if (targetHits.length === 0) return null

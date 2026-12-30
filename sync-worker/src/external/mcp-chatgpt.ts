@@ -21,12 +21,17 @@ function validObject(value: unknown, schema: ObjectSchema): value is Record<stri
     (schema.required ?? []).every(k => k in value)
 }
 
-/** The engine normalizes HideCell/ShowCell into visibility events. These are
- * the same reviewed operations, not permission to commit arbitrary events. */
+/** What prepare_set_terms stages: adds and edits, never deletions (AQU-2968). */
+const TERM_LIST_EVENTS: ReadonlySet<string> = new Set(['term.create', 'term.update'])
+
+/** The engine normalizes HideCell/ShowCell into visibility events, and
+ * prepare_set_terms compiles to term events. These are the same reviewed
+ * operations, not permission to commit arbitrary events. */
 function isReviewedCommand(command: Command): boolean {
   if (CHATGPT_COMMAND_KINDS.has(command.kind)) return true
   return command.kind === 'EmitEvents' && command.events.length > 0 &&
-    command.events.every(event => event.kind === 'source.cell.visibility.set')
+    (command.events.every(event => event.kind === 'source.cell.visibility.set') ||
+      command.events.every(event => TERM_LIST_EVENTS.has(event.kind)))
 }
 
 export async function callChatGptTool(

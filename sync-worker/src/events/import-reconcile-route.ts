@@ -42,6 +42,8 @@ import { fullProgressRecomputeStmts } from './progress-projection'
 import { buildForkClone, targetEventKey, type ForkTargetRow, type ForkValidatorRow } from './import-reconcile-fork'
 import { buildReviewEvents } from './import-reconcile-review'
 import { ROLE } from './role-policy'
+import { liveWriteGrantRefusal } from './membership'
+import { buildImportValidationStmts, importValidationAllowed, VALIDATED_ON_IMPORT_KEY } from './import-validation'
 import type { EventPayloads } from './types'
 import { MAX_IMPORT_REQUEST_BODY_BYTES } from '../../../shared/import-contract'
 import { readTextBodyWithLimit } from '../../../shared/http-body-limit'
@@ -106,6 +108,8 @@ interface ReconcileBody {
   file: ReconcileFileMeta
   cells: ReconcileImportCell[]
   targets?: ReconcileTarget[]
+  /** AQU-2997: validate `targets` as they land, when the importer may validate here. */
+  validateTargets?: boolean
   artifactId?: string
   rawSourceFormat?: string
   clientTs?: number
@@ -881,6 +885,9 @@ export async function handleImportReconcileRequest(
   // body names.
   const scope = verifyDocScope(auth.claims, { projectId: body.projectId, fileId: body.fileId })
   if (!scope.ok) return withCors(new Response(scope.reason, { status: scope.status }), request)
+  // [Pen test 2026-12-29] Still a member NOW, not only at mint time.
+  const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, auth.claims, ROLE.PROJECT_LEAD)
+  if (revoked) return withCors(new Response(revoked, { status: 403 }), request)
 
   if (body.cells.length > MAX_RECONCILE_CELLS) {
     return withCors(new Response(`re-import exceeds ${MAX_RECONCILE_CELLS} cells`, { status: 413 }), request)
@@ -1195,6 +1202,12 @@ export async function handleImportReconcileRequest(
   ).bind(body.projectId, body.fileId).all<{ cell_id: string; target_lang: string }>()
   const existingTargets = new Set(existingTargetRows.results.map((row) => `${row.cell_id}\0${row.target_lang}`))
   const targetEvents: PersistedEvent<'target.cell.commit'>[] = []
+  // AQU-2997: settled once, before any event is built, so a refused flag is never stored.
+  const validateTargets =
+    !review &&
+    body.validateTargets === true &&
+    (body.targets?.length ?? 0) > 0 &&
+    (await importValidationAllowed(db, body.projectId, auth.claims.role, author))
   if (!review) {
   for (const target of body.targets ?? []) {
     if (!target.id || !target.cellId || typeof target.value !== 'string') {
@@ -1221,6 +1234,7 @@ export async function handleImportReconcileRequest(
         value: target.value,
         sourceEventId,
         ...(targetLang ? { targetLang } : {}),
+        ...(validateTargets ? { [VALIDATED_ON_IMPORT_KEY]: true as const } : {}),
       },
       clientTs,
       serverTs: serverTs++,
@@ -1348,6 +1362,9 @@ export async function handleImportReconcileRequest(
       isVirtualDestination,
     ))
   }
+  // AQU-2997: validate the translations this re-import just placed. Only a
+  // target that landed is its cell's head, so a gated-out row gets nothing.
+  statements.push(...buildImportValidationStmts(db, targetEvents))
   // AQU-2459 Phase B: if reviewEvents touch virtual source cells that were not
   // just upserted by sourceEvents (e.g. `source.cell.delete` or
   // `source.cell.metadata.patch` on an unchanged cell), seed their sparse

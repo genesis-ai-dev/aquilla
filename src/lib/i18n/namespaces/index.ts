@@ -59,6 +59,7 @@ import { recordingsUpload } from "./recordingsUpload"
 import { paratextBridge } from "./paratextBridge"
 import { bibleDocument } from "./bibleDocument"
 import { documentPreview } from "./documentPreview"
+import { parallels } from "./parallels"
 
 export const NAMESPACES = [
   common,
@@ -104,4 +105,5 @@ export const NAMESPACES = [
   paratextBridge,
   bibleDocument,
   documentPreview,
+  parallels,
 ] as const

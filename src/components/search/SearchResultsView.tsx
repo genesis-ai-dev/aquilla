@@ -9,7 +9,7 @@
  * jumpToCellId (same mechanism as comments/anchor scrolling).
  */
 
-import { useMemo } from "react"
+import { useMemo, type ReactNode } from "react"
 import { X, FileText, ChevronRight, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/page"
@@ -66,6 +66,25 @@ function highlightSnippet(text: string, query: string): React.ReactNode {
       </mark>
       {text.slice(best.start + best.len)}
     </>
+  )
+}
+
+/**
+ * AQU-2341 (review, Nov 9): what the expanded results are drawn over. The
+ * view underneath stays mounted, so while it is covered nothing in it may take
+ * the focus or a click: Tab used to walk on from the last result into the
+ * hidden view's buttons, where Enter pressed them unseen.
+ *
+ * `contents` gives this no box of its own: the view is laid out and stacked
+ * exactly as it was without it. Keys heard on the window (the timeline's
+ * Space, B and S, the layout's shortcuts) do not pass through here, so those
+ * listeners are told separately that they are covered.
+ */
+export function UnderSearchResults({ covered, children }: { covered: boolean; children: ReactNode }) {
+  return (
+    <div className="contents" inert={covered || undefined}>
+      {children}
+    </div>
   )
 }
 
@@ -175,8 +194,8 @@ function FileSection({
     <div className="mb-1">
       {/* File header */}
       <div className="flex items-center gap-1.5 px-4 py-1 text-xs font-medium text-muted-foreground sticky top-0 bg-background/95 backdrop-blur-sm border-b border-border/50">
-        <ChevronRight className="h-3 w-3 shrink-0" />
-        <span className="truncate">{group.fileName}</span>
+        <ChevronRight className="h-3 w-3 shrink-0 rtl:-scale-x-100" />
+        <span dir="auto" className="truncate">{group.fileName}</span>
         <span className="ms-auto shrink-0 text-[10px] font-normal">
           {group.results.length}
         </span>
@@ -218,11 +237,11 @@ function ResultRow({
       {result.context && (
         <span className="text-[10px] text-muted-foreground truncate">{result.context}</span>
       )}
-      <span className="text-xs truncate group-hover:text-foreground">
+      <span dir="auto" className="text-xs truncate group-hover:text-foreground">
         {highlightSnippet(displayText, query)}
       </span>
       {result.paired && (
-        <span className="text-[10px] text-muted-foreground/70 truncate italic">
+        <span dir="auto" className="text-[10px] text-muted-foreground/70 truncate italic">
           <MarkedSnippet text={result.paired} />
         </span>
       )}

@@ -17,6 +17,7 @@
 import { useId, useState } from "react"
 import { ArrowLeft, FileAudio, FileVideo, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { isTouchDevice } from "@/lib/audio/decode-budget"
 import {
   Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog"
@@ -24,6 +25,7 @@ import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { fmtCueClock } from "@/components/timeline/format"
 import { captionFileLimitLabel } from "@/lib/import/caption-file-limit"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { formatMB } from "@/lib/i18n/format"
 import { roleNameKey } from "@/lib/frontier/roles"
 import type { TranscribeBlock } from "@/lib/audio/transcribe-access"
 import type { TranscriptionCost } from "@/lib/audio/transcription-cost"
@@ -38,6 +40,10 @@ export interface RecordingChoiceFile {
    *  inside it (embedded-subtitle-sources.ts). It lands here as if it had
    *  none, so this step says it was not checked. */
   captionsNotRead?: boolean
+  /** AQU-2837: a film too long to transcribe on import on this device
+   *  (decode-budget.ts `fitsTranscribeOnImport`). Import and transcribe… is
+   *  refused, with the reason behind its (i). */
+  tooLongToTranscribe?: boolean
 }
 
 type T = ReturnType<typeof useT>
@@ -55,11 +61,6 @@ export function transcribeBlockReason(t: T, block: TranscribeBlock, after?: stri
       ? t("audio.transcribeBlock.timingLocked", { role: role(block.floor) })
       : t(block.kind === "creditsToday" ? "audio.transcribeBlock.creditsToday" : "audio.transcribeBlock.creditsWeek")
   return after ? `${reason} ${after}` : reason
-}
-
-function formatSize(bytes: number, locale: string): string {
-  const mb = bytes / (1024 * 1024)
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: mb < 10 ? 1 : 1, minimumFractionDigits: 1 }).format(mb)} MB`
 }
 
 export function RecordingImportChoiceDialog({
@@ -85,6 +86,16 @@ export function RecordingImportChoiceDialog({
   const name = files[0]?.name ?? ""
   const total = files.reduce((sum, f) => sum + (f.durationMs ?? 0), 0)
   const unchecked = files.filter((f) => f.captionsNotRead)
+  // AQU-2837: why Import and transcribe… can't be picked: this person's
+  // block first, else a film too long to transcribe on import here.
+  const tooLong = files.some((f) => f.tooLongToTranscribe)
+  const refusal = block
+    ? transcribeBlockReason(t, block, t("importExport.recordingChoice.later"))
+    : tooLong
+      // q237: on a phone or iPad, Split into lines hits the same memory limit,
+      // so the advice sends the person to a computer.
+      ? t(isTouchDevice() ? "importExport.recordingChoice.filmTooLongTouch" : "importExport.recordingChoice.filmTooLong")
+      : null
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onCancel() }}>
@@ -106,7 +117,7 @@ export function RecordingImportChoiceDialog({
                       <li key={`${f.name}-${i}`} className="flex items-center gap-2 border-b border-border px-2 py-1.5 last:border-b-0">
                         <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                         <span className="min-w-0 flex-1 truncate text-sm">{f.name}</span>
-                        <span className="text-xs text-muted-foreground">{formatSize(f.sizeBytes, locale)}</span>
+                        <span className="text-xs text-muted-foreground">{formatMB(f.sizeBytes, locale)}</span>
                         <span className="w-16 text-end font-mono text-xs tabular-nums text-muted-foreground">
                           {f.durationMs !== undefined ? fmtCueClock(f.durationMs / 1000) : "–"}
                         </span>
@@ -137,19 +148,19 @@ export function RecordingImportChoiceDialog({
                   {t("importExport.recordingChoice.import")}
                 </Button>
                 <span className="inline-flex items-center gap-0.5">
-                  <Button variant="outline" disabled={busy || block !== null} onClick={() => setStep("cost")}
+                  <Button variant="outline" disabled={busy || refusal !== null} onClick={() => setStep("cost")}
                     data-testid="recording-import-transcribe">
                     <Sparkles data-icon="inline-start" />
                     {t("importExport.recordingChoice.importTranscribe")}
                   </Button>
-                  {block && <InfoToggle open={whyOpen} onToggle={toggleWhy} controls={whyId}
+                  {refusal && <InfoToggle open={whyOpen} onToggle={toggleWhy} controls={whyId}
                     label={t("importExport.recordingChoice.whyNot")} testId="recording-import-why" />}
                 </span>
               </div>
-              {block && (
+              {refusal && (
                 <div className="flex justify-end">
                   <InfoReveal open={whyOpen} id={whyId} className="max-w-[420px] text-xs text-muted-foreground">
-                    {transcribeBlockReason(t, block, t("importExport.recordingChoice.later"))}
+                    {refusal}
                   </InfoReveal>
                 </div>
               )}
@@ -161,7 +172,7 @@ export function RecordingImportChoiceDialog({
               <DialogTitle className="flex min-w-0 items-center gap-2">
                 <Button variant="ghost" size="icon-sm" className="-ms-2" aria-label={t("common.back")}
                   onClick={() => setStep("choose")} disabled={busy}>
-                  <ArrowLeft />
+                  <ArrowLeft className="rtl:-scale-x-100" />
                 </Button>
                 <span className="min-w-0 truncate">{many
                   ? t("importExport.recordingChoice.costTitleMany", { count: files.length })

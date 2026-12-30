@@ -7,12 +7,11 @@ import {
   portfolioCountsByLanguage,
   portfolioDeliversText,
   portfolioMeasure,
-  portfolioTextMeasure,
+  portfolioText,
   progressPct,
   startedPct,
   projectNeedsPortfolioAttention,
   summarizePortfolioProjects,
-  textValidatedPct,
   translatedPct,
   validatedPct,
   type PortfolioMetricsProject,
@@ -208,7 +207,7 @@ describe("measuring a project by what its languages deliver", () => {
     expect(translatedPct(p)).toBe(22 / 45)
   })
 
-  it("measures the Progress card's text tiles over the text languages only, so Validated shares Translated's denominator", () => {
+  it("counts the Progress card's text tiles over the text languages only, and by their text alone", () => {
     const p = project({
       totalCells: 90, filledCells: 30, validatedCells: 20,
       lanes: [
@@ -219,8 +218,7 @@ describe("measuring a project by what its languages deliver", () => {
     // The seeded walk project: French 30 translated and 20 validated beside a
     // Swahili Audio language with 6 approved. Validated reads 20 of 45, not
     // 26 of 90.
-    expect(portfolioTextMeasure(p)).toEqual({ total: 45, started: 30, done: 20, headline: 30 })
-    expect(textValidatedPct(p)).toBe(20 / 45)
+    expect(portfolioText(p)).toEqual({ total: 45, filled: 30, validated: 20 })
     expect(translatedPct(p)).toBe(30 / 45)
     const both = project({
       totalCells: 20, filledCells: 9, validatedCells: 7,
@@ -229,9 +227,10 @@ describe("measuring a project by what its languages deliver", () => {
         lane({ delivers: "audio", totalCells: 10, audioTotalCells: 10, audioCells: 10, validatedAudioCells: 10 }),
       ],
     })
-    expect(portfolioTextMeasure(both)).toEqual({ total: 10, started: 9, done: 4, headline: 4 })
+    // 7 lines' text is validated; only 4 of them have their recording validated too.
+    expect(portfolioText(both)).toEqual({ total: 10, filled: 9, validated: 7 })
     const textOnly = project({ totalCells: 100, filledCells: 60, validatedCells: 30, lanes: [lane({ delivers: null })] })
-    expect(portfolioTextMeasure(textOnly)).toEqual({ total: 100, started: 60, done: 30, headline: 60 })
+    expect(portfolioText(textOnly)).toEqual({ total: 100, filled: 60, validated: 30 })
   })
 
   it("keeps an audio-only project out of the translated mean, not at 0", () => {
@@ -240,5 +239,30 @@ describe("measuring a project by what its languages deliver", () => {
     const summary = summarizePortfolioProjects([text, audio], NOW)
     expect(summary.avgTranslatedPct).toBe(0.5)
     expect(summary.avgValidatedPct).toBe(0.5)
+  })
+})
+
+describe("a language counted file by file (question 276)", () => {
+  const text = { total: 10, filled: 6, validated: 4, audioTotal: 10, recorded: 0, audioApproved: 0, bothApproved: 0 }
+  const audio = { total: 8, filled: 0, validated: 0, audioTotal: 8, recorded: 5, audioApproved: 3, bothApproved: 0 }
+
+  it("is null while every file counts as its language does", async () => {
+    const { laneCountedByFile } = await import("./portfolio-metrics")
+    expect(laneCountedByFile("text", [{ own: null, tallies: text }, { own: "text", tallies: text }])).toBeNull()
+  })
+
+  it("counts each file by its own Delivers, and the text tiles over the text files only", async () => {
+    const { laneCountedByFile } = await import("./portfolio-metrics")
+    const byFile = laneCountedByFile("text", [{ own: null, tallies: text }, { own: "audio", tallies: audio }])!
+    expect(byFile.measure).toEqual({ total: 18, started: 11, done: 7, headline: 9 })
+    expect(byFile.text).toEqual({ total: 10, filled: 6, validated: 4 })
+    const p = project({
+      totalCells: 18, filledCells: 6, validatedCells: 4,
+      lanes: [{ lastEditAt: NOW, role: "target", delivers: "text", totalCells: 18, filledCells: 6, validatedCells: 4, byFile }],
+    })
+    expect(portfolioCountsByLanguage(p)).toBe(true)
+    expect(validatedPct(p)).toBeCloseTo(7 / 18)
+    expect(translatedPct(p)).toBeCloseTo(6 / 10)
+    expect(portfolioDeliversText(p)).toBe(true)
   })
 })

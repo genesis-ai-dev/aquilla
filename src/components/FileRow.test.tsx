@@ -135,7 +135,7 @@ describe("FileRow — AQU-341 truncation consistency", () => {
       progress: { translated: 0, validated: 0, total: 10, recorded: 5, audioValidated: 5 },
     })
     const slot = container.querySelector('[data-testid="file-row-progress-slot"]')!
-    expect(slot).toHaveAttribute("aria-label", "50% recorded, 50% audio validated")
+    expect(slot).toHaveAttribute("aria-label", "50% recorded, 50% of audio validated")
     const bars = slot.querySelectorAll('[data-slot="progress-split-bar"]')
     expect(bars).toHaveLength(1)
     expect([...bars[0].querySelectorAll<HTMLElement>("[data-progress-tone]")]
@@ -152,7 +152,7 @@ describe("FileRow — AQU-341 truncation consistency", () => {
     const slot = container.querySelector('[data-testid="file-row-progress-slot"]')!
     expect(slot).toHaveAttribute(
       "aria-label",
-      "80% translated, 50% validated, 40% recorded, 10% audio validated",
+      "80% translated, 50% of text validated, 40% recorded, 10% of audio validated",
     )
     const bars = slot.querySelectorAll('[data-slot="progress-split-bar"]')
     expect(bars).toHaveLength(2)
@@ -287,7 +287,7 @@ describe("FileRow progress in a language that counts its recordings", () => {
   it("Audio: the bar says recorded and approved, never translated", () => {
     const { getByTestId } = renderRow({ progress: { total: 45, translated: 10, validated: 6, delivers: "audio" } })
     const label = getByTestId("file-row-progress-slot").getAttribute("aria-label") ?? ""
-    expect(label).toMatch(/^\d+% recorded, \d+% audio validated$/)
+    expect(label).toMatch(/^\d+% recorded, \d+% of audio validated$/)
     expect(label).not.toMatch(/translated/)
   })
 
@@ -311,7 +311,7 @@ describe("FileRow progress in a language that counts its recordings", () => {
     // The same file, nobody having chosen: text and audio figures as they are.
     const unchosen = renderRow({ progress: { total: 10, translated: 6, validated: 4, recorded: 5, audioValidated: 3 } })
     const unchosenSlot = unchosen.getAllByTestId("file-row-progress-slot")[1]
-    expect(chosenSlot.getAttribute("aria-label")).toBe("60% translated, 40% validated, 50% recorded, 30% audio validated")
+    expect(chosenSlot.getAttribute("aria-label")).toBe("60% translated, 40% of text validated, 50% recorded, 30% of audio validated")
     expect(chosenSlot.getAttribute("aria-label")).toBe(unchosenSlot.getAttribute("aria-label"))
     expect(chosenSlot.innerHTML).toBe(unchosenSlot.innerHTML)
     expect(chosenSlot.getAttribute("title")).toBeNull()
@@ -325,7 +325,7 @@ describe("FileRow progress in a language that counts its recordings", () => {
       },
     })
     expect(getByTestId("file-row-progress-slot").getAttribute("aria-label"))
-      .toBe("60% translated, 40% validated, 0% recorded, 0% audio validated")
+      .toBe("60% translated, 40% of text validated, 0% recorded, 0% of audio validated")
   })
 
   it("Text: exactly as before", () => {
@@ -354,5 +354,18 @@ describe("FileRow — hover only names", () => {
     const sparkle = screen.getByRole("button", { name: "Apply rename suggestion" })
     await expectTooltip(sparkle, "Apply rename suggestion")
     expect(screen.getByRole("tooltip").textContent).not.toContain("cleaner name")
+  })
+
+  it("renders a subtle link indicator when a file is linked from organization files", () => {
+    const { container } = renderRow({
+      file: makeFile({
+        name: "Key-Terms.md",
+        orgFileLink: { orgId: 1, nodeId: "org-node-1", versionNumber: 1 },
+      }),
+    })
+    expect(container.querySelector('[data-org-linked="true"]')).not.toBeNull()
+    expect(
+      screen.getByLabelText("Linked from organization files"),
+    ).toBeInTheDocument()
   })
 })

@@ -62,8 +62,8 @@ export function VideoPaneControls({
             onValueChange={onPlacementChange}
             aria-label={t("editor.timeline.subtitlePosition")}
             options={[
-              { label: "On video", value: "picture" },
-              { label: "In bar", value: "bar" },
+              { label: t("editor.timeline.captionsOnVideo"), value: "picture" },
+              { label: t("editor.timeline.captionsInBar"), value: "bar" },
             ]}
             listClassName={OVERLAY_TABS_CLASS}
           />
@@ -79,10 +79,10 @@ export function VideoPaneControls({
           onValueChange={onModeChange}
           aria-label={t("editor.timeline.subtitleText")}
           options={[
-            { label: "Target", value: "target" },
-            { label: "Source", value: "source" },
-            { label: "Both", value: "both" },
-            { label: "Off", value: "off" },
+            { label: t("editor.column.target"), value: "target" },
+            { label: t("editor.column.source"), value: "source" },
+            { label: t("search.side.both"), value: "both" },
+            { label: t("editor.view.lowMemoryOff"), value: "off" },
           ]}
           listClassName={OVERLAY_TABS_CLASS}
         />

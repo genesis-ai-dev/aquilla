@@ -16,6 +16,7 @@
 import { useState, type FormEvent, type ReactNode } from "react"
 import { ExternalLink } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { formatNumber } from "@/lib/i18n/format"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -142,7 +143,7 @@ function ConnectedLine({
     title = account.tier ? account.tier.charAt(0).toUpperCase() + account.tier.slice(1) : undefined
     body = (
       <span className={cn("tabular-nums", low && "text-destructive")}>
-        {t("audio.elevenLabs.charactersLeft", { left: new Intl.NumberFormat(locale).format(left) })}
+        {t("audio.elevenLabs.charactersLeft", { left: formatNumber(left, locale) })}
       </span>
     )
   } else if (state.status === "error") {

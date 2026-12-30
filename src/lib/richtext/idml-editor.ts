@@ -13,6 +13,7 @@ import {
   idmlParagraphStyleFromMetadata,
   idmlStyleCatalogFromMetadata,
 } from "@/lib/idml/style-catalog"
+import { repairInvalidIdmlTargetHtml } from "@/lib/idml/repair-invalid-target"
 import { sanitizeIdmlEditorHtml } from "@/lib/richtext/editor-content"
 import { decorateIdmlStyleElement, syncIdmlStyleSegmentEmpty } from "@/lib/richtext/idml-style-display"
 import { t } from "@/lib/i18n/standalone"
@@ -529,18 +530,18 @@ export function hasIdmlCellMetadata(
 }
 
 function diagnosticMessage(diagnostic: IdmlDiagnostic | undefined): string {
-  if (!diagnostic) return "The IDML formatting anchors are invalid."
+  if (!diagnostic) return t("editor.idml.anchorsInvalid")
   switch (diagnostic.code) {
     case "ANCHOR_MISSING":
-      return "This edit would remove protected InDesign formatting. Undo the change or re-import the IDML."
+      return t("editor.idml.anchorMissing")
     case "ANCHOR_DUPLICATED":
-      return "This edit would duplicate protected InDesign formatting. Paste text inside an existing formatting slot."
+      return t("editor.idml.anchorDuplicated")
     case "ANCHOR_REORDERED":
-      return "Protected InDesign formatting cannot be reordered."
+      return t("editor.idml.anchorReordered")
     case "UNSUPPORTED_SCHEMA_VERSION":
-      return "This IDML cell uses a newer metadata version. Update Aquilla before editing it."
+      return t("editor.idml.newerMetadata")
     default:
-      return diagnostic.message || "The IDML formatting anchors are invalid."
+      return diagnostic.message || t("editor.idml.anchorsInvalid")
   }
 }
 
@@ -562,8 +563,8 @@ export function resolveIdmlEditorConfiguration(
     return {
       kind: "error",
       error: typeof raw.version === "number" && raw.version > 2
-        ? "This IDML cell uses a newer metadata version. Update Aquilla before editing it."
-        : "This IDML cell has unsupported formatting metadata and must be re-imported.",
+        ? t("editor.idml.newerMetadata")
+        : t("editor.idml.unsupportedMetadata"),
     }
   }
   if (!sourceHtml) {
@@ -605,9 +606,11 @@ function emptyEditableSlots(sourceHtml: string, metadata: IdmlFormatMetadataV2):
 }
 
 /**
- * Hydrates only already-valid canonical target HTML. A genuinely untranslated
- * cell receives an empty copy of its source slots. Plain-only translated data
- * is never redistributed across formatting slots.
+ * Hydrates canonical target HTML. A genuinely untranslated cell receives an
+ * empty copy of its source slots. Plain-only translated data is never
+ * redistributed across formatting slots. A target whose slots still hold the
+ * translation but whose protected tokens belong to another paragraph is
+ * restitched onto this cell's source shell so the editor can open it.
  */
 export function prepareIdmlEditorContent(
   configuration: IdmlEditorConfiguration,
@@ -636,6 +639,14 @@ export function prepareIdmlEditorContent(
 
   const result = validateIdmlTranslation(context.sourceHtml, candidate, context.metadata)
   if (!result.valid) {
+    const repaired = repairInvalidIdmlTargetHtml({
+      id: "editor",
+      originalHtml: context.sourceHtml,
+      translatedHtml: candidate,
+      translated: targetPlain,
+      metadata: { idml: context.metadata },
+    })
+    if (repaired) return { html: repaired.valueHtml, error: null }
     return {
       html: emptyEditableSlots(safeSource, context.metadata),
       error: diagnosticMessage(result.diagnostics[0]),

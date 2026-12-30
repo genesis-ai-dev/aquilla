@@ -37,6 +37,7 @@ import {
   planLivingMemoryWrite,
   rowsToLivingMemoryEntries,
 } from "./living-memory-entries"
+import { SETTINGS_WRITE_GUARD, SETTINGS_WRITE_MARK, newSettingsWriteMark } from "./settings-write-guard"
 import { TTS_SETTINGS_KEY } from "./tts-ops"
 import {
   isUndefinedTableError,
@@ -261,19 +262,6 @@ function validationThreshold(settings: Record<string, unknown>): number {
 }
 
 /**
- * "The settings row written earlier in this batch is still the stored one."
- * Binds (projectId, newVersion, newSettingsJson). Every statement batched
- * alongside a settings write carries it, so a write that lost its version
- * race changes nothing but the row it failed to update. AQU-2719 gave it a
- * name so the projection statements and the living-memory rows cannot drift
- * into two different guards.
- */
-const SETTINGS_ROW_GUARD = `EXISTS (
-    SELECT 1 FROM project_settings
-     WHERE project_id = ? AND version = ? AND settings = ?
-  )`
-
-/**
  * The settings object to STORE, with the living-memory key set to what the
  * plan says the blob should keep (or removed when the rows carry it all).
  * Never mutates the caller's object: `normalizedSettings` stays the value the
@@ -293,13 +281,12 @@ function validationProjectionStmts(
   db: AquillaDb,
   projectId: string,
   threshold: number,
-  newVersion: number,
-  newSettingsJson: string,
+  mark: string,
 ) {
-  // Both statements are guarded by the settings row written earlier in the
-  // same batch. If the optimistic UPDATE matched zero rows, these are no-ops;
-  // the caller then returns 409 without any projection changes.
-  const guard = SETTINGS_ROW_GUARD
+  // Both statements are guarded by the settings write earlier in the same
+  // batch. If the optimistic UPDATE matched zero rows, these are no-ops; the
+  // caller then returns 409 without any projection changes.
+  const guard = SETTINGS_WRITE_GUARD
   return [
     db.prepare(
       // AQU-538: validations are per target-language lane, so each target
@@ -315,7 +302,7 @@ function validationProjectionStmts(
                AND v.event_id = c.event_id
           ) >= ? THEN 1 ELSE 0 END
         WHERE c.project_id = ? AND c.side = 'target' AND ${guard}`,
-    ).bind(threshold, projectId, projectId, newVersion, newSettingsJson),
+    ).bind(threshold, projectId, mark),
     db.prepare(
       `UPDATE files f
           SET approved_count = (
@@ -326,7 +313,7 @@ function validationProjectionStmts(
                AND c.validated = 1
           )
         WHERE f.project_id = ? AND ${guard}`,
-    ).bind(projectId, projectId, newVersion, newSettingsJson),
+    ).bind(projectId, mark),
   ]
 }
 
@@ -667,6 +654,7 @@ export async function updateProjectSettingsShared(
     && (livingMemoryChanged || !(await livingMemoryRowsExist(db, input.projectId)))
   const newSettingsJson = JSON.stringify(storedSettings)
   const newVersion = current.version + 1
+  const mark = newSettingsWriteMark()
   // AQU-1771: compare EFFECTIVE thresholds. A project that clears its own
   // value falls back to the org's default, which re-projects `cells.validated`
   // exactly as typing that number in would.
@@ -675,7 +663,7 @@ export async function updateProjectSettingsShared(
   const newThreshold = effectiveThreshold(normalizedSettings.validationCount, orgDefaults.validationCount)
   const thresholdChanged = oldThreshold !== newThreshold
   // AQU-2719: the entry rows ride in the SAME batch as the settings row and
-  // carry the same "the row I wrote is still stored" guard, so a lost version
+  // carry the "this save wrote the settings row" guard, so a lost version
   // race leaves them untouched — the rows can never describe a blob that was
   // never stored.
   const livingMemoryStmts = !rewriteLivingMemoryRows || livingMemory.kind !== "project"
@@ -684,8 +672,8 @@ export async function updateProjectSettingsShared(
         db,
         input.projectId,
         livingMemory.entries,
-        SETTINGS_ROW_GUARD,
-        [input.projectId, newVersion, newSettingsJson],
+        SETTINGS_WRITE_GUARD,
+        [mark],
       )
   // AQU-2940: and so do the voice rows, for the same reason.
   const ttsStmts = ttsPlan.kind !== "rows"
@@ -694,8 +682,8 @@ export async function updateProjectSettingsShared(
         db,
         input.projectId,
         ttsPlan.changes,
-        SETTINGS_ROW_GUARD,
-        [input.projectId, newVersion, newSettingsJson],
+        SETTINGS_WRITE_GUARD,
+        [mark],
       )
   // AQU-2223: a settings write never creates a lane. Lanes are made by the
   // lane routes and by project create / import / migrate, from the languages
@@ -709,12 +697,13 @@ export async function updateProjectSettingsShared(
         db.prepare(
           `INSERT INTO project_settings
              (project_id, settings, version, updated_by)
-           VALUES (?, ?, ?, ?)`,
-        ).bind(input.projectId, newSettingsJson, newVersion, input.updatedBy),
+           VALUES (?, ?, ?, ?)
+           RETURNING ${SETTINGS_WRITE_MARK}`,
+        ).bind(input.projectId, newSettingsJson, newVersion, input.updatedBy, mark),
       ]
       if (thresholdChanged) {
         stmts.push(...validationProjectionStmts(
-          db, input.projectId, newThreshold, newVersion, newSettingsJson,
+          db, input.projectId, newThreshold, mark,
         ))
       }
       stmts.push(...livingMemoryStmts)
@@ -741,12 +730,12 @@ export async function updateProjectSettingsShared(
                 updated_at = CURRENT_TIMESTAMP,
                 updated_by = ?
           WHERE project_id = ? AND version = ?
-          RETURNING version`,
-      ).bind(newSettingsJson, input.updatedBy, input.projectId, input.ifMatchVersion),
+          RETURNING version, ${SETTINGS_WRITE_MARK}`,
+      ).bind(newSettingsJson, input.updatedBy, input.projectId, input.ifMatchVersion, mark),
     ]
     if (thresholdChanged) {
       stmts.push(...validationProjectionStmts(
-        db, input.projectId, newThreshold, newVersion, newSettingsJson,
+        db, input.projectId, newThreshold, mark,
       ))
     }
     stmts.push(...livingMemoryStmts)

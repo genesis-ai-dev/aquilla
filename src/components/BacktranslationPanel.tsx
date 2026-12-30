@@ -30,7 +30,10 @@ import { InfoNote } from "@/components/ui/info-note"
 import { cn } from "@/lib/utils"
 import { useT } from "@/lib/i18n/I18nProvider"
 import type { CellData } from "@/hooks/useCells"
+import { FastBtReview } from "@/components/FastBtReview"
+import { FastBtInterlinear } from "@/components/FastBtInterlinear"
 import { InterlinearAlignmentPanel } from "@/components/InterlinearAlignmentPanel"
+import type { FastBtReading } from "@/lib/completion/fastbt"
 import {
   readingsDisagree, replacesHandCorrectedReading, sameTargetText, type BacktranslationActionSource,
 } from "@/lib/completion/bt-record"
@@ -45,6 +48,9 @@ export interface BacktranslationPanelProps {
   isBacktranslating?: boolean
   backtranslationError?: string
   statisticalGloss: string
+  fastBt?: FastBtReading
+  glossLoading?: boolean
+  glossError?: boolean
   /** AQU-1408 §1: true when `statisticalGloss` is a saved human correction
    *  rather than the corpus-derived computation. */
   glossCorrected?: boolean
@@ -79,6 +85,9 @@ export function BacktranslationPanel({
   isBacktranslating,
   backtranslationError,
   statisticalGloss,
+  fastBt,
+  glossLoading,
+  glossError,
   glossCorrected,
   glossStale = false,
   alignmentOpen,
@@ -108,6 +117,12 @@ export function BacktranslationPanel({
   const readingStale = Boolean(reading && !sameTargetText(cell.backtranslationForText ?? "", visibleTranslated))
   const originCorrected = cell.backtranslationPolished === false
   const gloss = statisticalGloss.trim()
+  const interlinear = !glossLoading && !glossError && fastBt?.words.length
+    ? fastBt : undefined
+  // FastBT can collapse duplicates at phrase boundaries. Preserve its
+  // complete reading whenever the individual glosses differ from it.
+  const showPlainGloss = glossCorrected || !interlinear ||
+    interlinear.words.map(w => w.selected).filter(Boolean).join(" ") !== gloss
   // AQU-2736: "Statistical gloss differs" is about the machine's gloss. A
   // person's correction is not one, so it never earns the note.
   const disagree = Boolean(reading && !readingStale && !glossCorrected && readingsDisagree(reading, gloss))
@@ -179,11 +194,11 @@ export function BacktranslationPanel({
           folded away behind an expander and not gated on the AI reading being
           absent — it is simply the first thing in the tab. */}
       {hasTranslation && !editing && (
-        <section className="relative overflow-hidden rounded-xl bg-muted/40 py-2.5 pr-3 pl-4">
+        <section className="relative overflow-hidden rounded-xl bg-muted/40 py-2.5 pe-3 ps-4">
           <span
             aria-hidden
             className={cn(
-              "absolute inset-y-0 left-0 w-[3px] rounded-md",
+              "absolute inset-y-0 start-0 w-[3px] rounded-md",
               glossStale ? "bg-amber-500/70" : glossCorrected ? "bg-emerald-500/55" : "bg-muted-foreground/30",
             )}
           />
@@ -274,11 +289,35 @@ export function BacktranslationPanel({
                   {t("editor.bt.glossStaleWarning")}
                 </p>
               )}
-              <p className="mt-1.5 text-[13px] leading-relaxed text-foreground/80">{gloss}</p>
+              {showPlainGloss && (
+                <p dir="auto" className="mt-1.5 text-[13px] leading-relaxed text-foreground/80">{gloss}</p>
+              )}
+              {interlinear && (
+                <>
+                  {showPlainGloss && (
+                    <h5 className="mt-2 text-[11px] font-medium text-muted-foreground">
+                      {t("editor.bt.computedGloss")}
+                    </h5>
+                  )}
+                  <FastBtInterlinear key={visibleTranslated}
+                    draft={visibleTranslated} reading={interlinear} />
+                </>
+              )}
             </>
-          ) : (
+          ) : !glossLoading && !glossError && (
             <p className="mt-1.5 text-[11px] italic text-muted-foreground">
               {t("editor.bt.glossNotEnoughPairs")}
+            </p>
+          )}
+          {!glossEditing && glossLoading && (
+            <p role="status" className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <Spinner aria-hidden className="size-3" />
+              {t("editor.bt.glossLoading")}
+            </p>
+          )}
+          {!glossEditing && !glossLoading && glossError && (
+            <p role="alert" className="mt-1.5 text-[11px] text-destructive">
+              {t("editor.bt.glossError")}
             </p>
           )}
           {disagree && !glossEditing && (
@@ -304,6 +343,9 @@ export function BacktranslationPanel({
             <p className="mt-1.5 text-[10px] leading-relaxed text-muted-foreground/70">
               {t("editor.bt.glossDisclaimer")}
             </p>
+          )}
+          {fastBt && !glossLoading && !glossError && !glossEditing && (
+            <FastBtReview reading={fastBt} visibleGloss={gloss} />
           )}
         </section>
       )}
@@ -438,14 +480,14 @@ export function BacktranslationPanel({
           ) : (
             <div
               className={cn(
-                "relative overflow-hidden rounded-xl py-3 pr-4 pl-4",
+                "relative overflow-hidden rounded-xl py-3 pe-4 ps-4",
                 readingStale ? "bg-amber-500/[0.06]" : "bg-muted/50",
               )}
             >
               <span
                 aria-hidden
                 className={cn(
-                  "absolute inset-y-0 left-0 w-[3px] rounded-md",
+                  "absolute inset-y-0 start-0 w-[3px] rounded-md",
                   readingStale ? "bg-amber-500/70" : originCorrected ? "bg-emerald-500/55" : "bg-primary/35",
                 )}
               />
@@ -504,7 +546,7 @@ export function BacktranslationPanel({
             aria-expanded={alignmentOpen}
             className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
           >
-            <ChevronRight className={cn("h-3 w-3 shrink-0", alignmentOpen && "rotate-90")} />
+            <ChevronRight className={cn("h-3 w-3 shrink-0", alignmentOpen ? "rotate-90" : "rtl:rotate-180")} />
             {t("editor.bt.alignment")}
             <span className="font-normal text-muted-foreground/60">{t("editor.bt.alignmentSub")}</span>
           </button>

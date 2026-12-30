@@ -14,68 +14,70 @@
 //     `validating your own recording is not allowed on this project`,
 //     `validating a recording before it is saved is not allowed …`,
 //     `only a maintainer can remove another user's audio validation`
+import type { TFunction } from "@/lib/i18n/I18nProvider"
 import type { ForbiddenEntry } from "./outbox-flush"
 
-/** Map one server reason to friendly copy; falls back to the raw reason so a
- *  new/unmapped server message is still shown rather than swallowed. */
-export function forbiddenReasonCopy(reason: string): string {
+/** Map one server reason to a translated sentence of its own, full stop included.
+ *  A new/unmapped server message is quoted rather than swallowed. Takes the
+ *  caller's `t` so the text follows a language switch. */
+export function forbiddenReasonCopy(t: TFunction, reason: string): string {
   const r = reason.toLowerCase()
   // SUB-8: copy is PAST tense — it describes why the server refused the change
   // AT THE TIME, not current project policy (settings may have changed since;
   // asserting "self-validation is off" after it was re-enabled reads as false).
   if (r.includes("not in scope")) {
-    if (r.includes("file '")) return "the file was outside your assigned scope"
+    if (r.includes("file '")) return t("workspace.refused.reason.fileScope")
     // AQU-581 review: name the language. "The language lane" left people
     // guessing which one, and whether it meant the one on screen.
     const lane = /lane '([^']*)'/.exec(reason)?.[1]
     if (lane !== undefined) {
       return lane === ""
-        ? "you weren't allowed to work in the main language at the time"
-        : `you weren't allowed to work in ${lane} at the time`
+        ? t("workspace.refused.reason.mainLane")
+        : t("workspace.refused.reason.lane", { lane })
     }
-    return "it was outside your assigned files or lanes"
+    return t("workspace.refused.reason.scope")
   }
   if (r.includes("self-validation is not allowed")) {
-    return "validating your own translation wasn't allowed (self-validation was off for this project at the time)"
+    return t("workspace.refused.reason.selfValidation")
   }
   if (r.includes("edit before it is saved")) {
-    return "the translation hadn't been saved yet, so who wrote it couldn't be checked"
+    return t("workspace.refused.reason.editNotSaved")
   }
   // AQU-1571: the recording refusals used to reach the banner as the raw,
   // present-tense server string. They say "recording" because the translation
   // wording above would misname what was refused.
   if (r.includes("validating your own recording")) {
-    return "validating your own recording wasn't allowed (self-validation of recordings was off for this project at the time)"
+    return t("workspace.refused.reason.selfValidationAudio")
   }
   if (r.includes("recording before it is saved")) {
-    return "the recording hadn't been saved yet, so who made it couldn't be checked"
+    return t("workspace.refused.reason.recordingNotSaved")
   }
   if (r.includes("remove another user's audio validation")) {
-    return "only a maintainer could remove someone else's validation"
+    return t("workspace.refused.reason.removeOthersValidation")
   }
   if (r.includes("too low to validate") || r.includes("role too low for cell.validate") || r.includes("role too low for cell.unvalidate")) {
-    return "your role wasn't allowed to validate on this project"
+    return t("workspace.refused.reason.roleValidate")
   }
   // AQU-581 review: an EDIT refused on role used to say "…allowed to
   // validate", which is not what the person was doing.
   if (r.includes("role too low for target.")) {
-    return "your role wasn't allowed to edit translations on this project"
+    return t("workspace.refused.reason.roleEdit")
   }
   // AQU-1957: a refused comment used to reach the banner as the generic
   // "this change", which told a commenter nothing about the comment sitting in
   // their thread. The comment kinds are named so the sentence matches what the
   // person was doing.
   if (r.includes("role too low for comment.create")) {
-    return "your role wasn't allowed to comment on this project"
+    return t("workspace.refused.reason.roleComment")
   }
   if (r.includes("role too low for comment.")) {
-    return "your role wasn't allowed to change comments on this project"
+    return t("workspace.refused.reason.roleChangeComments")
   }
   if (r.includes("role too low")) {
-    return "your role wasn't allowed to make this change on this project"
+    return t("workspace.refused.reason.roleOther")
   }
   if (r.includes("validator allowlist")) {
-    return "you weren't on this project's validator allowlist"
+    return t("workspace.refused.reason.allowlist")
   }
   // AQU-1788: the downgrade gate's reason is an internal statement about the
   // TOKEN, not about the member — the flusher now re-mints and retries once,
@@ -83,12 +85,12 @@ export function forbiddenReasonCopy(reason: string): string {
   // or "membership revoked" instead. This only fires when the retry was
   // refused on the same grounds, and must still not read as jargon.
   if (r.includes("role downgraded since token was issued")) {
-    return "your access level changed while you were working, so this change wasn't saved"
+    return t("workspace.refused.reason.accessChanged")
   }
   // AQU-1462: a caller who may not know the lane exists. The reason carries
   // no lane name, so this copy must not invent one.
   if (r.includes("lane does not exist")) {
-    return "that lane does not exist"
+    return t("workspace.refused.reason.laneMissing")
   }
   // AQU-1462: `lane 'Spanish' is archived`. Past tense, like the other
   // refusals — the lane may have been restored since the server said no.
@@ -96,22 +98,23 @@ export function forbiddenReasonCopy(reason: string): string {
   const archived = /lane '([^']*)' is archived/i.exec(reason)
   if (archived) {
     const lane = archived[1] ?? ""
-    return lane === "" ? "the lane was archived" : `the ${lane} lane was archived`
+    return lane === "" ? t("workspace.refused.reason.laneArchivedNoName") : t("workspace.refused.reason.laneArchived", { lane })
   }
-  return reason
+  // The flusher's own placeholder for a refusal that came without a reason; it
+  // must not be quoted as something the server said.
+  if (r === "forbidden") return t("workspace.refused.reason.notGiven")
+  return t("workspace.refused.reason.other", { reason })
 }
 
 /** One-line banner summary for a batch of forbidden entries. Reports the
  *  dominant reason + count so the user sees the WHY at the point of action. */
-export function forbiddenBannerMessage(entries: ForbiddenEntry[]): string {
+export function forbiddenBannerMessage(t: TFunction, entries: ForbiddenEntry[]): string {
   if (entries.length === 0) return ""
   const counts = new Map<string, number>()
   for (const e of entries) {
-    const copy = forbiddenReasonCopy(e.reason)
+    const copy = forbiddenReasonCopy(t, e.reason)
     counts.set(copy, (counts.get(copy) ?? 0) + 1)
   }
   const [dominant] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]
-  const n = entries.length
-  const noun = n === 1 ? "change wasn't saved" : "changes weren't saved"
-  return `${n} ${noun} — ${dominant}.`
+  return t("workspace.refused.banner", { count: entries.length, reason: dominant })
 }

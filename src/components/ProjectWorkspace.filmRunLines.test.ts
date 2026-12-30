@@ -244,15 +244,21 @@ describe("the workspace and the strip take their lists from those helpers (AQU-2
   // for something of the chapter's own (lib/timeline/chapter-pick's
   // `nextChapterForPlayAll`, play-queue.film-tail.test.ts), never the film.
   it("Play all's move into the next chapter asks the chapter planner, not the film", () => {
-    const start = workspace.indexOf("useEffect(() => onQueueRanOut((ctx) => {")
+    const start = workspace.indexOf("useEffect(() => onQueueRanOut((ctx, ran) => {")
     expect(start).toBeGreaterThan(-1)
     const body = workspace.slice(start, workspace.indexOf("}), [])", start))
-    expect(body).toContain("nextChapterForPlayAll({ chapters: run.chapters, lines: run.cells, playedKey: played.key })")
+    // The move itself lives in chapter-pick (`carryPlayAllOn`), with "Skip
+    // lines with nothing to play" handed in (question 59).
+    expect(body).toContain("carryPlayAllOn(chapterRunRef.current, ctx, ran, getSkipSilentLinesPref())")
     expect(body).not.toContain("CountingFilm")
+    const pick = readFileSync(join(__dirname, "..", "lib", "timeline", "chapter-pick.ts"), "utf8")
+    const carry = pick.slice(pick.indexOf("export function carryPlayAllOn("))
+    expect(carry).toContain("nextChapterForPlayAll({ chapters: book.chapters, lines: book.cells, playedKey: played.key, skipSilent })")
+    expect(carry).not.toContain("CountingFilm")
   })
 
   it("the bottom strip is handed those lines", () => {
-    expect(workspace).toContain("() => stripLinesFor(playbackCells, timelineCells, audioMergedCells, legacyCells),")
+    expect(workspace).toContain("() => stripLinesFor(playbackCells, timelineCells, audioMergedCells, mediaPlainCells),")
     expect(workspace).toMatch(/<VoicePlaybackBar\s+variant="strip"\s+(?:\/\/[^\n]*\s+)*cells=\{timelineBarCells\}/)
   })
 

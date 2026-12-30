@@ -1,6 +1,7 @@
 import * as React from "react"
 import { LegendList, type LegendListRenderItemProps } from "@legendapp/list/react"
 import type { Row } from "@tanstack/react-table"
+import { useIsPhone } from "@/hooks/useIsPhone"
 
 /** Measured / allocated column widths so per-row tables match at panel width. */
 const VirtualColumnWidthsContext = React.createContext<number[] | null>(null)
@@ -11,6 +12,8 @@ function useVirtualColumnWidths() {
 
 const NAME_MIN_PX = 16 * 16
 const SECONDARY_FLEX_PX = 10 * 16
+/** Narrowest the name may be scaled to before the table scrolls instead. */
+const NAME_SCALED_MIN_PX = 9 * 16
 
 function parseColWidthPx(metaClass: string): number | null {
   const rem = metaClass.match(/(?:^|\s)w-\[([0-9.]+)rem\]/)
@@ -28,7 +31,7 @@ function parseColWidthPx(metaClass: string): number | null {
  * columns (Language, …) get a modest fixed width. If the floor does not fit,
  * the table grows and the outer overflow-x scroller handles it.
  */
-function allocateColumnWidths(hints: (number | null)[], containerPx: number): number[] {
+function allocateColumnWidths(hints: (number | null)[], containerPx: number, phone = false): number[] {
   const flexIdx = hints
     .map((w, i) => (w == null ? i : -1))
     .filter((i) => i >= 0)
@@ -45,6 +48,11 @@ function allocateColumnWidths(hints: (number | null)[], containerPx: number): nu
   const total = raw.reduce((sum, w) => sum + w, 0)
   if (containerPx > 0 && total > containerPx) {
     const scale = containerPx / total
+    // Phones only: scaling every column to fit squeezed the name to nothing
+    // (project names vanished from the projects list). Past that point the
+    // table keeps its widths and the overflow-x scroller below takes over.
+    // Tablets and desktop windows of any width keep shrinking to fit.
+    if (phone && flexIdx.length > 0 && namePx * scale < NAME_SCALED_MIN_PX) return raw
     return raw.map((w) => Math.floor(w * scale))
   }
   return raw
@@ -78,6 +86,7 @@ function VirtualizedDataTableBody<TData>({
 }) {
   const scrollerRef = React.useRef<HTMLDivElement>(null)
   const [widths, setWidths] = React.useState<number[] | null>(null)
+  const phone = useIsPhone()
 
   React.useLayoutEffect(() => {
     const root = scrollerRef.current
@@ -86,7 +95,7 @@ function VirtualizedDataTableBody<TData>({
     const apply = () => {
       const containerPx = root.clientWidth
       if (containerPx <= 0) return
-      const next = allocateColumnWidths(columnWidthHints, containerPx)
+      const next = allocateColumnWidths(columnWidthHints, containerPx, phone)
       setWidths((prev) =>
         prev && prev.length === next.length && prev.every((w, i) => w === next[i])
           ? prev
@@ -98,7 +107,7 @@ function VirtualizedDataTableBody<TData>({
     const observer = new ResizeObserver(apply)
     observer.observe(root)
     return () => observer.disconnect()
-  }, [columnWidthHints])
+  }, [columnWidthHints, phone])
 
   const renderItem = React.useCallback(
     ({ item }: LegendListRenderItemProps<Row<TData>>) => renderRow(item),

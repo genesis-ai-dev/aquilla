@@ -11,9 +11,9 @@ import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
 // multi-select UX stays useful. Validate and Speak/Translate+Speak are
 // disabled until the audio-attachment + validate-via-events grammars land.
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { recordGroup, type StepInput } from "@/lib/history/history"
-import { AudioLines, Copy, Languages, Play, Sparkles, Wand2, X } from "lucide-react"
+import { ArrowDownToLine, AudioLines, Copy, Languages, Play, Sparkles, Trash2, Wand2, X } from "lucide-react"
 import { toast } from "@/components/ui/toast"
 import { Spinner } from "@/components/ui/spinner"
 import type { CellData } from "@/hooks/useCells"
@@ -23,6 +23,8 @@ import type { FrontierSession } from "@/lib/frontier/types"
 import { Button } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { InfoNote } from "@/components/ui/info-note"
+import { OverflowMenu, type OverflowMenuItem } from "@/components/OverflowMenu"
+import { useToolbarOverflow } from "@/hooks/useToolbarOverflow"
 import { cn } from "@/lib/utils"
 import { clearSelection, useSelectedIds } from "@/lib/audio/selection"
 import { cellTextForDisplay, effectiveSourceText } from "@/lib/cell-text"
@@ -32,8 +34,8 @@ import { useAudioValidationCommit } from "@/lib/audio/audio-validation-commit"
 import { isBulkAudioValidatableByMe, isBulkAudioUnvalidatableByMe } from "@/lib/review/bulk-audio-validation"
 import { fileHasAudio as fileHasAnyAudio } from "@/lib/audio/file-has-audio"
 import { linesPlaybackStopsAt, startQueue, useProgrammeFilm } from "@/lib/audio/play-queue"
+import { isVisibleCell } from "@/lib/cells/hidden"
 import { filmOverRun, type ProgrammeTrackOptions } from "@/lib/timeline/programme"
-import { useSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { BatchVoiceDialog } from "@/components/voice/BatchVoiceDialog"
 import { audioEntryFromCell, audioValidationTakes, myTakeVote, type MyTakeVote } from "@/lib/audio/audio-validation-permissions"
@@ -59,6 +61,19 @@ import { lineName, lineNumber, lineReference, readLineNumbering } from "@/lib/ce
 import { createEditorStructureCache } from "@/lib/editor-structure-cache"
 import { BATCH_VALIDATE_ATTEMPTED } from "@/lib/event-names"
 import { showBulkValidateToast, type BulkRepetitionOutcome, type UseRepetitionValidation } from "@/hooks/useRepetitionValidation"
+import { enqueueTakeRemovals, type TakeRemoval } from "@/lib/audio/take-actions"
+import { notifyAudioAttachmentsChanged } from "@/lib/audio/audio-attachments-bus"
+import { slotSelections } from "@/lib/sync/cell-audio-read-types"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 
 /** "Voice together" failures whose usual body speaks of ONE line, in the
  *  words that fit the several lines this action voices. */
@@ -118,6 +133,13 @@ interface Props {
   freeTiming?: boolean
   programmeTracks?: ProgrammeTrackOptions
   /**
+   * Review of the Dec 8 pass (q273): a timed file played on the virtual clock
+   * (no film, no recording) plays Play selected on that clock, as Play all
+   * plays it: `lines` are the lines on it, `play` runs the chosen ones there.
+   * Absent where the clock does not drive.
+   */
+  clockRun?: { lines: ReadonlySet<string>; play: (ids: readonly string[]) => void } | null
+  /**
    * Media redesign slice 2 (P2.3): the language delivers Audio and no text, so
    * the text actions (AI translate, validate text, harmonize) and the voices
    * generated FROM text ("Voice together", "Generate voice") leave the bar,
@@ -144,6 +166,14 @@ interface Props {
    * When false, the button is disabled (server is still authoritative).
    */
   canHarmonize?: boolean
+  /**
+   * COMEANDSEE slice 1 (board 80 C): on a Dub file, fill the selected empty
+   * lines from their linked subtitles. `countPullLinked` says how many of the
+   * selected lines it would fill; the button shows only when that is above 0.
+   * Both absent everywhere else.
+   */
+  onPullLinked?: (cells: CellData[]) => void
+  countPullLinked?: (cells: CellData[]) => number
   /**
    * AQU-616: called right after a bulk validate/unvalidate enqueues its events,
    * so the parent can flush the outbox immediately + revalidate. Without this,
@@ -174,7 +204,16 @@ type Running =
   | { kind: "voice" }
   | { kind: "validate-audio" }
 
-export function SelectionBar({ project, cellStore, session, username, activeLane, myScopes, audioByCellId, linkedTakesByCell, completeBatch, audioMode, playbackLines, freeTiming = false, programmeTracks, audioOnlyLane = false, orderedBy, mediaLayer = false, onVoiceTogether, onHarmonize, canHarmonize = true, onValidationCommitted, prepareBulkRepetitions, reportBulkRepetitions }: Props) {
+/** Question 151 review: the chosen rows a run of chosen lines is handed,
+ *  following the recordings: those Play plays (`lines`), and any other with
+ *  an audio attachment of its own (`linesPlaybackStopsAt` decides about it). */
+function runRows(chosen: CellData[], lines: readonly CellData[]): CellData[] {
+  const plays = new Set(lines.map((c) => c.id))
+  const kept = chosen.filter((c) => plays.has(c.id) || Object.values(c.attachments ?? {}).some((a) => a?.type === "audio"))
+  return kept.length === chosen.length ? chosen : kept
+}
+
+export function SelectionBar({ project, cellStore, session, username, activeLane, myScopes, audioByCellId, linkedTakesByCell, completeBatch, audioMode, playbackLines, freeTiming = false, programmeTracks, clockRun = null, audioOnlyLane = false, orderedBy, mediaLayer = false, onVoiceTogether, onHarmonize, canHarmonize = true, onPullLinked, countPullLinked, onValidationCommitted, prepareBulkRepetitions, reportBulkRepetitions }: Props) {
   const analytics = useAccountAnalytics()
   const t = useT()
   // AQU-1503: skip clauses join the way a list is written in the reader's
@@ -186,6 +225,8 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   // AQU-1722: the generate-voice dialog. It owns the voice choice, the
   // skip/overwrite decision and the cost estimate; this bar only opens it.
   const [voiceBatchOpen, setVoiceBatchOpen] = useState(false)
+  // AQU-3006: the confirmation dialog for bulk audio delete.
+  const [deleteAudioConfirmOpen, setDeleteAudioConfirmOpen] = useState(false)
   const commitAudioValidation = useAudioValidationCommit(session?.jwt ?? null)
 
   useEffect(() => {
@@ -195,7 +236,10 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
       // first and clear focus naturally. Only act when no editable element
       // is focused.
       if (e.key !== "Escape") return
+      // Esc in the More menu (question 130) only closes the menu.
+      if (e.defaultPrevented) return
       const ae = document.activeElement
+      if (e.target instanceof Element && e.target.closest('[role="menu"]')) return
       const editing = ae instanceof HTMLElement &&
         (ae.isContentEditable || ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")
       if (editing) return
@@ -361,21 +405,17 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         t("editor.selection.validatePartialMoreRefs", { count: names.items.length - (PARTIAL_REFS_SHOWN - 1) }),
       ]
       : names?.items
-    return (
-      <span className="flex flex-col gap-1">
-        <span>
-          {names && shown
-            ? t(names.key, { count, total, refs: formatLocaleList(shown, { type: "conjunction" }) })
-            : t("editor.selection.validatePartial", { count, total })}
-        </span>
-        <span>
-          {t("editor.selection.validatePartialSkips", {
-            count: summary.skippedTotal + summary.cappedOut,
-            reasons: formatLocaleList(batchValidateSkipClauses(summary, t)),
-          })}
-        </span>
-      </span>
-    )
+    // Two sentences, as text: the bar's (i) shows them as two lines, and the
+    // More menu's (i) as one paragraph (question 130).
+    return [
+      names && shown
+        ? t(names.key, { count, total, refs: formatLocaleList(shown, { type: "conjunction" }) })
+        : t("editor.selection.validatePartial", { count, total }),
+      t("editor.selection.validatePartialSkips", {
+        count: summary.skippedTotal + summary.cappedOut,
+        reasons: formatLocaleList(batchValidateSkipClauses(summary, t)),
+      }),
+    ] as const
   }, [validatableCount, selectedCells, username, myScopes, activeLane, project.id, textScopeCanValidate, noPermissionReason, allowSelfValidation, t, formatLocaleList, readNumbering])
   const allHaveTranslation = selectedCells.length > 0 && selectedCells.every((c) => c.translated.trim())
   const voiceableCount = useMemo(
@@ -397,9 +437,13 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   // the order the user picked the lines — so shift-clicking verse 10 and then
   // verse 2 would otherwise play 10 before 2. A range run is "verses 2 to 10",
   // never "the order I happened to click".
+  //
+  // AQU-2503: less the hidden lines. The workspace hands the queue no hidden
+  // line, and a lead with "Show hidden cells" on can select across them. A
+  // hidden line is not a silent one: the silent ones still go (below).
   const playbackRange = useMemo(() => {
     const rank = new Map(fileCellIds.map((id, i) => [id, i]))
-    return [...selectedCellsWithAudio].sort(
+    return selectedCellsWithAudio.filter(isVisibleCell).sort(
       (a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER),
     )
   }, [selectedCellsWithAudio, fileCellIds])
@@ -414,14 +458,16 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   // plays 3. On a file with a linked film a line nobody has recorded counts:
   // the film is its to play; a line laid out past the film's end does not.
   // The workspace's word about the film is read here so the count follows it.
-  // The check of the q44 fixes (Nov 12): so are "Skip lines with nothing to
-  // play" and the timing and tracks the bar is handed, and the stops are
-  // worked out again only when one of them, or the lines, change.
+  // The check of the q44 fixes (Nov 12): so are the timing and tracks the bar
+  // is handed, and the stops are worked out again only when one of them, or
+  // the lines, change. Question 151 (Sam, Nov 29): never "Skip lines with
+  // nothing to play" — Play selected plays every chosen line, one with nothing
+  // to hear in silence (the queue's `runSkipsSilentLines`), so it is asked
+  // as if the setting were off.
   const film = useProgrammeFilm()
-  const skipSilent = useSkipSilentLinesPref()
   const ask = useMemo(
-    () => ({ freeTiming, ...(programmeTracks ? { tracks: programmeTracks } : {}), film, skipSilent }),
-    [freeTiming, programmeTracks, film, skipSilent],
+    () => ({ freeTiming, ...(programmeTracks ? { tracks: programmeTracks } : {}), film, skipSilent: false }),
+    [freeTiming, programmeTracks, film],
   )
   // The second check (Nov 13), NOTE 2: the lines Play plays are laid out only
   // when it can be asked, a film behind them and something chosen in the
@@ -449,7 +495,12 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   // run of the chosen lines on their own, as on a file with no film: the
   // queue keeps the film out of such a run (N9).
   const selectionRun = useMemo(() => {
-    if (!anyChosen) return { cells: playbackRange, only: null, stopCount: 0 }
+    if (!anyChosen) return { cells: playbackRange, only: null, stopCount: 0, clock: false }
+    // On the virtual clock, every chosen line plays for its whole time, one
+    // with nothing to hear in silence (q151), so each one counts.
+    if (clockRun && playbackRange.every((c) => clockRun.lines.has(c.id))) {
+      return { cells: playbackRange, only: null, stopCount: playbackRange.length, clock: true }
+    }
     if (playbackLines && fileStops && (film || inWindow)) {
       // The second check (Nov 13), NOTE 3: asked only of the chosen rows on
       // the timeline (the film's word names every line it draws, in every
@@ -463,28 +514,46 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
       const onTimeline = playbackRange.filter((c) => (film ? film.cellIds.has(c.id) : true)).map((c) => c.id)
       if (onTimeline.length > 0 && onTimeline.every((id) => inList.has(id))) {
         const only = new Set(onTimeline)
-        return { cells: playbackLines, only, stopCount: onTimeline.filter((id) => fileStops.has(id)).length }
+        return { cells: playbackLines, only, stopCount: onTimeline.filter((id) => fileStops.has(id)).length, clock: false }
       }
     }
-    return { cells: playbackRange, only: null, stopCount: linesPlaybackStopsAt(playbackRange, { ...ask, film: null }).size }
-  }, [anyChosen, playbackRange, playbackLines, fileStops, film, inWindow, ask])
+    // Question 151 review: following the recordings, a chosen row with nothing
+    // to hear is played in silence only when it is one of the lines Play plays
+    // (`playbackLines`) — not a chapter heading the timeline leaves out while
+    // "Count headings" is off, nor a subtitle row of a file that plays its
+    // heard lines. A row with audio of its own is handed on as before.
+    const cells = freeTiming && playbackLines ? runRows(playbackRange, playbackLines) : playbackRange
+    return { cells, only: null, stopCount: linesPlaybackStopsAt(cells, { ...ask, film: null }).size, clock: false }
+  }, [anyChosen, playbackRange, playbackLines, fileStops, film, inWindow, ask, freeTiming, clockRun])
   const playableSelectedCount = selectionRun.stopCount
+  // Question 59: the run has something to play when the queue stops at any
+  // of its lines, the Play button's own question (`linesPlaybackStopsAt`).
+  // Question 151: following the recordings, unrecorded lines play in silence
+  // for their time whatever "Skip lines with nothing to play" says, so a
+  // selection of them can be played (and is counted: "Play selected 3" plays 3).
+  const canPlaySelected = playableSelectedCount > 0
 
   /**
    * AQU-2123: play the chosen lines back to back, hands-free, and STOP after
    * the last one — the Chinese Lg Project team leads' way of reviewing a
    * recorded range (verses 2-10) without clicking every line's own play.
    *
-   * `snapshot: true` is what bounds the run, and it is doing two jobs:
+   * `snapshot: true` is what bounds the run to the chosen lines, and it is
+   * doing three jobs:
    *   - ProjectWorkspace's `onQueueRanOut` listener ignores a snapshot context,
    *     so a range run does NOT roll on into the next chapter the way "Play
    *     all" deliberately does;
    *   - `updateQueueCells` refuses to clobber a snapshot context's cells, so
    *     the playback bar's keep-cells-fresh effect cannot swap the whole file
-   *     back in and march the run past verse 10.
+   *     back in and march the run past verse 10. A line hidden or removed
+   *     during the run still leaves it, as from Play all (AQU-2503);
+   *   - following the source, the queue jumps from the end of one chosen
+   *     line's part of the recording to the start of the next chosen line's,
+   *     so the lines in between are not heard (AQU-2579; Play all plays gaps
+   *     through).
    * It also keeps the file-wide playhead from being yanked to the left edge
-   * (`progOwnsProgressClock`). This is the same contract a single line's own
-   * play button already uses; a range is just a longer deliberate subset.
+   * (`progOwnsProgressClock`). One line chosen is the same run, one line long
+   * (a line's own play button no longer starts a snapshot, AQU-1758).
    */
   //
   // Sam, Nov 12 (question 44): on a file with a linked film behind the lines
@@ -494,11 +563,17 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   // the last one. Anywhere else, as before.
   const onPlaySelected = useCallback(() => {
     if (!session?.jwt) return
-    const { cells, only } = selectionRun
+    const { cells, only, clock } = selectionRun
+    if (clock && clockRun) {
+      clockRun.play(cells.map((c) => c.id))
+      return
+    }
+    // Question 151: a chosen line with nothing to hear lasts as long as the
+    // timeline draws it, its words at the file's reading pace (`paceLines`).
     startQueue(only
       ? { cells, projectId: project.id, session, only }
-      : { cells, projectId: project.id, session, snapshot: true }, 0, true)
-  }, [selectionRun, project.id, session])
+      : { cells, projectId: project.id, session, snapshot: true, ...(playbackLines ? { paceLines: playbackLines } : {}) }, 0, true)
+  }, [selectionRun, project.id, session, playbackLines, clockRun])
 
   // AQU-1722: a line's name the way the reader sees it — its reference, else
   // the table's # column, else nothing. The same rule the partial-validate
@@ -519,6 +594,10 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
     [selectedCells],
   )
   const isBusy = running.kind !== "idle"
+  const pullLinkedCount = useMemo(
+    () => (countPullLinked ? countPullLinked(selectedCells) : 0),
+    [countPullLinked, selectedCells],
+  )
 
   /**
    * AQU-1459: the SAME permission `commitCompletedCells` applies, asked BEFORE
@@ -603,6 +682,43 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
     [audioByCellId, linkedTakesByCell],
   )
 
+  /**
+   * AQU-3006: the active takes the user may delete across the selection, and
+   * the count of validated takes for the confirmation warning.
+   *
+   * "Active take" means the selected audio id in each slot. Only cells where
+   * the user holds `cell.audio.remove` permission are included; the rest are
+   * counted as skipped so the confirmation can say so.
+   */
+  const { deleteAudioTargets, deleteAudioValidatedCount, deleteAudioSkippedCount } = useMemo(() => {
+    const targets: TakeRemoval[] = []
+    let validatedCount = 0
+    let skippedCount = 0
+    if (!audioByCellId && !linkedTakesByCell) {
+      return { deleteAudioTargets: targets, deleteAudioValidatedCount: 0, deleteAudioSkippedCount: 0 }
+    }
+    const canRemove = canPerform("cell.audio.remove", project.syncRole?.level ?? null)
+    const merged = audioByCellId ? mergeCellsWithAudio(selectedCells, audioByCellId) : selectedCells
+    for (const cell of merged) {
+      const entry = audioEntryFromCell(cell)
+      if (!entry) continue
+      const selections = slotSelections(entry)
+      const selectedIds = Object.values(selections).filter((id): id is string => Boolean(id))
+      if (selectedIds.length === 0) continue
+      if (!canRemove) {
+        skippedCount++
+        continue
+      }
+      for (const audioId of selectedIds) {
+        const att = entry.attachments[audioId]
+        if (!att) continue
+        targets.push({ projectId: project.id, fileId: cell.fileId, cellId: cell.id, audioId, slot: att.slot })
+        if ((att.validatorCount ?? 0) > 0) validatedCount++
+      }
+    }
+    return { deleteAudioTargets: targets, deleteAudioValidatedCount: validatedCount, deleteAudioSkippedCount: skippedCount }
+  }, [selectedCells, audioByCellId, linkedTakesByCell, project.id, project.syncRole?.level])
+
   /** Why the validate button is dark, in the selection's own terms. */
   const validateAudioDisabledReason = useMemo(() => {
     if (audioTakeTargets.length > 0) return null
@@ -610,6 +726,47 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
     if (audioRemoveTargets.length > 0) return t("editor.selection.validateAudioAllMine")
     return t("editor.selection.validateAudioNothingEligible")
   }, [audioTakeTargets, audioRemoveTargets, audioHasAnyTake, t])
+
+  /**
+   * AQU-3006: executed after the confirmation dialog is accepted. Removes all
+   * active takes across the selection in one outbox batch, then records a
+   * single Undo group so one Cmd-Z brings everything back.
+   */
+  const onDeleteAudioConfirmed = useCallback(async () => {
+    if (isBusy || deleteAudioTargets.length === 0) return
+    setRunning({ kind: "validate-audio" }) // reuse the busy state
+    try {
+      const fileIds = await enqueueTakeRemovals(deleteAudioTargets, username)
+      for (const fileId of fileIds) notifyAudioAttachmentsChanged(fileId)
+      const cellCount = new Set(deleteAudioTargets.map((r) => r.cellId)).size
+      recordGroup(
+        {
+          labelKey: "editor.history.stepDeleteAudioMany",
+          labelParams: { count: cellCount },
+          fileId: deleteAudioTargets[0]?.fileId ?? null,
+        },
+        deleteAudioTargets.map((r) => ({
+          kind: "take.remove" as const,
+          data: { cellId: r.cellId, audioId: r.audioId, slot: r.slot, wasSelected: true, selectedBefore: null },
+          labelKey: "editor.history.stepDeleteTake" as const,
+          fileId: r.fileId,
+        })),
+      )
+      if (deleteAudioSkippedCount > 0) {
+        toast.add({
+          type: "success",
+          title: t("editor.selection.deleteAudioSkippedToast", { count: cellCount, skipped: deleteAudioSkippedCount }),
+        })
+      } else {
+        toast.add({
+          type: "success",
+          title: t("editor.selection.deleteAudioDeletedToast", { count: cellCount }),
+        })
+      }
+    } finally {
+      setRunning({ kind: "idle" })
+    }
+  }, [deleteAudioTargets, deleteAudioSkippedCount, isBusy, username, t])
 
   const onValidateAudio = useCallback(async () => {
     if (isBusy || audioTakeTargets.length === 0) return
@@ -874,62 +1031,62 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   // with no syncRole), so this only limits a KNOWN sub-reviewer role.
   const copyOnly = roleLevel != null && !canPerform("cell.validate", roleLevel) && !canCommitTarget
 
-  if (selectedCells.length === 0) return null
+  // Question 130 (Sam, Nov 27): every action is drawn on the bar, or, when the
+  // window is too narrow for all of them, in the bar's More menu, so every one
+  // stays reachable on an iPad or a phone. The count, Play selected and Clear
+  // never move; the others leave from the end, in this order. Each action is
+  // described once, for both places, so a button and its menu row can never
+  // disagree about whether it is greyed out or why.
+  const actions: BarAction[] = []
+  const menuBadge = (n: number) => <span className="ms-2 tabular-nums text-muted-foreground">{n}</span>
 
-  return (
-    <div
-      className={cn(
-        "pointer-events-auto fixed left-1/2 z-30 flex -translate-x-1/2 items-center gap-2",
-        "bottom-4 rounded-md border bg-card px-2 py-2 text-xs ring-1 ring-foreground/10",
-      )}
-      role="toolbar"
-      aria-label={t("editor.selection.actions")}
-    >
-      {/* Never wraps: with two validation pairs beside it the label was the
-          only flexible thing left and folded onto four lines. It keeps its
-          width; the buttons take the squeeze (Sam, 2026-09-22). */}
-      <span className="shrink-0 whitespace-nowrap font-medium">
-        {t("editor.selection.count", { count: selectedCells.length })}
-        {missingCount > 0 && !audioOnlyLane && (
-          <span className="ms-1 text-muted-foreground">
-            {t("editor.selection.needTranslation", { count: missingCount })}
-          </span>
-        )}
-      </span>
-      <div className="mx-1 h-5 w-px rounded-lg" />
-      <AppTooltip content={sourceCopy.text ? null : t("editor.selection.copyEmpty")}>
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          onClick={() => onCopySide("source")}
-          disabled={!sourceCopy.text}
-        >
-          <Copy className="me-1 h-3.5 w-3.5" />
-          {t("editor.selection.copySource")}
-        </Button>
-      </AppTooltip>
-      <AppTooltip content={targetCopy.text ? null : t("editor.selection.copyEmpty")}>
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          onClick={() => onCopySide("target")}
-          disabled={!targetCopy.text}
-        >
-          <Copy className="me-1 h-3.5 w-3.5" />
-          {t("editor.selection.copyTarget")}
-        </Button>
-      </AppTooltip>
-      {/* AQU-2123: hands-free review of a chosen range. First of the audio
-          actions because it is the one a team lead reaching for a selection in
-          the Audio lens wants: listen to what is there, then decide. Offered on
-          an audio-only lane too (there is audio to hear and no text to voice),
-          which is why this is the one audio action not gated on `audioOnlyLane`. */}
-      {!copyOnly && audioMode && (
+  const copyAction = (side: "source" | "target") => {
+    const payload = side === "source" ? sourceCopy : targetCopy
+    const label = t(side === "source" ? "editor.selection.copySource" : "editor.selection.copyTarget")
+    actions.push({
+      id: `copy-${side}`,
+      sizeKey: label,
+      inline: (
+        <AppTooltip content={payload.text ? null : t("editor.selection.copyEmpty")}>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => onCopySide(side)}
+            disabled={!payload.text}
+          >
+            <Copy className="me-1 h-3.5 w-3.5" />
+            {label}
+          </Button>
+        </AppTooltip>
+      ),
+      menu: {
+        id: `copy-${side}`,
+        label,
+        icon: Copy,
+        disabled: !payload.text,
+        disabledReason: payload.text ? undefined : t("editor.selection.copyEmpty"),
+        onClick: () => onCopySide(side),
+      },
+    })
+  }
+  copyAction("source")
+  copyAction("target")
+
+  // AQU-2123: hands-free review of a chosen range. First of the audio
+  // actions because it is the one a team lead reaching for a selection in
+  // the Audio lens wants: listen to what is there, then decide. Offered on
+  // an audio-only lane too (there is audio to hear and no text to voice),
+  // which is why this is the one audio action not gated on `audioOnlyLane`.
+  if (!copyOnly && audioMode) {
+    actions.push({
+      id: "play-selected",
+      pinned: true,
+      sizeKey: `${playableSelectedCount}`,
+      inline: (
         <AppTooltip content={
           !session?.jwt ? t("editor.selection.playSelectedUnavailable") :
-          playableSelectedCount === 0 ? t("editor.selection.playSelectedNoAudio") :
+          !canPlaySelected ? t("editor.selection.playSelectedNoAudio") :
           null
         }>
           <Button
@@ -937,7 +1094,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
             size="sm"
             variant="secondary"
             onClick={onPlaySelected}
-            disabled={playableSelectedCount === 0 || !session?.jwt}
+            disabled={!canPlaySelected || !session?.jwt}
           >
             <Play className="me-1 h-3.5 w-3.5" />
             {t("editor.selection.playSelected")}
@@ -948,213 +1105,373 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
             )}
           </Button>
         </AppTooltip>
-      )}
-      {/* AQU-2260 (Sam, Oct 29): a hover may only NAME an icon-only button.
-          These carry their own words, so they have none. Why one is greyed
-          out opens on a click on it; what Voice together and Generate voice
-          each do, being easy to confuse, is behind an (i) beside each. */}
-      {!copyOnly && audioMode && !audioOnlyLane && (
-        <span className="flex shrink-0 items-center gap-0.5">
-        <AppTooltip content={
-          !onVoiceTogether ? t("editor.selection.voiceUnavailable") :
-          voiceableCount < 2 ? t("editor.selection.voiceNeedTwo") :
-          null
-        }>
+      ),
+    })
+  }
+
+  // AQU-2260 (Sam, Oct 29): a hover may only NAME an icon-only button.
+  // These carry their own words, so they have none. Why one is greyed
+  // out opens on a click on it; what Voice together and Generate voice
+  // each do, being easy to confuse, is behind an (i) beside each.
+  if (!copyOnly && audioMode && !audioOnlyLane) {
+    const voiceReason = !onVoiceTogether ? t("editor.selection.voiceUnavailable") :
+      voiceableCount < 2 ? t("editor.selection.voiceNeedTwo") :
+      null
+    const voiceAbout = onVoiceTogether && voiceableCount >= 2
+      ? t("editor.selection.voiceTooltip", { count: voiceableCount })
+      : null
+    actions.push({
+      id: "voice-together",
+      sizeKey: `${voiceableCount}|${Boolean(voiceAbout)}`,
+      inline: (
+        <>
+          <AppTooltip content={voiceReason}>
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              onClick={onVoice}
+              disabled={isBusy || voiceableCount < 2 || !onVoiceTogether}
+            >
+              {running.kind === "voice" ? (
+                <Spinner className="me-1 size-3.5" />
+              ) : (
+                <Sparkles className="me-1 h-3.5 w-3.5" />
+              )}
+              {t("editor.selection.voiceTogether")}
+              {voiceableCount > 1 && (
+                <span className="ms-1 rounded-md bg-primary-foreground/20 px-1.5 py-0.5 tabular-nums text-primary-foreground">
+                  {Math.min(voiceableCount, 12)}
+                </span>
+              )}
+            </Button>
+          </AppTooltip>
+          {voiceAbout && (
+            <InfoNote label={t("common.aboutAria", { name: t("editor.selection.voiceTogether") })} side="top">
+              {voiceAbout}
+            </InfoNote>
+          )}
+        </>
+      ),
+      menu: {
+        id: "voice-together",
+        label: t("editor.selection.voiceTogether"),
+        icon: running.kind === "voice" ? Spinner : Sparkles,
+        badge: voiceableCount > 1 ? menuBadge(Math.min(voiceableCount, 12)) : undefined,
+        disabled: isBusy || voiceableCount < 2 || !onVoiceTogether,
+        disabledReason: voiceReason ?? undefined,
+        description: voiceAbout ?? undefined,
+        onClick: () => { void onVoice() },
+      },
+    })
+
+    // AQU-1722: the other batch — one take PER line, all in one chosen
+    // voice, rather than one shared clip. Sits beside "Voice together"
+    // because the two are easy to confuse and the (i)s beside them are
+    // where the difference is stated.
+    const batchAbout = voiceableCount > 0 ? t("audio.batchVoice.tooltip", { count: voiceableCount }) : null
+    actions.push({
+      id: "generate-voice",
+      sizeKey: `${voiceableCount}`,
+      inline: (
+        <>
+          <AppTooltip content={voiceableCount === 0 ? t("audio.batchVoice.needTranslated") : null}>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => setVoiceBatchOpen(true)}
+              disabled={isBusy || voiceableCount === 0}
+            >
+              <AudioLines className="me-1 h-3.5 w-3.5" />
+              {t("audio.batchVoice.title")}
+              {voiceableCount > 0 && (
+                <span className="ms-1 rounded-md bg-foreground/10 px-1.5 py-0.5 tabular-nums">
+                  {voiceableCount}
+                </span>
+              )}
+            </Button>
+          </AppTooltip>
+          {batchAbout && (
+            <InfoNote label={t("common.aboutAria", { name: t("audio.batchVoice.title") })} side="top">
+              {batchAbout}
+            </InfoNote>
+          )}
+        </>
+      ),
+      menu: {
+        id: "generate-voice",
+        label: t("audio.batchVoice.title"),
+        icon: AudioLines,
+        badge: voiceableCount > 0 ? menuBadge(voiceableCount) : undefined,
+        disabled: isBusy || voiceableCount === 0,
+        disabledReason: voiceableCount === 0 ? t("audio.batchVoice.needTranslated") : undefined,
+        description: batchAbout ?? undefined,
+        onClick: () => setVoiceBatchOpen(true),
+      },
+    })
+  }
+
+  if (!copyOnly && !audioMode && !audioOnlyLane) {
+    // AQU-1459: the permission reason comes FIRST. A validator sees why the
+    // button is dark in the terms of their role, not "all translated".
+    const translateReason = !canCommitTarget ? t("editor.selection.translateNoPermission") :
+      !completeBatch ? t("editor.selection.translateNotConfigured") :
+      missingCount === 0 ? t("editor.selection.allTranslated") :
+      null
+    const translateDisabled = isBusy || missingCount === 0 || !completeBatch || !canCommitTarget
+    const translateBadge = missingCount > 0 && allHaveTranslation === false
+    actions.push({
+      id: "translate",
+      sizeKey: `${translateBadge ? missingCount : ""}`,
+      inline: (
+        <AppTooltip content={translateReason}>
           <Button
             type="button"
             size="sm"
             variant="default"
-            onClick={onVoice}
-            disabled={isBusy || voiceableCount < 2 || !onVoiceTogether}
+            onClick={onTranslate}
+            disabled={translateDisabled}
           >
-            {running.kind === "voice" ? (
+            {running.kind === "translate" ? (
               <Spinner className="me-1 size-3.5" />
             ) : (
-              <Sparkles className="me-1 h-3.5 w-3.5" />
+              <Languages className="me-1 h-3.5 w-3.5" />
             )}
-            {t("editor.selection.voiceTogether")}
-            {voiceableCount > 1 && (
+            {t("editor.selection.translate")}
+            {translateBadge && (
               <span className="ms-1 rounded-md bg-primary-foreground/20 px-1.5 py-0.5 tabular-nums text-primary-foreground">
-                {Math.min(voiceableCount, 12)}
+                {missingCount}
               </span>
             )}
           </Button>
         </AppTooltip>
-        {onVoiceTogether && voiceableCount >= 2 && (
-          <InfoNote label={t("common.aboutAria", { name: t("editor.selection.voiceTogether") })} side="top">
-            {t("editor.selection.voiceTooltip", { count: voiceableCount })}
-          </InfoNote>
-        )}
-        </span>
-      )}
-      {/* AQU-1722: the other batch — one take PER line, all in one chosen
-          voice, rather than one shared clip. Sits beside "Voice together"
-          because the two are easy to confuse and the (i)s beside them are
-          where the difference is stated. */}
-      {!copyOnly && audioMode && !audioOnlyLane && (
-        <span className="flex shrink-0 items-center gap-0.5">
-        <AppTooltip content={voiceableCount === 0 ? t("audio.batchVoice.needTranslated") : null}>
+      ),
+      menu: {
+        id: "translate",
+        label: t("editor.selection.translate"),
+        icon: running.kind === "translate" ? Spinner : Languages,
+        badge: translateBadge ? menuBadge(missingCount) : undefined,
+        disabled: translateDisabled,
+        disabledReason: translateReason ?? undefined,
+        onClick: () => { void onTranslate() },
+      },
+    })
+
+    // Which lines a partial run signs off, and why it leaves the rest, is
+    // behind the (i) beside it (AQU-2260; it was the button's hover).
+    const partial = validatePartialTooltip && !validateDisabledReason ? validatePartialTooltip : null
+    actions.push({
+      id: "validate-text",
+      sizeKey: `${validatableCount}|${Boolean(partial)}`,
+      inline: (
+        <>
+          <AppTooltip content={validateDisabledReason}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => { void onValidate() }}
+              disabled={isBusy || validatableCount === 0}
+            >
+              {running.kind === "validate" ? (
+                <Spinner className="me-1 size-3.5" />
+              ) : null}
+              {t("editor.selection.validateText")}
+              {validatableCount > 0 && (
+                <span className="ms-1 rounded-md bg-muted px-1.5 py-0.5 tabular-nums text-muted-foreground">
+                  {validatableCount}
+                </span>
+              )}
+            </Button>
+          </AppTooltip>
+          {partial && (
+            <InfoNote label={t("common.aboutAria", { name: t("editor.selection.validateText") })} side="top">
+              <span className="flex flex-col gap-1">
+                <span>{partial[0]}</span>
+                <span>{partial[1]}</span>
+              </span>
+            </InfoNote>
+          )}
+        </>
+      ),
+      menu: {
+        id: "validate-text",
+        label: t("editor.selection.validateText"),
+        icon: running.kind === "validate" ? Spinner : undefined,
+        badge: validatableCount > 0 ? menuBadge(validatableCount) : undefined,
+        disabled: isBusy || validatableCount === 0,
+        disabledReason: validateDisabledReason ?? undefined,
+        description: partial ? partial.join(" ") : undefined,
+        onClick: () => { void onValidate() },
+      },
+    })
+
+    actions.push({
+      id: "remove-text-validations",
+      sizeKey: `${unvalidatableCount}`,
+      inline: (
+        <AppTooltip content={unvalidatableCount === 0 ? t("editor.selection.noValidations") : null}>
           <Button
             type="button"
             size="sm"
-            variant="secondary"
-            onClick={() => setVoiceBatchOpen(true)}
-            disabled={isBusy || voiceableCount === 0}
+            variant="outline"
+            onClick={onUnvalidate}
+            disabled={isBusy || unvalidatableCount === 0}
           >
-            <AudioLines className="me-1 h-3.5 w-3.5" />
-            {t("audio.batchVoice.title")}
-            {voiceableCount > 0 && (
-              <span className="ms-1 rounded-md bg-foreground/10 px-1.5 py-0.5 tabular-nums">
-                {voiceableCount}
+            {t("editor.selection.removeMyValidations")}
+            {unvalidatableCount > 0 && (
+              <span className="ms-1 rounded-md bg-muted px-1.5 py-0.5 tabular-nums text-muted-foreground">
+                {unvalidatableCount}
               </span>
             )}
           </Button>
         </AppTooltip>
-        {voiceableCount > 0 && (
-          <InfoNote label={t("common.aboutAria", { name: t("audio.batchVoice.title") })} side="top">
-            {t("audio.batchVoice.tooltip", { count: voiceableCount })}
-          </InfoNote>
-        )}
-        </span>
-      )}
-      {!copyOnly && !audioMode && !audioOnlyLane && (
-        <>
-      <AppTooltip content={
-        // AQU-1459: the permission reason comes FIRST. A validator sees why the
-        // button is dark in the terms of their role, not "all translated".
-        !canCommitTarget ? t("editor.selection.translateNoPermission") :
-        !completeBatch ? t("editor.selection.translateNotConfigured") :
-        missingCount === 0 ? t("editor.selection.allTranslated") :
-        null
-      }>
-        <Button
-          type="button"
-          size="sm"
-          variant="default"
-          onClick={onTranslate}
-          disabled={isBusy || missingCount === 0 || !completeBatch || !canCommitTarget}
-        >
-          {running.kind === "translate" ? (
-            <Spinner className="me-1 size-3.5" />
-          ) : (
-            <Languages className="me-1 h-3.5 w-3.5" />
-          )}
-          {t("editor.selection.translate")}
-          {missingCount > 0 && allHaveTranslation === false && (
-            <span className="ms-1 rounded-md bg-primary-foreground/20 px-1.5 py-0.5 tabular-nums text-primary-foreground">
-              {missingCount}
-            </span>
-          )}
-        </Button>
-      </AppTooltip>
-      {/* Which lines a partial run signs off, and why it leaves the rest, is
-          behind the (i) beside it (AQU-2260; it was the button's hover). */}
-      <span className="flex shrink-0 items-center gap-0.5">
-      <AppTooltip content={validateDisabledReason}>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => { void onValidate() }}
-          disabled={isBusy || validatableCount === 0}
-        >
-          {running.kind === "validate" ? (
-            <Spinner className="me-1 size-3.5" />
-          ) : null}
-          {t("editor.selection.validateText")}
-          {validatableCount > 0 && (
-            <span className="ms-1 rounded-md bg-muted px-1.5 py-0.5 tabular-nums text-muted-foreground">
-              {validatableCount}
-            </span>
-          )}
-        </Button>
-      </AppTooltip>
-      {validatePartialTooltip && !validateDisabledReason && (
-        <InfoNote label={t("common.aboutAria", { name: t("editor.selection.validateText") })} side="top">
-          {validatePartialTooltip}
-        </InfoNote>
-      )}
-      </span>
-      <AppTooltip content={unvalidatableCount === 0 ? t("editor.selection.noValidations") : null}>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={onUnvalidate}
-          disabled={isBusy || unvalidatableCount === 0}
-        >
-          {t("editor.selection.removeMyValidations")}
-          {unvalidatableCount > 0 && (
-            <span className="ms-1 rounded-md bg-muted px-1.5 py-0.5 tabular-nums text-muted-foreground">
-              {unvalidatableCount}
-            </span>
-          )}
-        </Button>
-      </AppTooltip>
-        </>
-      )}
-      {/* AQU-490 — the audio pair, and it is a PAIR: "Validate audio" used to
-          be a lone button that vanished the moment you used it, so the click
-          that emptied it also hid the way back. Sam, 2026-09-22: it behaves
-          like the text pair beside it, always present and merely enabled or
-          disabled, with an opposite action.
+      ),
+      menu: {
+        id: "remove-text-validations",
+        label: t("editor.selection.removeMyValidations"),
+        badge: unvalidatableCount > 0 ? menuBadge(unvalidatableCount) : undefined,
+        disabled: isBusy || unvalidatableCount === 0,
+        disabledReason: unvalidatableCount === 0 ? t("editor.selection.noValidations") : undefined,
+        onClick: onUnvalidate,
+      },
+    })
+  }
 
-          Present once the FILE has audio rather than once the SELECTION has
-          something to validate — that difference is the fix. A text-only file
-          still shows only the text pair, so nothing grows two dead buttons.
+  // AQU-490 — the audio pair, and it is a PAIR: "Validate audio" used to
+  // be a lone button that vanished the moment you used it, so the click
+  // that emptied it also hid the way back. Sam, 2026-09-22: it behaves
+  // like the text pair beside it, always present and merely enabled or
+  // disabled, with an opposite action.
+  //
+  // Present once the FILE has audio rather than once the SELECTION has
+  // something to validate — that difference is the fix. A text-only file
+  // still shows only the text pair, so nothing grows two dead buttons.
+  //
+  // OUTSIDE the `!audioMode` branch, unlike the text actions: the Audio
+  // view is where recordings are worked on, and this is the one
+  // validation it offers.
+  if (!copyOnly && (fileHasAudio || audioOnlyLane)) {
+    actions.push({
+      id: "validate-audio",
+      sizeKey: `${audioTakeTargets.length}`,
+      inline: (
+        <AppTooltip content={validateAudioDisabledReason || null}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={onValidateAudio}
+            disabled={isBusy || audioTakeTargets.length === 0}
+          >
+            {running.kind === "validate-audio" ? <Spinner className="me-1 size-3.5" /> : null}
+            {t("editor.selection.validateAudio")}
+            {audioTakeTargets.length > 0 && (
+              <span className="ms-1 rounded-md bg-muted px-1.5 py-0.5 tabular-nums text-muted-foreground">
+                {audioTakeTargets.length}
+              </span>
+            )}
+          </Button>
+        </AppTooltip>
+      ),
+      menu: {
+        id: "validate-audio",
+        label: t("editor.selection.validateAudio"),
+        icon: running.kind === "validate-audio" ? Spinner : undefined,
+        badge: audioTakeTargets.length > 0 ? menuBadge(audioTakeTargets.length) : undefined,
+        disabled: isBusy || audioTakeTargets.length === 0,
+        disabledReason: validateAudioDisabledReason ?? undefined,
+        onClick: () => { void onValidateAudio() },
+      },
+    })
+    actions.push({
+      id: "remove-audio-validations",
+      sizeKey: `${audioRemoveTargets.length}`,
+      inline: (
+        <AppTooltip content={audioRemoveTargets.length === 0 ? t("editor.selection.noAudioValidations") : null}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={onUnvalidateAudio}
+            disabled={isBusy || audioRemoveTargets.length === 0}
+          >
+            {t("editor.selection.removeMyAudioValidations")}
+            {audioRemoveTargets.length > 0 && (
+              <span className="ms-1 rounded-md bg-muted px-1.5 py-0.5 tabular-nums text-muted-foreground">
+                {audioRemoveTargets.length}
+              </span>
+            )}
+          </Button>
+        </AppTooltip>
+      ),
+      menu: {
+        id: "remove-audio-validations",
+        label: t("editor.selection.removeMyAudioValidations"),
+        badge: audioRemoveTargets.length > 0 ? menuBadge(audioRemoveTargets.length) : undefined,
+        disabled: isBusy || audioRemoveTargets.length === 0,
+        disabledReason: audioRemoveTargets.length === 0 ? t("editor.selection.noAudioValidations") : undefined,
+        onClick: () => { void onUnvalidateAudio() },
+      },
+    })
 
-          OUTSIDE the `!audioMode` branch, unlike the text actions: the Audio
-          view is where recordings are worked on, and this is the one
-          validation it offers. */}
-      {!copyOnly && (fileHasAudio || audioOnlyLane) && (
-        <>
-          <AppTooltip content={validateAudioDisabledReason || null}>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={onValidateAudio}
-              disabled={isBusy || audioTakeTargets.length === 0}
-            >
-              {running.kind === "validate-audio" ? <Spinner className="me-1 size-3.5" /> : null}
-              {t("editor.selection.validateAudio")}
-              {audioTakeTargets.length > 0 && (
-                <span className="ms-1 rounded-md bg-muted px-1.5 py-0.5 tabular-nums text-muted-foreground">
-                  {audioTakeTargets.length}
-                </span>
-              )}
-            </Button>
-          </AppTooltip>
-          <AppTooltip content={audioRemoveTargets.length === 0 ? t("editor.selection.noAudioValidations") : null}>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={onUnvalidateAudio}
-              disabled={isBusy || audioRemoveTargets.length === 0}
-            >
-              {t("editor.selection.removeMyAudioValidations")}
-              {audioRemoveTargets.length > 0 && (
-                <span className="ms-1 rounded-md bg-muted px-1.5 py-0.5 tabular-nums text-muted-foreground">
-                  {audioRemoveTargets.length}
-                </span>
-              )}
-            </Button>
-          </AppTooltip>
-        </>
-      )}
-      {!copyOnly && !audioMode && !audioOnlyLane && (
-        <>
-      {/* AQU-186: Harmonize affordance — appears when ≥ 1 selected cell has a
-          translation (v1 minimum per spec). Disabled when canHarmonize=false
-          (role too low) or onHarmonize callback not provided. */}
-      {onHarmonize != null && harmonizableCount > 0 && (
+    // AQU-3006: bulk audio delete — available whenever the file has audio,
+    // disabled when no selected cell has an active take to remove.
+    const deleteAudioCellCount = new Set(deleteAudioTargets.map((r) => r.cellId)).size
+    const deleteAudioDisabledReason = deleteAudioTargets.length === 0
+      ? t("editor.selection.deleteAudioNoTakes")
+      : null
+    actions.push({
+      id: "delete-audio",
+      sizeKey: `${deleteAudioCellCount}`,
+      inline: (
+        <AppTooltip content={deleteAudioDisabledReason}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setDeleteAudioConfirmOpen(true)}
+            disabled={isBusy || deleteAudioTargets.length === 0}
+            data-testid="selection-delete-audio-btn"
+          >
+            <Trash2 className="me-1 h-3.5 w-3.5" />
+            {t("editor.selection.deleteAudio")}
+            {deleteAudioCellCount > 0 && (
+              <span className="ms-1 rounded-md bg-muted px-1.5 py-0.5 tabular-nums text-muted-foreground">
+                {deleteAudioCellCount}
+              </span>
+            )}
+          </Button>
+        </AppTooltip>
+      ),
+      menu: {
+        id: "delete-audio",
+        label: t("editor.selection.deleteAudio"),
+        icon: Trash2,
+        badge: deleteAudioCellCount > 0 ? menuBadge(deleteAudioCellCount) : undefined,
+        disabled: isBusy || deleteAudioTargets.length === 0,
+        disabledReason: deleteAudioDisabledReason ?? undefined,
+        onClick: () => setDeleteAudioConfirmOpen(true),
+      },
+    })
+  }
+
+  // AQU-186: Harmonize affordance — appears when ≥ 1 selected cell has a
+  // translation (v1 minimum per spec). Disabled when canHarmonize=false
+  // (role too low) or onHarmonize callback not provided.
+  if (!copyOnly && !audioMode && !audioOnlyLane && onHarmonize != null && harmonizableCount > 0) {
+    const harmonize = () => onHarmonize(selectedCells.filter((c) => c.translated.trim()))
+    actions.push({
+      id: "harmonize",
+      sizeKey: `${harmonizableCount}`,
+      inline: (
         <AppTooltip content={!canHarmonize ? t("editor.selection.harmonizeNeedLead") : null}>
           <Button
             type="button"
             size="sm"
             variant="outline"
-            onClick={() => onHarmonize(selectedCells.filter((c) => c.translated.trim()))}
+            onClick={harmonize}
             disabled={isBusy || !canHarmonize}
             data-testid="selection-harmonize-btn"
           >
@@ -1165,21 +1482,135 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
             </span>
           </Button>
         </AppTooltip>
-      )}
-        </>
-      )}
-      <AppTooltip content={t("editor.selection.clearTooltip")}>
+      ),
+      menu: {
+        id: "harmonize",
+        label: t("editor.selection.harmonize"),
+        icon: Wand2,
+        badge: menuBadge(harmonizableCount),
+        disabled: isBusy || !canHarmonize,
+        disabledReason: canHarmonize ? undefined : t("editor.selection.harmonizeNeedLead"),
+        onClick: harmonize,
+      },
+    })
+  }
+
+  // COMEANDSEE slice 1 (board 80 C): offered in every lens and on an
+  // audio-only language too — a Dub starts audio only (Q84) and its script
+  // is still pulled. Last of the actions, so it is among the first to go
+  // under More when the bar is tight (question 130).
+  if (onPullLinked != null && pullLinkedCount > 0) {
+    const pull = () => onPullLinked(selectedCells)
+    actions.push({
+      id: "pull-linked",
+      sizeKey: `${pullLinkedCount}`,
+      inline: (
         <Button
           type="button"
-          size="icon-sm"
-          variant="ghost"
-          onClick={() => clearSelection()}
+          size="sm"
+          variant="outline"
+          onClick={pull}
           disabled={isBusy}
-          aria-label={t("editor.selection.clear")}
+          data-testid="selection-pull-linked-btn"
         >
-          <X className="h-3.5 w-3.5" />
+          <ArrowDownToLine className="me-1 h-3.5 w-3.5" />
+          {t("editor.dub.pullLinked")}
+          <span className="ms-1 rounded-md bg-muted px-1.5 py-0.5 tabular-nums text-muted-foreground">
+            {pullLinkedCount}
+          </span>
         </Button>
-      </AppTooltip>
+      ),
+      menu: {
+        id: "pull-linked",
+        label: t("editor.dub.pullLinked"),
+        icon: ArrowDownToLine,
+        badge: menuBadge(pullLinkedCount),
+        disabled: isBusy,
+        onClick: pull,
+      },
+    })
+  }
+
+  const countLabel = t("editor.selection.count", { count: selectedCells.length })
+  const needLabel = missingCount > 0 && !audioOnlyLane
+    ? t("editor.selection.needTranslation", { count: missingCount })
+    : null
+  const overflowable = actions.filter((a) => !a.pinned).map((a) => a.id)
+  // `tight`: even with every other action under More the bar is wider than a
+  // phone. Then More is drawn as its ⋯ alone and the count drops its "need
+  // translation" note (the table still marks those lines); a label still too
+  // long ends in an ellipsis rather than off the screen.
+  const { barRef, measuring, overflowed, tight } = useToolbarOverflow(
+    overflowable,
+    [countLabel, needLabel, t("nav.sidebarSection.more"), ...actions.map((a) => `${a.id}:${a.sizeKey}`)].join("|"),
+  )
+  const menuItems = actions.flatMap((a) => (a.menu && (measuring || overflowed.has(a.id)) ? [{ ...a.menu, testId: `selection-more-${a.id}` }] : []))
+
+  if (selectedCells.length === 0) return null
+
+  return (
+    <div
+      ref={(el) => { barRef.current = el }}
+      className={cn(
+        "pointer-events-auto fixed left-1/2 z-30 flex -translate-x-1/2 items-center gap-2",
+        // Question 123: above the playback bar (its measured height, published
+        // by usePlaybackBarClearance), so its Play/Pause is never covered;
+        // with no playback bar, 1rem from the bottom as before.
+        "bottom-[calc(var(--playback-bar-clearance,0px)_+_1rem)] rounded-md border bg-card px-2 py-2 text-xs ring-1 ring-foreground/10",
+        // Never wider than the window less its 16 px gutters, once measured
+        // (question 130); while measuring, its full width is what is read.
+        !measuring && "max-w-[calc(100vw-2rem)]",
+      )}
+      role="toolbar"
+      aria-label={t("editor.selection.actions")}
+    >
+      {/* Never wraps: with two validation pairs beside it the label was the
+          only flexible thing left and folded onto four lines. It keeps its
+          width; the actions that do not fit go into More (question 130). */}
+      <span data-bar-part="count" className={cn("whitespace-nowrap font-medium", measuring ? "shrink-0" : "min-w-0 truncate")}>
+        {countLabel}
+        {needLabel && !tight && (
+          <span className="ms-1 text-muted-foreground">
+            {needLabel}
+          </span>
+        )}
+      </span>
+      <div data-bar-part="divider" className="mx-1 h-5 w-px rounded-lg" />
+      {actions.map((a) => overflowed.has(a.id) ? null : (
+        <span key={a.id} data-bar-part="item" data-bar-item={a.id} className="flex shrink-0 items-center gap-0.5">
+          {a.inline}
+        </span>
+      ))}
+      {menuItems.length > 0 && (
+        // While the bar measures itself the trigger is drawn too, so its
+        // width is known before anything has to move into it.
+        <span data-bar-part="more" className="flex shrink-0 items-center">
+          <OverflowMenu
+            items={menuItems}
+            triggerVariant="outline"
+            triggerSize={tight ? "icon-sm" : "sm"}
+            triggerLabel={tight ? undefined : t("nav.sidebarSection.more")}
+            ariaLabel={t("nav.sidebarSection.more")}
+            side="top"
+            align="end"
+            testId="selection-more"
+          />
+        </span>
+      )}
+      <span data-bar-part="clear" className="flex shrink-0 items-center">
+        <AppTooltip content={t("editor.selection.clearTooltip")}>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            onClick={() => clearSelection()}
+            disabled={isBusy}
+            aria-label={t("editor.selection.clear")}
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </AppTooltip>
+      </span>
       {voiceBatchOpen && (
         <BatchVoiceDialog
           project={project}
@@ -1191,6 +1622,67 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
           onClose={() => setVoiceBatchOpen(false)}
         />
       )}
+      {/* AQU-3006: bulk audio delete confirmation dialog */}
+      {deleteAudioConfirmOpen && (() => {
+        const cellCount = new Set(deleteAudioTargets.map((r) => r.cellId)).size
+        return (
+          <AlertDialog
+            open={deleteAudioConfirmOpen}
+            onOpenChange={(next) => { if (!next) setDeleteAudioConfirmOpen(false) }}
+          >
+            <AlertDialogContent data-testid="delete-audio-confirm">
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {t("editor.selection.deleteAudioConfirmTitle", { count: cellCount })}
+                </AlertDialogTitle>
+                <AlertDialogDescription className="flex flex-col gap-2">
+                  <span>
+                    {t("editor.selection.deleteAudioConfirmBody", { takes: deleteAudioTargets.length })}
+                  </span>
+                  {deleteAudioValidatedCount > 0 && (
+                    <span className="font-medium text-destructive">
+                      {t("editor.selection.deleteAudioConfirmValidated", { count: deleteAudioValidatedCount })}
+                    </span>
+                  )}
+                  {deleteAudioSkippedCount > 0 && (
+                    <span>
+                      {t("editor.selection.deleteAudioConfirmSkipped", { count: deleteAudioSkippedCount })}
+                    </span>
+                  )}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+                <AlertDialogAction
+                  variant="destructive"
+                  data-testid="delete-audio-confirm-action"
+                  onClick={() => {
+                    setDeleteAudioConfirmOpen(false)
+                    void onDeleteAudioConfirmed()
+                  }}
+                >
+                  {t("editor.selection.deleteAudioConfirmAction")}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )
+      })()}
     </div>
   )
+}
+
+/**
+ * One action of the bar, described once for its two places (question 130):
+ * `inline` is its button (with any (i) beside it) on the bar, `menu` its row
+ * in More when the bar is too narrow for it. A `pinned` action never moves.
+ * `sizeKey` holds what changes its width (a count, an (i) appearing), so the
+ * bar measures itself again only when one of those does.
+ */
+interface BarAction {
+  id: string
+  inline: ReactNode
+  menu?: OverflowMenuItem
+  pinned?: boolean
+  sizeKey: string
 }

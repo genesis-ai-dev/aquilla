@@ -1,0 +1,1092 @@
+{
+  "locale": "ms",
+  "rules": [
+    "Write standard Malay of Malaysia, never Indonesian: tetapan not pengaturan, pasukan not tim, padam not hapus. Address the user as anda, lower case in mid-sentence, and say kami for \"we\".",
+    "Buttons and menu items take the bare verb without meN- (Simpan, Padam). Sentences take the full verb (mengeksport). Section titles are nouns. Leave out \"sila\" where the English is a routine step.",
+    "In progress is a meN- verb with … (Menyimpan…), done is a di- verb (Disimpan), and \"could not\" is Tidak dapat + verb.",
+    "Use sentence case and the same marks and spacing as English, with no comma before \"dan\". Quotes are “ ” with ‘ ’ inside. Use the single character … with no space before it.",
+    "Digits are written as in English: 1,234.5, not the Indonesian 1.234,5.",
+    "There is one plural form. Use the number and the bare noun (3 fail), never a doubled noun. Do not add sebuah or satu for \"a\".",
+    "New is baharu, not baru, except in the fixed name Perjanjian Baru.",
+    "Keep these acts apart: sahkan (a person validates a cell or take), luluskan (terms, suggestions and proposed changes), semak (a person reads). An automatic check is semakan automatik where both appear.",
+    "Keep these apart: undo Buat asal and redo Buat semula; alih keluar (off a list), padam (destroy) and buang (discard unsaved work); lapuk (behind its source) and usang (a retired concept)."
+  ],
+  "terms": [
+    {
+      "en": "cell",
+      "tr": "sel",
+      "avoid": [],
+      "note": "Never \"baris\" (line) for the same thing. No doubling: \"3 sel\".",
+      "evidence": "WordPress, ONLYOFFICE ms",
+      "status": "attested"
+    },
+    {
+      "en": "project",
+      "tr": "projek",
+      "avoid": [
+        "proyek"
+      ],
+      "note": "Spelled with k at the end, no y.",
+      "evidence": "MediaWiki Translate, Godot ms; DBP",
+      "status": "attested"
+    },
+    {
+      "en": "file",
+      "tr": "fail",
+      "avoid": [
+        "berkas",
+        "file"
+      ],
+      "note": "\"Fail\" is the noun file, never \"failure\".",
+      "evidence": "Android, Signal, WordPress ms",
+      "status": "attested"
+    },
+    {
+      "en": "language lane",
+      "tr": "lorong bahasa",
+      "avoid": [
+        "laluan bahasa"
+      ],
+      "note": "Not \"laluan\": that is the word for a folder path. Not plain \"bahasa\", which is the language itself.",
+      "evidence": "DBP Inggeris-Melayu \"lane\" = lorong; Lark and Rework ms (swimlane); \"laluan\" = path in Poedit, VLC, OBS, Godot ms",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "source (text, column)",
+      "tr": "sumber",
+      "avoid": [],
+      "note": "\"teks sumber\", \"bahasa sumber\".",
+      "evidence": "Poedit, MediaWiki Translate ms",
+      "status": "attested"
+    },
+    {
+      "en": "target (text, column)",
+      "tr": "sasaran",
+      "avoid": [
+        "target"
+      ],
+      "note": "\"teks sasaran\", \"bahasa sasaran\".",
+      "evidence": "DBP (Computing); UniMAP paper on translation",
+      "status": "attested"
+    },
+    {
+      "en": "translation",
+      "tr": "terjemahan",
+      "avoid": [],
+      "note": "The noun. A key term's rendering is \"padanan\".",
+      "evidence": "Poedit, Content Translation ms",
+      "status": "attested"
+    },
+    {
+      "en": "translate",
+      "tr": "terjemah",
+      "avoid": [
+        "terjemahkan"
+      ],
+      "note": "Button root. In a sentence \"menterjemah\" (keep the t).",
+      "evidence": "MediaWiki Translate, Firefox, Telegram ms",
+      "status": "attested"
+    },
+    {
+      "en": "translator",
+      "tr": "penterjemah",
+      "avoid": [
+        "penerjemah"
+      ],
+      "note": "\"Penerjemah\" is Indonesian.",
+      "evidence": "DBP; Poedit ms",
+      "status": "attested"
+    },
+    {
+      "en": "draft (noun)",
+      "tr": "draf",
+      "avoid": [
+        "draft",
+        "konsep"
+      ],
+      "note": "\"Draf AI\".",
+      "evidence": "WordPress, Signal ms; DBP",
+      "status": "attested"
+    },
+    {
+      "en": "draft (verb, by AI)",
+      "tr": "jana draf",
+      "avoid": [],
+      "note": "\"Jana semua draf\". Progress: \"Menjana draf…\". \"Draf\" alone is a noun.",
+      "evidence": "Constructed from \"jana\" (shipped) and \"draf\" (DBP)",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "draft (verb, by a person)",
+      "tr": "mendraf",
+      "avoid": [],
+      "note": "Sentences only.",
+      "evidence": "DBP Inggeris-Melayu",
+      "status": "attested"
+    },
+    {
+      "en": "validate (a cell)",
+      "tr": "sahkan",
+      "avoid": [
+        "validasi",
+        "luluskan"
+      ],
+      "note": "Button. Sentence \"mengesahkan\". A person vouches for the cell or take.",
+      "evidence": "Poedit ms; DBP",
+      "status": "attested"
+    },
+    {
+      "en": "validation",
+      "tr": "pengesahan",
+      "avoid": [
+        "validasi"
+      ],
+      "note": "Noun for headings and counts.",
+      "evidence": "Poedit ms; DBP",
+      "status": "attested"
+    },
+    {
+      "en": "validated",
+      "tr": "disahkan",
+      "avoid": [
+        "divalidasi",
+        "tervalidasi"
+      ],
+      "note": "After a noun: \"sel yang disahkan\".",
+      "evidence": "Signal ms \"Tanda sebagai disahkan\"; WordPress ms",
+      "status": "attested"
+    },
+    {
+      "en": "unvalidated",
+      "tr": "belum disahkan",
+      "avoid": [
+        "tidak divalidasi"
+      ],
+      "note": "State. The action \"Unvalidate\" is \"Batalkan pengesahan\".",
+      "evidence": "shipped; same pattern as Content Translation ms \"belum disemak\"",
+      "status": "shipped"
+    },
+    {
+      "en": "approve",
+      "tr": "luluskan",
+      "avoid": [
+        "setujui",
+        "sahkan"
+      ],
+      "note": "Button. For terms, suggestions and proposed changes.",
+      "evidence": "Signal ms; DBP \"kelulusan\"",
+      "status": "attested"
+    },
+    {
+      "en": "reject",
+      "tr": "tolak",
+      "avoid": [],
+      "note": "State \"ditolak\".",
+      "evidence": "Signal, ONLYOFFICE, Google Docs ms",
+      "status": "attested"
+    },
+    {
+      "en": "confirm (dialog button)",
+      "tr": "teruskan",
+      "avoid": [
+        "sahkan"
+      ],
+      "note": "Better still, name the action: \"Padam\", \"Alih keluar\". \"Sahkan\" already means validate here.",
+      "evidence": "shipped; other apps use \"Sahkan\", which collides here",
+      "status": "shipped"
+    },
+    {
+      "en": "confirm (word alignment)",
+      "tr": "sahkan",
+      "avoid": [],
+      "note": "Always name the object: \"Sahkan penjajaran ini\".",
+      "evidence": "shipped; WordPress and Signal ms",
+      "status": "shipped"
+    },
+    {
+      "en": "review (verb)",
+      "tr": "semak",
+      "avoid": [
+        "tinjau"
+      ],
+      "note": "A person reading and judging. Sentence \"menyemak\", state \"disemak\". Not \"kaji semula\".",
+      "evidence": "MediaWiki Translate, Content Translation, ONLYOFFICE ms",
+      "status": "attested"
+    },
+    {
+      "en": "reviewer",
+      "tr": "penyemak",
+      "avoid": [
+        "pengulas",
+        "peninjau"
+      ],
+      "note": "\"Pengulas\" is the Commenter role.",
+      "evidence": "DBP advice service",
+      "status": "attested"
+    },
+    {
+      "en": "check (noun, automatic)",
+      "tr": "semakan",
+      "avoid": [
+        "cek"
+      ],
+      "note": "Write \"semakan automatik\" where a person's review is also on screen.",
+      "evidence": "Poedit ms \"Semakan tanda baca\"; shipped",
+      "status": "attested"
+    },
+    {
+      "en": "issue",
+      "tr": "isu",
+      "avoid": [],
+      "note": "Label and counts: \"3 isu\". \"Masalah\" is fine in a sentence, not as the label.",
+      "evidence": "Poedit, WordPress, Signal ms",
+      "status": "attested"
+    },
+    {
+      "en": "waive (a flagged issue)",
+      "tr": "ketepikan",
+      "avoid": [],
+      "note": "State \"diketepikan\", not \"dikecualikan\". Name the object, because Dismiss uses the same verb.",
+      "evidence": "DBP Inggeris-Melayu \"waive\"",
+      "status": "attested"
+    },
+    {
+      "en": "dismiss",
+      "tr": "ketepikan",
+      "avoid": [
+        "tolak",
+        "buang"
+      ],
+      "note": "For a message bar \"Tutup\" is also fine.",
+      "evidence": "Android, WordPress, Mastodon ms",
+      "status": "attested"
+    },
+    {
+      "en": "rule",
+      "tr": "peraturan",
+      "avoid": [
+        "aturan"
+      ],
+      "note": "\"Aturan\" is Indonesian for rule.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "health",
+      "tr": "kesihatan",
+      "avoid": [
+        "kesehatan",
+        "sokongan carian"
+      ],
+      "note": "One word everywhere for the Health score.",
+      "evidence": "WordPress ms \"Kesihatan Laman\"",
+      "status": "attested"
+    },
+    {
+      "en": "stale, out of date",
+      "tr": "lapuk",
+      "avoid": [
+        "basi"
+      ],
+      "note": "\"sudah lapuk\". Longer and clearer: \"sumber telah berubah\".",
+      "evidence": "WordPress, Signal ms",
+      "status": "attested"
+    },
+    {
+      "en": "deprecated (concept)",
+      "tr": "usang",
+      "avoid": [
+        "lapuk"
+      ],
+      "note": "A term no longer used. Kept apart from \"lapuk\" (out of date).",
+      "evidence": "Godot ms; DBP obsolete = usang",
+      "status": "attested"
+    },
+    {
+      "en": "sync (verb)",
+      "tr": "segerakkan",
+      "avoid": [
+        "sinkronkan",
+        "sinkronisasi"
+      ],
+      "note": "\"Segerakkan sekarang\". Progress \"Menyegerakkan…\". State \"disegerakkan\".",
+      "evidence": "Signal, Godot, AndBible ms",
+      "status": "attested"
+    },
+    {
+      "en": "sync (noun)",
+      "tr": "penyegerakan",
+      "avoid": [
+        "sinkronisasi"
+      ],
+      "note": "\"Penyegerakan gagal\".",
+      "evidence": "Android, Signal ms; DBP",
+      "status": "attested"
+    },
+    {
+      "en": "pending changes",
+      "tr": "perubahan belum disegerakkan",
+      "avoid": [
+        "peti keluar",
+        "perubahan tertunda",
+        "perubahan tertunggak"
+      ],
+      "note": "The queue of edits not sent yet. \"Tertunda\" means postponed.",
+      "evidence": "Built from \"disegerakkan\" (Signal, AndBible); DBP pending = belum selesai",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "pending (invitation, approval)",
+      "tr": "menunggu",
+      "avoid": [
+        "tertunda",
+        "tertunggak"
+      ],
+      "note": "Say what is awaited: \"menunggu kelulusan\", \"menunggu semakan\".",
+      "evidence": "DBP pending approval = menunggu kelulusan; Signal, WordPress ms",
+      "status": "attested"
+    },
+    {
+      "en": "offline",
+      "tr": "luar talian",
+      "avoid": [
+        "luring",
+        "offline"
+      ],
+      "note": "Lower case mid-sentence. Online = \"dalam talian\".",
+      "evidence": "Google Docs help, Firefox ms; DBP",
+      "status": "attested"
+    },
+    {
+      "en": "import",
+      "tr": "import",
+      "avoid": [
+        "impor",
+        "impost"
+      ],
+      "note": "Same form for noun and button. Sentence \"mengimport\", state \"diimport\".",
+      "evidence": "WordPress, MediaWiki ms",
+      "status": "attested"
+    },
+    {
+      "en": "export",
+      "tr": "eksport",
+      "avoid": [
+        "ekspor",
+        "ekspot"
+      ],
+      "note": "Sentence \"mengeksport\", state \"dieksport\".",
+      "evidence": "WordPress, MediaWiki, OBS ms",
+      "status": "attested"
+    },
+    {
+      "en": "upload",
+      "tr": "muat naik",
+      "avoid": [
+        "unggah"
+      ],
+      "note": "Two words. State \"dimuat naik\", progress \"Memuat naik…\".",
+      "evidence": "Signal, MediaWiki ms; DBP",
+      "status": "attested"
+    },
+    {
+      "en": "download",
+      "tr": "muat turun",
+      "avoid": [
+        "unduh"
+      ],
+      "note": "Two words. State \"dimuat turun\", progress \"Memuat turun…\".",
+      "evidence": "WordPress, Signal ms; DBP",
+      "status": "attested"
+    },
+    {
+      "en": "save",
+      "tr": "simpan",
+      "avoid": [],
+      "note": "State \"disimpan\", progress \"Menyimpan…\".",
+      "evidence": "Android, Signal, WordPress ms",
+      "status": "attested"
+    },
+    {
+      "en": "cancel",
+      "tr": "batal",
+      "avoid": [],
+      "note": "Alone on a button. With an object: \"Batalkan jemputan\".",
+      "evidence": "Android, Signal, WordPress ms",
+      "status": "attested"
+    },
+    {
+      "en": "delete",
+      "tr": "padam",
+      "avoid": [
+        "hapus"
+      ],
+      "note": "State \"dipadam\". It is destroyed.",
+      "evidence": "Android, Signal, WordPress ms",
+      "status": "attested"
+    },
+    {
+      "en": "remove",
+      "tr": "alih keluar",
+      "avoid": [
+        "padam"
+      ],
+      "note": "The thing still exists elsewhere. State \"dialih keluar\". Keep \"buang\" for discarding unsaved work.",
+      "evidence": "Android, Signal, WordPress ms",
+      "status": "attested"
+    },
+    {
+      "en": "archive (verb)",
+      "tr": "arkibkan",
+      "avoid": [
+        "arsipkan"
+      ],
+      "note": "State \"diarkibkan\". The noun is \"arkib\".",
+      "evidence": "Signal ms",
+      "status": "attested"
+    },
+    {
+      "en": "restore",
+      "tr": "pulihkan",
+      "avoid": [
+        "simpan semula"
+      ],
+      "note": "State \"dipulihkan\".",
+      "evidence": "Firefox, MediaWiki ms",
+      "status": "attested"
+    },
+    {
+      "en": "reset",
+      "tr": "tetapkan semula",
+      "avoid": [],
+      "note": "One form; \"Set semula\" is also in use elsewhere.",
+      "evidence": "WordPress, Signal, Godot ms",
+      "status": "attested"
+    },
+    {
+      "en": "settings",
+      "tr": "tetapan",
+      "avoid": [
+        "pengaturan",
+        "setelan"
+      ],
+      "note": "\"Tetapan projek\".",
+      "evidence": "Android, Signal, WordPress, Firefox ms",
+      "status": "attested"
+    },
+    {
+      "en": "edit",
+      "tr": "sunting",
+      "avoid": [],
+      "note": "Sentence \"menyunting\". Noun \"suntingan\". Android and Google say \"Edit\"; both are Malay, keep one.",
+      "evidence": "WordPress, MediaWiki, Poedit, Godot ms",
+      "status": "attested"
+    },
+    {
+      "en": "search",
+      "tr": "cari",
+      "avoid": [
+        "telusuri"
+      ],
+      "note": "Noun \"carian\".",
+      "evidence": "Android, Signal, WordPress ms",
+      "status": "attested"
+    },
+    {
+      "en": "replace",
+      "tr": "ganti",
+      "avoid": [],
+      "note": "\"Ganti semua\".",
+      "evidence": "WordPress, GTK ms",
+      "status": "attested"
+    },
+    {
+      "en": "undo",
+      "tr": "buat asal",
+      "avoid": [
+        "buat semula"
+      ],
+      "note": "\"Buat semula\" is Redo. Check every pair.",
+      "evidence": "Android, Signal, WordPress ms",
+      "status": "attested"
+    },
+    {
+      "en": "redo",
+      "tr": "buat semula",
+      "avoid": [
+        "buat asal"
+      ],
+      "note": "See Undo.",
+      "evidence": "Android, WordPress, GTK ms",
+      "status": "attested"
+    },
+    {
+      "en": "retry",
+      "tr": "cuba lagi",
+      "avoid": [
+        "coba lagi"
+      ],
+      "note": "One form for buttons. \"Mencuba lagi…\" in progress.",
+      "evidence": "Android, Signal, WordPress ms",
+      "status": "attested"
+    },
+    {
+      "en": "publish",
+      "tr": "terbitkan",
+      "avoid": [
+        "publikasikan"
+      ],
+      "note": "State \"diterbitkan\", progress \"Menerbitkan…\".",
+      "evidence": "Content Translation, MediaWiki ms",
+      "status": "attested"
+    },
+    {
+      "en": "history",
+      "tr": "sejarah",
+      "avoid": [
+        "riwayat"
+      ],
+      "note": "\"Sejarah versi\".",
+      "evidence": "Firefox, MediaWiki, ONLYOFFICE ms",
+      "status": "attested"
+    },
+    {
+      "en": "comment (noun)",
+      "tr": "komen",
+      "avoid": [
+        "komentar"
+      ],
+      "note": "\"Ulasan\" is Google's word, but here it can read as commentary.",
+      "evidence": "MediaWiki, ONLYOFFICE, Immich ms; Google Docs says \"ulasan\"",
+      "status": "attested"
+    },
+    {
+      "en": "thread (of comments)",
+      "tr": "bebenang",
+      "avoid": [
+        "rantaian"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "resolve (a comment)",
+      "tr": "selesaikan",
+      "avoid": [
+        "tutup"
+      ],
+      "note": "State \"selesai\" or \"diselesaikan\".",
+      "evidence": "Google Docs help, WordPress, ONLYOFFICE ms",
+      "status": "attested"
+    },
+    {
+      "en": "assign",
+      "tr": "tugaskan",
+      "avoid": [],
+      "note": "\"Tugaskan kepada\". State \"ditugaskan\".",
+      "evidence": "Google Docs help, WordPress ms",
+      "status": "attested"
+    },
+    {
+      "en": "member",
+      "tr": "ahli",
+      "avoid": [
+        "anggota"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "Signal, Telegram, MediaWiki ms",
+      "status": "attested"
+    },
+    {
+      "en": "role",
+      "tr": "peranan",
+      "avoid": [
+        "peran"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "WordPress, Telegram ms",
+      "status": "attested"
+    },
+    {
+      "en": "owner",
+      "tr": "pemilik",
+      "avoid": [
+        "pemelih"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "Android, ONLYOFFICE ms",
+      "status": "attested"
+    },
+    {
+      "en": "maintainer",
+      "tr": "penyelenggara",
+      "avoid": [],
+      "note": "Also means caretaker and organiser.",
+      "evidence": "AndBible ms; DBP",
+      "status": "attested"
+    },
+    {
+      "en": "project lead",
+      "tr": "ketua projek",
+      "avoid": [],
+      "note": "Role name; sentence case.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "project manager",
+      "tr": "pengurus projek",
+      "avoid": [
+        "manajer proyek"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "contributor",
+      "tr": "penyumbang",
+      "avoid": [
+        "kontributor"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "WordPress, Godot ms",
+      "status": "attested"
+    },
+    {
+      "en": "commenter",
+      "tr": "pengulas",
+      "avoid": [
+        "penyemak"
+      ],
+      "note": "Role name. Never use it for Reviewer.",
+      "evidence": "Google Docs help ms (role \"Pengulas\")",
+      "status": "attested"
+    },
+    {
+      "en": "viewer",
+      "tr": "pembaca",
+      "avoid": [],
+      "note": "Role that can only read. Google's Malay label was not found.",
+      "evidence": "shipped",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "team",
+      "tr": "pasukan",
+      "avoid": [
+        "tim"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "shipped; DBP advice \"pasukan penyemak\"",
+      "status": "attested"
+    },
+    {
+      "en": "workspace",
+      "tr": "ruang kerja",
+      "avoid": [],
+      "note": "\"Ruang kerja peribadi\".",
+      "evidence": "ONLYOFFICE, AndBible ms",
+      "status": "attested"
+    },
+    {
+      "en": "invite (verb)",
+      "tr": "jemput",
+      "avoid": [
+        "undang"
+      ],
+      "note": "The noun is \"jemputan\": \"Hantar jemputan\".",
+      "evidence": "Signal, Telegram ms",
+      "status": "attested"
+    },
+    {
+      "en": "sign in",
+      "tr": "log masuk",
+      "avoid": [
+        "login"
+      ],
+      "note": "Two words in every form. Never \"masuk\" alone. Sign out = \"log keluar\".",
+      "evidence": "Android, WordPress, MediaWiki ms",
+      "status": "attested"
+    },
+    {
+      "en": "password",
+      "tr": "kata laluan",
+      "avoid": [
+        "kata sandi"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "Android, WordPress ms; DBP",
+      "status": "attested"
+    },
+    {
+      "en": "verse",
+      "tr": "ayat",
+      "avoid": [],
+      "note": "As is; no plural form.",
+      "evidence": "AndBible, Quick Bible, YouVersion ms; DBP",
+      "status": "attested"
+    },
+    {
+      "en": "chapter",
+      "tr": "bab",
+      "avoid": [
+        "pasal"
+      ],
+      "note": "\"Pasal\" is the Indonesian Bible word.",
+      "evidence": "AndBible, Quick Bible ms",
+      "status": "attested"
+    },
+    {
+      "en": "book (of the Bible)",
+      "tr": "kitab",
+      "avoid": [
+        "buku"
+      ],
+      "note": "Ordinary books are \"buku\".",
+      "evidence": "Malay Wikipedia; shipped",
+      "status": "attested"
+    },
+    {
+      "en": "passage",
+      "tr": "petikan",
+      "avoid": [],
+      "note": "Also means quotation; reword if both are on screen.",
+      "evidence": "AndBible, YouVersion ms",
+      "status": "attested"
+    },
+    {
+      "en": "term base",
+      "tr": "pangkalan istilah",
+      "avoid": [
+        "basis istilah",
+        "pangkalan data"
+      ],
+      "note": "\"Perkongsian pangkalan istilah\".",
+      "evidence": "shipped; model: DBP \"pangkalan pengetahuan\"",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "key term",
+      "tr": "istilah utama",
+      "avoid": [
+        "istilah kunci",
+        "kata kunci"
+      ],
+      "note": "\"Kata kunci\" is a search keyword.",
+      "evidence": "Experience AI Malay glossary; shipped",
+      "status": "attested"
+    },
+    {
+      "en": "rendering (of a term)",
+      "tr": "padanan",
+      "avoid": [
+        "terjemahan",
+        "render",
+        "ungkapan"
+      ],
+      "note": "The word chosen for a term. Write \"padanan istilah\" near search matches, which also use \"padanan\".",
+      "evidence": "DBP (Kamus Dewan sense and its own advice answers); shipped in part",
+      "status": "attested"
+    },
+    {
+      "en": "back-translation",
+      "tr": "terjemahan balik",
+      "avoid": [
+        "terjemahan semula"
+      ],
+      "note": "Do not use \"terjemahan semula\": it can mean retranslation, though some Malay papers use it.",
+      "evidence": "shipped; only seen in search summaries",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "alignment (word)",
+      "tr": "penjajaran",
+      "avoid": [
+        "pelurusan"
+      ],
+      "note": "\"Penjajaran perkataan\".",
+      "evidence": "DBP; MABBIM",
+      "status": "attested"
+    },
+    {
+      "en": "translation brief",
+      "tr": "taklimat terjemahan",
+      "avoid": [
+        "ringkasan terjemahan",
+        "singkat"
+      ],
+      "note": "\"Ringkasan\" is a summary; \"singkat\" is the adjective short.",
+      "evidence": "DBP: taklimat = short explanation; the compound is unattested",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "instructions (for the AI)",
+      "tr": "arahan",
+      "avoid": [
+        "instruksi"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "AndBible, ONLYOFFICE ms",
+      "status": "attested"
+    },
+    {
+      "en": "knowledge base",
+      "tr": "pangkalan pengetahuan",
+      "avoid": [
+        "basis pengetahuan"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "DBP (Computing); Open WebUI ms",
+      "status": "attested"
+    },
+    {
+      "en": "transcribe",
+      "tr": "transkripsikan",
+      "avoid": [
+        "transkrip"
+      ],
+      "note": "Button. \"Transkrip\" is the text itself. Sentence \"mentranskripsikan\". Noun of the process \"transkripsi\".",
+      "evidence": "Open WebUI ms; DBP \"mentranskripsi\"",
+      "status": "attested"
+    },
+    {
+      "en": "recording (noun)",
+      "tr": "rakaman",
+      "avoid": [
+        "rekaman"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "VLC, OBS ms; DBP",
+      "status": "attested"
+    },
+    {
+      "en": "record (verb)",
+      "tr": "rakam",
+      "avoid": [
+        "rekam",
+        "rekod"
+      ],
+      "note": "Sentence \"merakam\". Stop: \"Hentikan rakaman\".",
+      "evidence": "VLC, MPC-HC ms",
+      "status": "attested"
+    },
+    {
+      "en": "take (noun)",
+      "tr": "ambilan",
+      "avoid": [
+        "ambil"
+      ],
+      "note": "One recorded attempt. Do not swap with \"rakaman\" on one screen.",
+      "evidence": "MABBIM retake = ambilan semula",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "timeline",
+      "tr": "garis masa",
+      "avoid": [
+        "garis waktu"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "DBP; CapCut ms",
+      "status": "attested"
+    },
+    {
+      "en": "subtitle, caption",
+      "tr": "sari kata",
+      "avoid": [
+        "takarir",
+        "teks film"
+      ],
+      "note": "Two words. Used for both English words.",
+      "evidence": "DBP; MediaWiki TimedMediaHandler ms",
+      "status": "attested"
+    },
+    {
+      "en": "cue",
+      "tr": "isyarat",
+      "avoid": [],
+      "note": "One timed subtitle entry.",
+      "evidence": "MABBIM and DBP (broadcast) cue = isyarat",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "audio",
+      "tr": "audio",
+      "avoid": [
+        "suara"
+      ],
+      "note": "\"Suara\" is a voice.",
+      "evidence": "OBS, VLC, Signal ms",
+      "status": "attested"
+    },
+    {
+      "en": "voice",
+      "tr": "suara",
+      "avoid": [
+        "penutur"
+      ],
+      "note": "A voice you pick for generated speech.",
+      "evidence": "DBP",
+      "status": "attested"
+    },
+    {
+      "en": "speaker (person)",
+      "tr": "penutur",
+      "avoid": [
+        "pembesar suara"
+      ],
+      "note": "\"Pembesar suara\" is a loudspeaker.",
+      "evidence": "DBP (AI terms)",
+      "status": "attested"
+    },
+    {
+      "en": "dub",
+      "tr": "alih suara",
+      "avoid": [
+        "sulih suara"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "DBP Inggeris-Melayu; MABBIM",
+      "status": "attested"
+    },
+    {
+      "en": "playback",
+      "tr": "main balik",
+      "avoid": [
+        "putar ulang"
+      ],
+      "note": "The button is just \"Main\".",
+      "evidence": "MPC-HC, VLC ms; Google help ms",
+      "status": "attested"
+    },
+    {
+      "en": "agent",
+      "tr": "ejen",
+      "avoid": [
+        "agen",
+        "agent"
+      ],
+      "note": "\"Ejen AI\".",
+      "evidence": "AndBible, Open WebUI ms; DBP",
+      "status": "attested"
+    },
+    {
+      "en": "Autopilot",
+      "tr": "Autopilot",
+      "avoid": [
+        "Pilotomatis",
+        "autojuruterbang"
+      ],
+      "note": "Product name; do not translate.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "changeset",
+      "tr": "set perubahan",
+      "avoid": [
+        "rangkaian perubahan"
+      ],
+      "note": "\"Rangkaian\" is a network or chain.",
+      "evidence": "shipped in part; WordPress ms \"set penukaran\"",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "credits",
+      "tr": "kredit",
+      "avoid": [
+        "penghargaan"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "Google One help ms",
+      "status": "attested"
+    },
+    {
+      "en": "billing",
+      "tr": "pengebilan",
+      "avoid": [
+        "penagihan"
+      ],
+      "note": "As is; no plural form.",
+      "evidence": "Chrome ms; shipped",
+      "status": "attested"
+    },
+    {
+      "en": "deadline",
+      "tr": "tarikh akhir",
+      "avoid": [
+        "tenggat"
+      ],
+      "note": "\"Tarikh akhir projek\".",
+      "evidence": "Telegram ms; DBP",
+      "status": "attested"
+    },
+    {
+      "en": "target date",
+      "tr": "tarikh sasaran",
+      "avoid": [],
+      "note": "A plan item, not the project.",
+      "evidence": "shipped",
+      "status": "shipped"
+    },
+    {
+      "en": "progress",
+      "tr": "kemajuan",
+      "avoid": [
+        "progres"
+      ],
+      "note": "\"Sedang berjalan\" for In progress.",
+      "evidence": "Signal, Firefox ms",
+      "status": "attested"
+    },
+    {
+      "en": "community checking",
+      "tr": "semakan komuniti",
+      "avoid": [],
+      "note": "As is; no plural form.",
+      "evidence": "shipped; built from DBP words",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "upstream project",
+      "tr": "projek hulu",
+      "avoid": [
+        "projek huluan"
+      ],
+      "note": "One spelling only.",
+      "evidence": "DBP upstream = hulu",
+      "status": "needs-speaker"
+    },
+    {
+      "en": "Bible",
+      "tr": "Alkitab",
+      "avoid": [
+        "Bible",
+        "Injil"
+      ],
+      "note": "Capital A. \"Injil\" is the Gospel.",
+      "evidence": "YouVersion, AndBible ms; Bible publishers",
+      "status": "attested"
+    },
+    {
+      "en": "Scripture",
+      "tr": "Kitab Suci",
+      "avoid": [],
+      "note": "\"Kitab dalam Kitab Suci\", not \"Kitab Kitab Suci\".",
+      "evidence": "Alkitab Versi Borneo, AndBible ms",
+      "status": "attested"
+    },
+    {
+      "en": "New Testament",
+      "tr": "Perjanjian Baru",
+      "avoid": [
+        "Perjanjian Baharu"
+      ],
+      "note": "Fixed name. Interface \"new\" is still \"baharu\".",
+      "evidence": "YouVersion, AVB, Quick Bible ms",
+      "status": "attested"
+    }
+  ]
+}

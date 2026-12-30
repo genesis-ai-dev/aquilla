@@ -154,6 +154,25 @@ export function partnerIdForImportedFile(
   return partnerIdForImportedFileWith(INTEGRATIONS, file)
 }
 
+/**
+ * AQU-2497 (review, Nov 9): whether a present partner says files with this
+ * import profile are a Bible edition (a scripture book for the media view's
+ * starting layout and the chat's "Summarize book"). False when the profile is
+ * missing or generic, and always false in the public copy.
+ */
+export function isBibleEditionProfileWith(
+  integrations: readonly PartnerIntegration[],
+  profileId: string | null | undefined,
+): boolean {
+  const id = profileId?.trim()
+  if (!id) return false
+  return integrations.some((integration) => integration.bibleEditionProfileIds?.includes(id) === true)
+}
+
+export function isPartnerBibleEditionProfile(profileId: string | null | undefined): boolean {
+  return isBibleEditionProfileWith(INTEGRATIONS, profileId)
+}
+
 export function partnerIdmlExportOptionsFor(
   profileId: string | null | undefined,
 ): readonly PartnerIdmlExportOption[] {

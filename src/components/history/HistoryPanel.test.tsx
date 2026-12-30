@@ -51,7 +51,7 @@ describe("HistoryPanel", () => {
     await userEvent.click(screen.getByTestId("history-panel-trigger"))
     const steps = within(await screen.findByTestId("history-panel-steps")).getAllByTestId("history-step")
     expect(steps.map((li) => li.textContent)).toEqual([
-      expect.stringContaining("Hide row"),
+      expect.stringContaining("Hide cell"),
       expect.stringContaining("Edit translation"),
       expect.stringContaining("Add row"),
     ])
@@ -106,7 +106,7 @@ describe("HistoryPanel", () => {
     await userEvent.click(screen.getByTestId("history-panel-undo"))
     const skipped = await screen.findByTestId("history-panel-skipped")
     expect(skipped.textContent).toContain("Record take")
-    expect(skipped.textContent).toContain("ben approved it afterwards")
+    expect(skipped.textContent).toContain("ben validated the audio afterwards")
   })
 
   // The history follows the person to their other devices, which may run a

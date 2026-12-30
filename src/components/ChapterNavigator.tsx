@@ -196,6 +196,8 @@ export function milestoneMatchesSearch(item: MilestoneNavigationItem, query: str
   return `${item.label} ${item.shortLabel} ${item.description} ${
     item.subsections?.map((subsection) => subsection.label).join(" ") ?? ""
   } ${item.named?.map((named) => named.label).join(" ") ?? ""}`
+    // The bidi isolates around a range are not something anyone types.
+    .replace(/[\u2068\u2069]/g, "")
     .toLocaleLowerCase()
     .includes(normalizedQuery)
 }
@@ -377,10 +379,12 @@ function ProgressLine({ icon: Icon, swatchClassName, label, value }: {
  * The swatch costs the column 8px: 64px is the narrowest that fits icon,
  * swatch and "100 %" in Geist at this size without spilling into the row.
  */
-function TextProgressColumn({ translated, validated, total }: {
+function TextProgressColumn({ translated, validated, total, besideAudio = false }: {
   translated: number
   validated: number
   total: number
+  /** The audio column stands beside this one (the "both" view). */
+  besideAudio?: boolean
 }) {
   const t = useT()
   const f = useFormat()
@@ -398,7 +402,11 @@ function TextProgressColumn({ translated, validated, total }: {
       <ProgressLine
         icon={CheckCheck}
         swatchClassName={PROGRESS_BG.textValidated}
-        label={t("editor.milestone.percentValidated", { percent: percent(validated, total) })}
+        label={t(
+          // AQU-2862: beside the audio column a bare "validated" could mean either.
+          besideAudio ? "editor.milestone.percentTextValidated" : "editor.milestone.percentValidated",
+          { percent: percent(validated, total) },
+        )}
         value={asPercent(validated)}
       />
     </span>
@@ -442,14 +450,17 @@ function AudioProgressColumn({ audioRecorded, audioValidated, total }: {
  * the whole file. In "both", the text column keeps its place and the audio
  * column stands beside it; the popover grows by that column (see
  * `ComboboxContent` below) so titles keep the room AQU-1485 bought them.
+ *
+ * The text column counts TEXT: a line with only a recording is not translated
+ * text (Sam, 2026-09-22), and its work shows in the audio column.
  */
-function ProgressSummary({ view, translated, validated, total, audioRecorded = 0, audioValidated = 0 }: MilestoneProgress & {
+function ProgressSummary({ view, translated, textTranslated, validated, total, audioRecorded = 0, audioValidated = 0 }: MilestoneProgress & {
   view: MilestoneProgressView
 }) {
   return (
     <>
       {view !== "audio" && (
-        <TextProgressColumn translated={translated} validated={validated} total={total} />
+        <TextProgressColumn translated={textTranslated ?? translated} validated={validated} total={total} besideAudio={view !== "text"} />
       )}
       {view !== "text" && (
         <AudioProgressColumn audioRecorded={audioRecorded} audioValidated={audioValidated} total={total} />
@@ -674,7 +685,7 @@ function VirtualizedMilestoneList({
                     <span className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium tabular-nums">
                       <CornerDownRight
                         aria-hidden="true"
-                        className="size-3.5 shrink-0 text-muted-foreground"
+                        className="size-3.5 shrink-0 text-muted-foreground rtl:-scale-x-100"
                       />
                       <TruncatedLabel
                         text={row.named
@@ -716,7 +727,7 @@ function VirtualizedMilestoneList({
                     aria-hidden="true"
                     className={cn(
                       "size-4 shrink-0 text-muted-foreground",
-                      expandedKey === row.milestone.key && "rotate-90",
+                      expandedKey === row.milestone.key ? "rotate-90" : "rtl:rotate-180",
                     )}
                   />
                 ) : isActive ? (
@@ -955,7 +966,7 @@ export function MilestoneNavigator({
             if (destination) choose(destination.milestoneKey, destination.subsectionKey)
           }}
         >
-          <ChevronLeft />
+          <ChevronLeft className="rtl:-scale-x-100" />
         </Button>
         <Combobox
           items={rows}
@@ -1147,7 +1158,7 @@ export function MilestoneNavigator({
             if (destination) choose(destination.milestoneKey, destination.subsectionKey)
           }}
         >
-          <ChevronRight />
+          <ChevronRight className="rtl:-scale-x-100" />
         </Button>
       </ButtonGroup>
       {editing ? (

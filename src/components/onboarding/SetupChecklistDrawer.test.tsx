@@ -321,3 +321,19 @@ describe("SetupChecklistDrawer — instructions step", () => {
     expect(screen.getByText("Plain register for youth.")).toBeInTheDocument()
   })
 })
+
+describe("SetupChecklistDrawer — the count and the steps under it", () => {
+  it("keeps the two steps nothing tracks out of the counted list, under Optional", () => {
+    render(
+      <SetupChecklistDrawer open onOpenChange={() => {}} project={makeProject()} roleLevel={ROLE.OWNER} state={EMPTY_STATE}
+        onProjectUpdated={() => {}} onSharesChanged={() => {}} onDismiss={() => {}} onNavigate={() => {}} />,
+      { wrapper },
+    )
+    expect(screen.getByText("0 of 4 complete")).toBeInTheDocument()
+    const optional = screen.getByText("Optional")
+    for (const title of ["Set project standards", "Import terminology"]) {
+      expect(optional.compareDocumentPosition(screen.getByText(title)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+    expect(optional.compareDocumentPosition(screen.getByText("Import files")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+  })
+})

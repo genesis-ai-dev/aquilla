@@ -31,6 +31,46 @@ export const workspace = defineNamespace({
       one: "{count} change was rejected because it conflicted with a newer edit from another session.",
       other: "{count} changes were rejected because they conflicted with newer edits from another session.",
     }),
+
+    // Refused changes (AQU-633): what was not saved, then the reason as its own sentence.
+    "workspace.refused.banner": plural({
+      one: "{count} change wasn't saved. {reason}",
+      other: "{count} changes weren't saved. {reason}",
+    }),
+    "workspace.refused.fileDelete": "That file wasn't deleted. {reason}",
+    "workspace.refused.fileDeleteNoReason":
+      "That file wasn't deleted, so it's back in the file list.",
+    "workspace.refused.reason.fileScope": "The file was outside your assigned scope.",
+    "workspace.refused.reason.mainLane":
+      "You weren't allowed to work in the main language at the time.",
+    "workspace.refused.reason.lane": "You weren't allowed to work in {lane} at the time.",
+    "workspace.refused.reason.scope": "It was outside your assigned files or language lanes.",
+    "workspace.refused.reason.selfValidation":
+      "Validating your own translation wasn't allowed (self-validation was off for this project at the time).",
+    "workspace.refused.reason.editNotSaved":
+      "The translation hadn't been saved yet, so who wrote it couldn't be checked.",
+    "workspace.refused.reason.selfValidationAudio":
+      "Validating your own recording wasn't allowed (self-validation of recordings was off for this project at the time).",
+    "workspace.refused.reason.recordingNotSaved":
+      "The recording hadn't been saved yet, so who made it couldn't be checked.",
+    "workspace.refused.reason.removeOthersValidation":
+      "Only a maintainer could remove someone else's validation.",
+    "workspace.refused.reason.roleValidate": "Your role wasn't allowed to validate on this project.",
+    "workspace.refused.reason.roleEdit":
+      "Your role wasn't allowed to edit translations on this project.",
+    "workspace.refused.reason.roleComment": "Your role wasn't allowed to comment on this project.",
+    "workspace.refused.reason.roleChangeComments":
+      "Your role wasn't allowed to change comments on this project.",
+    "workspace.refused.reason.roleOther":
+      "Your role wasn't allowed to make this change on this project.",
+    "workspace.refused.reason.allowlist": "You weren't on this project's validator allowlist.",
+    "workspace.refused.reason.accessChanged":
+      "Your access level changed while you were working, so this change wasn't saved.",
+    "workspace.refused.reason.laneMissing": "That language lane does not exist.",
+    "workspace.refused.reason.laneArchived": "The {lane} language lane was archived.",
+    "workspace.refused.reason.laneArchivedNoName": "The language lane was archived.",
+    "workspace.refused.reason.notGiven": "The server didn't give a reason.",
+    "workspace.refused.reason.other": "The server gave this reason: {reason}",
     // Tauri offline mode (Phase 3): a locally queued write lost the AD-2 head
     // CAS on reconnect (someone else committed to the same cell while this
     // device was offline). See src/lib/offline/conflicts.ts.
@@ -38,8 +78,16 @@ export const workspace = defineNamespace({
       one: "{count} translation couldn't sync — it was changed elsewhere while you were offline.",
       other: "{count} translations couldn't sync — they were changed elsewhere while you were offline.",
     }),
+    "workspace.offline.conflictToastCells": "Look for the warning sign on {cells}.",
+    "workspace.offline.conflictToastCellsMore": plural({
+      one: "Look for the warning sign on {cells} and {count} other.",
+      other: "Look for the warning sign on {cells} and {count} others.",
+    }),
+    "workspace.offline.conflictToastCellsUnnamed": "Look for the warning sign beside each affected line.",
     "workspace.offline.conflictDismiss": "Dismiss",
-    "workspace.offline.conflictIndicatorTooltip": "This translation couldn't sync — it was changed elsewhere while you were offline. Review and re-apply your edit.",
+    "workspace.offline.conflictIndicatorTooltip": "This translation couldn't sync — it was changed elsewhere while you were offline. Your version is kept in this line's history, where you can restore it.",
+    "workspace.offline.conflictYourVersion": "Your version",
+    "workspace.offline.conflictOpenHistory": "Open history",
     // Tauri offline mode: the local store's leader worker stopped persisting
     // writes (src/lib/offline/leader-watchdog.ts). Restarting the app fixes it.
     "workspace.offline.leaderStalledToast": "Your recent changes aren't being saved on this device. Restart the app to fix this — changes made since it started may be lost.",
@@ -114,6 +162,7 @@ export const workspace = defineNamespace({
     // had any.
     "workspace.status.noAccess":
       "Either this project does not exist, or you do not have access. Ask a project manager to invite or re-invite you if this is unexpected. {backLink}.",
+    "workspace.fileNotFound": "The file in that link isn't in this project. It may have been deleted.",
     "workspace.backToDashboard": "Back to dashboard",
 
     // -- hooks/useProjectSettings: patch() error fallback when called with no
@@ -327,6 +376,7 @@ export const workspace = defineNamespace({
     // terminology.candidates.ngramLength "{count} word(s)" plural form) —
     // not re-pluralized here.
     "workspace.transcribeBadge.doneTooltip": "Transcribed {words} in {secs}s",
+    "workspace.transcribeBadge.wordCountShort": "{count}w",
 
     // -- CellTranscriptPreview --
     "workspace.transcriptPreview.transcribeAgain": "Transcribe again",
@@ -363,6 +413,8 @@ export const workspace = defineNamespace({
     // -- InactiveProjectBanner --
     "workspace.inactiveBanner.ariaLabel": "This project is inactive",
     "workspace.inactiveBanner.message": "{name} is inactive — it cannot be edited until reactivated.",
+    "workspace.inactiveBanner.reactivate": "Reactivate",
+    "workspace.inactiveBanner.reactivating": "Reactivating…",
 
     // -- InterlinearAlignmentPanel (heading reuses editor.bt.alignment) --
     "workspace.alignment.confirmedBadge": "✓ confirmed",
@@ -444,6 +496,11 @@ export const workspace = defineNamespace({
     "workspace.statusBar.audioSummary": "{total} lines · {translated} recorded {pct}",
     "workspace.statusBar.unvalidatedAudioBadge": "{count} recorded, not validated",
     "workspace.statusBar.audioValidatedBadge": "{count} audio validated",
+    // AQU-2862: the text twins of the two audio badges, used instead of
+    // unvalidatedBadge and terminology.livingMemory.validatedCount when the
+    // footer shows audio badges too, so "validated" never means either kind.
+    "workspace.statusBar.textUnvalidatedBadge": "{count} translated, not validated",
+    "workspace.statusBar.textValidatedBadge": "{count} text validated",
     // Media redesign: the footer of a language that delivers Text and audio
     // counts the lines done on both halves, and says what is left of each.
     "workspace.statusBar.bothSummary": "{total} lines · {done} done {pct}",
@@ -514,6 +571,10 @@ export const workspace = defineNamespace({
     "workspace.chipStrip.sourceLabel": "Source:",
     "workspace.chipStrip.targetLabel": "Target:",
     "workspace.chipStrip.diffLabel": "Diff:",
+    // COMEANDSEE batch 1 (board 9): a line's readout, and its paired reference lines'.
+    "workspace.chipStrip.heardRange": "Line {number}: {range}",
+    "workspace.chipStrip.subtitleRange": "Paired {first}: {range}",
+    "workspace.chipStrip.subtitlesRange": "Paired {first}–{last}: {range}",
     "workspace.chipStrip.startOverlapTooltip": "This target audio starts during the previous verse's target audio",
     "workspace.chipStrip.startOverlapValue": "Start overlap: −{sec}s",
     "workspace.chipStrip.endOverlapTooltip": "This target audio runs into the next verse's target audio",
@@ -602,6 +663,31 @@ export const workspace = defineNamespace({
     // AQU-2426: a mic take waiting out the hourly limit.
     "workspace.transcribeBadge.waitingForLimitPill": "Waiting at the limit",
     "workspace.transcribeBadge.waitingForLimitTooltip": "Transcription takes up to 60 requests every 15 minutes for each person. This take waits and transcribes by itself once the limit allows.",
+    // AQU-3025: GenerateOverwriteDialog.tsx and AnalysisReportDialog.tsx.
+    "workspace.generateOverwrite.validatedTitle": "Replace validated translation?",
+    "workspace.generateOverwrite.title": "Replace existing translation?",
+    "workspace.generateOverwrite.validatedBody": "This cell is validated — replacing it clears the validation. The current text is preserved in cell history and can be recovered.",
+    "workspace.generateOverwrite.body": "Replace the existing translation? The current text is preserved in cell history and can be recovered.",
+    "workspace.analysis.band.repetition": "Repetitions",
+    "workspace.analysis.band.internalFuzzy": "Internal fuzzy {range}",
+    "workspace.analysis.band.tmFuzzy": "TM fuzzy {range}",
+    "workspace.analysis.band.tmExact": "TM {percent}",
+    "workspace.analysis.band.inContext": "In-context exact ({percent})",
+    "workspace.analysis.band.mt": "Machine translation",
+    // AQU-3025: the word-count report's first band.
+    "workspace.analysis.band.new": "New",
+    // AQU-3025
+    "workspace.errorBoundary.updatedTitle": "App updated — reload needed",
+    "workspace.errorBoundary.updatedDescription": "A new version of the app was deployed. Your work is saved locally — reload to pick it up.",
+    "workspace.errorBoundary.crashedDescription": "An unexpected error occurred. Your work is saved locally — reload to continue.",
+    "workspace.denoise.unsupported": "Noise removal isn't supported in this browser",
+    "workspace.denoise.remove": "Remove noise",
+    "workspace.denoise.removing": "Removing noise…",
+    "workspace.denoise.retry": "Retry noise removal",
+    "workspace.timelineAddMedia.unsupportedFormat": "\"{name}\" isn't a supported audio/video format.",
+    "workspace.targetAudioLane.recordedTake": "Recorded take",
+    "workspace.targetAudioLane.length": "{sec}s",
+    "workspace.targetAudioLane.lengthVersusOriginal": "{sec}s — {ratio}× the original",
   },
   context: {
     _context: {
@@ -645,16 +731,158 @@ export const workspace = defineNamespace({
           count: "How many queued changes were rejected.",
         },
       },
+      "workspace.refused.banner": {
+        description: "Red banner in the workspace after the server refused one or more changes.",
+        placeholders: {
+          count: "How many changes were refused.",
+          reason: "A complete translated sentence, one of workspace.refused.reason.*, with its own full stop.",
+        },
+      },
+      "workspace.refused.fileDelete": {
+        description: "Toast when the server refused to delete a file.",
+        placeholders: {
+          reason: "A complete translated sentence, one of workspace.refused.reason.*, with its own full stop.",
+        },
+      },
+      "workspace.refused.fileDeleteNoReason": {
+        description: "Toast when the server refused to delete a file and gave no reason.",
+      },
+      "workspace.refused.reason.fileScope": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person was not assigned to this file.",
+      },
+      "workspace.refused.reason.mainLane": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person was not assigned to the project's main target language.",
+      },
+      "workspace.refused.reason.lane": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person was not assigned to this target language.",
+        placeholders: {
+          lane: "The language's name as the project typed it, not translated.",
+        },
+      },
+      "workspace.refused.reason.scope": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). 'It' is the change; 'lanes' are the project's target languages.",
+      },
+      "workspace.refused.reason.selfValidation": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person tried to validate a translation they wrote.",
+      },
+      "workspace.refused.reason.editNotSaved": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person validated a translation before it reached the server.",
+      },
+      "workspace.refused.reason.selfValidationAudio": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person tried to validate a recording they made.",
+      },
+      "workspace.refused.reason.recordingNotSaved": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person validated a recording before it reached the server.",
+      },
+      "workspace.refused.reason.removeOthersValidation": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). Maintainer is the project role.",
+      },
+      "workspace.refused.reason.roleValidate": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person's role is too low to validate.",
+      },
+      "workspace.refused.reason.roleEdit": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person's role is too low to edit translations.",
+      },
+      "workspace.refused.reason.roleComment": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person's role is too low to comment.",
+      },
+      "workspace.refused.reason.roleChangeComments": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person's role is too low to edit, delete or resolve comments.",
+      },
+      "workspace.refused.reason.roleOther": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person's role is too low for some other change.",
+      },
+      "workspace.refused.reason.allowlist": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The project names the people who may validate, and this person is not one of them.",
+      },
+      "workspace.refused.reason.accessChanged": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). The person's role was lowered during the session.",
+      },
+      "workspace.refused.reason.laneMissing": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). A lane is one of the project's target languages. Its name is not given on purpose.",
+      },
+      "workspace.refused.reason.laneArchived": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). A lane is one of the project's target languages.",
+        placeholders: {
+          lane: "The language's name as the project typed it, not translated.",
+        },
+      },
+      "workspace.refused.reason.laneArchivedNoName": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). A lane is one of the project's target languages; this one has no name.",
+      },
+      "workspace.refused.reason.notGiven": {
+        description:
+          "Whole sentence, past tense, in the place of the reason when the server refused the change without saying why. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused).",
+      },
+      "workspace.refused.reason.other": {
+        description:
+          "Whole sentence, past tense: why the server refused the change. Shown after a sentence saying what was not saved (workspace.refused.banner, workspace.refused.fileDelete, comments.drawer.submitRefused). Fallback for a refusal the app has no sentence for.",
+        placeholders: {
+          reason: "The server's own text, in English, not translated.",
+        },
+      },
       "workspace.offline.conflictToast": {
         description:
           "Title of the toast shown in the Tauri desktop app when one or more " +
           "translations queued while offline lost to a newer edit from someone " +
           "else on reconnect (AD-2 head CAS). Paired with a 'Dismiss' action " +
-          "(workspace.offline.conflictDismiss) that clears the whole batch at " +
-          "once. Full sentence with a period. States the cause, not blame.",
+          "(workspace.offline.conflictDismiss) that hides the toast; each line keeps " +
+          "its warning sign. Full sentence with a period. States the cause, not blame.",
         placeholders: {
           count: "How many translations couldn't sync.",
         },
+      },
+      "workspace.offline.conflictToastCells": {
+        description:
+          "Second line of the offline-conflict toast (workspace.offline.conflictToast), " +
+          "naming the lines whose offline edit lost, so the user can find them. " +
+          "Full sentence with a period.",
+        placeholders: {
+          cells: "Comma-separated line references, e.g. 'GEN 1:1, GEN 1:3'.",
+        },
+      },
+      "workspace.offline.conflictToastCellsMore": {
+        description:
+          "Same as workspace.offline.conflictToastCells when more lines lost than " +
+          "the toast lists by name. Full sentence with a period.",
+        placeholders: {
+          cells: "Comma-separated line references, e.g. 'GEN 1:1, GEN 1:3, GEN 2:4'.",
+          count: "How many further lines are not named.",
+        },
+      },
+      "workspace.offline.conflictToastCellsUnnamed": {
+        description:
+          "Replaces workspace.offline.conflictToastCells when none of the affected " +
+          "lines has a reference (such as a verse number) to name. Full sentence with a period.",
+      },
+      "workspace.offline.conflictYourVersion": {
+        description:
+          "Label above the user's own offline text in the note that opens from the " +
+          "warning sign on a line whose offline edit lost to someone else's. Short noun phrase.",
+      },
+      "workspace.offline.conflictOpenHistory": {
+        description:
+          "Button in that note; opens the line's edit history, where the user can " +
+          "restore their offline version. Short imperative.",
       },
       "workspace.offline.leaderStalledToast": {
         description:
@@ -884,6 +1112,10 @@ export const workspace = defineNamespace({
           "Shown instead of the editor when a request for the project failed with a " +
           "server/network error (as opposed to a genuine 404) — the project may still " +
           "exist. Paired with a 'Retry' button (common.retry).",
+      },
+      "workspace.fileNotFound": {
+        description:
+          "Toast shown when the address names a file the project does not have, just before the app opens another of its files or its file list.",
       },
       "workspace.status.noAccess": {
         description:
@@ -1636,6 +1868,14 @@ export const workspace = defineNamespace({
         description: "Gutter-pill button text when transcription errored; clicking it opens the error popover.",
         maxLength: 24,
       },
+      "workspace.transcribeBadge.wordCountShort": {
+        description:
+          "Very small green badge beside a cell's audio, shown for a few seconds after a " +
+          "transcription finishes, next to a check mark. 'w' is short for 'words'. Use the " +
+          "shortest usual abbreviation for words, or only the number if there is none.",
+        placeholders: { count: "How many words were transcribed, as digits." },
+        maxLength: 8,
+      },
       "workspace.transcribeBadge.doneTooltip": {
         description:
           "Tooltip on the gutter pill's brief post-transcription success flash, when the " +
@@ -1734,6 +1974,12 @@ export const workspace = defineNamespace({
           "Body sentence of the inactive-project banner. {name} is the " +
           "project's own name, rendered in bold ahead of this text.",
         placeholders: { name: "The inactive project's display name, rendered as bold markup." },
+      },
+      "workspace.inactiveBanner.reactivate": {
+        description: "Button on the inactive-project banner that makes the project editable again.",
+      },
+      "workspace.inactiveBanner.reactivating": {
+        description: "The same button while the request runs.",
       },
 
       "workspace.alignment.confirmedBadge": {
@@ -1993,7 +2239,7 @@ export const workspace = defineNamespace({
         description:
           "Main status line in the bottom footer for a language that delivers text and " +
           "audio: how many lines the file has and how many are done (text validated AND " +
-          "recording approved). Values arrive formatted and bidi-isolated.",
+          "recording validated). Values arrive formatted and bidi-isolated.",
         placeholders: {
           total: "Already-formatted line count.",
           done: "Already-formatted count of lines done on both halves.",
@@ -2050,6 +2296,24 @@ export const workspace = defineNamespace({
           "AQU-2111: small badge in the status footer counting lines whose " +
           "recording has been validated.",
         placeholders: { count: "How many lines have validated audio." },
+      },
+      "workspace.statusBar.textUnvalidatedBadge": {
+        description:
+          "AQU-2862: small badge in the status footer counting lines whose text is " +
+          "translated but not validated yet. Shown instead of " +
+          "workspace.statusBar.unvalidatedBadge when the footer also shows the audio " +
+          "badges, so it mirrors workspace.statusBar.unvalidatedAudioBadge " +
+          "('recorded, not validated') and the two kinds never read alike. {count} " +
+          "arrives already bidi-isolated.",
+        placeholders: { count: "How many translated lines are not validated." },
+      },
+      "workspace.statusBar.textValidatedBadge": {
+        description:
+          "AQU-2862: small badge in the status footer counting lines whose text has " +
+          "been validated. Shown only when the footer also shows the audio badges; " +
+          "it is the text twin of workspace.statusBar.audioValidatedBadge, so the " +
+          "word for text must be as plain as the word for audio there.",
+        placeholders: { count: "How many lines have validated text." },
       },
 
       "workspace.updateBanner.updateAvailable": {
@@ -2195,6 +2459,28 @@ export const workspace = defineNamespace({
         description:
           "Empty-state prompt in the per-chip stats strip under the " +
           "timeline lanes, shown when no clip is selected/playing/touched.",
+      },
+      "workspace.chipStrip.heardRange": {
+        description:
+          "Timing readout under the timeline on a file lined up with a reference: the selected line's number " +
+          "and its time range, e.g. 'Line 19: 5:23.0–5:27.3'.",
+        placeholders: { number: "The line's number.", range: "Its time range, already formatted." },
+      },
+      "workspace.chipStrip.subtitleRange": {
+        description:
+          "Second pill of that readout: the one line of the reference file (another file shown beside this " +
+          "one) the selected line is paired with, its number and time range.",
+        placeholders: { first: "That line's number in the reference file.", range: "Its time range, already formatted." },
+      },
+      "workspace.chipStrip.subtitlesRange": {
+        description:
+          "Second pill of that readout when the selected line is paired with several reference lines: the " +
+          "first and last of their numbers, and the range from the first's start to the last's end.",
+        placeholders: {
+          first: "The first paired line's number.",
+          last: "The last paired line's number.",
+          range: "The time range, already formatted.",
+        },
       },
       "workspace.chipStrip.sourceLabel": {
         description:
@@ -2542,6 +2828,55 @@ export const workspace = defineNamespace({
       // AQU-2426: a mic take waiting out the hourly limit.
       "workspace.transcribeBadge.waitingForLimitPill": { description: "Short status on a take recorded with the mic whose transcription is waiting out the hourly transcription limit; it carries on by itself.", maxLength: 24 },
       "workspace.transcribeBadge.waitingForLimitTooltip": { description: "Text a click on the 'Waiting at the limit' status opens." },
+      "workspace.generateOverwrite.validatedTitle": {
+        description: "Title of the dialog before AI replaces a translation that someone marked as correct.",
+      },
+      "workspace.generateOverwrite.title": {
+        description: "Title of the dialog before AI replaces a translation.",
+      },
+      "workspace.generateOverwrite.validatedBody": {
+        description: "Text of the dialog before AI replaces a translation that someone marked as correct.",
+      },
+      "workspace.generateOverwrite.body": {
+        description: "Text of the dialog before AI replaces a translation.",
+      },
+      "workspace.analysis.band.repetition": {
+        description: "Text that occurs more than once in the project. Shown as a cell in the first column of the word-count report.",
+      },
+      "workspace.analysis.band.internalFuzzy": {
+        description: "Text nearly the same as other text in the project. Shown as a cell in the first column of the word-count report.",
+        placeholders: { range: "How alike, e.g. '75–99%'." },
+      },
+      "workspace.analysis.band.tmFuzzy": {
+        description: "Text nearly the same as text in the translation memory (TM). Shown as a cell in the first column of the word-count report.",
+        placeholders: { range: "How alike, e.g. '75–99%'." },
+      },
+      "workspace.analysis.band.tmExact": {
+        description: "Text exactly the same as text in the translation memory (TM). Shown as a cell in the first column of the word-count report.",
+        placeholders: { percent: "Always '100%'." },
+      },
+      "workspace.analysis.band.inContext": {
+        description: "Text exactly the same as text in the translation memory, with the same text around it. Shown as a cell in the first column of the word-count report.",
+        placeholders: { percent: "Always '101%'." },
+      },
+      "workspace.analysis.band.mt": {
+        description: "Text that a machine translated. Shown as a cell in the first column of the word-count report.",
+      },
+      "workspace.analysis.band.new": {
+        description: "Words with no earlier match in the project or the translation memory. Shown as a cell in the first column of the word-count report.",
+      },
+      // AQU-3025
+      "workspace.errorBoundary.updatedTitle": { description: "Heading of the full-screen message shown when a new release replaced the app while it was open. The button below it reloads the page." },
+      "workspace.errorBoundary.updatedDescription": { description: "Text under that heading. 'Saved locally' means saved on this device." },
+      "workspace.errorBoundary.crashedDescription": { description: "Text on the crash screen, under the heading 'Something went wrong'. 'Saved locally' means saved on this device; the button below reloads the page." },
+      "workspace.denoise.unsupported": { description: "Note opened by a click on the greyed-out 'Remove noise' button, saying why it is off." },
+      "workspace.denoise.remove": { description: "Button beside a recorded take. It adds a copy of the take with background noise taken out. Imperative.", maxLength: 24 },
+      "workspace.denoise.removing": { description: "The same button's label while the cleaning runs.", maxLength: 24 },
+      "workspace.denoise.retry": { description: "The same button's label after the cleaning failed; a click tries again. Imperative.", maxLength: 28 },
+      "workspace.timelineAddMedia.unsupportedFormat": { description: "Error in the media view when the picked or dropped file is not audio or video the app can read.", placeholders: { name: "Name of the file." } },
+      "workspace.targetAudioLane.recordedTake": { description: "Names a take on the timeline that a person recorded, in the take's right-click menu. Its counterpart is 'Generated voice'." },
+      "workspace.targetAudioLane.length": { description: "Length of a take in seconds, in the take's right-click menu. 's' is the abbreviation for seconds.", placeholders: { sec: "Seconds with one decimal, e.g. 3.4." } },
+      "workspace.targetAudioLane.lengthVersusOriginal": { description: "Length of a take and how it compares with the original line, in the take's right-click menu.", placeholders: { sec: "Seconds with one decimal, e.g. 3.4.", ratio: "How many times as long as the original, e.g. 1.2." } },
     },
   },
   surfaces: [],

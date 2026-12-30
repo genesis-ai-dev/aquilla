@@ -1,9 +1,11 @@
 import { AUTH_BASE } from "@/lib/frontier/auth"
 import { activeLocale, t } from "@/lib/i18n/standalone"
 import { formatFileSize } from "@/lib/i18n/format"
-import { fetchWithTimeout } from "@/lib/frontier/orgs"
-import { MAX_KB_TEXT_CHARS } from "../../../db/shared/knowledge"
+import { fetchWithTimeout, RequestTimeoutError, type FetchTimeoutOptions } from "@/lib/sync/fetch-timeout"
+import { MAX_KB_TEXT_CHARS, type KnowledgeSnippet } from "../../../db/shared/knowledge"
 import { MAX_DOCX_BYTES } from "../../../shared/docx-limit"
+import { LocalizedError } from "@/lib/errors/localized-error"
+import { errorText } from "@/lib/errors/user-error"
 
 export type KnowledgeIndexStatus = "pending" | "ready" | "failed"
 
@@ -113,7 +115,7 @@ export class KnowledgeBaseApiError extends Error {
 
 /** A file the app could not read before uploading it (AQU-2551: a PDF is read
  *  here, not on the server). Its message is the import's own, meant to be shown. */
-export class KnowledgeBaseReadError extends Error {
+export class KnowledgeBaseReadError extends LocalizedError {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options)
     this.name = "KnowledgeBaseReadError"
@@ -158,14 +160,32 @@ function scopePath(scope: KnowledgeScope): string {
     : `/api/v2/orgs/${encodeURIComponent(String(scope.id))}/knowledge`
 }
 
-async function request(scope: KnowledgeScope, jwt: string, suffix = "", init: RequestInit = {}) {
+/**
+ * AQU-2836: reads and small writes keep the 15 s limit; a read is retried after
+ * 1 and 3 s on a dropped connection or a busy server.
+ */
+const READ_LIMITS: FetchTimeoutOptions = { totalMs: 15_000, retryDelaysMs: [1_000, 3_000] }
+
+/**
+ * AQU-2836 (review top 10 #6): an upload is timed on its progress, never by a
+ * fixed 15 s, which carried only about 2 MB on a 1 Mbit/s hotspot. It fails
+ * only when nothing moves for 30 s, or after 10 minutes in all; once the file
+ * has gone, the server's reading of it has until that 10-minute limit. It is not
+ * retried: the server makes a new document per request, so a retry after a
+ * reply lost on the way back would add a second copy (see the server note on
+ * idempotency in AQU-2836).
+ */
+const UPLOAD_LIMITS: FetchTimeoutOptions = { stallMs: 30_000, totalMs: 10 * 60_000, answerMs: 10 * 60_000 }
+
+async function request(scope: KnowledgeScope, jwt: string, suffix = "", init: RequestInit = {}, limits?: FetchTimeoutOptions) {
+  const method = (init.method ?? "GET").toUpperCase()
   const response = await fetchWithTimeout(`${AUTH_BASE}${scopePath(scope)}${suffix}`, {
     ...init,
     headers: {
       Authorization: `Bearer ${jwt}`,
       ...init.headers,
     },
-  })
+  }, limits ?? (method === "GET" ? READ_LIMITS : 15_000))
   if (!response.ok) throw new KnowledgeBaseApiError(response.status, await readServerMessage(response))
   return response
 }
@@ -204,6 +224,32 @@ export async function getKnowledgeDocumentContent(
   return body.text
 }
 
+/** How long an editor draft waits for matching document passages (AQU-2022).
+ *  Leaves headroom above the server's KNOWLEDGE_STATEMENT_TIMEOUT_MS for CORS
+ *  preflight, auth/role resolution, cold Workers and high-latency links, with
+ *  no retry so an unreachable endpoint still falls back to drafting without
+ *  passages. */
+export const DRAFTING_KNOWLEDGE_TIMEOUT_MS = 8_000
+
+/** The passages an editor draft of `sourceTexts` should quote (AQU-2022). The
+ *  server checks the project's setting. A draft waits on this, so the limit is
+ *  bounded and there is no retry. */
+export async function fetchDraftingKnowledge(
+  projectId: string,
+  jwt: string,
+  sourceTexts: string[],
+): Promise<KnowledgeSnippet[]> {
+  const response = await request(
+    { kind: "project", id: projectId },
+    jwt,
+    "/drafting-context",
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sourceTexts }) },
+    { totalMs: DRAFTING_KNOWLEDGE_TIMEOUT_MS },
+  )
+  const body = (await response.json()) as { snippets: KnowledgeSnippet[] }
+  return body.snippets
+}
+
 /** An uploaded document, and whether only the first part of its text was
  *  kept (the server keeps at most 2 M characters; AQU-2594). */
 export interface KnowledgeUpload {
@@ -215,15 +261,32 @@ export async function uploadKnowledgeDocument(
   scope: KnowledgeScope,
   jwt: string,
   file: File,
+  options?: { onPdfProgress?: (page: number, pages: number) => void },
 ): Promise<KnowledgeUpload> {
   if (file.name.toLowerCase().endsWith(".docx") && file.size > MAX_DOCX_BYTES) {
     throw new KnowledgeBaseReadError(docxTooLargeMessage())
   }
-  const response = await request(scope, jwt, "", {
-    method: "POST",
-    headers: { "x-doc-name": encodeURIComponent(file.name) },
-    body: file.name.toLowerCase().endsWith(".pdf") ? await pdfUploadBody(file) : file,
-  })
+  const post = (body: BodyInit) =>
+    request(scope, jwt, "", { method: "POST", headers: { "x-doc-name": encodeURIComponent(file.name) }, body }, UPLOAD_LIMITS)
+  let response: Response
+  try {
+    if (file.name.toLowerCase().endsWith(".pdf")) {
+      const text = await readPdfUploadText(file, options?.onPdfProgress)
+      const zipped = await pdfUploadForm(file, text, true)
+      try {
+        response = await post(zipped.form)
+      } catch (err) {
+        // AQU-2838: a server from before the gzipped text part refuses it as
+        // "no text" (415); send the plain text once instead.
+        if (!(zipped.gzipped && err instanceof KnowledgeBaseApiError && err.status === 415)) throw err
+        response = await post((await pdfUploadForm(file, text, false)).form)
+      }
+    } else response = await post(file)
+  } catch (err) {
+    // The fallback: the upload stalled or ran out of time. Say so plainly.
+    if (err instanceof RequestTimeoutError) throw new KnowledgeBaseReadError(t("importExport.errors.uploadTooSlow"), { cause: err })
+    throw err
+  }
   const body = (await response.json()) as { doc: KnowledgeDocument; textTruncated?: boolean }
   return { doc: body.doc, textTruncated: body.textTruncated === true }
 }
@@ -231,21 +294,38 @@ export async function uploadKnowledgeDocument(
 /** AQU-2551 (review findings 1–3): the server no longer parses PDFs. A PDF is
  *  read here with the import's reader, and the upload carries the original,
  *  untouched, beside its text. */
-async function pdfUploadBody(file: File): Promise<FormData> {
+async function readPdfUploadText(file: File, onProgress?: (page: number, pages: number) => void): Promise<string> {
   const { readPdfText } = await import("@/lib/import/pdf-import")
   let text: string
   try {
-    text = await readPdfText(await file.arrayBuffer())
+    text = await readPdfText(await file.arrayBuffer(), { onProgress })
   } catch (err) {
-    throw new KnowledgeBaseReadError(err instanceof Error ? err.message : String(err), { cause: err })
+    throw new KnowledgeBaseReadError(errorText(err), { cause: err })
   }
-  const form = new FormData()
-  form.append("file", file, file.name)
   // Only the first MAX_KB_TEXT_CHARS are kept. The one character past the cap
   // lets the server see the text was longer and mark it truncated; without
   // the cut, a huge PDF's text would push the form past its byte limit.
-  form.append("text", text.slice(0, MAX_KB_TEXT_CHARS + 1))
-  return form
+  return text.slice(0, MAX_KB_TEXT_CHARS + 1)
+}
+
+/** AQU-2838 (slow networks): the text is gzipped where the browser can
+ *  (CompressionStream: Safari 16.4+, Chrome 80+, Firefox 113+), as a
+ *  `textGz` part; 2 M characters of non-Latin text is several MB, which
+ *  gzip cuts to a fraction on a metered hotspot. Elsewhere, plain text. */
+export async function pdfUploadForm(file: File, text: string, gzip: boolean): Promise<{ form: FormData; gzipped: boolean }> {
+  const form = new FormData()
+  form.append("file", file, file.name)
+  if (gzip && typeof CompressionStream !== "undefined") {
+    try {
+      const gz = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob()
+      form.append("textGz", new Blob([gz], { type: "application/gzip" }), "text.gz")
+      return { form, gzipped: true }
+    } catch {
+      // fall through to plain text
+    }
+  }
+  form.append("text", text)
+  return { form, gzipped: false }
 }
 
 export async function deleteKnowledgeDocument(

@@ -28,7 +28,9 @@
  * GROUPS. One action that writes many things (bulk validation, applying a
  * voice to many lines) is ONE step: `withGroup` collects the steps recorded
  * inside it. Undoing a group undoes its parts newest first; parts someone
- * changed since are skipped and the rest still go.
+ * changed since are skipped and the rest still go — except parts that go
+ * TOGETHER (AQU-2541: the two halves of a Station Save over a piece of a
+ * take): they are asked first, and if one would be skipped, both are.
  *
  * SCOPE AND PERSISTENCE. One stack per (project, user), whatever language is
  * open (decision 11; it replaces Sam's Oct 14 one-per-language ruling). Steps
@@ -52,10 +54,12 @@ import { tabConnId } from "@/lib/sync/ws-reconciler"
  */
 export type SkipReason = "changed" | "gone" | "unavailable" | "approved" | "notAllowed" | "linesChanged" | "otherDevice"
 
-/** What an undo or redo did. `skipped` is not an error: it is the guard working. */
+/** What an undo or redo did. `skipped` is not an error: it is the guard working.
+ *  `reported`: the change itself has told the person why (AQU-2503: a refused
+ *  Show or Hide says so once, wherever it was asked for), so nothing more is said. */
 export type StepOutcome =
   | { kind: "done"; partial?: { skipped: number } }
-  | { kind: "skipped"; reason: SkipReason; by?: string }
+  | { kind: "skipped"; reason: SkipReason; by?: string; reported?: true }
   // `elsewhere`: its file is not open. `language`: its language could not be opened.
   // `offline` (AQU-2492, review Nov 9): it can only be written online, like the
   // change itself (a file's timing).
@@ -103,6 +107,18 @@ export type StepInput<D = unknown> = Omit<StepRecord<D>, "id" | "at" | "lane" | 
 export interface StepHandler<D = unknown> {
   undo(data: D): Promise<StepOutcome>
   redo(data: D): Promise<StepOutcome>
+  /**
+   * AQU-2541: what `undo`/`redo` would decide now, without writing: null when
+   * it would go ahead, `done` when what it would do already holds (someone
+   * did it), else the skip it would report. Read before a group runs, for
+   * its parts that go `together`.
+   */
+  check?(data: D, which: "undo" | "redo"): StepOutcome | null
+  /**
+   * AQU-2541: parts of one group with the same key are undone and redone
+   * together or not at all. Null: the part goes on its own.
+   */
+  together?(data: D): string | null
 }
 
 /** One undo or redo that did not happen, for the History panel. */
@@ -246,7 +262,7 @@ function writeLocal(key: string): Promise<void> {
 // after an action (or an undo) must find the history as it was left, or the
 // step is missing, or an undone step is offered again (slow-network pass,
 // 2026-10-13). Changes made in the same task still share one write. The
-// server copy follows right after (see `schedulePush`).
+// server copy follows once the changes pause (see `schedulePushSoon`).
 function scheduleSave(scope: string): void {
   const s = stacks.get(scope)
   if (s) s.unpushed = true
@@ -256,10 +272,44 @@ function scheduleSave(scope: string): void {
     saveTimer = null
     for (const key of dirtyScopes) {
       void writeLocal(key)
-      schedulePush(key)
+      schedulePushSoon(key)
     }
     dirtyScopes.clear()
   }, 0)
+}
+
+/**
+ * AQU-2836 (review, #2037): how long the server copy waits after the last
+ * change. Every push sends the whole history (up to 1.5 MB), so 100 timeline
+ * nudges in a row sent it 100 times on a hotspot; now a burst sends it once.
+ * This device's own copy is still saved at once (above), so nothing is lost
+ * if the page goes meanwhile: the next load finds it unpushed and sends it.
+ */
+export const HISTORY_PUSH_QUIET_MS = 1_750
+const pushSoon = new Map<string, ReturnType<typeof setTimeout>>()
+
+function schedulePushSoon(key: string): void {
+  const was = pushSoon.get(key)
+  if (was) clearTimeout(was)
+  pushSoon.set(key, setTimeout(() => {
+    pushSoon.delete(key)
+    schedulePush(key)
+  }, HISTORY_PUSH_QUIET_MS))
+}
+
+/** Send every waiting push now (the page is being hidden or closed). */
+function pushWaitingNow(): void {
+  for (const [key, timer] of pushSoon) {
+    clearTimeout(timer)
+    schedulePush(key)
+  }
+  pushSoon.clear()
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") pushWaitingNow()
+  })
 }
 
 /** Read the saved history for a scope once, merge it with anything recorded
@@ -792,6 +842,20 @@ export function completeStep(id: string, update: (data: unknown) => unknown): vo
   }
 }
 
+/**
+ * AQU-2503 (fourth review, finding 7): a step whose change the server refused
+ * after it was taken for done — its save had gone on in the background — is
+ * taken off whichever stack holds it, as a refusal at once takes it off, so a
+ * later Undo or Redo never skips it as "changed since". Found by its data,
+ * the object its handlers are handed; a step not held here is passed over.
+ */
+export function dropStepOf(data: unknown): void {
+  const key = activeScope
+  const s = key ? stacks.get(key) : undefined
+  const record = s ? [...s.undo, ...s.redo].find((r) => r.data === data) : undefined
+  if (key && record) dropRecord(key, record.id)
+}
+
 /** A recorded step whose action was refused: take it off whichever stack holds it. */
 function dropRecord(key: string, id: string): void {
   const s = stacks.get(key)
@@ -944,11 +1008,12 @@ async function runRecord(record: StepRecord, which: "undo" | "redo"): Promise<St
  *  were changed since are skipped; the group is done if any part was. */
 async function runGroup(record: StepRecord<{ steps: StepRecord[] }>, which: "undo" | "redo"): Promise<StepOutcome> {
   const parts = which === "undo" ? [...record.data.steps].reverse() : record.data.steps
+  const held = heldTogether(parts, which)
   let done = 0
   let skipped = 0
   let firstSkip: StepOutcome | null = null
   for (const part of parts) {
-    const outcome = await runRecord(part, which)
+    const outcome = held.get(part) ?? (await runRecord(part, which))
     if (outcome.kind === "done") done += 1
     else {
       skipped += 1
@@ -957,6 +1022,38 @@ async function runGroup(record: StepRecord<{ steps: StepRecord[] }>, which: "und
   }
   if (done === 0) return firstSkip ?? { kind: "skipped", reason: "gone" }
   return skipped > 0 ? { kind: "done", partial: { skipped } } : { kind: "done" }
+}
+
+/**
+ * AQU-2541: the parts of a group held back because a part that goes
+ * `together` with them would be skipped, each with that part's reason (its
+ * approval, a change since). Asked before anything is written: half a
+ * Station Save over a piece undone left the old piece and the new one
+ * playing the same audio. A part whose work already holds (`done`, or its
+ * take already gone) holds nothing back. A key only one part has is no pair.
+ */
+function heldTogether(parts: readonly StepRecord[], which: "undo" | "redo"): Map<StepRecord, StepOutcome> {
+  const handlerOf = (kind: string) => {
+    const registered = handlers.get(kind)
+    return registered?.[registered.length - 1] as StepHandler<unknown> | undefined
+  }
+  const byKey = new Map<string, StepRecord[]>()
+  for (const part of parts) {
+    const key = handlerOf(part.kind)?.together?.(part.data)
+    if (key != null) byKey.set(key, [...(byKey.get(key) ?? []), part])
+  }
+  const held = new Map<StepRecord, StepOutcome>()
+  for (const pair of byKey.values()) {
+    if (pair.length < 2) continue
+    for (const part of pair) {
+      const why = handlerOf(part.kind)?.check?.(part.data, which)
+      if (why?.kind === "skipped" && why.reason !== "gone") {
+        for (const p of pair) held.set(p, why)
+        break
+      }
+    }
+  }
+  return held
 }
 
 export interface HistoryResult {
@@ -1275,6 +1372,8 @@ export function resetHistoryForTests(): void {
   loaded.clear()
   dirtyScopes.clear()
   pushes.clear()
+  for (const timer of pushSoon.values()) clearTimeout(timer)
+  pushSoon.clear()
   pulls.clear()
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = null
@@ -1307,7 +1406,12 @@ export async function flushHistorySaveForTests(): Promise<void> {
   saveTimer = null
   const pending = [...dirtyScopes]
   dirtyScopes.clear()
-  for (const key of pending) schedulePush(key)
+  for (const key of pending) {
+    const waiting = pushSoon.get(key)
+    if (waiting) clearTimeout(waiting)
+    pushSoon.delete(key)
+    schedulePush(key)
+  }
   await Promise.all(pending.map((key) => writeLocal(key)))
 }
 
@@ -1316,6 +1420,8 @@ export async function settleHistorySyncForTests(): Promise<void> {
   for (let i = 0; i < 50; i += 1) {
     await new Promise((r) => setTimeout(r, 0))
     if (saveTimer) continue
+    // Tests do not sit out the quiet time before a push (AQU-2836).
+    if (pushSoon.size > 0) pushWaitingNow()
     if ([...pushes.values()].some((p) => p.running) || pulls.size > 0) continue
     return
   }

@@ -62,6 +62,7 @@ describe("full-episode export, no-overlap layout", () => {
     exportAudioByCharacter({
       cells,
       singleTrack: true,
+      timing: "source",
       episodeLayout,
       settings: undefined,
       projectId: "p1",

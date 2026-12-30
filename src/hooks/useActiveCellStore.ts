@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { FLUSH_PENDING_EDITS_EVENT } from "@/lib/sync/pending-edits"
 import type { CellData } from "./useCells"
 import { buildCellData, PAINT_COALESCE_MS } from "./useCells"
 import type { CellAuditStats } from "./useCellsAuditStats"
@@ -12,10 +13,12 @@ import {
   scheduleCellsCacheWrite,
   walkAnchorChain,
 } from "@/lib/sync/cells-cache"
-import { peekOutboxShared, subscribeToOutbox } from "@/lib/sync/outbox"
+import { peekOutboxShared, subscribeToOutbox, type OutboxRecord } from "@/lib/sync/outbox"
 import { isStructuralCell } from "@/lib/cells/structural"
 import { isHiddenCell } from "@/lib/cells/hidden"
 import { extractUsfmFootnotes, type ExtractedFootnote } from "@/lib/footnotes/extract"
+import { countLetteredFootnotes, countNumericFootnotes } from "@/lib/footnotes/marker-style-pref"
+import type { FootnoteMarkerStyle } from "@/lib/footnotes/types"
 import { sortByLens } from "@/lib/timeline/derive"
 import { splitLineOrigin } from "@/lib/timeline/user-line-origin"
 import type { OrderedBy, RuleWaiver } from "@/lib/parsers/types"
@@ -584,7 +587,8 @@ export class CellStore {
   }>()
   private fileProgressSnapshot: FileProgressResponse | null = null
   private sectionLabelById = new Map<string, string>()
-  private footnoteOffsets = new Map<string, { source: number; target: number }>()
+  private footnoteOffsets = new Map<string, { source: number; target: number; sourceLetter: number; targetLetter: number }>()
+  private fileTargetFootnoteStyle: FootnoteMarkerStyle | null = null
   private footnoteCache = new Map<string, {
     sourceText: string
     targetText: string
@@ -805,6 +809,14 @@ export class CellStore {
       this.updateAuditProgress(prevStats, next.auditStats, changed)
       this.emit(changed) // per-cell + list + all listeners
     }
+  }
+
+  /**
+   * Audit stats ahead of the render that will hand the same map to
+   * `setRuntime`: see `UseActiveCellStoreOptions.auditStatsForOutbox`.
+   */
+  applyAuditStats(auditStats: ReadonlyMap<string, CellAuditStats>): void {
+    this.setRuntime({ ...this.ctx, auditStats })
   }
 
   reset(projectId: string | null, fileId: string | null): void {
@@ -1106,13 +1118,25 @@ export class CellStore {
     return this.fileProgressSnapshot
   }
 
+  // A sibling tab can show an outbox edit before its server echo arrives.
+  // Keep the projected head separate so confirmation still requires that echo.
+  getPendingTargetEventId(cellId: string, lane: string): string | null {
+    const pending = this.pendingOverlay.get(cellId)
+    return pending?.targetLang === lane ? pending.eventId ?? null : null
+  }
+
   getPendingProgressEventIds(): readonly string[] {
     return this.pendingProgressEventIds
   }
 
-  getFootnoteOffsets(cellId: string): { source: number; target: number } {
+  getFootnoteOffsets(cellId: string): { source: number; target: number; sourceLetter: number; targetLetter: number } {
     this.ensureDerivedIndexes()
-    return this.footnoteOffsets.get(cellId) ?? { source: 0, target: 0 }
+    return this.footnoteOffsets.get(cellId) ?? { source: 0, target: 0, sourceLetter: 0, targetLetter: 0 }
+  }
+
+  getFileTargetFootnoteStyle(): FootnoteMarkerStyle | null {
+    this.ensureDerivedIndexes()
+    return this.fileTargetFootnoteStyle
   }
 
   getCellFootnotes(cellId: string): CellFootnoteDetails {
@@ -1690,6 +1714,11 @@ export class CellStore {
     return this.removedCellIds.has(cellId)
   }
 
+  /** AQU-2503: the cells `wasRemoved` answers for, as they are now. */
+  getRemovedCellIds(): readonly string[] {
+    return [...this.removedCellIds]
+  }
+
   /**
    * AQU-1767 phase 2: a removal was undone (`source.cell.restore`), so the
    * cell is back in the file. Forget that it left — or writes made to it from
@@ -1931,13 +1960,15 @@ export class CellStore {
       ?? (pending?.targetLang === lane ? pending.value : undefined)
       ?? existing?.value ?? ""
     // Existing paired rows retain structure/validation. Their indexes depend
-    // only on filled status and numbered-footnote counts, not draft wording.
+    // only on filled status and numbered/lettered-footnote counts, not draft wording.
     const indexesUnchanged = existing && this.sourceById.has(cellId)
       && Boolean(previousValue.trim()) === Boolean(patch.value.trim())
       && countNumericFootnotes(existing.value) === countNumericFootnotes(patch.value)
+      && countLetteredFootnotes(existing.value) === countLetteredFootnotes(patch.value)
     const canUpdateProgress = !this.derivedIndexesDirty && this.indexById.has(cellId)
       && this.sourceById.has(cellId)
       && countNumericFootnotes(existing?.value ?? "") === countNumericFootnotes(patch.value)
+      && countLetteredFootnotes(existing?.value ?? "") === countLetteredFootnotes(patch.value)
     const seq = ++this.writeSeq
     const targetLang = this.ctx.lane ?? ""
     const authorship = this.optimisticAuthorship(cellId, targetLang, patch.value, existing)
@@ -2555,6 +2586,7 @@ export class CellStore {
       && navigationStartMs(previousSource, previousTarget) === navigationStartMs(source, target)
       && sameJsonData(previousSource.metadata ?? previousTarget.metadata ?? null, source.metadata ?? target.metadata ?? null)
       && countNumericFootnotes(previousTarget.value) === countNumericFootnotes(target.value)
+      && countLetteredFootnotes(previousTarget.value) === countLetteredFootnotes(target.value)
       && (() => {
         const pending = this.pendingOverlay.get(cellId)
         const overlay = this.optimisticEdits.get(targetOverlayKey(cellId, lane))?.value
@@ -2758,6 +2790,9 @@ export class CellStore {
     if (this.derivedIndexesDirty || !snapshot || !source) return false
     const delta = Number(after) - Number(before)
     if (delta === 0) return true
+    // A vote counts only over text, so words arriving on (or leaving) a line
+    // with one move the validated figure too, which these deltas do not carry.
+    if (this.targetById.get(cellId)?.validated) return false
     const key = this.sectionLabelById.get(cellId)
     const entryIndex = this.navIndex.findIndex(entry => entry.key === key)
     const entry = this.navIndex[entryIndex]
@@ -2792,6 +2827,16 @@ export class CellStore {
     return true
   }
 
+  /** The target text a line shows: the edit in flight, else the saved row. */
+  private targetTextOf(cellId: string, target: CellRow | undefined): string {
+    const lane = this.ctx.lane ?? ""
+    const pending = this.pendingOverlay.get(cellId)
+    return this.optimisticEdits.get(targetOverlayKey(cellId, lane))?.value
+      ?? (pending?.targetLang === lane ? pending.value : undefined)
+      ?? target?.value
+      ?? ""
+  }
+
   /** A saved target can add/remove endorsements without changing structure
    * or filled state. Match the distinct file-progress and navigation rules:
    * file totals prefer audit validators, navigation uses the projected flag.
@@ -2807,7 +2852,9 @@ export class CellStore {
     const validatedDelta = Number(after.validated) - Number(before.validated)
     const levels = snapshot.file.validationLevels.map((_, i) =>
       Number(after.endorsements >= i + 1) - Number(before.endorsements >= i + 1))
-    const navigationDelta = Number(Boolean(next.validated)) - Number(Boolean(previous.validated))
+    // A vote on a line with no text validates no text (see the nav flags).
+    const navigationDelta = this.targetTextOf(cellId, next).trim()
+      ? Number(Boolean(next.validated)) - Number(Boolean(previous.validated)) : 0
     if (validatedDelta === 0 && levels.every(delta => delta === 0) && navigationDelta === 0) return true
     const key = this.sectionLabelById.get(cellId)
     const entryIndex = this.navIndex.findIndex(entry => entry.key === key)
@@ -2903,8 +2950,10 @@ export class CellStore {
     this.work.derivedIndexRebuilds++
     this.work.cellsWalked += this.order.length
     const navigation = this.buildNavigationIndex(this.order)
-    const footnoteOffsets = new Map<string, { source: number; target: number }>()
-    const countsByScope = new Map<string, { source: number; target: number }>()
+    const footnoteOffsets = new Map<string, { source: number; target: number; sourceLetter: number; targetLetter: number }>()
+    const countsByScope = new Map<string, { source: number; target: number; sourceLetter: number; targetLetter: number }>()
+    let fileTargetNumericNotes = 0
+    let fileTargetLetterNotes = 0
     const progressThreshold = Math.min(15, Math.max(1, this.ctx.requiredValidations))
     const emptyProgressCounts = (): ProgressCounts => ({
       totalCount: 0,
@@ -2980,10 +3029,16 @@ export class CellStore {
       if (counts) footnoteOffsets.set(id, { ...counts })
       const sourceNotes = countNumericFootnotes(source?.value ?? "")
       const targetNotes = countNumericFootnotes(target?.value ?? "")
-      if (sourceNotes || targetNotes) {
+      const sourceLetterNotes = countLetteredFootnotes(source?.value ?? "")
+      const targetLetterNotes = countLetteredFootnotes(target?.value ?? "")
+      fileTargetNumericNotes += targetNotes
+      fileTargetLetterNotes += targetLetterNotes
+      if (sourceNotes || targetNotes || sourceLetterNotes || targetLetterNotes) {
         countsByScope.set(scopeKey, {
           source: (counts?.source ?? 0) + sourceNotes,
           target: (counts?.target ?? 0) + targetNotes,
+          sourceLetter: (counts?.sourceLetter ?? 0) + sourceLetterNotes,
+          targetLetter: (counts?.targetLetter ?? 0) + targetLetterNotes,
         })
       }
     }
@@ -3002,6 +3057,11 @@ export class CellStore {
       [...navigation.milestoneByCellId].map(([cellId, milestone]) => [cellId, milestone.key]),
     )
     this.footnoteOffsets = footnoteOffsets
+    this.fileTargetFootnoteStyle = fileTargetLetterNotes > 0 && fileTargetLetterNotes >= fileTargetNumericNotes
+      ? "lettered"
+      : fileTargetNumericNotes > 0
+        ? "numbered"
+        : null
   }
 
   /** Health and target-text edits change progress, not milestone assignments.
@@ -3065,15 +3125,10 @@ export class CellStore {
     let unchanged = cached?.structure === derived
       && cached.countStructural === countStructural
       && cached.flags.length === ids.length
-    const activeLane = this.ctx.lane ?? ""
     for (let index = 0; index < ids.length; index++) {
       const cellId = ids[index]
       const target = this.targetById.get(cellId)
-      const pending = this.pendingOverlay.get(cellId)
-      const targetValue = this.optimisticEdits.get(targetOverlayKey(cellId, activeLane))?.value
-        ?? (pending?.targetLang === activeLane ? pending.value : undefined)
-        ?? target?.value
-        ?? ""
+      const targetValue = this.targetTextOf(cellId, target)
       // Navigation counts an audio take as translated, and uses the projected
       // validation flag. Keep these semantics distinct from file progress.
       //
@@ -3082,7 +3137,8 @@ export class CellStore {
       const hasText = targetValue.trim().length > 0
       const audio = this.ctx.audioProgressCellIds
       flags[index] = (hasText || this.ctx.ownTakeCellIds?.has(cellId) ? FLAG_TRANSLATED : 0)
-        | (target?.validated ? FLAG_VALIDATED : 0)
+        // An old vote on a line with no text validates no text.
+        | (hasText && target?.validated ? FLAG_VALIDATED : 0)
         | (hasText ? FLAG_TEXT_TRANSLATED : 0)
         | (audio?.recorded.has(cellId) ? FLAG_AUDIO_RECORDED : 0)
         | (audio?.audioValidated.has(cellId) ? FLAG_AUDIO_VALIDATED : 0)
@@ -3270,6 +3326,16 @@ export interface UseActiveCellStoreOptions {
   /** AQU-2308: the file's hand-set milestones (`useFileMilestones`). Must be a
    *  stable array — see RuntimeContext.userMilestones. */
   userMilestones?: readonly FileMilestone[]
+  /**
+   * The `auditStats` the caller will pass once it has rendered this scan of
+   * the outbox, or null when the scan does not change them
+   * (`useCellsAuditStatsWithOverlay`). The store applies the answer together
+   * with the pending overlay it derives from the same scan, as one
+   * announcement. Without it the stats arrive a render later, through
+   * `setRuntime`, and every whole-file subscriber is woken again for one
+   * outbox change (AQU-2655).
+   */
+  auditStatsForOutbox?: (all: readonly OutboxRecord[]) => ReadonlyMap<string, CellAuditStats> | null
 }
 
 export interface UseActiveCellStoreResult {
@@ -3370,12 +3436,14 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
   // this holds the LiveStore instance under a distinct name throughout.
   const { store: offlineStore } = useOfflineStore()
   const offlineStoreRef = useRef(offlineStore)
+  const auditStatsForOutboxRef = useRef(opts.auditStatsForOutbox)
 
   projectRef.current = projectId
   fileRef.current = fileId
   enabledRef.current = enabled
   tokenFetcherRef.current = getToken
   offlineStoreRef.current = offlineStore
+  auditStatsForOutboxRef.current = opts.auditStatsForOutbox
 
   useLayoutEffect(() => {
     // AQU-538: `lane` flows through here; setRuntime re-partitions the loaded
@@ -3742,7 +3810,12 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
     if (typeof window === "undefined") return
     const flushAll = () => { void flushCellsCacheWrites() }
     window.addEventListener("pagehide", flushAll)
-    return () => window.removeEventListener("pagehide", flushAll)
+    // The desktop quit keeps the window visible until the process exits.
+    window.addEventListener(FLUSH_PENDING_EDITS_EVENT, flushAll)
+    return () => {
+      window.removeEventListener("pagehide", flushAll)
+      window.removeEventListener(FLUSH_PENDING_EDITS_EVENT, flushAll)
+    }
   }, [])
 
   useEffect(() => {
@@ -3801,7 +3874,11 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
           targetLang: eventLane,
         })
       }
-      store.setPendingState(next, pendingProgressEventIds)
+      const auditStats = auditStatsForOutboxRef.current?.(all) ?? null
+      store.batch(() => {
+        store.setPendingState(next, pendingProgressEventIds)
+        if (auditStats) store.applyAuditStats(auditStats)
+      })
     }
     void refresh()
     const unsub = subscribeToOutbox(refresh)
@@ -4233,14 +4310,6 @@ function parseFootnoteChapterScope(value: string): string | null {
   const chapterOnly = value.match(/\b(\d+):\d+\b/)
   if (chapterOnly) return `chapter:${chapterOnly[1]}`
   return null
-}
-
-function countNumericFootnotes(text: string): number {
-  if (!text.includes("\\f")) return 0
-  return extractUsfmFootnotes(text).filter((footnote) => {
-    const caller = footnote.caller.trim()
-    return caller === "" || caller === "+" || caller === "-" || /^\d+$/.test(caller)
-  }).length
 }
 
 function roughBytes(value: string | null | undefined): number {

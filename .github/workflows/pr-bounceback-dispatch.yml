@@ -1,0 +1,270 @@
+name: Dispatch PR bounceback
+run-name: "Dispatch PR bounceback — ${{ github.event_name }}${{ (github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.check_run.pull_requests[0].number) && format(' #{0}', github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.check_run.pull_requests[0].number) || '' }}"
+
+# Thin dispatch bridge from public `aquilla` to private `aquilla-bots`
+# (`.github/workflows/pr-bounceback.yml`).
+#
+# - `pr_checks_failed`: fires when `CI` or `Workers Builds: aquilla-web-preview`
+#   completes with `failure` or `timed_out` on an open, non-draft, non-`on hold`
+#   PR targeting `dev`.
+# - `pr_bounceback_check`: fires when an open org-branch PR targeting `dev`
+#   leaves draft (`ready_for_review`), loses `on hold`, or is opened/reopened/
+#   synchronized while already having merge conflicts (`mergeable == false`).
+# - `dev_updated`: fires when a commit lands on `dev`, prompting `aquilla-bots`
+#   to sweep open PRs targeting `dev` for newly introduced merge conflicts.
+#
+# Uses the dedicated `aquilla-dispatch` GitHub App (installed ONLY on private
+# `aquilla-bots` with `Contents: Read and write` for `repository_dispatch`).
+# Never checks out or executes untrusted PR code.
+
+on:
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
+  check_run:
+    types: [completed]
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [dev]
+    types: [opened, reopened, synchronize, ready_for_review, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  dispatch_checks_failed:
+    name: Dispatch pr_checks_failed to aquilla-bots
+    if: >-
+      vars.AQUILLA_DISPATCH_CLIENT_ID != '' && (
+        (github.event_name == 'workflow_run' &&
+         (github.event.workflow_run.conclusion == 'failure' ||
+          github.event.workflow_run.conclusion == 'timed_out') &&
+         github.event.workflow_run.head_repository.full_name == github.repository) ||
+        (github.event_name == 'check_run' &&
+         github.event.check_run.name == 'Workers Builds: aquilla-web-preview' &&
+         (github.event.check_run.conclusion == 'failure' ||
+          github.event.check_run.conclusion == 'timed_out'))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Resolve open eligible PR number
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          WF_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          WF_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WF_SHA: ${{ github.event.workflow_run.head_sha }}
+          CR_PR: ${{ github.event.check_run.pull_requests[0].number }}
+          CR_SHA: ${{ github.event.check_run.head_sha }}
+        run: |
+          set -euo pipefail
+          pr=""
+          expected_sha=""
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            pr="$WF_PR"
+            expected_sha="$WF_SHA"
+            if [ -z "$pr" ] && [ -n "$WF_BRANCH" ]; then
+              owner="${REPO%%/*}"
+              pr="$(gh api "repos/${REPO}/pulls?state=open&head=${owner}:${WF_BRANCH}&per_page=5" \
+                | jq -r --arg sha "$WF_SHA" '[.[] | select(.head.sha == $sha)][0].number // empty' || true)"
+            fi
+          elif [ "$EVENT_NAME" = "check_run" ]; then
+            pr="$CR_PR"
+            expected_sha="$CR_SHA"
+            if [ -z "$pr" ] && [ -n "$CR_SHA" ]; then
+              pr="$(gh api "repos/${REPO}/commits/${CR_SHA}/pulls" \
+                --jq '[.[] | select(.state == "open")][0].number // empty' || true)"
+            fi
+          fi
+
+          if ! [[ "$pr" =~ ^[0-9]+$ ]]; then
+            echo "No open PR resolved for ${EVENT_NAME}; skipping dispatch."
+            exit 0
+          fi
+
+          pr_json="$(gh api "repos/${REPO}/pulls/${pr}")"
+          eligible="$(printf '%s' "$pr_json" \
+            | jq -r --arg repo "$REPO" --arg sha "$expected_sha" '
+              if .state == "open" and .base.ref == "dev" and .draft == false and
+                 ([.labels[].name] | index("on hold") == null) and
+                 ($sha == "" or .head.sha == $sha) and
+                 (.head.repo.full_name == $repo or ([.labels[].name] | index("qa:allow-fork") != null))
+              then "true" else "false" end
+            ')"
+          if [ "$eligible" != "true" ]; then
+            echo "PR #${pr} is not eligible (closed, draft, on hold, stale SHA, non-dev base, or unapproved fork); skipping dispatch."
+            exit 0
+          fi
+
+          pr_title="$(printf '%s' "$pr_json" \
+            | jq -r '(.title // "") | gsub("[\r\n\t]+"; " ") | gsub("  +"; " ") | .[0:100]')"
+
+          {
+            echo "pr_number=${pr}"
+            echo "pr_title=${pr_title}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Mint aquilla-dispatch token
+        id: app
+        if: steps.resolve.outputs.pr_number != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AQUILLA_DISPATCH_CLIENT_ID }}
+          private-key: ${{ secrets.AQUILLA_DISPATCH_PRIVATE_KEY }}
+          owner: genesis-ai-dev
+          repositories: aquilla-bots
+          permission-contents: write
+
+      - name: Dispatch pr_checks_failed to aquilla-bots
+        if: steps.resolve.outputs.pr_number != '' && steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR_NUMBER: ${{ steps.resolve.outputs.pr_number }}
+          PR_TITLE: ${{ steps.resolve.outputs.pr_title }}
+        run: |
+          set -euo pipefail
+          args=(
+            repos/genesis-ai-dev/aquilla-bots/dispatches
+            -f event_type=pr_checks_failed
+            -F "client_payload[pr_number]=${PR_NUMBER}"
+          )
+          if [ -n "$PR_TITLE" ]; then
+            args+=(-f "client_payload[pr_title]=${PR_TITLE}")
+          fi
+          gh api "${args[@]}"
+          echo "Dispatched pr_checks_failed for PR #${PR_NUMBER} (${PR_TITLE})"
+
+  dispatch_pr_bounceback_check:
+    name: Dispatch pr_bounceback_check to aquilla-bots
+    if: >-
+      vars.AQUILLA_DISPATCH_CLIENT_ID != '' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.state == 'open' &&
+      github.event.pull_request.base.ref == 'dev' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action == 'opened' ||
+       github.event.action == 'reopened' ||
+       github.event.action == 'synchronize' ||
+       github.event.action == 'ready_for_review' ||
+       (github.event.action == 'unlabeled' &&
+        github.event.label.name == 'on hold'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check eligibility and mergeability
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_ACTION: ${{ github.event.action }}
+        run: |
+          set -euo pipefail
+          always_dispatch="false"
+          if [ "$PR_ACTION" = "ready_for_review" ] || [ "$PR_ACTION" = "unlabeled" ]; then
+            always_dispatch="true"
+          fi
+
+          pr_json=""
+          mergeable="null"
+          for attempt in 1 2 3; do
+            pr_json="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")"
+            mergeable="$(printf '%s' "$pr_json" | jq -r 'if .mergeable == null then "null" else (.mergeable | tostring) end')"
+            if [ "$always_dispatch" = "true" ] || [ "$mergeable" != "null" ]; then
+              break
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 4
+            fi
+          done
+
+          eligible="$(printf '%s' "$pr_json" \
+            | jq -r '
+              if .state == "open" and .base.ref == "dev" and .draft == false and
+                 ([.labels[].name] | index("on hold") == null)
+              then "true" else "false" end
+            ')"
+          if [ "$eligible" != "true" ]; then
+            echo "PR #${PR_NUMBER} is not eligible (closed, draft, or on hold); skipping dispatch."
+            exit 0
+          fi
+
+          if [ "$always_dispatch" != "true" ] && [ "$mergeable" != "false" ]; then
+            echo "PR #${PR_NUMBER} mergeable=${mergeable} on ${PR_ACTION}; skipping dispatch."
+            exit 0
+          fi
+
+          pr_title="$(printf '%s' "$pr_json" \
+            | jq -r '(.title // "") | gsub("[\r\n\t]+"; " ") | gsub("  +"; " ") | .[0:100]')"
+
+          {
+            echo "pr_number=${PR_NUMBER}"
+            echo "pr_title=${pr_title}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Mint aquilla-dispatch token
+        id: app
+        if: steps.resolve.outputs.pr_number != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AQUILLA_DISPATCH_CLIENT_ID }}
+          private-key: ${{ secrets.AQUILLA_DISPATCH_PRIVATE_KEY }}
+          owner: genesis-ai-dev
+          repositories: aquilla-bots
+          permission-contents: write
+
+      - name: Dispatch pr_bounceback_check to aquilla-bots
+        if: steps.resolve.outputs.pr_number != '' && steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR_NUMBER: ${{ steps.resolve.outputs.pr_number }}
+          PR_TITLE: ${{ steps.resolve.outputs.pr_title }}
+        run: |
+          set -euo pipefail
+          args=(
+            repos/genesis-ai-dev/aquilla-bots/dispatches
+            -f event_type=pr_bounceback_check
+            -F "client_payload[pr_number]=${PR_NUMBER}"
+          )
+          if [ -n "$PR_TITLE" ]; then
+            args+=(-f "client_payload[pr_title]=${PR_TITLE}")
+          fi
+          gh api "${args[@]}"
+          echo "Dispatched pr_bounceback_check for PR #${PR_NUMBER} (${PR_TITLE})"
+
+  dispatch_dev_updated:
+    name: Dispatch dev_updated to aquilla-bots
+    if: >-
+      vars.AQUILLA_DISPATCH_CLIENT_ID != '' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mint aquilla-dispatch token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AQUILLA_DISPATCH_CLIENT_ID }}
+          private-key: ${{ secrets.AQUILLA_DISPATCH_PRIVATE_KEY }}
+          owner: genesis-ai-dev
+          repositories: aquilla-bots
+          permission-contents: write
+
+      - name: Dispatch dev_updated to aquilla-bots
+        if: steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          DEV_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gh api repos/genesis-ai-dev/aquilla-bots/dispatches \
+            -f event_type=dev_updated \
+            -f "client_payload[dev_sha]=${DEV_SHA}"
+          echo "Dispatched dev_updated (${DEV_SHA})"

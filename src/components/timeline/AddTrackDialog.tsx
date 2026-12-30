@@ -24,6 +24,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import type { TimelineTrack } from "@/lib/timeline/tracks"
+import { trackDisplayName } from "@/lib/timeline/track-display-name"
 import { useT } from "@/lib/i18n/I18nProvider"
 
 /**
@@ -134,7 +135,7 @@ export function AddTrackDialog({
               // with — that is the fact the hint below is about, and it does
               // not stop being true just because there is nothing to decide.
               <p data-testid="tl-add-track-align-fixed" className="text-sm">
-                {onlyCandidate.name}
+                {trackDisplayName(onlyCandidate, t)}
               </p>
             ) : (
               <select
@@ -146,7 +147,7 @@ export function AddTrackDialog({
               >
                 {candidates.map((track) => (
                   <option key={track.id} value={track.id}>
-                    {track.name}
+                    {trackDisplayName(track, t)}
                   </option>
                 ))}
               </select>

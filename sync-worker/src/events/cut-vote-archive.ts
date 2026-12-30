@@ -41,6 +41,8 @@
 // gives the whole take back the level it had before the cut
 // ({@link cutLevelRestoreStmt}), and a Redo is refused once the joined take's
 // level has changed since ({@link CUT_LEVEL_UNCHANGED_SQL}).
+// AQU-2668: the take's volume line (`gain_points_json`) is part of its level
+// here: kept, given back and compared with the other three.
 
 import type { AquillaDb, AquillaStatement } from '../../../db/shim/postgres'
 
@@ -107,13 +109,13 @@ export function cutVoteArchiveStmt(
     .prepare(
       `INSERT INTO cell_audio_cut_votes
          (event_id, project_id, file_id, cell_id, piece_id, audio_id, kind, url, votes, archived_seq, archived_ts,
-          gain_db, fade_in_ms, fade_out_ms)
+          gain_db, fade_in_ms, fade_out_ms, gain_points_json)
        SELECT ?, a.project_id, a.file_id, a.cell_id, ?, a.audio_id, ?, a.url,
               COALESCE((SELECT jsonb_agg(to_jsonb(v)) FROM cell_audio_validators v
                          WHERE v.project_id = a.project_id AND v.file_id = a.file_id
                            AND v.cell_id = a.cell_id AND v.audio_id = a.audio_id), '[]'::jsonb),
               ${EVENT_SEQ_SQL}, ?,
-              a.gain_db, a.fade_in_ms, a.fade_out_ms
+              a.gain_db, a.fade_in_ms, a.fade_out_ms, a.gain_points_json
          FROM cell_audio a
         WHERE a.project_id = ? AND a.file_id = ? AND a.cell_id = ? AND a.audio_id = ?
           AND ${opts.gate}
@@ -162,7 +164,8 @@ export function cutLevelRestoreStmt(
   return db
     .prepare(
       `UPDATE cell_audio a
-          SET gain_db = arch.gain_db, fade_in_ms = arch.fade_in_ms, fade_out_ms = arch.fade_out_ms
+          SET gain_db = arch.gain_db, fade_in_ms = arch.fade_in_ms, fade_out_ms = arch.fade_out_ms,
+              gain_points_json = arch.gain_points_json
          FROM ${NEWEST_ARCHIVE_SQL} arch
         WHERE a.project_id = ? AND a.file_id = ? AND a.cell_id = ? AND a.audio_id = ?
           AND a.url IS NOT DISTINCT FROM arch.url
@@ -187,6 +190,7 @@ export function cutLevelRestoreStmt(
 export const CUT_LEVEL_UNCHANGED_SQL = `COALESCE((SELECT x.gain_db IS NOT DISTINCT FROM a.gain_db
         AND x.fade_in_ms IS NOT DISTINCT FROM a.fade_in_ms
         AND x.fade_out_ms IS NOT DISTINCT FROM a.fade_out_ms
+        AND x.gain_points_json IS NOT DISTINCT FROM a.gain_points_json
       FROM cell_audio_cut_votes x
      WHERE x.project_id = a.project_id AND x.file_id = a.file_id AND x.cell_id = a.cell_id
        AND x.piece_id = b.audio_id AND x.audio_id = a.audio_id AND x.kind = 'whole'

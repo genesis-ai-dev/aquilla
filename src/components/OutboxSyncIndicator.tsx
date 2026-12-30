@@ -24,6 +24,10 @@ interface OutboxSyncIndicatorProps {
   onRetryNow?: () => void
   /** Tauri: also counts this project's offline queue (src/lib/offline/queue-counts.ts). */
   projectId?: string | null
+  /** The file's connection is down (the dot beside this chip says Offline). An
+   *  empty queue then means everything so far is saved, not that this device
+   *  is up to date with the server. */
+  offline?: boolean
   className?: string
 }
 
@@ -69,6 +73,7 @@ export function OutboxSyncIndicator({
   records,
   onRetryNow,
   projectId,
+  offline: connectionDown = false,
   className,
 }: OutboxSyncIndicatorProps) {
   const t = useT()
@@ -101,7 +106,7 @@ export function OutboxSyncIndicator({
             ? t("editor.outbox.backlogLabel")
             : tone === "queued"
               ? t("editor.outbox.queuedLabel", { count: pending })
-              : t("editor.outbox.syncedLabel")
+              : t(connectionDown ? "editor.outbox.allSavedLabel" : "editor.outbox.syncedLabel")
   const baseTitle =
     tone === "notSaving"
       ? t("editor.outbox.notSavingTooltip")
@@ -113,7 +118,7 @@ export function OutboxSyncIndicator({
             ? t("editor.outbox.backlogTooltip")
             : tone === "queued"
               ? t("editor.outbox.queuedTooltip", { count: pending })
-              : t("editor.outbox.syncedTooltip")
+              : t(connectionDown ? "editor.outbox.allSavedTooltip" : "editor.outbox.syncedTooltip")
   // Upload/download times only exist for a project downloaded for offline use.
   const never = t("editor.outbox.never")
   const title =

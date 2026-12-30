@@ -157,6 +157,24 @@ describe('list_members roster', () => {
     ])
   })
 
+  it('lists open emailed invites apart from members, and drops used, expired and link-only ones', async () => {
+    await tdb.pg.query(
+      `INSERT INTO project_invites (token, project_id, role_level, created_by, email, expires_at, used_at) VALUES
+         ('t1', $1, 400, $2, 'new@partner.org', now() + interval '30 days', NULL),
+         ('t2', $1, 400, $2, 'joined@partner.org', now() + interval '30 days', now()),
+         ('t3', $1, 400, $2, 'late@partner.org', now() - interval '1 day', NULL),
+         ('t4', $1, 400, $2, NULL, now() + interval '30 days', NULL)`,
+      [PROJECT, CALLER.id],
+    )
+    const { body } = await restMembers(await credToken(CALLER.id))
+    expect(body.pendingInvites).toEqual([
+      expect.objectContaining({ email: 'new@partner.org', role: 400, roleName: expect.any(String) }),
+    ])
+    // The link token would let anyone holding it join.
+    expect(JSON.stringify(body)).not.toContain('t1')
+    expect(body.data.map((m: { username: string }) => m.username)).not.toContain('new@partner.org')
+  })
+
   it('omits a sub-maintainer org member with no other path into the project', async () => {
     // AQU-435: an org role below MAINTAINER opens no project on its own, so
     // lenny is not a member here. The roster must not imply he is.
@@ -237,6 +255,23 @@ describe('membership operations on the OAuth connector', () => {
       expect(Object.keys(item.properties)).not.toContain('kind')
       expect(Object.keys(item.properties)).toContain('username')
     }
+  })
+
+  it('lets the connector invite by email alone (AQU-2966)', async () => {
+    const token = await credToken(CALLER.id, 'act')
+    const req = new Request('https://w/api/v1/external/mcp', { headers: { Authorization: `Bearer ${token}` } })
+    const cred = await validateApiCredentialRequest(tdb.db, req)
+    const res = await callChatGptTool(
+      'prepare_invite_member',
+      { projectId: PROJECT, updates: [{ projectId: PROJECT, email: 'new@partner.org', role: ROLE.CONTRIBUTOR }] },
+      makeEnv(tdb.db),
+      cred!,
+      token,
+    )
+    const payload = JSON.parse((res as { content: { text: string }[] }).content[0].text)
+    expect(payload.error).toBeUndefined()
+    expect(payload.approvalUrl).toBeTruthy()
+    expect(payload.summary.membershipChanges[0]).toMatch(/^Email new@partner\.org an invite/)
   })
 
   it('stages an invite through the connector dispatch itself, not just the catalog', async () => {

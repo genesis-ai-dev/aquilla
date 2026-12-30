@@ -44,9 +44,10 @@ import {
 import { EmptyState } from "@/components/ui/empty"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Section } from "@/components/ui/page"
+import { Section, SettingsGroup, SettingsRow } from "@/components/ui/page"
 import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 import { formatDateTime, formatFileSize, formatNumber } from "@/lib/i18n/format"
@@ -73,6 +74,12 @@ interface KnowledgeBaseSurfaceProps {
   jwt: string | null
   canManage: boolean
   showTitle?: boolean
+  /** The project's "use in drafting" setting. Absent for an organization. */
+  drafting?: {
+    checked: boolean
+    disabled: boolean
+    onCheckedChange: (checked: boolean) => void
+  }
 }
 
 interface ViewerState {
@@ -148,6 +155,7 @@ export function KnowledgeBaseSurface({
   jwt,
   canManage,
   showTitle = true,
+  drafting,
 }: KnowledgeBaseSurfaceProps) {
   const t = useT()
   const { locale } = useI18n()
@@ -165,6 +173,8 @@ export function KnowledgeBaseSurface({
   const [loading, setLoading] = useState(Boolean(jwt))
   const [loadFailed, setLoadFailed] = useState(false)
   const [uploading, setUploading] = useState(false)
+  // AQU-2838: a PDF being read before it uploads, page by page
+  const [pdfPage, setPdfPage] = useState<{ page: number; pages: number } | null>(null)
   const [reindexingId, setReindexingId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<KnowledgeDocument | null>(null)
@@ -248,7 +258,9 @@ export function KnowledgeBaseSurface({
     if (!jwt || !canManage) return
     setUploading(true)
     try {
-      const { doc, textTruncated } = await uploadKnowledgeDocument(stableScope, jwt, file)
+      const { doc, textTruncated } = await uploadKnowledgeDocument(stableScope, jwt, file, {
+        onPdfProgress: (page, pages) => setPdfPage(page < pages ? { page, pages } : null),
+      })
       listGenRef.current++
       setDocs((current) => [doc, ...current.filter((item) => item.id !== doc.id)])
       // AQU-2594: a document past the 2 M character cap is kept only in part;
@@ -275,6 +287,7 @@ export function KnowledgeBaseSurface({
       })
     } finally {
       setUploading(false)
+      setPdfPage(null)
       if (fileInputRef.current) fileInputRef.current.value = ""
     }
   }
@@ -371,13 +384,33 @@ export function KnowledgeBaseSurface({
       />
       <Button type="button" onClick={() => fileInputRef.current?.click()} disabled={uploading || !jwt}>
         {uploading ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
-        {uploading ? t("knowledgeBase.uploading") : t("knowledgeBase.upload")}
+        {uploading
+          ? pdfPage
+            ? t("importExport.pdfReadingPage", { page: pdfPage.page, pages: pdfPage.pages })
+            : t("knowledgeBase.uploading")
+          : t("knowledgeBase.upload")}
       </Button>
     </>
   ) : null
 
   return (
     <div className="flex flex-col gap-6">
+      {drafting ? (
+        <SettingsGroup>
+          <SettingsRow
+            label={t("terminology.livingMemory.knowledge.useInDraftingLabel")}
+            description={t("terminology.livingMemory.knowledge.useInDraftingDescription")}
+            control={
+              <Switch
+                checked={drafting.checked}
+                disabled={drafting.disabled}
+                onCheckedChange={drafting.onCheckedChange}
+                aria-label={t("terminology.livingMemory.knowledge.useInDraftingLabel")}
+              />
+            }
+          />
+        </SettingsGroup>
+      ) : null}
       <Section
         title={showTitle ? t("knowledgeBase.title") : undefined}
         description={showTitle ? description : undefined}

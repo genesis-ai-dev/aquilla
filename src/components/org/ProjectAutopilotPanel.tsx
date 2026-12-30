@@ -43,6 +43,7 @@ import {
   type StartBlockerId,
 } from "@/lib/contextual/transport"
 import { useI18n, type TFunction } from "@/lib/i18n/I18nProvider"
+import { formatList, formatTime } from "@/lib/i18n/format"
 import { startVisibleInterval } from "@/lib/visible-interval"
 
 const POLL_MS = 4_000
@@ -218,7 +219,7 @@ function primaryLine(
 
 function formatChecked(value: Date | null, locale: string, t: TFunction): string {
   if (!value) return t("autopilot.time.checkedNever")
-  const time = new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(value)
+  const time = formatTime(value, locale)
   return t("autopilot.time.checkedAt", { time })
 }
 
@@ -245,10 +246,6 @@ function skippedReasonSummary(
   })
 }
 
-function formatList(items: string[], locale: string): string {
-  return new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(items)
-}
-
 function startResultSummary(result: ProjectRunStartResult, locale: string, t: TFunction): string {
   const started = result.started.length
   const skipped = result.skipped.length
@@ -258,10 +255,10 @@ function startResultSummary(result: ProjectRunStartResult, locale: string, t: TF
     : t("autopilot.overview.startResult.noneStarted")]
   if (skipped > 0) parts.push(t("autopilot.overview.startResult.skippedFiles", { count: skipped }))
   if (deferred > 0) parts.push(t("autopilot.overview.startResult.deferredFiles", { count: deferred }))
-  const outcome = t("autopilot.overview.startResult.outcome", { items: formatList(parts, locale) })
+  const outcome = t("autopilot.overview.startResult.outcome", { items: formatList(parts, locale, { type: "conjunction" }) })
   const reasons = skippedReasonSummary(result.skipped, t)
   const why = reasons.length > 0
-    ? t("autopilot.overview.startResult.outcome", { items: formatList(reasons, locale) })
+    ? t("autopilot.overview.startResult.outcome", { items: formatList(reasons, locale, { type: "conjunction" }) })
     : null
   const continuation = deferred > 0
     ? t("autopilot.overview.startResult.deferredHelp")
@@ -298,7 +295,7 @@ function ActionWidget({
         <span className="block text-xs text-muted-foreground">{label}</span>
         {detail && <span className="block text-xs text-muted-foreground">{detail}</span>}
       </span>
-      <ChevronRight data-icon="inline-end" aria-hidden />
+      <ChevronRight data-icon="inline-end" aria-hidden className="rtl:-scale-x-100" />
     </Button>
   )
 }
@@ -669,7 +666,7 @@ export function ProjectAutopilotPanel({
               <AlertTriangle className="size-4 shrink-0" aria-hidden />
               <span>{lastGoodAt
                 ? t("autopilot.overview.refreshFailedAt", {
-                    time: new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(lastGoodAt),
+                    time: formatTime(lastGoodAt, locale),
                   })
                 : t("autopilot.overview.refreshFailedInitial")}</span>
               <Button type="button" size="xs" variant="ghost" onClick={() => void load()}>{t("common.retry")}</Button>
@@ -680,7 +677,7 @@ export function ProjectAutopilotPanel({
           <span className="text-xs text-muted-foreground">{formatChecked(lastGoodAt, locale, t)}</span>
           <Button type="button" size="sm" variant="ghost" onClick={() => openInspector("activity")}>
             {t("autopilot.action.viewActivity")}
-            <ChevronRight data-icon="inline-end" aria-hidden />
+            <ChevronRight data-icon="inline-end" aria-hidden className="rtl:-scale-x-100" />
           </Button>
         </CardFooter>
       </Card>

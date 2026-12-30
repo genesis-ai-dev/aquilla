@@ -1,4 +1,5 @@
 import type { FileExtensionMeta } from "../../../shared/tools/file-extension"
+import type { OrgFileLinkMeta } from "../../../shared/org-files"
 // Types for the sync-worker read API (server-side reads, AD-3 v1 thin client).
 //
 // Mirror of the server's response shapes in:
@@ -74,6 +75,7 @@ export interface FileSummary {
   /** Smart Extensions apiRev 7: files.meta.extension (kind, tags, group,
    *  owner, meta). Null/absent on ordinary files and older sync-workers. */
   extension?: FileExtensionMeta | null
+  orgFileLink?: OrgFileLinkMeta | null
 }
 
 /**
@@ -121,6 +123,13 @@ export interface CellRow {
   aiDrafted?: boolean
   /** Reproducible evidence/model snapshot for the current untouched AI draft. */
   aiDraft?: AiDraftProvenance | null
+  /**
+   * COMEANDSEE slice 2 (board 80 I): on a target row, the exact text the last
+   * Pull linked text put on this line (`cells.pulled_text`, migration 0221).
+   * Absent (or null) when the line was never pulled, was emptied since, or
+   * the server predates it — all read the same: no record, no mark.
+   */
+  pulledText?: string | null
   wordCount: number
   endorsementCount?: number
   /** Cue start/end in milliseconds; null for non-subtitle cells. */

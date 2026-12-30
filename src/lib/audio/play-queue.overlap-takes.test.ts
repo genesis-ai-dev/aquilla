@@ -21,8 +21,14 @@ import {
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
+import { OnQueueClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
+withQueueAudioContext()
 
 class FakeAudio {
+  /** AQU-2501 (stage 3): it plays on the stand-in's audio clock (the fixture). */
+  readonly onClock = new OnQueueClock()
   static instances: FakeAudio[] = []
   private _t = 0
   get currentTime(): number {
@@ -56,6 +62,7 @@ class FakeAudio {
   }
   async play(): Promise<void> {
     this.paused = false
+    this.onClock.played(this._t)
     this.onplay?.()
   }
   pause(): void {
@@ -65,6 +72,7 @@ class FakeAudio {
   }
   /** A timeupdate tick at clip second `t` — playback, not a seek. */
   tick(t: number): void {
+    this.onClock.ticked(t, !this.paused)
     this._t = t
     this.ontimeupdate?.()
   }
@@ -110,6 +118,15 @@ const ctxFor = (cells: CellData[]): PlayContext => ({
 /** The newest player for a take. */
 const el = (name: string): FakeAudio | undefined =>
   [...FakeAudio.instances].reverse().find((a) => a.src === `http://audio.test/${name}.webm`)
+
+/** AQU-2501 (review, Nov 9), findings 2 and 9: the line's own take, told to
+ *  play, really sounds (its player moves on): the programme's clock, held for
+ *  it, runs, and what waited for it (the layers due with it) starts. */
+async function sounds(name: string): Promise<void> {
+  const a = el(name)!
+  a.tick(a.currentTime + 0.001)
+  await settle()
+}
 const sounding = () => getDubDebugSnapshot().pool.map((e) => e.cellId).sort()
 
 beforeEach(() => {
@@ -170,6 +187,7 @@ describe("a take pulled back over the take before it plays over it (AQU-2432)", 
     startQueueAtTime(ctxFor(scene()), 2.5)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    await sounds("b2")
     expect(el("b2")!.paused).toBe(false)
     expect(el("b1")!.paused).toBe(false)
     // Mia's take 2.5 s in, Lee's half a second.
@@ -197,6 +215,7 @@ describe("a take pulled back over the take before it plays over it (AQU-2432)", 
     startQueue(ctxFor(cells), 0)
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    await sounds("b2")
     expect(el("b1")!.paused).toBe(false)
     expect(el("b2")!.paused).toBe(false)
     expect(el("b1")!.currentTime).toBeCloseTo(0, 2)
@@ -213,6 +232,8 @@ describe("a take pulled back over the take before it plays over it (AQU-2432)", 
       expect(el("b1")?.paused ?? true).toBe(true)
       await vi.advanceTimersByTimeAsync(1100)
       expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+      el("b2")!.tick(0.001) // its player sounds (finding 2)
+      await vi.advanceTimersByTimeAsync(10)
       expect(el("b1")!.paused).toBe(false)
       expect(el("b2")!.paused).toBe(false)
     } finally {

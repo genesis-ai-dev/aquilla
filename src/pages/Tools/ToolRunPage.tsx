@@ -104,7 +104,7 @@ export function ToolRunPage() {
     <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="solid-primary flex h-dvh flex-col gap-0">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2.5 sm:px-4">
         <Button variant="ghost" size="icon-sm" aria-label={t("extensions.backToList")} render={<Link to={`/project/${projectId}/extensions`} />}>
-          <ArrowLeft className="size-4" aria-hidden />
+          <ArrowLeft className="size-4 rtl:-scale-x-100" aria-hidden />
         </Button>
         {tool && (
           <>

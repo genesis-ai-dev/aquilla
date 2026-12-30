@@ -13,6 +13,33 @@ const cell = (o: Partial<CellData>): CellData =>
 // (2026-08-07): the pill row's copy and styling are the contract several
 // browser passes read — testids and wording must not drift.
 describe("TimelineTimingRow", () => {
+  // AQU-2498 (review, Nov 9): left out of the timeline's left-to-right pin
+  // (AQU-2340), the readout followed `<html dir="rtl">`, and after an Arabic
+  // label ("المصدر:") the browser reads the digits as Arabic numbers, so a
+  // range read end-first: 0:08.8–0:04.5. Each range is its own left-to-right
+  // run; the labels and the row keep the interface's direction.
+  it("in a right-to-left interface, keeps each time range left to right and its label outside it", () => {
+    document.documentElement.dir = "rtl"
+    try {
+      render(
+        <TimelineTimingRow
+          cell={cell({ original: "x", startTime: 4.5, endTime: 8.8 })}
+          chipStats={{
+            kind: "dubbing", startSec: 4.5, endSec: 8.5, durationSec: 4, pieces: 2,
+            startDiffSec: 0, endDiffSec: 0.6, durationDiffSec: 0.6,
+            headOverlapSec: null, tailOverlapSec: null,
+          }}
+        />,
+      )
+      const detail = screen.getByTestId("tl-detail")
+      expect(detail.closest("[dir]")?.getAttribute("dir")).toBe("rtl")
+      const ranges = Array.from(detail.querySelectorAll('[dir="ltr"]')).map((el) => el.textContent)
+      expect(ranges).toEqual(["0:04.5–0:08.8", "0:04.5–0:08.5"])
+    } finally {
+      document.documentElement.dir = ""
+    }
+  })
+
   it("labels the pills Source/Target/Diff and shows range + duration for both sides", () => {
     render(
       <TimelineTimingRow
@@ -24,7 +51,7 @@ describe("TimelineTimingRow", () => {
         }}
       />,
     )
-    expect(screen.getByText(/Source: 0:10\.0–0:15\.0 \| 5\.0s/)).toBeInTheDocument()
+    expect(screen.getByTestId("tl-detail-src-range")).toHaveTextContent(/^Source: 0:10\.0–0:15\.0 \| 5\.0s$/)
     expect(screen.getByTestId("tl-detail-dub-range")).toHaveTextContent("Target: 0:10.0–0:14.3")
     expect(screen.getByTestId("tl-detail-duration")).toHaveTextContent("4.3s")
     expect(screen.getByTestId("tl-detail-diff")).toHaveTextContent("Diff: +0.7s")
@@ -350,5 +377,36 @@ describe("TimelineTimingRow — overlap pills explain themselves on a click", ()
       />,
     )
     await expectClickNote(screen.getByTestId("tl-detail-overlap-start"), "previous verse")
+  })
+})
+
+// COMEANDSEE batch 1 (board 9, D2): on a file lined up with a reference the line reads "Line 19: …"
+// and its subtitles follow; the take's own pills still follow when it has one.
+describe("TimelineTimingRow on a Dub", () => {
+  it("reads 'Line 19' then 'Paired 85'", () => {
+    render(
+      <TimelineTimingRow
+        cell={cell({ original: "x", startTime: 323, endTime: 327.3 })}
+        pairing={{ heard: "19", subtitles: { first: "85", last: "85", count: 1, startSec: 323.1, endSec: 325.5 } }}
+      />,
+    )
+    expect(screen.getByTestId("tl-detail-heard")).toHaveTextContent("Line 19: 5:23.0–5:27.3")
+    expect(screen.getByTestId("tl-detail-subtitles")).toHaveTextContent("Paired 85: 5:23.1–5:25.5")
+    expect(screen.queryByText(/Source:/)).toBeNull()
+  })
+
+  it("names a range of subtitles, and shows none for an unpaired line", () => {
+    const { rerender } = render(
+      <TimelineTimingRow
+        cell={cell({ original: "x", startTime: 10, endTime: 12 })}
+        pairing={{ heard: "4", subtitles: { first: "84", last: "86", count: 3, startSec: 9.5, endSec: 13 } }}
+      />,
+    )
+    expect(screen.getByTestId("tl-detail-subtitles")).toHaveTextContent("Paired 84–86: 0:09.5–0:13.0")
+    rerender(
+      <TimelineTimingRow cell={cell({ original: "x", startTime: 10, endTime: 12 })} pairing={{ heard: "4", subtitles: null }} />,
+    )
+    expect(screen.getByTestId("tl-detail-heard")).toHaveTextContent("Line 4: 0:10.0–0:12.0")
+    expect(screen.queryByTestId("tl-detail-subtitles")).toBeNull()
   })
 })

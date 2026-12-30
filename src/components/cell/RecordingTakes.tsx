@@ -39,6 +39,7 @@ import { useEditorActions } from "@/context/EditorActionsContext"
 import { fmtClock } from "@/components/timeline/format"
 import { CellTakeBlock } from "@/components/CellTakeBlock"
 import { TakesStrip } from "@/components/AudioRecorder/TakesStrip"
+import { namedCellRef } from "@/lib/cell-named-ref"
 
 interface Shared {
   project: ProjectRecord
@@ -56,6 +57,9 @@ interface Shared {
   /** A cell's last recording was deleted here; the workspace resets the
    *  target row it justified. Given the OWNER's id (a cue for a heard line). */
   onLastTakeRemoved?: (cellId: string) => void
+  /** The line's name as its row reads it ("GEN 1:1", "row 4"), for what a
+   *  screen reader hears on the approve check. */
+  cellRef?: string
 }
 
 export interface RecordingTakesProps extends Shared {
@@ -275,6 +279,7 @@ function OwnerTakes({
             )}
             <TakesStrip
               variant="tab"
+              cellRef={namedCellRef(owner) ?? shared.cellRef}
               projectId={project.id}
               project={project}
               fileId={owner.fileId}

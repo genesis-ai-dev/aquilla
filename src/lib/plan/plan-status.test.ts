@@ -1169,16 +1169,52 @@ describe("planDoneCheck — what Mark done pauses on", () => {
   // The partner's Leviticus (2026-11-19) is the first: an audio-only book with
   // every take recorded and validated paused on its text, 0 of 856.
   it.each([
-    { name: "audio-only, finished", u: counts(856, 0, 0, 856, 856), hasAudio: true, hasText: false, short: false, pct: 100 },
-    { name: "audio-only, takes left to validate", u: counts(856, 0, 0, 856, 800), hasAudio: true, hasText: false, short: true, pct: 93 },
-    { name: "text-only, finished", u: counts(100, 100, 100), hasAudio: false, hasText: true, short: false, pct: 100 },
-    { name: "text-only, a few cells short of a big book", u: counts(1200, 1200, 1194), hasAudio: false, hasText: true, short: true, pct: 99 },
-    { name: "both, text finished and takes not", u: counts(100, 100, 100, 100, 40), hasAudio: true, hasText: true, short: true, pct: 40 },
-    { name: "both, takes finished and text not", u: counts(100, 100, 31, 100, 100), hasAudio: true, hasText: true, short: true, pct: 31 },
-    { name: "both, finished", u: counts(100, 100, 100, 100, 100), hasAudio: true, hasText: true, short: false, pct: 100 },
-    { name: "audio against a cue sheet", u: counts(646, 0, 0, 548, 548, { audioTotalCount: 548 }), hasAudio: true, hasText: false, short: false, pct: 100 },
-    { name: "an empty unit", u: counts(0, 0, 0), hasAudio: false, hasText: true, short: true, pct: 0 },
-  ])("$name", ({ u, hasAudio, hasText, short, pct }) => {
-    expect(planDoneCheck(u, hasAudio, hasText)).toEqual({ short, validatedPct: pct })
+    { name: "audio-only, finished", u: counts(856, 0, 0, 856, 856), hasAudio: true, hasText: false, short: false, pct: 100, shortOn: null },
+    { name: "audio-only, takes left to validate", u: counts(856, 0, 0, 856, 800), hasAudio: true, hasText: false, short: true, pct: 93, shortOn: "audio" },
+    { name: "text-only, finished", u: counts(100, 100, 100), hasAudio: false, hasText: true, short: false, pct: 100, shortOn: null },
+    { name: "text-only, a few cells short of a big book", u: counts(1200, 1200, 1194), hasAudio: false, hasText: true, short: true, pct: 99, shortOn: "text" },
+    { name: "both, text finished and takes not", u: counts(100, 100, 100, 100, 40), hasAudio: true, hasText: true, short: true, pct: 40, shortOn: "audio" },
+    { name: "both, takes finished and text not", u: counts(100, 100, 31, 100, 100), hasAudio: true, hasText: true, short: true, pct: 31, shortOn: "text" },
+    { name: "both, both short", u: counts(100, 100, 50, 100, 40), hasAudio: true, hasText: true, short: true, pct: 40, shortOn: "both" },
+    { name: "both, finished", u: counts(100, 100, 100, 100, 100), hasAudio: true, hasText: true, short: false, pct: 100, shortOn: null },
+    { name: "audio against a cue sheet", u: counts(646, 0, 0, 548, 548, { audioTotalCount: 548 }), hasAudio: true, hasText: false, short: false, pct: 100, shortOn: null },
+    // Sam, Nov 27 (q119): the mirror of AQU-2674. The board owes no text in an
+    // Audio language (hasText false), but a book holding text is judged on it.
+    { name: "Audio language, takes finished and the book's text not", u: counts(40, 40, 24, 40, 40), hasAudio: true, hasText: false, short: true, pct: 60, shortOn: "text" },
+    { name: "Audio language, takes finished and the book's text finished", u: counts(40, 40, 40, 40, 40), hasAudio: true, hasText: false, short: false, pct: 100, shortOn: null },
+    { name: "Text language, the book's own takes short", u: counts(40, 40, 40, 40, 10), hasAudio: false, hasText: true, short: true, pct: 25, shortOn: "audio" },
+    { name: "an empty unit", u: counts(0, 0, 0), hasAudio: false, hasText: true, short: true, pct: 0, shortOn: "text" },
+    { name: "an empty audio-only unit", u: counts(0, 0, 0), hasAudio: true, hasText: false, short: true, pct: 0, shortOn: "audio" },
+  ])("$name", ({ u, hasAudio, hasText, short, pct, shortOn }) => {
+    expect(planDoneCheck(u, hasAudio, hasText)).toMatchObject({ short, validatedPct: pct, shortOn })
+  })
+
+  it("gives each medium's own share, for a pause that names both", () => {
+    expect(planDoneCheck(counts(100, 100, 50, 100, 40), true, true)).toMatchObject({ textPct: 50, audioPct: 40 })
+  })
+})
+
+describe("a file's own Delivers over its language's (question 276)", () => {
+  // Two files in a Text language: f1 follows it, f2 is set to Audio.
+  const rows = [
+    unit({ fileId: "f1", filledCount: 50, validatedCount: 50, totalCount: 50 }),
+    // Some stray text on f2: the evidence alone would charge it text work.
+    unit({ fileId: "f2", fileName: "Episode", totalCount: 20, filledCount: 5, audioCount: 20, audioValidatedCount: 20, delivers: "audio" }),
+  ]
+
+  it("owes no text on the Audio file and audio only on it", () => {
+    expect([...textFileIds(rows, "text")]).toEqual(["f1"])
+    expect([...audioFileIds(rows, false)]).toEqual(["f2"])
+    expect(planHasAudio(rows, false)).toBe(true)
+  })
+
+  it("the strip judges the Audio file by its recordings alone: both nearly complete", () => {
+    expect(planSummary(rows, NOW, false, "text")).toMatchObject({ total: 2, nearlyComplete: 2 })
+  })
+
+  it("a file set to Text in an Audio language owes text and no takes", () => {
+    const flipped = [unit({ fileId: "f1", delivers: "text" }), unit({ fileId: "f2" })]
+    expect([...textFileIds(flipped, "audio")]).toEqual(["f1"])
+    expect([...audioFileIds(flipped, true)]).toEqual(["f2"])
   })
 })

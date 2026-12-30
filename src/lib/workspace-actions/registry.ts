@@ -181,16 +181,9 @@ export const workspaceActions: WorkspaceAction[] = [
       c.activeFileId != null
       && roleAllows(c, "cell.audio.validate")
       && (c.audioCounts?.validatableTakes ?? 0) > 0,
-    requiresConfirmation: {
-      titleKey: "nav.workspaceActions.batchValidateAudio.title",
-      description: (c, t) => {
-        if (!c.activeFileId) return ""
-        const takes = c.audioCounts?.validatableTakes ?? 0
-        return t("nav.workspaceActions.batchValidateAudio.description", { takes })
-      },
-      confirmLabelKey: "nav.workspaceActions.batchValidateAudio.label",
-    },
-    run: (_c, args) => args.runBatchValidateAudio(),
+    // No confirmation: it opens the audio dialog, which is where the chapter
+    // and the recordings are chosen and the counts shown.
+    run: (_c, args) => args.openBatchValidateAudio(),
   },
   {
     id: "export", labelKey: "nav.workspaceActions.export", icon: Download, group: "primary",

@@ -21,7 +21,8 @@
 
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import { audioIdSeededWith } from "@/lib/audio/upload"
-import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
+import { recordingPieceIds } from "@/lib/sync/cell-audio-read-types"
+import { inSeparateRecordings, partsTotalSec, takePartsOf } from "@/lib/audio/take-parts"
 
 export interface KeptWindow {
   /** Seconds into the clip, or null for the clip's start. */
@@ -97,8 +98,14 @@ export interface PiecesWindow {
  * space between them faded — and its player can skip that space.
  */
 export function piecesWindowSec(
-  pieces: ReadonlyArray<{ trimStartMs?: number | null; trimEndMs?: number | null }>,
+  pieces: ReadonlyArray<{ audioId?: string; url?: string; durationMs?: number | null; trimStartMs?: number | null; trimEndMs?: number | null }>,
 ): PiecesWindow {
+  // AQU-2266: pieces that are separate recordings share no clock: they are
+  // drawn, and play, one after another on the take's own.
+  if (pieces.length > 1 && inSeparateRecordings(pieces)) {
+    const parts = takePartsOf(pieces.map((p) => ({ ...p, audioId: p.audioId ?? "", url: p.url ?? "" })))
+    return { start: 0, end: partsTotalSec(parts), gaps: [], cuts: parts.slice(1).map((p) => p.atSec) }
+  }
   const spans = pieces
     .map((p) => ({ start: (p.trimStartMs ?? 0) / 1000, end: p.trimEndMs == null ? Infinity : p.trimEndMs / 1000 }))
     .sort((a, b) => a.start - b.start)
@@ -121,15 +128,18 @@ export function piecesWindowSec(
  * gaps. Null when the whole clip plays. Every player of the take applies the
  * same, so the line's own play button, the Recording tab and the recorder
  * all sound alike — and only then count as copies of one another.
+ *
+ * AQU-2266: a LangQuest version has no such window: its cards are separate
+ * recordings (hooks/useTakePartsAudio plays them). This answers for one card.
  */
 export function takePlayWindow(
   attachments:
-    | Record<string, { pieceOf?: string | null; slot?: string; trimStartMs?: number | null; trimEndMs?: number | null; isDeleted?: boolean }>
+    | Record<string, { pieceOf?: string | null; slot?: string; trimStartMs?: number | null; trimEndMs?: number | null; isDeleted?: boolean; url?: string; referenceAudioId?: string | null }>
     | undefined,
   audioId: string | null | undefined,
 ): { start: number | null; end: number | null; gaps?: { start: number; end: number }[] } | null {
   if (!audioId || !attachments?.[audioId]) return null
-  const ids = selectedPieceIds(attachments, audioId)
+  const ids = recordingPieceIds(attachments, audioId)
   if (ids.length > 1) {
     const w = piecesWindowSec(ids.map((id) => attachments[id] ?? {}))
     return { start: w.start, end: w.end, gaps: w.gaps }

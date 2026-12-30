@@ -75,6 +75,24 @@ describe("DenoiseButton", () => {
     )
   })
 
+  // AQU-2274: the take dragged after the button first drew is cleaned where
+  // it now sits, not where it sat then.
+  it("cleans the take as it reads now: a place dragged since is kept", async () => {
+    const props = {
+      ...base,
+      selectedAudioId: "audio-a.webm",
+      selectedUrl: "frontier-audio://audio-a.webm",
+      referenceAudioId: null,
+      originalUrl: null,
+      originalDurationMs: null,
+    }
+    const { rerender } = render(<DenoiseButton {...props} source={{ slot: "recording", targetOffsetMs: 0 }} />)
+    rerender(<DenoiseButton {...props} source={{ slot: "recording", targetOffsetMs: 750 }} />)
+    fireEvent.click(screen.getByText("Remove noise"))
+    await waitFor(() => expect(denoiseTake).toHaveBeenCalledTimes(1))
+    expect(denoiseTake).toHaveBeenCalledWith(expect.objectContaining({ source: expect.objectContaining({ targetOffsetMs: 750 }) }))
+  })
+
   it("shows 'Noise removed' + 'Revert' when a denoised take is selected", () => {
     render(
       <DenoiseButton
@@ -116,6 +134,27 @@ describe("DenoiseButton", () => {
       expect.anything(),
     )
     expect(notify).toHaveBeenCalledWith("f1")
+  })
+
+  it("revert of a cleaned AI voice paints the original as that voice, in its own slot", async () => {
+    render(
+      <DenoiseButton
+        {...base}
+        selectedAudioId="dn-audio-c.webm"
+        selectedUrl="frontier-audio://dn-audio-c.webm"
+        referenceAudioId="audio-g.wav"
+        originalUrl="frontier-audio://audio-g.wav"
+        originalDurationMs={1500}
+        source={{ slot: "generatedVoice", voiceId: "v-ana" }}
+      />,
+    )
+    fireEvent.click(screen.getByText("Revert"))
+    await waitFor(() => expect(inject).toHaveBeenCalledTimes(1))
+    expect(inject).toHaveBeenCalledWith(
+      "f1", "c1",
+      expect.objectContaining({ audioId: "audio-g.wav", slot: "generatedVoice", voiceId: "v-ana" }),
+      expect.anything(),
+    )
   })
 
   // AQU-2492 (review, Nov 9): going back to the original left no Undo step,
@@ -183,6 +222,27 @@ describe("DenoiseButton", () => {
     expect(emitSelect).toHaveBeenCalledWith(expect.objectContaining({ audioId: "audio-t.webm", slot: "track-narrator" }))
     expect(inject).toHaveBeenCalledWith("f1", "c1", expect.objectContaining({ audioId: "audio-t.webm", slot: "track-narrator" }), expect.anything())
     expect(steps[0]).toMatchObject({ data: { cellId: "c1", slot: "track-narrator", before: "dn-audio-t.webm", after: "audio-t.webm" } })
+  })
+
+  it("a whole take's original is painted as it reads, with its trims and place", async () => {
+    const originalTake = {
+      audioId: "gen-a.wav", url: "frontier-audio://gen-a.wav", slot: "generatedVoice", mimeType: null, voiceId: "v1",
+      referenceAudioId: null, durationMs: 9000, trimStartMs: 3000, trimEndMs: 5000, targetOffsetMs: 200,
+    }
+    render(
+      <DenoiseButton
+        {...base}
+        selectedAudioId="dn-gen-a.wav"
+        selectedUrl="frontier-audio://dn-gen-a.wav"
+        referenceAudioId="gen-a.wav"
+        originalUrl="frontier-audio://gen-a.wav"
+        originalDurationMs={9000}
+        originalTake={originalTake as never}
+        source={{ slot: "generatedVoice", voiceId: "v1" }}
+      />,
+    )
+    fireEvent.click(screen.getByText("Revert"))
+    await waitFor(() => expect(inject).toHaveBeenCalledWith("f1", "c1", originalTake, expect.anything()))
   })
 
   it("a refused revert records nothing", async () => {

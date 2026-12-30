@@ -327,6 +327,13 @@ export interface ProjectWideSettings {
    */
   smartEditsEnabled?: boolean
   /**
+   * AQU-2969: whether this project may publish a book at a public link that
+   * Seed Bible can open. Absent / false = no new links, and existing ones stop
+   * working until it is on again. Maintainer (600)+, the ordinary settings
+   * floor; sync-worker enforces it (sync-worker/src/published/route.ts).
+   */
+  publishedBiblesEnabled?: boolean
+  /**
    * AQU-186: minimum role level required to trigger a harmonization sweep on
    * this project. Default (absent) = project_lead (500). Configurable up to
    * maintainer (600); lowering below project_lead is not allowed (hard floor).
@@ -409,10 +416,10 @@ export interface ProjectWideSettings {
   bibleVoiceOverrides?: import("../../../db/shared/bible-voice-overrides").BibleVoiceOverrides
   /**
    * Knowledge base drafting toggle (spec docs/superpowers/specs/2026-08-07-knowledge-base-design.md).
-   * When true, translation generation + predictions inject KB string-search
-   * snippets into draft prompts. Agent access to the KB is NOT gated by this.
-   * Default false. Read server-side by the draft tool via
-   * auth-worker/src/lib/knowledge/gate.ts.
+   * When true, every drafting path quotes matching passages of the uploaded
+   * documents in its prompt. Agent access to the KB is NOT gated by this.
+   * Default false. Read server-side through retrieveKnowledgeForDrafting
+   * (db/shared/knowledge.ts).
    */
   knowledgeBaseEnabled?: boolean
   /**

@@ -25,6 +25,8 @@ import { useParatextDiscovery } from "@/lib/paratext-bridge/use-paratext-discove
 import { bridgeStore } from "@/lib/paratext-bridge/store"
 import { otherCopies } from "@/lib/paratext-bridge/copies"
 import { clearPendingImport, getPendingImport, setPendingImport } from "@/lib/paratext-bridge/pending-import"
+import { ValidateOnImportOption } from "@/components/import/ValidateOnImportOption"
+import { setValidateOnImport } from "@/lib/import/validate-on-import"
 import { setMirrorBase } from "@/lib/paratext-bridge/book-sync"
 import { paratextTauri } from "@/lib/paratext-bridge/tauri"
 import { decodeUtf8Strict } from "@/lib/paratext-bridge/units"
@@ -34,6 +36,7 @@ import { createCloudProject } from "@/lib/sync/cloud-projects"
 import { createProjectLane, fetchProjectSettings, fetchProjectSettingsResult, renameProjectLane } from "@/lib/sync/project-settings"
 import { createProject } from "@/lib/store/project-index"
 import { buildFileScopedTokenFetcher } from "@/lib/sync/cqrs-bridge"
+import { errorText } from "@/lib/errors/user-error"
 
 function editorPathForLink(projectId: string, fileId: string | undefined): string {
   return fileId ? `/project/${projectId}/editor/file/${fileId}` : `/project/${projectId}/editor`
@@ -69,6 +72,11 @@ export function ParatextOpenPage() {
     alive.current = true
     return () => { alive.current = false }
   }, [])
+  // AQU-2997: opening a Paratext project brings in finished text, so it lands
+  // validated unless the box below is cleared. Reset here because the choice
+  // is shared with the import dialog, and an opt-out made there must not
+  // carry over to this open.
+  useEffect(() => { setValidateOnImport(true) }, [])
   /** The book bytes the import read, by file name: the mirror's base. */
   const importedBytes = useRef(new Map<string, Uint8Array>())
 
@@ -110,7 +118,7 @@ export function ParatextOpenPage() {
       }
       if (alive.current) setPhase({ kind: "destination", entries })
     }
-    run().catch((e: unknown) => { if (alive.current) setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) }) })
+    run().catch((e: unknown) => { if (alive.current) setPhase({ kind: "error", message: errorText(e) }) })
   }, [project, raw, session, navigate, d.projects])
 
   const confirmDestination = async () => {
@@ -137,7 +145,7 @@ export function ParatextOpenPage() {
       if (!alive.current) return
       setPhase({ kind: "import", projectId, targetLang, entries, jwt })
     } catch (e) {
-      if (alive.current) setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) })
+      if (alive.current) setPhase({ kind: "error", message: errorText(e) })
     }
   }
 
@@ -185,7 +193,7 @@ export function ParatextOpenPage() {
           <PageHeader
             title={title || t("paratextBridge.open.title")}
             description={t("paratextBridge.open.description")}
-            actions={<Button variant="ghost" size="sm" nativeButton={false} render={<Link to="/paratext" />}><ArrowLeft />{t("paratextBridge.book.back")}</Button>}
+            actions={<Button variant="ghost" size="sm" nativeButton={false} render={<Link to="/paratext" />}><ArrowLeft className="rtl:-scale-x-100" />{t("paratextBridge.book.back")}</Button>}
           />
           {!d.supported ? (
             <p className="text-sm text-muted-foreground">{t("paratextBridge.notDesktop")}</p>
@@ -229,6 +237,7 @@ export function ParatextOpenPage() {
                 onImported={onImported}
                 onCancel={() => navigate("/paratext")}
               />
+              <ValidateOnImportOption blocked={null} />
             </div>
           )}
         </Page>

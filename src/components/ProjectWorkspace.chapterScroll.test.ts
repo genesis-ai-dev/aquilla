@@ -50,11 +50,17 @@ describe("scrolling a book's table into another chapter (AQU-1758)", () => {
     expect(body).not.toContain("scopeCells")
   })
 
-  it("a split milestone plays out on its own page", () => {
+  // Sam, Dec 7: the play bar's "Play through" switch decides, split or not.
+  // Off, a chapter or milestone plays out and Play stops; on, Play turns the
+  // page and goes on.
+  it("Play through decides whether a chapter or milestone that plays out goes on", () => {
     const start = source.indexOf("useEffect(() => onQueueRanOut(")
     expect(start).toBeGreaterThan(-1)
     const body = source.slice(start, source.indexOf("\n  }), [])", start))
-    expect(body).toContain("run.oneMilestone")
+    // One switch, off by default (Sam, Dec 7); on, carryPlayAllOn turns the page.
+    expect(body).toContain("if (!getPlayThrough()) return")
+    expect(body).toContain("carryPlayAllOn(chapterRunRef.current")
+    expect(body).toContain("setChosenScopeKey(next.key)")
   })
 
   it("a chapter pick eases the open media timeline the way the text eases", () => {

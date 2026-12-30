@@ -26,7 +26,7 @@ export default defineConfig([
   // nearest eslint.config.js, so without this ignore it loads those copies' configs.
   // Browser smoke builds and Wrangler bundles are generated, and Wrangler
   // removes its temporary files while the local test stack runs.
-  globalIgnores(['dist', 'dist-e2e-*', '**/.wrangler/**', '.claude', '.worktrees', 'zapier']),
+  globalIgnores(['dist', 'dist-e2e-*', '**/.wrangler/**', '.claude', '.worktrees', 'zapier', 'mobile', 'mobile-expo']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
@@ -149,6 +149,50 @@ export default defineConfig([
         {
           selector: 'TemplateElement[value.raw=/extension-accent/]',
           message: 'The --extension-accent color is reserved for ExtensionFrame / ExtensionMarker (AQU-1937). Use those components.',
+        },
+      ],
+    },
+  },
+  // AQU-2489 (review finding 9): the MP3 encoder (LAME, under the LGPL) ships
+  // only as its own .wasm file. The package's main JavaScript holds LAME and
+  // an Ogg encoder inlined as base64 (784 KB), so importing it anywhere puts a
+  // second copy of LAME inside the app's code. Only mp3-lame.ts may name the
+  // package, and only for the .wasm file's address. This catches static
+  // imports; src/lib/export/audio-format/mp3-guard.test.ts also catches
+  // import() and require().
+  {
+    files: ['src/**/*.{ts,tsx}', 'shared/**/*.ts'],
+    ignores: ['src/lib/export/audio-format/mp3-lame.ts', '**/*.test.{ts,tsx}', '**/__test__/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['wasm-media-encoders', 'wasm-media-encoders/*'],
+              message: 'Only src/lib/export/audio-format/mp3-lame.ts may load the MP3 encoder (AQU-2489, LGPL separation).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/lib/export/audio-format/mp3-lame.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'wasm-media-encoders',
+              message: 'Its main file inlines LAME as base64; take only wasm-media-encoders/wasm/mp3?url (AQU-2489).',
+            },
+            {
+              name: 'wasm-media-encoders/esnext',
+              message: 'Its main file inlines LAME as base64; take only wasm-media-encoders/wasm/mp3?url (AQU-2489).',
+            },
+          ],
         },
       ],
     },

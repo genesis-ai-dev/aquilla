@@ -33,6 +33,8 @@ installed apps see it at their next check (on start, then every 6 hours)
 | Step | Where the rule lives |
 | --- | --- |
 | Should a release be cut, and which version | `scripts/lib/desktop-release.ts::planCut` |
+| Which versions a bump may not take | `scripts/lib/desktop-release.ts::nextFreeVersion` |
+| Nothing is tagged over, checked at the tag | `scripts/lib/desktop-release.ts::tagProblems` |
 | The four version copies move together | `scripts/lib/desktop-release.ts::bumpVersionFile`, `scripts/app-version.test.ts` |
 | A release is complete | `scripts/lib/desktop-release.ts::manifestProblems` |
 | An update file is one the app will accept | `scripts/lib/desktop-release.ts::verifyUpdaterSignature` |
@@ -53,6 +55,24 @@ installed apps see it at their next check (on start, then every 6 hours)
 
 Nightly, so a day's shell merges are one release. A web-only change never cuts
 a release.
+
+**A version that is taken is skipped, and nothing is ever tagged twice.** A
+version is taken by a `v*` tag, by a draft release an earlier run left behind,
+or by the `desktop-release/v*` branch of a bump in flight
+(`scripts/desktop-release-reserved.sh` collects the last two). The bump moves to
+the next free patch, not the next patch: a backport leaves a higher version
+tagged on a history that is not `dev`'s, and after the 0.2.5 backport the plain
+next patch for a `dev` still at 0.2.4 was 0.2.5 — a version users already had.
+The run after that bump merged then asked for another bump instead of tagging,
+because `dev`'s version had a tag on the backport's history (AQU-2975).
+
+Choosing a free version is not enough, because a bump's checks take most of an
+hour and another run, a backport or a person can take that version while they
+run. So `tag-guard` re-reads the tags and the reservations in the seconds
+before the tag is pushed, and refuses — naming what to do instead — if the
+version has been taken or if the four version copies at that commit disagree.
+A refused cut leaves `dev` carrying an untagged version, which the next run
+tags; it never overwrites a tag.
 
 The scheduled and push runs do nothing until the repository variable
 `DESKTOP_AUTO_RELEASE` is `true`. "Run workflow" always works, and has a
@@ -133,6 +153,28 @@ link to #aquilla-alerts.
 To finish a release whose build failed for an outside reason (Apple, a
 runner): re-run the failed jobs of the `tauri-release` run. The later jobs
 then run by themselves.
+
+### Windows on ARM64
+
+There is no native ARM64 Windows release, so `windows-aarch64` is not in
+`REQUIRED_PLATFORMS` and `latest.json` has no entry for it. People on Windows 11
+ARM64 install the x64 app. It runs under emulation and updates normally, because
+the updater asks for the architecture the app was compiled for
+(`windows-x86_64`), not the machine's.
+
+Only an app built from source for ARM64 asks for `windows-aarch64`. It never
+updates itself. A debug build logs that there are no releases for its platform;
+a release build has no logger, so it says nothing
+(`src-tauri/src/app_update.rs`). On every platform that is released, a missing
+entry is still an error.
+
+Do not add a `windows-aarch64` entry that points at the x64 installer: it would
+replace a native app with the emulated one, which then stays on x64. To release
+ARM64, add the target to `tauri-build.yml`, `tauri-release.yml` and
+`desktop-release-verify.yml`, install and start it in
+`scripts/desktop-release-verify.ts`, require it from that version on (older
+releases, which the verifier also checks, lack it), and drop the exception in
+`app_update.rs`.
 
 ## What verification does not prove
 

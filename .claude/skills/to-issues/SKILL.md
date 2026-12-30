@@ -7,23 +7,20 @@ description: Break a plan, spec, or PRD into independently-grabbable issues on t
 
 Break a plan into independently-grabbable issues using vertical slices (tracer bullets).
 
-**Issue tracker for this repo:** Linear, team `Aquilla` (key `AQU`, id `de0f5d29-418f-4f62-ade7-02f77974c598`). Issues land in one of two kinds of project (see "Where each slice lands"): an `<Area> V1` project under the **Road to V1** initiative, or `Prototype Debugging` (id `215cff7b-1a95-443d-9343-1f1528754462`), the maintenance bucket. See the `/issue` command and `AGENTS.md` → "Issue workflow" for the status pipeline and the agent-vs-human pickup contract.
+**Issue tracker for this repo:** **Leisure** (key `AQU`, dashboard `https://dash.aquilla.app`, MCP server `leisure` or `aq` CLI). **Never create issues in Linear.** Issues land in one of two kinds of project (see "Where each slice lands"): an `<Area> V1` project, or `Prototype Debugging`, the maintenance bucket. See the `/issue` command and `AGENTS.md` → "Issue workflow" for the status pipeline and the agent-vs-human pickup contract.
 
 **Where each slice lands (this is the whole point of the HITL/AFK split):**
 
 - **Status follows the slice's type** — you make the call, per slice:
-  - **AFK slice → status `Todo`** (`a3c6383f-3893-4691-a75a-b4add1ff1ce1`). Agent-ready: the swarm and `/issue next` pull from here, so it gets picked up with no further human review. Only publish to `Todo` if acceptance criteria are actually present — a slice without them isn't AFK.
-  - **HITL slice → status `Triage`** (`086173c5-e3e4-4f37-93d5-ae2f069ab6a6`). The human queue — a human must make the decision / do the review / implement before it's agent-ready. Agents never pick these up. `/triage` promotes it to `Todo` once (and if) it becomes AFK.
-- **Every issue is created from one of the Aquilla team's issue templates** (`Bug Report`,
-  `Feature Request`, or `Task` — see step 6). The template applies the category label
-  (**`Bug`**, **`Feature`**, or **`Improvement`** for `Task`) by itself.
+  - **AFK slice → status `Todo`**. Agent-ready: the swarm and `/issue next` pull from here, so it gets picked up with no further human review. Only publish to `Todo` if acceptance criteria are actually present — a slice without them isn't AFK.
+  - **HITL slice → status `Triage`**. The human queue — a human must make the decision / do the review / implement before it's agent-ready. Agents never pick these up. `/triage` promotes it to `Todo` once (and if) it becomes AFK.
+- **Every issue uses one of the three standard structures** (`Bug Report`, `Feature Request`, or `Task` — see step 6) and passes the matching category label (**`Bug`**, **`Feature`**, or **`Improvement`** for `Task`) in `labels`.
 - **Every issue carries exactly one `Area` label** — the codebase area it belongs to
-  (`Editor`, `Importing`, `Dashboard`, … — `list_issue_labels` for the live list; the labels
-  sit in the team's `Area` label group, so Linear allows only one per issue). An issue with
+  (`Editor`, `Importing`, `Dashboard`, … — `list_issue_labels` or `aq tags` for the live list). An issue with
   no Area label is uncategorized and invisible to the per-area views.
 - **Every issue lands in one of two kinds of project** (see step 4). Work that V1 ships
   *with* — it gates the release — goes into that area's **`<Area> V1`** project (`Editor V1`,
-  `Importing V1`, …, all under the **Road to V1** initiative). A maintenance bug or general
+  `Importing V1`, …). A maintenance bug or general
   fix that V1 ships *without* goes into **`Prototype Debugging`**. When the source doesn't
   say, default to `Prototype Debugging`; a human can move it into a V1 project later.
 
@@ -74,52 +71,45 @@ Ask the user:
 
 Iterate until the user approves the breakdown.
 
-### 6. Publish the issues to the issue tracker
+### 6. Publish the issues to Leisure
 
-For each approved slice, publish a new issue **from one of the Aquilla team's issue
-templates** — pass `template` to `save_issue`:
+For each approved slice, publish a new Leisure issue via `save_issue` (Leisure MCP) or `aq create`,
+passing the matching category label in `labels` and structuring the description with the standard
+section headings:
 
-- **`Bug Report`** — something is broken
-- **`Feature Request`** — a new user-facing capability
-- **`Task`** — everything else (chores, improvements, refactors, infra)
-
-The template applies the matching category label by itself (`Bug` / `Feature` /
-`Improvement` for `Task`) — don't re-pass it; extra labels you do pass are merged, not
-replaced.
+- **`Bug`** — something is broken (`Bug Report` headings)
+- **`Feature`** — a new user-facing capability (`Feature Request` headings)
+- **`Improvement`** — everything else (chores, improvements, refactors, infra; `Task` headings)
 
 **Set the status by the slice's type** (see "Where each slice lands" above): **AFK →
-`Todo`**, **HITL → `Triage`**. Pass `state` explicitly on every create — never lean on the
-template's default. ⚠️ **All three templates embed status `Todo`**, so a HITL slice created
-without `state: Triage` lands in the agent queue (an explicit `state` overrides the
-template's). **Verify the create response shows the status you intended** — if a HITL
+`Todo`**, **HITL → `Triage`**. Pass `status` (or `state`) explicitly on every create — ⚠️
+**Leisure defaults to `Todo`**, so a HITL slice created without `status: "Triage"` lands in
+the agent queue. **Verify the create response shows the status you intended** — if a HITL
 slice came back `Todo`, immediately re-save it to `Triage`.
 
-**Leave every issue unassigned — never pass `assignee`.** Nothing assigns one for you: the
-team's Triage Responsibility is set to **No action** in Linear (since 2026-10-22), so there
-is no rotation assignee to clear after create. An owner is set later — by a human during
-triage, or by the runner at pickup if the issue is still unassigned (AGENTS.md → "Issue
-workflow"). If a create response does show an assignee, the Linear setting has drifted:
-re-save with `assignee: null` and tell the user.
+**Leave every issue unassigned — never pass `assignee`.** Leisure does not auto-assign on
+create. An owner is set later — by a human during triage, or by the runner at pickup if the
+issue is still unassigned (`AGENTS.md` → "Issue workflow"). If an assignee ever needs clearing,
+update with `assignee: null` (or `aq ticket update AQU-### --unassign`).
 
 Mark the slice's type (HITL/AFK) in the issue body (see below). Never publish an AFK slice
 to `Todo` without acceptance criteria — if you can't write them, it's HITL, and it goes to
 `Triage`. The same goes for a slice with any human decision, review, or access need still
 outstanding: that is a HITL call, so it stays in `Triage`.
 
-**Set BOTH the team and the project on every issue.** Verify the publish response actually
-shows the project assigned — do not assume it stuck.
+**Set `project` on every issue.** Verify the publish response actually shows the project
+assigned — do not assume it stuck.
 
-**Set an `Area` label on every issue** (pass it in `labels` on `save_issue`, by name; it is
-merged with the template's category label). The areas are: `Media Timeline`, `Living Memory`,
+**Set an `Area` label on every issue** alongside the category label in `labels` on `save_issue`
+(or `--tag` on `aq create`). The areas are: `Media Timeline`, `Living Memory`,
 `Dashboard`, `Project Management`, `Autopilot`, `Editor`, `Importing`, `Exporting`,
 `Login/Logout`, `Audio & Voice`, `Agents & Agent API`, `Comments & Notifications`,
 `Codex Migration`, `Infra & Deploy`, `Process & Docs`, `Marketing & Billing`. Fetch the live
 list with `list_issue_labels` rather than trusting this text. When the source is an existing
 issue, inherit its Area label and its project; otherwise pick the area the slice's
 user-facing surface belongs to and confirm it in step 5. If the parent issue is in a cycle,
-pass the same `cycle` so the slice stays in the cycle. Verify the create response shows the
-Area label and the intended project (`addLabels` responses can lag — `get_issue` before
-assuming a label write failed).
+pass the same `cycle` so the slice stays in the cycle. Pass blocking ticket IDs in `blockedBy`
+and parent ID in `relatedTo` so dependencies are tracked cleanly in Leisure.
 
 Publish issues in dependency order (blockers first) so you can reference real issue
 identifiers in the "Blocked by" field.

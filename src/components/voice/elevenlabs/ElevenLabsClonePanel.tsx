@@ -26,6 +26,7 @@ import { cloneElevenLabsVoice, type ClonedElevenLabsVoice } from "@/lib/sync/ele
 import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { lineSnippet, linesWithTakes } from "./helpers"
+import { errorText } from "@/lib/errors/user-error"
 
 interface Recording {
   file: File
@@ -83,7 +84,7 @@ export function ElevenLabsClonePanel({
       const ext = take.name.includes(".") ? take.name.slice(take.name.lastIndexOf(".")) : ""
       addFiles([new File([take], `${lineSnippet(cell)}${ext}`, { type: take.type })], audioId)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     } finally {
       setFetchingTake(null)
     }

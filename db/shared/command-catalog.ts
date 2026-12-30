@@ -68,12 +68,13 @@ export const COMMAND_CATALOG: readonly CommandCatalogEntry[] = [
     tier: 'prepared',
     agentReachable: true,
     paramsDoc: `### SetTranslation
-Params: \`{ fileId, cellId, value, valueHtml?, laneId }\` — batch many per changeset. \`laneId\` is required.
+Params: \`{ fileId, cellId, value, valueHtml?, laneId, overwriteHuman? }\` — batch many per changeset. \`laneId\` is required.
 Compiles to \`target.cell.commit\` through the /events perimeter.
 Gotchas:
 - \`laneId\` is \`lanes.id\`, from GET /api/v1/external/projects/:projectId (\`lanes\`). A language tag is not accepted. Omitting it is \`validation_failed\` and names the discovery endpoint.
 - Duplicate (cell, lane) targets in one changeset dedupe with a warning — last wins.
 - Committing resets the cell's validation state by design.
+- An API token skips a cell a person wrote, approved or cleared, with a \`human_owned\` warning. \`overwriteHuman: true\` replaces it, and the whole changeset then needs a person's approval, even in act mode.
 Example: \`{ "kind": "SetTranslation", "fileId": "f1", "cellId": "c3", "laneId": "a1b2c3d4", "value": "En el principio…" }\``,
   },
   {
@@ -380,7 +381,7 @@ The generalized escape hatch: stages role-allowed event kinds through the same p
 Allowed kinds:
 - Comments (200+): \`comment.create\` \`{ body, parentCommentId?, createdForTranslated? }\` (scope from the envelope: cell / file / project) · \`comment.edit\` \`{ commentId, body }\` · \`comment.delete\` \`{ commentId }\` · \`comment.resolve\` \`{ commentId, resolved }\`.
 - Quality waivers (400+): \`cell.waive\` \`{ ruleId, reason? }\` · \`cell.unwaive\` \`{ ruleId }\` — need fileId + cellId.
-- Validation † (400+, testimony — reviewed per item, never bulk): \`cell.validate\` \`{}\` · \`cell.unvalidate\` \`{ targetUsername? }\` — need fileId + cellId; removing someone else's validation needs maintainer (600).
+- Validation † (400+, testimony — reviewed per item, never bulk): \`cell.validate\` \`{}\` · \`cell.unvalidate\` \`{ targetUsername? }\` — need fileId + cellId; removing someone else's validation needs maintainer (600). A plan with \`cell.unvalidate\` staged by an API token always needs a person's approval, even in act mode.
 - Back-translation (400+): \`cell.backtranslation.set\` \`{ btText, btHtml?, polished? }\` — needs fileId + cellId.
 - Staleness (400+): \`target.cell.repin\` \`{}\` — needs fileId + cellId.
 - File lifecycle (500+): \`file.rename\` \`{ name }\` · \`file.delete\` \`{}\` · \`file.restore\` \`{}\` — need fileId.
@@ -458,18 +459,21 @@ Receipt-only (clears \`projects.archived_at\`), OWNER 700 only — the same floo
   {
     kind: 'InviteMember',
     title: 'Invite member',
-    oneLiner: 'Grant a person direct access to the project at a role.',
+    oneLiner: 'Give a person access to the project at a role, by email or username.',
     minRoleLevel: MAINTAINER,
     tier: 'governance',
     agentReachable: true,
     paramsDoc: `### InviteMember
-Params: \`{ projectId, username, role }\` — \`role\` is a canonical level (100 viewer · 200 commenter · 300 reviewer · 400 contributor · 500 project_lead · 600 maintainer · 700 owner).
+Params: \`{ projectId, email, role }\` or \`{ projectId, username, role }\` — \`role\` is a canonical level (100 viewer · 200 commenter · 300 reviewer · 400 contributor · 500 project_lead · 600 maintainer · 700 owner).
 Requires project MAINTAINER (600). Always ask-mode: every membership change passes a human at /approve/:id regardless of the credential's mode.
 Gotchas:
 - You cannot grant a role above your own (permission_denied \`role_above_caller\`), act on yourself (\`self_target\`), or touch anyone whose effective role is >= yours unless you are OWNER (\`target_outranks_caller\`).
+- An \`email\` with a verified Aquilla account adds that account directly. Any other address is emailed an invite when the change commits, for every language in the project, at contributor (400) at most (\`email_invite_role_cap\`). The receipt entry then carries \`invite: { status: 'pending', emailed, expiresAt }\`, and \`list_members\` shows the person under \`pendingInvites\` until they join.
+- Someone with a pending invite is refused with \`conflict\` (\`already_invited\`).
+- An unknown \`username\` is refused with \`not_found\` at prepare, so nobody is asked to approve it.
 - Fails with \`conflict\` when the person already holds a direct membership — use SetRole to change it.
 - Membership commands batch with each other (max 25, one person each) but never with other command kinds.
-Example: \`{ "kind": "InviteMember", "projectId": "p1", "username": "ana", "role": 400 }\``,
+Example: \`{ "kind": "InviteMember", "projectId": "p1", "email": "ana@example.org", "role": 400 }\``,
   },
   {
     kind: 'SetRole',
@@ -582,6 +586,22 @@ Gotchas:
 Example: \`{ "kind": "ReviewStyleRules", "projectId": "p1", "decisions": [{ "ruleId": "01J...", "action": "approve", "ifMatchVersion": 1 }, { "ruleId": "01K...", "action": "reject", "ifMatchVersion": 1 }, { "ruleId": "01L...", "action": "update", "ifMatchVersion": 1, "patch": { "severity": "major" } }] }\``,
   },
   {
+    kind: 'AddKnowledgeDocument',
+    title: 'Add knowledge document',
+    oneLiner: 'Add an uploaded file to the project’s knowledge base, with a title and a type.',
+    minRoleLevel: MAINTAINER,
+    tier: 'structural',
+    agentReachable: true,
+    paramsDoc: `### AddKnowledgeDocument
+Params: \`{ projectId, artifactId, title, documentType }\` — sole command. \`projectId\` must match the changeset's project. \`documentType\` is \`style_guide\`, \`reference_translation\`, \`glossary\` or \`other\`. Over MCP use the \`prepare_add_knowledge_document\` tool.
+Upload the file as an artifact first. Commit stores it in the knowledge base under \`title\` (the file's extension is added) and starts indexing it; the receipt's \`document\` carries its id, name, type and \`indexStatus\`.
+Gotchas:
+- MAINTAINER(600)+, checked at prepare and again at commit.
+- .md, .txt and .docx only (a .docx up to 2 MB). A PDF is refused at prepare: send its text as .txt or .md.
+- A \`glossary\` stored here is reference text and enforces nothing. To add enforced terms, stage \`term.create\` / \`term.update\` events (MCP: \`prepare_set_terms\`).
+Example: \`{ "kind": "AddKnowledgeDocument", "projectId": "p1", "artifactId": "01J...", "title": "Swahili style guide", "documentType": "style_guide" }\``,
+  },
+  {
     kind: 'InsertCell',
     title: 'Insert cell',
     oneLiner: 'Add a source cell at a position in a file’s order.',
@@ -661,7 +681,7 @@ The original keeps \`value.slice(0, offset)\` (a \`source.cell.commit\`, so its 
 \`targets\` is required and never inferred:
 - \`"blank"\` deletes the existing translations outright.
 - \`"divide"\` cuts each lane's translation at an explicit offset — \`targetOffsets: [{ laneId, offset }]\` must name EVERY visible lane that has a translation, by lane id, or the plan is rejected. A lane you leave out is never silently blanked.
-VALIDATION: both halves come out unvalidated either way — 'blank' removes the target rows that held the validation, and 'divide' re-commits them, which resets validation because the chain head moved.
+VALIDATION: both halves come out unvalidated either way — 'blank' removes the target rows that held the validation, and 'divide' re-commits them, which resets validation because the chain head moved. With 'divide', text a person wrote or approved stays protected from SetTranslation in both halves.
 Gotchas:
 - \`offset\` must be inside the text (both halves non-empty), else validation_failed at prepare.
 - Refused on cells carrying structured source/target HTML — a plain-text offset cannot cut markup safely; use \`"blank"\` and re-translate.

@@ -675,24 +675,3 @@ export function mergeCellsDelta(
   }
   return ordered
 }
-
-/** Drop a single file's cache entry. */
-export async function deleteCellsCache(
-  projectId: string,
-  fileId: string,
-): Promise<void> {
-  try {
-    const db = await openDb()
-    await new Promise<void>((resolve, reject) => {
-      const key = cacheKey(projectId, fileId)
-      const tx = db.transaction([STORE, META_STORE], "readwrite")
-      tx.objectStore(STORE).delete(key)
-      tx.objectStore(META_STORE).delete(key)
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => reject(tx.error ?? new Error("IDB delete failed"))
-      tx.onabort = () => reject(tx.error ?? new Error("IDB delete aborted"))
-    })
-  } catch {
-    /* best effort */
-  }
-}

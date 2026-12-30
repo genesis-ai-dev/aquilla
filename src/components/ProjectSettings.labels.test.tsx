@@ -100,7 +100,8 @@ vi.mock("@/lib/store/project-index", () => ({
   getProject: vi.fn(async () => makeProject()),
   updateProject: (p: ProjectRecord) => updateProjectMock(p),
 }))
-vi.mock("@/lib/progress/read-validation-count", () => ({
+vi.mock("@/lib/progress/read-validation-count", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/progress/read-validation-count")>()),
   readValidationCount: vi.fn(() => 1),
   readValidationCountAudio: vi.fn(() => 1),
 }))

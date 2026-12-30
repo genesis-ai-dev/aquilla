@@ -31,6 +31,61 @@ describe("buildCastAdditions", () => {
     expect(result.voices.every((v) => v.builtIn)).toBe(true)
     expect(result.voices.length).toBe(1)
   })
+
+  it("matches speakers to existing voices without regard to case, so NARRATOR joins the built-in Narrator", () => {
+    let n = 0
+    const result = buildCastAdditions(
+      [
+        { cellId: "c1", speaker: "NARRATOR" },
+        { cellId: "c2", speaker: "TOBIAS" },
+        { cellId: "c3", speaker: "Tobias " },
+        { cellId: "c4", speaker: "narrator" },
+      ],
+      undefined, // a project that never opened Voice Studio: the library is the Narrator preset
+      () => `new-${++n}`,
+    )
+    const narrator = result.voices[0]
+    expect(narrator).toMatchObject({ name: "Narrator", builtIn: true })
+    // One new voice, named as the script first wrote it; no second narrator.
+    expect(result.voices.map((v) => v.name)).toEqual(["Narrator", "TOBIAS"])
+    expect(result.castAssignments).toEqual({ c1: narrator.id, c2: "new-1", c3: "new-1", c4: narrator.id })
+  })
+
+  it("a native import's named and unnamed NARRATOR lines both speak with the built-in Narrator", () => {
+    let n = 0
+    const write = buildSpeakerCastWrite(
+      [
+        { cellId: "c1", speaker: "NARRATOR", castNamed: true },
+        { cellId: "c2", speaker: "NARRATOR" },
+        { cellId: "c3", speaker: "MARA", castNamed: true },
+      ],
+      undefined,
+      () => `new-${++n}`,
+    )
+    const narrator = write.voices[0]
+    expect(narrator).toMatchObject({ name: "Narrator", builtIn: true })
+    expect(write.voices.map((v) => v.name)).toEqual(["Narrator", "MARA"])
+    expect(write.castAssignments).toMatchObject({ "character:NARRATOR": narrator.id, c2: narrator.id })
+  })
+
+  it("a voice with exactly the speaker's name wins over a case-only twin, so an earlier migration's NARRATOR keeps its lines", () => {
+    // Migrated before case-blind matching: the project has its own "NARRATOR"
+    // voice, which someone may have set up. A re-sweep must not move its lines.
+    const existing: ProjectTtsSettings = {
+      voices: [
+        { id: "v-narrator", name: "Narrator", color: "#000" },
+        { id: "v-shout", name: "NARRATOR", color: "#111" },
+      ],
+    }
+    const result = buildCastAdditions(
+      [{ cellId: "c1", speaker: "NARRATOR" }, { cellId: "c2", speaker: "narrator" }],
+      existing,
+      () => "x",
+    )
+    expect(result.voices.map((v) => v.id)).toEqual(["v-narrator", "v-shout"])
+    // No exact match for "narrator": the first case-only match (the built-in) wins.
+    expect(result.castAssignments).toEqual({ c1: "v-shout", c2: "v-narrator" })
+  })
 })
 
 // AQU-813 regression guard: a Codex project whose audio carries no voice labels

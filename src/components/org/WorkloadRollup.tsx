@@ -4,6 +4,7 @@ import { Section } from "@/components/ui/page"
 import { Badge } from "@/components/ui/badge"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { UserChip } from "@/components/UserChip"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 import { ProjectDeadlineStatuses } from "@/components/ProjectStatus"
@@ -11,7 +12,7 @@ import { deadlineStatus } from "@/lib/frontier/portfolio-metrics"
 import { fmtDeadlineDate, fmtShortCalendarDate } from "@/lib/format-date"
 import { progressPercent } from "@/lib/progress/progress-percent"
 import { PROGRESS_BG } from "@/lib/progress/progress-palette"
-import { UserError } from "@/lib/errors/user-error"
+import { UserError, errorText } from "@/lib/errors/user-error"
 import {
   compareValidationBehind,
   isValidationRow,
@@ -19,6 +20,7 @@ import {
   validationLeftOverall,
 } from "@/lib/assignments/validation-progress"
 import { useValidationProgressLines } from "./use-validation-progress"
+import { ValidationBars } from "./ValidationBars"
 import { RemoveAssignmentButton } from "./RemoveAssignmentButton"
 import { ShowMoreControls, useShowMore } from "@/components/ui/show-more-controls"
 
@@ -78,6 +80,7 @@ export function WorkloadRollup({
 }) {
   const t = useT()
   const { locale } = useI18n()
+  const format = useFormat()
   const progressLines = useValidationProgressLines()
   const [rows, setRows] = useState<OrgWorkloadAssignment[] | null>(null)
   /**
@@ -131,7 +134,7 @@ export function WorkloadRollup({
       // so a refetch would exclude it anyway; drop it locally for instant feedback.
       setRows((prev) => (prev ? prev.filter((r) => r.assignmentId !== a.assignmentId) : prev))
     } catch (e) {
-      setRemoveError(e instanceof Error ? e.message : String(e))
+      setRemoveError(errorText(e))
     } finally {
       setRemovingId(null)
     }
@@ -244,7 +247,7 @@ export function WorkloadRollup({
                 <p className="text-sm font-semibold tabular-nums">
                   {a.cellsDone}/{a.cellsTotal}
                 </p>
-                <p className="text-xs text-muted-foreground tabular-nums">{pct}%</p>
+                <p className="text-xs text-muted-foreground tabular-nums">{format.percent(pct / 100)}</p>
               </div>
               {removeButton(a)}
             </div>
@@ -262,9 +265,12 @@ export function WorkloadRollup({
           <div className="divide-y" id="workload-validate-list">
             {visibleValidateRows.map((a) => {
               const v = a.validation
-              const lines = progressLines(v, validationHasAudio(v))
+              const hasAudio = validationHasAudio(v)
+              const lines = progressLines(v, hasAudio)
               const left = validationLeftOverall(v)
-              const pct = progressPercent(v.text.validated, v.text.total)
+              const leftText = left > 0
+                ? t("org.validationProgress.left", { count: left })
+                : t("org.projectOverview.plan.nothingLeft")
               return (
                 <div
                   key={a.assignmentId}
@@ -275,10 +281,8 @@ export function WorkloadRollup({
                     {head(a)}
                     <p className="truncate text-xs text-muted-foreground">{a.scopeLabel}</p>
                     {dates(a)}
-                    {/* The assignee's own approvals, in the text-validated tone. */}
-                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                      <div className={`h-full rounded-full ${PROGRESS_BG.textValidated}`} style={{ width: `${pct}%` }} />
-                    </div>
+                    {/* The assignee's own approvals. */}
+                    <ValidationBars validation={v} className="mt-1.5" />
                     <p className="mt-1 text-xs tabular-nums text-muted-foreground" data-testid={`workload-validation-text-${a.assignmentId}`}>
                       {lines.text}
                     </p>
@@ -289,14 +293,19 @@ export function WorkloadRollup({
                     )}
                   </div>
                   <div className="shrink-0 text-end">
-                    <p className="text-sm font-semibold tabular-nums">
-                      {v.text.validated}/{v.text.total}
-                    </p>
-                    <p className="text-xs text-muted-foreground tabular-nums">
-                      {left > 0
-                        ? t("org.validationProgress.left", { count: left })
-                        : t("org.projectOverview.plan.nothingLeft")}
-                    </p>
+                    {/* "Left" covers both halves, so the text count stands
+                        over it only when text is all there is to approve: a
+                        full "27/27" above "27 left" contradicts itself. */}
+                    {hasAudio ? (
+                      <p className="text-sm font-semibold tabular-nums">{leftText}</p>
+                    ) : (
+                      <>
+                        <p className="text-sm font-semibold tabular-nums">
+                          {v.text.validated}/{v.text.total}
+                        </p>
+                        <p className="text-xs text-muted-foreground tabular-nums">{leftText}</p>
+                      </>
+                    )}
                   </div>
                   {removeButton(a)}
                 </div>

@@ -20,6 +20,7 @@ import os from "node:os"
 import { parseCodexNotebook } from "../src/lib/codex-editor/parse-codex"
 import { projectIdFor, fileIdFor } from "../src/lib/migrate/ids"
 import { mapFilePairToEvents, collectSpeakers, type FilePairInput, type MapOptions } from "../src/lib/migrate/map"
+import { codexProjectLanguages } from "../src/lib/migrate/languages"
 import { computeOrphanRetractions } from "./lib/migrate-orphans"
 import { mapComments } from "../src/lib/migrate/comments"
 import { collectCellAudio, audioAttachEvent } from "../src/lib/migrate/audio"
@@ -84,20 +85,6 @@ function readDevVar(file: string, key: string): string | null {
   return null
 }
 
-function extractLanguages(meta: Record<string, unknown>): { source?: string; target?: string } {
-  const flat = meta as { sourceLanguage?: { tag?: string }; targetLanguage?: { tag?: string } }
-  let source = flat.sourceLanguage?.tag
-  let target = flat.targetLanguage?.tag
-  const list = (meta as { languages?: Array<{ tag?: string; projectStatus?: string }> }).languages
-  if (Array.isArray(list)) {
-    for (const l of list) {
-      if (l?.projectStatus === "source" && !source) source = l.tag
-      if (l?.projectStatus === "target" && !target) target = l.tag
-    }
-  }
-  return { source, target }
-}
-
 function listByStem(dir: string, ext: string): Map<string, string> {
   const byStem = new Map<string, string>()
   if (!fs.existsSync(dir)) return byStem
@@ -136,14 +123,19 @@ async function createProject(token: string, id: string, name: string): Promise<v
   if (!res.ok) throw new Error(`create project HTTP ${res.status}: ${await res.text()}`)
 }
 
-async function ingest(projectId: string, events: IngestEvent[], secret: string): Promise<void> {
+async function ingest(
+  projectId: string,
+  events: IngestEvent[],
+  secret: string,
+  laneLanguages?: { source?: string; target?: string },
+): Promise<void> {
   let sent = 0
   for (let i = 0; i < events.length; i += INGEST_CHUNK) {
     const slice = events.slice(i, i + INGEST_CHUNK)
     const res = await fetch(`${SYNC}/migrate/ingest`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${secret}` },
-      body: JSON.stringify({ projectId, events: slice }),
+      body: JSON.stringify({ projectId, events: slice, ...(laneLanguages ? { laneLanguages } : {}) }),
     })
     if (!res.ok) throw new Error(`ingest HTTP ${res.status}: ${await res.text()}`)
     sent += slice.length
@@ -305,12 +297,17 @@ async function main() {
   const meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as Record<string, unknown>
   const legacyKey = (meta.projectId as string) || path.basename(dir)
   const projectName = (meta.projectName as string) || path.basename(dir)
-  const { source: sourceLanguage, target: targetLanguage } = extractLanguages(meta)
+  const languages = codexProjectLanguages(meta)
+  const sourceLanguage = languages.sourceTag
+  const targetLanguage = languages.targetTag
   const aquillaProjectId = projectIdFor(legacyKey, "local")
 
   console.log(`Project: ${projectName}`)
   console.log(`  legacy id: ${legacyKey}  →  aquilla id: ${aquillaProjectId}`)
-  console.log(`  languages: ${sourceLanguage ?? "?"} → ${targetLanguage ?? "?"}`)
+  console.log(
+    `  languages: ${languages.laneLanguages?.source ?? sourceLanguage ?? "?"} → `
+    + `${languages.laneLanguages?.target ?? targetLanguage ?? "?"}`,
+  )
 
   // Pair .source / .codex files by shared basename stem.
   const targets = listByStem(path.join(dir, "files/target"), ".codex")
@@ -388,9 +385,12 @@ async function main() {
     return
   }
 
-  const secret = readDevVar(path.join("sync-worker", ".dev.vars"), "SYNC_SECRET_KEY")
+  // The /migrate/* routes take ADMIN_SECRET once it is set (sync-worker
+  // lib/admin-auth.ts); SYNC_SECRET_KEY is the fallback for a stack without one.
+  const devVars = path.join("sync-worker", ".dev.vars")
+  const secret = readDevVar(devVars, "ADMIN_SECRET") || readDevVar(devVars, "SYNC_SECRET_KEY")
   if (!secret) {
-    console.error("SYNC_SECRET_KEY not found in sync-worker/.dev.vars — is the dev stack set up?")
+    console.error("Neither ADMIN_SECRET nor SYNC_SECRET_KEY found in sync-worker/.dev.vars — is the dev stack set up?")
     process.exit(1)
   }
 
@@ -446,7 +446,7 @@ async function main() {
   ))
   if (prerequisiteEvents.length > 0) {
     console.log("Projecting IDML file prerequisites…")
-    await ingest(aquillaProjectId, prerequisiteEvents, secret)
+    await ingest(aquillaProjectId, prerequisiteEvents, secret, languages.laneLanguages)
   }
 
   for (const plan of idmlPlans) {
@@ -480,7 +480,7 @@ async function main() {
   const prerequisiteIds = new Set(prerequisiteEvents.map((event) => event.id))
   const remainingEvents = events.filter((event) => !prerequisiteIds.has(event.id))
   console.log("Ingesting content events…")
-  await ingest(aquillaProjectId, remainingEvents, secret)
+  await ingest(aquillaProjectId, remainingEvents, secret, languages.laneLanguages)
 
   // A failed upload above throws before this point, so no canonical IDML cell
   // metadata can enter the event log without its immutable source artifact.

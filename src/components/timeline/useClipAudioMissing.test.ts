@@ -14,7 +14,8 @@ vi.mock("@/lib/audio/upload", async () => {
   const actual = await vi.importActual<typeof import("@/lib/audio/upload")>("@/lib/audio/upload")
   return { ...actual, probeCellAudioPresent: (...a: unknown[]) => probeMock(...a) }
 })
-vi.mock("@/lib/audio/bytes-cache", () => ({
+vi.mock("@/lib/audio/bytes-cache", async () => ({
+  ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCacheGet: (...a: unknown[]) => cacheMock(...a),
 }))
 vi.mock("@/lib/audio/sync-token-fetcher", () => ({

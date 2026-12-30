@@ -229,3 +229,117 @@ describe("org portfolio — existing languages keep their numbers (P1.7)", () =>
     expect(portfolioMeasure(row)).toMatchObject({ total: 90, done: 33 })
   })
 })
+
+// The admin console's project list carries the dashboard's own figures: it read
+// "67% validated" and "Stalled" for a dubbing project whose dashboard said 0%
+// and "On track", because it counted validated text alone and never looked at
+// the cue sheet the team records on.
+describe("admin project list — the dashboard's figures", () => {
+  type AdminRow = { id: string; totalCells: number; filledCells: number; validatedCells: number; lastActivityAt: number | null }
+  const adminList = async (query = ""): Promise<{ projects: AdminRow[]; total: number }> => {
+    const res = await app.request(`/api/v2/admin/projects${query}`, { headers: authHeader(await jwtFor("root")) }, env)
+    expect(res.status).toBe(200)
+    return res.json()
+  }
+
+  async function seedDub(updatedAt: number) {
+    await seedOrg()
+    await seedUser(7, "root")
+    await seedAudioBible("dub", [{ id: "dub-ar", tag: "ar", delivers: "text_and_audio" }])
+    await env.AQUILLA_PG.prepare("UPDATE files SET filled_count = 20, approved_count = 15 WHERE id = 'dub-r1'").run()
+    await env.AQUILLA_PG.prepare(
+      `INSERT INTO files (id, project_id, name, event_id, cell_count, role, anchor_file_id, last_edit_at)
+       VALUES ('dub-cues', 'dub', 'cues', 'ev-dub', 30, 'audio-cues', 'dub-r1', 1)`,
+    ).run()
+    await progress({ project: "dub", file: "dub-r1", lane: "dub-ar", total: 22, filled: 20, text: { "2": 15, "0": 7 }, recorded: 4, audio: { "2": 3 }, joint: { "2:2": 3 } })
+    await progress({ project: "dub", file: "dub-r2", lane: "dub-ar", total: 23 })
+    await progress({ project: "dub", file: "dub-cues", lane: "dub-ar", total: 30, recorded: 9, audio: { "2": 5 }, updatedAt })
+  }
+
+  it("counts lines done by what each language delivers, as the dashboard does", async () => {
+    await seedDub(1)
+    const row = (await portfolio()).get("dub")!
+    const m = portfolioMeasure(row)
+    expect(m).toMatchObject({ total: 45, done: 3 })
+    const admin = (await adminList()).projects.find((p) => p.id === "dub")
+    expect(admin).toMatchObject({ totalCells: m.total, filledCells: m.started, validatedCells: m.done })
+  })
+
+  it("recording on the cue sheet is activity, so neither page says Stalled", async () => {
+    const now = Date.now()
+    await seedDub(now - DAY)
+    expect(portfolioActivityStatus((await portfolio()).get("dub")!, now)).toBe("active")
+    expect((await adminList()).projects.find((p) => p.id === "dub")?.lastActivityAt).toBe(now - DAY)
+    expect((await adminList("?limit=50&lens=needs-attention")).projects.map((p) => p.id)).not.toContain("dub")
+  })
+
+  it("an audio project nobody has recorded in for weeks is stalled, though it has no text", async () => {
+    await seedOrg()
+    await seedUser(7, "root")
+    await seedAudioBible("pa", [{ id: "pa-sw", tag: "sw", delivers: "audio" }])
+    await progress({ project: "pa", file: "pa-r1", lane: "pa-sw", total: 22, recorded: 12, updatedAt: Date.now() - 30 * DAY })
+    expect((await adminList("?limit=50&lens=needs-attention")).projects.map((p) => p.id)).toContain("pa")
+  })
+
+  it("sorts by the figure it shows, page by page", async () => {
+    await seedDub(1)
+    // 15 of 45 texts validated but 3 lines done, against 10 of 45 done here.
+    await seedAudioBible("text", [{ id: "text-fr", tag: "fr", delivers: "text" }])
+    await env.AQUILLA_PG.prepare("UPDATE files SET filled_count = 12, approved_count = 10 WHERE id = 'text-r1'").run()
+    await progress({ project: "text", file: "text-r1", lane: "text-fr", total: 22, filled: 12, text: { "2": 10 } })
+    const first = await adminList("?limit=1&sort=validated&dir=desc")
+    expect(first.total).toBe(2)
+    expect(first.projects.map((p) => p.id)).toEqual(["text"])
+    expect((await adminList("?limit=1&offset=1&sort=validated&dir=desc")).projects.map((p) => p.id)).toEqual(["dub"])
+  })
+})
+
+describe("org portfolio — a file's own Delivers (question 276)", () => {
+  it("counts a file set to Audio by its recordings inside a Text language, and the rest by text", async () => {
+    await seedOrg()
+    await seedAudioBible("pa", [{ id: "pa-sw", tag: "sw", delivers: "text" }])
+    await env.AQUILLA_PG.prepare(`UPDATE files SET meta = '{"delivers":"audio"}' WHERE id = 'pa-r2'`).run()
+    // Ruth 1 (Text): 10 with text, 4 validated by two. Ruth 2 (Audio): 5 recorded, 2 approved.
+    await progress({ project: "pa", file: "pa-r1", lane: "pa-src", total: 22 })
+    await progress({ project: "pa", file: "pa-r2", lane: "pa-src", total: 23 })
+    await progress({ project: "pa", file: "pa-r1", lane: "pa-sw", total: 22, filled: 10, text: { "2": 4, "1": 6 } })
+    await progress({ project: "pa", file: "pa-r2", lane: "pa-sw", total: 23, filled: 3, text: { "2": 3 }, recorded: 5, audio: { "2": 2, "0": 3 } })
+
+    const row = (await portfolio()).get("pa")!
+    // Done: Ruth 1's 4 validated lines + Ruth 2's 2 approved recordings, over 22 + 23.
+    expect(portfolioMeasure(row)).toEqual({ total: 45, started: 15, done: 6, headline: 12 })
+    // The text tiles read Ruth 1 alone: Ruth 2 delivers no text.
+    expect(translatedPct(row)).toBeCloseTo(10 / 22)
+    expect(portfolioDeliversText(row)).toBe(true)
+
+    // Cleared: the language's Text counts both files again, and no byFile is sent.
+    await env.AQUILLA_PG.prepare(`UPDATE files SET meta = '{}' WHERE id = 'pa-r2'`).run()
+    const plain = (await portfolio()).get("pa")!
+    expect((swahili(plain) as Lane & { byFile?: unknown }).byFile).toBeUndefined()
+  })
+})
+
+describe("org portfolio — a file set to deliver text only owes no recordings (question 276)", () => {
+  async function episode(extra: { recordedInSubtitles?: number } = {}) {
+    await seedOrg()
+    await seedAudioBible("pe", [{ id: "pe-sw", tag: "sw", delivers: "text_and_audio" }])
+    // Ruth 1 stands for an episode's Subtitles (22 lines), Ruth 2 for its Dub (23).
+    await env.AQUILLA_PG.prepare(`UPDATE files SET meta = '{"delivers":"text"}' WHERE id = 'pe-r1'`).run()
+    await env.AQUILLA_PG.prepare(`UPDATE files SET meta = '{"delivers":"audio"}' WHERE id = 'pe-r2'`).run()
+    const subtitles = extra.recordedInSubtitles ?? 0
+    await progress({ project: "pe", file: "pe-r1", lane: "pe-sw", total: 22, filled: 22, ...(subtitles ? { recorded: subtitles, audio: { "0": subtitles } } : {}) })
+    await progress({ project: "pe", file: "pe-r2", lane: "pe-sw", total: 23, recorded: 23, audio: { "2": 23 } })
+    return (await portfolio()).get("pe")!
+  }
+
+  it("measures a finished Dub as finished, whatever its Subtitles hold", async () => {
+    const row = await episode()
+    expect(swahili(row)).toMatchObject({ audioCells: 23, validatedAudioCells: 23, audioTotalCells: 23 })
+    expect(row.audioTotalCells).toBe(23)
+  })
+
+  it("still counts a text file somebody recorded in, on both sides", async () => {
+    const row = await episode({ recordedInSubtitles: 2 })
+    expect(swahili(row)).toMatchObject({ audioCells: 25, audioTotalCells: 45 })
+  })
+})

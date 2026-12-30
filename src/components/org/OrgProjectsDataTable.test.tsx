@@ -156,10 +156,10 @@ describe("OrgProjectsDataTable lane chips (AQU-538 §3.2)", () => {
     expect(screen.queryByRole("columnheader", { name: "Language" })).toBeNull()
     expect(screen.queryByRole("columnheader", { name: "Role" })).toBeNull()
     const text = screen.getByRole("button", { name: "40% translated, 20% validated" })
-    const audio = screen.getByRole("button", { name: "10% recorded, 6% audio validated" })
+    const audio = screen.getByRole("button", { name: "10% recorded, 6% of audio validated" })
     expect(barParts(text)).toEqual(["textValidated 20%", "textTranslated 20%"])
     expect(barParts(audio)).toEqual(["audioValidated 6%", "audioRecorded 4%"])
-    await expectClickNote(audio, "10% recorded, 6% audio validated")
+    await expectClickNote(audio, "10% recorded, 6% of audio validated")
   })
 
   it("uses recent lane activity for Updated even when the last text edit is older", () => {
@@ -344,13 +344,13 @@ describe("OrgProjectsDataTable expandable lane sub-rows (AQU-538 §3.2)", () => 
     expect(defaultRow).toHaveTextContent("68%")
     // AQU-2179: the figure names which half it is, as on the overview's
     // Languages table. These languages owe no audio, so that half is absent.
-    expect(defaultRow).toHaveTextContent("40% text validated")
+    expect(defaultRow).toHaveTextContent("40% of text validated")
     // AQU-1764: the row's bar is the shared two-part bar, not a translated-only fill.
     expect(barParts(defaultRow)).toEqual(["textValidated 40%", "textTranslated 28%"])
 
     const esRow = screen.getByTestId("project-lane-row-p1-es")
     expect(esRow).toHaveTextContent("22%")
-    expect(esRow).toHaveTextContent("8% text validated")
+    expect(esRow).toHaveTextContent("8% of text validated")
   })
 
   // AQU-2179: these rows draw the same per-language figures as the project
@@ -397,23 +397,23 @@ describe("OrgProjectsDataTable expandable lane sub-rows (AQU-538 §3.2)", () => 
     it("prints both halves for a language that delivers text and audio", () => {
       expandDeliversProject()
       const row = screen.getByTestId("project-lane-row-p1-c")
-      expect(row).toHaveTextContent("30% text validated")
-      expect(row).toHaveTextContent("20% audio validated")
+      expect(row).toHaveTextContent("30% of text validated")
+      expect(row).toHaveTextContent("20% of audio validated")
     })
 
     it("shows no text-validated figure for an Audio language", () => {
       expandDeliversProject()
       const row = screen.getByTestId("project-lane-row-p1-b")
       expect(within(row).queryByTestId("project-lane-text-validated-p1-b")).not.toBeInTheDocument()
-      expect(row).toHaveTextContent("10% audio validated")
+      expect(row).toHaveTextContent("10% of audio validated")
     })
 
     it("shows no audio-validated figure — never 0% — for a Text language with nothing recorded", () => {
       expandDeliversProject()
       const row = screen.getByTestId("project-lane-row-p1-d")
-      expect(row).toHaveTextContent("5% text validated")
+      expect(row).toHaveTextContent("5% of text validated")
       expect(within(row).queryByTestId("project-lane-audio-validated-p1-d")).not.toBeInTheDocument()
-      expect(row).not.toHaveTextContent("0% audio validated")
+      expect(row).not.toHaveTextContent("0% of audio validated")
     })
 
     // The audio half is approved recordings over the LANGUAGE's own audio
@@ -444,7 +444,7 @@ describe("OrgProjectsDataTable expandable lane sub-rows (AQU-538 §3.2)", () => 
       fireEvent.click(screen.getByTestId("project-row-actions-p1"))
       fireEvent.click(screen.getByRole("menuitem", { name: "Language" }))
       // 10 approved of the language's own 40, not of the project's 400.
-      expect(screen.getByTestId("project-lane-row-p1-d")).toHaveTextContent("25% audio validated")
+      expect(screen.getByTestId("project-lane-row-p1-d")).toHaveTextContent("25% of audio validated")
     })
 
     // Older servers send no per-language audio counts. Measuring those against
@@ -514,6 +514,26 @@ describe("OrgProjectsDataTable expandable lane sub-rows (AQU-538 §3.2)", () => 
 
 // AQU-1097: the plan rollup column — "which units are done" at org scale, so a
 // PM overseeing several language projects does not have to open each one.
+// Beside the open sidebar on an upright iPad the names shrank to one letter:
+// every other column has a set width and the table never grew past its box.
+describe("a narrow touch screen", () => {
+  it("keeps room for project names and lets the table swipe, with only the row menu pinned", () => {
+    const real = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes("max-width: 899.98px"), media: query,
+      addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {},
+    })) as unknown as typeof window.matchMedia
+    try {
+      renderTable([baseProject({ id: "p1", name: "Sermon series", lastEditAt: now })])
+      expect(screen.getByText("Sermon series").closest("table")).toHaveClass("min-w-[40.5rem]")
+      const cells = screen.getByText("Sermon series").closest("tr")!.querySelectorAll("td")
+      expect([...cells].filter((cell) => cell.classList.contains("sticky"))).toEqual([cells[cells.length - 1]])
+    } finally {
+      window.matchMedia = real
+    }
+  })
+})
+
 describe("units done column", () => {
   it("shows how many units are done out of the total", () => {
     renderTable([baseProject({ id: "p1", name: "Tok Pisin", unitsTotal: 66, unitsDone: 5 })])

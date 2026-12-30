@@ -74,7 +74,8 @@ CREATE TABLE organizations (
     created_at    TIMESTAMPTZ DEFAULT now(),
     updated_at    TIMESTAMPTZ DEFAULT now(),
     legacy_uuid   TEXT,
-    billing_scope TEXT CHECK (billing_scope IN ('personal', 'team'))
+    billing_scope TEXT CHECK (billing_scope IN ('personal', 'team')),
+    image_key     TEXT
 );
 
 CREATE TABLE org_members (
@@ -790,7 +791,9 @@ CREATE TABLE IF NOT EXISTS cell_audio_cut_votes (
     archived_ts   BIGINT NOT NULL,
     gain_db       REAL,
     fade_in_ms    BIGINT,
-    fade_out_ms   BIGINT
+    fade_out_ms   BIGINT,
+    -- AQU-2668 (0233): the take's volume line, kept with its level.
+    gain_points_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_cell_audio_cut_votes_cut
     ON cell_audio_cut_votes (project_id, file_id, cell_id, piece_id, kind);
@@ -967,6 +970,11 @@ CREATE TABLE cells (
     -- and survives both. Nothing is deleted — text, translations, recordings,
     -- comments and validations all come back untouched on show.
     hidden_at         BIGINT,
+    -- COMEANDSEE slice 2 (migration 0221): on a Dub line, the exact text the
+    -- last Pull linked text put there (`pulled_from.text` on the commit).
+    -- Cleared when the line is emptied; kept across a person's edits, so the
+    -- app can tell "the subtitle changed" from "you edited it". NULL elsewhere.
+    pulled_text       TEXT,
     -- Replaces SQLite FTS5. Maintained automatically; no triggers needed.
     value_tsv         tsvector GENERATED ALWAYS AS (to_tsvector('simple', value)) STORED,
     -- Identity is lane_id (AQU-1420). The projection target_lang column was
@@ -1288,6 +1296,17 @@ CREATE TABLE cell_audio (
     loudness_from_ms   BIGINT,
     loudness_to_ms     BIGINT,
     even_target_lufs   REAL,
+    -- AQU-2668 (0233): the take's volume LINE — JSON points [{atMs, db}] on its
+    -- recording's clock, straight in dB between them; NULL = no line (flat at
+    -- gain_db, which then holds the line's average for older copies). Written
+    -- by cell.audio.gain (absent keeps it) and split by cell.audio.cut.
+    gain_points_json   TEXT,
+    -- Library step 2 slice 0 (0243): when this row was removed (the removing
+    -- event's server time), written with every `deleted = 1`. The R2 sweep
+    -- keeps a removed row's audio for REMOVED_AUDIO_KEEP_MS (30 days) after
+    -- it, so Undo never brings back a take with no sound. NULL: live, or
+    -- removed before 0243 (swept as before).
+    deleted_ts         BIGINT,
     PRIMARY KEY (project_id, file_id, cell_id, audio_id)
 );
 
@@ -1983,12 +2002,21 @@ CREATE TABLE IF NOT EXISTS api_credentials (
     project_id   TEXT,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at   TIMESTAMPTZ,
+    acknowledged_at TIMESTAMPTZ,
+    advance_dismissed_days SMALLINT,
+    expiry_dismissed_at TIMESTAMPTZ,
+    expiry_failed_at TIMESTAMPTZ,
+    reminder_days SMALLINT,
     last_used_at TIMESTAMPTZ,
     revoked_at   TIMESTAMPTZ,
     -- AQU-1180 (0091): opt-IN human identity. Default false — an agent token
     -- sees stable per-project pseudonyms instead of usernames. Only an OWNER
     -- of the credential's scope may mint one with it on.
     pii          BOOLEAN NOT NULL DEFAULT false,
+    -- 0230: opt-IN autonomous CreateProject inside the credential's scoped org.
+    -- Default false — CreateProject stays ask-mode unless an org OWNER explicitly
+    -- grants this on an org-scoped act write credential.
+    can_create_projects BOOLEAN NOT NULL DEFAULT false,
     -- AQU-1242 (0113): may this token change anything at all? Orthogonal to
     -- `mode`, which is the autonomy dial for writes that ARE permitted. 'read'
     -- makes every write surface answer scope_denied; 'write' (the default, so
@@ -2005,6 +2033,17 @@ CREATE TABLE IF NOT EXISTS api_credentials (
     CONSTRAINT api_credentials_org_ids_array CHECK (org_ids IS NULL OR
       (jsonb_typeof(org_ids) = 'array' AND org_id IS NULL AND project_id IS NULL))
 );
+-- One delivery lease and daily dismissal per token owner, independent of
+-- how many tokens are due. Calendar dates use UTC.
+CREATE TABLE IF NOT EXISTS token_reminder_state (
+    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    sent_on DATE,
+    retry_at TIMESTAMPTZ,
+    dismissed_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_credentials_reminders ON api_credentials(expires_at)
+  WHERE revoked_at IS NULL AND expires_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_api_credentials_user ON api_credentials(user_id);
 CREATE INDEX IF NOT EXISTS idx_api_credentials_token_hash ON api_credentials(token_hash);
 
@@ -2125,6 +2164,9 @@ CREATE TABLE IF NOT EXISTS knowledge_docs (
     created_by TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- 0228 (AQU-2968): set by the connector; NULL = no type was given.
+    doc_type TEXT
+      CHECK (doc_type IN ('style_guide', 'reference_translation', 'glossary', 'other')),
     CHECK ((org_id IS NULL) <> (project_id IS NULL))
 );
 CREATE INDEX IF NOT EXISTS knowledge_docs_project ON knowledge_docs (project_id) WHERE project_id IS NOT NULL;
@@ -3351,6 +3393,26 @@ CREATE TABLE IF NOT EXISTS checking_links (
 );
 CREATE INDEX IF NOT EXISTS checking_links_project ON checking_links(project_id);
 
+-- 0229_published_bibles.sql
+-- Migration 0234 allows a publication to span multiple files. Keep file_id
+-- nullable here because the drift check reads this declaration directly.
+-- The public token grants no project membership. The route is off unless
+-- PUBLISHED_BIBLES_ENABLED is "true" (sync-worker/src/published/route.ts).
+CREATE TABLE IF NOT EXISTS published_bibles (
+  token TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  file_id TEXT,
+  lane_id TEXT NOT NULL,
+  created_by BIGINT NOT NULL REFERENCES users(id),
+  name TEXT NOT NULL,
+  -- Where a reader opens it: the first chapter that had translated verses.
+  start_book TEXT NOT NULL,
+  start_chapter INTEGER NOT NULL,
+  created_at BIGINT NOT NULL,
+  revoked_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS published_bibles_project ON published_bibles(project_id);
+
 -- ──────────────────────── side-effect queue ledger ────────────────────────
 
 -- AQU-1824: idempotency ledger for the side-effect queue (sync-worker
@@ -3496,3 +3558,134 @@ CREATE TABLE IF NOT EXISTS course_certificates (
 
 CREATE INDEX IF NOT EXISTS idx_course_certificates_user_id
     ON course_certificates (user_id);
+
+-- 0231_org_files.sql + 0232_org_file_versions_and_archive.sql: org-level source files tree, versions, and project subscriptions.
+CREATE TABLE IF NOT EXISTS org_file_nodes (
+    id                     TEXT PRIMARY KEY,
+    org_id                 BIGINT NOT NULL,
+    parent_id              TEXT,
+    kind                   TEXT NOT NULL CHECK (kind IN ('folder', 'file')),
+    name                   TEXT NOT NULL,
+    source_provider        TEXT CHECK (source_provider IS NULL OR source_provider IN ('google_drive', 'dropbox', 'box', 'local_folder')),
+    source_external_id     TEXT,
+    source_status          TEXT NOT NULL DEFAULT 'connected' CHECK (source_status IN ('connected', 'lost')),
+    save_back              BOOLEAN NOT NULL DEFAULT TRUE,
+    admins_only            BOOLEAN NOT NULL DEFAULT FALSE,
+    r2_key                 TEXT,
+    byte_size              BIGINT,
+    content_sha256         TEXT,
+    mime_type              TEXT,
+    current_version_number INTEGER NOT NULL DEFAULT 1,
+    created_by             BIGINT NOT NULL,
+    updated_by             BIGINT,
+    created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    archived_at            TIMESTAMPTZ,
+    deleted_at             TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_parent
+    ON org_file_nodes (org_id, parent_id)
+    WHERE deleted_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_active
+    ON org_file_nodes (org_id, updated_at DESC)
+    WHERE deleted_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_archived
+    ON org_file_nodes (org_id, archived_at DESC)
+    WHERE deleted_at IS NULL AND archived_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS org_file_versions (
+    id             TEXT PRIMARY KEY,
+    node_id        TEXT NOT NULL,
+    org_id         BIGINT NOT NULL,
+    version_number INTEGER NOT NULL CHECK (version_number >= 1),
+    name           TEXT NOT NULL,
+    r2_key         TEXT NOT NULL,
+    byte_size      BIGINT NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    mime_type      TEXT,
+    uploaded_by    BIGINT NOT NULL,
+    uploaded_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    diff_summary   JSONB,
+    UNIQUE (node_id, version_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_file_versions_node
+    ON org_file_versions (org_id, node_id, version_number DESC);
+
+CREATE TABLE IF NOT EXISTS org_file_project_uses (
+    node_id    TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    org_id     BIGINT NOT NULL,
+    added_by   BIGINT NOT NULL,
+    added_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (node_id, project_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_file_project_uses_org
+    ON org_file_project_uses (org_id, node_id);
+
+CREATE INDEX IF NOT EXISTS idx_org_file_project_uses_project
+    ON org_file_project_uses (project_id);
+-- AQU-3003. NULL selection follows the project. Preserve every legacy scope.
+ALTER TABLE published_bibles ALTER COLUMN file_id DROP NOT NULL;
+ALTER TABLE published_bibles ADD COLUMN IF NOT EXISTS selection JSONB;
+ALTER TABLE published_bibles ADD COLUMN IF NOT EXISTS annotation_key TEXT;
+UPDATE published_bibles SET selection = jsonb_build_array(file_id)
+  WHERE file_id IS NOT NULL AND selection IS NULL;
+
+-- Cache only the table of contents. Text stays in the live projection.
+CREATE TABLE IF NOT EXISTS published_book_index (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  lane_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  books JSONB NOT NULL,
+  PRIMARY KEY (project_id, lane_id, file_id)
+);
+
+-- One increment per chapter response. Store the exact set of verse numbers
+-- returned so a newly translated verse never inherits earlier loads.
+CREATE TABLE IF NOT EXISTS published_chapter_loads (
+  token TEXT NOT NULL REFERENCES published_bibles(token) ON DELETE CASCADE,
+  book TEXT NOT NULL,
+  chapter INTEGER NOT NULL,
+  verses TEXT NOT NULL,
+  loads BIGINT NOT NULL DEFAULT 1,
+  PRIMARY KEY (token, book, chapter, verses)
+);
+-- A published link can be limited to approved verses and can carry a licence.
+-- FALSE and NULL ("not stated") leave every existing link as it was.
+ALTER TABLE published_bibles ADD COLUMN IF NOT EXISTS approved_only BOOLEAN NOT NULL DEFAULT FALSE;
+-- A key from src/lib/published/licences.ts, or NULL when none was stated.
+ALTER TABLE published_bibles ADD COLUMN IF NOT EXISTS license TEXT;
+
+-- published_book_index for links limited to approved verses. A separate table,
+-- because the worker already running still upserts on that table's primary key.
+CREATE TABLE IF NOT EXISTS published_approved_book_index (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  lane_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  books JSONB NOT NULL,
+  PRIMARY KEY (project_id, lane_id, file_id)
+);
+
+-- 0244_org_fonts.sql: the organization font library for the paged InDesign preview.
+CREATE TABLE IF NOT EXISTS org_fonts (
+    id              TEXT PRIMARY KEY,
+    org_id          BIGINT NOT NULL,
+    postscript_name TEXT NOT NULL,
+    family          TEXT NOT NULL,
+    style           TEXT NOT NULL,
+    r2_key          TEXT NOT NULL,
+    content_sha256  TEXT NOT NULL,
+    byte_size       BIGINT NOT NULL,
+    uploaded_by     BIGINT NOT NULL,
+    uploaded_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_org_fonts_org_postscript
+    ON org_fonts (org_id, lower(postscript_name));

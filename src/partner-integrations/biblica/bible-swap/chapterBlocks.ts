@@ -453,17 +453,93 @@ export function collectPsalmChapterLabelXml(
 }
 
 /**
+ * True when `markerChapter` is a lower Psalm number than the chapter already
+ * open. A standalone marker paragraph can still be a real transition (the
+ * study text places Psalm 1 after Psalm 42). The closing line of a psalm is
+ * the case that must not rewind: its `meta:c` names the previous psalm and
+ * sits after the verse prose (Psalm 52 ends with `51:`).
+ */
+export function psalmChapterMarkerGoesBackward(
+    currentBook: string,
+    currentChapter: string,
+    markerChapter: string
+): boolean {
+    if (currentBook !== PSA_BOOK_CODE || !currentChapter) return false;
+    const current = Number.parseInt(currentChapter, 10);
+    const marker = Number.parseInt(markerChapter, 10);
+    if (!Number.isFinite(current) || !Number.isFinite(marker)) return false;
+    return marker < current;
+}
+
+function hasNonMarkerProse(storyXml: string, from: number, to: number): boolean {
+    if (to <= from) return false;
+    for (const csr of iterateCsrAbs(storyXml, from, to)) {
+        if (csr.absFullStart >= to) continue;
+        const style = csr.appliedCharacterStyle;
+        if (
+            isChapterMarkerStyle(style) ||
+            isVerseMarkerStyle(style) ||
+            isCvVerseMarkerStyle(style)
+        ) {
+            continue;
+        }
+        const text = collectContentText(
+            storyXml,
+            csr.absBodyStart,
+            Math.min(csr.absBodyEnd, to)
+        )
+            .replace(/\u00ad/g, "")
+            .trim();
+        if (text) return true;
+    }
+    return false;
+}
+
+/** A backwards Psalm `meta:c` that follows verse prose on the same line. */
+export function isBackwardPsalmClosingMarker(
+    storyXml: string,
+    paragraphBodyStart: number,
+    markerAbsPos: number,
+    currentBook: string,
+    currentChapter: string,
+    markerChapter: string
+): boolean {
+    if (!psalmChapterMarkerGoesBackward(currentBook, currentChapter, markerChapter)) {
+        return false;
+    }
+    return hasNonMarkerProse(storyXml, paragraphBodyStart, markerAbsPos);
+}
+
+/**
  * Resolve a chapter transition from meta:c markers or, in Psalms, head:cl labels.
+ *
+ * `currentChapter` lets a backwards closing marker be ignored so the open
+ * psalm keeps its verses. A marker that leads its paragraph still opens a
+ * chapter, even when the number is lower than the chapter before it.
  */
 export function readChapterTransitionFromParagraph(
     storyXml: string,
     paragraphStyle: string,
     bodyStart: number,
     bodyEnd: number,
-    currentBook: string
+    currentBook: string,
+    currentChapter = ""
 ): string | null {
-    const fromMeta = readChapterFromParagraph(storyXml, bodyStart, bodyEnd);
-    if (fromMeta) return fromMeta;
+    for (const hit of iterateChapterMarkersInParagraph(storyXml, bodyStart, bodyEnd)) {
+        if (
+            isBackwardPsalmClosingMarker(
+                storyXml,
+                bodyStart,
+                hit.absPos,
+                currentBook,
+                currentChapter,
+                hit.chapter
+            )
+        ) {
+            continue;
+        }
+        return hit.chapter;
+    }
     if (
         currentBook === PSA_BOOK_CODE &&
         isPsalmChapterHeadLabelStyle(paragraphStyle)
@@ -1359,7 +1435,8 @@ export function buildChapterSpanIndex(
                 nextStyle,
                 next.bodyStart,
                 next.bodyEnd,
-                currentBook
+                currentBook,
+                currentChapter
             );
             return Boolean(nextChapter && nextChapter !== currentChapter);
         }
@@ -1399,7 +1476,8 @@ export function buildChapterSpanIndex(
             para.appliedParagraphStyle,
             para.bodyStart,
             para.bodyEnd,
-            currentBook
+            currentBook,
+            currentChapter
         );
         if (chapterInPara && chapterInPara !== currentChapter) {
             flushBlock();
@@ -1502,7 +1580,17 @@ export function buildChapterSpanIndex(
                 para.bodyStart,
                 para.bodyEnd
             ),
-        ];
+        ].filter(
+            (marker) =>
+                !isBackwardPsalmClosingMarker(
+                    storyXml,
+                    para.bodyStart,
+                    marker.absPos,
+                    currentBook,
+                    currentChapter,
+                    marker.chapter
+                )
+        );
         const hasMidParagraphTransition = markers.some(
             (m) => m.chapter !== currentChapter
         );

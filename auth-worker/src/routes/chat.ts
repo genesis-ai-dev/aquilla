@@ -20,7 +20,7 @@ import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import type { Env, Variables, AuthUser } from "../types"
 import { authMiddleware } from "../middleware/auth"
-import { resolveProjectRole } from "../services/project-permissions"
+import { resolveProjectWriteRole } from "../services/elevation-gate"
 import { runAiGuard } from "../lib/ai-budget"
 import { enforceRateLimit, userRateLimitIdentifier } from "../../../db/shared/rate-limit"
 import { getPlatformSettingsCached, type PlatformSettings } from "../lib/platform-settings"
@@ -165,15 +165,22 @@ function resolveModel(
  * (the historical no-org fallback).
  */
 async function resolveChatOrgId(
-  env: Env,
+  c: Context<{ Bindings: Env; Variables: Variables }>,
   user: AuthUser,
   projectId: string | undefined,
 ): Promise<number> {
   if (!projectId) return 0
   try {
-    const role = await resolveProjectRole(env, user, projectId)
+    // OPS-65: resolved as a WRITE, because what this role admits is a spend.
+    // Every other gate in this arc refuses; this one is an attribution
+    // lookup, so stripping un-elevated platform power de-attributes instead:
+    // the operator's chat stops billing a tenant's plan balance and word cap
+    // and falls back to org 0, the no-org path (AQU-1871 bounds org 0 by the
+    // caller's own id). The project-less path is untouched — it returns
+    // above, before any role is resolved.
+    const role = await resolveProjectWriteRole(c, user, projectId)
     if (!role) return 0
-    const projectRow = await env.AQUILLA_PG
+    const projectRow = await c.env.AQUILLA_PG
       .prepare("SELECT org_id FROM projects WHERE id = ?")
       .bind(projectId)
       .first<{ org_id: number | null }>()
@@ -313,7 +320,7 @@ chat.post(
     // comment at CHAT_MAX_PER_USER_PER_WINDOW).
     // AQU-617: the org lookup is read-only and never throws, so it runs
     // alongside the rate-limit and guard round trips instead of after them.
-    const orgIdLookup = resolveChatOrgId(c.env, user, request.projectId)
+    const orgIdLookup = resolveChatOrgId(c, user, request.projectId)
     // AQU-1843: one atomic check-and-consume, and FAIL CLOSED — this proxy
     // spends the shared OPENROUTER_API_KEY, so a limiter outage must not become
     // an unmetered free pass.

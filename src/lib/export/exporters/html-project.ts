@@ -36,6 +36,7 @@ import {
   summarizeHtmlCells,
   type HtmlExportCell,
 } from "./html"
+import type { BibleStyle } from "@/lib/bible-style/style"
 import { bookCodeFromFileName, getBookName, getBookOrdinal } from "@/lib/file-labeling/bible-book-names"
 import { parseScriptureReference } from "@/lib/scripture-reference"
 
@@ -73,6 +74,10 @@ export interface BuildHtmlProjectZipOptions {
   lang?: string | null
   /** The export moment, for the footers. Injectable so tests are byte-stable. */
   now?: Date
+  /** AQU-1138: the project's Bible stylesheet, applied to every page in the
+   *  zip AND to its index, so the whole export is one typeset document rather
+   *  than styled books behind a default-looking index. */
+  style?: BibleStyle | null
 }
 
 /** A file the plan recognised as a book, with the page it will be written to. */
@@ -208,7 +213,7 @@ export function buildHtmlIndexPage(
     `<ol class="book-list">\n${entries.join("\n")}\n</ol>`,
     htmlExportFooter({ validatedOnly: opts.validatedOnly, now: opts.now }, untranslated),
   ].join("\n")
-  return htmlPageShell({ title, lang: opts.lang, body })
+  return htmlPageShell({ title, lang: opts.lang, style: opts.style, body })
 }
 
 /**
@@ -217,7 +222,7 @@ export function buildHtmlIndexPage(
  * so the dialog can report it.
  */
 export async function buildHtmlProjectZip(opts: BuildHtmlProjectZipOptions): Promise<HtmlProjectZipResult> {
-  const { files, title, validatedOnly, lang, now } = opts
+  const { files, title, validatedOnly, lang, now, style } = opts
   const plan = planHtmlProjectExport(files)
   const byFileId = new Map(files.map((f) => [f.fileId, f]))
   const zip = new JSZip()
@@ -235,6 +240,7 @@ export async function buildHtmlProjectZip(opts: BuildHtmlProjectZipOptions): Pro
         validatedOnly,
         lang,
         now,
+        style,
         backLink: { href: HTML_INDEX_ENTRY, label: BACK_LINK_LABEL },
       }),
     )

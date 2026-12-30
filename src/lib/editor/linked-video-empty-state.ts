@@ -102,10 +102,9 @@ export function canReadVideoSound(url: string | null | undefined): boolean {
 
 /** Who is offered what on an empty time-ordered file, and in the caption dialog. */
 export interface MediaEmptyGates {
-  /** Attach captions in place, and "Use (track) as this file's rows". */
+  /** Attach captions in place (as the file's rows), and "Use (track) as
+   *  this file's rows". */
   offerCaptionRows: boolean
-  /** The timeline's Sources > Attach captions is enabled. */
-  canImportCaptions: boolean
   /** Upload (or link) the file's original recording. */
   canUploadSourceMedia: boolean
   /** AQU-1681: make the rows from the linked video's own sound. */
@@ -139,7 +138,6 @@ const FILM_SOUND_ROWS_OFFERED = false
  *    track-editing switch (Sam's ruling). The /import staging step only needs
  *    Project Lead, so a Project Lead offered this would stage a hidden file and
  *    then be refused at the promotion;
- *  - captions as a timeline track: maintainer AND track editing on, as before;
  *  - the original recording: Project Lead and up, because it is stored as the
  *    file's source audio (`canAttachSourceAudio`, the server's floor). Below
  *    that nobody can add it, so nobody is offered it;
@@ -162,8 +160,6 @@ const FILM_SOUND_ROWS_OFFERED = false
 export function mediaEmptyGates(input: {
   roleLevel: number | null | undefined
   captionRowsMode: boolean
-  /** Maintainer and the project's track-editing switch on. */
-  canEditTracks: boolean
   /** The file's linked video (`coreMediaUrl`). */
   linkedVideoUrl?: string | null
   /** The server's answer; null until it arrives. */
@@ -174,7 +170,6 @@ export function mediaEmptyGates(input: {
   const languagesMay = input.coversEveryLanguage === true
   return {
     offerCaptionRows: input.captionRowsMode && maintainer,
-    canImportCaptions: input.captionRowsMode ? maintainer : input.canEditTracks,
     canUploadSourceMedia: roleMay && languagesMay,
     offerVideoSoundRows: FILM_SOUND_ROWS_OFFERED && input.captionRowsMode && maintainer
       && languagesMay && canReadVideoSound(input.linkedVideoUrl),

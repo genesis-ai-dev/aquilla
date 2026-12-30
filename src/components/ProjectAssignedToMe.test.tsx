@@ -42,6 +42,19 @@ async function openPopover() {
 }
 
 describe("ProjectAssignedToMe", () => {
+  it("puts the soonest due first, undated last, and marks what is late", async () => {
+    mockGetMyAssignments.mockResolvedValue([
+      makeAssignment({ assignmentId: "none", scopeLabel: "Undated" }),
+      makeAssignment({ assignmentId: "far", scopeLabel: "Far", deadline: "2999-01-01" }),
+      makeAssignment({ assignmentId: "late", scopeLabel: "Late", deadline: "2020-01-01" }),
+    ])
+    render(<ProjectAssignedToMe projectId="proj-1" jwt="test-jwt" />)
+    await openPopover()
+    expect(await screen.findByTestId("assigned-deadline-late")).toHaveTextContent("Overdue")
+    expect(screen.queryByTestId("assigned-deadline-far")).toBeNull()
+    expect(screen.getAllByText(/^(Undated|Far|Late)$/).map((el) => el.textContent)).toEqual(["Late", "Far", "Undated"])
+  })
+
   it("renders nothing when there are no assignments", async () => {
     mockGetMyAssignments.mockResolvedValue([])
     const { container } = render(
@@ -127,7 +140,7 @@ describe("ProjectAssignedToMe", () => {
     render(<ProjectAssignedToMe projectId="proj-1" jwt="test-jwt" />)
     await openPopover()
     await waitFor(() => {
-      expect(screen.getByText(`Due ${fmtDeadlineDate("2026-07-01")}`)).toBeTruthy()
+      expect(screen.getByText(`Due ${fmtDeadlineDate("2026-07-01", undefined, "en")}`)).toBeTruthy()
     })
   })
 

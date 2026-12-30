@@ -4,6 +4,7 @@ import {
   type ChildProcess,
   type SpawnOptions,
   type SpawnSyncOptions,
+  type SpawnSyncOptionsWithStringEncoding,
   type SpawnSyncReturns,
 } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
@@ -78,6 +79,22 @@ export function spawn(
   return nodeSpawn(launched.command, launched.args, launched.options)
 }
 
+/**
+ * Typed as Node types its own `spawnSync`: text output when the caller names an
+ * encoding, text or bytes otherwise. With the one loose signature alone, a
+ * caller that reads `stdout` as a string stops compiling the moment it moves
+ * here from `node:child_process`.
+ */
+export function spawnSync(
+  command: string,
+  args: readonly string[],
+  options: SpawnSyncOptionsWithStringEncoding,
+): SpawnSyncReturns<string>
+export function spawnSync(
+  command: string,
+  args: readonly string[],
+  options?: SpawnSyncOptions,
+): SpawnSyncReturns<string | Buffer>
 export function spawnSync(
   command: string,
   args: readonly string[],

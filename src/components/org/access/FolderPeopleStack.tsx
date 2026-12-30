@@ -73,7 +73,10 @@ export function FolderPeopleStack({ folder, editing }: { folder: FolderNode; edi
         className="flex min-h-8 items-center rounded-md px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {direct.length === 0 ? (
-          <span className="text-xs text-muted-foreground">{t("org.access.tree.nobodyHere")}</span>
+          <span className="text-xs text-muted-foreground">
+            {/* Someone always reaches it from above here: with nobody at all the stack is not drawn. */}
+            {t("org.access.tree.nobodyHere")} · {t("org.access.tree.onlyAbove", { count: inherited.length + teams.length })}
+          </span>
         ) : (
           <AvatarGroup className={cn("transition-[gap]", open ? "gap-1 space-x-0" : "-space-x-1.5")}>
             {shown.map((person) => (

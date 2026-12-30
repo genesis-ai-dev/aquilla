@@ -15,6 +15,7 @@ import { Bot, CheckIcon, CopyIcon, Paperclip, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { Spinner } from "@/components/ui/spinner"
+import { stripBidiIsolates } from "@/lib/i18n/bidi"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { ChatComposer, type ChatComposerHandle, type SuggestedAction } from "@/components/chat/ChatComposer"
 import { InputGroupButton } from "@/components/ui/input-group"
@@ -171,13 +172,13 @@ function ScopedAgentDockView({
         }
       } catch (err) {
         draftStore.setAttachmentError(
-          err instanceof ArtifactUploadError ? err.message : "Could not attach that file. Try again.",
+          err instanceof ArtifactUploadError ? err.message : t("agent.dock.attachFailed"),
         )
       } finally {
         if (mountedRef.current) setUploading(false)
       }
     },
-    [jwt, projectId, draftStore],
+    [jwt, projectId, draftStore, t],
   )
 
   const removeAttachment = useCallback((artifactId: string) => {
@@ -213,7 +214,7 @@ function ScopedAgentDockView({
   const chooseFile = useCallback(
     (runLocalId: string, candidate: FileCandidate) => {
       if (!jwt || state.isStreaming || runLocalId !== latestRunId) return
-      const text = t("agent.run.useFileMessage", { name: candidate.name })
+      const text = stripBidiIsolates(t("agent.run.useFileMessage", { name: candidate.name }))
       const translatorProfile = profileForPrompt(getTranslatorProfile())
       send({
         wire: text,
@@ -358,9 +359,7 @@ function ScopedAgentDockView({
                 ))}
                 {state.queued.length > 0 && (
                   <div className="px-1 py-0.5 text-[11px] text-muted-foreground">
-                    {state.queued.length === 1
-                      ? "1 message queued — sends when the current run finishes."
-                      : `${state.queued.length} messages queued — send in order when the current run finishes.`}
+                    {t("agent.dock.queuedMessages", { count: state.queued.length })}
                   </div>
                 )}
               </MessageScrollerContent>
@@ -471,7 +470,7 @@ function CopyChatButton({ text }: { text: () => string }) {
         size="icon-xs"
         aria-label={label}
         data-testid="agent-copy-chat"
-        className="absolute right-2 top-2 z-10 bg-background/80 shadow-sm [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/message-scroller:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:focus-visible:opacity-100"
+        className="absolute end-2 top-2 z-10 bg-background/80 shadow-sm [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/message-scroller:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:focus-visible:opacity-100"
         onClick={() => {
           void navigator.clipboard?.writeText(text()).then(() => setCopied(true), () => {})
         }}

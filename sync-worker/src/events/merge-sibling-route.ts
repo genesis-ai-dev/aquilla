@@ -34,7 +34,7 @@
 // the `lanes` record those rows have to point at.
 
 import { verifyTokenForProject } from '../auth'
-import { checkProjectMembershipDetailed } from './membership'
+import { checkProjectMembershipDetailed, liveWriteGrantRefusal } from './membership'
 import {
   buildEventProjectionStmts,
   fileCountersRecomputeStmt,
@@ -453,6 +453,11 @@ export async function handleMergeSiblingRequest(
   if (auth.claims.role < MERGE_MIN_ROLE) {
     return new Response('role >= project_lead (500) required', { status: 403 })
   }
+  // [Pen test 2026-12-29] Still a lead of the HOST now, not only at mint time.
+  // The donor's live role is checked below; the host's was the token's word.
+  // The fold cannot be undone, so a removed lead must not get one last run.
+  const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, auth.claims, MERGE_MIN_ROLE)
+  if (revoked) return new Response(revoked, { status: 403 })
 
   type MergeBody = { donorProjectId?: unknown; lane?: unknown; donorLaneId?: unknown }
   let body: MergeBody

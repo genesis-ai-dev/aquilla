@@ -6,6 +6,7 @@
 // wrote recently (Sam, Oct 22).
 import { describe, it, expect, beforeEach, vi } from "vitest"
 import {
+  HISTORY_PUSH_QUIET_MS,
   OTHER_DEVICE_WINDOW_MS,
   flushHistorySaveForTests,
   historyReady,
@@ -141,6 +142,31 @@ beforeEach(async () => {
   server = new FakeServer()
   log = []
   await openOnNewDevice(server, "asha", log)
+})
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+describe("the server copy waits for a pause (AQU-2836)", () => {
+  it("a burst of changes goes to the server once, after the quiet time; this device saves each at once", async () => {
+    const before = server.writes
+    for (let i = 1; i <= 5; i += 1) {
+      recordStep(step(`Nudge ${i}`))
+      await wait(5)
+    }
+    await wait(50)
+    // Nothing sent yet: the person is still working.
+    expect(server.writes).toBe(before)
+
+    // A quiet moment later, one write carries all five steps.
+    await wait(HISTORY_PUSH_QUIET_MS + 100)
+    for (let i = 0; i < 100 && server.writes === before; i += 1) await wait(10)
+    expect(server.writes).toBe(before + 1)
+    expect(server.copyOf("p1", "asha")?.undo.map((r) => r.labelKey)).toEqual(["Nudge 1", "Nudge 2", "Nudge 3", "Nudge 4", "Nudge 5"])
+
+    // And this device's own copy had every step before any push: a reload finds them.
+    await openSameTabAgain()
+    expect(historyView().undoSteps.map((st) => st.labelKey)).toEqual(["Nudge 1", "Nudge 2", "Nudge 3", "Nudge 4", "Nudge 5"])
+  })
 })
 
 describe("the history follows the person (P13.2)", () => {

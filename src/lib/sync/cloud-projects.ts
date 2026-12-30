@@ -4,7 +4,9 @@
 // to the server when IDB misses — so pasting a project URL into a second
 // browser resolves instead of spinning "Loading..." forever.
 
+import { isLaneDelivers } from "@/lib/lanes/lane-delivers"
 import type { FileType, ProjectRecord } from "@/lib/parsers/types"
+import type { OrgFileLinkMeta } from "../../../shared/org-files"
 import type { PersistedTrackOverrides } from "@/lib/timeline/tracks"
 import { FRONTIER_API_URL } from "./sync-token"
 import { fetchProjectState, type ProjectStateResponse } from "./archive"
@@ -48,10 +50,15 @@ export interface CloudFileSummary {
   audioVttTimebase?: { fromFps?: string; toFps?: string; scale: number } | null
   /** The file's audio timing mode; absent ⇒ the project default applies. */
   timingMode?: "dubbing" | "audioFirst" | null
+  /** The file's own Delivers over its language's (question 276); absent ⇒ none. */
+  delivers?: "text" | "audio" | "text_and_audio" | null
+  /** The file's added references (file.references.set); absent ⇒ none. */
+  references?: string[] | null
   /** Per-track deltas keyed by track id; absent ⇒ the file draws the three
    *  default tracks. NEVER the full track list — consume only through
    *  mergeTrackOverrides. */
   trackOverrides?: PersistedTrackOverrides | null
+  orgFileLink?: OrgFileLinkMeta | null
 }
 
 export interface CloudProjectSummary {
@@ -179,17 +186,54 @@ export function projectsResultError(result: Exclude<ProjectsResult, { ok: true }
   return new UserError(result.status ?? 500, "", "project")
 }
 
+/** Default cap on {@link fetchAccessibleProjectsResult}'s total wait, in timeouts. */
+export const DIRECTORY_MAX_WAIT_FACTOR = 4
+
 /**
  * GET /api/v2/projects — returns a discriminated result so callers can
  * distinguish a successful-but-empty list from a backend failure.
  * Pass `orgId` to scope the list to a specific org (appends `?orgId=N`).
+ *
+ * `timeoutMs` aborts a request that gets no answer in time and reports it as
+ * `unreachable`, the same as a refused connection. Without it a stalled
+ * network (captive portal, Wi-Fi with no route) holds the request until the
+ * browser's own timeout, about a minute in WebKit. Its deadline covers only
+ * the wait for the response headers: once the server has answered, the
+ * network is up, and a large directory that is slow to download must not be
+ * reported as offline. The body read is still watched, though: every
+ * `timeoutMs` it asks `keepWaiting`, and aborts once that turns false — a
+ * link that drops mid-body would otherwise hold the request, and every retry
+ * that joins it, until the browser gives up. Without `keepWaiting` the body
+ * read is not bounded.
+ *
+ * The server can't send headers until it has built the directory, so a slow
+ * build also runs into `timeoutMs`. `keepWaiting` tells the two apart: when
+ * the timeout fires and it returns true (the server is known reachable), the
+ * request gets another `timeoutMs` instead of being aborted — up to
+ * `maxWaitMs` in all (default {@link DIRECTORY_MAX_WAIT_FACTOR} × `timeoutMs`),
+ * after which it is aborted whatever `keepWaiting` says. The probe that backs
+ * `keepWaiting` counts any HTTP answer as reachable (an edge error page, a
+ * captive portal), so without the cap a server that never answers would hold
+ * the request — and every retry that joins it — for good.
  */
 export async function fetchAccessibleProjectsResult(
   jwt: string,
   orgId?: number,
   apiUrl: string = FRONTIER_API_URL,
   minRole?: number,
+  { timeoutMs, keepWaiting, maxWaitMs }: { timeoutMs?: number; keepWaiting?: () => boolean; maxWaitMs?: number } = {},
 ): Promise<ProjectsResult> {
+  const controller = timeoutMs == null ? null : new AbortController()
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const deadline = timeoutMs == null ? 0 : Date.now() + (maxWaitMs ?? timeoutMs * DIRECTORY_MAX_WAIT_FACTOR)
+  const arm = (delay: number) => {
+    timer = setTimeout(() => {
+      const left = deadline - Date.now()
+      if (left > 0 && keepWaiting?.()) arm(Math.min(timeoutMs ?? 0, left))
+      else controller?.abort()
+    }, delay)
+  }
+  if (controller && timeoutMs != null) arm(timeoutMs)
   try {
     const params = new URLSearchParams()
     if (orgId != null) params.set("orgId", String(orgId))
@@ -199,16 +243,32 @@ export async function fetchAccessibleProjectsResult(
     const res = await fetch(url, {
       method: "GET",
       headers: { Authorization: `Bearer ${jwt}` },
+      signal: controller?.signal,
     })
+    if (timer != null) clearTimeout(timer)
+    timer = null
     if (!res.ok) {
       const reason = res.status === 401 ? "unauthenticated" : res.status === 403 ? "forbidden" : "error"
       return { ok: false, reason, status: res.status }
     }
+    // The server answered: no deadline on the body, but stop waiting on it
+    // once the server reads unreachable (the link dropped mid-download).
+    if (controller && timeoutMs != null && keepWaiting) {
+      const watch = () => {
+        timer = setTimeout(() => {
+          if (keepWaiting()) watch()
+          else controller.abort()
+        }, timeoutMs)
+      }
+      watch()
+    }
     const body = (await res.json()) as { projects?: CloudProjectSummary[] }
     return { ok: true, projects: body.projects ?? [] }
   } catch {
-    // Network error — server unreachable.
+    // Network error or timeout — server unreachable.
     return { ok: false, reason: "unreachable" }
+  } finally {
+    if (timer != null) clearTimeout(timer)
   }
 }
 
@@ -479,12 +539,17 @@ export function minimalProjectRecord(summary: CloudProjectSummary): ProjectRecor
       ...(f.coreMediaUrl ? { coreMediaUrl: f.coreMediaUrl } : {}),
       ...(f.audioVttTimebase ? { audioVttTimebase: f.audioVttTimebase } : {}),
       ...(f.timingMode === "dubbing" || f.timingMode === "audioFirst" ? { timingMode: f.timingMode } : {}),
+      ...(isLaneDelivers(f.delivers) ? { delivers: f.delivers } : {}),
+      ...(Array.isArray(f.references) && f.references.length > 0
+        ? { references: f.references.filter((id): id is string => typeof id === "string") }
+        : {}),
       // Shape-checked despite the declared type — this is raw JSON off the
       // wire. Entries pass through unread: mergeTrackOverrides is the only
       // validator, and narrowing here would drop a kind a newer client wrote.
       ...(f.trackOverrides && typeof f.trackOverrides === "object" && !Array.isArray(f.trackOverrides)
         ? { trackOverrides: f.trackOverrides }
         : {}),
+      ...(f.orgFileLink ? { orgFileLink: f.orgFileLink } : {}),
     })),
     members: [],
     syncRole: {

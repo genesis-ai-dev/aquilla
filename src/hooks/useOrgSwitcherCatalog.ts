@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
 import { listOrgsPage, type OrgSummary } from "@/lib/frontier/orgs"
+import { errorText } from "@/lib/errors/user-error"
 
 const PAGE_SIZE = 40
 
@@ -71,7 +72,7 @@ export function useOrgSwitcherCatalog(opts: {
         if (requestIdRef.current !== requestId) return
         setOrgs([])
         setNextCursor(null)
-        setError(e instanceof Error ? e.message : String(e))
+        setError(errorText(e))
       } finally {
         if (requestIdRef.current === requestId) setLoading(false)
       }
@@ -101,7 +102,7 @@ export function useOrgSwitcherCatalog(opts: {
         setNextCursor(page.nextCursor)
       } catch (e) {
         if (requestIdRef.current !== requestId) return
-        setError(e instanceof Error ? e.message : String(e))
+        setError(errorText(e))
       } finally {
         if (requestIdRef.current === requestId) {
           loadingMoreRef.current = false

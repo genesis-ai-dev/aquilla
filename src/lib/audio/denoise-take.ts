@@ -7,6 +7,7 @@
 // inject + bus poke) so the cleaned take surfaces immediately, even if the WS is
 // momentarily down.
 
+import type { GainPoint } from "@/lib/audio/volume-line"
 import type { FrontierSession } from "@/lib/frontier/types"
 import {
   buildDenoisedAudioId,
@@ -23,7 +24,9 @@ import { emitCellAudioAttach, emitCellAudioGain, emitCellAudioPlace, emitCellAud
 import type { VersionChanges } from "@/lib/sync/outbox-types"
 import { recordTakeAdded } from "@/lib/history/take-steps"
 import type { AudioAttachmentOut } from "@/lib/sync/cell-audio-read-types"
+import { isCardTake } from "@/lib/sync/piece-order"
 import { newPieceAudioId } from "./cut-take"
+import { assertTakeOrderKnown } from "./take-parts"
 import {
   injectOptimisticAudioAttachment,
   injectOptimisticAudioTrim,
@@ -74,6 +77,9 @@ export interface DenoiseTakeArgs {
     gainDb?: number | null
     fadeInMs?: number | null
     fadeOutMs?: number | null
+    /** AQU-2668: its volume line. Cleaning keeps the length, so the line
+     *  carries over on the same clock, as the trim does. */
+    gainPoints?: GainPoint[] | null
     /** AQU-2494 (review, Nov 9): the voice an AI take was made with — on an
      *  added track its only mark — so the cleaned take is still marked AI. */
     voiceId?: string | null
@@ -165,7 +171,7 @@ async function measureCleaned(
         author: where.author,
       })
       // Shown on the page at once, not only once the outbox has flushed.
-      injectOptimisticAudioTrim(where.fileId, where.cellId, { ...t.out, ...reading }, ev)
+      injectOptimisticAudioTrim(where.fileId, where.cellId, { ...t.out, ...reading }, ev, ["loudnessLufs", "truePeakDb", "loudnessFromMs", "loudnessToMs"])
       await ev
     }
     notifyAudioAttachmentsChanged(where.fileId)
@@ -213,10 +219,11 @@ export async function denoiseTake(args: DenoiseTakeArgs): Promise<DenoiseTakeRes
         ...lane, author,
       })
     }
-    if (src && (src.gainDb != null || src.fadeInMs != null || src.fadeOutMs != null)) {
+    if (src && (src.gainDb != null || src.fadeInMs != null || src.fadeOutMs != null || src.gainPoints?.length)) {
       await emitCellAudioGain({
         projectId, fileId, cellId, audioId: fullAudioId,
         gainDb: src.gainDb ?? null, fadeInMs: src.fadeInMs ?? null, fadeOutMs: src.fadeOutMs ?? null,
+        ...(src.gainPoints?.length ? { gainPoints: src.gainPoints } : {}),
         ...lane, author,
       })
     }
@@ -246,6 +253,7 @@ export async function denoiseTake(args: DenoiseTakeArgs): Promise<DenoiseTakeRes
     ...(src?.gainDb != null ? { gainDb: src.gainDb } : {}),
     ...(src?.fadeInMs != null ? { fadeInMs: src.fadeInMs } : {}),
     ...(src?.fadeOutMs != null ? { fadeOutMs: src.fadeOutMs } : {}),
+    ...(src?.gainPoints?.length ? { gainPoints: src.gainPoints } : {}),
     ...(src?.evenTargetLufs != null ? { evenTargetLufs: src.evenTargetLufs } : {}),
   }
   injectOptimisticAudioAttachment(fileId, cellId, cleanedOut, attachEventId)
@@ -264,7 +272,7 @@ export interface DenoiseSplitTakeArgs {
   projectId: string
   fileId: string
   cellId: string
-  /** The split take's live pieces, in clip order. They share one recording. */
+  /** The take's live pieces, in the order they play. */
   pieces: readonly AudioAttachmentOut[]
   author: string
   session: FrontierSession | null
@@ -279,7 +287,8 @@ export interface DenoiseSplitTakeArgs {
 
 /**
  * AQU-1767 (Sam, 2026-10-14): "Remove noise" on a SPLIT take — clean it and
- * keep the cuts. The recording all its pieces share is cleaned once, and the
+ * keep the cuts. The recording its pieces share is cleaned once (AQU-2266: each
+ * recording, when they are several: a LangQuest version's cards), and the
  * cleaned take is made of the same pieces: each keeps its window, its name and
  * where it sits on the timeline, on the take's own track. The first is the
  * cleaned take itself (a dn- id, so it reads as cleaned); every other piece is
@@ -291,19 +300,33 @@ export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<Deno
   const { projectId, fileId, cellId, pieces, author, targetLang } = args
   const [first] = pieces
   if (!first) throw new Error("Nothing to clean")
-  const { blob, durationMs, result, fullAudioId, dropUpload } = await cleanAndUpload({
-    projectId, fileId, cellId, sourceUrl: first.url, session: args.session,
-  })
+  assertTakeOrderKnown(pieces)
+  const cards = isCardTake(pieces.map((p) => [p.audioId, p] as const))
+  // One at a time: a decoded recording is large.
+  const cleaned = new Map<string, Awaited<ReturnType<typeof cleanAndUpload>>>()
+  try {
+    for (const { url } of pieces) {
+      if (!cleaned.has(url)) cleaned.set(url, await cleanAndUpload({ projectId, fileId, cellId, sourceUrl: url, session: args.session }))
+    }
+  } catch (err) {
+    for (const c of cleaned.values()) c.dropUpload()
+    throw err
+  }
   const lane = targetLang ? { targetLang } : {}
+  const rootClip = cleaned.get(first.url)!
   const born = pieces.map((piece, i) => ({
     piece,
-    audioId: i === 0 ? fullAudioId : newPieceAudioId(cellId, fullAudioId),
+    clip: cleaned.get(piece.url)!,
+    audioId: i === 0 ? rootClip.fullAudioId : newPieceAudioId(cellId, rootClip.fullAudioId, cards ? i : null),
   }))
   const rootId = born[0].audioId
   const outs = new Map<string, AudioAttachmentOut>()
-  let attached = 0
+  const attached = new Set<string>()
+  let clientTs = 0
   try {
-    for (const { piece, audioId } of born) {
+    for (const { piece, clip: { blob, durationMs, result }, audioId } of born) {
+      // No two pieces at the same moment: the read lists them by it.
+      clientTs = Math.max(Date.now(), clientTs + 1)
       const eventId = await emitCellAudioAttach({
         projectId, fileId, cellId, audioId,
         url: result.url,
@@ -320,8 +343,9 @@ export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<Deno
         ...(args.versionChanges ? { versionChanges: args.versionChanges } : {}),
         ...lane,
         author,
+        clientTs,
       })
-      attached += 1
+      attached.add(result.url)
       // AQU-2494 (review, Nov 9): each cleaned piece keeps its own piece's
       // volume and fades, as a cleaned whole take keeps the take's. They came
       // back at the recorded volume with no fades.
@@ -366,14 +390,18 @@ export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<Deno
       injectOptimisticAudioAttachment(fileId, cellId, out, placeP ?? eventId)
     }
   } catch (emitErr) {
-    // Nothing of the cleaned take reached the outbox: drop the upload. Once a
-    // piece has, the clip is in use and stays.
-    if (attached === 0) dropUpload()
+    // A cleaned recording no piece reached the outbox with is dropped. Once a
+    // piece has, it is in use and stays.
+    for (const c of cleaned.values()) if (!attached.has(c.result.url)) c.dropUpload()
     throw emitErr
   }
   notifyAudioAttachmentsChanged(fileId)
-  void measureCleaned(blob, { projectId, fileId, cellId, author, ...(targetLang ? { targetLang } : {}) },
-    born.filter(({ audioId }) => outs.has(audioId)).map(({ piece, audioId }) => ({ audioId, trimStartMs: piece.trimStartMs, trimEndMs: piece.trimEndMs, out: outs.get(audioId)! })))
+  void (async () => {
+    for (const c of cleaned.values()) {
+      await measureCleaned(c.blob, { projectId, fileId, cellId, author, ...(targetLang ? { targetLang } : {}) },
+        born.filter((b) => b.clip === c && outs.has(b.audioId)).map(({ piece, audioId }) => ({ audioId, trimStartMs: piece.trimStartMs, trimEndMs: piece.trimEndMs, out: outs.get(audioId)! })))
+    }
+  })()
   if (args.history) {
     recordTakeAdded(
       "denoise",
@@ -387,5 +415,5 @@ export async function denoiseSplitTake(args: DenoiseSplitTakeArgs): Promise<Deno
       { fileId },
     )
   }
-  return { audioId: rootId, url: result.url, durationMs }
+  return { audioId: rootId, url: rootClip.result.url, durationMs: rootClip.durationMs }
 }

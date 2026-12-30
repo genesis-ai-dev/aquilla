@@ -21,7 +21,7 @@ import {
 import { scopePathKey } from "@/lib/access/scope-path"
 import { accessPersonPath } from "@/lib/navigation/org-paths"
 import { formatRelativeTime } from "@/lib/time/relative"
-import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
+import { useI18n, useT, type TFunction } from "@/lib/i18n/I18nProvider"
 import { cn } from "@/lib/utils"
 
 const FILTER_LABEL = {
@@ -161,7 +161,7 @@ function PersonRow({
   account?: RescuableAccount
   onRescue?: (person: OrgAccessPerson) => void
 }) {
-  const t = useT()
+  const { t, locale } = useI18n()
   const level = highestRoleLevel(person)
   const granted = grantedAtPlaces(person)
   const href = orgId != null && !person.pendingInvite ? accessPersonPath(orgId, person.userId) : null
@@ -234,7 +234,7 @@ function PersonRow({
       </TableCell>
       <TableCell data-testid="people-reaches">{formatReach(t, personReach(person, placeCounts))}</TableCell>
       <TableCell data-testid="people-last-active" className="whitespace-nowrap text-muted-foreground">
-        {formatRelativeTime(person.lastActiveAt) ?? t("org.access.people.noActivity")}
+        {formatRelativeTime(person.lastActiveAt, locale, t) ?? t("org.access.people.noActivity")}
       </TableCell>
     </TableRow>
   )

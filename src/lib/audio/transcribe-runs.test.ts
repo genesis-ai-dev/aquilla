@@ -132,6 +132,19 @@ describe("with Web Locks", () => {
     expect(await claimStoredTranscribeRun("run-1")).toBeNull()
   })
 
+  it("AQU-2837: a page holding the lock never stamps its run on a timer", async () => {
+    __setTranscribeRunEnvForTests({ locks: fakeLocks([]) })
+    const run = start()
+    const setItem = vi.spyOn(localStorage, "setItem")
+    try {
+      await vi.advanceTimersByTimeAsync(HEARTBEAT_MS * 4)
+      expect(setItem).not.toHaveBeenCalled()
+    } finally {
+      setItem.mockRestore()
+    }
+    run.end()
+  })
+
   it("a run whose lock nobody holds was stopped, however fresh its stamp", async () => {
     start()
     vi.clearAllTimers()
@@ -169,6 +182,37 @@ describe("a line's words run", () => {
     const [stored] = __storedTranscribeRuns()
     expect(stored!.doneIds).toEqual(["w0"])
     expect(stored!.line!.words).toEqual({ w0: { words: [{ text: "In", start: 0.2, end: 0.4 }], text: "In" } })
+  })
+
+  it("AQU-2837: keeps its words under a key of their own, written only when words land", async () => {
+    const run = startLine()
+    run.row("w0", { kind: "done", lineWords: { words: [{ text: "In", start: 0.2, end: 0.4 }], text: "In" } })
+    const list = localStorage.getItem("aquilla.transcribeRuns.v1")!
+    expect(list).not.toContain("\"In\"")
+    expect(JSON.parse(localStorage.getItem("aquilla.transcribeRuns.v1.words.words-1")!)).toEqual({ w0: { words: [{ text: "In", start: 0.2, end: 0.4 }], text: "In" } })
+    // A window that failed changes the list, never the words.
+    const setItem = vi.spyOn(localStorage, "setItem")
+    try {
+      run.row("w1", { kind: "failed", message: "busy" })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(setItem.mock.calls.map(([key]) => key)).toEqual(["aquilla.transcribeRuns.v1"])
+    } finally {
+      setItem.mockRestore()
+    }
+    run.end()
+    expect(localStorage.getItem("aquilla.transcribeRuns.v1.words.words-1")).toBeNull()
+  })
+
+  it("AQU-2837: a run kept with its words inline (before) still has them, and they move to their own key", () => {
+    localStorage.setItem("aquilla.transcribeRuns.v1", JSON.stringify([{
+      id: "old-1", projectId: "p1", fileId: "f1", fileName: "x", kind: "lineWords", cellIds: ["w0"], doneIds: ["w0"], failed: [],
+      force: false, startedAt: clock, beatAt: clock, tab: "page-9", parked: true,
+      line: { cellId: "c1", audioId: "a1", url: "u", lo: 0, hi: 60_000, windows: [{ lo: 0, hi: 60_000 }], words: { w0: { words: [], text: "Old words" } }, purpose: "import" },
+    }]))
+    expect(findLineWordsRun({ ...match, hi: 60_000 })?.line?.words.w0?.text).toBe("Old words")
+    start("run-2").end()
+    expect(localStorage.getItem("aquilla.transcribeRuns.v1")).not.toContain("Old words")
+    expect(findLineWordsRun({ ...match, hi: 60_000 })?.line?.words.w0?.text).toBe("Old words")
   })
 
   it("parked, it keeps what it has at once, and is never carried on by itself", async () => {
@@ -232,11 +276,17 @@ describe("when storage is full", () => {
     clock += 60_000
     parked("newer")
     clock += 60_000
-    // Room for what is there now, and not for one run more.
-    const room = JSON.stringify(__storedTranscribeRuns()).length + 50
+    // Room for what is there now, and not for one run more (the whole
+    // store counts: AQU-2837 keeps each run's words under their own key).
+    const used = () => {
+      let n = 0
+      for (let i = 0; i < localStorage.length; i++) n += localStorage.getItem(localStorage.key(i)!)!.length
+      return n
+    }
+    const room = used() + 50
     const real = localStorage.setItem.bind(localStorage)
     const setItem = vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
-      if (value.length > room) throw new DOMException("full", "QuotaExceededError")
+      if (used() - (localStorage.getItem(key)?.length ?? 0) + value.length > room) throw new DOMException("full", "QuotaExceededError")
       real(key, value)
     })
     try {

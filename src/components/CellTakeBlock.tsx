@@ -53,6 +53,7 @@ import { isGeneratedTake } from "@/lib/audio/track-audio"
 import { saveTranscript } from "@/lib/transcript-cleanup/save"
 import { tokenizeWords } from "@/lib/audio/timings"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { useFormat } from "@/lib/i18n/format"
 import { fmtShortCalendarDate } from "@/lib/format-date"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 import type { CellData } from "@/hooks/useCells"
@@ -60,10 +61,11 @@ import type { ProjectRecord } from "@/lib/parsers/types"
 import type { CodexCell, WordTiming } from "@/lib/codex-editor/types"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { AudioValidationControl } from "./cell/AudioValidationControl"
+import { namedCellRef } from "@/lib/cell-named-ref"
 import { PiecesApproved } from "./audio/PiecesApproved"
 import { useAudioValidation } from "@/hooks/useAudioValidation"
 import { hasOwnRecordingLeft, removeTake, removeWholeTake, renameTake, renameWholeTake } from "@/lib/audio/take-actions"
-import { splitTakeName } from "@/lib/audio/take-groups"
+import { splitTakeName, takeDisplayName } from "@/lib/audio/take-groups"
 import { pieceGroupOf, type AudioAttachmentOut } from "@/lib/sync/cell-audio-read-types"
 import { TakesStrip, nextTakeLabel } from "@/components/AudioRecorder/TakesStrip"
 import { attachmentOutFrom } from "@/lib/audio/cut-take"
@@ -110,8 +112,9 @@ export interface CellTakeBlockProps {
   /** A line above the take saying where it lives. Only a heard line's take
    *  needs one — the row's own audio is self-evident. */
   header?: React.ReactNode
-  /** Generated voice: no transcribe, no denoise, no correcting — it is not a
-   *  performance anybody recorded. */
+  /** Generated voice: no transcribe and no correcting — it is not a
+   *  performance anybody recorded. Its noise can be removed, as in the
+   *  Station: the cleaned take keeps its voice, place and level. */
   readOnlyTranscript?: boolean
   /**
    * Play this recording on the row's existing player. The cell highlight reads
@@ -157,6 +160,10 @@ export interface CellTakeBlockProps {
    * Offered on a person's take only. Absent hides it.
    */
   onTrainFromTake?: () => void
+  /** The line's name as its row reads it ("GEN 1:1", "row 4"): what a
+   *  screen reader hears on the approve check, for a holder with no name of
+   *  its own. */
+  cellRef?: string
 }
 
 type BadgeProps = React.ComponentProps<typeof CellTranscribeBadge>
@@ -221,14 +228,17 @@ function CellTakeBlockView({
   pieces,
   takesHistory,
   onTrainFromTake,
+  cellRef,
 }: CellTakeBlockProps & { controller: UseCellAudioResult }) {
   const { t, locale } = useI18n()
+  const format = useFormat()
   const transcriptPreviewRef = useRef<HTMLDivElement | null>(null)
   // AQU-2327: the Station's way in from here shows while the Station exists.
   const stationHere = useStationAvailable() && STATION_PICKS.wayIn.recordingTabButton
 
   const selectedAudioId = audioId ?? owner.selectedAudioId ?? undefined
   const attachment = selectedAudioId ? owner.attachments?.[selectedAudioId] : undefined
+  const lineRefFor = namedCellRef(owner) ?? cellRef ?? owner.id
   // AQU-490. This block shows ONE take, so the control gets one — but built
   // through the same adapter the gutter uses, so the project's role floor,
   // allowlist and self-validation rule all apply identically here.
@@ -260,11 +270,12 @@ function CellTakeBlockView({
   // TakeWaveform applies it to the player; this block used to play the whole
   // file (an untrimmed take, and on a source section the entire reading).
   const piecesWindow = useMemo(() => (split ? piecesWindowSec(split) : null), [split])
-  // A cleaned split take's original, for Revert to paint at once.
-  const originalId = split?.[0]?.referenceAudioId ?? null
+  // A cleaned take's original, for Revert to paint at once.
+  const originalId = (split ? split[0].referenceAudioId : attachment?.referenceAudioId) ?? null
   const originalAtt = originalId ? owner.attachments?.[originalId] : undefined
-  const originalTake = originalId && originalAtt && split
-    ? attachmentOutFrom(originalId, originalAtt, originalAtt.slot ?? split[0].slot)
+  const originalTake = originalId && originalAtt
+    ? attachmentOutFrom(originalId, originalAtt, originalAtt.slot ?? split?.[0].slot ?? attachment?.slot
+      ?? (isGeneratedTake(owner, selectedAudioId, attachment) ? GENERATED_VOICE_SLOT : "recording"))
     : null
   const kept: KeptWindow = piecesWindow
     ? { start: piecesWindow.start, end: piecesWindow.end, kind: "trim" }
@@ -450,7 +461,7 @@ function CellTakeBlockView({
     // Against the name as SHOWN: an unnamed take shows "Take", and saving
     // that unchanged would turn the placeholder into a real name. A split
     // take is shown, and renamed, by its own name (AQU-1767, Sam 2026-10-15).
-    const shownName = shownLabel ?? t("audio.takesStrip.takeFallback")
+    const shownName = takeDisplayName(shownLabel, t) ?? t("audio.takesStrip.takeFallback")
     if (!selectedAudioId || !label || label === shownName) return
     setRenamed({ audioId: selectedAudioId, from: takeName, to: label })
     // Worked out before the try: a conditional inside one makes the React
@@ -501,7 +512,7 @@ function CellTakeBlockView({
   const showTranscript = Boolean(timings && timings.length > 0) && (isSection || verdict.kind !== "match")
   const label = isSection
     ? t("editor.recordingTab.sourceSection")
-    : shownLabel ?? t("audio.takesStrip.takeFallback")
+    : takeDisplayName(shownLabel, t) ?? t("audio.takesStrip.takeFallback")
   // The length that PLAYS (AQU-1217: a trimmed take shows its trimmed
   // length) — the head said the whole file's while the timer under it said
   // the kept part's.
@@ -581,7 +592,7 @@ function CellTakeBlockView({
         {!isGenerated && provenance?.drifted && !(showVerdict && verdict.kind === "match") && (
           <NoteOnClick
             note={t("audio.takesStrip.textDriftTooltip", {
-              date: new Date(provenance.recordedAt).toLocaleDateString(),
+              date: format.date(provenance.recordedAt),
               text: provenance.textAtRecording ?? "",
             })}
           >
@@ -645,7 +656,9 @@ function CellTakeBlockView({
         {validationTakes.length > 0 && (
           <span data-testid="cell-take-validation" className="flex items-center">
             <AudioValidationControl
-              cellRef={owner.context?.trim() || owner.id}
+              // The line's name, never its internal id (what a screen
+              // reader hears): the holder's own reference, else the row's.
+              cellRef={lineRefFor}
               takes={validationTakes}
               currentUsername={username}
               validationRequirement={audioValidation.validationRequirement}
@@ -688,7 +701,7 @@ function CellTakeBlockView({
               </Button>
             </AppTooltip>
           )}
-          {!readOnlyTranscript && !isSection && selectedAudioId && attachment && (
+          {!isSection && selectedAudioId && attachment && (
             <DenoiseButton
               projectId={project.id}
               fileId={owner.fileId}
@@ -699,7 +712,9 @@ function CellTakeBlockView({
               pieces={split ?? undefined}
               originalTake={originalTake}
               selectedUrl={attachment.url}
-              source={attachment}
+              // An AI voice whose slot isn't written down plays from the
+              // generated slot; the cleaned take must land in that one.
+              source={attachment.slot || !isGenerated ? attachment : { ...attachment, slot: GENERATED_VOICE_SLOT }}
               referenceAudioId={attachment.referenceAudioId ?? null}
               originalUrl={
                 attachment.referenceAudioId
@@ -814,6 +829,7 @@ function CellTakeBlockView({
         // choosing stays with the whole take.
         <TakesStrip
           variant="pieces"
+          cellRef={lineRefFor}
           projectId={project.id}
           project={project}
           fileId={owner.fileId}

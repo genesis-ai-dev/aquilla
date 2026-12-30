@@ -228,19 +228,20 @@ describe("redeemAccessLink (AQU-626)", () => {
 // English regardless of the active UI locale, unlike login() (above), which
 // has always thrown its own fixed messages. These assert the raw server body
 // text no longer wins.
-describe("register — AQU-820 (server detail composed into a translated frame)", () => {
+describe("register — server reasons are never shown (AQU-820, AQU-3025)", () => {
   beforeEach(() => { vi.restoreAllMocks(); });
 
-  it("weaves a validation/conflict detail into our own sentence, not verbatim", async () => {
+  it.each([
+    [429, undefined, "Too many requests — please wait a moment and try again."],
+    [503, undefined, "Couldn't create your account. Please try again."],
+    [403, "dev_access_restricted", "Access to dev is restricted. Ask the Aquilla team to add you to the dev access list."],
+  ])("words a %i (%s) itself and keeps the server's English on `cause`", async (status, code, message) => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ error: "username already taken" }), { status: 409 })
+      new Response(JSON.stringify({ detail: "Raw server English", code }), { status })
     );
     await expect(
       register({ username: "bob", email: "bob@example.com", password: "pw123456" }),
-    ).rejects.toMatchObject({
-      status: 409,
-      message: "Couldn't create your account: username already taken",
-    });
+    ).rejects.toMatchObject({ status, message, cause: "Raw server English" });
   });
 
   it("falls back to a fully generic translated message when the server gives no detail", async () => {
@@ -489,7 +490,7 @@ describe("bounded password recovery", () => {
       await vi.advanceTimersByTimeAsync(15_000);
       expect(await result).toMatchObject({status:0});
       fetcher.mockResolvedValueOnce(new Response("{}",{status:200}));
-      await expect(action()).resolves.toBeUndefined();
+      await expect(action()).resolves.toEqual(_name === "verify" ? { setup: false } : undefined);
     } finally { vi.useRealTimers(); fetcher.mockRestore(); }
   });
 });

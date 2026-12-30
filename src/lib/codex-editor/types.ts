@@ -1,6 +1,8 @@
 // Mirrored from /Users/ryderwishart/frontierrnd/codex-editor/types/index.d.ts
 // Kept minimal to what Phase 1 parses.
 
+import type { GainPoint } from "@/lib/audio/volume-line";
+
 export type CodexCellKind = 1 | 2;
 
 export const CodexCellTypes = {
@@ -111,10 +113,16 @@ export interface CodexCellAttachment {
    * timing reads `targetOffsetMs` as it always has (every take before AQU-2267).
    */
   recordingsOffsetMs?: number | null;
+  /** AQU-2266: a LangQuest card's place in its version (piece-order.ts). */
+  cardTs?: number;
   /** AQU-2327: the clip's volume (dB) and fades (ms) — how it plays, never the recording. */
   gainDb?: number | null;
   fadeInMs?: number | null;
   fadeOutMs?: number | null;
+  /** AQU-2668: the clip's volume LINE (lib/audio/volume-line.ts), points on
+   *  its recording's clock; absent = flat at `gainDb`. With a line, `gainDb`
+   *  is its average, which only older copies and weak hardware play. */
+  gainPoints?: GainPoint[] | null;
   /** AQU-2664: the recording's measured loudness (LUFS) and true peak (dBTP),
    *  once (cell.audio.measure); absent = not measured yet. */
   loudnessLufs?: number | null;
@@ -178,19 +186,6 @@ export interface CodexCellAttachment {
    *  rename). Carried so the Recording tab can head an added-track take with
    *  its own name rather than its track id. */
   label?: string | null;
-  /**
-   * AQU-965: this take was withdrawn from the export in flight, for want of
-   * validation. Set only on the COPIES an export's scoping step makes
-   * (`scopeAudioCellsForExport`) and never on a stored attachment or on
-   * anything a read path produces, so no surface outside an export in progress
-   * ever sees it.
-   *
-   * It marks rather than removes because what withdrawing means differs per
-   * deliverable — missing from the per-line zip, silence in place in a mixed
-   * or chapter track — and the url, `durationMs` and trim window have to
-   * survive for the chapter stitch to size the gap it writes.
-   */
-  silencedForExport?: true;
 }
 
 // Per-word timing for karaoke / forced-alignment / ASR output. Character
@@ -202,6 +197,10 @@ export interface WordTiming {
   t1: number;
   start: number; // inclusive char offset in cell plain text
   end: number;   // exclusive char offset
+  /** AQU-2266: which recording `t0`/`t1` are on, when the take is several (a
+   *  LangQuest version's cards): `clipTag` of its url. Absent: the clip the
+   *  words are stored on. */
+  clip?: string;
 }
 
 export interface CodexCellMetadata {

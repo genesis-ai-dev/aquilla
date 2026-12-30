@@ -8,16 +8,24 @@ import {
   getQueueState,
   onQueueRanOut,
   pauseQueue,
+  resumeQueue,
+  setQueueStopsAtDivisions,
   setQueueTimingMode,
   startQueue,
   stopQueue,
   type PlayContext,
 } from "./play-queue"
 import type { CellData } from "@/hooks/useCells"
+import { OnQueueClock, withQueueAudioContext } from "./__fixtures__/queue-audio-context"
+
+// AQU-2501 (review, Nov 9), finding 9: with an audio context, as in the app.
+withQueueAudioContext()
 
 const CLIP = "http://audio.test/imported.mp3" // direct URL → no token/network path
 
 class FakeAudio {
+  /** AQU-2501 (stage 3): it plays on the stand-in's audio clock (the fixture). */
+  readonly onClock = new OnQueueClock()
   static instances: FakeAudio[] = []
   /** Readiness gate tests: sources matching this predicate construct UNREADY
    *  (readyState 0, no metadata, play() held) until `makeReady()` is called —
@@ -73,6 +81,7 @@ class FakeAudio {
       await new Promise<void>((res) => this.pendingPlays.push(res))
     }
     this.paused = false
+    this.onClock.played(this._t)
     this.onplay?.()
   }
   pause(): void {
@@ -103,6 +112,7 @@ class FakeAudio {
   /** Drive a timeupdate tick, the way a real element would ~4×/second.
    *  Writes the backing field directly — playback progress is not a seek. */
   tick(t: number): void {
+    this.onClock.ticked(t, !this.paused)
     this._t = t
     this.ontimeupdate?.()
   }
@@ -157,8 +167,12 @@ const ctxFor = (cells: CellData[]): PlayContext => ({
   session: { jwt: "t", username: "dev", createdAt: "" } as PlayContext["session"],
 })
 
-const sourceEl = (): FakeAudio | undefined =>
-  [...FakeAudio.instances].reverse().find((a) => a.src === CLIP)
+/** The original's player that is playing — (AQU-2501, stage 3 review) the
+ *  original has two, made together — else the first. */
+const sourceEl = (): FakeAudio | undefined => {
+  const all = FakeAudio.instances.filter((a) => a.src === CLIP)
+  return all.find((a) => !a.paused) ?? all[0]
+}
 const takeEl = (id: string): FakeAudio | undefined =>
   [...FakeAudio.instances].reverse().find((a) => a.src.includes(`/${id}.webm`))
 
@@ -174,6 +188,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  setQueueStopsAtDivisions(null)
   unsubscribe()
   stopQueue()
   setQueueTimingMode("dubbing")
@@ -217,5 +232,51 @@ describe("a run that plays to the end of its lines", () => {
     stopQueue()
     await settle()
     expect(ranOut).toEqual([])
+  })
+})
+
+// AQU-2503 (fourth review, finding 10): when a paused run's lines all go, Play
+// all carries the pause into the next chapter — the run starts there paused
+// on its first line, and Space (resume) carries on from it.
+describe("a run opened paused on its first line (Play all carrying a pause on)", () => {
+  it.each([["follows the source", "dubbing"], ["follows the recordings", "audioFirst"]] as const)("%s: paused on the first line, nothing sounding; resumed, it plays that line", async (_name, mode) => {
+    setQueueTimingMode(mode)
+    startQueue(ctxFor([bookVerse("a"), bookVerse("b")]), 0, false, false)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "a" })
+    expect(FakeAudio.instances.filter((el) => !el.paused)).toHaveLength(0)
+    await resumeQueue()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a" })
+  })
+})
+
+// Review of the Dec 8 pass: with "Play through" off, the queue itself stops a
+// run at its chapter's scheduled end, never starting the next chapter's line,
+// and waits paused on it; Play goes on from there.
+describe("Play through off: the run stops at its chapter's end, in the player", () => {
+  const chapterOf = (id: string) => (id === "v1" ? "ch1" : "ch2")
+  it("waits paused at the next chapter's first line, nothing of it started", async () => {
+    setQueueTimingMode("audioFirst")
+    setQueueStopsAtDivisions(chapterOf)
+    startQueue(ctxFor([verse("v1", 0, 4), verse("v2", 4, 8)]), 0)
+    await settle()
+    sourceEl()!.tick(4)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "v2" })
+    expect(FakeAudio.instances.filter((el) => !el.paused)).toHaveLength(0)
+    expect(ranOut).toEqual([])
+    await resumeQueue()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
+  })
+
+  it("plays on into the next chapter with the switch on (no divisions handed over)", async () => {
+    setQueueTimingMode("audioFirst")
+    startQueue(ctxFor([verse("v1", 0, 4), verse("v2", 4, 8)]), 0)
+    await settle()
+    sourceEl()!.tick(4)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
   })
 })

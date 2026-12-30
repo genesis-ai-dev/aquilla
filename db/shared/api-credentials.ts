@@ -99,6 +99,13 @@ export interface ApiCredentialContext {
    * none` setting overrides it back off (external/pii.ts).
    */
   pii?: boolean
+  /**
+   * Opt-IN autonomous project creation (migration 0230): may this org-scoped
+   * `act` write credential commit `CreateProject` inside `orgId` without
+   * per-project human approval? OPTIONAL, and absent means NO — safe default.
+   * Only an org OWNER may mint a token with it on.
+   */
+  canCreateProjects?: boolean
 }
 
 /** Product of minting a token: the plaintext (shown once) + what to persist. */
@@ -214,6 +221,7 @@ interface CredentialRow {
   last_used_at: string | null
   username: string
   pii: boolean | null
+  can_create_projects: boolean | null
   support_access: boolean | null
   /** True when `support_access_until` is still in the future (computed in SQL
    *  so the window is judged by the database's clock, not the Worker's). */
@@ -226,7 +234,8 @@ const CREDENTIAL_SELECT = `SELECT ac.id AS id, ac.user_id AS user_id, ac.mode AS
               ac.org_id AS org_id, ac.project_id AS project_id,
               ac.expires_at AS expires_at, ac.revoked_at AS revoked_at,
               ac.last_used_at AS last_used_at, u.username AS username,
-              ac.pii AS pii, ac.support_access AS support_access,
+              ac.pii AS pii, ac.can_create_projects AS can_create_projects,
+              ac.support_access AS support_access,
               (ac.support_access_until IS NOT NULL
                  AND ac.support_access_until > now()) AS support_window_open,
               CASE WHEN ac.org_ids IS NULL THEN NULL ELSE COALESCE((
@@ -292,7 +301,23 @@ export async function validateApiCredential(
     .bind(tokenHash)
     .first<CredentialRow>()
 
-  if (!row || !credentialRowUsable(row, expectedResource)) return fail()
+  if (!row || row.revoked_at || !credentialAudienceMatches(row, expectedResource)) return fail()
+  if (credentialExpired(row)) {
+    // An actual presentation of the expired secret can reopen a dismissed
+    // notice. A polling integration must not keep interrupting the owner.
+    try {
+      await db.prepare(`
+        UPDATE api_credentials SET expiry_failed_at = now(), expiry_dismissed_at = NULL
+        WHERE id = ? AND revoked_at IS NULL AND expires_at <= now()
+          AND expiry_dismissed_at IS NOT NULL
+          AND (expiry_failed_at IS NULL OR expiry_failed_at <= now() - interval '24 hours')
+      `).bind(row.id).run()
+    } catch {
+      // A notification failure must never change the authentication result.
+      console.warn("[api-credentials] Could not reopen expiry notice")
+    }
+    return fail()
+  }
 
   // Throttled last-used bump: only when the row hasn't been touched in 5min.
   // Single set-based UPDATE — no read-modify-write. Fire-and-forget: a failed
@@ -317,10 +342,15 @@ export async function validateApiCredential(
 
 /** Revoked, expired or wrong-audience rows never authenticate. */
 function credentialRowUsable(row: CredentialRow, expectedResource: string | undefined): boolean {
-  if (row.revoked_at) return false
-  if (row.oauth_resource != null && !oauthResourceAccepted(row.oauth_resource, expectedResource)) return false
-  if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) return false
-  return true
+  return !row.revoked_at && credentialAudienceMatches(row, expectedResource) && !credentialExpired(row)
+}
+
+function credentialAudienceMatches(row: CredentialRow, expectedResource: string | undefined): boolean {
+  return row.oauth_resource == null || oauthResourceAccepted(row.oauth_resource, expectedResource)
+}
+
+function credentialExpired(row: CredentialRow): boolean {
+  return row.expires_at != null && new Date(row.expires_at).getTime() <= Date.now()
 }
 
 async function credentialContext(db: AquillaDb, row: CredentialRow): Promise<ApiCredentialContext> {
@@ -348,6 +378,8 @@ async function credentialContext(db: AquillaDb, row: CredentialRow): Promise<Api
     projectId: row.project_id,
     // Only an explicit true opts in — a NULL (pre-0091 row) stays scrubbed.
     pii: row.pii === true,
+    // Only an explicit true opts in — a NULL/false keeps CreateProject ask-mode.
+    ...(row.can_create_projects === true ? { canCreateProjects: true } : {}),
     // Only an explicit true opts in, exactly like `pii` above.
     ...(supportAccess ? { supportAccess: true } : {}),
   }

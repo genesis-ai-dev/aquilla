@@ -10,6 +10,9 @@ design and audit material.
 - [Deployment environments](DEPLOYMENT-ENVIRONMENTS.md) — canonical branch,
   Wrangler profile, hostname, Worker, Neon branch, R2 bucket, and deploy-command
   mapping.
+- [Release download bytes](RELEASE-DOWNLOAD-BYTES.md) — what a release makes a
+  returning browser fetch again, how it is measured (exact byte comparison vs.
+  labelled estimate), the metadata-only gate, and the measurements so far.
 - [System specification](SPEC.md) — current product and system boundaries.
 - [Sync architecture](SYNC.md) — current event, projection, realtime, and blob
   ownership.
@@ -21,6 +24,9 @@ design and audit material.
   a developer a PII-scrubbed copy of one project without Neon or R2 access
   (`seed:extract:dev` → bundle → `seed:load --local`).
 - [E2E](../e2e/README.md) — local integration and smoke-test environment.
+- [Tutorial videos](TUTORIAL-VIDEOS.md) — the short how-to videos for the help
+  site: how they are filmed, when one is published again, and the `videos.json`
+  the help site reads (`pnpm tutorials`).
 - Postgres row-level security — the policies themselves are the documentation:
   `db/postgres/migrations/` (for example `0136_contextual_run_traces_rls.sql`).
   There is no separate rollout document today; this index used to link an

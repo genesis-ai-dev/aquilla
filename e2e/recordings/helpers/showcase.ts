@@ -1,4 +1,4 @@
-import { type Page } from "@playwright/test"
+import { type Locator, type Page } from "@playwright/test"
 import { mkdirSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -15,6 +15,11 @@ export interface ChapterMark {
 export interface CaptionMark {
   t: number
   text: string
+}
+export interface ClickMark {
+  /** ms since the take started, captured when the visual ripple fires */
+  t: number
+  kind: "click" | "point"
 }
 
 export interface ShowcaseOpts {
@@ -35,10 +40,24 @@ export interface ShowcaseOpts {
    * Defaults to "promo" to preserve existing takes.
    */
   mode?: "doc" | "promo"
+  /**
+   * What the take draws over the app:
+   *  - "full" (default) → brand bug, chapter lower-thirds, burned-in captions
+   *    and the cursor. A take that stands alone as raw footage.
+   *  - "pointer" → the cursor and click ripple only. For tutorial videos
+   *    (docs/TUTORIAL-VIDEOS.md), whose title sits in the frame around the app
+   *    and whose lines are the voice and a captions track, not pixels.
+   */
+  overlay?: "full" | "pointer"
 }
 
-/** A cursor/zoom target: a CSS selector (resolved to its centre) or a point. */
-export type Target = string | { x: number; y: number }
+/** A cursor/zoom target: a CSS selector or Playwright locator (resolved to its
+ * centre), or a point. */
+export type Target = string | Locator | { x: number; y: number }
+
+function isLocator(target: Target): target is Locator {
+  return typeof target === "object" && "boundingBox" in target
+}
 
 /**
  * Showcase driver — wraps a Playwright Page to produce *legible marketing
@@ -64,6 +83,7 @@ export class Showcase {
   private readonly startedAt = Date.now()
   private readonly chapters: ChapterMark[] = []
   private readonly captions: CaptionMark[] = []
+  private readonly clicks: ClickMark[] = []
   private overlayReady = false
   private zoomed = false
 
@@ -78,7 +98,9 @@ export class Showcase {
 
   /** Inject the caption/lower-third overlay layer + a persistent brand bug. */
   private async ensureOverlay(): Promise<void> {
-    if (this.overlayReady) return
+    // A take that goes to another page (a tutorial that opens the help site)
+    // loses the layer with the page: put it in again there.
+    if (this.overlayReady && (await this.page.locator("#__showcase_layer").count()) > 0) return
     await this.page.addStyleTag({
       content: `
         #__showcase_layer{position:fixed;inset:0;z-index:2147483647;pointer-events:none;font-family:Inter,system-ui,sans-serif}
@@ -111,6 +133,11 @@ export class Showcase {
           100%{opacity:0;transform:translate(-50%,-50%) scale(2.6)}}
       `,
     })
+    if (this.opts.overlay === "pointer") {
+      await this.page.addStyleTag({
+        content: "#__showcase_bug,#__showcase_chapter,#__showcase_caption{display:none}",
+      })
+    }
     await this.page.evaluate(() => {
       const layer = document.createElement("div")
       layer.id = "__showcase_layer"
@@ -148,8 +175,9 @@ export class Showcase {
     await this.page.waitForTimeout(900)
   }
 
-  /** Subtitle line — doubles as the timestamped VO script. */
-  async caption(text: string): Promise<void> {
+  /** Subtitle line — doubles as the timestamped VO script. `holdMs` replaces
+   * the reading-speed hold, for a line whose voice has a known length. */
+  async caption(text: string, { holdMs }: { holdMs?: number } = {}): Promise<void> {
     await this.ensureOverlay()
     this.captions.push({ t: this.now(), text })
     await this.page.evaluate((tx) => {
@@ -159,7 +187,7 @@ export class Showcase {
       el.classList.add("on")
     }, text)
     // Hold long enough to read (~3 wps + base).
-    await this.page.waitForTimeout(Math.min(5000, 700 + text.length * 45))
+    await this.page.waitForTimeout(holdMs ?? Math.min(5000, 700 + text.length * 45))
     await this.page.evaluate(() => document.getElementById("__showcase_caption")?.classList.remove("on"))
   }
 
@@ -185,11 +213,57 @@ export class Showcase {
     return target.startsWith("@") ? `[data-showcase="${target.slice(1)}"]` : target
   }
 
+  /** Smoothly scroll any scrollable ancestor (dropdown menu, dialog body, or
+   * page) when `locator` is clipped outside that container or outside the
+   * viewport, so no cursor glide or click ever happens off-screen. */
+  private async ensureInView(locator: Locator): Promise<void> {
+    if (this.zoomed) return
+    const scrolled = await locator
+      .evaluate((el) => {
+        const margin = 36
+        let didScroll = false
+        // 1. Scroll any scrollable ancestor (Radix dropdown menu, dialog body, etc.).
+        let parent = el.parentElement
+        while (parent && parent !== document.body && parent !== document.documentElement) {
+          const style = getComputedStyle(parent)
+          const scrollableY =
+            (style.overflowY === "auto" || style.overflowY === "scroll" || style.overflowY === "overlay") &&
+            parent.scrollHeight > parent.clientHeight + 2
+          if (scrollableY) {
+            const er = el.getBoundingClientRect()
+            const pr = parent.getBoundingClientRect()
+            if (er.top < pr.top + 20 || er.bottom > pr.bottom - 20) {
+              const delta = er.top + er.height / 2 - (pr.top + pr.height / 2)
+              parent.scrollTo({ top: parent.scrollTop + delta, behavior: "smooth" })
+              didScroll = true
+            }
+          }
+          parent = parent.parentElement
+        }
+        // 2. Also scroll the window/nearest scroll container if outside viewport.
+        const er = el.getBoundingClientRect()
+        if (!didScroll && (er.top < margin || er.bottom > window.innerHeight - margin)) {
+          el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" })
+          didScroll = true
+        }
+        return didScroll
+      })
+      .catch(() => false)
+    if (scrolled) {
+      await this.page.waitForTimeout(480)
+    }
+  }
+
   /** Centre of a selector (Playwright box, so it reflects any active zoom). */
   private async resolvePoint(target: Target): Promise<{ x: number; y: number }> {
-    if (typeof target !== "string") return target
-    const box = await this.page.locator(this.toSelector(target)).first().boundingBox()
-    if (!box) throw new Error(`showcase: cursor target not visible: ${target}`)
+    if (typeof target !== "string" && !isLocator(target)) return target
+    const locator = isLocator(target) ? target : this.page.locator(this.toSelector(target)).first()
+    // Bounded: boundingBox() alone waits for the whole test timeout on a
+    // target that never appears, and the take then fails without saying where.
+    await locator.waitFor({ state: "visible", timeout: 10_000 })
+    await this.ensureInView(locator)
+    const box = await locator.boundingBox()
+    if (!box) throw new Error(`showcase: cursor target not visible: ${String(target)}`)
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
   }
 
@@ -209,8 +283,15 @@ export class Showcase {
     await this.page.waitForTimeout(ms + 120)
   }
 
-  /** Pulse a click ripple at a screen point. */
-  private async ripple(pt: { x: number; y: number }): Promise<void> {
+  /** Returns recorded click/point timestamps (ms since the take started). */
+  getClicks(): readonly ClickMark[] {
+    return this.clicks
+  }
+
+  /** Pulse a click ripple at a screen point and log its timestamp (non-blocking
+   * so the visual cue, audible click SFX, and actual UI click land simultaneously). */
+  private async fireRipple(pt: { x: number; y: number }, kind: ClickMark["kind"] = "click"): Promise<void> {
+    this.clicks.push({ t: this.now(), kind })
     await this.page.evaluate(
       ([x, y]) => {
         const r = document.getElementById("__showcase_ring")
@@ -223,72 +304,124 @@ export class Showcase {
       },
       [pt.x, pt.y] as const,
     )
-    await this.page.waitForTimeout(560)
   }
 
-  /** Lead the eye: glide the cursor to a target and pulse a ring, no click. */
-  async point(target: Target, { ms = 700 }: { ms?: number } = {}): Promise<void> {
-    await this.cursorTo(target, { ms })
-    await this.ripple(await this.resolvePoint(target))
-  }
-
-  /** Glide to a target, punctuate with a ripple, then perform the real click. */
-  async click(target: Target, { ms = 700, real = true }: { ms?: number; real?: boolean } = {}): Promise<void> {
+  /** Lead the eye: glide the cursor smoothly to a target without pulsing a click ring.
+   * When `hover` is true, also moves the real pointer onto the target so
+   * hover-revealed controls (like row `•••` menus) appear as the cursor arrives. */
+  async point(
+    target: Target,
+    { ms = 720, hover = false }: { ms?: number; hover?: boolean } = {},
+  ): Promise<void> {
     const pt = await this.resolvePoint(target)
     await this.cursorTo(pt, { ms })
-    await this.ripple(pt)
-    if (!real) return
-    if (typeof target === "string") await this.page.locator(this.toSelector(target)).first().click()
-    else await this.page.mouse.click(pt.x, pt.y)
+    if (hover) {
+      await this.page.mouse.move(pt.x, pt.y)
+      await this.page.waitForTimeout(180)
+    }
   }
 
-  /** Magnify the app around a target (visual emphasis on #root only — the
-   * overlay stays crisp). Always zooms from the unzoomed state for correct
-   * transform-origin math. */
+  /** Glide smoothly to a target, hover briefly so the viewer sees the control
+   * highlighted (longer inside popup menus / dropdowns), then fire the visual
+   * click ring, audible click mark, and real click simultaneously. */
+  async click(
+    target: Target,
+    {
+      ms = 720,
+      real = true,
+      button = "left",
+      menu = false,
+      hoverMs,
+      settleMs = 280,
+    }: {
+      ms?: number
+      real?: boolean
+      button?: "left" | "right"
+      /** Set true for popup menu items, dropdown options, or nested icons so the
+       * menu stays readable and the highlighted item holds briefly before clicking. */
+      menu?: boolean
+      hoverMs?: number
+      settleMs?: number
+    } = {},
+  ): Promise<void> {
+    const pt = await this.resolvePoint(target)
+    await this.cursorTo(pt, { ms })
+    // Move the real mouse onto the target so CSS hover highlight & tooltips show.
+    await this.page.mouse.move(pt.x, pt.y)
+    const dwell = hoverMs ?? (menu ? 360 : 200)
+    if (dwell > 0) await this.page.waitForTimeout(dwell)
+    await this.fireRipple(pt, "click")
+    if (!real) return
+    if (isLocator(target)) await target.click({ button })
+    else if (typeof target === "string") await this.page.locator(this.toSelector(target)).first().click({ button })
+    else await this.page.mouse.click(pt.x, pt.y, { button })
+    if (settleMs > 0) await this.page.waitForTimeout(settleMs)
+  }
+
+  /** Magnify the app smoothly around a target (visual emphasis on #root only —
+   * the overlay stays crisp). Locks viewport overflow while zoomed so CSS
+   * scaling never creates scrollbars or causes left/right scroll jumps. */
   async zoomTo(
     target: Target,
-    { scale = 1.6, ms = 650 }: { scale?: number; ms?: number } = {},
+    { scale = 1.3, ms = 950, wait = true }: { scale?: number; ms?: number; wait?: boolean } = {},
   ): Promise<void> {
     await this.ensureOverlay()
-    if (this.zoomed) await this.zoomReset({ ms: 280 })
+    if (this.zoomed) await this.zoomReset({ ms: 400 })
     const pt = await this.resolvePoint(target)
     await this.page.evaluate(
       ([x, y, scale, ms]) => {
         const root = document.getElementById("root")
         if (!root) return
+        document.documentElement.style.overflow = "hidden"
+        document.body.style.overflow = "hidden"
         const rb = root.getBoundingClientRect()
-        root.style.transition = `transform ${ms}ms cubic-bezier(.22,.61,.36,1)`
-        root.style.transformOrigin = `${x - rb.left}px ${y - rb.top}px`
+        const ox = Math.max(0, Math.min(rb.width, x - rb.left))
+        const oy = Math.max(0, Math.min(rb.height, y - rb.top))
+        root.style.transition = `transform ${ms}ms cubic-bezier(0.25,0.1,0.25,1)`
+        root.style.transformOrigin = `${ox}px ${oy}px`
         root.style.transform = `scale(${scale})`
       },
       [pt.x, pt.y, scale, ms] as const,
     )
     this.zoomed = true
-    await this.page.waitForTimeout(ms + 120)
+    if (wait) await this.page.waitForTimeout(ms + 80)
   }
 
-  /** Ease the app back to 1×. */
-  async zoomReset({ ms = 520 }: { ms?: number } = {}): Promise<void> {
+  /** Ease the app smoothly back to 1×. */
+  async zoomReset({ ms = 850, wait = true }: { ms?: number; wait?: boolean } = {}): Promise<void> {
     if (!this.zoomed) return
     await this.page.evaluate((ms) => {
       const root = document.getElementById("root")
       if (!root) return
-      root.style.transition = `transform ${ms}ms cubic-bezier(.22,.61,.36,1)`
+      root.style.transition = `transform ${ms}ms cubic-bezier(0.25,0.1,0.25,1)`
       root.style.transform = "none"
     }, ms)
     this.zoomed = false
-    await this.page.waitForTimeout(ms + 80)
+    if (wait) {
+      await this.page.waitForTimeout(ms + 60)
+      await this.page.evaluate(() => {
+        document.documentElement.style.overflow = ""
+        document.body.style.overflow = ""
+      })
+    }
   }
 
   /** Strip the overlay and persist the storyboard contract for assembly.
    *
    * @param verified whether the take's value/money moment actually rendered
    *   (asserted by the spec). When false the storyboard is a partial cut —
-   *   the assembler/human must not ship it as a value claim. */
-  async save(verified = true): Promise<string> {
+   *   the assembler/human must not ship it as a value claim.
+   * @param extra fields a wrapper adds to the storyboard (a tutorial's lines
+   *   and look). */
+  async save(verified = true, extra: Record<string, unknown> = {}): Promise<string> {
+    // Capture the take's end timestamp *before* tearing down zoom/overlay so
+    // the composed video never shows an abrupt snap-back frame on exit.
+    const durationMs = this.now()
     // Clear any zoom transform so the DOM is pristine for post-take assertions.
     await this.page
       .evaluate(() => {
+        document.documentElement.style.overflow = ""
+        document.body.style.overflow = ""
         const root = document.getElementById("root")
         if (root) {
           root.style.transform = ""
@@ -315,10 +448,12 @@ export class Showcase {
           cta: this.opts.cta,
           mode: this.opts.mode ?? "promo",
           verified,
-          durationMs: this.now(),
+          durationMs,
           chapters: this.chapters,
           captions: this.captions,
+          clicks: this.clicks,
           generatedAt: new Date().toISOString(),
+          ...extra,
         },
         null,
         2,

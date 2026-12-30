@@ -108,7 +108,9 @@ export function DenoiseButton(props: Props) {
     } finally {
       setProcessing(false)
     }
-  }, [canRun, processing, projectId, fileId, cellId, selectedAudioId, selectedUrl, author, session, targetLang, split])
+    // AQU-2274: `source` too — without it a take dragged since the button
+    // drew was cleaned from its old place, and the cleaned take landed there.
+  }, [canRun, processing, projectId, fileId, cellId, selectedAudioId, selectedUrl, author, session, targetLang, split, source])
 
   const handleRevert = useCallback(async () => {
     if (!referenceAudioId || reverting) return
@@ -136,18 +138,19 @@ export function DenoiseButton(props: Props) {
         ...(targetLang ? { targetLang } : {}),
         author,
       })
-      // A split take's original is painted as it really reads (its window and
-      // group), never as the bare clip below — which would show the whole
+      // The original is painted as it really reads (its window, place, volume
+      // and group), never as the bare clip below — which would show the whole
       // recording as one take until the read caught up.
-      if (split) {
-        if (originalTake) injectOptimisticAudioAttachment(fileId, cellId, originalTake, revertP)
-      } else if (originalUrl) {
+      if (originalTake) {
+        injectOptimisticAudioAttachment(fileId, cellId, originalTake, revertP)
+      } else if (!split && originalUrl) {
         injectOptimisticAudioAttachment(fileId, cellId, {
           audioId: referenceAudioId,
           url: originalUrl,
           slot,
           mimeType: null,
-          voiceId: null,
+          // Cleaning kept the voice, so the original is the same voice's.
+          voiceId: source?.voiceId ?? null,
           referenceAudioId: null,
           durationMs: originalDurationMs,
           trimStartMs: null,
@@ -169,7 +172,7 @@ export function DenoiseButton(props: Props) {
     } finally {
       setReverting(false)
     }
-  }, [referenceAudioId, reverting, originalUrl, originalDurationMs, projectId, fileId, cellId, author, targetLang, split, originalTake, selectedAudioId, source?.slot])
+  }, [referenceAudioId, reverting, originalUrl, originalDurationMs, projectId, fileId, cellId, author, targetLang, split, originalTake, selectedAudioId, source?.slot, source?.voiceId])
 
   if (isDenoised) {
     return (
@@ -203,7 +206,7 @@ export function DenoiseButton(props: Props) {
     <div className="flex flex-wrap items-center gap-1.5">
       {/* Its words name it; where this browser cannot run it, why opens on a
           click on it (AQU-2260). */}
-      <AppTooltip content={!supported ? "Noise removal isn't supported in this browser" : null}>
+      <AppTooltip content={!supported ? t("workspace.denoise.unsupported") : null}>
         <Button
           type="button"
           size="xs"
@@ -212,7 +215,7 @@ export function DenoiseButton(props: Props) {
           disabled={!canRun || processing}
         >
           <Bird className={processing ? "h-3 w-3 animate-pulse" : "h-3 w-3"} />
-          {processing ? "Removing noise…" : error ? "Retry noise removal" : "Remove noise"}
+          {t(processing ? "workspace.denoise.removing" : error ? "workspace.denoise.retry" : "workspace.denoise.remove")}
         </Button>
       </AppTooltip>
       {error && <span className="text-[11px] text-destructive">{error}</span>}

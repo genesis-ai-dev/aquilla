@@ -631,7 +631,8 @@ export function laneOfGlossEvent(payload: unknown): string {
  *
  * Definitions:
  *   cell_count     — distinct cell positions (paired source/target share an id)
- *   approved_count — validated cells (only target rows ever carry validated=1)
+ *   approved_count — validated cells with content (only target rows ever carry
+ *                    validated=1; a vote on an empty line validates no text)
  *   filled_count   — target cells with content (TRIM(value) != ''); the
  *                    "translated / has a draft" signal the chapter dots encode
  *   word_count     — total target-side words (translation output)
@@ -706,7 +707,7 @@ function fileCountersSql(scope: FileCountersScope): string {
                       AND ${liveCellIdSql('cell_id', 'f.project_id', 'f.id')}
                     GROUP BY cell_id
                  ) AS distinct_cells)::integer AS cell_count,
-                COUNT(*) FILTER (WHERE c.validated = 1)::integer AS approved_count,
+                COUNT(*) FILTER (WHERE c.validated = 1 AND TRIM(c.value) != '')::integer AS approved_count,
                 COUNT(*) FILTER (
                   WHERE c.side = 'target' AND TRIM(c.value) != ''
                 )::integer AS filled_count,
@@ -723,7 +724,8 @@ function fileCountersSql(scope: FileCountersScope): string {
                     AND c.side = 'target' AND TRIM(c.value) != ''
                 )::integer AS structural_filled_count,
                 COUNT(*) FILTER (
-                  WHERE s.type IN ('heading', 'paratext') AND c.validated = 1
+                  WHERE s.type IN ('heading', 'paratext')
+                    AND c.validated = 1 AND TRIM(c.value) != ''
                 )::integer AS structural_approved_count,
                 COUNT(*) FILTER (
                   WHERE s.type IN ('heading', 'paratext')

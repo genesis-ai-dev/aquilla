@@ -29,6 +29,7 @@ vi.mock('partyserver', () => ({
 import { handleRevisionsRequest } from '../events/revisions-route'
 import { handleBulkImportRequest } from '../events/import-route'
 import { handleCellsReadRequest } from '../events/cells-read-route'
+import { buildVirtualFileProgressStmts } from '../events/virtual-progress'
 import { handleEventsWriteRequest } from '../events/route'
 import { handleStaleSourceRequest } from '../events/stale-source-route'
 import { handleSearchReadRequest } from '../events/search-route'
@@ -707,6 +708,20 @@ describe('AQU-2459 Phase B: pure virtual source cells', () => {
       .bind('assign-gen-1')
       .all<{ cell_id: string; canonical_ref: string }>()
     expect(memberCells.results.map((r) => r.cell_id)).toEqual(['cell-gen-1-1', 'cell-gen-1-2'])
+
+    // Two votes, one of them on a line with no text: one validated line.
+    await db.prepare(`UPDATE cells SET endorsement_count = 1, validated = 1 WHERE file_id = ? AND side = 'target'`).bind(FILE_GEN).run()
+    await db.prepare(`UPDATE cells SET value = '' WHERE file_id = ? AND side = 'target' AND cell_id = 'cell-gen-1-2'`).bind(FILE_GEN).run()
+    await db.batch((await buildVirtualFileProgressStmts(db, bucket, { projectId: PROJECT, fileId: FILE_GEN, updatedAt: 1 }))!)
+    const textVotes = await db
+      .prepare(
+        `SELECT p.validator_histogram AS histogram, f.approved_count FROM file_section_progress p
+           JOIN lanes l ON l.id = p.lane_id AND l.role = 'target' JOIN files f ON f.id = p.file_id
+          WHERE p.file_id = ? AND p.scope = 'section' AND p.section_key = 'GEN 1'`,
+      )
+      .bind(FILE_GEN)
+      .first<{ histogram: Record<string, number>; approved_count: number }>()
+    expect(textVotes).toEqual({ histogram: { '0': 1, '1': 1 }, approved_count: 1 })
 
     // 3. Virtual source.cell.delete writes a tombstoned sparse overlay (does NOT resurrect from R2 manifest)
     //    and hides the tombstoned cell from both GET /cells and assignment_member_cells!

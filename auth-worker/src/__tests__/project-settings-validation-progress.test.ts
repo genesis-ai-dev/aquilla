@@ -64,6 +64,16 @@ describe('project validationCount reprojection', () => {
     expect(Number(file?.approved_count)).toBe(1)
   })
 
+  it('does not count a vote on an empty translation as approved', async () => {
+    await seed()
+    await env.AQUILLA_PG.prepare("UPDATE cells SET value = '' WHERE cell_id = 'c2'").run()
+    expect((await patchSettings(1, 2)).status).toBe(200)
+    const file = await env.AQUILLA_PG.prepare(
+      "SELECT approved_count FROM files WHERE id = 'f1'",
+    ).first<{ approved_count: number }>()
+    expect(Number(file?.approved_count)).toBe(0)
+  })
+
   it('a version conflict performs no projection changes', async () => {
     await seed()
     expect((await patchSettings(1, 2)).status).toBe(200)

@@ -292,6 +292,15 @@ export const TEXT_AUDIO_STALE_FILES_SQL = `SELECT DISTINCT p.project_id, p.file_
               AND p.text_audio_validator_histogram = '{}'::jsonb`
 
 /**
+ * How many validators a line's TEXT has, for `paired` in each statement below.
+ * A vote on a line with no text validates no text: the line stays in the
+ * total, at zero, which is how the editor counts it once the file is open.
+ */
+const TEXT_VALIDATOR_BUCKET_SQL = `CASE WHEN TRIM(COALESCE(t.value, '')) <> ''
+                   THEN LEAST(COALESCE(t.endorsement_count, 0), ${MAX_VALIDATOR_HISTOGRAM_BUCKET})
+                   ELSE 0 END`
+
+/**
  * The per-cell audio facts each statement's `paired` CTE takes from the CTE
  * above. Shared rather than copied three times for the same reason the
  * structural fragments below are: file, section and book rows must not be able
@@ -496,7 +505,7 @@ export function fileProgressRecomputeStmt(
               s.cell_id,
               CASE WHEN TRIM(COALESCE(t.value, '')) <> '' THEN 1 ELSE 0 END AS filled,
               CASE WHEN ${structuralPredicateSql('s')} THEN 1 ELSE 0 END AS structural,
-              LEAST(COALESCE(t.endorsement_count, 0), ${MAX_VALIDATOR_HISTOGRAM_BUCKET}) AS validator_bucket,
+              ${TEXT_VALIDATOR_BUCKET_SQL} AS validator_bucket,
               ${AUDIO_PAIRED_SQL},
               GREATEST(COALESCE(s.last_edit_at, 0), COALESCE(t.last_edit_at, 0)) AS last_edit_at
          FROM cells s
@@ -653,7 +662,7 @@ export function sectionsProgressRecomputeStmt(
               ${UNIT_BOOK_KEY('s')} AS book_key,
               CASE WHEN TRIM(COALESCE(t.value, '')) <> '' THEN 1 ELSE 0 END AS filled,
               CASE WHEN ${structuralPredicateSql('s')} THEN 1 ELSE 0 END AS structural,
-              LEAST(COALESCE(t.endorsement_count, 0), ${MAX_VALIDATOR_HISTOGRAM_BUCKET}) AS validator_bucket,
+              ${TEXT_VALIDATOR_BUCKET_SQL} AS validator_bucket,
               ${AUDIO_PAIRED_SQL},
               GREATEST(COALESCE(s.last_edit_at, 0), COALESCE(t.last_edit_at, 0)) AS last_edit_at
          FROM cells s
@@ -828,10 +837,7 @@ export function fullProgressRecomputeStmts(
                 ${UNIT_BOOK_KEY('s')} AS book_key,
                 CASE WHEN TRIM(COALESCE(t.value, '')) <> '' THEN 1 ELSE 0 END AS filled,
                 CASE WHEN ${structuralPredicateSql('s')} THEN 1 ELSE 0 END AS structural,
-                LEAST(
-                  COALESCE(t.endorsement_count, 0),
-                  ${MAX_VALIDATOR_HISTOGRAM_BUCKET}
-                ) AS validator_bucket,
+                ${TEXT_VALIDATOR_BUCKET_SQL} AS validator_bucket,
                 ${AUDIO_PAIRED_SQL},
                 GREATEST(COALESCE(s.last_edit_at, 0), COALESCE(t.last_edit_at, 0)) AS last_edit_at
            FROM cells s

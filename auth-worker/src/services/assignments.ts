@@ -686,7 +686,7 @@ export async function getUnitAssignments(
             ${unitSectionKeyExpr("ac", "ik")} AS chapter_key,
             COUNT(*)::integer AS cells_total,
             COUNT(*) FILTER (WHERE TRIM(COALESCE(t.value, '')) <> '')::integer AS translated,
-            COUNT(*) FILTER (WHERE COALESCE(t.endorsement_count, 0) >= ?)::integer AS validated,
+            COUNT(*) FILTER (WHERE TRIM(COALESCE(t.value, '')) <> '' AND COALESCE(t.endorsement_count, 0) >= ?)::integer AS validated,
             COUNT(*) FILTER (WHERE COALESCE(au.has_dub, 0) = 1)::integer AS recorded,
             -- Against the project's CURRENT audio threshold, for the same
             -- reason the text count above it is: a stored verdict would disagree

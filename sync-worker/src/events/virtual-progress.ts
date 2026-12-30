@@ -373,7 +373,7 @@ export async function buildVirtualFileProgressStmts(
 
     const isStructural = structuralByCellId.get(t.cell_id) === true
     const isFilled = t.value.trim() !== ''
-    const isValidated = Number(t.validated) === 1
+    const isValidated = isFilled && Number(t.validated) === 1
     const isAiDrafted = Number(t.ai_drafted) === 1
     const tEdit = Number(t.last_edit_at)
 
@@ -437,7 +437,8 @@ export async function buildVirtualFileProgressStmts(
       const a = lane.join_tag !== null ? audioByLaneCell.get(`${lane.join_tag}\0${s.cell_id}`) : undefined
       const structural = STRUCTURAL_SET.has(s.type ?? '')
       const filled = t ? t.value.trim() !== '' : false
-      const textBucket = Math.min(t ? Number(t.endorsement_count ?? 0) : 0, MAX_VALIDATOR_HISTOGRAM_BUCKET)
+      // A vote on a line with no text validates no text (TEXT_VALIDATOR_BUCKET_SQL).
+      const textBucket = filled ? Math.min(Number(t?.endorsement_count ?? 0), MAX_VALIDATOR_HISTOGRAM_BUCKET) : 0
       const cellLastEdit = Math.max(s.last_edit_at, t ? Number(t.last_edit_at) : 0)
       const cellOpts = {
         filled,

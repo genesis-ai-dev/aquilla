@@ -220,6 +220,15 @@ describe('files.approved_count — target cells with validated=1', () => {
     expect(Number(counts?.approved_count)).toBe(1)
   })
 
+  it('does not count a vote on an empty translation', async () => {
+    const { db } = await makeTestDb()
+    await seedFile(db)
+    await commitCell(db, 'cell-v0', 'evt-ctr-cv0', '')
+    await validateCell(db, 'cell-v0', 'evt-ctr-vv0', 'evt-ctr-cv0', 'bob')
+    const counts = await readFileCounts(db)
+    expect(Number(counts?.approved_count)).toBe(0)
+  })
+
   it('counts validated cells across different cellIds', async () => {
     const { db } = await makeTestDb()
     await seedFile(db)

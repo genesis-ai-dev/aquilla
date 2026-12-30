@@ -228,6 +228,13 @@ describe("getUnitAssignments (AQU-1278 plan inspector)", () => {
     expect(none).toMatchObject({ cellsTotal: 3, translated: 0, recorded: 0, audioValidated: 0 })
   })
 
+  it("does not count a vote on an empty translation, as the bar above it does not", async () => {
+    await seedUnit()
+    await env.AQUILLA_PG.prepare("UPDATE cells SET value = '' WHERE cell_id = 'g1' AND side = 'target'").run()
+    const [row] = await getUnitAssignments(testEnv, "pa", "f1", "GEN", await laneIdFor(""))
+    expect(row).toMatchObject({ translated: 1, validated: 0 })
+  })
+
   it("honours the project's CURRENT validation threshold, not the stamped flag", async () => {
     await seedUnit()
     // The bars compute validated live against validationCount; raising it must

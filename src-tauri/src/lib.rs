@@ -28,11 +28,28 @@ pub(crate) fn install_default_tls_provider() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
+/// Restores the main window if it is minimized or hidden, and brings it to the front.
+/// Does nothing when the window isn't built yet or is already gone.
+///
+/// `unminimize` must come first: `set_focus` ignores a minimized window on Windows.
+pub(crate) fn focus_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    if let Err(err) = window
+        .unminimize()
+        .and_then(|()| window.show())
+        .and_then(|()| window.set_focus())
+    {
+        log::warn!("[window] failed to bring the main window forward: {err}");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_default_tls_provider();
     let mut builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|_, _, _| {}))
+        // Its `deep-link` feature hands the second launch's arguments to the deep-link
+        // plugin (Google sign-in returns that way) before this callback runs.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| focus_main_window(app)))
         .manage(auth::GoogleCallback::default())
         // Managed before `setup` so the `app://` handler can find it on the first request.
         .manage(hot_bundle::HotBundleState::default())

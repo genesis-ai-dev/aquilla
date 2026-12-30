@@ -135,10 +135,7 @@ fn handle_callback_url(app: &tauri::AppHandle, value: &str) {
         *slot = Some(value.to_owned());
     }
     let _ = app.emit("auth://google-return", ());
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    crate::focus_main_window(app);
 }
 
 #[cfg(feature = "e2e-webdriver")]

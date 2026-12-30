@@ -49,6 +49,8 @@ export interface TitlebarInsetInput {
   rtl: boolean
   /** The sidebar beside the page is closed: the header starts at the window's edge. */
   sidebarClosed: boolean
+  /** Width of the tab column that stays beside the page while closed, if any. */
+  closedColumnWidth?: number
 }
 
 export interface TitlebarInsets {
@@ -67,7 +69,9 @@ export interface TitlebarInsets {
  *    the lights. The beta chip is dropped too, so the row still fits at
  *    the dock's 200px minimum;
  *  - closed sidebar: nothing is left of it, so the header starts at x=0 and
- *    clears the lights itself (as does the sidebar's row when it slides out);
+ *    clears the lights itself (as does the sidebar's row when it slides out).
+ *    A tab column that stays (closedColumnWidth) is narrower than the lights:
+ *    the header starts after it and clears only what sticks out;
  *  - no in-flow sidebar (narrow window): the header band starts at x=0.
  *    The sidebar opens as a sheet from the window's left edge instead, so
  *    the sheet's chrome row clears the lights the same way as the expanded
@@ -78,10 +82,13 @@ export interface TitlebarInsets {
  * header to clear the lights; the sheet stays on the left (side="left").
  */
 export function titlebarInsets(input: TitlebarInsetInput): TitlebarInsets {
-  const { inset, mobileNav, rtl, sidebarClosed } = input
+  const { inset, mobileNav, rtl, sidebarClosed, closedColumnWidth = 0 } = input
+  let headerInset = 0
+  if (inset && (mobileNav || rtl)) headerInset = TRAFFIC_LIGHTS_WIDTH
+  else if (inset && sidebarClosed) headerInset = TRAFFIC_LIGHTS_WIDTH - closedColumnWidth
   return {
     insetSidebarRow: inset && (mobileNav || !rtl),
-    headerInset: inset && (mobileNav || rtl || sidebarClosed) ? TRAFFIC_LIGHTS_WIDTH : 0,
+    headerInset,
   }
 }
 

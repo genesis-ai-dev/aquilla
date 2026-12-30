@@ -230,7 +230,8 @@ export function AccountSwitcher({
 
   return (
     <>
-      {needsLogin && <div className="px-1.5 text-xs text-amber-700 dark:text-amber-300"><SessionRecoveryButton username={active.username} className="underline underline-offset-2" /></div>}
+      {/* No room for words in the tab column: its label says so, and the page's notice has the button. */}
+      {needsLogin && !compact && <div className="px-1.5 text-xs text-amber-700 dark:text-amber-300"><SessionRecoveryButton username={active.username} className="underline underline-offset-2" /></div>}
       <DropdownMenu open={open} onOpenChange={setOpen}>
         <DropdownMenuTrigger
           render={

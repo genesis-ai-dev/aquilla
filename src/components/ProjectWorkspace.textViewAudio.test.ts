@@ -113,7 +113,9 @@ describe("pins the workspace to those readers", () => {
   })
 
   it("Transcribe all audio and Change voice for all still count from the workspace's map (Sam, AQU-490)", () => {
-    expect(between("const audioCounts = useMemo(", "}, [activeFileId")).toMatch(/const holders = audioCueCells \?\? batchAudioCells/)
+    // AQU-2523: each count has its own memo; both still read the workspace's map.
+    expect(between("const untranscribedCount = useMemo(", "}, [activeFileId")).toMatch(/of audioCueCells \?\? batchAudioCells\)/)
+    expect(between("const voiceChangeableCount = useMemo(", "}, [activeFileId")).toMatch(/planChangeVoiceAll\(audioCueCells \?\? batchAudioCells,/)
   })
 
   it("Export's recordings come from the lane's read too", () => {

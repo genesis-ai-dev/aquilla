@@ -173,6 +173,7 @@ import { audioIdSeededWith } from "./upload"
 import { getTranscribeStatus } from "./transcribe-status"
 import { queuedTranscriptKey, typedTextKey, readQueuedTranscripts, settleDeliveredTranscripts, type QueuedTranscripts } from "./queued-transcripts"
 import { pageIsLeaving, startStoredTranscribeRun, type StoredTranscribeRun, type TranscribeRunHandle, type TranscribeRunKind } from "./transcribe-runs"
+import { followForVoicing, type LiveLineOf } from "./live-line"
 import { generateCellVoice } from "./voice-generate-helpers"
 import { ttsStatusKey, getTtsStatus } from "./tts"
 import type { ProjectRecord } from "@/lib/parsers/types"
@@ -578,6 +579,8 @@ export interface SynthAllArgs {
   resolveTargets?: (cell: CellData) => SynthTarget[]
   /** AQU-1462: lane the member is working in. Omitted for the default lane. */
   targetLang?: string
+  /** AQU-2924: a line as it is now; the last ones are reached long after the start. */
+  liveLine?: LiveLineOf
 }
 
 /** AQU-646: a cell needs synthesis when it has translated text but no
@@ -856,6 +859,7 @@ export async function runSynthAll(args: SynthAllArgs): Promise<void> {
   if (targets.length === 0) return
 
   const signal = resetBatchSynthCancel()
+  const following = followForVoicing(targets.map((t) => t.cell), { liveLine: args.liveLine, lane: args.targetLang })
 
   await runBatchJobs(
     targets,
@@ -870,11 +874,12 @@ export async function runSynthAll(args: SynthAllArgs): Promise<void> {
         voiceCellId: t.voiceCellId,
         surface: "generate-all", // AQU-1572
         signal,
+        ...following.of(t.cell),
       }),
     {
       kind: "synth",
       isCancelled: () => signal.aborted,
       onItemDone: () => { /* per-cell badge handles its own state */ },
     },
-  )
+  ).finally(() => following.stop())
 }

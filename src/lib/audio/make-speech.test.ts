@@ -112,20 +112,31 @@ describe("Stop while a line waits to try again (AQU-2924)", () => {
     expect(spoken).toEqual(["a"])
   })
 
-  it("reaches the cloning step too, and still reports a real failure", async () => {
+  it("finishes a line whose speech is already paid for, then starts no other", async () => {
     const abort = new AbortController()
-    const result = runMakeSpeech(["a"], recipe(), {
+    const calls: string[] = []
+    const result = await runMakeSpeech(["a", "b"], recipe(), {
+      hasText: () => true,
+      translate: async () => true,
+      // Stop is pressed while the line is being spoken.
+      speak: async (id) => { calls.push(`speak ${id}`); abort.abort(); return true },
+      revoice: async (id, _voice, run) => { calls.push(`revoice ${id} ${run?.paidFor}`); return true },
+      failureReason: () => undefined,
+    }, () => {}, abort.signal)
+    expect(calls).toEqual(["speak a", "revoice a true"])
+    expect(Object.fromEntries(result)).toEqual({ a: { kind: "done" }, b: { kind: "waiting" } })
+  })
+
+  it("never puts a spoken line back to waiting: the next run would pay for it again", async () => {
+    const abort = new AbortController()
+    const result = await runMakeSpeech(["a"], recipe(), {
       hasText: () => true,
       translate: async () => true,
       speak: async () => true,
-      revoice: (_id, _voice, signal) => {
-        const stopped = waitForStop(signal)
-        abort.abort()
-        return stopped
-      },
-      failureReason: () => "ElevenLabs rejected the key",
+      revoice: async () => { abort.abort(); return false },
+      failureReason: () => undefined,
     }, () => {}, abort.signal)
-    expect((await result).get("a")).toEqual({ kind: "failed", step: "revoice", reason: "ElevenLabs rejected the key" })
+    expect(result.get("a")).toEqual({ kind: "failed", step: "revoice" })
   })
 })
 

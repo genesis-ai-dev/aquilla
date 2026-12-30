@@ -9,6 +9,7 @@ vi.mock("./change-voice", async (importOriginal) => ({
 
 import { changeCellVoice, voiceConversionKey, voiceReferenceFingerprint } from "./change-voice"
 import { planChangeVoiceAll, runChangeVoiceAll } from "./change-voice-batch"
+import { injectOptimisticAudioAttachment } from "./audio-attachments-bus"
 import { getBatchProgress } from "./batch-audio"
 import { setTtsStatus, ttsStatusKey } from "./tts"
 
@@ -181,5 +182,27 @@ describe("runChangeVoiceAll", () => {
     expect(changeCellVoice).not.toHaveBeenCalled()
     expect(result.converted).toBe(0)
     expect(getBatchProgress()).toBeNull()
+  })
+})
+
+// AQU-2924: the run can reach its last line long after it began.
+describe("a line recorded while the run was busy with others", () => {
+  it("keeps the new recording playing, even with another file open by then", async () => {
+    vi.mocked(changeCellVoice).mockReset().mockImplementation(async ({ cell, followed }) => {
+      if (cell.id === "c1") {
+        injectOptimisticAudioAttachment("f1", "c2", {
+          audioId: "audio-c2-9-mine", url: "blob:z", slot: "recording", mimeType: null, voiceId: null,
+          referenceAudioId: null, durationMs: null, label: null, trimStartMs: null, trimEndMs: null,
+        } as never)
+      }
+      // The line nobody touched is free to take its new voice.
+      expect(followed?.putBack("recording")).toBe(cell.id === "c2" ? "audio-c2-9-mine" : undefined)
+      return true
+    })
+    const result = await runChangeVoiceAll({
+      projectId: "p1", cells: [recorded("c1"), recorded("c2")], settings, session: null, author: "tester",
+      liveLine: () => ({ text: () => undefined, takes: () => undefined }),
+    })
+    expect(result.converted).toBe(2)
   })
 })

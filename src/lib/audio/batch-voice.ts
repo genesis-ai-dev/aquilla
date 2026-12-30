@@ -28,6 +28,7 @@ import { countWords, wordsToCredits, WORDS_PER_CREDIT_DEFAULT } from "@/lib/bill
 import { countWordsForDisplay } from "@/lib/analysis/wordcount"
 import { categorizeAiError, type ErrorCategory } from "./ai-error"
 import { getTtsStatus, ttsStatusKey } from "./tts"
+import { followForVoicing, type LiveLineOf } from "./live-line"
 import { generateCellVoice } from "./voice-generate-helpers"
 import {
   isBatchSynthCancelled,
@@ -220,6 +221,8 @@ export interface RunBatchVoiceArgs {
   voiceId: string
   /** AQU-1462: the lane being worked in. Omitted for the default lane. */
   targetLang?: string
+  /** AQU-2924: a line as it is now; the last ones are reached long after the start. */
+  liveLine?: LiveLineOf
 }
 
 /**
@@ -250,6 +253,7 @@ export async function runBatchVoice(args: RunBatchVoiceArgs): Promise<BatchVoice
 
   const attempted = new Set<string>()
   const signal = resetBatchSynthCancel()
+  const following = followForVoicing(plan.targets.map((t) => t.cell), { liveLine: args.liveLine, lane: args.targetLang })
 
   await runBatchJobs(
     plan.targets,
@@ -265,6 +269,7 @@ export async function runBatchVoice(args: RunBatchVoiceArgs): Promise<BatchVoice
         ...(args.targetLang ? { targetLang: args.targetLang } : {}),
         surface: "selection",
         signal,
+        ...following.of(t.cell),
       })
       if (ok) {
         result.generated++
@@ -299,7 +304,7 @@ export async function runBatchVoice(args: RunBatchVoiceArgs): Promise<BatchVoice
       isCancelled: () => isBatchSynthCancelled() || result.stoppedAtCap,
       onItemDone: () => { /* the per-cell badge carries its own state */ },
     },
-  )
+  ).finally(() => following.stop())
 
   result.cancelled = isBatchSynthCancelled()
   result.notAttempted = plan.targets.filter((t) => !attempted.has(t.cell.id)).map((t) => t.cell.id)

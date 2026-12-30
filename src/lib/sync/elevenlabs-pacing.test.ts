@@ -126,6 +126,58 @@ describe("ElevenLabs speech that is told to slow down", () => {
   })
 })
 
+describe("a line already paid for in part", () => {
+  const sts = (signal: AbortSignal) => convertElevenLabsSpeech(
+    { projectId: "p1", fileId: "f1", cellId: "c", voiceId: "v1", sourceAudioId: "s", signal, paidFor: true }, getSyncToken)
+  const stopped = () => { const abort = new AbortController(); abort.abort(); return abort.signal }
+
+  it("finishes after Stop, waiting out a short limit", async () => {
+    fetchMock.mockImplementationOnce(async () => busy(30)).mockImplementation(async () => good())
+    const made = sts(stopped())
+    await vi.runAllTimersAsync()
+    await expect(made).resolves.toMatchObject({ audioId: "a" })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it("waits out a long limit while the run goes on, and says it was a rate limit once stopped", async () => {
+    fetchMock.mockImplementation(async () => busy(700))
+    const abort = new AbortController()
+    const failed = sts(abort.signal).catch((e: Error) => e)
+    let settled = false
+    void failed.then(() => { settled = true })
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(settled).toBe(false)
+    abort.abort()
+    expect(categorizeAiError(((await failed) as Error).message).category).toBe("elevenlabs-rate-limited")
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("lets a wait that is nearly over run to its end when stopped", async () => {
+    fetchMock.mockImplementationOnce(async () => busy(700)).mockImplementation(async () => good())
+    const abort = new AbortController()
+    const made = sts(abort.signal)
+    await vi.advanceTimersByTimeAsync(660_000)
+    abort.abort()
+    await vi.runAllTimersAsync()
+    await expect(made).resolves.toMatchObject({ audioId: "a" })
+  })
+})
+
+describe("a line edited while it waits", () => {
+  const sent = (n: number) => (JSON.parse((fetchMock.mock.calls[n][1] as RequestInit).body as string) as { text: string }).text
+
+  it("is spoken with the words it has now", async () => {
+    let words = "Old words"
+    fetchMock.mockImplementationOnce(async () => busy(30)).mockImplementation(async () => good())
+    const made = synthesizeElevenLabsTts({ ...args, text: words, currentText: () => words }, getSyncToken)
+    await vi.advanceTimersByTimeAsync(1_000)
+    words = "New words"
+    await vi.runAllTimersAsync()
+    await made
+    expect([sent(0), sent(1)]).toEqual(["Old words", "New words"])
+  })
+})
+
 describe("pacing", () => {
   it("has at most two speech requests out at once, whoever asked, and starts the first at once", async () => {
     const answers: (() => void)[] = []

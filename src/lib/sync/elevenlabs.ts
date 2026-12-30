@@ -14,7 +14,7 @@ import { timeoutSignal } from "./fetch-timeout"
 import { TTS_REQUEST_TIMEOUT_MS, errorFromTtsTimeout, isAbortTimeout } from "@/lib/audio/tts-engine-error"
 import { errorFromElevenLabs, elevenLabsKeyMissingError } from "@/lib/audio/elevenlabs/errors"
 import { getElevenLabsKey } from "@/lib/audio/elevenlabs/key"
-import { sendPaced } from "@/lib/audio/elevenlabs/pacing"
+import { sendPaced, type PacedStop } from "@/lib/audio/elevenlabs/pacing"
 import { buildVoiceReferenceId, uploadVoiceReference, type ConvertToLibraryVoiceResult } from "@/lib/audio/voice-clone"
 import { CUSTOM_VOICE_CONSENT_VERSION } from "@/lib/audio/custom-voice"
 import type { ElevenLabsVoiceSettings } from "@/lib/parsers/types"
@@ -184,7 +184,8 @@ export async function listElevenLabsModels(scope: ElevenLabsScope, getSyncToken:
 
 // ── Audio ────────────────────────────────────────────────────────────────────
 
-export interface ElevenLabsTtsArgs {
+/** `signal`/`paidFor` (AQU-2924): a run's Stop, for a line waiting to try again. */
+export interface ElevenLabsTtsArgs extends PacedStop {
   projectId: string
   fileId: string
   cellId?: string
@@ -194,8 +195,8 @@ export interface ElevenLabsTtsArgs {
   voiceSettings?: ElevenLabsVoiceSettings
   /** ISO 639-1; ignored by Multilingual v2. */
   languageCode?: string
-  /** AQU-2924: a run's Stop. Ends a wait to try again, not a request already out. */
-  signal?: AbortSignal
+  /** AQU-2924: the words as they are now, read as each try is sent. */
+  currentText?: () => string
 }
 
 function ttsBody(args: ElevenLabsTtsArgs, preview: boolean): string {
@@ -221,10 +222,10 @@ export async function synthesizeElevenLabsTts(
     const headers = await authHeaders({ projectId: args.projectId, fileId: args.fileId }, getSyncToken)
     return () => send(
       `${base()}/tts`,
-      { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: ttsBody(args, false) },
+      { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: ttsBody(args.currentText ? { ...args, text: args.currentText() } : args, false) },
       TTS_REQUEST_TIMEOUT_MS,
     )
-  }, args.signal)
+  }, args)
   return (await res.json()) as SynthesizeCellTtsResult
 }
 
@@ -242,7 +243,7 @@ export async function previewElevenLabsTts(
   return new Blob([await res.arrayBuffer()], { type: "audio/mpeg" })
 }
 
-export interface ElevenLabsStsArgs {
+export interface ElevenLabsStsArgs extends PacedStop {
   projectId: string
   fileId: string
   cellId: string
@@ -253,8 +254,6 @@ export interface ElevenLabsStsArgs {
   source?: Blob
   modelId?: string
   voiceSettings?: ElevenLabsVoiceSettings
-  /** AQU-2924: as `ElevenLabsTtsArgs.signal`. */
-  signal?: AbortSignal
 }
 
 /** POST /api/v1/elevenlabs/sts — a converted take with /voice/convert's contract. */
@@ -275,7 +274,7 @@ export async function convertElevenLabsSpeech(
   const res = await sendPaced(async () => {
     const headers = await authHeaders({ projectId: args.projectId, fileId: args.fileId }, getSyncToken)
     return () => send(`${base()}/sts`, { method: "POST", headers, body: form }, TTS_REQUEST_TIMEOUT_MS)
-  }, args.signal)
+  }, args)
   return (await res.json()) as ConvertToLibraryVoiceResult
 }
 

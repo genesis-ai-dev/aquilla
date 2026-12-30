@@ -29,6 +29,8 @@ export interface ServerTtsArgs {
   getSyncToken: SyncTokenForFile
   /** AQU-2924: a run's Stop, for a line waiting to try again. */
   signal?: AbortSignal
+  /** AQU-2924: see `ElevenLabsTtsArgs.currentText`. */
+  currentText?: () => string
 }
 
 export interface ServerTtsResult {
@@ -56,6 +58,7 @@ export async function synthesizeServerTts(args: ServerTtsArgs): Promise<ServerTt
       voiceSettings: elevenLabsSettingsOf(voice),
       ...(languageCode ? { languageCode } : {}),
       ...(args.signal ? { signal: args.signal } : {}),
+      ...(args.currentText ? { currentText: args.currentText } : {}),
     }, args.getSyncToken)
     return { result, ext: "mp3", mimeType: "audio/mpeg" }
   }

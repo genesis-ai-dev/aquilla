@@ -13,8 +13,10 @@
 import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
 import type { ProjectTtsSettings, Voice } from "@/lib/parsers/types"
+import { RECORDING_SLOT } from "@/lib/timeline/track-slots"
 import { runBatchJobs } from "./batch-audio"
-import { changeCellVoice, changeVoiceBlocker, recordingLinesOf, type ChangeVoiceBlocker } from "./change-voice"
+import { changeCellVoice, changeVoiceBlocker, changeVoiceSourceTake, recordingLinesOf, type ChangeVoiceBlocker } from "./change-voice"
+import { followTakes, type LiveLineOf } from "./live-line"
 import { getTtsStatus, ttsStatusKey } from "./tts"
 import { resolveCastVoice } from "./voices"
 
@@ -72,6 +74,8 @@ export interface ChangeVoiceAllArgs {
   author: string
   /** AQU-1462: lane the member is working in. Omitted for the default lane. */
   targetLang?: string
+  /** AQU-2924: a line as it is now; the last ones are reached long after the start. */
+  liveLine?: LiveLineOf
 }
 
 export interface ChangeVoiceAllResult {
@@ -87,9 +91,17 @@ export async function runChangeVoiceAll(args: ChangeVoiceAllArgs): Promise<Chang
 
   _cancel = new AbortController()
   const { signal } = _cancel
+  // AQU-2924: a take recorded or picked on a line from here on stays the one
+  // that plays.
+  const jobs = targets.map(({ cell, voice }) => ({
+    cell, voice,
+    followed: followTakes(cell, cell, changeVoiceSourceTake(cell)?.slot ?? RECORDING_SLOT, {
+      live: args.liveLine?.(cell), lane: args.targetLang ?? "",
+    }),
+  }))
   await runBatchJobs(
-    targets,
-    async ({ cell, voice }) => {
+    jobs,
+    async ({ cell, voice, followed }) => {
       const ok = await changeCellVoice({
         projectId: args.projectId,
         cell,
@@ -101,6 +113,7 @@ export async function runChangeVoiceAll(args: ChangeVoiceAllArgs): Promise<Chang
         // takes were filed under the default one.
         ...(args.targetLang ? { targetLang: args.targetLang } : {}),
         signal,
+        followed,
       })
       if (ok) result.converted++
       // Cancelled while waiting to try again is not a failure.
@@ -111,6 +124,6 @@ export async function runChangeVoiceAll(args: ChangeVoiceAllArgs): Promise<Chang
       isCancelled: () => signal.aborted,
       onItemDone: () => { /* per-cell badge handles its own state */ },
     },
-  )
+  ).finally(() => { for (const { followed } of jobs) followed.stop() })
   return result
 }

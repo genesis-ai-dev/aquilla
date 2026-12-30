@@ -18,12 +18,13 @@ function mockCommon() {
   for (const m of ["./tts-providers", "./opus-encode", "./bytes-cache", "./lossless-sibling", "@/lib/import"]) vi.doUnmock(m)
   const emitAttach = vi.fn(async () => "evt-attach")
   const emitPlace = vi.fn(async () => "evt-place")
+  const emitSelect = vi.fn(async () => "evt-select")
   const inject = vi.fn()
-  vi.doMock("@/lib/sync/events-emit", () => ({ emitCellAudioAttach: emitAttach, emitCellAudioPlace: emitPlace }))
+  vi.doMock("@/lib/sync/events-emit", () => ({ emitCellAudioAttach: emitAttach, emitCellAudioPlace: emitPlace, emitCellAudioSelect: emitSelect }))
   vi.doMock("./audio-attachments-bus", () => ({ notifyAudioAttachmentsChanged: vi.fn(), injectOptimisticAudioAttachment: inject }))
   vi.doMock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
   vi.doMock("./voice-clone", () => ({ convertToLibraryVoice: vi.fn() }))
-  return { emitAttach, emitPlace, inject }
+  return { emitAttach, emitPlace, emitSelect, inject }
 }
 
 describe("AQU-2491: a generated voice sits on its line's start, whatever place the line holds", () => {
@@ -111,5 +112,31 @@ describe("AQU-2491: a generated voice sits on its line's start, whatever place t
       place: bornTakePlace({ startTime: undefined } as CellData),
     })
     expect(emitPlace).not.toHaveBeenCalled()
+  })
+})
+
+// AQU-2924: the line may have waited minutes to be spoken.
+describe("a voice landing on a line where another take was chosen meanwhile", () => {
+  it("is added under its new name, and the chosen take keeps the slot", async () => {
+    vi.resetModules()
+    const { emitAttach, emitSelect, inject } = mockCommon()
+    vi.doMock("@/lib/sync/tts", () => ({
+      synthesizeCellTts: vi.fn(async () => ({
+        audioId: "audio-tts-1", durationSeconds: 1.2, objectName: "audio-tts-1.wav", url: "frontier-audio://audio-tts-1.wav",
+      })),
+    }))
+    vi.doMock("./tts", () => ({ synthesizeForCell: vi.fn(), setTtsStatus: vi.fn(), ttsStatusKey: (s: string) => s }))
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS, buildAudioId: () => "id", uploadCellAudio: vi.fn(), fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)) }))
+    vi.doMock("./voices", () => ({ resolveVoice: () => ({ id: "v", name: "N", provider: "inworld", voiceName: "Dennis" }) }))
+    const { generateAndAttachCellVoice } = await import("./generate-voice")
+    await generateAndAttachCellVoice({
+      projectId: "p", fileId: "f", cellId: "c", text: "hello", label: "Take 2",
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      session: { jwt: "j", username: "u" } as any, username: "u",
+      land: () => ({ label: "Take 3", putBack: "audio-c-mine.mp3" }),
+    })
+    expect(emitAttach).toHaveBeenCalledWith(expect.objectContaining({ audioId: "audio-tts-1.wav", label: "Take 3" }))
+    expect(emitSelect).toHaveBeenCalledWith(expect.objectContaining({ slot: "generatedVoice", audioId: "audio-c-mine.mp3" }))
+    expect((inject.mock.calls[0] as unknown[])[4]).toEqual({ claimSelection: false })
   })
 })

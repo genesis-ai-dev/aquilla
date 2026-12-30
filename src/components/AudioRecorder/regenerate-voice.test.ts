@@ -19,6 +19,8 @@ vi.mock("@/lib/audio/audio-attachments-bus", () => ({
   notifyAudioAttachmentsChanged: vi.fn(),
   injectOptimisticAudioAttachment: (...args: unknown[]) => injectOptimistic(...args),
   injectOptimisticAudioDeselect: (...args: unknown[]) => injectDeselect(...args),
+  subscribeOptimisticAudioAttachment: () => () => {},
+  shadowInLane: () => true,
 }))
 const emitSelect = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => "evt-select"))
 const emitDeselect = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => "evt-deselect"))
@@ -103,5 +105,47 @@ describe("regenerateVoiceTake — the new voice becomes the sounding take", () =
     const entry = entryWith({ "audio-c1-200-take.webm": att("audio-c1-200-take.webm") }, "audio-c1-200-take.webm")
     await expect(regenerate(entry)).resolves.toBe(false)
     expect(emitDeselect).not.toHaveBeenCalled()
+  })
+
+  // AQU-2924: a line can wait minutes for ElevenLabs before it is spoken.
+  it("leaves a take recorded while it waited playing, names the voice after it, and displaces nothing", async () => {
+    const before = entryWith({ "audio-c1-200-take.webm": att("audio-c1-200-take.webm") }, "audio-c1-200-take.webm")
+    const mine = entryWith({
+      "audio-c1-200-take.webm": att("audio-c1-200-take.webm"),
+      "audio-c1-300-take.webm": att("audio-c1-300-take.webm", { label: "Take 2" }),
+    }, "audio-c1-300-take.webm")
+    let now = before
+    let landed: { label?: string; putBack?: string | null } | undefined
+    generateCellVoice.mockImplementationOnce(async (a) => {
+      now = mine
+      landed = (a as { land: (id: string) => typeof landed }).land("audio-c1-400-tts.mp3")
+      return true
+    })
+    await expect(regenerateVoiceTake({
+      project, cell, entry: before, session, username: "sam", surface: "timeline", targetSlot: "recording",
+      live: { text: () => "bonjour", takes: () => now },
+    })).resolves.toBe(true)
+    expect(landed?.label).toBe("Take 3")
+    // Its own recording is in the other slot and wins there: nothing to put back.
+    expect(landed?.putBack).toBeUndefined()
+    expect(emitDeselect).not.toHaveBeenCalled()
+    expect(emitSelect).not.toHaveBeenCalled()
+  })
+
+  it("puts back another generated voice picked while it waited", async () => {
+    const voices = { "audio-c1-1-tts.mp3": att("audio-c1-1-tts.mp3", { slot: "generatedVoice" }), "audio-c1-2-tts.mp3": att("audio-c1-2-tts.mp3", { slot: "generatedVoice" }) }
+    const playing = (id: string) => ({ ...entryWith(voices, null), selectedGeneratedVoiceAudioId: id }) as CellAudioEntry
+    let now = playing("audio-c1-1-tts.mp3")
+    let landed: { putBack?: string | null } | undefined
+    generateCellVoice.mockImplementationOnce(async (a) => {
+      now = playing("audio-c1-2-tts.mp3")
+      landed = (a as { land: (id: string) => typeof landed }).land("audio-c1-400-tts.mp3")
+      return true
+    })
+    await regenerateVoiceTake({
+      project, cell, entry: now, session, username: "sam", surface: "timeline", targetSlot: "recording",
+      live: { text: () => "bonjour", takes: () => now },
+    })
+    expect(landed?.putBack).toBe("audio-c1-2-tts.mp3")
   })
 })

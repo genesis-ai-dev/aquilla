@@ -72,16 +72,43 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+/** A wait of a line already paid for in part. Stop ends it only when more is
+ *  left than a line nobody can stop would wait. */
+function waitPaidFor(ms: number, refused: ElevenLabsError, signal?: AbortSignal): Promise<void> {
+  const until = Date.now() + ms
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      if (until - Date.now() <= MAX_WAIT_WITHOUT_STOP_MS) return
+      clearTimeout(timer)
+      reject(refused)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", stop)
+      resolve()
+    }, ms)
+    signal?.addEventListener("abort", stop, { once: true })
+  })
+}
+
+export interface PacedStop {
+  /** The run's Stop. It ends the waiting, never a request already out: its
+   *  audio is being paid for, so it is kept. */
+  signal?: AbortSignal
+  /** Part of this line is already paid for (its speech, or another card of its
+   *  take), so Stop lets the rest of it finish: left half done, the next run
+   *  would pay for that part again. */
+  paidFor?: boolean
+}
+
 /**
  * Send one speech request, in turn, and again while it is refused for going
  * too fast. `prepare` runs before each try (a wait can outlast a sync token)
- * and returns the request. `signal` stops the waiting, never a request already
- * out: its audio is being paid for, so it is kept.
+ * and returns the request.
  */
-export async function sendPaced<T>(prepare: () => Promise<() => Promise<T>>, signal?: AbortSignal): Promise<T> {
+export async function sendPaced<T>(prepare: () => Promise<() => Promise<T>>, { signal, paidFor }: PacedStop = {}): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     const request = await prepare()
-    await takeTurn(signal)
+    await takeTurn(paidFor ? undefined : signal)
     let refused: ElevenLabsError
     try {
       return await request()
@@ -93,8 +120,10 @@ export async function sendPaced<T>(prepare: () => Promise<() => Promise<T>>, sig
     }
     const asked = refused.retryAfterSeconds
     const ms = asked != null ? asked * 1000 : BACKOFF_MS[attempt]
-    if (ms > (signal ? MAX_WAIT_MS : MAX_WAIT_WITHOUT_STOP_MS)) throw refused
+    const running = signal && !(paidFor && signal.aborted)
+    if (ms > (running ? MAX_WAIT_MS : MAX_WAIT_WITHOUT_STOP_MS)) throw refused
     // Spread out, so lines refused together don't come back together.
-    await wait(ms + Math.random() * 1_000, signal)
+    const pause = ms + Math.random() * 1_000
+    await (paidFor ? waitPaidFor(pause, refused, signal) : wait(pause, signal))
   }
 }

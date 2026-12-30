@@ -3,7 +3,7 @@
 // (the same status CellTtsButton shows). Used by the Voice Studio's per-cell
 // and "Generate all" flows so every cell synthesizes identically.
 
-import { generateAndAttachCellVoice } from "./generate-voice"
+import { generateAndAttachCellVoice, type LandedVoice } from "./generate-voice"
 import { bornTakePlace } from "./new-take-place"
 import { laneVoiceSettings, withVoiceAvailable } from "./lane-voice-view"
 import { resolveCastVoice } from "./voices"
@@ -65,6 +65,9 @@ export interface GenerateCellVoiceArgs {
   history?: { selectedBefore: string | null }
   /** AQU-2924: a run's Stop, for a line waiting to try again. */
   signal?: AbortSignal
+  /** AQU-2924: see `GenerateAndAttachArgs`. */
+  currentText?: () => string | undefined
+  land?: (audioId: string) => LandedVoice
 }
 
 /**
@@ -160,6 +163,8 @@ export async function generateCellVoice(args: GenerateCellVoiceArgs): Promise<bo
       // AQU-2491 (review, Nov 9): its own place, the line's start.
       place: bornTakePlace(cell),
       ...(args.signal ? { signal: args.signal } : {}),
+      ...(args.currentText ? { currentText: args.currentText } : {}),
+      ...(args.land ? { land: args.land } : {}),
     })
     setTtsStatus(statusKey, { kind: "idle" })
     return true

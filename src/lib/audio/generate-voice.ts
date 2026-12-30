@@ -29,6 +29,7 @@ import { recordTakeAdded } from "@/lib/history/take-steps"
 import { placeNewTake, placedFields, type TakePlace } from "./new-take-place"
 import { injectOptimisticAudioAttachment, notifyAudioAttachmentsChanged } from "./audio-attachments-bus"
 import { probeDurationMsSafe } from "@/lib/import"
+import { putBackChoice } from "./live-line"
 import { synthesizeServerTts } from "./server-tts"
 import { lineDeliveryFor, withLineDelivery } from "./line-delivery"
 import { withProjectElevenLabsModel } from "./elevenlabs/settings"
@@ -78,6 +79,42 @@ export interface GenerateAndAttachArgs {
   place?: TakePlace | null
   /** AQU-2924: a run's Stop, for a line waiting to try again. */
   signal?: AbortSignal
+  /** AQU-2924: the line's words as they are now (undefined: not known), for a
+   *  line that waited to be spoken. */
+  currentText?: () => string | undefined
+  /** AQU-2924: asked as the new take lands: what has changed on the line since
+   *  the work began. `label` and `selectedBefore` replace the ones given above. */
+  land?: (audioId: string) => LandedVoice
+}
+
+export interface LandedVoice {
+  label?: string
+  selectedBefore?: string | null
+  /** See `FollowedTakes.putBack`. */
+  putBack?: string | null
+}
+
+/** AQU-2924: `args` as the line stands when the new take lands on it. */
+function landOn(args: GenerateAndAttachArgs, audioId: string): { args: GenerateAndAttachArgs; putBack?: string | null } {
+  const landed = args.land?.(audioId)
+  if (!landed) return { args }
+  return {
+    args: {
+      ...args,
+      ...(landed.label !== undefined ? { label: landed.label } : {}),
+      ...(args.history && landed.selectedBefore !== undefined ? { history: { selectedBefore: landed.selectedBefore } } : {}),
+    },
+    putBack: landed.putBack,
+  }
+}
+
+/** AQU-2924: a take chosen on the line meanwhile keeps its slot. */
+function keepChoice(args: GenerateAndAttachArgs, putBack: string | null | undefined): Promise<void> {
+  return putBackChoice({
+    projectId: args.projectId, fileId: args.fileId, cellId: args.cellId,
+    slot: args.slot ?? GENERATED_VOICE_SLOT, author: args.username,
+    ...(args.targetLang ? { targetLang: args.targetLang } : {}),
+  }, putBack)
 }
 
 /** AQU-2491 (review, Nov 9): the new voice's own place, right after its attach. */
@@ -102,8 +139,9 @@ export interface GenerateAndAttachResult {
 }
 
 export async function generateAndAttachCellVoice(
-  args: GenerateAndAttachArgs,
+  asked: GenerateAndAttachArgs,
 ): Promise<GenerateAndAttachResult> {
+  let args = asked
   const text = args.text.trim()
   if (!text) throw new Error("Cell has no text to synthesize")
 
@@ -127,7 +165,9 @@ export async function generateAndAttachCellVoice(
   if (isServerTtsProvider(provider)) {
     // AQU-2577: this line's own delivery (speed, tags) over its voice's. The
     // take is still attributed to `voice`; only what is spoken differs.
-    const spoken = withLineDelivery(voice, text, args.lineDelivery ?? lineDeliveryFor(args.projectTtsSettings, args.cellId))
+    const delivery = args.lineDelivery ?? lineDeliveryFor(args.projectTtsSettings, args.cellId)
+    const spoken = withLineDelivery(voice, text, delivery)
+    const readNow = args.currentText
     const { result, ext: serverExt, mimeType: serverMime } = await synthesizeServerTts({
       provider,
       voice: spoken.voice,
@@ -138,6 +178,13 @@ export async function generateAndAttachCellVoice(
       targetLanguage: args.geminiContext?.targetLanguage,
       getSyncToken,
       ...(args.signal ? { signal: args.signal } : {}),
+      ...(readNow ? {
+        currentText: () => {
+          const now = (readNow() ?? text).trim()
+          if (!now) throw new Error("Cell has no text to synthesize")
+          return withLineDelivery(voice, now, delivery).text
+        },
+      } : {}),
     })
     // A Voice library voice has no TTS timbre of its own: the stock voice reads
     // the line in the target language, then the voice forge re-voices that clip
@@ -157,6 +204,8 @@ export async function generateAndAttachCellVoice(
       audioUrl = conv.url
       audioId = conv.audioId
     }
+    const landing = landOn(args, objectName)
+    args = landing.args
     const attachEventId = await emitCellAudioAttach({
       projectId: args.projectId,
       fileId: args.fileId,
@@ -194,7 +243,8 @@ export async function generateAndAttachCellVoice(
       trimStartMs: null,
       trimEndMs: null,
       ...placedFields(args.place, placeEventId),
-    }, placeEventId ?? attachEventId)
+    }, placeEventId ?? attachEventId, { claimSelection: landing.putBack === undefined })
+    await keepChoice(args, landing.putBack)
     notifyAudioAttachmentsChanged(args.fileId)
     // The take that was attached: the re-voiced clip for a character voice,
     // or the server-synthesized ElevenLabs take.
@@ -325,6 +375,8 @@ export async function generateAndAttachCellVoice(
   // the generated audio's real length (best-effort).
   const objectName = `${audioId}.${ext}`
   const generatedDurationMs = encodedDurationMs ?? (await probeDurationMsSafe(playable))
+  const landing = landOn(args, objectName)
+  args = landing.args
   const attachEventId = await emitCellAudioAttach({
     projectId: args.projectId,
     fileId: args.fileId,
@@ -357,7 +409,8 @@ export async function generateAndAttachCellVoice(
     trimStartMs: null,
     trimEndMs: null,
     ...placedFields(args.place, placeEventId),
-  }, placeEventId ?? attachEventId)
+  }, placeEventId ?? attachEventId, { claimSelection: landing.putBack === undefined })
+  await keepChoice(args, landing.putBack)
   notifyAudioAttachmentsChanged(args.fileId)
   recordGenerated(args, objectName)
 

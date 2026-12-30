@@ -14,10 +14,13 @@ const emitCellAudioGain = vi.fn()
 const emitCellAudioEven = vi.fn()
 const injectOptimisticAudioAttachment = vi.fn()
 const convertElevenLabsSpeech = vi.fn()
+const emitCellAudioSelect = vi.fn()
+const takeListeners = new Set<(cellId: string, shadow: unknown) => void>()
 vi.mock("./voice-clone", () => ({ convertToLibraryVoice: (...a: unknown[]) => convertToLibraryVoice(...a) }))
 vi.mock("@/lib/sync/elevenlabs", () => ({ convertElevenLabsSpeech: (...a: unknown[]) => convertElevenLabsSpeech(...a) }))
 vi.mock("@/lib/sync/events-emit", () => ({
   emitCellAudioAttach: (...a: unknown[]) => emitCellAudioAttach(...a),
+  emitCellAudioSelect: (...a: unknown[]) => emitCellAudioSelect(...a),
   emitCellAudioPlace: (...a: unknown[]) => emitCellAudioPlace(...a),
   emitCellAudioGain: (...a: unknown[]) => emitCellAudioGain(...a),
   emitCellAudioEven: (...a: unknown[]) => emitCellAudioEven(...a),
@@ -28,6 +31,11 @@ vi.mock("@/lib/sync/events-emit", () => ({
 vi.mock("./audio-attachments-bus", () => ({
   injectOptimisticAudioAttachment: (...a: unknown[]) => injectOptimisticAudioAttachment(...a),
   notifyAudioAttachmentsChanged: vi.fn(),
+  subscribeOptimisticAudioAttachment: (_file: string, cb: (cellId: string, shadow: unknown) => void) => {
+    takeListeners.add(cb)
+    return () => { takeListeners.delete(cb) }
+  },
+  shadowInLane: () => true,
 }))
 vi.mock("./bytes-cache", async () => ({
   ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
@@ -84,6 +92,8 @@ function cell(over: Partial<CellData> = {}): CellData {
 
 beforeEach(() => {
   convertToLibraryVoice.mockReset()
+  convertElevenLabsSpeech.mockReset()
+  emitCellAudioSelect.mockReset().mockResolvedValue("evt-select")
   emitCellAudioAttach.mockReset().mockResolvedValue("evt-1")
   enqueueEvents.mockReset().mockImplementation(async (all: unknown[]) => all.map((_, i) => ({ eventId: `evt-${i}` })))
   deleteCellAudio.mockReset().mockResolvedValue(undefined)
@@ -607,6 +617,77 @@ describe("ElevenLabs voices (AQU-2299)", () => {
       attachments: { [attached.audioId]: att({ slot: "recording", voiceId: "v-rachel" }) },
     })
     expect(changeVoiceBlocker(after, rachel)).toBe("up-to-date")
+  })
+})
+
+// AQU-2924: a line can now wait minutes for ElevenLabs.
+describe("a line that waits, is stopped or fails part way (ElevenLabs)", () => {
+  const rachel = { id: "v-rachel", name: "Rachel", provider: "elevenlabs", elevenLabs: { voiceId: "el123" } } as Voice
+  const [A, B] = ["lq-gen11-t-zz", "lq-gen11-t-mm"]
+  const card = (id: string, cardTs: number) =>
+    att({ slot: "recording", label: "LangQuest v1", url: `frontier-audio://${id}.wav`, cardTs, ...(id === A ? {} : { pieceOf: A }) })
+  const twoCards = (fileId: string) => cell({ fileId, selectedAudioId: A, attachments: { [A]: card(A, 1), [B]: card(B, 2) } })
+  let n = 0
+  const made = () => { n += 1; return { audioId: `vc-x-${n}`, ext: "mp3", url: `frontier-audio://vc-x-${n}.mp3`, bytes: 3 } }
+  const sources = () => convertElevenLabsSpeech.mock.calls.map(([a]) => (a as { sourceAudioId: string }).sourceAudioId)
+
+  it("finishes the cards of a line once its first is paid for", async () => {
+    const abort = new AbortController()
+    convertElevenLabsSpeech.mockImplementation(async (a: { signal?: AbortSignal; paidFor?: boolean }) => {
+      if (a.signal?.aborted && !a.paidFor) throw new DOMException("Stopped", "AbortError")
+      abort.abort()
+      return made()
+    })
+    await changeVoiceForCell({ projectId: "p", cell: twoCards("f-stop"), voice: rachel, session, author: "dev", signal: abort.signal })
+    expect(sources()).toEqual([`${A}.wav`, `${B}.wav`])
+    expect(enqueueEvents).toHaveBeenCalledTimes(1)
+    expect(deleteCellAudio).not.toHaveBeenCalled()
+  })
+
+  it("keeps a paid card when a later one fails, so trying again pays only for the rest", async () => {
+    const run = () => changeVoiceForCell({ projectId: "p", cell: twoCards("f-retry"), voice: rachel, session, author: "dev" })
+    convertElevenLabsSpeech.mockImplementationOnce(async () => made()).mockRejectedValueOnce(new Error("busy"))
+    await expect(run()).rejects.toThrow("busy")
+    expect(deleteCellAudio).not.toHaveBeenCalled()
+    convertElevenLabsSpeech.mockImplementation(async () => made())
+    await run()
+    expect(sources()).toEqual([`${A}.wav`, `${B}.wav`, `${B}.wav`])
+    // On the line now: asked for again, it is made again.
+    await run()
+    expect(sources()).toHaveLength(5)
+  })
+
+  it("does not pay again when the new audio could not be downloaded, unless it is gone", async () => {
+    const { fetchCellAudio } = await import("./upload")
+    const run = () => changeVoiceForCell({ projectId: "p", cell: cell({ fileId: "f-net" }), voice: rachel, session, author: "dev" })
+    convertElevenLabsSpeech.mockImplementation(async () => made())
+    vi.mocked(fetchCellAudio).mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    await expect(run()).rejects.toThrow("Failed to fetch")
+    vi.mocked(fetchCellAudio).mockRejectedValueOnce(Object.assign(new Error("audio not found (404)"), { status: 404 }))
+    await expect(run()).rejects.toThrow("404")
+    expect(convertElevenLabsSpeech).toHaveBeenCalledTimes(1)
+    await run()
+    expect(convertElevenLabsSpeech).toHaveBeenCalledTimes(2)
+  })
+
+  it("leaves a take recorded meanwhile playing, and adds the new one beside it", async () => {
+    convertElevenLabsSpeech.mockImplementation(async () => {
+      for (const cb of takeListeners) {
+        cb("GEN 1:1", { kind: "attach", claimsSelection: true, att: { ...att(), audioId: "audio-GEN_1_1-2-mine.webm", slot: "recording" } })
+      }
+      return made()
+    })
+    await changeVoiceForCell({ projectId: "p", cell: cell(), voice: rachel, session, author: "dev" })
+    expect(emitCellAudioAttach).toHaveBeenCalledTimes(1)
+    expect(emitCellAudioSelect).toHaveBeenCalledWith(expect.objectContaining({ slot: "recording", audioId: "audio-GEN_1_1-2-mine.webm" }))
+    expect(injectOptimisticAudioAttachment.mock.calls[0][4]).toEqual({ claimSelection: false })
+    expect(takeListeners.size).toBe(0)
+  })
+
+  it("selects the new take when nobody chose another", async () => {
+    convertElevenLabsSpeech.mockImplementation(async () => made())
+    await changeVoiceForCell({ projectId: "p", cell: cell(), voice: rachel, session, author: "dev" })
+    expect(emitCellAudioSelect).not.toHaveBeenCalled()
   })
 })
 

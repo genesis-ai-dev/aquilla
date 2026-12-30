@@ -20,6 +20,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { VoicePickerContent } from "@/components/voice/VoiceCombobox"
+import type { LiveLineOf } from "@/lib/audio/live-line"
 import { getVoiceLibrary, resolveVoice } from "@/lib/audio/voices"
 import {
   hasGeneratedVoice,
@@ -72,6 +73,8 @@ export interface BatchVoiceDialogProps {
   username: string
   /** AQU-1462: the lane being worked in. Omitted for the default lane. */
   targetLang?: string
+  /** AQU-2924: a line as it is now, for the ones the run reaches late. */
+  liveLine?: LiveLineOf
   /**
    * Names a line the way the reader sees it (its reference, else the table's
    * # column). Supplied by the caller because only the editor knows the file's
@@ -88,6 +91,7 @@ export function BatchVoiceDialog({
   session,
   username,
   targetLang,
+  liveLine,
   nameCell,
   onClose,
 }: BatchVoiceDialogProps) {
@@ -161,6 +165,7 @@ export function BatchVoiceDialog({
         username,
         voiceId,
         ...(targetLang ? { targetLang } : {}),
+        ...(liveLine ? { liveLine } : {}),
       })
     } catch (e) {
       toast.add({

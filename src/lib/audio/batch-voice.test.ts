@@ -364,3 +364,22 @@ describe("runBatchVoice", () => {
     expect(result.notAttempted.length).toBeGreaterThan(0)
   })
 })
+
+// AQU-2924: a run can reach its last line long after it was planned.
+describe("a line changed while the run was busy with others", () => {
+  it("hands over the words and the takes it has now", async () => {
+    const plan = planBatchVoice({ cells: [cell("a", { selectedGeneratedVoiceAudioId: "audio-a-1.mp3" })], existing: "overwrite", isInFlight: () => false })
+    let now = plan.targets[0].cell
+    mockGenerate.mockImplementation(async (args) => {
+      now = { ...now, translated: "new words", selectedGeneratedVoiceAudioId: "audio-a-2.mp3" }
+      expect(args.currentText?.()).toBe("new words")
+      expect(args.land?.("audio-a-3.mp3").putBack).toBe("audio-a-2.mp3")
+      return true
+    })
+    const result = await runBatchVoice({
+      plan, project, session, username: "u", voiceId: "v",
+      liveLine: () => ({ text: () => now.translated, takes: () => now }),
+    })
+    expect(result.generated).toBe(1)
+  })
+})

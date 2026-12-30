@@ -16,6 +16,7 @@
 // the stop-on-failure are tested here without an engine.
 
 import { ownerScopedLocalStorageKey } from "@/lib/frontier/client-local-storage"
+import type { PacedStop } from "./elevenlabs/pacing"
 import type { LineDelivery } from "@/lib/parsers/types"
 
 export interface MakeSpeechRecipe {
@@ -57,7 +58,8 @@ export interface MakeSpeechActions {
   translate(cellId: string): Promise<boolean>
   /** `signal` is the run's Stop, for a step that is waiting to try again. */
   speak(cellId: string, readerVoiceId: string | null, delivery?: LineDelivery, signal?: AbortSignal): Promise<boolean>
-  revoice(cellId: string, characterVoiceId: string, signal?: AbortSignal): Promise<boolean>
+  /** The speech is paid for by now, so Stop lets this finish (`PacedStop`). */
+  revoice(cellId: string, characterVoiceId: string, run: PacedStop & { paidFor: true }): Promise<boolean>
   /** Why a step that resolved false failed, when the engine wrote it down. */
   failureReason?(cellId: string, step: MakeSpeechStep): string | undefined
 }
@@ -149,12 +151,13 @@ export async function runMakeSpeech(
       set(cellId, { kind: "running", step })
       failed = await runStep(cellId, step, () => step === "speak"
         ? actions.speak(cellId, recipe.readerVoiceId, recipe.delivery, signal)
-        : actions.revoice(cellId, recipe.characterVoiceId ?? "", signal), actions)
+        : actions.revoice(cellId, recipe.characterVoiceId ?? "", { signal, paidFor: true }), actions)
       if (failed) break
     }
     // Stopped while waiting to try again: nothing went wrong, so it is back to
-    // waiting, like the lines the run never reached.
-    if (signal?.aborted && failed?.kind === "failed" && !failed.reason) failed = { kind: "waiting" }
+    // waiting, like the lines the run never reached. Not once it is spoken: the
+    // next run would pay for the speech again.
+    if (signal?.aborted && failed?.kind === "failed" && failed.step === "speak" && !failed.reason) failed = { kind: "waiting" }
     set(cellId, failed ?? { kind: "done" })
   }
   return result

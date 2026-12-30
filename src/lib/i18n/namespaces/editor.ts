@@ -455,10 +455,12 @@ export const editor = defineNamespace({
     "editor.milestone.cellRange": "Cells {range}",
     "editor.milestone.percentTranslated": "{percent}% translated",
     "editor.milestone.percentValidated": "{percent}% validated",
+    // AQU-2862: the same line when the audio column stands beside it.
+    "editor.milestone.percentTextValidated": "{percent}% of text validated",
     // AQU-2110 — the audio pair, shown instead of (audio-only file) or beside
     // (file with text and takes) the two above.
     "editor.milestone.percentRecorded": "{percent}% recorded",
-    "editor.milestone.percentAudioValidated": "{percent}% audio validated",
+    "editor.milestone.percentAudioValidated": "{percent}% of audio validated",
     // AQU-515 — pericope suggestions, offered beside the division picker when
     // the open file addresses scripture.
     "editor.pericope.trigger": "Suggested passages",
@@ -820,7 +822,7 @@ export const editor = defineNamespace({
       "You need the contributor role to draft translations",
     "editor.selection.allTranslated": "All selected cells already have translations",
     "editor.selection.validate": "Validate",
-    "editor.selection.validateText": "Validate text cells",
+    "editor.selection.validateText": "Validate Text",
     "editor.selection.validatePartial": plural({
       one: "Validate {count} of {total} selected cells",
       other: "Validate {count} of {total} selected cells",
@@ -851,7 +853,7 @@ export const editor = defineNamespace({
     "editor.selection.validateNeedTranslation": "Selected cells need a translation first",
     "editor.selection.validateNothingEligible": "Nothing eligible to validate",
     "editor.selection.removeMyValidations": "Remove my text validations",
-    "editor.selection.validateAudio": "Validate audio",
+    "editor.selection.validateAudio": "Validate Audio",
     "editor.selection.validateAudioNoTakes": "Nothing recorded in the selection",
     "editor.selection.validateAudioAllMine": "You have validated every take in the selection",
     "editor.selection.validateAudioNothingEligible": "No takes here are yours to validate",
@@ -941,7 +943,7 @@ export const editor = defineNamespace({
       one: "{count} you left unchecked",
       other: "{count} you left unchecked",
     }),
-    "editor.batchFile.validateTitle": "Batch validate this file",
+    "editor.batchFile.validateTitle": "Batch validate text in this file",
     "editor.batchFile.validateCountTitle": plural({
       one: "Validate {count} cell?",
       other: "Validate {count} cells?",
@@ -1098,13 +1100,13 @@ export const editor = defineNamespace({
       other: "{count} recordings this project does not let you validate",
     }),
     "editor.batchBooks.section": "Books",
+    "editor.batchBooks.validateTitle": "Validate text in books",
     "editor.batchBooks.bookCounts": "{translated}/{total} translated · {count} eligible",
     "editor.batchBooks.remaining": "Still need work after validation ({count})",
     "editor.batchBooks.selectedCount": "Eligible cells selected ({count})",
     "editor.batchBooks.goToCell": "Go to cell",
     "editor.batchBooks.workInBook": "{name} still needs work",
     "editor.batchBooks.afterImport": "Validate imported books",
-    "editor.batchBooks.validateTitle": "Validate books",
     "editor.batchBooks.draftTitle": "Draft books",
     "editor.batchBooks.description":
       "Each book you check is included in full. To limit one book to a chapter, open that book and use its file menu.",
@@ -1123,9 +1125,9 @@ export const editor = defineNamespace({
     "editor.batchBooks.refresh": "Include untouched AI drafts",
     "editor.batchBooks.refreshHelp":
       "Replaces unedited AI drafts. Cells a person translated are left alone.",
-    "editor.batchBooks.confirmValidate": "Validate books",
+    "editor.batchBooks.confirmValidate": "Validate text in books",
     "editor.batchBooks.confirmDraft": "Draft books",
-    "editor.batchBooks.menuValidate": "Validate books…",
+    "editor.batchBooks.menuValidate": "Validate text in books…",
     "editor.batchBooks.menuDraft": "Draft books…",
     "editor.batchBooks.reading": "Reading {name}…",
     "editor.batch.waitingForSync": "Waiting for sync to complete.",
@@ -1427,11 +1429,11 @@ export const editor = defineNamespace({
     // (`editor.voice.changeVoice*`) — the two surfaces must not name the same
     // thing differently.
     "editor.timeline.takeMenuSplitAtPlayhead": "Split at the playhead",
-    "editor.timeline.takeMenuApprove": "Approve this take",
-    "editor.timeline.takeMenuApprovePiece": "Approve this piece",
+    "editor.timeline.takeMenuApprove": "Validate this take",
+    "editor.timeline.takeMenuApprovePiece": "Validate this piece",
     // AQU-2733: only the vote the app cast when you recorded it so far.
-    "editor.timeline.takeMenuApproveAuto": "Approved automatically — approve it yourself",
-    "editor.timeline.takeMenuUnapprove": "Remove my approval",
+    "editor.timeline.takeMenuApproveAuto": "Validated automatically — validate it yourself",
+    "editor.timeline.takeMenuUnapprove": "Remove my validation",
     "editor.timeline.takeMenuRename": "Rename…",
     "editor.timeline.takeMenuDeleteTake": "Delete take",
     "editor.timeline.takeMenuDeletePiece": "Delete this piece",
@@ -1439,7 +1441,7 @@ export const editor = defineNamespace({
     "editor.timeline.renameTakeLabel": "Name",
     "editor.timeline.renameTakeFailed": "Couldn't rename that take",
     "editor.timeline.deleteTakeFailed": "Couldn't delete that take",
-    "editor.timeline.voteTakeFailed": "Couldn't save your approval",
+    "editor.timeline.voteTakeFailed": "Couldn't save your validation",
     "editor.timeline.regenerateStarted": "Generating a new voice for this line…",
     "editor.timeline.regenerateDone": "New voice ready",
     "editor.timeline.regenerateFailed": "Couldn't generate a voice for this line",
@@ -1522,18 +1524,18 @@ export const editor = defineNamespace({
     "editor.dub.pullAgainTheirs": "Now in {file}",
     "editor.dub.pullAgainKeep": "Keep mine",
     "editor.dub.pullAgainLineChanged": "The line changed while this was open. Nothing was replaced.",
-    "editor.history.stepValidate": "Validate line",
-    "editor.history.stepUnvalidate": "Remove your validation",
+    "editor.history.stepValidate": "Validate Text",
+    "editor.history.stepUnvalidate": "Remove your text validation",
     "editor.history.stepValidateMany": plural({
-      one: "Validate {count} line",
-      other: "Validate {count} lines",
+      one: "Validate text on {count} line",
+      other: "Validate text on {count} lines",
     }),
     "editor.history.stepUnvalidateMany": plural({
-      one: "Remove your validation from {count} line",
-      other: "Remove your validation from {count} lines",
+      one: "Remove your text validation from {count} line",
+      other: "Remove your text validation from {count} lines",
     }),
-    "editor.history.stepValidateAudio": "Validate recording",
-    "editor.history.stepUnvalidateAudio": "Remove your recording validation",
+    "editor.history.stepValidateAudio": "Validate Audio",
+    "editor.history.stepUnvalidateAudio": "Remove your audio validation",
     "editor.history.stepValidateAudioMany": plural({
       one: "Validate {count} recording",
       other: "Validate {count} recordings",
@@ -1602,7 +1604,7 @@ export const editor = defineNamespace({
     "editor.history.reasonUnavailable": "This step can't be undone anymore.",
     "editor.history.reasonFailed": "It couldn't be saved. Try again.",
     // Decision 11 (2026-10-20): one history per person and project, on every device.
-    "editor.history.reasonApproved": "{name} approved it afterwards, so it was left as it is.",
+    "editor.history.reasonApproved": "{name} validated the audio afterwards, so it was left as it is.",
     "editor.history.reasonNotAllowed": "You can no longer make this change, so it was left as it is.",
     "editor.history.reasonLinesChanged": "These lines have changed since you made them, so Undo left them as they are.",
     "editor.history.reasonOtherDevice": "It changed a setting kept only on the device it was made on, so it can only be undone there.",
@@ -1610,7 +1612,7 @@ export const editor = defineNamespace({
     "editor.history.blockedOffline": "“{step}” can't be undone or redone while offline. It's kept for when you're back online.",
     "editor.history.movedUndo": "“{step}” was already undone on another of your devices, so nothing changed here",
     "editor.history.movedRedo": "“{step}” was already redone on another of your devices, so nothing changed here",
-    "editor.history.skippedApproved": "Skipped “{step}”: {name} approved it since",
+    "editor.history.skippedApproved": "Skipped “{step}”: {name} validated the audio since",
     "editor.history.skippedNotAllowed": "Skipped “{step}”: you can no longer make that change",
     "editor.history.skippedLinesChanged": "Skipped “{step}”: these lines have changed since you made them, so Undo left them as they are",
     "editor.history.skippedOtherDevice": "“{step}” was made on another device and can only be undone there",
@@ -1932,13 +1934,13 @@ export const editor = defineNamespace({
     "editor.station.placedOnTwo": "Placed on {a} and {b} · open on {open}",
     "editor.station.waiting": "Waiting",
     "editor.station.waitingCount": "Waiting · {done} of {need}",
-    "editor.station.approved": "Approved",
+    "editor.station.approved": "Validated",
     "editor.station.version": "Version {n}",
-    "editor.station.approve": "Approve",
-    "editor.station.approveAuto": "Approve it yourself",
-    "editor.station.approvedAuto": "Approved automatically",
-    "editor.station.approveTip": "Approve the clip on {line} (A)",
-    "editor.station.approveTakeTip": "Approve the take (A)",
+    "editor.station.approve": "Validate",
+    "editor.station.approveAuto": "Validate it yourself",
+    "editor.station.approvedAuto": "Validated automatically",
+    "editor.station.approveTip": "Validate the clip on {line} (A)",
+    "editor.station.approveTakeTip": "Validate the take (A)",
     "editor.station.undoTip": "Undo your last change to this recording",
     "editor.station.nothingToUndo": "Nothing to undo",
     "editor.station.laneTip": "Drag across the recording to select a part; click to place the cursor",
@@ -1956,7 +1958,7 @@ export const editor = defineNamespace({
     "editor.station.helpSaveTerm": "Saving",
     "editor.station.helpSave": "Cuts and inserts wait until you save. Save saves over the take, and Undo brings the old sound back. Save's ▾ saves a new version instead and keeps the original.",
     "editor.station.helpKeysTerm": "Keys",
-    "editor.station.helpKeys": "Space plays, K keeps, ⌫ deletes, I inserts, A approves, L loops, + and − zoom, 0 shows the whole take, {mod}Z undoes, {mod}S saves. After Record now, Enter keeps the new recording.",
+    "editor.station.helpKeys": "Space plays, K keeps, ⌫ deletes, I inserts, A validates, L loops, + and − zoom, 0 shows the whole take, {mod}Z undoes, {mod}S saves. After Record now, Enter keeps the new recording.",
     "editor.station.startFlag": "Start {time}",
     "editor.station.endFlag": "End {time}",
     "editor.station.dragStart": "Drag to trim the start",
@@ -2014,8 +2016,8 @@ export const editor = defineNamespace({
     "editor.station.hSavedOver": "Saved over",
     "editor.station.hSavedOverWith": "Saved over: {what} · used on {lines}",
     "editor.station.hTrimmed": "Trimmed: Start {a}, End {b}",
-    "editor.station.hApproved": "Approved",
-    "editor.station.hUnapproved": "Approval withdrawn",
+    "editor.station.hApproved": "Validated",
+    "editor.station.hUnapproved": "Validation withdrawn",
     "editor.station.hRenamed": "Renamed to “{name}”",
     "editor.station.hMoved": "Moved on the timeline",
     "editor.station.hSplit": "Split at {time}",
@@ -2047,7 +2049,7 @@ export const editor = defineNamespace({
     "editor.station.makesVersion": "Makes a new version",
     "editor.station.hDraftDeleted": "{n}. Deleted {len} at {time} · not saved yet",
     "editor.station.hDraftInserted": "{n}. Inserted {label} ({len}) at {time} · not saved yet",
-    "editor.station.hint": "Drag across the waveform to select a part; click to place the cursor. Drag Start or End to trim. Space plays; K keeps, ⌫ deletes, I inserts, A approves, {mod}Z undoes. Hold {hold} to curve the volume line.",
+    "editor.station.hint": "Drag across the waveform to select a part; click to place the cursor. Drag Start or End to trim. Space plays; K keeps, ⌫ deletes, I inserts, A validates, {mod}Z undoes. Hold {hold} to curve the volume line.",
     "editor.station.fromLibrary": "From the library",
     "editor.station.libraryEmpty": "No other recordings in this file yet.",
     "editor.station.fromFile": "From a file…",
@@ -2891,13 +2893,13 @@ export const editor = defineNamespace({
     "editor.validation.noContentTooltip": "No text to validate",
     "editor.validation.ariaNoContent": "No text to validate — {ref}.",
     "editor.validation.ariaValidatedByYou":
-      "Validated by you, {ref}. Click to see the list, where you can remove your validation.",
-    "editor.validation.ariaValidatedByYouNoAction": "Validated by you, {ref}.",
+      "Text validated by you, {ref}. Click to see the list, where you can remove your validation.",
+    "editor.validation.ariaValidatedByYouNoAction": "Text validated by you, {ref}.",
     "editor.validation.ariaValidatedByOthers":
-      "Validated by others — {ref}. Click to add your validation.",
-    "editor.validation.ariaNotValidated": "Not validated — {ref}. Click to validate.",
-    "editor.validation.ariaNotValidatedNoAction": "Not validated — {ref}.",
-    "editor.validation.ariaValidatedByOthersNoAction": "Validated by others — {ref}.",
+      "Text validated by others — {ref}. Click to add your validation.",
+    "editor.validation.ariaNotValidated": "Text not validated — {ref}. Click to validate.",
+    "editor.validation.ariaNotValidatedNoAction": "Text not validated — {ref}.",
+    "editor.validation.ariaValidatedByOthersNoAction": "Text validated by others — {ref}.",
     "editor.validation.validatedBy": "Text validated by",
     "editor.readOnly.reviewerNoTextValidation":
       "Viewing as reviewer. You can comment, but this project does not let you validate text.",
@@ -3145,7 +3147,7 @@ export const editor = defineNamespace({
       "translation, so that styling won't appear in exports.",
 
     // — AI drafting on the target side ————————————————————————————
-    "editor.ai.draftBadge": "AI draft · review required",
+    "editor.ai.draftBadge": "AI draft",
     "editor.ai.draftBadgeAria": "AI draft — human review required",
     "editor.ai.lookingUpExamples": "Looking up similar examples…",
     "editor.ai.generatingTranslation": "Translating…",
@@ -3757,16 +3759,16 @@ export const editor = defineNamespace({
     "editor.bookHealth.cellAiDraft": "Cell {number}: AI draft, not validated yet",
     "editor.bookHealth.cellTranslated": "Cell {number}: translated, not validated yet",
     "editor.bookHealth.cellUntranslated": "Cell {number}: untranslated",
-    "editor.bookHealth.cellTextValidatedRecordingApproved": "Cell {number}: text validated; recording approved",
+    "editor.bookHealth.cellTextValidatedRecordingApproved": "Cell {number}: text validated; recording validated",
     "editor.bookHealth.cellTextValidatedRecorded": "Cell {number}: text validated; recorded, not validated yet",
     "editor.bookHealth.cellTextValidatedNotRecorded": "Cell {number}: text validated; not recorded yet",
-    "editor.bookHealth.cellAiDraftRecordingApproved": "Cell {number}: AI draft, not validated yet; recording approved",
+    "editor.bookHealth.cellAiDraftRecordingApproved": "Cell {number}: AI draft, not validated yet; recording validated",
     "editor.bookHealth.cellAiDraftRecorded": "Cell {number}: AI draft, not validated yet; recorded, not validated yet",
     "editor.bookHealth.cellAiDraftNotRecorded": "Cell {number}: AI draft, not validated yet; not recorded yet",
-    "editor.bookHealth.cellTranslatedRecordingApproved": "Cell {number}: translated, not validated yet; recording approved",
+    "editor.bookHealth.cellTranslatedRecordingApproved": "Cell {number}: translated, not validated yet; recording validated",
     "editor.bookHealth.cellTranslatedRecorded": "Cell {number}: translated, not validated yet; recorded, not validated yet",
     "editor.bookHealth.cellTranslatedNotRecorded": "Cell {number}: translated, not validated yet; not recorded yet",
-    "editor.bookHealth.cellNoTextRecordingApproved": "Cell {number}: recording approved; no text yet",
+    "editor.bookHealth.cellNoTextRecordingApproved": "Cell {number}: recording validated; no text yet",
     "editor.bookHealth.cellNoTextRecorded": "Cell {number}: recorded, not validated yet; no text yet",
     "editor.bookHealth.cellNoTextNotRecorded": "Cell {number}: not recorded yet; no text yet",
     "editor.bookHealth.cellWithWarning": "{cell} · automatic warning",
@@ -4289,17 +4291,17 @@ export const editor = defineNamespace({
         },
       },
       "editor.station.waiting": {
-        description: "A recording's approval state in the Station's heading: not approved yet. Follows a clock symbol.",
+        description: "A recording's validation state in the Station's heading: not validated yet. Follows a clock symbol.",
       },
       "editor.station.waitingCount": {
-        description: "A recording's approval state when a project needs more than one approval: how many it has of how many.",
+        description: "A recording's validation state when a project needs more than one validation: how many it has of how many.",
         placeholders: {
-          done: "Approvals so far.",
-          need: "Approvals the project needs.",
+          done: "Validations so far.",
+          need: "Validations the project needs.",
         },
       },
       "editor.station.approved": {
-        description: "A recording's approval state in the Station's heading: approved. Follows a check mark.",
+        description: "A recording's validation state in the Station's heading: validated. Follows a check mark. AQU-2862: the Station is audio only, so the plain word is enough; never 'approved'.",
       },
       "editor.station.version": {
         description: "In the Station's heading, which saved version of the recording this is (the first edit saved is version 2).",
@@ -4308,27 +4310,27 @@ export const editor = defineNamespace({
         },
       },
       "editor.station.approve": {
-        description: "Button in the Station's heading that approves the open recording.",
+        description: "Button in the Station's heading that validates the open recording (casts your audio validation). AQU-2862: the Station is audio only, so plain 'Validate'; never 'Approve'.",
       },
       "editor.station.approveAuto": {
         description:
-          "The Station's Approve button when the only approval you have on the recording is the one the " +
-          "app gave automatically when you recorded it: pressing it makes the approval your own.",
+          "The Station's Validate button when the only validation you have on the recording is the one the " +
+          "app gave automatically when you recorded it: pressing it makes the validation your own.",
         maxLength: 24,
       },
       "editor.station.approvedAuto": {
         description:
-          "A recording's state in the Station's heading when the only approval on it is the one the app gave " +
-          "automatically to the person who recorded it; it still waits for a person's approval. Follows a clock sign.",
+          "A recording's state in the Station's heading when the only validation on it is the one the app gave " +
+          "automatically to the person who recorded it; it still waits for a person's validation. Follows a clock sign.",
       },
       "editor.station.approveTip": {
-        description: "Tooltip of the Station's Approve button; A is its keyboard shortcut.",
+        description: "Tooltip of the Station's Validate button; A is its keyboard shortcut.",
         placeholders: {
           line: "The line the recording is open on.",
         },
       },
       "editor.station.approveTakeTip": {
-        description: "Tooltip of the Station's Approve button on one piece of a split take, which approves the whole take.",
+        description: "Tooltip of the Station's Validate button on one piece of a split take, which validates the whole take.",
       },
       "editor.station.undoTip": {
         description: "Tooltip of the Station's Undo button: it takes back your last change to the open recording, even if you changed other things since (Cmd/Ctrl+Z is the project-wide Undo).",
@@ -4552,10 +4554,10 @@ export const editor = defineNamespace({
         },
       },
       "editor.station.hApproved": {
-        description: "History row: someone approved the recording.",
+        description: "History row: someone validated the recording.",
       },
       "editor.station.hUnapproved": {
-        description: "History row: someone withdrew their approval.",
+        description: "History row: someone withdrew their validation.",
       },
       "editor.station.hRenamed": {
         description: "History row: the recording was renamed.",
@@ -6827,6 +6829,18 @@ export const editor = defineNamespace({
           percent: "Whole-number percentage, already rounded, without the % sign.",
         },
       },
+      "editor.milestone.percentTextValidated": {
+        description:
+          "AQU-2862: editor.milestone.percentValidated on a file that shows the " +
+          "audio progress column beside the text one, where a bare 'validated' " +
+          "could mean either. The share of the division's lines whose TEXT a " +
+          "reviewer has validated; the twin of editor.milestone.percentAudioValidated. " +
+          "Hover text and what a screen reader reads.",
+        maxLength: 24,
+        placeholders: {
+          percent: "Whole-number percentage, already rounded, without the % sign.",
+        },
+      },
       "editor.milestone.percentRecorded": {
         description:
           "AQU-2110: first line of the AUDIO progress figure in the picker row — " +
@@ -8508,8 +8522,9 @@ export const editor = defineNamespace({
       "editor.selection.validateText": {
         description:
           "Label of the selection toolbar's bulk text validation button, and of "
-          + "the batch-validate confirm button. Says \"text cells\" because "
-          + "Validate audio sits beside it on the selection bar. A count badge follows.",
+          + "the batch-validate confirm button. AQU-2862: always 'Validate Text', "
+          + "paired with 'Validate Audio' (editor.selection.validateAudio) beside it, "
+          + "so neither button can be read as the other. A count badge follows.",
         maxLength: 20,
       },
       "editor.selection.validateAudioNoTakes": {
@@ -8556,7 +8571,8 @@ export const editor = defineNamespace({
           "Button in the selection toolbar that validates the recordings on every "
           + "selected line. SEPARATE from the text Validate beside it — signing off "
           + "a translation says nothing about whether anyone has listened to its "
-          + "recording. The word is 'validate', never 'approve'.",
+          + "recording. AQU-2862: 'Validate Audio', the twin of 'Validate Text' "
+          + "(editor.selection.validateText). The word is 'validate', never 'approve'.",
         maxLength: 26,
       },
       "editor.selection.validatedAudioToast": {
@@ -8759,7 +8775,7 @@ export const editor = defineNamespace({
         },
       },
       "editor.batchFile.validateTitle": {
-        description: "Title of the batch-validate modal for the open file.",
+        description: "Title of the batch-validate modal for the open file. It validates the TEXT only (AQU-2862: say so, since a file can also hold recordings).",
         maxLength: 40,
       },
       "editor.batchFile.validateCountTitle": {
@@ -9143,7 +9159,7 @@ export const editor = defineNamespace({
       "editor.batchBooks.workInBook": { description: "Toast naming a book with remaining translation or validation work.", placeholders: { name: "Book name." } },
       "editor.batchBooks.afterImport": { description: "Title of the optional book validation prompt after importing target translations." },
       "editor.batchBooks.validateTitle": {
-        description: "Title of the header dialog that validates whole books.",
+        description: "Title of the header dialog that validates the TEXT of whole books (AQU-2862: say text, since a project can also hold recordings).",
         maxLength: 32,
       },
       "editor.batchBooks.draftTitle": {
@@ -9210,7 +9226,7 @@ export const editor = defineNamespace({
           + "Explains that only unedited AI drafts are replaced and human translations stay as they are.",
       },
       "editor.batchBooks.confirmValidate": {
-        description: "Confirm button that starts validation of the checked books.",
+        description: "Confirm button that starts validating the text of the checked books. Same words as the dialog title.",
         maxLength: 24,
       },
       "editor.batchBooks.confirmDraft": {
@@ -9218,7 +9234,7 @@ export const editor = defineNamespace({
         maxLength: 24,
       },
       "editor.batchBooks.menuValidate": {
-        description: "Header menu item that opens the validate-books dialog.",
+        description: "Header menu item that opens the dialog that validates the text of whole books.",
         maxLength: 28,
       },
       "editor.batchBooks.menuDraft": {
@@ -10395,8 +10411,8 @@ export const editor = defineNamespace({
       },
       "editor.timeline.takeMenuApproveAuto": {
         description:
-          "Item in a take's right-click menu when the only approval you have on the take is the one the app " +
-          "gave automatically when you recorded it: choosing it makes the approval your own (it does not remove it).",
+          "Item in a take's right-click menu when the only validation you have on the take is the one the app " +
+          "gave automatically when you recorded it: choosing it makes the validation your own (it does not remove it).",
         maxLength: 60,
       },
       "editor.timeline.takeMenuDeletePiece": {
@@ -10594,9 +10610,9 @@ export const editor = defineNamespace({
       "editor.dub.pullAgainTheirs": { description: "Pull again window: label beside the paired reference line's current text.", placeholders: { file: "The reference file's name (user content)." } },
       "editor.dub.pullAgainKeep": { description: "Pull again window: button that closes it and leaves the line as it is.", maxLength: 20 },
       "editor.history.stepEditText": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user edited the translation of a line (one editing session). A short verb phrase.", maxLength: 40 },
-      "editor.history.stepValidate": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user validated (approved) one line's translation. A short verb phrase.", maxLength: 40 },
-      "editor.history.stepUnvalidate": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user took back their own validation of one line's translation. A short verb phrase.", maxLength: 40 },
-      "editor.history.stepValidateAudio": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user validated (approved) one recording. A short verb phrase.", maxLength: 40 },
+      "editor.history.stepValidate": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user validated one line's TEXT. AQU-2862: 'Validate Text', the twin of stepValidateAudio, because the history lists both kinds. A short verb phrase.", maxLength: 40 },
+      "editor.history.stepUnvalidate": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user took back their own validation of one line's text. A short verb phrase.", maxLength: 40 },
+      "editor.history.stepValidateAudio": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user validated one recording. AQU-2862: 'Validate Audio', the twin of stepValidate. A short verb phrase.", maxLength: 40 },
       "editor.history.stepUnvalidateAudio": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user took back their own validation of one recording. A short verb phrase.", maxLength: 40 },
       "editor.history.stepChooseTake": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user chose which take (recording) plays for a line. A short verb phrase.", maxLength: 40 },
       "editor.history.stepDeleteTake": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a take (recording or generated voice) was deleted. A short verb phrase.", maxLength: 40 },
@@ -10607,8 +10623,8 @@ export const editor = defineNamespace({
       "editor.history.stepAddFolder": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a folder of timeline tracks was made. A short verb phrase.", maxLength: 40 },
       "editor.history.stepRenameTrack": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a timeline track was renamed. A short verb phrase.", maxLength: 40 },
       "editor.history.stepDeleteTrack": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a timeline track (and its recordings) was deleted. A short verb phrase.", maxLength: 40 },
-      "editor.history.stepValidateMany": { description: "Name of one history step: the user validated many lines at once (bulk). {count} is the number of lines.", placeholders: { count: "A number." } },
-      "editor.history.stepUnvalidateMany": { description: "Name of one history step: the user took back their own validation from many lines at once. {count} is the number of lines.", placeholders: { count: "A number." } },
+      "editor.history.stepValidateMany": { description: "Name of one history step: the user validated the text of many lines at once (bulk). {count} is the number of lines.", placeholders: { count: "A number." } },
+      "editor.history.stepUnvalidateMany": { description: "Name of one history step: the user took back their own text validation from many lines at once. {count} is the number of lines.", placeholders: { count: "A number." } },
       "editor.history.stepValidateAudioMany": { description: "Name of one history step: the user validated many recordings at once. {count} is the number of recordings.", placeholders: { count: "A number." } },
       "editor.history.stepUnvalidateAudioMany": { description: "Name of one history step: the user took back their own validation from many recordings at once. {count} is the number of recordings.", placeholders: { count: "A number." } },
       "editor.history.stepTrackColour": { description: "Name of one history step: the colour of one or more timeline tracks was changed. {count} is how many tracks.", placeholders: { count: "A number." } },
@@ -10635,7 +10651,7 @@ export const editor = defineNamespace({
       "editor.history.reasonGone": { description: "Why an undo did not happen: the line, take or track it changed has been deleted since." },
       "editor.history.reasonUnavailable": { description: "Why an undo did not happen: this kind of step can no longer be undone." },
       "editor.history.reasonFailed": { description: "Why an undo did not happen: it could not be saved (for example, a network error)." },
-      "editor.history.reasonApproved": { description: "Why an undo did not happen: someone else approved the recording (or text) this step made, after it was made. Undoing would throw their approval away.", placeholders: { name: "The username of the person who approved it." } },
+      "editor.history.reasonApproved": { description: "Why an undo did not happen: someone else validated the recording this step made, after it was made. Undoing would throw their validation away.", placeholders: { name: "The username of the person who validated it." } },
       "editor.history.reasonNotAllowed": { description: "Why an undo did not happen: the user may no longer make this change (for example, they lost access to that language)." },
       "editor.history.reasonLinesChanged": { description: "Why undoing 'make lines from a recording' did not happen: someone recorded, translated or edited one of those lines after they were made, so all of them were kept." },
       "editor.history.reasonOtherDevice": { description: "Why an undo in the History panel did not happen: the step changed a project setting that is kept only on one device (such as Audio loading), and this is a different device." },
@@ -10643,7 +10659,7 @@ export const editor = defineNamespace({
       "editor.history.blockedLanguage": { description: "Toast when Undo is waiting because the step was made in another language that could not be opened from here. The step is kept; it can be undone after opening that language.", placeholders: { language: "The language's name as the language switcher shows it.", step: "The step's name." } },
       "editor.history.movedUndo": { description: "Toast when Undo found that the same person had already undone this step on another computer or browser. Nothing was changed.", placeholders: { step: "The step's name." } },
       "editor.history.movedRedo": { description: "Toast when Redo found that the same person had already redone this step on another computer or browser. Nothing was changed.", placeholders: { step: "The step's name." } },
-      "editor.history.skippedApproved": { description: "Toast when Undo was not applied because someone else approved what the step made (e.g. a new recording) since. Nothing was changed.", placeholders: { step: "The step's name.", name: "The username of the person who approved it." } },
+      "editor.history.skippedApproved": { description: "Toast when Undo was not applied because someone else validated the recording the step made since. Nothing was changed.", placeholders: { step: "The step's name.", name: "The username of the person who validated it." } },
       "editor.history.skippedNotAllowed": { description: "Toast when Undo was not applied because the user may no longer make that change. Nothing was changed.", placeholders: { step: "The step's name." } },
       "editor.history.skippedLinesChanged": { description: "Toast when undoing 'make lines from a recording' was not applied: someone recorded, translated or edited one of those lines after they were made, so every line was kept.", placeholders: { step: "The step's name." } },
       "editor.history.skippedOtherDevice": { description: "Toast when Undo or Redo was not applied because the step changed a project setting kept only on another device (such as Audio loading).", placeholders: { step: "The step's name." } },
@@ -12521,11 +12537,11 @@ export const editor = defineNamespace({
       },
       "editor.ai.draftBadge": {
         description:
-          "Amber 9px badge on a translation the AI wrote that no human has checked " +
-          "yet. Two halves separated by a middle dot: what it is, then what is " +
-          "required. The 'review required' half is a policy statement and must " +
-          "survive.",
-        maxLength: 30,
+          "AQU-2863: one quiet muted word at the right of a line's header while the " +
+          "line's current translation is the one the AI wrote. It goes away once a " +
+          "person edits or validates the line. A short noun phrase ('a draft made by " +
+          "AI'), not a warning and not an instruction; keep it as short as the English.",
+        maxLength: 16,
       },
       "editor.ai.draftBadgeAria": {
         description:
@@ -14744,11 +14760,11 @@ export const editor = defineNamespace({
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellTextValidatedRecordingApproved": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is checked and the recording is approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is checked and the recording is validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellTextValidatedRecorded": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is checked and the recording is not approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is checked and the recording is not validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellTextValidatedNotRecorded": {
@@ -14756,11 +14772,11 @@ export const editor = defineNamespace({
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellAiDraftRecordingApproved": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is an unchecked AI draft and the recording is approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is an unchecked AI draft and the recording is validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellAiDraftRecorded": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is an unchecked AI draft and the recording is not approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is an unchecked AI draft and the recording is not validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellAiDraftNotRecorded": {
@@ -14768,11 +14784,11 @@ export const editor = defineNamespace({
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellTranslatedRecordingApproved": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is not checked and the recording is approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is not checked and the recording is validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellTranslatedRecorded": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is not checked and the recording is not approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. The text is not checked and the recording is not validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellTranslatedNotRecorded": {
@@ -14780,11 +14796,11 @@ export const editor = defineNamespace({
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellNoTextRecordingApproved": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. There is no text and the recording is approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. There is no text and the recording is validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellNoTextRecorded": {
-        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. There is no text and the recording is not approved.",
+        description: "Screen-reader name of one small square in the sidebar's chapter progress. A square is one line of the chapter. There is no text and the recording is not validated.",
         placeholders: { number: "The line's place in the chapter, counted from 1." },
       },
       "editor.bookHealth.cellNoTextNotRecorded": {

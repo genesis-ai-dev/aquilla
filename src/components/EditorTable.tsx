@@ -280,7 +280,7 @@ import {
   type MilestoneNavigationItem,
   type MilestoneNavigatorEditing,
 } from "./ChapterNavigator"
-import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
+import { laneCountsAudio, type LaneDelivers } from "@/lib/lanes/lane-delivers"
 import { PericopeSuggestions as PericopeSuggestionsImpl } from "./PericopeSuggestions"
 import type { PericopeSuggestion } from "@/lib/pericope/suggest"
 import { usePericopeSuggestions } from "@/hooks/usePericopeSuggestions"
@@ -1978,9 +1978,12 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     checking: audioChecking,
     expectAudio: heardLinesLoading || (audioMemoryKey !== null && fileLastSeenWithAudio(audioMemoryKey)),
   })
-  // Media redesign slice 2: an Audio language's lines are its recordings, so
-  // its audio check is drawn on every line from the first, recorded or not.
-  const audioColumn = audioOnlyLane && fileAudioColumn === "off" ? "on" : fileAudioColumn
+  // A language that delivers audio, alone (media redesign slice 2) or beside
+  // text (Sam, 2026-12-29), owes a recording on every line, so its audio check
+  // is drawn from the first line, recorded or not, and follows a change of
+  // Delivers at once. Only a text language waits for a first recording.
+  const owesAudio = audioOnlyLane || laneCountsAudio(laneDelivers)
+  const audioColumn = owesAudio && fileAudioColumn === "off" ? "on" : fileAudioColumn
   useEffect(() => {
     if (audioMemoryKey && !audioChecking) rememberFileAudio(audioMemoryKey, hasAudio)
   }, [audioMemoryKey, audioChecking, hasAudio])
@@ -10351,11 +10354,27 @@ function EditorRow({
                 {t("editor.presence.heldBy", { name: bidiIsolate(lockHolderLabel) })}
               </span>
             )}
-            {/* AQU-1041: no AI-draft tag here. The cell header renders the same
-                for a machine draft as for a human-typed one. The underlying
-                `cell.aiDrafted` provenance stays — the org overview's AI-drafted
-                stat, the selection bar's bulk-validate eligibility, and the
-                editor's draft-hydration rules all still read it. */}
+            {/* AQU-2863: a quiet "AI draft" word while the line's current text
+                is the AI's. Not the amber badge AQU-1041 removed — plain muted
+                text like the lock-holder note above, no pill or background.
+                `cell.aiDrafted` is the same provenance the org overview's
+                AI-drafted stat and bulk-validate read: the server clears it on
+                a person's commit and on a validation (event-projection,
+                AQU-292). `localTargetDraft` is a person's commit still on its
+                way to the server, so the word goes the moment they save. */}
+            {cell.aiDrafted && !localTargetDraft && (
+              <span
+                data-ai-draft-label
+                className={cn(
+                  // The row's ⋯ button starts inside this lane's end; without
+                  // the margin the two read as "AI draft…".
+                  "inline-flex shrink-0 items-center text-[10px] leading-none text-muted-foreground md:me-3",
+                  !(lowMemoryActive && lockHolderLabel) && remoteCellPresence.length === 0 && "ms-auto",
+                )}
+              >
+                {t("editor.ai.draftBadge")}
+              </span>
+            )}
             </>
           )}
         >

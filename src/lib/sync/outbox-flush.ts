@@ -2,6 +2,7 @@
  * POST batches to /events; groups by fileId for per-file sync JWT scope.
  */
 
+import { noteAcceptedTranscripts } from "@/lib/audio/queued-transcripts"
 import { ELEVATION_HOLD_REASON, type CqrsRawEvent } from "./outbox-types"
 import {
   markOutboxAttempt,
@@ -838,6 +839,13 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
         deps.onApplied?.(frames, sent)
         for (const listener of appliedListeners) listener(frames, sent)
       }
+    }
+    // AQU-2523: a transcript that has arrived is not made again while the read
+    // catches up. Told of every ACCEPTED event, not the frames above: a replay
+    // is accepted with no frame.
+    if (acceptedIds.size > 0 && shouldSurface()) {
+      const staleIds = new Set((body.stale ?? []).map((s) => s.id))
+      noteAcceptedTranscripts(batch.filter((r) => acceptedIds.has(r.id) && !staleIds.has(r.id)).map((r) => r.event))
     }
     // A copy rescued from the desktop offline queue goes back to it when
     // refused, where the user retries or discards it; the offline adapter

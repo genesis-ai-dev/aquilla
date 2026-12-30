@@ -163,7 +163,10 @@ export function RecordingVideoSurface({
   // preference is keyed by the film's address, and this is the same film — so
   // the two agree without either knowing about the other. A team working from
   // Spanish must not hear English the moment they hit record.
-  const stream = useHlsVideo(videoRef, src, { audioLanguage: readFilmAudioLanguage(src) })
+  //
+  // AQU-2273: and with the library's own buffering. A take sits paused through
+  // the countdown, then plays as recording starts — never on a thin buffer.
+  const stream = useHlsVideo(videoRef, src, { audioLanguage: readFilmAudioLanguage(src), narrowBuffer: false })
   const pipeline = stream.pipeline
   /** A source that will not load leaves NOTHING behind — see the render. */
   const [failed, setFailed] = useState(false)

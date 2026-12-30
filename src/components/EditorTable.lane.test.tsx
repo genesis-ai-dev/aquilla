@@ -235,7 +235,7 @@ describe("EditorTable — active lane threads into target-side emits", () => {
     emitCellValidate.mockClear()
     renderTable("fr", [{ kind: "lane", value: "es" }])
 
-    const button = await screen.findByRole("button", { name: /^Not validated — .*\.$/ })
+    const button = await screen.findByRole("button", { name: /^Text not validated — .*\.$/ })
     expect(button.getAttribute("aria-label")).not.toMatch(/click/i)
     // aria-disabled rather than disabled, so its hover can still say why
     // (2026-09-23). The click must still do nothing.

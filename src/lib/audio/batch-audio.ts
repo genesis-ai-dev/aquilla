@@ -171,6 +171,7 @@ import { batchAudioSeconds, zeroShotBatchCostLine } from "./zero-shot-batch"
 import { confirmZeroShotBatch } from "./omni-warmup-toast"
 import { audioIdSeededWith } from "./upload"
 import { getTranscribeStatus } from "./transcribe-status"
+import { queuedTranscriptKey, typedTextKey, readQueuedTranscripts, settleDeliveredTranscripts, type QueuedTranscripts } from "./queued-transcripts"
 import { pageIsLeaving, startStoredTranscribeRun, type StoredTranscribeRun, type TranscribeRunHandle, type TranscribeRunKind } from "./transcribe-runs"
 import { generateCellVoice } from "./voice-generate-helpers"
 import { ttsStatusKey, getTtsStatus } from "./tts"
@@ -261,6 +262,9 @@ export interface TranscribeAllArgs {
      *  report's Retry can reach them too. */
     failedCells?: CellData[]
   }
+  /** @internal — test seam: AQU-2523's read of this device's queued
+   *  transcripts. */
+  readQueued?: typeof readQueuedTranscripts
 }
 
 /** AQU-2375: one row that did not transcribe, and why. `cell` is there for a
@@ -315,12 +319,18 @@ export function canTranscribeCell(c: CellData): c is CellData & { selectedAudioI
  * AQU-646: a cell needs transcription when it has a recording and either
  * (media segment) no transcript text yet, or (recorded take) no word timings
  * for that recording. Shared by runTranscribeAll and the workspace menu count.
+ *
+ * AQU-2523: `queued` is this device's transcripts still on their way to the
+ * server (queued-transcripts.ts). A recording in it is transcribed, whatever
+ * the read says yet.
  */
-export function needsTranscription(c: CellData): boolean {
+export function needsTranscription(c: CellData, queued?: QueuedTranscripts): boolean {
   if (!canTranscribeCell(c)) return false
+  const key = queued ? queuedTranscriptKey(c.id, c.selectedAudioId) : ""
   // SUB-29: the source-vs-take split is attachment PROVENANCE, not cell
   // medium — a dub take recorded onto a media section follows the take rule.
-  if (isSourceSegmentSelected(c)) return !c.transcription?.trim()
+  if (isSourceSegmentSelected(c)) return !c.transcription?.trim() && !queued?.text.has(key) && !queued?.text.has(typedTextKey(c.id))
+  if (queued?.timings.has(key)) return false
   const existingTimings = c.audioTimings?.[c.selectedAudioId]
   return !existingTimings || existingTimings.length === 0
 }
@@ -343,11 +353,18 @@ export async function runTranscribeAll(args: TranscribeAllArgs): Promise<Transcr
   const { cells, projectId, session, carryOn } = args
   const targetLanguage = args.targetLanguage ?? args.language
 
+  // AQU-2523: read when the run starts, not when the menu was drawn, so a
+  // transcript queued since (or one queued before a reload) is not sent again.
+  // A forced run re-transcribes on purpose and does not ask.
+  if (!args.force) settleDeliveredTranscripts(cells, isSourceSegmentSelected)
+  const queued = args.force
+    ? undefined
+    : await (args.readQueued ?? readQueuedTranscripts)(projectId, cells.flatMap((c) => c.fileId ? [c.fileId] : []))
   const targets = cells.filter((c) => {
     // AQU-928: a forced run keeps only the "has audio" half of the gate — the
     // caller already decided WHICH cells; re-transcribing one that has a
     // transcript is the point.
-    if (args.force ? !canTranscribeCell(c) : !needsTranscription(c)) return false
+    if (args.force ? !canTranscribeCell(c) : !needsTranscription(c, queued)) return false
     // Skip cells already being transcribed.
     const st = getTranscribeStatus(c.selectedAudioId!)
     if (st.kind === "loading" || st.kind === "transcribing") return false
@@ -355,7 +372,14 @@ export async function runTranscribeAll(args: TranscribeAllArgs): Promise<Transcr
   })
 
   // AQU-2375: carrying a run on counts what landed before the reload.
-  const priorDone = carryOn ? carryOn.stored.doneIds.length : 0
+  // AQU-2523: and what was made but not yet noted as done when it reloaded:
+  // its transcript is on its way to the server or already read, so it is not
+  // sent again.
+  const noted = new Set(carryOn ? [...carryOn.stored.doneIds, ...carryOn.stored.failed.map((f) => f.cellId)] : [])
+  const madeUnnoted = carryOn && queued
+    ? cells.filter((c) => !noted.has(c.id) && canTranscribeCell(c) && !needsTranscription(c, queued)).length
+    : 0
+  const priorDone = carryOn ? carryOn.stored.doneIds.length + madeUnnoted : 0
   const priorFailed: TranscribeRowFailure[] = carryOn
     ? carryOn.stored.failed
         .filter((f) => !targets.some((c) => c.id === f.cellId))

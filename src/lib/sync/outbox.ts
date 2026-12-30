@@ -1104,6 +1104,8 @@ export async function getWaitingOutboxRecords(
 export async function getOutboxFileAudioRecords(
   projectId: string,
   fileId: string,
+  /** One more kind to include, in queue order with the audio ones. */
+  alsoKind?: string,
 ): Promise<OutboxRecord[]> {
   const ownerKey = activeOwnerKey
   try {
@@ -1127,7 +1129,7 @@ export async function getOutboxFileAudioRecords(
           event.projectId === projectId &&
           event.fileId === fileId &&
           typeof event.kind === "string" &&
-          event.kind.startsWith("cell.audio.")
+          (event.kind.startsWith("cell.audio.") || event.kind === alsoKind)
         ) {
           records.push(record)
         }

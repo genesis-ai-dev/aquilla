@@ -9,9 +9,10 @@
 // from its stored manifest or not at all.
 import {
   getVirtualFileHead,
-  loadVirtualManifest,
   type ManifestR2Bucket,
+  type VirtualFileHead,
 } from '../../../db/shared/virtual-source-store'
+import type { StoredRevisionManifest } from '../../../db/shared/file-revision'
 import type { AquillaDb } from '../../../db/shim/postgres'
 import { fileCountersRecomputeStmt } from './event-projection'
 import { fullProgressRecomputeStmts } from './progress-projection'
@@ -27,9 +28,9 @@ export type RecountOutcome =
   /** The stored counts were wrong: corrected, or on a dry run, would be. */
   | 'changed'
   | 'already-right'
-  /** Left alone: its source could not be read, or moved on during the run. */
+  /** Left alone: its source is missing or damaged, or moved on during the run. */
   | 'source-unavailable'
-  /** Left alone: the recount would have dropped a chapter or book row. */
+  /** Left alone: the recount would have dropped a chapter, book or file row. */
   | 'would-lose-rows'
 
 /** Files with a vote on a line whose translation is empty. Binds nothing. */
@@ -47,8 +48,8 @@ export const EMPTY_LINE_VOTES_FILES_SQL = `SELECT f.project_id, f.id, f.source_v
 interface StoredCounts {
   /** Every count the file stores, without the clocks a recount always moves. */
   counts: string
-  /** Its chapter and book rows. */
-  units: string[]
+  /** Which chapter, book and file rows it has. */
+  rows: string[]
 }
 
 async function storedCounts(db: AquillaDb, projectId: string, fileId: string): Promise<StoredCounts> {
@@ -69,10 +70,30 @@ async function storedCounts(db: AquillaDb, projectId: string, fileId: string): P
     .all<{ scope: string; section_key: string; lane_id: string; counts: string }>()
   return {
     counts: JSON.stringify([file?.counts, results.map((row) => row.counts)]),
-    units: results
-      .filter((row) => row.scope !== 'file')
-      .map((row) => JSON.stringify([row.scope, row.section_key, row.lane_id])),
+    rows: results.map((row) => JSON.stringify([row.scope, row.section_key, row.lane_id])),
   }
+}
+
+/**
+ * The file's stored source, read once and not kept: a run may walk thousands
+ * of files. Null when it is missing, does not parse, or is not this revision
+ * of this file. A failed request throws, and the caller goes on to the next.
+ */
+async function readManifest(r2: ManifestR2Bucket, head: VirtualFileHead): Promise<StoredRevisionManifest | null> {
+  const object = await r2.get(head.manifestR2Key)
+  if (!object) return null
+  let manifest: StoredRevisionManifest | null
+  try {
+    manifest = JSON.parse(await object.text()) as StoredRevisionManifest | null
+  } catch (error) {
+    if (error instanceof SyntaxError) return null
+    throw error
+  }
+  const isThisSource = manifest?.fileId === head.fileId &&
+    manifest.revisionN === head.headRevisionN &&
+    Array.isArray(manifest.units) &&
+    manifest.units.every((unit) => typeof unit?.cellId === 'string')
+  return isThisSource ? manifest : null
 }
 
 /** Thrown to undo the transaction: a dry run, or a recount not worth keeping. */
@@ -96,7 +117,7 @@ export async function recountEmptyLineVotes(
   const { project_id: projectId, id: fileId } = file
   // Read the source BEFORE the transaction, which holds the project's lock.
   const head = file.source_virtual ? await getVirtualFileHead(db, projectId, fileId) : null
-  const manifest = head && r2 ? await loadVirtualManifest(r2, head.manifestR2Key) : null
+  const manifest = head && r2 ? await readManifest(r2, head) : null
   if (file.source_virtual && !manifest) return 'source-unavailable'
 
   if (!db.transaction) throw new Error('recountEmptyLineVotes needs a transaction')
@@ -148,8 +169,8 @@ export async function recountEmptyLineVotes(
 
       const after = await storedCounts(tx, projectId, fileId)
       if (file.source_virtual) {
-        const kept = new Set(after.units)
-        if (before.units.some((unit) => !kept.has(unit))) throw new Undo('would-lose-rows')
+        const kept = new Set(after.rows)
+        if (before.rows.some((row) => !kept.has(row))) throw new Undo('would-lose-rows')
       }
       if (after.counts === before.counts) throw new Undo('already-right')
       if (!opts.apply) throw new Undo('changed')

@@ -11,8 +11,7 @@ import {
   type EmptyLineVotesFile,
   type RecountOutcome,
 } from '../sync-worker/src/events/empty-line-votes-recount'
-import type { ManifestR2Bucket } from '../db/shared/virtual-source-store'
-import { R2Client } from '../src/lib/migrate/r2-s3'
+import { manifestBucket } from './lib/manifest-bucket'
 import { decidePruneGate, PRODUCTION_FLAG } from './phantom-voice-prune'
 
 const EMPTY_LINE_VOTES_FLAG = '--votes-on-empty-lines'
@@ -35,27 +34,6 @@ function connectionString(): string {
 }
 
 /**
- * The bucket holding the sources that are not in Postgres, for the target
- * neon-target named. Undefined (local, or no R2 credentials): those files are
- * reported and left alone.
- */
-function manifestBucket(): ManifestR2Bucket | undefined {
-  const target = process.env.AQUILLA_NEON_TARGET?.trim()
-  const bucket = target === 'production' ? 'aquilla-snapshots' : target === 'dev' ? 'aquilla-snapshots-dev' : undefined
-  const accountId = process.env.R2_ACCOUNT_ID?.trim()
-  const accessKeyId = process.env.R2_ACCESS_KEY_ID?.trim()
-  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY?.trim()
-  if (!bucket || !accountId || !accessKeyId || !secretAccessKey) return undefined
-  const client = new R2Client({ accountId, accessKeyId, secretAccessKey })
-  return {
-    get: async (key) => {
-      const body = await client.getObject(bucket, key)
-      return body === null ? null : { text: async () => body }
-    },
-  }
-}
-
-/**
  * `--votes-on-empty-lines`: correct the files whose stored counts took votes
  * on empty lines as validated text. DRY RUN unless --apply is passed; it
  * recounts each file and undoes it. Safe to re-run: a file already right is
@@ -69,7 +47,7 @@ function manifestBucket(): ManifestR2Bucket | undefined {
  * `--only <projectId>` does one project. Run it after the workers are
  * deployed: an older worker counts those votes again at the next edit. Files
  * whose source is not in Postgres also need R2_ACCOUNT_ID, R2_ACCESS_KEY_ID
- * and R2_SECRET_ACCESS_KEY.
+ * and R2_SECRET_ACCESS_KEY; each is read once, one file at a time.
  */
 async function recountVotesOnEmptyLines(): Promise<void> {
   const args = process.argv.slice(2)
@@ -99,7 +77,7 @@ async function recountVotesOnEmptyLines(): Promise<void> {
   try {
     // Never queue long behind a live write's locks.
     await db.exec(`SET lock_timeout = '5s'`)
-    const r2 = manifestBucket()
+    const r2 = manifestBucket(process.env, process.argv.includes(PRODUCTION_FLAG))
     const listed = await db.prepare(EMPTY_LINE_VOTES_FILES_SQL).all<EmptyLineVotesFile>()
     const files = listed.results.filter((file) => !only || file.project_id === only)
     const byOutcome: Record<RecountOutcome | 'failed', EmptyLineVotesFile[]> = {
@@ -122,8 +100,8 @@ async function recountVotesOnEmptyLines(): Promise<void> {
     )
     for (const file of changed) console.log(`  project ${file.project_id}  file ${file.id}`)
     const left = [
-      ['source-unavailable', 'left alone: source is not in Postgres and could not be read (R2 credentials?), or it changed during the run'],
-      ['would-lose-rows', 'left alone: the recount would drop a chapter or book row; look at it by hand'],
+      ['source-unavailable', 'left alone: source is not in Postgres and could not be read (no R2 credentials, or the object is missing or damaged), or it changed during the run'],
+      ['would-lose-rows', 'left alone: the recount would drop a stored row; look at it by hand'],
       ['failed', 'not recounted: see the error above; run again'],
     ] as const
     for (const [outcome, why] of left) {

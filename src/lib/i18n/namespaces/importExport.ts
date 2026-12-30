@@ -1726,6 +1726,7 @@ export const importExport = defineNamespace({
     }),
     "importExport.columnMapping.sourceColumnLabel": "Source text",
     "importExport.columnMapping.startColumnLabel": "Start timestamp",
+    "importExport.columnMapping.tableStartLabel": "Table starts at",
     "importExport.columnMapping.targetColumnLabel": "Target translation",
     "importExport.columnMapping.targetModeHint": "Pick the column with the translations. Map a ref column to match by " +
       "reference, start and end timestamps to match by timing, or the source text column to pair rows with lines " +
@@ -4651,6 +4652,13 @@ export const importExport = defineNamespace({
           "Label of the dropdown on the column-mapping screen where the user says " +
           "which column holds the time at which each row begins in the accompanying " +
           "recording. Field label for a control.",
+      },
+      "importExport.columnMapping.tableStartLabel": {
+        description:
+          "Label of the first dropdown on the column-mapping screen, where the user " +
+          "says which row of the spreadsheet its table begins on, for a sheet with a " +
+          "title above the column names. The choices read \"Row 1\", \"Row 2\" and so " +
+          "on, so the label and the choice are read together.",
       },
       "importExport.columnMapping.targetColumnLabel": {
         description:

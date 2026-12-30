@@ -283,7 +283,7 @@ describe("applyColumnMapping", () => {
 
   it("maps columns correctly with header", () => {
     const mapping = { sourceCol: 1, targetCol: 2, labelCol: 0, typeCol: 4, castCol: 3, startCol: null, endCol: null }
-    const result = applyColumnMapping(rows, mapping, true)
+    const result = applyColumnMapping(rows, mapping, 1)
     expect(result).toHaveLength(2)
     expect(result[0].original).toBe("In the beginning")
     expect(result[0].translated).toBe("Au commencement")
@@ -297,14 +297,14 @@ describe("applyColumnMapping", () => {
   it("skips rows with empty source column", () => {
     const rowsWithEmpty = [["ref", "source"], ["GEN 1:1", ""], ["GEN 1:2", "Text"]]
     const mapping = { sourceCol: 1, targetCol: null, labelCol: 0, castCol: null, startCol: null, endCol: null }
-    const result = applyColumnMapping(rowsWithEmpty, mapping, true)
+    const result = applyColumnMapping(rowsWithEmpty, mapping, 1)
     expect(result).toHaveLength(1)
     expect(result[0].ref).toBe("GEN 1:2")
   })
 
   it("works without header", () => {
     const mapping = { sourceCol: 0, targetCol: 1, labelCol: null, castCol: null, startCol: null, endCol: null }
-    const result = applyColumnMapping(rows, mapping, false) // no header skip
+    const result = applyColumnMapping(rows, mapping, 0) // no header skip
     expect(result[0].original).toBe("ref") // header row treated as data
     expect(result).toHaveLength(3)
   })
@@ -312,7 +312,7 @@ describe("applyColumnMapping", () => {
   it("parses HH:MM:SS timestamps", () => {
     const tsRows = [["00:01:00", "00:01:30", "Hello"]]
     const mapping = { sourceCol: 2, targetCol: null, labelCol: null, castCol: null, startCol: 0, endCol: 1 }
-    const result = applyColumnMapping(tsRows, mapping, false)
+    const result = applyColumnMapping(tsRows, mapping, 0)
     expect(result[0].start).toBe(60)
     expect(result[0].end).toBe(90)
   })
@@ -320,7 +320,7 @@ describe("applyColumnMapping", () => {
   it("parses bare numeric timestamps", () => {
     const tsRows = [["3.5", "7.0", "text"]]
     const mapping = { sourceCol: 2, targetCol: null, labelCol: null, castCol: null, startCol: 0, endCol: 1 }
-    const result = applyColumnMapping(tsRows, mapping, false)
+    const result = applyColumnMapping(tsRows, mapping, 0)
     expect(result[0].start).toBe(3.5)
     expect(result[0].end).toBe(7)
   })

@@ -301,7 +301,7 @@ export interface ColumnMapping {
 }
 
 /**
- * Apply a ColumnMapping to a sheet's rows (skipping the header row if present)
+ * Apply a ColumnMapping to a sheet's rows (skipping any title and header rows)
  * and produce TranslatableString-compatible objects.
  */
 import type { TranslatableString } from "./types"
@@ -315,7 +315,7 @@ export interface MappedRow {
   /** Canonical ref / cell label (e.g. "GEN 1:1") */
   ref: string
   type?: string
-  /** One-based row in the source sheet (including its header, when present). */
+  /** One-based row in the source sheet (counting any title and header rows). */
   sourceRow?: number
   castName: string | undefined
   start: number | undefined
@@ -346,16 +346,47 @@ export function parseTimestamp(s: string): number | undefined {
   return undefined
 }
 
+/** Column names the mapping screen recognises, lower-cased, per field. */
+export const COLUMN_NAMES = {
+  source: ["source", "src", "original", "source_text", "sourcetext", "en", "english"],
+  target: ["target", "tgt", "translation", "translated", "target_text", "targettext"],
+  label: ["ref", "reference", "id", "label", "cell", "verse", "canonical_ref", "key"],
+  type: ["type", "kind", "cell_type", "unit_type", "record_type"],
+  cast: ["cast", "character", "speaker", "cast_name", "character_name"],
+  start: ["start", "start_time", "timein", "time_in", "startms"],
+  end: ["end", "end_time", "timeout", "time_out", "endms"],
+}
+
+/** How far down a sheet its table may start: a title, a date, a blank line. */
+export const TABLE_START_ROWS = 10
+
 /**
- * Apply mapping to rows (header row is rows[0] if mapping was derived from it;
- * callers pass `hasHeader` to skip it).
+ * Guess the row a sheet's table starts at (0 = the first), for a sheet with a
+ * title above its column names. Only a guess: the mapping screen lets a person
+ * change it. In order: the first row holding two column names we know; the
+ * first row, when it holds one; the first row with more than one column, when
+ * everything above it has a single one.
+ */
+export function guessTableStart(rows: string[][]): number {
+  const known = new Set(Object.values(COLUMN_NAMES).flat())
+  const top = rows.slice(0, TABLE_START_ROWS)
+  const namesIn = (row: string[]) => row.filter((cell) => known.has(cell.trim().toLowerCase())).length
+  const named = top.findIndex((row) => namesIn(row) >= 2)
+  if (named !== -1) return named
+  if (top.length > 0 && top[0].length > 1 && namesIn(top[0]) > 0) return 0
+  return Math.max(0, top.findIndex((row) => row.length > 1))
+}
+
+/**
+ * Apply mapping to rows. The first `dataStart` rows are not data (a title, the
+ * column names) and are skipped.
  */
 export function applyColumnMapping(
   rows: string[][],
   mapping: ColumnMapping,
-  hasHeader: boolean,
+  dataStart: number,
 ): MappedRow[] {
-  const dataRows = hasHeader ? rows.slice(1) : rows
+  const dataRows = rows.slice(dataStart)
   const results: MappedRow[] = []
 
   for (const [rowIndex, row] of dataRows.entries()) {
@@ -377,7 +408,7 @@ export function applyColumnMapping(
       translated,
       ref,
       type,
-      sourceRow: rowIndex + (hasHeader ? 2 : 1),
+      sourceRow: rowIndex + dataStart + 1,
       castName,
       start,
       end,

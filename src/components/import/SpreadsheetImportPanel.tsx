@@ -132,11 +132,11 @@ export function SpreadsheetImportPanel({
     void handleFile(initialFile)
   }, [handleFile, initialFile])
 
-  async function handleMappingConfirm(mapping: ColumnMapping, hasHeader: boolean) {
+  async function handleMappingConfirm(mapping: ColumnMapping, dataStart: number) {
     if (!selectedSheet || !sourceFile) return
     setError(null)
 
-    const mappedRows = applyColumnMapping(selectedSheet.rows, mapping, hasHeader)
+    const mappedRows = applyColumnMapping(selectedSheet.rows, mapping, dataStart)
     if (mappedRows.length === 0) {
       setError(t("importExport.spreadsheet.noDataRows"))
       return

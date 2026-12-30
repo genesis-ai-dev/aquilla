@@ -202,7 +202,8 @@ describe("CellStore progress selectors", () => {
     expect(empty[0].subsections[0].translated).toBe(0)
     expect(first).toEqual(snapshot)
     store.replaceRowsForCell("a", [{ ...source, canonicalRef: "EXO 2:1" }, row("a", "target", "", "EXO 2:1", 2)])
-    expect(store.getNavigationIndex()[0]).toMatchObject({ label: "Exodus 2", validated: 1 })
+    // The moved row carries two votes and no text: no text is validated.
+    expect(store.getNavigationIndex()[0]).toMatchObject({ label: "Exodus 2", translated: 0, validated: 0 })
   })
 
   it("matches a cold build across lanes, pending edits, audio, display order and reset", () => {

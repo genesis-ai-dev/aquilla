@@ -28,7 +28,9 @@
  * GROUPS. One action that writes many things (bulk validation, applying a
  * voice to many lines) is ONE step: `withGroup` collects the steps recorded
  * inside it. Undoing a group undoes its parts newest first; parts someone
- * changed since are skipped and the rest still go.
+ * changed since are skipped and the rest still go — except parts that go
+ * TOGETHER (AQU-2541: the two halves of a Station Save over a piece of a
+ * take): they are asked first, and if one would be skipped, both are.
  *
  * SCOPE AND PERSISTENCE. One stack per (project, user), whatever language is
  * open (decision 11; it replaces Sam's Oct 14 one-per-language ruling). Steps
@@ -105,6 +107,18 @@ export type StepInput<D = unknown> = Omit<StepRecord<D>, "id" | "at" | "lane" | 
 export interface StepHandler<D = unknown> {
   undo(data: D): Promise<StepOutcome>
   redo(data: D): Promise<StepOutcome>
+  /**
+   * AQU-2541: what `undo`/`redo` would decide now, without writing: null when
+   * it would go ahead, `done` when what it would do already holds (someone
+   * did it), else the skip it would report. Read before a group runs, for
+   * its parts that go `together`.
+   */
+  check?(data: D, which: "undo" | "redo"): StepOutcome | null
+  /**
+   * AQU-2541: parts of one group with the same key are undone and redone
+   * together or not at all. Null: the part goes on its own.
+   */
+  together?(data: D): string | null
 }
 
 /** One undo or redo that did not happen, for the History panel. */
@@ -994,11 +1008,12 @@ async function runRecord(record: StepRecord, which: "undo" | "redo"): Promise<St
  *  were changed since are skipped; the group is done if any part was. */
 async function runGroup(record: StepRecord<{ steps: StepRecord[] }>, which: "undo" | "redo"): Promise<StepOutcome> {
   const parts = which === "undo" ? [...record.data.steps].reverse() : record.data.steps
+  const held = heldTogether(parts, which)
   let done = 0
   let skipped = 0
   let firstSkip: StepOutcome | null = null
   for (const part of parts) {
-    const outcome = await runRecord(part, which)
+    const outcome = held.get(part) ?? (await runRecord(part, which))
     if (outcome.kind === "done") done += 1
     else {
       skipped += 1
@@ -1007,6 +1022,38 @@ async function runGroup(record: StepRecord<{ steps: StepRecord[] }>, which: "und
   }
   if (done === 0) return firstSkip ?? { kind: "skipped", reason: "gone" }
   return skipped > 0 ? { kind: "done", partial: { skipped } } : { kind: "done" }
+}
+
+/**
+ * AQU-2541: the parts of a group held back because a part that goes
+ * `together` with them would be skipped, each with that part's reason (its
+ * approval, a change since). Asked before anything is written: half a
+ * Station Save over a piece undone left the old piece and the new one
+ * playing the same audio. A part whose work already holds (`done`, or its
+ * take already gone) holds nothing back. A key only one part has is no pair.
+ */
+function heldTogether(parts: readonly StepRecord[], which: "undo" | "redo"): Map<StepRecord, StepOutcome> {
+  const handlerOf = (kind: string) => {
+    const registered = handlers.get(kind)
+    return registered?.[registered.length - 1] as StepHandler<unknown> | undefined
+  }
+  const byKey = new Map<string, StepRecord[]>()
+  for (const part of parts) {
+    const key = handlerOf(part.kind)?.together?.(part.data)
+    if (key != null) byKey.set(key, [...(byKey.get(key) ?? []), part])
+  }
+  const held = new Map<StepRecord, StepOutcome>()
+  for (const pair of byKey.values()) {
+    if (pair.length < 2) continue
+    for (const part of pair) {
+      const why = handlerOf(part.kind)?.check?.(part.data, which)
+      if (why?.kind === "skipped" && why.reason !== "gone") {
+        for (const p of pair) held.set(p, why)
+        break
+      }
+    }
+  }
+  return held
 }
 
 export interface HistoryResult {

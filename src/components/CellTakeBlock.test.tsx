@@ -494,6 +494,20 @@ describe("train a voice from this recording", () => {
   })
 })
 
+// The Station cleans an AI voice; the Recording tab showed the same take with
+// no Remove noise.
+describe("remove noise from an AI voice", () => {
+  it("is offered on a take whose transcript is read-only", () => {
+    const owner = cueOwner()
+    const id = owner.selectedAudioId!
+    draw({
+      readOnlyTranscript: true,
+      owner: { ...owner, attachments: { [id]: { ...owner.attachments![id]!, voiceId: "v-ana" } } } as CellData,
+    })
+    expect(screen.getByRole("button", { name: "Remove noise" })).toBeInTheDocument()
+  })
+})
+
 describe("what its line says (Sam, 2026-09-30)", () => {
   it("names the track before the take when it is given one", () => {
     draw({ trackName: "Track" })

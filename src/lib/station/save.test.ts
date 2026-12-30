@@ -314,6 +314,9 @@ describe("Save as new version", () => {
     type Takes = Record<string, Partial<CodexCellAttachment>>
     /** A line's takes, with the workspace's own reads and writes over them. */
     async function world(takes: Takes) {
+      // AQU-2541: approvals read from the takes, as the workspace reads them.
+      const approvedByOthers = (_c: string, id: string, except?: readonly string[]) =>
+        (takes[id] && !takes[id].isDeleted ? (takes[id].validators ?? []) : []).find((v) => v !== "ana" && !except?.includes(v)) ?? null
       resetHistoryForTests()
       await clearHistoryStoreForTests()
       registerStepKinds(
@@ -331,6 +334,7 @@ describe("Save as new version", () => {
             takes[id] = { ...takes[id], isDeleted: true }
           },
           rename: async () => {},
+          approvedByOthers,
           liveGroup: (_c, id) => {
             const group = takes[id]?.pieceOf ?? id
             return Object.keys(takes).filter((k) => !takes[k].isDeleted && (takes[k].pieceOf ?? k) === group)
@@ -380,9 +384,69 @@ describe("Save as new version", () => {
       // Someone cut the saved piece in two.
       takes["piece3.wav"] = { slot: "recording", pieceOf: "t3.webm" }
 
-      await undoLast()
+      // AQU-2541: and so the old piece stays gone too: both halves or neither.
+      expect((await undoLast())?.outcome).toEqual({ kind: "skipped", reason: "changed" })
       expect(live(takes)).toContain(res.audioIds[0])
       expect(live(takes)).toContain("piece3.wav")
+      expect(live(takes)).not.toContain("piece2.webm")
+      resetHistoryForTests()
+    })
+
+    // AQU-2541: someone else approved the saved piece. Its half is held, and
+    // the old piece's with it, or both would play the same audio.
+    it("someone else approved the saved piece: neither half is undone", async () => {
+      const takes: Takes = { "t3.webm": { slot: "recording", trimEndMs: 2500 }, "piece2.webm": { slot: "recording", pieceOf: "t3.webm", trimStartMs: 2500 } }
+      await world(takes)
+      const res = await savePiece({ ...base, fromAudioId: "piece2.webm", pieceOf: "t3.webm", selectedBefore: "t3.webm", otherPieces: ["t3.webm"], approvedBy: [], replacedStretch: { pieceOf: "t3.webm", url: null, startMs: 2500, endMs: null } })
+      takes[res.audioIds[0]] = { slot: "recording", pieceOf: "t3.webm", validators: ["carol"] }
+      takes["piece2.webm"] = { ...takes["piece2.webm"], isDeleted: true }
+
+      expect((await undoLast())?.outcome).toEqual({ kind: "skipped", reason: "approved", by: "carol" })
+      expect(live(takes)).toEqual([res.audioIds[0], "t3.webm"].sort())
+      resetHistoryForTests()
+    })
+
+    // Finding 4: a Save over a WHOLE take, as the Station writes it (its
+    // delete notes the old take's stretch too). Carol approved the new take:
+    // the Undo still brings the old take back beside it.
+    it("a Save over a whole take: the old take comes back beside the approved new one", async () => {
+      const takes: Takes = { "t2.webm": { slot: "recording", url: "frontier-audio://t2.webm", durationMs: 4000 } }
+      await world(takes)
+      const res = await savePiece({ ...base, approvedBy: [], replacedStretch: { pieceOf: "t2.webm", url: "frontier-audio://t2.webm", startMs: 0, endMs: 4000 } })
+      takes[res.audioIds[0]] = { slot: "recording", validators: ["carol"] }
+      takes["t2.webm"] = { ...takes["t2.webm"], isDeleted: true }
+
+      expect((await undoLast())?.outcome).toEqual({ kind: "done", partial: { skipped: 1 } })
+      expect(live(takes)).toEqual([res.audioIds[0], "t2.webm"].sort())
+      resetHistoryForTests()
+    })
+
+    // A Save used on two lines: the open line's take was a piece, the other
+    // line's a whole take. Carol approved the new piece: only the piece
+    // line's two halves are held; the other line is undone.
+    it("a Save on two lines holds only the piece line's halves together", async () => {
+      const takes: Takes = {
+        "t3.webm": { slot: "recording", trimEndMs: 2500 },
+        "piece2.webm": { slot: "recording", pieceOf: "t3.webm", trimStartMs: 2500 },
+        "t1.webm": { slot: "recording", url: "frontier-audio://t1.webm", durationMs: 3000 },
+      }
+      await world(takes)
+      const res = await saveStationVersion({
+        projectId: "p", samples: new Float32Array(4800), rate: 48000, author: "ana", getSyncToken: async () => "jwt", where: { fileId: "f" }, mode: "over",
+        placements: [
+          { ...base, fromAudioId: "piece2.webm", pieceOf: "t3.webm", selectedBefore: "t3.webm", otherPieces: ["t3.webm"], approvedBy: [], replacedStretch: { pieceOf: "t3.webm", url: null, startMs: 2500, endMs: null } },
+          { ...base, cellId: "c316", fromAudioId: "t1.webm", selectedBefore: "t1.webm", approvedBy: [], replacedStretch: { pieceOf: "t1.webm", url: "frontier-audio://t1.webm", startMs: 0, endMs: 3000 } },
+        ],
+      })
+      const [piece, other] = res.audioIds
+      takes[piece] = { slot: "recording", pieceOf: "t3.webm", validators: ["carol"] }
+      takes[other] = { slot: "recording" }
+      takes["piece2.webm"] = { ...takes["piece2.webm"], isDeleted: true }
+      takes["t1.webm"] = { ...takes["t1.webm"], isDeleted: true }
+
+      expect((await undoLast())?.outcome).toEqual({ kind: "done", partial: { skipped: 2 } })
+      // The piece line as the Save left it; the other line as before it.
+      expect(live(takes)).toEqual([piece, "t1.webm", "t3.webm"].sort())
       resetHistoryForTests()
     })
   })

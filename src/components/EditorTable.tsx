@@ -280,7 +280,7 @@ import {
   type MilestoneNavigationItem,
   type MilestoneNavigatorEditing,
 } from "./ChapterNavigator"
-import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
+import { laneCountsAudio, type LaneDelivers } from "@/lib/lanes/lane-delivers"
 import { PericopeSuggestions as PericopeSuggestionsImpl } from "./PericopeSuggestions"
 import type { PericopeSuggestion } from "@/lib/pericope/suggest"
 import { usePericopeSuggestions } from "@/hooks/usePericopeSuggestions"
@@ -1978,9 +1978,12 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     checking: audioChecking,
     expectAudio: heardLinesLoading || (audioMemoryKey !== null && fileLastSeenWithAudio(audioMemoryKey)),
   })
-  // Media redesign slice 2: an Audio language's lines are its recordings, so
-  // its audio check is drawn on every line from the first, recorded or not.
-  const audioColumn = audioOnlyLane && fileAudioColumn === "off" ? "on" : fileAudioColumn
+  // A language that delivers audio, alone (media redesign slice 2) or beside
+  // text (Sam, 2026-12-29), owes a recording on every line, so its audio check
+  // is drawn from the first line, recorded or not, and follows a change of
+  // Delivers at once. Only a text language waits for a first recording.
+  const owesAudio = audioOnlyLane || laneCountsAudio(laneDelivers)
+  const audioColumn = owesAudio && fileAudioColumn === "off" ? "on" : fileAudioColumn
   useEffect(() => {
     if (audioMemoryKey && !audioChecking) rememberFileAudio(audioMemoryKey, hasAudio)
   }, [audioMemoryKey, audioChecking, hasAudio])

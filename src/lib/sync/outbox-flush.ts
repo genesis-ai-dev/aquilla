@@ -413,19 +413,54 @@ export function subscribeRejected(listener: RejectedListener): () => void {
   return () => { rejectedListeners.delete(listener) }
 }
 
-// Per-tab serialization. Many inline `flushOutboxBatch` calls run outside the
-// Web Lock held by useOutboxFlusher, so two callers could peek the same
-// pending rows and POST them twice. Callers queue behind the running flush;
-// the queued run is a no-op when the earlier one drained the queue.
+/**
+ * AQU-3033: short-lived exclusive Web Lock acquired for a single outbox batch
+ * flush, distinct from `useOutboxFlusher`'s long-lived leader lock
+ * (`aquilla-cqrs-outbox-flush`).
+ *
+ * `useOutboxFlusher` holds the leader lock for the tab's lifetime and calls
+ * `flushOutboxBatch` inside it whenever another tab announces an enqueue over
+ * BroadcastChannel (AQU-2932). Meanwhile, the editing tab calls inline
+ * `flushOutboxBatch` outside the leader lock. Without this per-batch lock,
+ * both tabs peek the same IndexedDB rows and POST identical batches to
+ * `POST /events` at the same millisecond — doubling write traffic and causing
+ * Postgres 40P01 deadlocks on concurrent writes to the same cell/event rows.
+ *
+ * Kept separate from the leader lock so `useOutboxFlusher` calling
+ * `flushOutboxBatch` inside its own leader callback never self-deadlocks.
+ */
+export const OUTBOX_BATCH_FLUSH_LOCK = "aquilla-cqrs-outbox-flush-batch"
+
+async function withCrossTabFlushLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined
+  if (!locks || typeof locks.request !== "function") return fn()
+  let entered = false
+  try {
+    return await locks.request(OUTBOX_BATCH_FLUSH_LOCK, { mode: "exclusive" }, async () => {
+      entered = true
+      return await fn()
+    })
+  } catch (err) {
+    // Only fall back when the Web Locks API itself rejected (e.g. SecurityError
+    // in a restricted/opaque context) before entering our callback; errors
+    // thrown by `fn` itself must propagate normally.
+    if (entered) throw err
+    return fn()
+  }
+}
+
+// Per-tab serialization. Combined with `withCrossTabFlushLock`, calls in this
+// tab wait in FIFO order and also serialize against flushes in other tabs
+// (whether triggered by `useOutboxFlusher` or by inline `flushOutboxBatch`).
 let flushChain: Promise<unknown> = Promise.resolve()
 
 /**
  * Flush one batch: oldest slice grouped by file of the oldest row.
  * Returns accepted count (0 if nothing to send or no token).
- * Serialized per tab — see `flushChain`.
+ * Serialized per tab (`flushChain`) and across tabs (`OUTBOX_BATCH_FLUSH_LOCK`).
  */
 export function flushOutboxBatch(deps: FlushDeps): Promise<FlushOutboxResult> {
-  const run = flushChain.then(() => flushOutboxBatchUnserialized(deps))
+  const run = flushChain.then(() => withCrossTabFlushLock(() => flushOutboxBatchUnserialized(deps)))
   flushChain = run.catch(() => undefined)
   return run
 }

@@ -297,6 +297,100 @@ describe('POST /events — DB batch failure responses stay generic', () => {
     expect(body.rejected[0].reason).toBe('DB batch failed')
     expect(body.rejected[0].reason).not.toMatch(/relation|constraint|fk_cells/)
   })
+
+  it('AQU-3033: retries transient Postgres 40P01 deadlocks on chunk commit and succeeds', async () => {
+    const token = await makeToken({ role: 600 })
+    const { db, snapshot } = await makeTestDb()
+    const flakyDb = Object.create(db) as typeof db
+    let writeAttempts = 0
+    const flakyRun: typeof db.batch = async (stmts) => {
+      const isEventWrite = stmts.some((s) =>
+        String((s as unknown as { _sql?: () => string })._sql?.() ?? '').includes('INSERT INTO events'),
+      )
+      if (isEventWrite) {
+        writeAttempts += 1
+        if (writeAttempts === 1) {
+          throw Object.assign(new Error('deadlock detected'), { code: '40P01' })
+        }
+        if (writeAttempts === 2) {
+          // Also cover a driver-wrapped error carrying SQLSTATE on `cause`.
+          throw new Error('wrapped deadlock', {
+            cause: Object.assign(new Error('deadlock detected'), { code: '40P01' }),
+          })
+        }
+      }
+      return db.batch(stmts)
+    }
+    flakyDb.batch = flakyRun
+    flakyDb.batchPipelined = flakyRun
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const res = (await handleEventsWriteRequest(
+        await makeRequest([targetCreate({ id: 'evt-deadlock-ok' })], token),
+        makeEnv(flakyDb),
+        undefined,
+        { deadlockRetryDelayMs: 0 },
+      ))!
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as any
+      expect(writeAttempts).toBe(3)
+      expect(body.rejected).toEqual([])
+      expect(body.accepted).toEqual([{ id: 'evt-deadlock-ok' }])
+      expect((await snapshot()).events.map((e: any) => e.id)).toEqual(['evt-deadlock-ok'])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('AQU-3033: gives up with 500 DB batch failed after exhausting 40P01 retries, and never retries non-40P01 errors', async () => {
+    const token = await makeToken({ role: 600 })
+    const { db } = await makeTestDb()
+    const deadlockingDb = Object.create(db) as typeof db
+    let deadlockAttempts = 0
+    const alwaysDeadlock = async () => {
+      deadlockAttempts += 1
+      throw Object.assign(new Error('deadlock detected'), { code: '40P01' })
+    }
+    deadlockingDb.batch = alwaysDeadlock
+    deadlockingDb.batchPipelined = alwaysDeadlock
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const res = (await handleEventsWriteRequest(
+        await makeRequest([targetCreate({ id: 'evt-deadlock-exhausted' })], token),
+        makeEnv(deadlockingDb),
+        undefined,
+        { deadlockRetryDelayMs: 0 },
+      ))!
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as any
+      expect(deadlockAttempts).toBe(4)
+      expect(body.rejected).toEqual([{ id: 'evt-deadlock-exhausted', status: 500, reason: 'DB batch failed' }])
+
+      // Non-40P01 errors must not retry.
+      let otherAttempts = 0
+      const otherErrDb = Object.create(db) as typeof db
+      const failOnce = async () => {
+        otherAttempts += 1
+        throw Object.assign(new Error('invalid input syntax'), { code: '22P02' })
+      }
+      otherErrDb.batch = failOnce
+      otherErrDb.batchPipelined = failOnce
+      const res2 = (await handleEventsWriteRequest(
+        await makeRequest([targetCreate({ id: 'evt-non-deadlock' })], token),
+        makeEnv(otherErrDb),
+        undefined,
+        { deadlockRetryDelayMs: 0 },
+      ))!
+      expect(res2.status).toBe(200)
+      expect(otherAttempts).toBe(1)
+    } finally {
+      warn.mockRestore()
+      errSpy.mockRestore()
+    }
+  })
 })
 
 // ── server_seq monotonicity ────────────────────────────────────────────

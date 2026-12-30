@@ -84,12 +84,14 @@ export function summarizeServerRejections(
 }
 
 /** The SQLSTATE code and the table/column a pg error names — never its message. */
-export function dbFailureInfo(err: unknown): DbFailureInfo {
-  if (err === null || typeof err !== 'object') return {}
-  const e = err as { code?: unknown; table?: unknown; column?: unknown }
+export function dbFailureInfo(err: unknown, depth = 0): DbFailureInfo {
+  if (err === null || typeof err !== 'object' || depth > 3) return {}
+  const e = err as { code?: unknown; table?: unknown; column?: unknown; cause?: unknown }
   const pick = (v: unknown): string | undefined =>
     typeof v === 'string' && /^[A-Za-z0-9_.]{1,63}$/.test(v) ? v : undefined
-  return { code: pick(e.code), table: pick(e.table), column: pick(e.column) }
+  const direct: DbFailureInfo = { code: pick(e.code), table: pick(e.table), column: pick(e.column) }
+  if (direct.code || direct.table || direct.column) return direct
+  return e.cause && typeof e.cause === 'object' ? dbFailureInfo(e.cause, depth + 1) : {}
 }
 
 const lastShipped = new Map<string, { at: number; suppressed: number }>()

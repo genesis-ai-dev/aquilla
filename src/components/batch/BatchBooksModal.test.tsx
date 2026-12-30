@@ -55,7 +55,7 @@ describe("BatchBooksModal", () => {
     await user.click(screen.getByText("Include cells nobody has validated"))
     expect(screen.getByRole("checkbox", { name: "Include cells nobody has validated" })).not.toBeChecked()
     expect(screen.getByRole("checkbox", { name: "Include cells someone else has validated" })).toBeChecked()
-    await user.click(screen.getByRole("button", { name: "Validate books" }))
+    await user.click(screen.getByRole("button", { name: "Validate text in books" }))
     expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({
       fileIds: ["gen", "exo"],
       includeReadyCells: false,

@@ -25,6 +25,7 @@ import type { CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
 import type { CellData } from "@/hooks/useCells"
 import type { LinkedTake } from "@/lib/audio/linked-takes"
 import { __resetFileAudioMemoryForTests } from "@/lib/audio/file-has-audio"
+import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
 import { STALL_WATCHDOG_MS } from "@/test-utils/timeouts"
 
 vi.mock("@/hooks/useMicPermission", () => ({ useMicPermission: () => ({ micDenied: true }) }))
@@ -130,15 +131,19 @@ function tableProps(p: ProjectRecord) {
   }
 }
 
-function renderTable() {
-  return render(
+function renderTable(props: { laneDelivers?: LaneDelivers } = {}) {
+  return render(tableUi(props))
+}
+
+function tableUi(props: { laneDelivers?: LaneDelivers }, client = new QueryClient()) {
+  return (
     <MemoryRouter>
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={client}>
         <EditorActionsProvider value={{ onOpenRecording: vi.fn() }}>
-          <EditorTable {...tableProps(project)} />
+          <EditorTable {...tableProps(project)} {...props} />
         </EditorActionsProvider>
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryRouter>
   )
 }
 
@@ -182,6 +187,30 @@ describe("EditorTable — audio validation across the whole gutter", () => {
     const marks = screen.getByTestId("table-check-marks")
     expect(within(marks).getByRole("img", { name: "Text validation" })).toBeInTheDocument()
     expect(within(marks).queryByRole("img", { name: "Audio validation" })).toBeNull()
+  })
+
+  // Sam, 2026-12-29: a language set to deliver text and audio showed only the
+  // text check until its first recording, as if the setting had not changed.
+  it("draws both checks on every line of a text-and-audio language with no recording yet", async () => {
+    audioState.byCellId = new Map()
+    renderTable({ laneDelivers: "text_and_audio" })
+    await screen.findByText("bonjour cell-1")
+    expect(screen.getAllByTestId("validation-gutter")).toHaveLength(2)
+    expect(screen.getAllByTestId("audio-validation-unavailable")).toHaveLength(2)
+    const marks = screen.getByTestId("table-check-marks")
+    expect(within(marks).getByRole("img", { name: "Audio validation" })).toBeInTheDocument()
+  })
+
+  it("adds and removes the audio check as the language's Delivers changes", async () => {
+    audioState.byCellId = new Map()
+    const client = new QueryClient()
+    const { rerender } = render(tableUi({ laneDelivers: "text" }, client))
+    await screen.findByText("bonjour cell-1")
+    expect(screen.queryByTestId("audio-validation-gutter")).toBeNull()
+    rerender(tableUi({ laneDelivers: "text_and_audio" }, client))
+    expect(await screen.findAllByTestId("audio-validation-unavailable")).toHaveLength(2)
+    rerender(tableUi({ laneDelivers: "text" }, client))
+    expect(screen.queryByTestId("audio-validation-gutter")).toBeNull()
   })
 
   it("marks both checks in the header of a file with audio", async () => {

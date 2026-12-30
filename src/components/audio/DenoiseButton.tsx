@@ -138,18 +138,19 @@ export function DenoiseButton(props: Props) {
         ...(targetLang ? { targetLang } : {}),
         author,
       })
-      // A split take's original is painted as it really reads (its window and
-      // group), never as the bare clip below — which would show the whole
+      // The original is painted as it really reads (its window, place, volume
+      // and group), never as the bare clip below — which would show the whole
       // recording as one take until the read caught up.
-      if (split) {
-        if (originalTake) injectOptimisticAudioAttachment(fileId, cellId, originalTake, revertP)
-      } else if (originalUrl) {
+      if (originalTake) {
+        injectOptimisticAudioAttachment(fileId, cellId, originalTake, revertP)
+      } else if (!split && originalUrl) {
         injectOptimisticAudioAttachment(fileId, cellId, {
           audioId: referenceAudioId,
           url: originalUrl,
           slot,
           mimeType: null,
-          voiceId: null,
+          // Cleaning kept the voice, so the original is the same voice's.
+          voiceId: source?.voiceId ?? null,
           referenceAudioId: null,
           durationMs: originalDurationMs,
           trimStartMs: null,
@@ -171,7 +172,7 @@ export function DenoiseButton(props: Props) {
     } finally {
       setReverting(false)
     }
-  }, [referenceAudioId, reverting, originalUrl, originalDurationMs, projectId, fileId, cellId, author, targetLang, split, originalTake, selectedAudioId, source?.slot])
+  }, [referenceAudioId, reverting, originalUrl, originalDurationMs, projectId, fileId, cellId, author, targetLang, split, originalTake, selectedAudioId, source?.slot, source?.voiceId])
 
   if (isDenoised) {
     return (

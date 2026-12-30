@@ -81,9 +81,28 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "take different words in many languages.",
   "nav.outbox.eventValidate":
     "Names a queued operation in the outbox feed, in the same noun-phrase register " +
-    "as its siblings. editor.selection.validate is the imperative toolbar button " +
-    "that performs the sign-off. Operation name vs command; they diverge wherever " +
-    "operation names are nominalized.",
+    "as its siblings ('Validate Text' since AQU-2862). editor.selection.validateText " +
+    "is the imperative toolbar button that performs the sign-off. Operation name vs " +
+    "command; they diverge wherever operation names are nominalized.",
+  "nav.outbox.eventValidateAudio":
+    "AQU-2862: names a queued operation in the outbox feed ('Validate Audio'), in the " +
+    "same noun-phrase register as its siblings. editor.selection.validateAudio is the " +
+    "imperative selection-bar button that casts the votes. Operation name vs command, " +
+    "the split documented for nav.outbox.eventValidate above.",
+  "editor.history.stepValidate":
+    "AQU-2862: names a STEP in the edit history, read inside 'Undo …'/'Redo …' " +
+    "tooltips, toasts and the History panel ('Undo Validate Text'). " +
+    "editor.selection.validateText is the imperative selection-bar button that does " +
+    "the validating. A step name read after 'Undo' is nominalized in many target " +
+    "languages ('Annuler la validation du texte'), the same split already documented " +
+    "for nav.outbox.eventValidate above.",
+  "editor.history.stepValidateAudio":
+    "AQU-2862: names a STEP in the edit history, read inside 'Undo …'/'Redo …' " +
+    "tooltips, toasts and the History panel ('Undo Validate Audio'). " +
+    "editor.selection.validateAudio is the imperative selection-bar button and " +
+    "nav.outbox.eventValidateAudio a queued-operation row title. A step name read " +
+    "after 'Undo' is nominalized in many target languages, the split documented " +
+    "for editor.history.stepValidate above.",
   "audio.newVoice.designAccentDefault":
     "First accent option in Voice Design — the language family with no regional " +
     "tag, selected until the user picks a named accent. " +
@@ -296,9 +315,8 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "exception list, so the orthography rules stop rewriting it (AQU-2628). " +
     "It joins the split already made at agent.approve and " +
     "rules.checkDrawer.approveSpelling: rules.surface.approveButton promotes a " +
-    "rule to org scope, agent.approve accepts a staged agent proposal, " +
-    "editor.station.approve casts an audio-validation vote, and this one " +
-    "settles one word's spelling. Five human-gate acts on five kinds of " +
+    "rule to org scope, agent.approve accepts a staged agent proposal, and " +
+    "this one settles one word's spelling. Four human-gate acts on four kinds of " +
     "object, sharing only the English verb; a language that inflects the act " +
     "by what is approved cannot borrow one translation for the rest.",
   "languageProfile.orthography.pending":
@@ -569,9 +587,8 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "Imperative button on a spelling card in the file-check panel (AQU-1737) " +
     "that accepts a suspected word form as this project's own spelling, " +
     "clearing every occurrence of it at once. rules.surface.approveButton " +
-    "promotes a project-level translation rule up to org scope, agent.approve " +
-    "accepts an agent's staged proposal, and editor.station.approve casts an " +
-    "audio-validation vote — four independent human-gate acts on four " +
+    "promotes a project-level translation rule up to org scope, and agent.approve " +
+    "accepts an agent's staged proposal — three independent human-gate acts on three " +
     "different kinds of object, already split from each other at " +
     "agent.approve above. They share only the English verb 'Approve', and a " +
     "language that inflects the act by what is being approved cannot borrow " +
@@ -882,29 +899,30 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "editor.milestone.vocab.startLabel above; languages that spell the noun and " +
     "the imperative differently need the two apart.",
   "editor.station.approved":
-    "State adjective in the Station's heading after a check mark ('✓ Approved', " +
-    "beside 'Waiting' and 'Waiting · 1 of 2'): the open recording has the approvals " +
-    "the project asks for, a term of the audio-validation vote. " +
-    "autopilot.evidence.status.approved is one member of an AI agent's evidence-" +
-    "review enum — the unrelated review pipeline documented at " +
-    "org.projectOverview.columnApproved above; a recording's validation state and " +
-    "an evidence item's review state are different referents.",
+    "State adjective in the Station's heading after a check mark ('✓ Validated', " +
+    "beside 'Waiting' and 'Waiting · 1 of 2'): the open recording has the audio " +
+    "validations the project asks for (AQU-2862 replaced 'Approved'). " +
+    "editor.state.validated is the lower-case state word of a TEXT cell, and " +
+    "org.orgHome.table.validatedHeaderLabel / org.projectOverview.columnApproved are " +
+    "column headings over a percentage. A recording's state after a check mark, a " +
+    "cell's inline state word and a table heading take different forms in languages " +
+    "that inflect a state by its subject or nominalize headings.",
   "editor.station.hApproved":
-    "History row in the Station naming an EVENT — someone approved the recording — " +
-    "read with who and when ('Approved · Ana · Oct 30'), a past-tense act beside " +
+    "History row in the Station naming an EVENT — someone validated the recording — " +
+    "read with who and when ('Validated · Ana · Oct 30'), a past-tense act beside " +
     "sibling rows 'Recorded', 'Trimmed', 'Deleted'. editor.station.approved " +
-    "is the current STATE in the heading; autopilot.evidence.status.approved is an " +
-    "AI evidence-review status. Languages that inflect an act done by someone " +
-    "differently from a state label (and from a review-pipeline enum) write the " +
-    "three apart, so none can borrow another's translation.",
+    "is the current STATE in the heading; the other 'Validated' keys are a text " +
+    "cell's state word and table headings. Languages that inflect an act done by " +
+    "someone differently from a state label write them apart, so none can borrow " +
+    "another's translation.",
   "editor.station.approve":
-    "Imperative button in the Station's heading that casts this person's approval " +
-    "vote on the open recording — the audio-validation act the project counts " +
-    "('Waiting · 1 of 2' → '✓ Approved'), the same act as the take's vote on the " +
-    "timeline. rules.surface.approveButton promotes a project-level translation " +
-    "rule up to org scope and agent.approve accepts an agent's staged proposal: " +
-    "the three independent human-gate actions already split at agent.approve " +
-    "above, sharing only the English verb.",
+    "Imperative button in the Station's heading that casts this person's audio " +
+    "validation on the open recording ('Waiting · 1 of 2' → '✓ Validated'), the same " +
+    "act as the take's vote on the timeline (AQU-2862 replaced 'Approve'). " +
+    "editor.selection.validate validates the TEXT of agent-staged lines, and " +
+    "dialog.assign.kind.validate / agent.proposal.kind.validate name a kind of work " +
+    "or proposal. A language that inflects the act by its object (a recording vs a " +
+    "translation) cannot borrow one translation for the others.",
   "editor.station.hDeleted":
     "Title-case History row in the Station naming what happened to the recording " +
     "— it was deleted — read with who and when beside 'Trimmed'/'Approved' rows. " +

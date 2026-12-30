@@ -31,8 +31,8 @@ export interface MilestoneProgress {
  *   - "audio": recordings and no target text in the language being viewed —
  *              the audio pair alone, since the text pair can never move on
  *              a language with no written form.
- *   - "both":  text and takes — the text figures as before, with the audio
- *              column beside them.
+ *   - "both":  text and takes — the text figures, counting text alone
+ *              (`textTranslated`), with the audio column beside them.
  */
 export type MilestoneProgressView = "text" | "audio" | "both"
 

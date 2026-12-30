@@ -103,6 +103,9 @@ describe("chapter health — audio progress (AQU-2112)", () => {
     const [first] = h.builder.build(h.chapters, h.readers)
 
     expect(first.progressView).toBe("both")
+    // One line has text; the other has only its recording, which is not
+    // translated text and shows in the audio pair.
+    expect(first.translated).toBe(1)
     expect(first.validated).toBe(1)
     // Text stages, exactly as before — the audio figures stand beside them.
     expect(first.cells?.map((cell) => cell.stage)).toEqual(["validated", "untranslated"])

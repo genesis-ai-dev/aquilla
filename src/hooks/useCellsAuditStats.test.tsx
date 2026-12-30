@@ -385,7 +385,7 @@ describe("deriveCommittedCellStats", () => {
 // A cell on an N-lane file has one target row PER LANE in the audit-stats
 // response. The merge used to keep whichever target row came first — Postgres
 // heap order, which a validate or commit rewrites — so the editor showed one
-// lane's validators on another lane's page: "Validated by others" on a cell you
+// lane's validators on another lane's page: "Text validated by others" on a cell you
 // had just validated yourself, and a batch validate that re-voted cells the
 // server then folded away.
 describe("useCellsAuditStats — lane-scoped merge (AQU-1506)", () => {

@@ -29,9 +29,9 @@ describe("TargetValidationControl", () => {
     const onValidationChange = vi.fn()
     const { rerender } = renderControl(["alice"], onValidationChange)
 
-    fireEvent.click(screen.getByRole("button", { name: /Validated/ }))
+    fireEvent.click(screen.getByRole("button", { name: /Text validated/ }))
     fireEvent.click(await screen.findByRole("button", { name: "Remove your validation" }))
-    expect(screen.getByRole("button", { name: /Not validated/ })).toHaveAttribute("aria-pressed", "false")
+    expect(screen.getByRole("button", { name: /Text not validated/ })).toHaveAttribute("aria-pressed", "false")
 
     rerender(
       <TargetValidationControl
@@ -62,7 +62,7 @@ describe("TargetValidationControl", () => {
       />,
     )
 
-    expect(screen.getByRole("button", { name: /Validated/ })).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByRole("button", { name: /Text validated/ })).toHaveAttribute("aria-pressed", "true")
   })
 
   // Sam, 2026-09-23: a line with no text draws a FADED circle that does
@@ -212,7 +212,7 @@ describe("TargetValidationControl", () => {
           onValidationChange={onValidationChange}
         />,
       )
-      fireEvent.click(screen.getByRole("button", { name: /Validated/ }))
+      fireEvent.click(screen.getByRole("button", { name: /Text validated/ }))
       expect(screen.queryByTestId("validation-blocked-note")).not.toBeInTheDocument()
       fireEvent.click(await screen.findByRole("button", { name: "Remove your validation" }))
       expect(onValidationChange).toHaveBeenCalledWith(false)
@@ -275,7 +275,7 @@ describe("TargetValidationControl", () => {
         />,
       )
       const button = screen.getByRole("button", {
-        name: "Validated by you, row 4. Click to see the list, where you can remove your validation.",
+        name: "Text validated by you, row 4. Click to see the list, where you can remove your validation.",
       })
       fireEvent.click(button)
       expect(onValidationChange).not.toHaveBeenCalled()
@@ -289,7 +289,7 @@ describe("TargetValidationControl", () => {
           canValidate={false} canValidateThisCell={false} onValidationChange={onValidationChange}
         />,
       )
-      expect(screen.getByRole("button", { name: "Validated by you, row 4." })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Text validated by you, row 4." })).toBeInTheDocument()
     })
 
     it("stays open after a click opens it, and after the pointer leaves", async () => {
@@ -300,7 +300,7 @@ describe("TargetValidationControl", () => {
           canValidate canValidateThisCell onValidationChange={vi.fn()}
         />,
       )
-      const button = screen.getByRole("button", { name: /Validated/ })
+      const button = screen.getByRole("button", { name: /Text validated/ })
       // AQU-2260: a click opens it (hover opens nothing).
       fireEvent.pointerDown(button, { pointerType: "mouse" })
       fireEvent.click(button)
@@ -332,7 +332,7 @@ describe("TargetValidationControl", () => {
           canValidate canValidateThisCell onValidationChange={onValidationChange}
         />,
       )
-      fireEvent.click(screen.getByRole("button", { name: /Validated/ }))
+      fireEvent.click(screen.getByRole("button", { name: /Text validated/ }))
       fireEvent.click(await screen.findByRole("button", { name: "Remove your validation" }))
       expect(onValidationChange).toHaveBeenCalledWith(false)
       await vi.waitFor(() => expect(screen.queryByText("Text validated by")).not.toBeInTheDocument(), { timeout: STALL_WATCHDOG_MS })
@@ -352,7 +352,7 @@ describe("TargetValidationControl", () => {
       const { rerender } = render(
         <TargetValidationControl {...props} validationStatus="full-self" activeValidators={["alice", "bo"]} />,
       )
-      const button = screen.getByRole("button", { name: /Validated/ })
+      const button = screen.getByRole("button", { name: /Text validated/ })
       fireEvent.pointerDown(button, { pointerType: "mouse" })
       fireEvent.click(button)
       fireEvent.click(await screen.findByRole("button", { name: "Remove your validation" }))
@@ -363,7 +363,7 @@ describe("TargetValidationControl", () => {
 
       // AQU-2260: a press on the check now votes again, so the list is on
       // the (i) under it, on click — never on hover.
-      const check = screen.getByRole("button", { name: /Validated by others/ })
+      const check = screen.getByRole("button", { name: /Text validated by others/ })
       fireEvent.mouseLeave(check, { relatedTarget: document.body })
       await wait(150)
       fireEvent.click(screen.getByRole("button", { name: "About Text validated by" }))
@@ -413,7 +413,7 @@ describe("the date under each validator", () => {
     // A viewer who cannot vote HERE, so the press opens the list instead of
     // casting a vote.
     drawDated(["bob", "cy"], { bob: bobVoted }, { canValidateThisCell: false })
-    fireEvent.click(screen.getByRole("button", { name: /Validated by others/ }))
+    fireEvent.click(screen.getByRole("button", { name: /Text validated by others/ }))
 
     // Bob's own `decided_ts`, formatted the way every other date in the editor
     // is — NOT today, and not the cell's last-edit time.
@@ -429,8 +429,8 @@ describe("the date under each validator", () => {
     // not leave your name sitting there undated until the read lands.
     drawDated(["bob"], { bob: Date.now() - 86_400_000 })
     // The first press is the VOTE (the list stays shut); the second opens it.
-    fireEvent.click(screen.getByRole("button", { name: /Validated by others/ }))
-    fireEvent.click(screen.getByRole("button", { name: /Validated by you/ }))
+    fireEvent.click(screen.getByRole("button", { name: /Text validated by others/ }))
+    fireEvent.click(screen.getByRole("button", { name: /Text validated by you/ }))
     const row = await rowFor("alice")
     expect(row).toHaveTextContent("(you)")
     // The day only: the click and this line can straddle a minute boundary.

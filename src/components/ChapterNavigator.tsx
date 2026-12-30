@@ -379,10 +379,12 @@ function ProgressLine({ icon: Icon, swatchClassName, label, value }: {
  * The swatch costs the column 8px: 64px is the narrowest that fits icon,
  * swatch and "100 %" in Geist at this size without spilling into the row.
  */
-function TextProgressColumn({ translated, validated, total }: {
+function TextProgressColumn({ translated, validated, total, besideAudio = false }: {
   translated: number
   validated: number
   total: number
+  /** The audio column stands beside this one (the "both" view). */
+  besideAudio?: boolean
 }) {
   const t = useT()
   const f = useFormat()
@@ -400,7 +402,11 @@ function TextProgressColumn({ translated, validated, total }: {
       <ProgressLine
         icon={CheckCheck}
         swatchClassName={PROGRESS_BG.textValidated}
-        label={t("editor.milestone.percentValidated", { percent: percent(validated, total) })}
+        label={t(
+          // AQU-2862: beside the audio column a bare "validated" could mean either.
+          besideAudio ? "editor.milestone.percentTextValidated" : "editor.milestone.percentValidated",
+          { percent: percent(validated, total) },
+        )}
         value={asPercent(validated)}
       />
     </span>
@@ -444,14 +450,17 @@ function AudioProgressColumn({ audioRecorded, audioValidated, total }: {
  * the whole file. In "both", the text column keeps its place and the audio
  * column stands beside it; the popover grows by that column (see
  * `ComboboxContent` below) so titles keep the room AQU-1485 bought them.
+ *
+ * The text column counts TEXT: a line with only a recording is not translated
+ * text (Sam, 2026-09-22), and its work shows in the audio column.
  */
-function ProgressSummary({ view, translated, validated, total, audioRecorded = 0, audioValidated = 0 }: MilestoneProgress & {
+function ProgressSummary({ view, translated, textTranslated, validated, total, audioRecorded = 0, audioValidated = 0 }: MilestoneProgress & {
   view: MilestoneProgressView
 }) {
   return (
     <>
       {view !== "audio" && (
-        <TextProgressColumn translated={translated} validated={validated} total={total} />
+        <TextProgressColumn translated={textTranslated ?? translated} validated={validated} total={total} besideAudio={view !== "text"} />
       )}
       {view !== "text" && (
         <AudioProgressColumn audioRecorded={audioRecorded} audioValidated={audioValidated} total={total} />

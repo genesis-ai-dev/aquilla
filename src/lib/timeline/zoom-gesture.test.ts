@@ -8,6 +8,9 @@ describe("the zoom gesture", () => {
     expect(wheelZoomSpeed(-120)).toBeCloseTo(0.264, 9)
     expect(wheelZoomSpeed(10)).toBeCloseTo(0.19, 9)
     expect(wheelZoomSpeed(60)).toBe(0.55)
+    // q277: a mouse notch takes the wheel gain whatever its size.
+    expect(wheelZoomSpeed(60, true)).toBeCloseTo(0.132, 9)
+    expect(zoomFromWheel(38, -60, 8, 240, 1, true)).toBeCloseTo(38 * Math.exp(0.132), 9)
   })
 
   it("zooms in on a negative delta, out on a positive one, held to its limits", () => {

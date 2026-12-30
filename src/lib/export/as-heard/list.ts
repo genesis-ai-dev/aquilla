@@ -590,6 +590,9 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
         raws.push({
           cell, track: mainTrack, audioId: refs[0].audioId, url: refs[0].url,
           window: slot.targetWindow, startSec: slot.startSec + (slot.targetLeadSec ?? 0),
+          // AQU-2266: the first of a take in separate recordings; the others
+          // come with the schedule's layers below.
+          ...(slot.ownPieces ? { piece: 1, pieces: slot.ownPieces.length } : {}),
           covers: coversFor(cell.id, mainTrack.slot),
         })
       }
@@ -610,7 +613,7 @@ function followingRecordings(args: AsHeardArgs, shown: readonly CellData[], s: S
     if (layer.tail) continue
     const track = trackBySlot.get(layer.slot)
     if (!track) continue
-    const pieces = resolveTargetPieces(layer.cell, layer.slot)
+    const pieces = resolveTargetPieces(layer.cell, slotArg(layer.slot))
     const at = pieces.findIndex((p) => p.audioId === layer.audioId)
     raws.push({
       cell: layer.cell, track, audioId: layer.audioId, url: layer.url, window: layer.window, startSec: layer.startSec,

@@ -17,6 +17,7 @@
 // This module says who a line belongs to, previews who is recorded, and names
 // the files. It places nothing.
 
+import { selectedPieceIds } from "@/lib/sync/cell-audio-read-types"
 import type { EpisodeLayout } from "@/lib/export/episode-overrun"
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
@@ -228,9 +229,14 @@ export function previewAudioByCharacter(
       if (needsTiming) continue
     }
     row.clipCount += 1
-    const dur = attachment.durationMs
-    if (dur == null) durationsKnown.set(key, false)
-    else if (row.totalDurationMs != null) row.totalDurationMs += dur
+    // AQU-2266: a LangQuest version is as long as all its cards, each a
+    // recording of its own; a cut take's pieces share one, counted once.
+    const recordings = new Map(selectedPieceIds(cell.attachments, audioId).map((id) => [cell.attachments![id].url, cell.attachments![id]]))
+    recordings.set(attachment.url, attachment)
+    for (const { durationMs: dur } of recordings.values()) {
+      if (dur == null) durationsKnown.set(key, false)
+      else if (row.totalDurationMs != null) row.totalDurationMs += dur
+    }
   }
 
   // The uncast lines go LAST. They are not a character, so they do not belong

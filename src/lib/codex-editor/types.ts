@@ -113,6 +113,8 @@ export interface CodexCellAttachment {
    * timing reads `targetOffsetMs` as it always has (every take before AQU-2267).
    */
   recordingsOffsetMs?: number | null;
+  /** AQU-2266: a LangQuest card's place in its version (piece-order.ts). */
+  cardTs?: number;
   /** AQU-2327: the clip's volume (dB) and fades (ms) — how it plays, never the recording. */
   gainDb?: number | null;
   fadeInMs?: number | null;
@@ -195,6 +197,10 @@ export interface WordTiming {
   t1: number;
   start: number; // inclusive char offset in cell plain text
   end: number;   // exclusive char offset
+  /** AQU-2266: which recording `t0`/`t1` are on, when the take is several (a
+   *  LangQuest version's cards): `clipTag` of its url. Absent: the clip the
+   *  words are stored on. */
+  clip?: string;
 }
 
 export interface CodexCellMetadata {

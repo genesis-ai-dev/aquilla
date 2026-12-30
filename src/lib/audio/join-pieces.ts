@@ -31,6 +31,7 @@ import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import { notifyAudioAttachmentsChanged } from "@/lib/audio/audio-attachments-bus"
 import { recordTakeAdded, type TakeLevel } from "@/lib/history/take-steps"
 import { stitchLines, type GainPoint } from "@/lib/audio/volume-line"
+import { assertTakeOrderKnown } from "@/lib/audio/take-parts"
 import { LocalizedError } from "@/lib/errors/localized-error"
 
 export interface JoinPiece {
@@ -40,6 +41,10 @@ export interface JoinPiece {
   trimEndMs?: number | null
   durationMs?: number | null
   mimeType?: string | null
+  /** AQU-2266: what says where a LangQuest card plays (piece-order.ts). */
+  pieceOf?: string | null
+  referenceAudioId?: string | null
+  cardTs?: number
   /** AQU-2491 (review, Nov 9): its own places, which the joined take keeps. */
   targetOffsetMs?: number | null
   recordingsOffsetMs?: number | null
@@ -208,6 +213,7 @@ export async function joinTakePieces(args: JoinPiecesArgs): Promise<string> {
   if (!navigator.onLine) throw new Error(t("audio.recordingModal.offlineMessage"))
   if (!args.session?.jwt) throw new Error(t("audio.attach.signInToJoin"))
   if (args.pieces.length < 2) throw new Error("there is nothing to join")
+  assertTakeOrderKnown(args.pieces)
   const getSyncToken = audioSyncTokenFetcherForSession(args.session)
   const common = {
     projectId: args.projectId,

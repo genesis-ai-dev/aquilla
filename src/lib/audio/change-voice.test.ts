@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { ordersAtEveryMix } from "@/test-utils/card-mixes"
 import type { CellData } from "@/hooks/useCells"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import type { FrontierSession } from "@/lib/frontier/types"
@@ -7,6 +8,8 @@ import type { Voice } from "@/lib/parsers/types"
 const convertToLibraryVoice = vi.fn()
 const emitCellAudioAttach = vi.fn()
 const emitCellAudioPlace = vi.fn()
+const enqueueEvents = vi.fn()
+const deleteCellAudio = vi.fn()
 const emitCellAudioGain = vi.fn()
 const emitCellAudioEven = vi.fn()
 const injectOptimisticAudioAttachment = vi.fn()
@@ -18,6 +21,9 @@ vi.mock("@/lib/sync/events-emit", () => ({
   emitCellAudioPlace: (...a: unknown[]) => emitCellAudioPlace(...a),
   emitCellAudioGain: (...a: unknown[]) => emitCellAudioGain(...a),
   emitCellAudioEven: (...a: unknown[]) => emitCellAudioEven(...a),
+  cellAudioAttachEvent: (input: unknown) => ({ payload: input }),
+  afterCellAudioAttach: vi.fn(),
+  enqueueEvents: (...a: unknown[]) => enqueueEvents(...a),
 }))
 vi.mock("./audio-attachments-bus", () => ({
   injectOptimisticAudioAttachment: (...a: unknown[]) => injectOptimisticAudioAttachment(...a),
@@ -27,10 +33,12 @@ vi.mock("./bytes-cache", async () => ({
   ...(await import("@/test-utils/bytes-cache-stub")).bytesCacheStub,
   audioCachePutBlob: vi.fn(async () => {}) }))
 vi.mock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
-vi.mock("@/lib/import", () => ({ probeDurationMsSafe: vi.fn(async () => 2400) }))
+const probeDurationMsSafe = vi.hoisted(() => vi.fn(async (): Promise<number | undefined> => 2400))
+vi.mock("@/lib/import", () => ({ probeDurationMsSafe }))
 vi.mock("./upload", async (orig) => ({
   ...(await orig<typeof import("./upload")>()),
   fetchCellAudio: vi.fn(async () => new Uint8Array([1, 2, 3])),
+  deleteCellAudio: (...a: unknown[]) => deleteCellAudio(...a),
 }))
 
 const {
@@ -77,6 +85,8 @@ function cell(over: Partial<CellData> = {}): CellData {
 beforeEach(() => {
   convertToLibraryVoice.mockReset()
   emitCellAudioAttach.mockReset().mockResolvedValue("evt-1")
+  enqueueEvents.mockReset().mockImplementation(async (all: unknown[]) => all.map((_, i) => ({ eventId: `evt-${i}` })))
+  deleteCellAudio.mockReset().mockResolvedValue(undefined)
   emitCellAudioPlace.mockReset().mockResolvedValue("evt-place")
   emitCellAudioGain.mockReset().mockResolvedValue("evt-gain")
   emitCellAudioEven.mockReset().mockResolvedValue("evt-even")
@@ -625,5 +635,96 @@ describe("library voices", () => {
     expect(emitCellAudioAttach).toHaveBeenCalledWith(expect.objectContaining({
       voiceId: "v-anna", label: "Take 1 → Anna",
     }))
+  })
+})
+
+// AQU-2266: a LangQuest version's cards are each their own recording. Only one
+// was re-voiced, and the new take had lost the rest.
+describe("changeVoiceForCell on a LangQuest version of several cards", () => {
+  const [A, B, C] = ["lq-gen11-t-zz", "lq-gen11-t-mm", "lq-gen11-t-aa"]
+  const card = (id: string, cardTs: number, over: Partial<CodexCellAttachment> = {}) =>
+    att({ slot: "recording", label: "LangQuest v1", url: `frontier-audio://${id}.wav`, cardTs, ...(id === A ? {} : { pieceOf: A }), ...over })
+  const version = (over: Record<string, Partial<CodexCellAttachment>> = {}) => cell({
+    selectedAudioId: A,
+    attachments: { [C]: card(C, 3, over[C]), [A]: card(A, 1, over[A]), [B]: card(B, 2, over[B]) },
+  })
+  const run = (c: CellData, voice = hearth) => changeVoiceForCell({ projectId: "p", cell: c, voice, session, author: "dev" })
+  const attached = () => (enqueueEvents.mock.calls[0]?.[0] as Array<{ payload: Record<string, unknown> }> ?? []).map((e) => e.payload)
+  let n = 0
+  beforeEach(() => {
+    n = 0
+    convertToLibraryVoice.mockImplementation(async () => {
+      n += 1
+      return { audioId: `vc-${HEARTH_FP}-audio-GEN_1_1-${n}`, ext: "wav", url: `frontier-audio://vc-${HEARTH_FP}-audio-GEN_1_1-${n}.wav` }
+    })
+  })
+
+  it("re-voices every card, in card order, into one new take", async () => {
+    const out = await run(version({ [A]: { trimStartMs: 700 }, [B]: { gainDb: -3 } }))
+    expect(convertToLibraryVoice.mock.calls.map(([a]) => (a as { sourceAudioId: string }).sourceAudioId)).toEqual([`${A}.wav`, `${B}.wav`, `${C}.wav`])
+    const [a, b, c] = attached()
+    expect(a).toMatchObject({ audioId: out.audioId, url: out.url, referenceAudioId: A, trimStartMs: 700, label: "LangQuest v1 → Hearth", voiceId: hearth.id })
+    expect(a).not.toHaveProperty("pieceOf")
+    expect(b).toMatchObject({ pieceOf: out.audioId, referenceAudioId: B, url: expect.stringMatching(/-2\.wav$/) })
+    expect(c).toMatchObject({ pieceOf: out.audioId, referenceAudioId: C, url: expect.stringMatching(/-3\.wav$/) })
+    // Stored one after another, so the cards keep their order.
+    expect(b.clientTs as number).toBeGreaterThan(a.clientTs as number)
+    expect(c.clientTs as number).toBeGreaterThan(b.clientTs as number)
+    expect(emitCellAudioGain).toHaveBeenCalledWith(expect.objectContaining({ audioId: b.audioId, gainDb: -3 }))
+    expect(emitCellAudioAttach).not.toHaveBeenCalled()
+  })
+
+  it("leaves the line as it was when one card fails, and drops what was made", async () => {
+    convertToLibraryVoice.mockReset()
+      .mockResolvedValueOnce({ audioId: "vc-1", ext: "wav", url: "frontier-audio://vc-1.wav" })
+      .mockRejectedValueOnce(new Error("busy"))
+    await expect(run(version())).rejects.toThrow("busy")
+    expect(enqueueEvents).not.toHaveBeenCalled()
+    expect(emitCellAudioAttach).not.toHaveBeenCalled()
+    expect(injectOptimisticAudioAttachment).not.toHaveBeenCalled()
+    expect(deleteCellAudio.mock.calls.map(([a]) => (a as { audioId: string }).audioId)).toEqual(["vc-1"])
+  })
+
+  it("re-voices the two parts of a cut card once", async () => {
+    const c = version({ [B]: { trimEndMs: 900 } })
+    c.attachments!["audio-cut.wav"] = card("audio-cut.wav", 2, { url: `frontier-audio://${B}.wav`, trimStartMs: 1200 })
+    await run(c)
+    expect(convertToLibraryVoice).toHaveBeenCalledTimes(3)
+    expect(attached().map((p) => [p.trimStartMs, p.trimEndMs])).toEqual([[undefined, undefined], [undefined, 900], [1200, undefined], [undefined, undefined]])
+    expect(attached()[1].url).toBe(attached()[2].url)
+  })
+
+  it("into another voice, starts from the cards again, never from a conversion", async () => {
+    const c = version()
+    const vc = (i: number, ref: string, over = {}) => att({ slot: "recording", label: "LangQuest v1 → Hearth", voiceId: hearth.id, referenceAudioId: ref, url: `frontier-audio://vc-${HEARTH_FP}-audio-x-${i}.wav`, cardTs: i, ...over })
+    const root = `vc-${HEARTH_FP}-audio-x-1.wav`
+    Object.assign(c.attachments!, { [root]: vc(1, A), "audio-p2.wav": vc(2, B, { pieceOf: root }), "audio-p3.wav": vc(3, C, { pieceOf: root }) })
+    c.selectedAudioId = root
+    await run(c, anna)
+    expect(convertToLibraryVoice.mock.calls.map(([a]) => (a as { sourceAudioId: string }).sourceAudioId)).toEqual([`${A}.wav`, `${B}.wav`, `${C}.wav`])
+    expect(attached().map((p) => [p.referenceAudioId, p.label])).toEqual([[A, "LangQuest v1 → Anna"], [B, "LangQuest v1 → Anna"], [C, "LangQuest v1 → Anna"]])
+  })
+
+  it.each([true, false])("plays in card order however much of it is read back (the server states the places: %s)", async (states) => {
+    await run(version({ [A]: { trimStartMs: 700 }, [B]: { trimStartMs: 300 } }))
+    const events = enqueueEvents.mock.calls[0][0] as Array<{ clientTs: number; payload: { audioId: string } }>
+    const own = injectOptimisticAudioAttachment.mock.calls.map(([, , o]) => o) as never[]
+    // The mocked event builder may keep the time beside the payload or in it.
+    const attaches = events.map((e) => ({ audioId: e.payload.audioId, clientTs: e.clientTs ?? (e.payload as { clientTs?: number }).clientTs }))
+    for (const order of ordersAtEveryMix(attaches, own, states)) expect(order).toEqual(attaches.map((a) => a.audioId))
+  })
+
+  it("stores each card's length, the original's where the new recording can't be measured", async () => {
+    probeDurationMsSafe.mockResolvedValueOnce(1234).mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined)
+    await run(version({ [A]: { durationMs: 1000 }, [B]: { durationMs: 2000 }, [C]: { durationMs: 3000 } }))
+    expect(attached().map((p) => p.durationMs)).toEqual([1234, 2000, 3000])
+  })
+
+  it("converts nothing when nobody knows which card plays when", async () => {
+    // An older server states no places, and the second card was saved over.
+    const c = version({ [A]: { cardTs: undefined }, [B]: { isDeleted: true }, [C]: { cardTs: undefined } })
+    c.attachments!["audio-c-9-new.wav"] = card("audio-c-9-new.wav", 0, { cardTs: undefined })
+    await expect(run(c)).rejects.toThrow()
+    expect(convertToLibraryVoice).not.toHaveBeenCalled()
   })
 })

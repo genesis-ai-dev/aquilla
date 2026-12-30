@@ -191,7 +191,7 @@ import { CastGutterVoice } from "@/components/voice/CastGutterVoice"
 import { CellLabelField } from "@/components/CellLabelField"
 import { canEditCellLabel } from "@/lib/cell-label-gate"
 import { projectTargetLaneLanguages, showVoiceLanguageBadge } from "@/lib/audio/inworld-voices"
-import { queueClockIsFileTime, useIsQueueCurrentCell, useQueueCellPlayhead, useQueueCurrentCellId } from "@/lib/audio/play-queue"
+import { useIsQueueCurrentCell, useQueueCurrentCellId, useQueueWordTime } from "@/lib/audio/play-queue"
 import { useVideoClockPlaying, useVideoSoundingCellId } from "@/lib/timeline/video-clock"
 import { useRailIdleHide } from "@/hooks/useRailIdleHide"
 import {
@@ -275,6 +275,7 @@ import { CellAudioPlayControl } from "./cell/CellAudioPlayControl"
 import { audioBlockedReason, lineValidationTakes, myTakeVote } from "@/lib/audio/audio-validation-permissions"
 import { slotSelections } from "@/lib/sync/cell-audio-read-types"
 import { takePlayWindow } from "@/lib/audio/kept-window"
+import { lineWordTimes } from "@/lib/audio/take-parts"
 import {
   MilestoneNavigator,
   type MilestoneNavigationItem,
@@ -8603,7 +8604,11 @@ function EditorRow({
     }
     return false
   }, [cell.selectedBySlot, cell.selectedAudioId, cell.selectedGeneratedVoiceAudioId, cell.attachments])
-  const cellAudioTimings = cell.selectedAudioId ? cell.audioTimings?.[cell.selectedAudioId] : undefined
+  // AQU-2266: on the clock the take's player reports.
+  const cellAudioTimings = useMemo(
+    () => lineWordTimes({ attachments: cell.attachments, audioTimings: cell.audioTimings }, cell.selectedAudioId),
+    [cell.attachments, cell.selectedAudioId, cell.audioTimings],
+  )
   // Nothing to show in the Recording tab: no take of this line's own (the
   // imported programme clip is not one), no programme section selected, and
   // no heard line performing it.
@@ -8615,9 +8620,10 @@ function EditorRow({
     ? cell.attachments?.[cell.selectedGeneratedVoiceAudioId]
     : undefined
   const hasGeneratedVoice = Boolean(selectedGeneratedVoice && !selectedGeneratedVoice.isDeleted)
-  const generatedVoiceTimings = cell.selectedGeneratedVoiceAudioId
-    ? cell.audioTimings?.[cell.selectedGeneratedVoiceAudioId]
-    : undefined
+  const generatedVoiceTimings = useMemo(
+    () => lineWordTimes({ attachments: cell.attachments, audioTimings: cell.audioTimings }, cell.selectedGeneratedVoiceAudioId),
+    [cell.attachments, cell.selectedGeneratedVoiceAudioId, cell.audioTimings],
+  )
 
   // Minimal CodexCell shape for the audio hook — useCellAudio only ever reads
   // cell.metadata.selectedAudioId and cell.metadata.attachments[selectedAudioId]
@@ -8703,14 +8709,8 @@ function EditorRow({
     [targetHasRichFormatting, visibleTranslated],
   )
   // Play All sounds a queue element, not this row's player. While it is on
-  // this line, follow that clock. A take's clock already matches word timings;
-  // a shared source clip reports file time, so subtract the section start.
-  const queuePlayhead = useQueueCellPlayhead(cell.id)
-  const queueWordTime = queuePlayhead == null
-    ? null
-    : queueClockIsFileTime(cell) && typeof cell.startTime === "number" && Number.isFinite(cell.startTime)
-      ? queuePlayhead - cell.startTime
-      : queuePlayhead
+  // this line, follow it, on the clock the words are timed on.
+  const queueWordTime = useQueueWordTime(cell)
   const highlightTime = audioController.isPlaying
     ? audioController.currentTime
     : generatedVoiceController.isPlaying

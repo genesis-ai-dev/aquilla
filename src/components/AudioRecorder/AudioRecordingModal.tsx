@@ -34,7 +34,7 @@ import {
 import type { TimelineTrack } from "@/lib/timeline/tracks"
 import { DEFAULT_TARGET_TRACK_ID } from "@/lib/timeline/track-slots"
 import { slotSelections, type AudioAttachmentOut, type CellAudioEntry } from "@/lib/sync/cell-audio-read-types"
-import { groupSelection, groupTakesByTrack, listedTakeCount as countListedTakes, piecesOf, splitTakeName, takeDisplayName } from "@/lib/audio/take-groups"
+import { groupSelection, groupTakesByTrack, listedTakeCount as countListedTakes, piecesOf, splitTakeName, takeDisplayName, takesById } from "@/lib/audio/take-groups"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { composeTakeWindow, defaultTakeWindow } from "@/lib/audio/take-margins"
 import { keptLengthSec } from "@/lib/audio/trim-edit"
@@ -706,7 +706,7 @@ export function AudioRecordingModal({
    */
   const ownSlots = useMemo(() => new Set(slotsForTrack(trackIdForSlot(targetSlot))), [targetSlot])
   const recordingTakes = useMemo(
-    () => Object.values(audioEntry?.attachments ?? {})
+    () => takesById(Object.values(audioEntry?.attachments ?? {})
       // Round 8c (Sam): generated TTS is a TAKE too — one list, recorded and
       // synthesized side by side, any of them circleable.
       .filter((a) => ownSlots.has(a.slot))
@@ -714,8 +714,7 @@ export function AudioRecordingModal({
       // per SUB-29 provenance) but is not a take — keep it out of the strip so
       // it can't be listed, named "Take 1", or deleted from here. The Source
       // audio track owns it.
-      .filter((a) => !audioIdSeededWith(a.audioId, activeCell?.fileId ?? ""))
-      .sort((a, b) => a.audioId.localeCompare(b.audioId)),
+      .filter((a) => !audioIdSeededWith(a.audioId, activeCell?.fileId ?? ""))),
     [audioEntry, activeCell?.fileId, ownSlots],
   )
   /**

@@ -200,6 +200,9 @@ interface Props {
   readOnly?: boolean
 }
 
+/** A stretch of a recording an audition plays (null = to its end). */
+interface PlayWindow { url: string; startSec: number; endSec: number | null }
+
 export function TakesStrip({
   projectId,
   project,
@@ -244,7 +247,8 @@ export function TakesStrip({
   // converge: only the last click's outcome updates UI state.
   const latestCircleRef = useRef<string | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
-  const urlRef = useRef<string | null>(null)
+  /** The recordings this audition has made playable, let go when it stops. */
+  const urlsRef = useRef<string[]>([])
   // AQU-1767: the frame loop that holds a piece's playback to its window.
   const windowLoopRef = useRef<number | null>(null)
 
@@ -304,7 +308,8 @@ export function TakesStrip({
   const stopPlayback = useCallback(() => {
     if (windowLoopRef.current != null) { cancelAnimationFrame(windowLoopRef.current); windowLoopRef.current = null }
     if (audioRef.current) { audioRef.current.pause(); audioRef.current = null }
-    if (urlRef.current) { URL.revokeObjectURL(urlRef.current); urlRef.current = null }
+    for (const url of urlsRef.current) URL.revokeObjectURL(url)
+    urlsRef.current = []
     if (auditionRef.current) clearActiveAudioIf(auditionRef.current)
     setPlayingId(null)
   }, [])
@@ -324,26 +329,59 @@ export function TakesStrip({
 
   // AQU-1767: start at the first window once the clip can seek, then on every
   // frame move on to the next window at each one's end, and stop after the last.
-  const holdToWindows = useCallback(async (audio: HTMLAudioElement, windows: readonly { startSec: number; endSec: number | null }[]) => {
-    if (audio.readyState < 1) {
-      await new Promise<void>((resolve) => {
-        audio.addEventListener("loadedmetadata", () => resolve(), { once: true })
-        audio.addEventListener("error", () => resolve(), { once: true })
-      })
-    }
+  // AQU-2266: a window of another recording (a LangQuest version's next card)
+  // is loaded into the same player: Safari would refuse a new one.
+  const holdToWindows = useCallback(async (audio: HTMLAudioElement, windows: readonly PlayWindow[], srcOf: (url: string) => Promise<string>) => {
+    const current = () => audioRef.current === audio
     let w = 0
-    audio.currentTime = windows[0].startSec
-    const tick = () => {
-      if (audioRef.current !== audio) return
-      const end = windows[w].endSec
-      if (end != null && audio.currentTime >= end) {
-        w += 1
-        if (w >= windows.length) { stopPlayback(); return }
-        audio.currentTime = windows[w].startSec
+    let moving = false
+    const startAt = async (sec: number) => {
+      if (audio.readyState < 1) {
+        await new Promise<void>((resolve) => {
+          audio.addEventListener("loadedmetadata", () => resolve(), { once: true })
+          audio.addEventListener("error", () => resolve(), { once: true })
+        })
       }
-      windowLoopRef.current = requestAnimationFrame(tick)
+      if (current()) audio.currentTime = sec
+    }
+    const next = async () => {
+      if (moving || !current()) return
+      const from = windows[w]
+      w += 1
+      if (w >= windows.length) { stopPlayback(); return }
+      const to = windows[w]
+      if (to.url === from.url) { audio.currentTime = to.startSec; return }
+      moving = true
+      try {
+        audio.pause()
+        const src = await srcOf(to.url)
+        if (!current()) return
+        audio.src = src
+        await startAt(to.startSec)
+        if (current()) await audio.play()
+      } catch {
+        if (current()) stopPlayback()
+      } finally {
+        moving = false
+      }
+    }
+    await startAt(windows[0].startSec)
+    if (!current()) return
+    audio.onended = () => void next()
+    const tick = () => {
+      if (!current()) return
+      const end = windows[w].endSec
+      if (!moving && end != null && audio.currentTime >= end) void next()
+      if (current()) windowLoopRef.current = requestAnimationFrame(tick)
     }
     windowLoopRef.current = requestAnimationFrame(tick)
+    // The other recordings, one at a time, while the first plays.
+    void (async () => {
+      for (const { url } of windows) {
+        if (!current()) return
+        try { await srcOf(url) } catch { return /* asked for again at its turn */ }
+      }
+    })()
   }, [stopPlayback])
 
   /**
@@ -352,14 +390,17 @@ export function TakesStrip({
    * the whole clip as always. `key`: the row playing it, when a split take's
    * row and its first piece's row share a clip.
    */
-  const play = useCallback(async (att: AudioAttachmentOut, windows?: readonly { startSec: number; endSec: number | null }[], key: string = att.audioId) => {
+  const play = useCallback(async (att: AudioAttachmentOut, windows?: readonly PlayWindow[], key: string = att.audioId) => {
     if (playingId === key) { stopPlayback(); return }
     stopPlayback()
     setLoadingId(key)
     try {
-      let src = att.url
-      const frontier = parseFrontierAudioUrl(att.url)
-      if (frontier) {
+      const urls: string[] = []
+      urlsRef.current = urls
+      const loads = new Map<string, Promise<string>>()
+      const load = async (url: string): Promise<string> => {
+        const frontier = parseFrontierAudioUrl(url)
+        if (!frontier) return url
         if (!session?.jwt) throw new Error("Sign in to play audio")
         const bytes = await fetchCellAudio({
           projectId, fileId, audioId: frontier.audioId, ext: frontier.ext,
@@ -368,14 +409,26 @@ export function TakesStrip({
         // Fortify pass: type the blob by its REAL container (takes are webm,
         // generations may be webm/opus or wav) — Safari/Firefox trust the
         // declared type and reject mislabeled bytes with a bare onerror.
-        src = URL.createObjectURL(new Blob([bytes as BlobPart], { type: audioMimeForExt(frontier.ext) }))
-        urlRef.current = src
+        const src = URL.createObjectURL(new Blob([bytes as BlobPart], { type: audioMimeForExt(frontier.ext) }))
+        // Stopped meanwhile: nothing will play it.
+        if (urlsRef.current === urls) urls.push(src)
+        else URL.revokeObjectURL(src)
+        return src
       }
+      const srcOf = (url: string): Promise<string> => {
+        const had = loads.get(url)
+        if (had) return had
+        const p = load(url)
+        loads.set(url, p)
+        p.catch(() => loads.delete(url))
+        return p
+      }
+      const src = await srcOf(windows?.[0]?.url ?? att.url)
       const audio = new Audio(src)
       audioRef.current = audio
       audio.onended = () => stopPlayback()
       claimActiveAudio(audition())
-      if (windows && windows.length > 0) await holdToWindows(audio, windows)
+      if (windows && windows.length > 0) await holdToWindows(audio, windows, srcOf)
       await audio.play()
       setPlayingId(key)
     } catch {
@@ -815,7 +868,7 @@ export function TakesStrip({
           const isCircled = !isPiece && pieces.some((p) => p.audioId === effectiveSelectedId)
           // What plays: a piece's own window, or a split take's pieces.
           const windows = isPiece || isSplit
-            ? pieces.map((p) => ({ startSec: (p.trimStartMs ?? 0) / 1000, endSec: p.trimEndMs == null ? null : p.trimEndMs / 1000 }))
+            ? pieces.map((p) => ({ url: p.url, startSec: (p.trimStartMs ?? 0) / 1000, endSec: p.trimEndMs == null ? null : p.trimEndMs / 1000 }))
             : undefined
             // AQU-646 stage 3: synthetic-ness comes off the TAKE, not off its slot —
     // an added track's single slot holds both kinds. AQU-2235: the one rule

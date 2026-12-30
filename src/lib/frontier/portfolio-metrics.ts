@@ -57,7 +57,7 @@ export interface LaneFileCounted {
   measure: LaneMeasure
   /** The text figures of the files that deliver text. */
   text: { total: number; filled: number; validated: number }
-  /** The done measure of the files that deliver text. */
+  /** The done measure of the files that deliver text. Pages open since before Dec 29 still read it. */
   textMeasure: LaneMeasure
   /** Does any file count its recordings? */
   countsAudio: boolean
@@ -200,34 +200,6 @@ export function portfolioText<L extends LaneActivity>(
     validated += text.validated
   }
   return { total, filled, validated }
-}
-
-/**
- * The Progress card's text tiles, over the languages that deliver text: a
- * Text language's validated lines, a Text and audio language's lines done on
- * both halves. An Audio language beside them stays out, as it does from
- * `portfolioText`, so on "All" Validated and Translated share one denominator
- * and the Audio language reads only in the audio tiles (Sam, Oct 22). A
- * project of Text languages reads its project-wide figures, exactly as before.
- */
-export function portfolioTextMeasure<L extends LaneActivity>(
-  p: { totalCells: number; filledCells: number; validatedCells: number; lanes?: readonly L[] | null },
-): LaneMeasure {
-  if (!portfolioCountsByLanguage(p)) {
-    return { total: p.totalCells, started: p.filledCells, done: p.validatedCells, headline: p.filledCells }
-  }
-  let sum = NO_MEASURE
-  for (const lane of targetLanes(p)) sum = addMeasure(sum, laneFigures(lane).textMeasure)
-  return sum
-}
-
-/** Done fraction 0..1 of `portfolioTextMeasure`: the Progress card's Validated tile. */
-export function textValidatedPct(
-  p: Pick<PortfolioMetricsProject, "totalCells" | "validatedCells"> &
-    Partial<Pick<PortfolioMetricsProject, "filledCells" | "lanes">>,
-): number {
-  const m = portfolioTextMeasure({ filledCells: 0, ...p })
-  return m.total > 0 ? m.done / m.total : 0
 }
 
 /** Lines with any work in them, by what each language delivers. Text: lines with text. */

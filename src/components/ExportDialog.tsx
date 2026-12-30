@@ -24,7 +24,7 @@ import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
 import { ExtensionExports } from "@/components/tools/ExtensionExports"
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type ComponentType } from "react"
 import { flushSync } from "react-dom"
-import { Download, AlertTriangle, CheckCircle2, ChevronRight } from "lucide-react"
+import { Download, AlertTriangle, CheckCircle2, ChevronRight, Info } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { formatNumber, useFormat } from "@/lib/i18n/format"
 import {
@@ -556,6 +556,9 @@ export interface ExportDialogProps {
    * "HTML/validation health errors" blocked export). Defaults to 0.
    */
   outstandingInfractionCount?: number
+  /** Lines of the active file with no translation at all (the "Empty
+   *  translation" check), said apart from the other flags. Defaults to 0. */
+  untranslatedLineCount?: number
   /**
    * AQU-965: the project's required number of audio validators
    * (`readValidationCountAudio`) — the same number the line's audio check
@@ -703,6 +706,7 @@ export function ExportDialog({
   onPlaceIdmlTranslations,
   idmlPlacementKeepsValidation = false,
   outstandingInfractionCount = 0,
+  untranslatedLineCount = 0,
   audioValidationRequirement = 1,
   onJumpToAudioLine,
 }: ExportDialogProps) {
@@ -3114,24 +3118,40 @@ export function ExportDialog({
             policy (handled above). When the active file still has flagged
             infractions, reassure the user (calmly, not as an error) that they
             can download now and resolve the flags whenever they like. */}
-        {outstandingInfractionCount > 0 && (
+        {(outstandingInfractionCount > 0 || untranslatedLineCount > 0) && (
           <div
             role="note"
             aria-label={t("importExport.dialog.validationDoesNotBlockAriaLabel")}
             data-testid="export-nonblocking-health-note"
             className="flex items-start gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground"
           >
-            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            <span>
-              <RichMessage
-                k="importExport.dialog.outstandingFlagsNote"
-                count={outstandingInfractionCount}
-                values={{
-                  count: outstandingInfractionCount,
-                  wontBlock: <strong>{t("importExport.dialog.wontBlockExport")}</strong>,
-                }}
-              />
-            </span>
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <div className="space-y-1">
+              {untranslatedLineCount > 0 && (
+                <p data-testid="export-untranslated-note">
+                  <RichMessage
+                    k="importExport.dialog.untranslatedNote"
+                    count={untranslatedLineCount}
+                    values={{
+                      count: untranslatedLineCount,
+                      wontBlock: <strong>{t("importExport.dialog.wontBlockExport")}</strong>,
+                    }}
+                  />
+                </p>
+              )}
+              {outstandingInfractionCount > 0 && (
+                <p>
+                  <RichMessage
+                    k="importExport.dialog.outstandingFlagsNote"
+                    count={outstandingInfractionCount}
+                    values={{
+                      count: outstandingInfractionCount,
+                      wontBlock: <strong>{t("importExport.dialog.wontBlockExport")}</strong>,
+                    }}
+                  />
+                </p>
+              )}
+            </div>
           </div>
         )}
         {/* ── What this file is FOR (dubbing files, Sam 2026-08-19) ────────

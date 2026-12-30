@@ -33,6 +33,20 @@ describe("WorkloadRollup", () => {
     expect(mockGetWorkload).toHaveBeenCalledWith("jwt", 1)
   })
 
+  it("a validate row with recordings: a bar for each half, and no full count beside what is left", async () => {
+    // "27/27" and a full bar over "27 left": the text was all approved, the
+    // recordings were the 27.
+    const c = (total: number, validated: number) => ({ total, validated, waiting: 0, changed: 0 })
+    mockGetWorkload.mockResolvedValue([
+      { assignmentId: "v1", projectId: "pa", projectName: "John", fileId: "f1", assigneeUserId: 2, username: "carol", scopeLabel: "Genesis", cellsTotal: 27, cellsDone: 27, deadline: null, kind: "validate", validation: { text: c(27, 27), audio: c(27, 0) } },
+    ] as OrgWorkloadAssignment[])
+    render(<WorkloadRollup jwt="jwt" orgId={1} />)
+    expect(await screen.findByText("27 left")).toBeInTheDocument()
+    expect(screen.queryByText("27/27")).not.toBeInTheDocument()
+    expect(screen.getByTestId("validation-bar-textValidated")).toHaveStyle({ width: "100%" })
+    expect(screen.getByTestId("validation-bar-audioValidated")).toHaveStyle({ width: "0%" })
+  })
+
   it("renders nothing when the caller is not a manager (forbidden → caught silently)", async () => {
     // Simulate what our helpers now throw: a UserError with a human message.
     // WorkloadRollup swallows any rejection so non-manager callers see nothing.

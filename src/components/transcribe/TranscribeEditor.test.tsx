@@ -496,6 +496,17 @@ describe("TranscribeEditor", () => {
     expect(screen.getByTestId("transcribe-empty")).toBeTruthy()
   })
 
+  it("a film whose recordings are on its timeline says where they are and opens them", () => {
+    const onOpen = vi.fn()
+    const { rerender } = render(<TranscribeEditor project={project} cells={[]} session={session} concepts={[]} editable onOpenRecordings={onOpen} />)
+    expect(screen.getByTestId("transcribe-empty")).not.toHaveTextContent(/no audio yet/)
+    expect(screen.getByTestId("transcribe-empty")).toHaveTextContent(/recordings are in the Media view/)
+    fireEvent.click(screen.getByRole("button", { name: "Open Media view" }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    rerender(<TranscribeEditor project={project} cells={[]} session={session} concepts={[]} editable />)
+    expect(screen.getByTestId("transcribe-empty")).toHaveTextContent(/no audio yet/)
+  })
+
   // ── AQU-2654: the list stays responsive ─────────────────────────────────
   // docs/decisions/0013. Each of these was measured before it was fixed: one
   // row's step rendered all thirty, a save waited on a flush and two reads of

@@ -106,7 +106,7 @@ export function SetupChecklistDrawer({
           </div>
         </SheetHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
           <SettingsGroup>
             <ChecklistItem
               title={t("onboarding.checklist.importFiles.title")}
@@ -193,23 +193,27 @@ export function SetupChecklistDrawer({
               </RoleGatedStep>
             </ChecklistItem>
 
-            {onNavigate && (
-              <>
-                <LinkStep
-                  title={t("onboarding.checklist.standards.title")}
-                  description={t("onboarding.checklist.standards.description")}
-                  actionLabel={t("onboarding.checklist.standards.actionLabel")}
-                  onOpen={() => onNavigate(projectMemoryPath(project.id, "checks"))}
-                />
-                <LinkStep
-                  title={t("onboarding.checklist.glossary.title")}
-                  description={t("onboarding.checklist.glossary.description")}
-                  actionLabel={t("onboarding.checklist.glossary.actionLabel")}
-                  onOpen={() => onNavigate(`/project/${project.id}/terminology`)}
-                />
-              </>
-            )}
           </SettingsGroup>
+
+          {/* Not tracked, so outside the count above and under a heading of
+              their own: "2 of 4" stood over six steps, two of which could
+              never be ticked. */}
+          {onNavigate && (
+            <SettingsGroup label={t("nav.report.optional")}>
+              <LinkStep
+                title={t("onboarding.checklist.standards.title")}
+                description={t("onboarding.checklist.standards.description")}
+                actionLabel={t("onboarding.checklist.standards.actionLabel")}
+                onOpen={() => onNavigate(projectMemoryPath(project.id, "checks"))}
+              />
+              <LinkStep
+                title={t("onboarding.checklist.glossary.title")}
+                description={t("onboarding.checklist.glossary.description")}
+                actionLabel={t("onboarding.checklist.glossary.actionLabel")}
+                onOpen={() => onNavigate(`/project/${project.id}/terminology`)}
+              />
+            </SettingsGroup>
+          )}
         </div>
 
         <SheetFooter className="border-t bg-muted/30">

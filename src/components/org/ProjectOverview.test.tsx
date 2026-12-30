@@ -974,6 +974,34 @@ describe("ProjectOverview per-metric conditionality (AQU-168)", () => {
     expect(screen.queryByText("29%")).not.toBeInTheDocument()
   })
 
+  // Sam, Dec 29: Validated is the text's own figure. Its recording has "Audio
+  // validated" beside it, so a line does not have to wait for both.
+  it("counts validated text in Validated, whether or not the recording is validated too", async () => {
+    fetchSyncToken.mockResolvedValue({ token: "tok" })
+    fetchProjectFiles.mockResolvedValue([])
+    useProject.mockReturnValue({
+      project: projectRecord({ level: 400, files: [{ id: "f1", name: "RUT", type: "usfm", createdAt: "x", cellCount: 50 }] }),
+      status: "ready", refresh,
+    })
+    getPortfolio.mockResolvedValue([{
+      id: "p1", name: "Both", totalCells: 50,
+      filledCells: 40, validatedCells: 30, aiDraftedCells: 0,
+      audioTotalCells: 50, audioCells: 20, validatedAudioCells: 5, recordsAudio: true,
+      recordedMs: 90000, lastEditAt: null, deadlineAt: null,
+      sourceLanguage: null, targetLanguage: null,
+      lanes: [{
+        lane: "fr", role: "target", name: "French", laneId: "ln-fr", position: 1,
+        totalCells: 50, filledCells: 40, validatedCells: 30, lastEditAt: null,
+        audioCells: 20, validatedAudioCells: 5, audioTotalCells: 50, recordsAudio: true,
+        delivers: "text_and_audio", bothValidatedCells: 1,
+      }],
+    }])
+    renderOverview()
+
+    await waitFor(() => expect(screen.getByTestId("stat-bar-textValidated")).toHaveTextContent("30/50 cells"))
+    expect(screen.getByTestId("stat-bar-audioValidated")).toHaveTextContent("5/50 cells")
+  })
+
   // AQU-489: a PM who has never seen the dashboard must be able to name what
   // each progress number means without hovering. Every tile/bar label below
   // is rendered as plain visible text (not just a `title`/tooltip attribute)
@@ -3304,11 +3332,11 @@ describe("plan board on the overview", () => {
     renderOverview()
     // The arrow is its own span (it mirrors under RTL), so match the whole line.
     const pair = await screen.findByText((_, el) =>
-      el?.tagName === "P" && /^English\s*→\s*Spanish$/.test(el.textContent?.trim() ?? ""),
+      el?.tagName === "P" && /^English\s*→\s*Spanish, French$/.test(el.textContent?.trim() ?? ""),
     )
     // Without isolation the names stay left to right around the mirrored
     // arrow, and an Arabic reader sees the pair backwards.
-    expect([...pair.querySelectorAll("bdi")].map((el) => el.textContent)).toEqual(["English", "Spanish"])
+    expect([...pair.querySelectorAll("bdi")].map((el) => el.textContent)).toEqual(["English", "Spanish, French"])
   })
 
   it("summarises how many units are done without naming the unit", async () => {

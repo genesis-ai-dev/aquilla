@@ -3472,6 +3472,7 @@ export const editor = defineNamespace({
     "editor.outbox.backlogLabel": "Sync backlog",
     "editor.outbox.queuedLabel": plural({ other: "Queued {count}" }),
     "editor.outbox.syncedLabel": "Synced",
+    "editor.outbox.allSavedLabel": "All saved",
     "editor.outbox.failedTooltip": plural({
       one: "{count} change could not be synced after repeated attempts. Click to review.",
       other: "{count} changes could not be synced after repeated attempts. Click to review.",
@@ -3483,6 +3484,7 @@ export const editor = defineNamespace({
       other: "{count} changes queued for server sync. Click to review.",
     }),
     "editor.outbox.syncedTooltip": "All changes synced. Click to review pending changes.",
+    "editor.outbox.allSavedTooltip": "Everything you changed so far is saved. New changes wait until you're back online.",
     "editor.outbox.savedLocallyLabel": plural({ other: "On device · {count}" }),
     "editor.outbox.savedLocallyTooltip": plural({
       one: "Saved on this device, {count} change not uploaded. It uploads when the server is reachable again.",
@@ -13760,6 +13762,15 @@ export const editor = defineNamespace({
       },
       "editor.outbox.never": {
         description: "Stands in for a time in editor.outbox.syncTimes when nothing was ever uploaded.",
+      },
+      "editor.outbox.allSavedLabel": {
+        description:
+          "Short chip text beside a red 'Offline' mark when nothing is waiting to upload. Takes the place of " +
+          "'Synced', which read as a contradiction next to 'Offline'.",
+        maxLength: 12,
+      },
+      "editor.outbox.allSavedTooltip": {
+        description: "Tooltip/aria-label of the outbox chip while offline with an empty queue.",
       },
       "editor.outbox.syncedTooltip": {
         description:

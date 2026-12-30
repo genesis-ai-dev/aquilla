@@ -18,6 +18,8 @@ const orgContext = vi.hoisted(() => ({
   isLoading: false,
   accessibleProjectsLoading: false,
   error: null as string | null,
+  refused: [] as number[],
+  orgRefused: (id: number): boolean => orgContext.refused.includes(id),
   offline: false,
 }))
 
@@ -100,6 +102,7 @@ beforeEach(() => {
   orgContext.isLoading = false
   orgContext.accessibleProjectsLoading = false
   orgContext.error = null
+  orgContext.refused = []
   orgContext.offline = false
   sessionState.session = { jwt: "jwt", username: "alice", createdAt: "x" }
   sessionState.loading = false
@@ -314,6 +317,14 @@ describe("OrgRouteGate (platform-admin catalog orgs)", () => {
     renderGate("/orgs/999")
     expect(screen.getByText("ORG INDEX")).toBeInTheDocument()
     expect(screen.queryByText(/not found/i)).not.toBeInTheDocument()
+  })
+
+  it("says not found to a platform admin too, once the server says there is no such org", () => {
+    platformAdmin.isAdmin = true
+    orgContext.refused = [999]
+    renderGate("/orgs/999/projects")
+    expect(screen.getByText("Organization not found")).toBeInTheDocument()
+    expect(screen.queryByText("ORG PROJECTS")).not.toBeInTheDocument()
   })
 })
 

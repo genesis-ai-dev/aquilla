@@ -21,6 +21,26 @@
 // character. Written as ordinary `cast.assign` events, so a re-run finds
 // nothing left to fill.
 //
+// VOICES. A voice picked for ONE line is stored in the project's voice
+// settings under that line's id, so it does not follow the name. Without this
+// a Dub line falls back to its character's voice, or to the narrator. The
+// rules are on `planLineVoices`. They are settings, not events, so they are
+// written on their own (`writeLineVoices`), before everything else: a run that
+// stops after them has not converted the episode yet, and the next run plans
+// them again. An episode this script has converted before is only reported,
+// unless the run says `--voices`: a later run cannot tell "never carried over"
+// from "a person recast this character on the Dub since", so it takes someone
+// reading the dry run to say which it is. "Converted before" means the
+// log shows the Dub named "… · Dub" at some point (`loadConvertedDubs`), so
+// renaming either file later does not turn it back into a new episode.
+//
+// LINES STORED OUTSIDE `cells`. A file imported since late November keeps its
+// source lines in a revision manifest in object storage (files.source_virtual,
+// AQU-2459), and `cells` holds only the ones edited since. This script has a
+// database connection and no storage, so it cannot see who speaks such a line,
+// and it refuses the episode before writing anything. One that already
+// looks like a Dub is not refused, but reported as not checked.
+//
 // WHICH CUE FILE. Per Subtitles file, the newest live cue file (the greatest
 // id: UUIDv7, so the newest), the app's own rule (`newestDubBySubtitles` in
 // src/lib/dub/dub-link.ts). An older one a newer one replaced is left as it is
@@ -45,7 +65,15 @@ import { createHash } from "node:crypto"
 import type { AquillaDb, AquillaStatement } from "../db/shim/postgres"
 import { allocateSeqRange, buildBulkEventInsertStmts, buildSettleSeqRangeStmt } from "../sync-worker/src/events/event-insert"
 import { buildEventProjectionStmts } from "../sync-worker/src/events/event-projection"
+import { loadProjectSettings } from "../db/shared/projects"
+import { applyTtsOps, type TtsOp } from "../db/shared/tts-ops"
+import { ttsSettingsGrowthProblem } from "../db/shared/tts-settings-caps"
+import { migrateProjectTts, ttsRowStmts, type TtsRowChange } from "../db/shared/tts-settings-rows"
+import { laneTtsSettings } from "../src/lib/audio/lane-cast"
+import { laneScopedTtsSettings } from "../src/lib/audio/voice-lanes"
+import { NO_CAST_VOICE, assignedCastVoiceId, castNameOf, getVoiceLibrary, type CastSubject } from "../src/lib/audio/voices"
 import { planInheritedCharacters, type InheritedCharacter } from "../src/lib/dub/dub-characters"
+import type { ProjectTtsSettings } from "../src/lib/parsers/types"
 import type { CameraState } from "../src/lib/sync/cells-read-types"
 
 export { decidePruneGate as decideConversionGate, PRODUCTION_FLAG } from "./phantom-voice-prune"
@@ -53,6 +81,8 @@ export { decidePruneGate as decideConversionGate, PRODUCTION_FLAG } from "./phan
 export const AUDIO_CUES_ROLE = "audio-cues"
 export const SUBTITLES_SUFFIX = " · Subtitles"
 export const DUB_SUFFIX = " · Dub"
+
+const isDubName = (name: string | null): boolean => name?.trim().endsWith(DUB_SUFFIX) ?? false
 
 /** "X · Subtitles" → "X"; anything else unchanged. */
 export function episodeBaseName(subtitlesName: string): string {
@@ -108,7 +138,8 @@ export async function listConversionCandidates(
  */
 export const PROJECT_FILES_SQL = `SELECT id, name, role, anchor_file_id, deleted_at,
          cell_count, filled_count, approved_count,
-         (COALESCE(NULLIF(meta, ''), '{}')::jsonb -> 'references')::text AS references
+         (COALESCE(NULLIF(meta, ''), '{}')::jsonb -> 'references')::text AS references,
+         source_virtual
     FROM files
    WHERE project_id = ?
    ORDER BY id`
@@ -124,6 +155,8 @@ export interface ProjectFileRow {
   approved_count: number
   /** The file's added references (`files.meta.references`). */
   references?: string[] | null
+  /** Its source lines live in object storage, not in `cells` (AQU-2459). */
+  source_virtual?: boolean
 }
 
 function asReferences(value: unknown): string[] {
@@ -158,6 +191,10 @@ export interface ProjectHoldings {
   pairings: Map<string, number>
   /** M3: Dub file id → what its heard lines take from their subtitles. */
   inherited?: Map<string, InheritedCharacter[]>
+  /** Dub file id → the voices its heard lines take from their subtitles. */
+  voices?: Map<string, LineVoicePlan>
+  /** The Dub files that are past their conversion, from the log. */
+  converted?: Set<string>
 }
 
 function placeholders(n: number): string {
@@ -240,6 +277,10 @@ export interface ConvertEpisode {
   pairings: number
   /** M3: heard lines that take a character or camera from their subtitles. */
   inherits: number
+  /** The voices picked line by line on the subtitles; null when not read. */
+  voices: LineVoicePlan | null
+  /** Converted by an earlier run, and this one was not told `--voices`: report only. */
+  voicesHeldBack: boolean
   /** References still to add: the Dub → its Subtitles file, the Subtitles → its Dub. */
   referencesToAdd: number
 }
@@ -252,7 +293,7 @@ export interface ReferenceWrite {
   to: string[]
 }
 
-export type RefusalReason = "anchor-missing" | "anchor-deleted" | "replaced" | "name-taken"
+export type RefusalReason = "anchor-missing" | "anchor-deleted" | "replaced" | "name-taken" | "lines-in-storage"
 
 export interface RefusedCueFile {
   fileId: string
@@ -267,12 +308,16 @@ export interface ProjectConversionPlan {
   projectName: string | null
   episodes: ConvertEpisode[]
   refused: RefusedCueFile[]
+  /** Files that look like Dubs already, whose lines this script cannot read. */
+  notChecked: { fileId: string; name: string; detail: string }[]
   /** Every rename to write, Subtitles before Dub per episode. */
   renames: FileRename[]
   /** M3: the characters to write, per Dub file. */
   characters: { fileId: string; changes: InheritedCharacter[] }[]
   /** The reference lists to write (each file sees the other). */
   references: ReferenceWrite[]
+  /** The line voices to write, per Dub file. */
+  voices: { fileId: string; entries: LineVoiceEntry[] }[]
 }
 
 const NO_HOLDINGS: FileHoldings = { takes: 0, approvedTakes: 0, castLines: 0 }
@@ -315,6 +360,45 @@ export const EPISODE_LINKS_SQL = `SELECT from_cell_id, to_cell_id
 
 type CharacterRow = { file_id: string; cell_id: string; start_ms: number | string | null; camera_state: string | null; cast_name: string | null }
 
+interface EpisodeLine {
+  id: string
+  startTime?: number
+  metadata?: { cast_name: string }
+  cameraState?: CameraState
+}
+
+/** An episode's lines and which subtitle lines each heard line performs. */
+interface EpisodeLines {
+  dubLines: EpisodeLine[]
+  textForCue: Map<string, string[]>
+  subtitles: Map<string, EpisodeLine>
+}
+
+async function loadEpisodeLines(
+  db: AquillaDb,
+  projectId: string,
+  { subtitlesId, dubId }: { subtitlesId: string; dubId: string },
+): Promise<EpisodeLines> {
+  const cells = await db.prepare(CHARACTER_CELLS_SQL).bind(projectId, subtitlesId, dubId).all<CharacterRow>()
+  const links = await db.prepare(EPISODE_LINKS_SQL).bind(projectId, subtitlesId, dubId)
+    .all<{ from_cell_id: string; to_cell_id: string }>()
+  const asCell = (r: CharacterRow): EpisodeLine => ({
+    id: r.cell_id,
+    startTime: r.start_ms == null ? undefined : Number(r.start_ms) / 1000,
+    metadata: r.cast_name ? { cast_name: r.cast_name } : undefined,
+    cameraState: (r.camera_state ?? undefined) as CameraState | undefined,
+  })
+  const subtitles = new Map(cells.results.filter((r) => r.file_id === subtitlesId).map((r) => [r.cell_id, asCell(r)]))
+  const dubLines = cells.results.filter((r) => r.file_id === dubId).map(asCell)
+  const textForCue = new Map<string, string[]>()
+  for (const l of links.results) {
+    const list = textForCue.get(l.to_cell_id)
+    if (list) list.push(l.from_cell_id)
+    else textForCue.set(l.to_cell_id, [l.from_cell_id])
+  }
+  return { dubLines, textForCue, subtitles }
+}
+
 /** M3: per episode, what the Dub's heard lines take from their subtitles. */
 export async function loadInheritedCharacters(
   db: AquillaDb,
@@ -322,28 +406,309 @@ export async function loadInheritedCharacters(
   pairs: readonly { subtitlesId: string; dubId: string }[],
 ): Promise<Map<string, InheritedCharacter[]>> {
   const out = new Map<string, InheritedCharacter[]>()
-  for (const { subtitlesId, dubId } of pairs) {
-    const cells = await db.prepare(CHARACTER_CELLS_SQL).bind(projectId, subtitlesId, dubId).all<CharacterRow>()
-    const links = await db.prepare(EPISODE_LINKS_SQL).bind(projectId, subtitlesId, dubId)
-      .all<{ from_cell_id: string; to_cell_id: string }>()
-    const asCell = (r: CharacterRow) => ({
-      id: r.cell_id,
-      startTime: r.start_ms == null ? undefined : Number(r.start_ms) / 1000,
-      metadata: r.cast_name ? { cast_name: r.cast_name } : undefined,
-      cameraState: (r.camera_state ?? undefined) as CameraState | undefined,
-    })
-    const subtitles = new Map(cells.results.filter((r) => r.file_id === subtitlesId).map((r) => [r.cell_id, asCell(r)]))
-    const dubLines = cells.results.filter((r) => r.file_id === dubId).map(asCell)
-    const textForCue = new Map<string, string[]>()
-    for (const l of links.results) {
-      const list = textForCue.get(l.to_cell_id)
-      if (list) list.push(l.from_cell_id)
-      else textForCue.set(l.to_cell_id, [l.from_cell_id])
-    }
-    const changes = planInheritedCharacters({ dubLines, textForCue, subtitles })
-    if (changes.length > 0) out.set(dubId, changes)
+  for (const pair of pairs) {
+    const changes = planInheritedCharacters(await loadEpisodeLines(db, projectId, pair))
+    if (changes.length > 0) out.set(pair.dubId, changes)
   }
   return out
+}
+
+// ---------------------------------------------------------------------------
+// Voices picked for one line
+
+/** One cast entry to add for a Dub line. */
+export interface LineVoiceEntry {
+  cellId: string
+  /** The language whose own cast it goes in; null for the project-wide cast. */
+  lane: string | null
+  /** A voice id, or `NO_CAST_VOICE` for a deliberate "no voice". */
+  voiceId: string
+}
+
+export interface LineVoicePlan {
+  entries: LineVoiceEntry[]
+  /** Heard lines the cast gives a voice (in any language) now, and after the run. */
+  voicedBefore: number
+  voicedAfter: number
+  /** Lines whose subtitles speak in different voices, in at least one language:
+   *  nothing is carried over there. */
+  mixed: string[]
+  /** Lines that keep a voice of their own that differs from their subtitles'. */
+  keptOwn: number
+}
+
+function hasEntry(map: Readonly<Record<string, string>> | undefined, key: string): boolean {
+  return map !== undefined && Object.prototype.hasOwnProperty.call(map, key)
+}
+
+/** What the voice rules read of a target language. */
+export interface VoiceLane {
+  id: string
+  /** The key its own cast is stored under; null reads as `""`. */
+  legacyTag: string | null
+}
+
+/** One language's voices and cast, as the app shows them. */
+interface VoiceView {
+  tag: string
+  /** The language's own stored cast. */
+  own: Readonly<Record<string, string>> | undefined
+  /** The voice a line is cast with here, or undefined for the default voice. */
+  voiceOf(subject: CastSubject): string | undefined
+  /** What a project-wide entry on a line with no other entry gives here. */
+  withProjectEntry(voiceId: string, without: string | undefined): string | undefined
+}
+
+/**
+ * The languages of the project through the app's own projections, in the order
+ * `useProjectTts` applies them: which voices the language has (AQU-2037), then
+ * its cast (AQU-2038). An entry naming a voice the language does not have, or
+ * one that is gone, therefore counts exactly as little here as it does there.
+ */
+function voiceViews(tts: ProjectTtsSettings, lanes: readonly VoiceLane[]): VoiceView[] {
+  const view = (tag: string, laneId: string | null): VoiceView => {
+    const settings = laneTtsSettings(laneScopedTtsSettings(tts, laneId), tag)
+    const library = new Set(getVoiceLibrary(settings).map((v) => v.id))
+    return {
+      tag,
+      own: tts.laneCastAssignments?.[tag],
+      voiceOf: (subject) => {
+        const id = assignedCastVoiceId(settings, subject)
+        return id !== undefined && library.has(id) ? id : undefined
+      },
+      withProjectEntry: (voiceId, without) =>
+        voiceId === NO_CAST_VOICE ? undefined : library.has(voiceId) ? voiceId : without,
+    }
+  }
+  const views = lanes.map((lane) => view(lane.legacyTag ?? "", lane.id))
+  const tags = new Set(views.map((v) => v.tag))
+  // A cast stored for a language with no row, and a project with no rows at all.
+  for (const tag of [...Object.keys(tts.laneCastAssignments ?? {}), ...(lanes.length === 0 ? [""] : [])]) {
+    if (tags.has(tag)) continue
+    tags.add(tag)
+    views.push(view(tag, null))
+  }
+  return views
+}
+
+/**
+ * The cast entries that make each Dub line speak in the voice its subtitles
+ * have, once the line carries its inherited character. Judged language by
+ * language, as the app resolves a voice there (`voiceViews`):
+ *
+ *  - A Dub line with an entry of its own keeps it. A project-wide one holds in
+ *    every language; one language's holds in that language.
+ *  - An entry is written only where the line would otherwise sound different.
+ *    A subtitle whose own entry repeats its character's voice needs none, so
+ *    an episode cast by character adds nothing.
+ *  - A deliberate "no voice" on the subtitle is carried over as "no voice".
+ *  - Several subtitles under one heard line: their voice only if they all have
+ *    the same one. Otherwise nothing is guessed: the line keeps its
+ *    character's voice and is reported. One with no voice at all still takes
+ *    the voice they share project-wide, if they do.
+ *  - A Dub line that names another character than its subtitles speaks as its
+ *    own character (Q106: a disagreement goes the Dub's way). Where only the
+ *    Dub line is named, its character's voice stands if it has one.
+ *
+ * A project-wide pick is copied project-wide, so a language added later hears
+ * it too, unless that would change a language where the rules above leave the
+ * line alone. Everything else is an entry in the one language's own cast.
+ */
+export function planLineVoices(
+  tts: ProjectTtsSettings | undefined,
+  { dubLines, textForCue, subtitles }: EpisodeLines,
+  inherited: readonly InheritedCharacter[],
+  lanes: readonly VoiceLane[],
+): LineVoicePlan {
+  const plan: LineVoicePlan = { entries: [], voicedBefore: 0, voicedAfter: 0, mixed: [], keptOwn: 0 }
+  if (!tts) return plan
+  const project = tts.castAssignments ?? {}
+  const voiceIds = new Set(getVoiceLibrary(tts).map((v) => v.id))
+  const views = voiceViews(tts, lanes)
+  const projectWide: ProjectTtsSettings = { castAssignments: project }
+  const newName = new Map(inherited.map((c) => [c.cellId, c.castName]))
+
+  for (const line of dubLines) {
+    const castName = castNameOf({ id: line.id, castName: newName.get(line.id) ?? castNameOf(line) })
+    const named = { id: line.id, castName }
+    const linked = (textForCue.get(line.id) ?? [])
+      .map((id) => subtitles.get(id))
+      .filter((c): c is EpisodeLine => c !== undefined)
+    const names = linked.map(castNameOf)
+    const otherCharacter = castName !== null && names.some((name) => name !== null && name !== castName)
+    const onlyDubNamed = castName !== null && names.includes(null)
+    const ownProject = hasEntry(project, line.id)
+
+    const states = views.map((view) => {
+      const now = view.voiceOf(named)
+      const heard = new Set(linked.map((c) => view.voiceOf(c)))
+      const own = ownProject || hasEntry(view.own, line.id)
+      const [wanted] = heard
+      return {
+        view, now, wanted, own,
+        mixed: !own && !otherCharacter && heard.size > 1,
+        /** The rules let the line take its subtitles' voice here. */
+        follows: !own && !otherCharacter && heard.size === 1 && !(onlyDubNamed && now !== undefined),
+        differs: heard.size === 1 && wanted !== now,
+        after: now,
+      }
+    })
+
+    // The project-wide voice, where all the subtitles have the same one.
+    const [pick, ...otherPicks] = new Set(
+      linked.map((c) => (hasEntry(project, c.id) ? project[c.id] : assignedCastVoiceId(projectWide, c))),
+    )
+    if (pick !== undefined && otherPicks.length === 0 && !ownProject && !otherCharacter
+      && (pick === NO_CAST_VOICE || voiceIds.has(pick))) {
+      const now = assignedCastVoiceId(projectWide, named)
+      const needed = now !== (pick || undefined) && !(onlyDubNamed && now !== undefined)
+      const disturbs = states.some((s) => !s.follows && !s.own && !(s.mixed && s.now === undefined)
+        && s.view.withProjectEntry(pick, s.now) !== s.now)
+      if (needed && !disturbs) {
+        plan.entries.push({ cellId: line.id, lane: null, voiceId: pick })
+        for (const s of states) if (!s.own) s.after = s.view.withProjectEntry(pick, s.now)
+      }
+    }
+    // Then each language that still sounds different. Languages that share a
+    // tag share a cast, so they only take a voice they agree on.
+    for (const tag of new Set(states.map((s) => s.view.tag))) {
+      const same = states.filter((s) => s.view.tag === tag)
+      const { wanted } = same[0]
+      if (!same.some((s) => s.after !== s.wanted) || !same.every((s) => s.follows && s.wanted === wanted)) continue
+      plan.entries.push({ cellId: line.id, lane: tag, voiceId: wanted ?? NO_CAST_VOICE })
+      for (const s of same) s.after = wanted
+    }
+
+    if (views.some((view) => view.voiceOf(line) !== undefined)) plan.voicedBefore += 1
+    if (states.some((s) => s.after !== undefined)) plan.voicedAfter += 1
+    if (states.some((s) => s.mixed)) plan.mixed.push(line.id)
+    if (states.some((s) => s.own && s.differs)) plan.keptOwn += 1
+  }
+  return plan
+}
+
+const TARGET_LANES_SQL = `SELECT id, legacy_tag FROM lanes
+   WHERE project_id = ? AND role = 'target' ORDER BY position, id`
+
+type EpisodePair = { subtitlesId: string; dubId: string }
+
+/** Every episode's lines, by its Dub file. */
+async function loadAllEpisodeLines(db: AquillaDb, projectId: string, pairs: readonly EpisodePair[]) {
+  const lines = new Map<string, EpisodeLines>()
+  for (const pair of pairs) lines.set(pair.dubId, await loadEpisodeLines(db, projectId, pair))
+  return lines
+}
+
+/** Each episode's line voices, and the voice settings they were judged on. */
+async function readLineVoices(db: AquillaDb, projectId: string, episodes: ReadonlyMap<string, EpisodeLines>) {
+  const { settings } = await loadProjectSettings(db, projectId)
+  const tts = settings.ttsSettings as ProjectTtsSettings | undefined
+  const rows = await db.prepare(TARGET_LANES_SQL).bind(projectId).all<{ id: string; legacy_tag: string | null }>()
+  const lanes = rows.results.map((r) => ({ id: r.id, legacyTag: r.legacy_tag }))
+  const plans = new Map<string, LineVoicePlan>()
+  for (const [dubId, lines] of episodes) {
+    plans.set(dubId, planLineVoices(tts, lines, planInheritedCharacters(lines), lanes))
+  }
+  return { tts, plans }
+}
+
+export async function loadLineVoices(
+  db: AquillaDb,
+  projectId: string,
+  pairs: readonly EpisodePair[],
+): Promise<Map<string, LineVoicePlan>> {
+  return (await readLineVoices(db, projectId, await loadAllEpisodeLines(db, projectId, pairs))).plans
+}
+
+/**
+ * Add the line voices to the project's cast, all of them or none.
+ *
+ * One transaction that locks the settings row FIRST and plans after. Every
+ * writer of the cast touches that row before the cast's own rows, so while
+ * this runs nobody else's pick can land between the plan and the write: one
+ * made before is in the plan and kept, one made during waits and lands on top.
+ * An entry that exists is never replaced (`keep`).
+ *
+ * The lines themselves are read before the lock, so that a project with many
+ * episodes does not make everyone's settings saves wait for them. They may be
+ * a moment old: the lock would not hold them still anyway, since naming a
+ * line or pairing it does not touch the settings row. A line renamed or
+ * re-paired in that moment gets the voice it would have had just before.
+ *
+ * The version goes up by TWO. A whole-document save (`updateProjectSettingsShared`)
+ * that loaded version N guards its cast rows with "the row is at N + 1 and
+ * holds my JSON", and an entry written here changes the version but not the
+ * JSON. At N + 1 such a save would lose its version check and still write its
+ * older cast over these entries; at N + 2 it writes nothing and is told to
+ * reload. That hole is fixed in the app on its own branch
+ * (sam/fix-refused-save-overwrites-voices), after which + 1 would do. The + 2
+ * stays because this script may run against workers without the fix.
+ *
+ * Entries are rows (AQU-2940), so the size of the cast does not count toward
+ * the 1 MB limit of AQU-2125. The limit on their number is still checked, as
+ * the app's own edit route does.
+ */
+export async function writeLineVoices(
+  db: AquillaDb,
+  projectId: string,
+  pairs: readonly { subtitlesId: string; dubId: string }[],
+): Promise<number> {
+  if (!db.transaction) throw new Error("writing line voices needs a database handle with transactions")
+  const episodes = await loadAllEpisodeLines(db, projectId, pairs)
+  const before = await readLineVoices(db, projectId, episodes)
+  if ([...before.plans.values()].every((p) => p.entries.length === 0)) return 0
+  // A project whose cast is still inside the settings document moves to rows
+  // first, as it does on its first edit in the app. That changes where the
+  // cast is stored, not what it says.
+  await migrateProjectTts(db, projectId)
+  return db.transaction(async (tx) => {
+    await tx.prepare(`SELECT version FROM project_settings WHERE project_id = ? FOR UPDATE`).bind(projectId).first()
+    const { tts, plans } = await readLineVoices(tx, projectId, episodes)
+    const entries = [...plans.values()].flatMap((p) => p.entries)
+    if (entries.length === 0) return 0
+    const next = applyTtsOps(tts, entries.map((e): TtsOp => e.lane === null
+      ? { op: "entry.put", map: "castAssignments", key: e.cellId, value: e.voiceId }
+      : { op: "entry.put", map: "laneCastAssignments", lane: e.lane, key: e.cellId, value: e.voiceId }))
+    const over = ttsSettingsGrowthProblem(tts, next)
+    if (over) throw new Error(over.message)
+
+    const changes = [...new Set(entries.map((e) => e.lane))].map((lane): TtsRowChange => ({
+      kind: "entries.put",
+      map: lane === null ? "castAssignments" : "laneCastAssignments",
+      lane: lane ?? "",
+      entries: entries.filter((e) => e.lane === lane).map((e) => [e.cellId, e.voiceId]),
+      keep: true,
+    }))
+    await tx.prepare(
+      `UPDATE project_settings SET version = version + 2, updated_at = CURRENT_TIMESTAMP, updated_by = 0
+        WHERE project_id = ?`,
+    ).bind(projectId).run()
+    for (const stmt of ttsRowStmts(tx, projectId, changes)) await stmt.run()
+    return entries.length
+  })
+}
+
+/** Every name these files have been given, from the event log. */
+export const FILE_NAMES_SQL = (n: number): string => `SELECT file_id, payload::jsonb ->> 'name' AS name
+    FROM events
+   WHERE project_id = ? AND file_id IN (${placeholders(n)}) AND kind IN ('file.create', 'file.rename')`
+
+/**
+ * The Dubs that are past their conversion: the log shows them named "… · Dub"
+ * at some point, by an earlier run of this script or by the app when the file
+ * was imported. The log keeps that whatever either file is called now.
+ */
+export async function loadConvertedDubs(
+  db: AquillaDb,
+  projectId: string,
+  pairs: readonly { subtitlesId: string; dubId: string }[],
+): Promise<Set<string>> {
+  if (pairs.length === 0) return new Set()
+  const { results } = await db
+    .prepare(FILE_NAMES_SQL(pairs.length))
+    .bind(projectId, ...pairs.map((p) => p.dubId))
+    .all<{ file_id: string; name: string | null }>()
+  return new Set(results.filter((r) => isDubName(r.name)).map((r) => r.file_id))
 }
 
 export function episodeFileIds(files: readonly ProjectFileRow[]): string[] {
@@ -364,6 +729,7 @@ export function planProjectConversion(
   project: { projectId: string; projectName: string | null },
   files: readonly ProjectFileRow[],
   holdings: ProjectHoldings = { byFile: new Map(), pairings: new Map() },
+  opts: { voicesForConverted?: boolean } = {},
 ): ProjectConversionPlan {
   const byId = new Map(files.map((f) => [f.id, f]))
   // Live names → the files holding them, as they will stand after each accepted episode.
@@ -386,9 +752,11 @@ export function planProjectConversion(
     projectName: project.projectName,
     episodes: [],
     refused: [],
+    notChecked: [],
     renames: [],
     characters: [],
     references: [],
+    voices: [],
   }
 
   const groups = [...cueFilesByAnchor(files).entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -426,6 +794,28 @@ export function planProjectConversion(
       })
     }
 
+    const convertedBefore = isDubName(cue.name) || (holdings.converted?.has(cue.id) ?? false)
+    const inStorage = [anchor, cue].filter((f) => f.source_virtual)
+    if (inStorage.length > 0 && convertedBefore) {
+      plan.notChecked.push({
+        fileId: cue.id,
+        name: cue.name,
+        detail: "already looks like a Dub; its characters, references and voices were not checked, " +
+          "because its lines are kept in file storage",
+      })
+      continue
+    }
+    if (inStorage.length > 0) {
+      plan.refused.push({
+        fileId: cue.id,
+        name: cue.name,
+        reason: "lines-in-storage",
+        detail: `the lines of ${inStorage.map((f) => `"${f.name}"`).join(" and ")} are kept in file storage, which this script ` +
+          `cannot read, so it cannot see who speaks them; neither file is changed`,
+      })
+      continue
+    }
+
     const subtitlesTo = subtitlesTargetName(anchor.name)
     const dubTo = dubTargetName(anchor.name)
     const own = new Set([anchor.id, cue.id])
@@ -449,8 +839,12 @@ export function planProjectConversion(
       const now = f.references ?? []
       if (!now.includes(other)) referenceWrites.push({ fileId: f.id, from: [...now], to: [...now, other] })
     }
+    const voices = holdings.voices?.get(cue.id) ?? null
+    const status = subBecomes || dubBecomes || referenceWrites.length > 0 ? "convert" : "already-converted"
+    const carriesVoices = opts.voicesForConverted === true || !convertedBefore
+    if (voices?.entries.length && carriesVoices) plan.voices.push({ fileId: cue.id, entries: voices.entries })
     plan.episodes.push({
-      status: subBecomes || dubBecomes || referenceWrites.length > 0 ? "convert" : "already-converted",
+      status,
       subtitles: {
         fileId: anchor.id,
         name: anchor.name,
@@ -473,6 +867,8 @@ export function planProjectConversion(
       pairings:
         (holdings.pairings.get(pairKey(anchor.id, cue.id)) ?? 0) + (holdings.pairings.get(pairKey(cue.id, anchor.id)) ?? 0),
       inherits: holdings.inherited?.get(cue.id)?.length ?? 0,
+      voices,
+      voicesHeldBack: !carriesVoices,
       referencesToAdd: referenceWrites.length,
     })
     plan.references.push(...referenceWrites)
@@ -499,13 +895,36 @@ function n(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`
 }
 
-export function formatProjectPlan(plan: ProjectConversionPlan, opts: { applied?: boolean } = {}): string {
+function formatLineVoices(voices: LineVoicePlan, heldBack: boolean): string[] {
+  const lines = new Set(voices.entries.map((e) => e.cellId)).size
+  const noVoice = voices.entries.filter((e) => e.voiceId === NO_CAST_VOICE).length
+  const perLanguage = voices.entries.filter((e) => e.lane !== null).length
+  const counts = `${n(voices.entries.length, "entry", "entries")}: ${voices.entries.length - perLanguage} project-wide, ` +
+    `${perLanguage} for one language, ${noVoice} of them "no voice"`
+  const out = [
+    lines === 0
+      ? `    Voices          → no line voice to take from the subtitles`
+      : heldBack
+        ? `    Voices          → ${n(lines, "heard line")} without the voice picked on their subtitles (${counts}); not written, add --voices to write them`
+        : `    Voices          → ${n(lines, "heard line")} take the voice picked on their subtitles (${counts})`,
+    `                      heard lines with a voice: ${voices.voicedBefore} now` +
+      (lines > 0 && heldBack ? "" : `, ${voices.voicedAfter} after`),
+  ]
+  if (voices.keptOwn > 0) out.push(`                      ${n(voices.keptOwn, "line")} keep a different voice of their own`)
+  if (voices.mixed.length > 0) {
+    out.push(`                      ${n(voices.mixed.length, "line")} with subtitles in different voices in at least one language, not guessed there: ` +
+      voices.mixed.slice(0, 10).join(", ") + (voices.mixed.length > 10 ? ", … (all in the --out file)" : ""))
+  }
+  return out
+}
+
+export function formatProjectPlan(plan: ProjectConversionPlan, opts: { attempted?: boolean } = {}): string {
   const out: string[] = []
   out.push(`${plan.projectName ?? "(unnamed)"} (${plan.projectId})`)
   for (const ep of plan.episodes) {
     const { subtitles: s, dub: d } = ep
     const arrow = (to: string | null) => (to ? `→ "${to}"` : "→ already named so, unchanged")
-    out.push(`  Episode "${episodeBaseName(s.name)}"${ep.status === "already-converted" ? " — already converted, skipped" : ""}`)
+    out.push(`  Episode "${episodeBaseName(s.name)}"${ep.status === "convert" ? "" : ep.voices?.entries.length && !ep.voicesHeldBack ? " — already converted, line voices only" : " — already converted, skipped"}`)
     out.push(
       `    Subtitles file  "${s.name}" (${n(s.lines, "subtitle line")}, ${s.translated} translated, ${s.approved} approved, ` +
         `${n(s.takes, "take")}, ${n(s.castLines, "line")} cast) ${arrow(s.becomes)}; all kept`,
@@ -521,6 +940,7 @@ export function formatProjectPlan(plan: ProjectConversionPlan, opts: { applied?:
         ? `    Characters      → ${n(ep.inherits, "heard line")} take the character/camera of their paired subtitles (empty fields only)`
         : `    Characters      → nothing to take from the subtitles`,
     )
+    if (ep.voices) out.push(...formatLineVoices(ep.voices, ep.voicesHeldBack))
     out.push(
       ep.referencesToAdd > 0
         ? `    References      → ${n(ep.referencesToAdd, "reference")} added, so each file shows the other`
@@ -528,12 +948,16 @@ export function formatProjectPlan(plan: ProjectConversionPlan, opts: { applied?:
     )
   }
   for (const r of plan.refused) out.push(`  CANNOT CONVERT "${r.name}" (${r.fileId}): ${r.detail}`)
-  if (plan.episodes.length === 0 && plan.refused.length === 0) out.push(`  no dubbing files`)
+  for (const d of plan.notChecked) out.push(`  "${d.name}" (${d.fileId}): ${d.detail}`)
+  if (plan.episodes.length + plan.refused.length + plan.notChecked.length === 0) out.push(`  no dubbing files`)
   const characterWrites = plan.characters.reduce((sum, c) => sum + c.changes.length, 0)
-  if (!opts.applied && (plan.renames.length > 0 || characterWrites > 0 || plan.references.length > 0)) {
+  const voiceWrites = plan.voices.reduce((sum, v) => sum + v.entries.length, 0)
+  if (!opts.attempted && (plan.renames.length > 0 || characterWrites > 0 || voiceWrites > 0 || plan.references.length > 0)) {
     out.push(
       `  Nothing changes until the deploy runs it for real (${n(plan.renames.length, "rename")}, ` +
-        `${n(characterWrites, "character write")}, ${n(plan.references.length, "reference list")} planned).`,
+        `${n(characterWrites, "character write")}, ` +
+        (voiceWrites > 0 ? `${n(voiceWrites, "voice entry", "voice entries")}, ` : "") +
+        `${n(plan.references.length, "reference list")} planned).`,
     )
   }
   return out.join("\n")

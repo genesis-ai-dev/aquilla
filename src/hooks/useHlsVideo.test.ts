@@ -6,10 +6,11 @@
 // streaming path is opted into where it is the subject.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { renderHook, waitFor } from "@testing-library/react"
+import { act, renderHook, waitFor } from "@testing-library/react"
 import { createRef } from "react"
 
 import { useHlsVideo, streamingPlayerAvailable, type HlsModule } from "./useHlsVideo"
+import { resetSaveDataForTests, setSaveData } from "@/lib/net/save-data"
 
 const HLS_SRC = "https://cdn.thechosen.media/videos/cmkaom6vg0000bca7bhwyicjj/master.m3u8"
 
@@ -50,6 +51,7 @@ function makeFakeHls(o: { supported?: boolean } = {}) {
       AUDIO_TRACKS_UPDATED: "hlsAudioTracksUpdated",
       AUDIO_TRACK_SWITCHED: "hlsAudioTrackSwitched",
       SUBTITLE_TRACKS_UPDATED: "hlsSubtitleTracksUpdated",
+      LEVEL_LOADED: "hlsLevelLoaded",
     } as const
     static ErrorTypes = { NETWORK_ERROR: "networkError", MEDIA_ERROR: "mediaError", OTHER_ERROR: "otherError" } as const
     static isSupported = () => o.supported ?? true
@@ -65,13 +67,25 @@ function makeFakeHls(o: { supported?: boolean } = {}) {
     subtitleDisplay = true
     attached: HTMLVideoElement | null = null
     loaded: string | null = null
+    /** The forward buffer as it stood when the first segment was asked for. */
+    bufferAtLoad: { maxBufferLength: unknown; maxMaxBufferLength: unknown } | null = null
+    /** Every buffer setting written and every source loaded, in order. */
+    calls: string[] = []
     destroyed = false
     startLoadCalls = 0
     recoverCalls = 0
     private handlers = new Map<string, Handler[]>()
 
     constructor(config: Record<string, unknown>) {
-      this.config = config
+      // As the library does: the caller's settings over its own defaults.
+      const calls = this.calls
+      this.config = new Proxy({ maxBufferLength: 30, maxMaxBufferLength: 600, ...config } as Record<string, unknown>, {
+        set(target, key, value) {
+          if (key === "maxBufferLength" || key === "maxMaxBufferLength") calls.push(`set ${String(key)}=${String(value)}`)
+          target[key as string] = value
+          return true
+        },
+      })
       instances.push(this)
     }
 
@@ -86,7 +100,13 @@ function makeFakeHls(o: { supported?: boolean } = {}) {
     }
 
     attachMedia(video: HTMLVideoElement) { this.attached = video }
-    loadSource(src: string) { this.loaded = src }
+    /** The library's own reading (the real one applies the 60 MB rule). */
+    get maxBufferLength() { return this.config.maxBufferLength }
+    loadSource(src: string) {
+      this.calls.push("loadSource")
+      this.loaded = src
+      this.bufferAtLoad = { maxBufferLength: this.config.maxBufferLength, maxMaxBufferLength: this.config.maxMaxBufferLength }
+    }
     startLoad() { this.startLoadCalls += 1 }
     recoverMediaError() { this.recoverCalls += 1 }
     destroy() { this.destroyed = true }
@@ -181,13 +201,13 @@ describe("how large a picture it is willing to decode", () => {
     expect(instances[0]!.config).toMatchObject({ maxBufferLength: 1, maxMaxBufferLength: 1, backBufferLength: 0, startLevel: 0 })
   })
 
-  it("the Film panel's player keeps the library's own buffering", async () => {
-    const { ref } = elementRef()
+  it("the Film panel's player keeps the library's own buffering while it plays", async () => {
+    const { ref, video } = elementRef()
     const { loader, instances } = makeFakeHls()
     renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
     await waitFor(() => expect(instances).toHaveLength(1))
-    expect(instances[0]!.config.maxBufferLength).toBeUndefined()
-    expect(instances[0]!.config.backBufferLength).toBe(30)
+    act(() => void video.play())
+    expect(instances[0]!.config).toMatchObject({ maxBufferLength: 30, maxMaxBufferLength: 600, backBufferLength: 30 })
   })
 
   it("keeps the playlist's own subtitles off the picture", async () => {
@@ -506,5 +526,270 @@ describe("the language the film speaks", () => {
     await waitFor(() => expect(result.current.pipeline).toBe("native"))
     await waitFor(() => expect(tracks[1]!.enabled).toBe(true))
     expect(tracks[0]!.enabled).toBe(false)
+  })
+})
+
+// ── AQU-2273: a paused film loads a few seconds, not 35–50 MB ──────────────
+
+describe("how far ahead the Film panel loads", () => {
+  type Conn = EventTarget & { saveData?: boolean; effectiveType?: string }
+  let conn: Conn | null = null
+
+  beforeEach(() => {
+    localStorage.clear()
+    resetSaveDataForTests()
+    conn = null
+    Object.defineProperty(navigator, "connection", { configurable: true, get: () => conn ?? undefined })
+  })
+  afterEach(() => {
+    delete (navigator as unknown as { connection?: unknown }).connection
+    resetSaveDataForTests()
+  })
+
+  const ahead = (hls: { config: Record<string, unknown> }) => [hls.config.maxBufferLength, hls.config.maxMaxBufferLength]
+
+  it("loads only a few seconds ahead of a film opened and left paused, from the very first fetch", async () => {
+    const { ref } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    expect(instances[0]!.bufferAtLoad).toEqual({ maxBufferLength: 8, maxMaxBufferLength: 8 })
+  })
+
+  it("goes back to the library's buffering on play and narrows again on pause, on the same player", async () => {
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    const hls = instances[0]!
+    act(() => void video.play())
+    expect(ahead(hls)).toEqual([30, 600])
+    act(() => video.pause())
+    expect(ahead(hls)).toEqual([8, 8])
+    act(() => void video.play())
+    expect(ahead(hls)).toEqual([30, 600])
+    expect(instances).toHaveLength(1)
+    expect(hls.destroyed).toBe(false)
+  })
+
+  it("keeps a cut the library made itself after a full buffer", async () => {
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    const hls = instances[0]!
+    act(() => void video.play())
+    hls.config.maxMaxBufferLength = 300
+    act(() => video.pause())
+    act(() => void video.play())
+    expect(ahead(hls)).toEqual([30, 300])
+  })
+
+  it("keeps the library's buffering while playing on a slow link, which needs more in hand, not less", async () => {
+    conn = Object.assign(new EventTarget(), { effectiveType: "3g" })
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    act(() => void video.play())
+    expect(ahead(instances[0]!)).toEqual([30, 600])
+  })
+
+  it("follows the browser's Save data hint as it changes, without rebuilding the player", async () => {
+    conn = Object.assign(new EventTarget(), { effectiveType: "4g" })
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    act(() => void video.play())
+    expect(ahead(instances[0]!)).toEqual([30, 600])
+    act(() => {
+      conn!.saveData = true
+      conn!.dispatchEvent(new Event("change"))
+    })
+    expect(ahead(instances[0]!)).toEqual([30, 30])
+    act(() => {
+      conn!.saveData = false
+      conn!.dispatchEvent(new Event("change"))
+    })
+    expect(ahead(instances[0]!)).toEqual([30, 600])
+    expect(instances).toHaveLength(1)
+  })
+
+  it("follows the app's Save data switch (Safari says nothing itself)", async () => {
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    act(() => void video.play())
+    expect(ahead(instances[0]!)).toEqual([30, 600])
+    act(() => setSaveData(true))
+    expect(ahead(instances[0]!)).toEqual([30, 30])
+  })
+
+  it("leaves a frame grabber's own buffer alone through play and pause", async () => {
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader, bufferSec: 0.25 }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    act(() => void video.play())
+    act(() => video.pause())
+    expect(ahead(instances[0]!)).toEqual([0.25, 0.25])
+  })
+
+  it("sets the window before the first segment is asked for", async () => {
+    const { ref } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    const calls = instances[0]!.calls
+    expect(calls.indexOf("set maxMaxBufferLength=8")).toBeGreaterThanOrEqual(0)
+    expect(calls.indexOf("set maxMaxBufferLength=8")).toBeLessThan(calls.indexOf("loadSource"))
+  })
+
+  it("holds a whole segment plus two seconds once the playlist says how long they are", async () => {
+    const { ref } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    act(() => instances[0]!.emit("hlsLevelLoaded", { details: { targetduration: 10 } }))
+    expect(ahead(instances[0]!)).toEqual([12, 12])
+    act(() => instances[0]!.emit("hlsLevelLoaded", { details: { targetduration: 4 } }))
+    expect(ahead(instances[0]!)).toEqual([8, 8])
+  })
+
+  const fire = (video: HTMLVideoElement, ...types: string[]) =>
+    act(() => { for (const t of types) video.dispatchEvent(new Event(t)) })
+
+  it("lets a film that ran dry load ahead while paused, so a weak link can build a head start", async () => {
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    const now = vi.spyOn(performance, "now").mockReturnValue(0)
+    act(() => void video.play())
+    // Two waits of 0.6 s: short ones, as on a link just under the film's rate.
+    fire(video, "playing", "waiting")
+    now.mockReturnValue(600)
+    fire(video, "playing", "waiting")
+    now.mockReturnValue(1200)
+    act(() => video.pause())
+    expect(ahead(instances[0]!)).toEqual([30, 600])
+  })
+
+  it("does not take a wait of a few hundredths for running dry", async () => {
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    const now = vi.spyOn(performance, "now").mockReturnValue(0)
+    act(() => void video.play())
+    fire(video, "playing", "waiting")
+    now.mockReturnValue(70)
+    fire(video, "playing")
+    act(() => video.pause())
+    expect(ahead(instances[0]!)).toEqual([8, 8])
+  })
+
+  it("keeps counting a wait while the film is jumped forward to catch up with a recording", async () => {
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    const now = vi.spyOn(performance, "now").mockReturnValue(0)
+    act(() => void video.play())
+    fire(video, "playing", "waiting")
+    now.mockReturnValue(900)
+    fire(video, "seeking", "waiting")
+    now.mockReturnValue(3000)
+    act(() => video.pause())
+    expect(ahead(instances[0]!)).toEqual([30, 600])
+  })
+
+  it("counts a wait after a jump Safari never says \"playing\" for, and keeps it over a rebuild", async () => {
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    const { rerender } = renderHook(({ k }) => useHlsVideo(ref, HLS_SRC, { loader, attachKey: k }), { initialProps: { k: 0 } })
+    await waitFor(() => expect(instances).toHaveLength(1))
+    const now = vi.spyOn(performance, "now").mockReturnValue(0)
+    act(() => void video.play())
+    fire(video, "seeking", "seeked", "timeupdate", "waiting")
+    now.mockReturnValue(3000)
+    act(() => video.pause())
+    expect(ahead(instances[0]!)).toEqual([30, 600])
+    rerender({ k: 1 })
+    await waitFor(() => expect(instances).toHaveLength(2))
+    expect(ahead(instances[1]!)).toEqual([30, 600])
+  })
+
+  it("does not take the wait after Play, or after a jump, for running dry", async () => {
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    // The order a browser sends them in; happy-dom's play() says "playing" at once.
+    const paused = vi.spyOn(video, "paused", "get").mockReturnValue(false)
+    const now = vi.spyOn(performance, "now").mockReturnValue(0)
+    fire(video, "play", "waiting")
+    now.mockReturnValue(5000)
+    fire(video, "playing", "seeking", "waiting")
+    now.mockReturnValue(10_000)
+    fire(video, "playing")
+    expect(ahead(instances[0]!)).toEqual([30, 600])
+    paused.mockReturnValue(true)
+    fire(video, "pause")
+    expect(ahead(instances[0]!)).toEqual([8, 8])
+  })
+
+  it("narrows when a decoder rebuild leaves the film paused without saying so", async () => {
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    act(() => void video.play())
+    expect(ahead(instances[0]!)).toEqual([30, 600])
+    vi.spyOn(video, "paused", "get").mockReturnValue(true)
+    fire(video, "emptied")
+    expect(ahead(instances[0]!)).toEqual([8, 8])
+  })
+
+  it("stops listening when the player goes: on unmount and when the film changes", async () => {
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    const { rerender, unmount } = renderHook(({ src }) => useHlsVideo(ref, src, { loader }), {
+      initialProps: { src: HLS_SRC },
+    })
+    await waitFor(() => expect(instances).toHaveLength(1))
+    rerender({ src: "https://cdn.thechosen.media/videos/other/master.m3u8" })
+    await waitFor(() => expect(instances).toHaveLength(2))
+    const first = instances[0]!.calls.length
+    act(() => void video.play())
+    expect(instances[0]!.calls.length).toBe(first)
+    expect(ahead(instances[1]!)).toEqual([30, 600])
+    act(() => video.pause())
+    unmount()
+    const second = instances[1]!.calls.length
+    act(() => void video.play())
+    expect(instances[1]!.calls.length).toBe(second)
+    expect(instances[0]!.calls.length).toBe(first)
+  })
+
+  it("the recording screen keeps the library's buffering, paused or with Save data on", async () => {
+    conn = Object.assign(new EventTarget(), { saveData: true })
+    const { ref, video } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    renderHook(() => useHlsVideo(ref, HLS_SRC, { loader, narrowBuffer: false }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    expect(instances[0]!.bufferAtLoad).toEqual({ maxBufferLength: 30, maxMaxBufferLength: 600 })
+    act(() => void video.play())
+    expect(ahead(instances[0]!)).toEqual([30, 600])
+  })
+
+  it("reports how far ahead it is loading", async () => {
+    const { ref } = elementRef()
+    const { loader, instances } = makeFakeHls()
+    const { result } = renderHook(() => useHlsVideo(ref, HLS_SRC, { loader }))
+    await waitFor(() => expect(instances).toHaveLength(1))
+    expect(result.current.snapshot().forwardBufferSec).toBe(8)
   })
 })

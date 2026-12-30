@@ -26,6 +26,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import type Hls from "hls.js"
 import { capIndexForHeight, isHlsSource, MAX_LEVEL_HEIGHT } from "@/lib/video/hls-levels"
+import { forwardBuffer, savesData, type ForwardBuffer } from "@/lib/video/hls-buffer"
+import { readNetworkConditions } from "@/lib/net/prefetch-policy"
+import { useSaveData } from "@/lib/net/save-data"
 import {
   DEFAULT_FILM_AUDIO_LANG,
   pickAudioTrack,
@@ -137,7 +140,40 @@ export interface HlsSnapshot {
   /** What the film is speaking, and what was on offer. */
   audioLang: string | null
   audioTrackCount: number
+  /** AQU-2273: how far ahead the player is loading now, in film seconds. */
+  forwardBufferSec: number | null
 }
+
+/** What the library says it is buffering to now (the 60 MB rule applied). */
+function readMaxBufferLength(hls: Hls): number | null {
+  try {
+    return hls.maxBufferLength
+  } catch {
+    return null
+  }
+}
+
+/**
+ * AQU-2273: is Save data on? The browser's own hint where it gives one
+ * (Chromium), kept live, and the app's switch everywhere.
+ */
+function useSavesData(): boolean {
+  const saveData = useSaveData().on
+  const [hinted, setHinted] = useState(() => savesData(readNetworkConditions(), false))
+  useEffect(() => {
+    const conn = readNetworkConditions() as (EventTarget & object) | null
+    if (!conn || typeof conn.addEventListener !== "function") return
+    const read = () => setHinted(savesData(readNetworkConditions(), false))
+    read()
+    conn.addEventListener("change", read)
+    return () => conn.removeEventListener("change", read)
+  }, [])
+  return saveData || hinted
+}
+
+/** AQU-2273: this much waiting since the last jump, in all, means the link does
+ *  not keep up. In all, because on a weak link each wait is often short. */
+const RAN_DRY_MS = 1000
 
 export interface UseHlsVideoOptions {
   /** The tallest rendition we are willing to decode. */
@@ -164,6 +200,13 @@ export interface UseHlsVideoOptions {
    * segments fetched per picture. Absent keeps the player's own defaults.
    */
   bufferSec?: number
+  /**
+   * AQU-2273: false keeps the library's own buffering at all times — no
+   * narrowing while paused, none with Save data on. For the recording screen: an
+   * armed take sits paused through the countdown and then plays as recording
+   * starts, and a recording must never start on a thin buffer.
+   */
+  narrowBuffer?: boolean
 }
 
 export interface HlsVideoHandle {
@@ -202,6 +245,7 @@ export function useHlsVideo(
     loader = importHls,
     audioLanguage = null,
     bufferSec,
+    narrowBuffer = true,
   }: UseHlsVideoOptions = {},
 ): HlsVideoHandle {
   // Set when the library will not run, or has failed past its own recovery.
@@ -221,6 +265,14 @@ export function useHlsVideo(
   const hlsRef = useRef<Hls | null>(null)
   const fatalRef = useRef(0)
   const capRef = useRef<number | null>(null)
+  /** AQU-2273: re-reads paused/playing and Save data, and sets the running
+   *  player's forward buffer to match. Null when there is no player, or the
+   *  caller fixed the buffer itself (`bufferSec`). */
+  const applyBufferRef = useRef<(() => void) | null>(null)
+  /** The film that has run dry while playing, kept over a rebuild of its player. */
+  const ranDryRef = useRef<string | null>(null)
+  const saving = useSavesData()
+  const savingRef = useRef(saving)
   /** What the film is dubbed into, as the driving player reports it. */
   const [audioTracks, setAudioTracks] = useState<FilmAudioTrack[]>([])
   /** Read once at construction so the FIRST segments fetched are already the
@@ -239,6 +291,7 @@ export function useHlsVideo(
 
     let cancelled = false
     let instance: Hls | null = null
+    let removeBufferListeners: (() => void) | null = null
     const abandon = () => {
       if (cancelled) return
       setAbandonedFor(src)
@@ -346,12 +399,101 @@ export function useHlsVideo(
         else abandon()
       })
 
+      // AQU-2273: the Film panel's player loads only a few seconds ahead
+      // while paused, and half a minute with Save data on. Applied
+      // to the running player — hls.js reads these on every tick — so play and
+      // pause never rebuild it. Set before the first fetch, so a film opened
+      // and left paused never loads the 35–50 MB it used to.
+      if (bufferSec == null && narrowBuffer) {
+        const config = instance.config
+        const read = (): ForwardBuffer => ({
+          maxBufferLength: config.maxBufferLength,
+          maxMaxBufferLength: config.maxMaxBufferLength,
+        })
+        let normal = read()
+        let narrowed = false
+        /** The playlist's segment length, once a level has loaded. */
+        let targetDuration: number | null = null
+        // Has this film run dry while playing? Counted in time spent waiting
+        // since the last jump, not by the event: a jump that lands near the end
+        // of a segment waits a few hundredths on a good link too. And only from
+        // a film that was moving: the wait after Play, or a jump, is a start.
+        let moving = false
+        let waitedMs = 0
+        let waitingSince: number | null = null
+        const endWait = () => {
+          if (waitingSince === null) return
+          waitedMs += performance.now() - waitingSince
+          waitingSince = null
+          if (waitedMs >= RAN_DRY_MS) ranDryRef.current = src
+        }
+        const apply = () => {
+          if (!Number.isFinite(normal.maxBufferLength) || !Number.isFinite(normal.maxMaxBufferLength)) return
+          // While not narrowed the config IS normal, including any cut the
+          // library made itself after a full buffer; keep that cut. A cut it
+          // makes WHILE narrowed is overwritten on the way back to normal —
+          // accepted: it only lowers maxMaxBufferLength, and the library makes
+          // it again if the buffer fills again.
+          if (!narrowed) normal = read()
+          const next = forwardBuffer(
+            { paused: video.paused, saveData: savingRef.current, stalled: ranDryRef.current === src, targetDuration },
+            normal,
+          )
+          config.maxBufferLength = next.maxBufferLength
+          config.maxMaxBufferLength = next.maxMaxBufferLength
+          narrowed = next !== normal
+        }
+        apply()
+        instance.on(Ctor.Events.LEVEL_LOADED, (_event, data) => {
+          const td = data?.details?.targetduration
+          if (typeof td === "number" && td > 0 && td !== targetDuration) {
+            targetDuration = td
+            apply()
+          }
+        })
+        const onPlaying = () => {
+          endWait()
+          moving = true
+        }
+        // Safari sends no `playing` after a jump inside what is loaded.
+        const onTime = () => { if (!video.seeking && !video.paused && waitingSince === null) moving = true }
+        const onJump = () => {
+          moving = false
+          // A film that follows a recording is jumped forward to catch up while
+          // it waits: the same wait, still running, not a new start.
+          if (waitingSince === null) waitedMs = 0
+        }
+        const onWaiting = () => {
+          if (moving && !video.seeking && !video.ended) waitingSince ??= performance.now()
+        }
+        const onStop = () => {
+          endWait()
+          moving = false
+          apply()
+        }
+        // `emptied`: rebuilding the decoder pauses the element without ever
+        // saying `pause`.
+        const listeners: [string, () => void][] = [
+          ["play", apply], ["pause", onStop], ["emptied", onStop],
+          ["playing", onPlaying], ["timeupdate", onTime], ["seeking", onJump], ["waiting", onWaiting],
+        ]
+        for (const [type, fn] of listeners) video.addEventListener(type, fn)
+        applyBufferRef.current = () => {
+          if (hlsRef.current === instance) apply()
+        }
+        removeBufferListeners = () => {
+          for (const [type, fn] of listeners) video.removeEventListener(type, fn)
+        }
+      }
+
       instance.attachMedia(video)
       instance.loadSource(src)
     })()
 
     return () => {
       cancelled = true
+      removeBufferListeners?.()
+      applyBufferRef.current = null
       setAudioTracks([])
       const open = instance ?? hlsRef.current
       if (open) {
@@ -364,7 +506,13 @@ export function useHlsVideo(
     }
     // `attachKey` is the caller saying it replaced the element; without it a
     // rebuilt element would keep the old, detached player.
-  }, [pipeline, src, attachKey, maxHeight, loader, videoRef, bufferSec])
+  }, [pipeline, src, attachKey, maxHeight, loader, videoRef, bufferSec, narrowBuffer])
+
+  // AQU-2273: Save data changed (the switch, or the browser's hint): narrow or widen the running player, never rebuild it.
+  useEffect(() => {
+    savingRef.current = saving
+    applyBufferRef.current?.()
+  }, [saving])
 
   /**
    * The same list, where the browser is the player. Safari populates its own
@@ -501,6 +649,7 @@ export function useHlsVideo(
       fatalRecoveries: fatalRef.current,
       audioLang: activeAudioLang,
       audioTrackCount: audioTracks.length,
+      forwardBufferSec: hls ? readMaxBufferLength(hls) : null,
     }
   }, [pipeline, activeAudioLang, audioTracks.length])
 

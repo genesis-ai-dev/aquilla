@@ -7,7 +7,8 @@
  *   - agent   : AI agent (was a right-side Sheet drawer — AQU-320)
  *   - search  : search / parallel passages / find-replace panel
  *
- * Collapsed: renders a narrow rail of icon buttons only (no labels).
+ * Collapsed: with the tabs in a column on the side, that column of icon buttons
+ * stays (no labels). With the tabs across the top, nothing does (AppShell).
  * Expanded: shows the full panel. Width is owned by AppShell's shadcn
  * ResizablePanelGroup (drag handle lives there).
  *
@@ -154,6 +155,8 @@ function TabRail({ tabs, activeTab, surfaceTab, agentBadge, onTabClick, orientat
                   )
                 : cn(
                     "h-8 w-8 rounded-lg",
+                    // Touch: 36px targets, edge to edge, looking the same.
+                    "pointer-coarse:after:absolute pointer-coarse:after:-inset-0.5 pointer-coarse:after:content-['']",
                     isActive
                       ? "bg-accent text-foreground"
                       : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -254,9 +257,12 @@ export function LeftDock({
   const dockStrip = useDockStrip()
   const stripMode = Boolean(dockStrip?.strip) && activeTab === null
   const [peekTab, setPeekTab] = useState<DockTab | null>(null)
-  if (!stripMode && peekTab !== null) setPeekTab(null)
+  if (activeTab !== null && peekTab !== null) setPeekTab(null)
   const peekShownTab = peekTab != null && panels[peekTab] != null ? peekTab : tabToRestore ?? null
   const shownTab: DockTab | null = activeTab ?? (stripMode && dockStrip?.contentShown ? peekShownTab : null)
+  // Closed to the tab column, the panel is hidden but stays mounted, like the
+  // overlay's, so what was typed in it is still there on opening.
+  const mountedTab: DockTab | null = shownTab ?? (dockStrip?.contentShown ? peekShownTab : null)
   const pinTab = activeTab ?? peekShownTab
   const setStripPin = dockStrip?.setPin
   useLayoutEffect(() => {
@@ -271,6 +277,7 @@ export function LeftDock({
   useEffect(() => { onPeekTab?.(peekedTab, false) }, [onPeekTab, peekedTab])
 
   const isOpen = shownTab !== null
+  const showColumn = !isTopRail || !isOpen
 
   // ---- toggle collapsed ↔ expanded -----------------------------------------
   function handleRailIconClick(tab: DockTab) {
@@ -315,48 +322,27 @@ export function LeftDock({
 
   return (
     <div className="relative flex h-full min-h-0 w-full min-w-0 flex-1 select-none flex-col overflow-hidden">
-      <div
-        className={cn(
-          "relative flex min-h-0 flex-1 overflow-hidden",
-          isTopRail && isOpen ? "flex-col" : "flex-row",
-        )}
-      >
-        {isTopRail && isOpen ? (
-          // Top-rail expanded: horizontal tab bar + panel below
-          <>
-            <TabRail
-              tabs={visibleTabs}
-              activeTab={shownTab}
-              surfaceTab={surfaceTab}
-              agentBadge={agentBadge}
-              onTabClick={handleRailIconClick}
-              orientation="top"
-            />
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-              {shownTab && panels[shownTab]}
-            </div>
-          </>
-        ) : (
-          // Left-rail (always), or top-rail collapsed: vertical 40px icon strip + optional panel
-          <>
-            <div className="flex h-full w-10 shrink-0 flex-col items-center">
-              {/* In strip mode AppShell's strip owns Expand. */}
-              {!isOpen && !stripMode && expandButton}
-              <TabRail
-                tabs={visibleTabs}
-                activeTab={shownTab}
-                surfaceTab={surfaceTab}
-                agentBadge={agentBadge}
-                onTabClick={handleRailIconClick}
-                orientation="left"
-              />
-            </div>
-            {isOpen && (
-              <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-                {shownTab && panels[shownTab]}
-              </div>
-            )}
-          </>
+      {/* One tree for both tab layouts, open or closed, so changing the
+          preference never remounts the panel. */}
+      <div className={cn("relative flex min-h-0 flex-1 overflow-hidden", showColumn ? "flex-row" : "flex-col")}>
+        <div className={showColumn ? "flex h-full w-10 shrink-0 flex-col items-center" : "contents"}>
+          {!isOpen && !dockStrip && expandButton}
+          <TabRail
+            tabs={visibleTabs}
+            activeTab={shownTab}
+            surfaceTab={surfaceTab}
+            agentBadge={agentBadge}
+            onTabClick={handleRailIconClick}
+            orientation={showColumn ? "left" : "top"}
+          />
+        </div>
+        {mountedTab && (
+          <div
+            data-slot="left-dock-panel"
+            className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", !isOpen && "hidden")}
+          >
+            {panels[mountedTab]}
+          </div>
         )}
       </div>
 

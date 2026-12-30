@@ -1902,6 +1902,7 @@ async function fetchPortfolioLanes(
    * language's switch is on, when the file has a cue sheet (the dubbing is
    * planned), or when the language has recorded in it; it counts its cue
    * sheet's cells where it has one, else its own.
+   * A file set to deliver text only counts just when something is recorded in it.
    */
   const laneAudioTotal = (projectId: string, tag: string, recordsAudio: boolean): number => {
     const files = audioFiles.get(projectId)
@@ -1912,7 +1913,11 @@ async function fetchPortfolioLanes(
     let total = 0
     for (const file of files) {
       const cue = cues?.get(file)
-      if (!recordsAudio && cue == null && !recorded?.has(file)) continue
+      // Question 276: a file set to deliver text only owes no recordings, even
+      // in a language that records audio (an episode's Subtitles beside its
+      // Dub). What was recorded in it anyway still counts, on both sides.
+      const planned = fileOwn.get(projectId)?.get(file) !== "text" && (recordsAudio || cue != null)
+      if (!planned && !recorded?.has(file)) continue
       total += cells?.get(cue ?? file) ?? 0
     }
     return total
@@ -2042,9 +2047,13 @@ export const lessStructural = (total: string, structural: string) =>
  * project with one recorded book among sixty-five text books divided its
  * takes by the whole Bible, while its board, on the same page, measured only
  * the recorded book.
+ *
+ * Question 276: a file set to deliver text only owes no recordings, so it
+ * counts only when somebody recorded in it. `laneAudioTotal` is the same rule
+ * for one language.
  */
 const PORTFOLIO_FILE_EXPECTS_AUDIO =
-  "(ra.records_audio IS TRUE OR cue.anchor_file_id IS NOT NULL OR af.file_id IS NOT NULL)"
+  `(af.file_id IS NOT NULL OR (${fileOwnDeliversSql("f.meta")} IS DISTINCT FROM 'text' AND (ra.records_audio IS TRUE OR cue.anchor_file_id IS NOT NULL)))`
 
 /**
  * The per-project cell rollups.

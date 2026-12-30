@@ -254,3 +254,28 @@ describe("org portfolio — a file's own Delivers (question 276)", () => {
     expect((swahili(plain) as Lane & { byFile?: unknown }).byFile).toBeUndefined()
   })
 })
+
+describe("org portfolio — a file set to deliver text only owes no recordings (question 276)", () => {
+  async function episode(extra: { recordedInSubtitles?: number } = {}) {
+    await seedOrg()
+    await seedAudioBible("pe", [{ id: "pe-sw", tag: "sw", delivers: "text_and_audio" }])
+    // Ruth 1 stands for an episode's Subtitles (22 lines), Ruth 2 for its Dub (23).
+    await env.AQUILLA_PG.prepare(`UPDATE files SET meta = '{"delivers":"text"}' WHERE id = 'pe-r1'`).run()
+    await env.AQUILLA_PG.prepare(`UPDATE files SET meta = '{"delivers":"audio"}' WHERE id = 'pe-r2'`).run()
+    const subtitles = extra.recordedInSubtitles ?? 0
+    await progress({ project: "pe", file: "pe-r1", lane: "pe-sw", total: 22, filled: 22, ...(subtitles ? { recorded: subtitles, audio: { "0": subtitles } } : {}) })
+    await progress({ project: "pe", file: "pe-r2", lane: "pe-sw", total: 23, recorded: 23, audio: { "2": 23 } })
+    return (await portfolio()).get("pe")!
+  }
+
+  it("measures a finished Dub as finished, whatever its Subtitles hold", async () => {
+    const row = await episode()
+    expect(swahili(row)).toMatchObject({ audioCells: 23, validatedAudioCells: 23, audioTotalCells: 23 })
+    expect(row.audioTotalCells).toBe(23)
+  })
+
+  it("still counts a text file somebody recorded in, on both sides", async () => {
+    const row = await episode({ recordedInSubtitles: 2 })
+    expect(swahili(row)).toMatchObject({ audioCells: 25, audioTotalCells: 45 })
+  })
+})

@@ -242,9 +242,8 @@ export function planLivingMemoryWrite(before: unknown, after: unknown): LivingMe
  * Statements that make `entries` the project's whole set, to run in the SAME
  * batch as the settings write.
  *
- * `guardSql` / `guardBind` are the caller's "the settings row I just wrote is
- * still the stored one" guard (see `validationProjectionStmts` in
- * `db/shared/projects.ts`). Both the delete and every insert carry it, so a
+ * `guardSql` / `guardBind` are the caller's "my settings write went through"
+ * guard (see `./settings-write-guard.ts`). Both the delete and every insert carry it, so a
  * write that lost its version race leaves the rows untouched instead of
  * replacing them from a blob that was never stored.
  */

@@ -220,7 +220,7 @@ export async function synthesizeElevenLabsTts(
 ): Promise<SynthesizeCellTtsResult> {
   const res = await sendPaced(async () => {
     const headers = await authHeaders({ projectId: args.projectId, fileId: args.fileId }, getSyncToken)
-    return () => send(
+    return async () => send(
       `${base()}/tts`,
       { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: ttsBody(args.currentText ? { ...args, text: args.currentText() } : args, false) },
       TTS_REQUEST_TIMEOUT_MS,
@@ -250,6 +250,8 @@ export interface ElevenLabsStsArgs extends PacedStop {
   voiceId: string
   /** An existing cell-audio object under this file to re-voice. */
   sourceAudioId?: string
+  /** AQU-2924: called as each try is sent; throws to call it off. */
+  beforeSend?: () => void
   /** Or fresh audio. */
   source?: Blob
   modelId?: string
@@ -273,7 +275,10 @@ export async function convertElevenLabsSpeech(
   if (args.source) form.append("source", args.source, "source")
   const res = await sendPaced(async () => {
     const headers = await authHeaders({ projectId: args.projectId, fileId: args.fileId }, getSyncToken)
-    return () => send(`${base()}/sts`, { method: "POST", headers, body: form }, TTS_REQUEST_TIMEOUT_MS)
+    return async () => {
+      args.beforeSend?.()
+      return send(`${base()}/sts`, { method: "POST", headers, body: form }, TTS_REQUEST_TIMEOUT_MS)
+    }
   }, args)
   return (await res.json()) as ConvertToLibraryVoiceResult
 }

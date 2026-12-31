@@ -367,19 +367,57 @@ describe("runBatchVoice", () => {
 
 // AQU-2924: a run can reach its last line long after it was planned.
 describe("a line changed while the run was busy with others", () => {
-  it("hands over the words and the takes it has now", async () => {
-    const plan = planBatchVoice({ cells: [cell("a", { selectedGeneratedVoiceAudioId: "audio-a-1.mp3" })], existing: "overwrite", isInFlight: () => false })
-    let now = plan.targets[0].cell
-    mockGenerate.mockImplementation(async (args) => {
-      now = { ...now, translated: "new words", selectedGeneratedVoiceAudioId: "audio-a-2.mp3" }
-      expect(args.currentText?.()).toBe("new words")
-      expect(args.land?.("audio-a-3.mp3").putBack).toBe("audio-a-2.mp3")
+  const planOf = (...ids: string[]) => planBatchVoice({ cells: ids.map((id) => cell(id)), existing: "overwrite", isInFlight: () => false })
+
+  it("hands over the words it has now, and reads no other language's once the run's is closed", async () => {
+    let open = true
+    let words = "one two three"
+    const seen: (string | undefined)[] = []
+    mockGenerate.mockImplementation(async ({ line }) => {
+      words = "new words"
+      seen.push(line?.text())
+      open = false
+      words = "otra lengua"
+      seen.push(line?.text())
       return true
     })
-    const result = await runBatchVoice({
-      plan, project, session, username: "u", voiceId: "v",
-      liveLine: () => ({ text: () => now.translated, takes: () => now }),
+    await runBatchVoice({
+      plan: planOf("a"), project, session, username: "u", voiceId: "v",
+      openLines: () => (l) => (open ? { cell: cell(l.id, { translated: words }), text: words } : null),
     })
-    expect(result.generated).toBe(1)
+    expect(seen).toEqual(["new words", "new words"])
+  })
+
+  it("does not count a line deleted meanwhile as failed or declined", async () => {
+    mockGenerate.mockImplementation(async () => false)
+    const result = await runBatchVoice({
+      plan: planOf("a"), project, session, username: "u", voiceId: "v", openLines: () => () => "gone",
+    })
+    expect(result).toMatchObject({ generated: 0, failures: [], skipped: [] })
+  })
+})
+
+describe("two voice runs at once (AQU-2924)", () => {
+  it("Stop ends both, and the older one stays stopped", async () => {
+    const waiting: (() => void)[] = []
+    mockGenerate.mockImplementation(({ signal }) => new Promise((resolve) => {
+      signal?.addEventListener("abort", () => resolve(false))
+      waiting.push(() => resolve(true))
+    }))
+    const run = (id: string) => runBatchVoice({
+      plan: planBatchVoice({ cells: [cell(id), cell(`${id}2`), cell(`${id}3`)], existing: "skip", isInFlight: () => false }),
+      project, session, username: "u", voiceId: "v",
+    })
+    const older = run("a")
+    const newer = run("b")
+    cancelBatchSynth()
+    // Another run begun after Stop must not let the stopped ones go on.
+    const third = run("c")
+    expect(await older).toMatchObject({ cancelled: true, generated: 0, notAttempted: ["a", "a2", "a3"] })
+    expect((await newer).cancelled).toBe(true)
+    expect(getBatchProgress()).not.toBeNull()
+    while (waiting.length > 4) waiting.pop()?.()
+    await vi.waitFor(() => { waiting.splice(0).forEach((done) => done()); expect(getBatchProgress()).toBeNull() })
+    expect((await third).generated).toBe(3)
   })
 })

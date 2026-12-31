@@ -62,6 +62,19 @@ export interface MakeSpeechActions {
   revoice(cellId: string, characterVoiceId: string, run: PacedStop & { paidFor: true }): Promise<boolean>
   /** Why a step that resolved false failed, when the engine wrote it down. */
   failureReason?(cellId: string, step: MakeSpeechStep): string | undefined
+  /** What tells the line apart from every other file's and language's. */
+  lineKey?(cellId: string): string
+}
+
+/**
+ * AQU-2924: the steps for ONE run, tied to the file and language it began in
+ * and following its lines from then on.
+ */
+export type MakeSpeechRun<A = MakeSpeechActions> = A & { end(): void }
+export type MakeSpeechSource<A = MakeSpeechActions> = A | { begin(cellIds: readonly string[]): MakeSpeechRun<A> }
+
+export function beginMakeSpeech<A extends MakeSpeechActions>(source: MakeSpeechSource<A>, cellIds: readonly string[]): MakeSpeechRun<A> {
+  return "begin" in source ? source.begin(cellIds) : { ...source, end: () => {} }
 }
 
 /** Whether the recipe clones, and into a voice other than the reader. */
@@ -121,10 +134,44 @@ export async function translateMissing(
   return drafted
 }
 
+/** AQU-2924: the lines being spoken right now. A run whose panel was closed
+ *  still finishes the line it was on, and the panel can be opened and run again
+ *  before that: the line must not be spoken, and paid for, twice. */
+const working = new Map<string, Promise<MakeSpeechLineState>>()
+
+async function makeLine(
+  cellId: string,
+  steps: readonly MakeSpeechStep[],
+  recipe: MakeSpeechRecipe,
+  actions: MakeSpeechActions,
+  onState: (state: MakeSpeechLineState) => void,
+  signal?: AbortSignal,
+): Promise<MakeSpeechLineState> {
+  for (const step of steps) {
+    onState({ kind: "running", step })
+    const failed = await runStep(cellId, step, () => step === "speak"
+      ? actions.speak(cellId, recipe.readerVoiceId, recipe.delivery, signal)
+      : actions.revoice(cellId, recipe.characterVoiceId ?? "", { signal, paidFor: true }), actions)
+    if (!failed) continue
+    if (failed.kind === "failed" && !failed.reason) {
+      // Deleted or merged away while it waited.
+      if (!actions.hasText(cellId)) return { kind: "skipped" }
+      // Stopped while waiting to try again: nothing went wrong, so it is back to
+      // waiting, like the lines the run never reached. Not once it is spoken: the
+      // next run would pay for the speech again.
+      if (signal?.aborted && step === "speak") return { kind: "waiting" }
+    }
+    return failed
+  }
+  return { kind: "done" }
+}
+
 /**
  * Steps 2 and 3 over `cellIds`, one line at a time, in order. A line that
  * fails a step stops there and the run moves on: one bad line does not cost
- * the rest. A line with no text is skipped. Returns each line's final state.
+ * the rest. A line with no text (or deleted meanwhile) is skipped, and one
+ * another run is still on is left to it: this run shows how it came out.
+ * Returns each line's final state.
  */
 export async function runMakeSpeech(
   cellIds: readonly string[],
@@ -146,19 +193,21 @@ export async function runMakeSpeech(
       set(cellId, { kind: "skipped" })
       continue
     }
-    let failed: MakeSpeechLineState | null = null
-    for (const step of steps) {
-      set(cellId, { kind: "running", step })
-      failed = await runStep(cellId, step, () => step === "speak"
-        ? actions.speak(cellId, recipe.readerVoiceId, recipe.delivery, signal)
-        : actions.revoice(cellId, recipe.characterVoiceId ?? "", { signal, paidFor: true }), actions)
-      if (failed) break
+    const key = actions.lineKey?.(cellId) ?? cellId
+    let state: MakeSpeechLineState | undefined
+    for (let theirs = working.get(key); theirs && !state; theirs = working.get(key)) {
+      set(cellId, { kind: "running", step: "speak" })
+      const ended = await theirs
+      // Stopped before it was spoken: it is this run's to speak after all.
+      if (ended.kind !== "waiting" || signal?.aborted) state = ended
     }
-    // Stopped while waiting to try again: nothing went wrong, so it is back to
-    // waiting, like the lines the run never reached. Not once it is spoken: the
-    // next run would pay for the speech again.
-    if (signal?.aborted && failed?.kind === "failed" && failed.step === "speak" && !failed.reason) failed = { kind: "waiting" }
-    set(cellId, failed ?? { kind: "done" })
+    if (!state) {
+      const work = makeLine(cellId, steps, recipe, actions, (s) => set(cellId, s), signal)
+        .finally(() => { working.delete(key) })
+      working.set(key, work)
+      state = await work
+    }
+    set(cellId, state)
   }
   return result
 }

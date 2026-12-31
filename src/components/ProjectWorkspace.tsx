@@ -365,9 +365,9 @@ import { carryOnReady, useCarryOnTranscribeRuns } from "@/hooks/useCarryOnTransc
 import { changeCellVoice, changeVoiceBlocker, changeVoiceSourceTake, recordingLinesOf, recordingSharedBy } from "@/lib/audio/change-voice"
 import { planChangeVoiceAll, runChangeVoiceAll } from "@/lib/audio/change-voice-batch"
 import { getTtsStatus, ttsStatusKey, useTtsStatus } from "@/lib/audio/tts"
-import type { LiveLineOf } from "@/lib/audio/live-line"
+import { followLine, followLines, readOpenLines, type FollowedLine, type OpenLines } from "@/lib/audio/live-line"
 import type { PacedStop } from "@/lib/audio/elevenlabs/pacing"
-import { plainTextHtml, runMakeSpeech, type MakeSpeechActions, type MakeSpeechLineState } from "@/lib/audio/make-speech"
+import { beginMakeSpeech, plainTextHtml, runMakeSpeech, type MakeSpeechActions, type MakeSpeechLineState, type MakeSpeechSource } from "@/lib/audio/make-speech"
 import { setTimelineSelection } from "@/lib/audio/timeline-selection"
 import type { MakeSpeechTextActions } from "@/components/voice/inspector/MakeSpeechPanel"
 import { fetchCellAudio, parseFrontierAudioUrl } from "@/lib/audio/upload"
@@ -2822,26 +2822,22 @@ export function ProjectWorkspace() {
   )
   /** The words a heard line performs, declared far below; the same escape. */
   const cueWordsRef = useRef<(cueCellId: string) => string>(() => "")
+  /** The open file's lines are all in, so one that isn't there is gone. */
+  const linesSettledRef = useRef(false)
+  linesSettledRef.current = !cellsLoading && !cellsRefreshing && !cellsError && cellLoadProgress == null
   /**
-   * AQU-2924: a line as it is NOW, for speech work that can wait minutes before
-   * it reaches the line. Not known once another file or language is open.
+   * AQU-2924: the one way speech work reads its lines after it has begun, tied
+   * to the file and language open when it is called. See live-line.ts.
    */
-  const liveLine = useCallback<LiveLineOf>(({ id, fileId }) => {
-    const lane = activeLaneRef.current
-    const now = () => {
-      const owner = activeLaneRef.current === lane ? resolveTakeCellRef.current(id) : null
-      return owner?.fileId === fileId ? owner : null
-    }
-    return {
-      // A heard line's words are its subtitles'.
-      text: () => {
-        const owner = now()
-        if (!owner) return undefined
-        return owner.fileId === activeFileIdRef.current ? owner.cell.translated ?? "" : cueWordsRef.current(id)
-      },
-      takes: () => now()?.cell,
-    }
-  }, [])
+  const openLines = useCallback<OpenLines>(() => readOpenLines({
+    file: () => activeFileIdRef.current,
+    lane: () => activeLaneRef.current,
+    shownLane: () => cellStore.getViewLane(),
+    settled: () => linesSettledRef.current,
+    owner: (id) => resolveTakeCellRef.current(id),
+    heardWords: (id) => cueWordsRef.current(id),
+    shownFile: () => cellStore.getAllCellViews()[0]?.fileId,
+  }), [cellStore])
   /** Paint a dragged cue chip's new anchor. Same dependency-ordering escape as
    *  the resolver above — the state it writes is declared far below. */
   const setCueAnchorOverridesRef = useRef<(cellId: string, offsetMs: number) => void>(() => {})
@@ -15433,7 +15429,7 @@ export function ProjectWorkspace() {
         session: frontierSession ?? null,
         username: currentUsername,
         resolveTargets: (c) => byFirstSource.get(c.id) ?? [],
-        liveLine,
+        openLines,
         ...(activeLane ? { targetLang: activeLane } : {}),
       }).then(() => {
         // Sam, 2026-08-27: a heard line performed by lines with DIFFERENT
@@ -15461,7 +15457,7 @@ export function ProjectWorkspace() {
         session: frontierSession ?? null,
         author: currentUsername,
         ...(activeLane ? { targetLang: activeLane } : {}), // AQU-2499 (review, Nov 9)
-        liveLine,
+        openLines,
       }).then(({ converted, failed, skipped }) => {
         const notTrained = skipped["not-trained"]
         toast.add({
@@ -16695,14 +16691,16 @@ export function ProjectWorkspace() {
     // AQU-2577: resolves to whether a take was made, and `quiet` leaves the
     // toasts to the caller — Make speech runs this for many lines and shows
     // its own per-line progress.
-    async (cellId: string, slot: string, opts?: { voiceId?: string; quiet?: boolean; delivery?: LineDelivery; signal?: AbortSignal; onLanded?: (audioId: string) => void }): Promise<boolean> => {
+    async (cellId: string, slot: string, opts?: { voiceId?: string; quiet?: boolean; delivery?: LineDelivery; signal?: AbortSignal; line?: FollowedLine }): Promise<boolean> => {
       if (!project || !frontierSession) return false
-      const owner = resolveTakeCellRef.current(cellId)
-      if (!owner) return false
+      // AQU-2924: in a run, the line as the run follows it, in the run's own
+      // language whatever is open by now.
+      const cell = opts?.line ? opts.line.cell() : resolveTakeCellRef.current(cellId)?.cell
+      if (!cell) return false
       // The words a cue performs, and whose voice says them, live on the
       // subtitle it is linked to; off a cue file, the line's own.
       const readAloud = audioCueCells ? resolveCueReadAloud(cellId) : null
-      const text = (readAloud?.text ?? owner.cell.translated ?? "").trim()
+      const text = (opts?.line?.text() ?? readAloud?.text ?? cell.translated ?? "").trim()
       if (!text) {
         if (!opts?.quiet) toast.add({ type: "info", title: t("editor.timeline.regenerateNoText") })
         return false
@@ -16710,12 +16708,13 @@ export function ProjectWorkspace() {
       // AQU-2212: a pick reads in the voice picked, before the cast settings
       // catch up; otherwise the line's own cast voice. Named while it runs.
       const voiceName = (opts?.voiceId ? findVoice(tts.laneSettings, opts.voiceId)?.name : undefined)
-        ?? resolveCastVoice(tts.laneSettings, owner.cell, owner.cell.ttsSettings?.voiceId).name
+        ?? resolveCastVoice(tts.laneSettings, cell, cell.ttsSettings?.voiceId).name
+      const line = opts?.line ?? followLine(cell, { read: openLines(), lane: activeLane })
       const work = whileVoicingAs(cellId, voiceName, () => regenerateVoiceTake({
         // AQU-2511: the lane's own voices and cast — the same view `voiceName`
         // above is read from, so the take comes back in the voice just named.
         project: audioProject ?? project,
-        cell: owner.cell,
+        cell,
         entry: timelineAudioByCellId.get(cellId),
         session: frontierSession,
         username: currentUsername,
@@ -16727,9 +16726,8 @@ export function ProjectWorkspace() {
         ...(opts?.voiceId ? { voiceId: opts.voiceId } : {}),
         ...(opts?.delivery ? { lineDelivery: opts.delivery } : {}),
         ...(opts?.signal ? { signal: opts.signal } : {}), // AQU-2924
-        live: liveLine(owner.cell),
-        ...(opts?.onLanded ? { onLanded: opts.onLanded } : {}),
-      }).catch(() => false))
+        line,
+      }).catch(() => false)).finally(() => { if (line !== opts?.line) line.stop() })
       // Make speech reports its own progress. A single line keeps one toast:
       // "Generating…" becomes the result, including when generation fails.
       if (opts?.quiet) return work
@@ -16745,7 +16743,7 @@ export function ProjectWorkspace() {
         },
       ).then(() => true, () => false)
     },
-    [project, audioProject, frontierSession, audioCueCells, resolveCueReadAloud, timelineAudioByCellId, currentUsername, activeLane, tts.laneSettings, liveLine, t],
+    [project, audioProject, frontierSession, audioCueCells, resolveCueReadAloud, timelineAudioByCellId, currentUsername, activeLane, tts.laneSettings, openLines, t],
   )
 
   // AQU-2499 (review, Nov 9): which lines hold each stored recording, from
@@ -16792,11 +16790,10 @@ export function ProjectWorkspace() {
   )
 
   const handleChangeTimelineVoice = useCallback(
-    async (cellId: string, opts?: { voice?: Voice; quiet?: boolean; audioId?: string; playedBefore?: string } & PacedStop): Promise<boolean> => {
+    async (cellId: string, opts?: { voice?: Voice; quiet?: boolean; audioId?: string; line?: FollowedLine } & PacedStop): Promise<boolean> => {
       if (!project || !frontierSession) return false
-      const owner = resolveTakeCellRef.current(cellId)
-      if (!owner) return false
-      const { cell } = owner
+      const cell = opts?.line ? opts.line.cell() : resolveTakeCellRef.current(cellId)?.cell
+      if (!cell) return false
       // AQU-2212: a pick re-voices into the voice picked, before the cast
       // settings catch up; otherwise into the line's own cast voice.
       const voice = opts?.voice ?? resolveCastVoice(tts.laneSettings, cell, cell.ttsSettings?.voiceId)
@@ -16810,6 +16807,7 @@ export function ProjectWorkspace() {
       }
       if (blocker != null) return false
       if (!opts?.quiet) toast.add({ type: "info", title: t("editor.timeline.changeVoiceStarted", { name: voice.name }) })
+      const line = opts?.line ?? followLine(cell, { read: openLines(), lane: activeLane })
       const ok = await whileVoicingAs(cellId, voice.name, () => changeCellVoice({
         projectId: project.id,
         cell,
@@ -16822,9 +16820,8 @@ export function ProjectWorkspace() {
         // AQU-2924
         ...(opts?.signal ? { signal: opts.signal } : {}),
         ...(opts?.paidFor ? { paidFor: true } : {}),
-        ...(opts?.playedBefore ? { playedBefore: opts.playedBefore } : {}),
-        live: liveLine(cell),
-      }))
+        line,
+      })).finally(() => { if (line !== opts?.line) line.stop() })
       if (ok) {
         if (!opts?.quiet) toast.add({ type: "success", title: t("editor.timeline.changeVoiceDone", { name: voice.name }) })
         revalidateCells?.()
@@ -16843,7 +16840,7 @@ export function ProjectWorkspace() {
       }
       return false
     },
-    [project, frontierSession, tts.laneSettings, currentUsername, activeLane, revalidateCells, t, changeVoiceLines, liveLine],
+    [project, frontierSession, tts.laneSettings, currentUsername, activeLane, revalidateCells, t, changeVoiceLines, openLines],
   )
   // AQU-1758 / AQU-2212: the Audio view card's rules (lib/audio/line-voice),
   // run through the timeline's own Regenerate and Change voice so every way of
@@ -17203,47 +17200,67 @@ export function ProjectWorkspace() {
   translateReadyRef.current = isConfigured && isCompletionAvailable
   /** Save a line's text as the person typed it (the Make speech review). Set below, once the commit path exists. */
   const saveLineTextRef = useRef<((cellId: string, text: string) => Promise<void>) | null>(null)
-  /** AQU-2924: the take Make speech has just spoken on a line, for its cloning
-   *  step: a take the person recorded meanwhile is not the one to re-voice. */
-  const spokenTakesRef = useRef(new Map<string, string>())
-  const makeSpeechActions = useMemo<MakeSpeechActions & MakeSpeechTextActions>(() => ({
-    hasText: (cellId) => Boolean(resolveTakeCellRef.current(cellId)?.cell.translated?.trim()),
-    textOf: (cellId) => resolveTakeCellRef.current(cellId)?.cell.translated?.trim() ?? "",
+  // AQU-2924: each run gets steps of its own, following its lines from when it
+  // begins, in the file and language open then.
+  const makeSpeechActions = useMemo<MakeSpeechSource<MakeSpeechActions & MakeSpeechTextActions>>(() => ({ begin: (cellIds) => {
+    const lines = new Map(cellIds.flatMap((id) => {
+      const cell = resolveTakeCellRef.current(id)?.cell
+      return cell ? [[id, cell] as const] : []
+    }))
+    const following = followLines([...lines.values()], { read: openLines(), lane: activeLane })
+    const lineOf = (cellId: string) => {
+      const cell = lines.get(cellId)
+      return cell ? following.of(cell) : undefined
+    }
+    const textOf = (cellId: string) => {
+      const line = lineOf(cellId)
+      return !line || line.gone() ? "" : line.text()?.trim() ?? ""
+    }
+    return {
+    end: () => following.stop(),
+    lineKey: (cellId) => `${lines.get(cellId)?.fileId}/${activeLane}/${cellId}`,
+    hasText: (cellId) => Boolean(textOf(cellId)),
+    textOf,
     saveText: async (cellId, text) => {
-      if (!saveLineTextRef.current) throw new LocalizedError(t("audio.makeSpeech.saveUnavailable"))
+      // With another language open, this would be saved as that language's.
+      const line = lineOf(cellId)
+      if (!saveLineTextRef.current || !line?.onScreen()) throw new LocalizedError(t("audio.makeSpeech.saveUnavailable"))
       await saveLineTextRef.current(cellId, text)
+      line.said(text)
     },
     translate: async (cellId) => {
-      const owner = resolveTakeCellRef.current(cellId)
-      return owner ? Boolean(await handleCompleteSingle(owner.cell)) : false
+      const line = lineOf(cellId)
+      return line?.onScreen() && !line.gone() ? Boolean(await handleCompleteSingle(line.cell())) : false
     },
-    speak: (cellId, readerVoiceId, delivery, signal) =>
-      handleRegenerateTimelineVoice(cellId, RECORDING_SLOT, {
-        quiet: true,
+    speak: async (cellId, readerVoiceId, delivery, signal) => {
+      const line = lineOf(cellId)
+      return line ? handleRegenerateTimelineVoice(cellId, RECORDING_SLOT, {
+        quiet: true, line,
         ...(readerVoiceId ? { voiceId: readerVoiceId } : {}),
         ...(delivery ? { delivery } : {}),
         ...(signal ? { signal } : {}),
-        onLanded: (audioId) => { spokenTakesRef.current.set(cellId, audioId) },
-      }),
+      }) : false
+    },
     revoice: async (cellId, characterVoiceId, run) => {
-      const spoken = spokenTakesRef.current.get(cellId)
+      const line = lineOf(cellId)
+      if (!line) return false
+      // The take just spoken, not one the person has recorded meanwhile.
+      const spoken = line.lastMade()
       const voice = findVoice(tts.laneSettings, characterVoiceId)
       if (!voice) throw new LocalizedError(t("audio.makeSpeech.cloneVoiceGone"))
-      // The take just spoken reaches the line on the next read of its takes,
-      // not at once: wait for it, or the clone finds no take (or the old one).
+      // It reaches the line on the next read of its takes, not at once: wait
+      // for it, or the clone finds no take (or the old one).
       const deadline = Date.now() + 15_000
       for (;;) {
-        const cell = resolveTakeCellRef.current(cellId)?.cell
-        const take = cell ? changeVoiceSourceTake(cell, spoken) : null
+        const take = changeVoiceSourceTake(line.cell(), spoken)
         if (take && take.attachment.voiceId !== characterVoiceId) break
         if (Date.now() > deadline) throw new LocalizedError(t("audio.makeSpeech.cloneNoTake"))
         await new Promise((r) => setTimeout(r, 250))
       }
-      const cell = resolveTakeCellRef.current(cellId)?.cell
-      const blocker = cell ? changeVoiceBlocker(cell, voice, spoken) : "no-take"
+      const blocker = changeVoiceBlocker(line.cell(), voice, spoken)
       if (blocker === "not-trained") throw new LocalizedError(t("audio.makeSpeech.cloneNotCloneable", { name: voice.name }))
       if (blocker === "no-take") throw new LocalizedError(t("audio.makeSpeech.cloneNoTake"))
-      return handleChangeTimelineVoice(cellId, { voice, quiet: true, ...run, ...(spoken ? { audioId: spoken, playedBefore: spoken } : {}) })
+      return handleChangeTimelineVoice(cellId, { voice, quiet: true, ...run, line, ...(spoken ? { audioId: spoken } : {}) })
     },
     failureReason: (cellId, step) => {
       if (step === "translate") {
@@ -17254,7 +17271,8 @@ export function ProjectWorkspace() {
       const status = getTtsStatus(ttsStatusKey(cellId))
       return status.kind === "error" && status.message ? categorizeAiError(status.message).body : undefined
     },
-  }), [handleCompleteSingle, handleRegenerateTimelineVoice, handleChangeTimelineVoice, tts.laneSettings, t])
+    }
+  } }), [handleCompleteSingle, handleRegenerateTimelineVoice, handleChangeTimelineVoice, tts.laneSettings, activeLane, openLines, t])
   const loadInspectedTake = useCallback(async (att: CodexCellAttachment): Promise<Blob> => {
     const ref = parseFrontierAudioUrl(att.url)
     if (!project || !inspectedTake || !ref || !frontierSession) throw new Error("audio fetch: this clip has no stored audio")
@@ -17271,13 +17289,14 @@ export function ProjectWorkspace() {
     const story = owner ? takeStory(owner.cell, inspectedTake.audioId, tts.laneSettings) : null
     if (!story) return
     const cellId = inspectedTake.cellId
+    const steps = beginMakeSpeech(makeSpeechActions, [cellId])
     void toast.promise(
       runMakeSpeech(
         [cellId],
         { readerVoiceId: story.reader?.id ?? null, clone: story.character != null, characterVoiceId: story.character?.id ?? null },
-        makeSpeechActions,
+        steps,
         () => {},
-      ).then((result) => {
+      ).finally(() => steps.end()).then((result) => {
         if (result.get(cellId)?.kind !== "done") throw new Error("regenerate-failed")
         return result
       }),
@@ -23151,7 +23170,7 @@ export function ProjectWorkspace() {
                   myScopes={myScopes}
                   audioByCellId={audioValidationByCellId}
                   linkedTakesByCell={linkedTakesByCell}
-                  liveLine={liveLine}
+                  openLines={openLines}
                   completeSingle={completeSingle}
                   completeBatch={completeBatch}
                   onValidationCommitted={handleBulkValidationCommitted}

@@ -2,7 +2,7 @@
 // the recorder's TTS button and the timeline take's right-click menu, so both
 // name the new take the same way and both make it the one that sounds.
 
-import { followTakes, type LineTakes, type LiveLine } from "@/lib/audio/live-line"
+import { followLine, type FollowedLine, type LineTakes } from "@/lib/audio/live-line"
 import { generateCellVoice } from "@/lib/audio/voice-generate-helpers"
 import { audioIdSeededWith } from "@/lib/audio/upload"
 import { isOwnTake } from "@/lib/audio/own-take"
@@ -46,10 +46,8 @@ export interface RegenerateVoiceArgs {
   surface: TelemetrySurface
   /** AQU-2924: a run's Stop, for a line waiting to try again. */
   signal?: AbortSignal
-  /** AQU-2924: the line as it is now, for one that waited to be spoken. */
-  live?: LiveLine
-  /** AQU-2924: told which take the voice became. */
-  onLanded?: (audioId: string) => void
+  /** AQU-2924: the line, followed since the run began. */
+  line?: FollowedLine
 }
 
 /**
@@ -61,20 +59,28 @@ export interface RegenerateVoiceArgs {
  * from sounding.
  */
 export function regenerateVoiceTake(args: RegenerateVoiceArgs): Promise<boolean> {
-  return withGroup({ labelKey: "editor.history.stepGenerateVoice", fileId: args.cell.fileId }, () => regenerate(args), {
+  return withGroup({ labelKey: "editor.history.stepGenerateVoice", fileId: args.cell.fileId }, async () => {
+    if (args.line) return regenerate(args, args.line)
+    const line = followLine({ ...args.cell, ...args.entry } as CellData, { lane: args.laneTag ?? "" })
+    try {
+      return await regenerate(args, line)
+    } finally {
+      line.stop()
+    }
+  }, {
     owns: { cells: [args.cell.id], kinds: ["take."] },
   })
 }
 
-async function regenerate(args: RegenerateVoiceArgs): Promise<boolean> {
-  const { project, cell, entry, session, username, targetSlot, laneTag, live } = args
+async function regenerate(args: RegenerateVoiceArgs, line: FollowedLine): Promise<boolean> {
+  const { project, cell, entry, session, username, targetSlot, laneTag } = args
   const attachments = Object.values(entry?.attachments ?? {})
   // The source clip itself — the recording slot's "no take" state.
   const sourceClip = attachments.find((a) => a.slot === "recording" && audioIdSeededWith(a.audioId, cell.fileId)) ?? null
   // The takes on THIS track, the source clip excluded: what "Take N" counts.
   const ownSlots = new Set(slotsForTrack(trackIdForSlot(targetSlot)))
-  const nextLabel = (line: LineTakes | undefined) => nextTakeLabel(
-    Object.entries(line?.attachments ?? {}).flatMap(([audioId, a]) =>
+  const nextLabel = (of: LineTakes | undefined) => nextTakeLabel(
+    Object.entries(of?.attachments ?? {}).flatMap(([audioId, a]) =>
       a && !a.isDeleted && ownSlots.has(a.slot ?? "recording") && !audioIdSeededWith(audioId, cell.fileId)
         ? [{ audioId, label: a.label ?? null, pieceOf: a.pieceOf ?? null }]
         : []),
@@ -83,43 +89,28 @@ async function regenerate(args: RegenerateVoiceArgs): Promise<boolean> {
   // generated-voice slot.
   const landsIn = isDefaultTrackSlot(targetSlot) ? GENERATED_VOICE_SLOT : targetSlot
 
-  // AQU-2924: the line may wait minutes before it is spoken, so what it was
-  // read as above is read again as the voice lands.
-  const start = live?.takes() ?? entry
-  const followed = followTakes(cell, start, targetSlot, { live, lane: laneTag ?? "" })
-  let theirs = false
-  let ok: boolean
-  try {
-    // Round 8c: the TTS take is born with its permanent name like any take.
-    ok = await generateCellVoice({
-      project, cell, session, username,
-      surface: args.surface,
-      label: nextLabel(start),
-      // The WORDS come from the subtitle this line performs, and the VOICE from
-      // that subtitle's cast assignment — neither of which a cue carries itself.
-      // Both undefined off a cue file: the cell's own text and assignment.
-      text: args.text,
-      voiceCellId: args.voiceCellId ?? undefined,
-      ...(args.voiceId ? { voiceId: args.voiceId } : {}),
-      ...(args.lineDelivery ? { lineDelivery: args.lineDelivery } : {}),
-      slot: isDefaultTrackSlot(targetSlot) ? undefined : targetSlot,
-      ...(laneTag ? { targetLang: laneTag } : {}),
-      ...(args.signal ? { signal: args.signal } : {}),
-      ...(live ? { currentText: () => live.text() } : {}),
-      history: { selectedBefore: playingInSlot(start, landsIn) },
-      land: (audioId) => {
-        theirs = followed.chosenMeanwhile()
-        args.onLanded?.(audioId)
-        const now = followed.takes()
-        return { label: nextLabel(now), selectedBefore: playingInSlot(now, landsIn), putBack: followed.putBack(landsIn) }
-      },
-    })
-  } finally {
-    followed.stop()
-  }
+  // Round 8c: the TTS take is born with its permanent name like any take.
+  const ok = await generateCellVoice({
+    project, cell, session, username,
+    surface: args.surface,
+    label: nextLabel(entry),
+    // AQU-2924: the line may wait minutes before it is spoken, so its words,
+    // the take's number and what played before are read again when it is.
+    line,
+    labelFor: nextLabel,
+    // The WORDS come from the subtitle this line performs, and the VOICE from
+    // that subtitle's cast assignment — neither of which a cue carries itself.
+    // Both undefined off a cue file: the cell's own text and assignment.
+    text: args.text,
+    voiceCellId: args.voiceCellId ?? undefined,
+    ...(args.voiceId ? { voiceId: args.voiceId } : {}),
+    ...(args.lineDelivery ? { lineDelivery: args.lineDelivery } : {}),
+    slot: isDefaultTrackSlot(targetSlot) ? undefined : targetSlot,
+    ...(laneTag ? { targetLang: laneTag } : {}),
+    ...(args.signal ? { signal: args.signal } : {}),
+    history: { selectedBefore: playingInSlot(entry, landsIn) },
+  })
   if (!ok) return false
-  // A take someone recorded or picked meanwhile stays the one that sounds.
-  if (theirs) return true
 
   // You asked for this voice — make it the one that sounds. A recorded take
   // holding the recording slot would shadow it, so hand the slot back to the
@@ -128,8 +119,11 @@ async function regenerate(args: RegenerateVoiceArgs): Promise<boolean> {
   // THE DEFAULT TRACK ONLY: an added track's recorded and generated takes are
   // siblings in one slot, so picking either deselects the other through the
   // per-(cell, slot) rule the server already enforces.
+  //
+  // AQU-2924: and only while the slot still holds the take it held when the run
+  // began. One recorded or picked since is a person's choice and stays.
   const recSel = isDefaultTrackSlot(targetSlot) ? entry?.selectedAudioId : null
-  if (recSel && isOwnTake(cell, recSel, entry?.attachments[recSel])) {
+  if (recSel && isOwnTake(cell, recSel, entry?.attachments[recSel]) && line.holds("recording", recSel)) {
     const where = {
       projectId: project.id, fileId: cell.fileId, cellId: cell.id, slot: "recording", author: username,
       ...(laneTag ? { targetLang: laneTag } : {}),

@@ -33,6 +33,7 @@ import {
 import { voiceTakesLineDelivery } from "@/lib/audio/line-delivery"
 import { voiceConversionKey } from "@/lib/audio/change-voice"
 import {
+  beginMakeSpeech,
   loadMakeSpeechRecipe,
   runMakeSpeech,
   saveMakeSpeechRecipe,
@@ -40,7 +41,9 @@ import {
   type MakeSpeechActions,
   type MakeSpeechLineState,
   type MakeSpeechRecipe,
+  type MakeSpeechSource,
 } from "@/lib/audio/make-speech"
+import { startVoiceRun, type VoiceRun } from "@/lib/audio/voice-runs"
 import type { VoiceBlocker } from "@/lib/audio/voice-usable"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { LineDelivery, Voice } from "@/lib/parsers/types"
@@ -74,7 +77,7 @@ export interface MakeSpeechPanelProps {
   selectedCellIds: readonly string[]
   /** Empty lines picked by their sparkle (Shift-click adds more). */
   picked?: readonly string[]
-  actions: MakeSpeechActions & Partial<MakeSpeechTextActions>
+  actions: MakeSpeechSource<MakeSpeechActions & Partial<MakeSpeechTextActions>>
   /**
    * Keep the delivery set here (speed, tags) on the lines it was run on, so the
    * clip inspector shows it afterwards. Absent: delivery is not offered.
@@ -190,16 +193,20 @@ export function MakeSpeechPanel({
   const [running, setRunning] = useState(false)
   const [review, setReview] = useState<MakeSpeechReviewLine[] | null>(null)
   const reviewDone = useRef<((texts: Map<string, string> | null) => void) | null>(null)
-  const abortRef = useRef<AbortController | null>(null)
+  const abortRef = useRef<VoiceRun | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => () => {
-    abortRef.current?.abort()
+    abortRef.current?.stop()
     reviewDone.current?.(null)
   }, [])
 
   const run = useCallback(async () => {
     if (running || targetIds.length === 0) return
-    const abort = new AbortController()
+    const abort = startVoiceRun()
+    // The review is this run's too: Stop from the banner ends it.
+    abort.signal.addEventListener("abort", () => reviewDone.current?.(null))
+    // AQU-2924: this run's own steps, on the file and language open now.
+    const steps = beginMakeSpeech(actions, targetIds)
     abortRef.current = abort
     setRunning(true)
     setProgress(new Map())
@@ -212,9 +219,9 @@ export function MakeSpeechPanel({
     }
     try {
       // 1. Translate the lines with no text, then let a person check the drafts.
-      const drafted = await translateMissing(targetIds, actions, setLine, abort.signal)
-      if (drafted.length > 0 && actions.textOf && actions.saveText) {
-        const textOf = actions.textOf
+      const drafted = await translateMissing(targetIds, steps, setLine, abort.signal)
+      if (drafted.length > 0 && steps.textOf && steps.saveText) {
+        const textOf = steps.textOf
         const texts = await new Promise<Map<string, string> | null>((resolve) => {
           reviewDone.current = resolve
           setReview(drafted.map((cellId) => ({ cellId, source: byId.get(cellId)?.source ?? "", text: textOf(cellId) })))
@@ -225,7 +232,7 @@ export function MakeSpeechPanel({
         for (const [cellId, text] of texts) {
           if (text.trim() === textOf(cellId).trim()) continue
           try {
-            await actions.saveText(cellId, text.trim())
+            await steps.saveText(cellId, text.trim())
           } catch (e) {
             setLine(cellId, { kind: "failed", step: "translate", reason: errorText(e) })
           }
@@ -233,8 +240,10 @@ export function MakeSpeechPanel({
       }
       // 2 and 3. Speak, then clone.
       if (delivery) await Promise.resolve(onSaveDelivery?.(targetIds, delivery)).catch(() => {})
-      await runMakeSpeech(targetIds.filter((id) => !failed.has(id)), { ...effective, delivery }, actions, setLine, abort.signal)
+      await runMakeSpeech(targetIds.filter((id) => !failed.has(id)), { ...effective, delivery }, steps, setLine, abort.signal)
     } finally {
+      steps.end()
+      abort.end()
       setRunning(false)
     }
   }, [running, targetIds, effective, delivery, actions, byId, onSaveDelivery, onLineState])
@@ -402,7 +411,7 @@ export function MakeSpeechPanel({
 
       <div className="space-y-2 p-3">
         {running ? (
-          <Button type="button" variant="outline" className="w-full" onClick={() => { abortRef.current?.abort(); reviewDone.current?.(null) }}>
+          <Button type="button" variant="outline" className="w-full" onClick={() => { abortRef.current?.stop(); reviewDone.current?.(null) }}>
             <Square data-icon="inline-start" />
             {t("common.stop")}
           </Button>

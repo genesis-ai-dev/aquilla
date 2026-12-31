@@ -71,7 +71,7 @@ export async function synthesizeServerTts(args: ServerTtsArgs): Promise<ServerTt
       projectId: args.projectId,
       fileId: args.fileId,
       ...(args.cellId ? { cellId: args.cellId } : {}),
-      text: args.text,
+      text: args.currentText?.() ?? args.text,
       ...(language ? { language } : {}),
       ...(voice.voiceName ? { voiceId: voice.voiceName } : {}),
       ...(referenceAudioId ? { referenceAudioId } : {}),

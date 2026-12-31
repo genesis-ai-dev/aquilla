@@ -30,6 +30,7 @@ vi.mock("@/lib/sync/events-emit", async (importOriginal) => ({
   emitCellAudioDeselect: (...args: unknown[]) => emitDeselect(...args),
 }))
 
+import { followLine } from "@/lib/audio/live-line"
 import { regenerateVoiceTake } from "./regenerate-voice"
 
 const project = { id: "p1", name: "P", ttsSettings: {} } as unknown as ProjectRecord
@@ -107,45 +108,42 @@ describe("regenerateVoiceTake — the new voice becomes the sounding take", () =
     expect(emitDeselect).not.toHaveBeenCalled()
   })
 
-  // AQU-2924: a line can wait minutes for ElevenLabs before it is spoken.
-  it("leaves a take recorded while it waited playing, names the voice after it, and displaces nothing", async () => {
-    const before = entryWith({ "audio-c1-200-take.webm": att("audio-c1-200-take.webm") }, "audio-c1-200-take.webm")
-    const mine = entryWith({
-      "audio-c1-200-take.webm": att("audio-c1-200-take.webm"),
-      "audio-c1-300-take.webm": att("audio-c1-300-take.webm", { label: "Take 2" }),
-    }, "audio-c1-300-take.webm")
+  // AQU-2924: a Make speech run follows its lines from its start.
+  const A = "audio-c1-200-take.webm"
+  const B = "audio-c1-300-take.webm"
+  const lineOf = (entry: CellAudioEntry) => ({ ...cell, ...entry }) as unknown as CellData
+  const before = entryWith({ [A]: att(A) }, A)
+  const mine = entryWith({ [A]: att(A), [B]: att(B, { label: "Take 2" }) }, B)
+
+  it("leaves a recording made earlier in the run playing, before the line's turn came", async () => {
     let now = before
-    let landed: { label?: string; putBack?: string | null } | undefined
-    generateCellVoice.mockImplementationOnce(async (a) => {
-      now = mine
-      landed = (a as { land: (id: string) => typeof landed }).land("audio-c1-400-tts.mp3")
-      return true
-    })
+    const line = followLine(lineOf(before), { read: () => ({ cell: lineOf(now), text: "bonjour" }) })
+    now = mine
+    // The run's own copy of the line's takes is still the one from its start.
     await expect(regenerateVoiceTake({
-      project, cell, entry: before, session, username: "sam", surface: "timeline", targetSlot: "recording",
-      live: { text: () => "bonjour", takes: () => now },
+      project, cell, entry: before, session, username: "sam", surface: "timeline", targetSlot: "recording", line,
     })).resolves.toBe(true)
-    expect(landed?.label).toBe("Take 3")
-    // Its own recording is in the other slot and wins there: nothing to put back.
-    expect(landed?.putBack).toBeUndefined()
+    const [args] = generateCellVoice.mock.calls[0] as unknown as [{ labelFor?: (takes: unknown) => string }]
+    expect(args.labelFor?.(lineOf(mine))).toBe("Take 3")
     expect(emitDeselect).not.toHaveBeenCalled()
     expect(emitSelect).not.toHaveBeenCalled()
   })
 
-  it("puts back another generated voice picked while it waited", async () => {
-    const voices = { "audio-c1-1-tts.mp3": att("audio-c1-1-tts.mp3", { slot: "generatedVoice" }), "audio-c1-2-tts.mp3": att("audio-c1-2-tts.mp3", { slot: "generatedVoice" }) }
-    const playing = (id: string) => ({ ...entryWith(voices, null), selectedGeneratedVoiceAudioId: id }) as CellAudioEntry
-    let now = playing("audio-c1-1-tts.mp3")
-    let landed: { putBack?: string | null } | undefined
-    generateCellVoice.mockImplementationOnce(async (a) => {
-      now = playing("audio-c1-2-tts.mp3")
-      landed = (a as { land: (id: string) => typeof landed }).land("audio-c1-400-tts.mp3")
-      return true
-    })
+  it("leaves a recording made after the voice landed playing", async () => {
+    let now = before
+    const line = followLine(lineOf(before), { read: () => ({ cell: lineOf(now), text: "bonjour" }) })
+    generateCellVoice.mockImplementationOnce(async () => { now = mine; return true })
     await regenerateVoiceTake({
-      project, cell, entry: now, session, username: "sam", surface: "timeline", targetSlot: "recording",
-      live: { text: () => "bonjour", takes: () => now },
+      project, cell, entry: before, session, username: "sam", surface: "timeline", targetSlot: "recording", line,
     })
-    expect(landed?.putBack).toBe("audio-c1-2-tts.mp3")
+    expect(emitDeselect).not.toHaveBeenCalled()
+  })
+
+  it("still gives way to the new voice when nobody touched the line", async () => {
+    const line = followLine(lineOf(before), { read: () => ({ cell: lineOf(before), text: "bonjour" }) })
+    await regenerateVoiceTake({
+      project, cell, entry: before, session, username: "sam", surface: "timeline", targetSlot: "recording", line,
+    })
+    expect(emitDeselect).toHaveBeenCalledTimes(1)
   })
 })

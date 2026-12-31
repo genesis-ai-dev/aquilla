@@ -140,6 +140,64 @@ describe("Stop while a line waits to try again (AQU-2924)", () => {
   })
 })
 
+describe("a line already being worked on (AQU-2924)", () => {
+  it("is not spoken again by a second run, which shows how it came out", async () => {
+    const spoken: string[] = []
+    let finish: (ok: boolean) => void = () => {}
+    const actions: MakeSpeechActions = {
+      hasText: () => true,
+      translate: async () => true,
+      speak: async (id) => { spoken.push(id); return true },
+      revoice: (id) => (id === "a" ? new Promise((resolve) => { finish = resolve }) : Promise.resolve(true)),
+    }
+    const first = new AbortController()
+    const older = runMakeSpeech(["a", "b"], recipe(), actions, () => {}, first.signal)
+    await new Promise((r) => setTimeout(r))
+    // The panel is closed, opened again, and run on the same lines.
+    first.abort()
+    const again = runMakeSpeech(["a", "b"], recipe(), actions, () => {})
+    await new Promise((r) => setTimeout(r))
+    expect(spoken).toEqual(["a"])
+    finish(true)
+    expect(Object.fromEntries(await again)).toEqual({ a: { kind: "done" }, b: { kind: "done" } })
+    expect(spoken).toEqual(["a", "b"])
+    expect((await older).get("a")).toEqual({ kind: "done" })
+    await runMakeSpeech(["a"], recipe({ clone: false }), actions, () => {})
+    expect(spoken).toEqual(["a", "b", "a"])
+  })
+
+  it("is spoken by the second run when the first was stopped before speaking it", async () => {
+    let calls = 0
+    const actions: MakeSpeechActions = {
+      hasText: () => true,
+      translate: async () => true,
+      speak: (_id, _voice, _delivery, signal) => ++calls === 1
+        ? new Promise((resolve) => signal?.addEventListener("abort", () => setTimeout(() => resolve(false))))
+        : Promise.resolve(true),
+      revoice: async () => true,
+    }
+    const first = new AbortController()
+    const older = runMakeSpeech(["a"], recipe({ clone: false }), actions, () => {}, first.signal)
+    await new Promise((r) => setTimeout(r))
+    first.abort()
+    const again = await runMakeSpeech(["a"], recipe({ clone: false }), actions, () => {})
+    expect((await older).get("a")).toEqual({ kind: "waiting" })
+    expect(again.get("a")).toEqual({ kind: "done" })
+    expect(calls).toBe(2)
+  })
+
+  it("skips a line deleted while it waited, instead of calling it failed", async () => {
+    let there = true
+    const result = await runMakeSpeech(["a"], recipe(), {
+      hasText: () => there,
+      translate: async () => true,
+      speak: async () => { there = false; return false },
+      revoice: async () => true,
+    }, () => {})
+    expect(result.get("a")).toEqual({ kind: "skipped" })
+  })
+})
+
 describe("the remembered recipe", () => {
   it("keeps the voices and the clone toggle, never the delivery", () => {
     saveMakeSpeechRecipe("p1", { ...recipe({ clone: false }), delivery: { settings: { speed: 1.2 }, tags: [] } })

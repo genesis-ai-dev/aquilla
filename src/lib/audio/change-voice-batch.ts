@@ -13,10 +13,10 @@
 import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
 import type { ProjectTtsSettings, Voice } from "@/lib/parsers/types"
-import { RECORDING_SLOT } from "@/lib/timeline/track-slots"
 import { runBatchJobs } from "./batch-audio"
-import { changeCellVoice, changeVoiceBlocker, changeVoiceSourceTake, recordingLinesOf, type ChangeVoiceBlocker } from "./change-voice"
-import { followTakes, type LiveLineOf } from "./live-line"
+import { changeCellVoice, changeVoiceBlocker, recordingLinesOf, type ChangeVoiceBlocker } from "./change-voice"
+import { followLines, type OpenLines } from "./live-line"
+import { startVoiceRun, stopVoiceRuns } from "./voice-runs"
 import { getTtsStatus, ttsStatusKey } from "./tts"
 import { resolveCastVoice } from "./voices"
 
@@ -59,10 +59,8 @@ export function planChangeVoiceAll(
   return { targets, skipped }
 }
 
-let _cancel = new AbortController()
-
 export function cancelBatchChangeVoice() {
-  _cancel.abort()
+  stopVoiceRuns()
 }
 
 export interface ChangeVoiceAllArgs {
@@ -74,8 +72,8 @@ export interface ChangeVoiceAllArgs {
   author: string
   /** AQU-1462: lane the member is working in. Omitted for the default lane. */
   targetLang?: string
-  /** AQU-2924: a line as it is now; the last ones are reached long after the start. */
-  liveLine?: LiveLineOf
+  /** AQU-2924: reads a line as it is now; the last ones are reached long after the start. */
+  openLines?: OpenLines
 }
 
 export interface ChangeVoiceAllResult {
@@ -89,19 +87,12 @@ export async function runChangeVoiceAll(args: ChangeVoiceAllArgs): Promise<Chang
   const result: ChangeVoiceAllResult = { converted: 0, failed: 0, skipped }
   if (targets.length === 0) return result
 
-  _cancel = new AbortController()
-  const { signal } = _cancel
-  // AQU-2924: a take recorded or picked on a line from here on stays the one
-  // that plays.
-  const jobs = targets.map(({ cell, voice }) => ({
-    cell, voice,
-    followed: followTakes(cell, cell, changeVoiceSourceTake(cell)?.slot ?? RECORDING_SLOT, {
-      live: args.liveLine?.(cell), lane: args.targetLang ?? "",
-    }),
-  }))
+  const { signal, end } = startVoiceRun()
+  const lines = followLines(targets.map((t) => t.cell), { read: args.openLines?.(), lane: args.targetLang })
   await runBatchJobs(
-    jobs,
-    async ({ cell, voice, followed }) => {
+    targets,
+    async ({ cell, voice }) => {
+      const line = lines.of(cell)
       const ok = await changeCellVoice({
         projectId: args.projectId,
         cell,
@@ -113,10 +104,12 @@ export async function runChangeVoiceAll(args: ChangeVoiceAllArgs): Promise<Chang
         // takes were filed under the default one.
         ...(args.targetLang ? { targetLang: args.targetLang } : {}),
         signal,
-        followed,
+        line,
       })
       if (ok) result.converted++
-      // Cancelled while waiting to try again is not a failure.
+      // Cancelled while waiting to try again is not a failure, and nor is a
+      // line deleted meanwhile.
+      else if (line?.gone()) return
       else if (!signal.aborted || getTtsStatus(ttsStatusKey(cell.id)).kind === "error") result.failed++
     },
     {
@@ -124,6 +117,6 @@ export async function runChangeVoiceAll(args: ChangeVoiceAllArgs): Promise<Chang
       isCancelled: () => signal.aborted,
       onItemDone: () => { /* per-cell badge handles its own state */ },
     },
-  ).finally(() => { for (const { followed } of jobs) followed.stop() })
+  ).finally(() => { lines.stop(); end() })
   return result
 }

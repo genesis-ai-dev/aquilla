@@ -11,7 +11,7 @@
 // tts-status stores — the banner shows aggregate throughput, per-cell badges
 // show per-cell state.
 
-import { addBatchConnectionWait, addBatchWait, getBatchProgress, removeBatchConnectionWait, removeBatchWait, setBatchProgress, type BatchKind } from "./batch-progress"
+import { addBatchConnectionWait, addBatchWait, getBatchProgress, removeBatchConnectionWait, removeBatchWait, openBatchProgress, type BatchKind } from "./batch-progress"
 import { browserOffline, isNetworkFailureMessage, waitForOnline } from "@/lib/net/online"
 
 export { getBatchProgress, useBatchProgress, type BatchKind, type BatchProgress } from "./batch-progress"
@@ -130,7 +130,7 @@ export async function runBatchJobs<T>(
   let done = 0
   let idx = 0
 
-  setBatchProgress({ kind, total, done, cancelled: false })
+  const banner = openBatchProgress({ kind, total, done, cancelled: false })
 
   async function runNext(): Promise<void> {
     while (idx < items.length) {
@@ -139,7 +139,7 @@ export async function runBatchJobs<T>(
       await fn(item)
       done += weightOf(item)
       onItemDone(item)
-      setBatchProgress({
+      banner.set({
         kind,
         total,
         done,
@@ -149,9 +149,11 @@ export async function runBatchJobs<T>(
   }
 
   const workers = Array.from({ length: CONCURRENCY }, () => runNext())
-  await Promise.all(workers)
-
-  setBatchProgress(null)
+  try {
+    await Promise.all(workers)
+  } finally {
+    banner.close()
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -173,33 +175,22 @@ import { audioIdSeededWith } from "./upload"
 import { getTranscribeStatus } from "./transcribe-status"
 import { queuedTranscriptKey, typedTextKey, readQueuedTranscripts, settleDeliveredTranscripts, type QueuedTranscripts } from "./queued-transcripts"
 import { pageIsLeaving, startStoredTranscribeRun, type StoredTranscribeRun, type TranscribeRunHandle, type TranscribeRunKind } from "./transcribe-runs"
-import { followForVoicing, type LiveLineOf } from "./live-line"
+import { followLines, type OpenLines } from "./live-line"
+import { startVoiceRun, stopVoiceRuns } from "./voice-runs"
 import { generateCellVoice } from "./voice-generate-helpers"
 import { ttsStatusKey, getTtsStatus } from "./tts"
 import type { ProjectRecord } from "@/lib/parsers/types"
 
 let _transcribeCancelFlag = false
-let _synthCancel = new AbortController()
 let _measureCancelFlag = false
 
 export function cancelBatchTranscribe() {
   _transcribeCancelFlag = true
 }
 
+/** AQU-2924: the banner is one for every voice run, so its Stop ends them all. */
 export function cancelBatchSynth() {
-  _synthCancel.abort()
-}
-
-/** AQU-1722: arm the synth cancel for a fresh run, and return its signal.
- *  Shared by `runSynthAll` and the selection-driven voice batch, which share
- *  it because they share the one progress slot the banner's Cancel targets. */
-export function resetBatchSynthCancel(): AbortSignal {
-  _synthCancel = new AbortController()
-  return _synthCancel.signal
-}
-
-export function isBatchSynthCancelled(): boolean {
-  return _synthCancel.signal.aborted
+  stopVoiceRuns()
 }
 
 export function cancelBatchMeasure() {
@@ -579,8 +570,8 @@ export interface SynthAllArgs {
   resolveTargets?: (cell: CellData) => SynthTarget[]
   /** AQU-1462: lane the member is working in. Omitted for the default lane. */
   targetLang?: string
-  /** AQU-2924: a line as it is now; the last ones are reached long after the start. */
-  liveLine?: LiveLineOf
+  /** AQU-2924: reads a line as it is now; the last ones are reached long after the start. */
+  openLines?: OpenLines
 }
 
 /** AQU-646: a cell needs synthesis when it has translated text but no
@@ -858,8 +849,8 @@ export async function runSynthAll(args: SynthAllArgs): Promise<void> {
 
   if (targets.length === 0) return
 
-  const signal = resetBatchSynthCancel()
-  const following = followForVoicing(targets.map((t) => t.cell), { liveLine: args.liveLine, lane: args.targetLang })
+  const { signal, end } = startVoiceRun()
+  const lines = followLines(targets.map((t) => t.cell), { read: args.openLines?.(), lane: args.targetLang })
 
   await runBatchJobs(
     targets,
@@ -874,12 +865,12 @@ export async function runSynthAll(args: SynthAllArgs): Promise<void> {
         voiceCellId: t.voiceCellId,
         surface: "generate-all", // AQU-1572
         signal,
-        ...following.of(t.cell),
+        line: lines.of(t.cell),
       }),
     {
       kind: "synth",
       isCancelled: () => signal.aborted,
       onItemDone: () => { /* per-cell badge handles its own state */ },
     },
-  ).finally(() => following.stop())
+  ).finally(() => { lines.stop(); end() })
 }

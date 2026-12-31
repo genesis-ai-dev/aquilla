@@ -37,7 +37,7 @@ import { linesPlaybackStopsAt, startQueue, useProgrammeFilm } from "@/lib/audio/
 import { isVisibleCell } from "@/lib/cells/hidden"
 import { filmOverRun, type ProgrammeTrackOptions } from "@/lib/timeline/programme"
 import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
-import type { LiveLineOf } from "@/lib/audio/live-line"
+import type { OpenLines } from "@/lib/audio/live-line"
 import { BatchVoiceDialog } from "@/components/voice/BatchVoiceDialog"
 import { audioEntryFromCell, audioValidationTakes, myTakeVote, type MyTakeVote } from "@/lib/audio/audio-validation-permissions"
 import { audioVoteStepData } from "@/lib/history/audio-vote-step"
@@ -118,8 +118,8 @@ interface Props {
    * it a selection of subtitle lines found no takes at all.
    */
   linkedTakesByCell?: ReadonlyMap<string, readonly LinkedTake[]>
-  /** AQU-2924: a line as it is now, for Generate voice's later lines. */
-  liveLine?: LiveLineOf
+  /** AQU-2924: reads a line as it is now, for Generate voice's later lines. */
+  openLines?: OpenLines
   completeSingle?: (cell: CellData) => Promise<boolean> | void
   completeBatch?: (cells: CellData[]) => Promise<void> | void
   /** Audio mode surfaces "Voice together" instead of Translate/Validate. */
@@ -216,7 +216,7 @@ function runRows(chosen: CellData[], lines: readonly CellData[]): CellData[] {
   return kept.length === chosen.length ? chosen : kept
 }
 
-export function SelectionBar({ project, cellStore, session, username, activeLane, myScopes, audioByCellId, linkedTakesByCell, liveLine, completeBatch, audioMode, playbackLines, freeTiming = false, programmeTracks, clockRun = null, audioOnlyLane = false, orderedBy, mediaLayer = false, onVoiceTogether, onHarmonize, canHarmonize = true, onPullLinked, countPullLinked, onValidationCommitted, prepareBulkRepetitions, reportBulkRepetitions }: Props) {
+export function SelectionBar({ project, cellStore, session, username, activeLane, myScopes, audioByCellId, linkedTakesByCell, openLines, completeBatch, audioMode, playbackLines, freeTiming = false, programmeTracks, clockRun = null, audioOnlyLane = false, orderedBy, mediaLayer = false, onVoiceTogether, onHarmonize, canHarmonize = true, onPullLinked, countPullLinked, onValidationCommitted, prepareBulkRepetitions, reportBulkRepetitions }: Props) {
   const analytics = useAccountAnalytics()
   const t = useT()
   // AQU-1503: skip clauses join the way a list is written in the reader's
@@ -1621,7 +1621,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
           session={session}
           username={username}
           {...(activeLane ? { targetLang: activeLane } : {})}
-          liveLine={liveLine}
+          openLines={openLines}
           nameCell={nameCell}
           onClose={() => setVoiceBatchOpen(false)}
         />

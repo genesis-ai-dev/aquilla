@@ -25,11 +25,11 @@ import { uploadLosslessSiblingBestEffort } from "./lossless-sibling"
 import { audioSyncTokenFetcherForSession } from "./sync-token-fetcher"
 import { convertToLibraryVoice } from "./voice-clone"
 import { emitCellAudioAttach } from "@/lib/sync/events-emit"
-import { recordTakeAdded } from "@/lib/history/take-steps"
+import { playingInSlot, recordTakeAdded } from "@/lib/history/take-steps"
 import { placeNewTake, placedFields, type TakePlace } from "./new-take-place"
 import { injectOptimisticAudioAttachment, notifyAudioAttachmentsChanged } from "./audio-attachments-bus"
 import { probeDurationMsSafe } from "@/lib/import"
-import { putBackChoice } from "./live-line"
+import { LineGoneError, putBackChoice, type FollowedLine, type LineTakes } from "./live-line"
 import { synthesizeServerTts } from "./server-tts"
 import { lineDeliveryFor, withLineDelivery } from "./line-delivery"
 import { withProjectElevenLabsModel } from "./elevenlabs/settings"
@@ -79,32 +79,30 @@ export interface GenerateAndAttachArgs {
   place?: TakePlace | null
   /** AQU-2924: a run's Stop, for a line waiting to try again. */
   signal?: AbortSignal
-  /** AQU-2924: the line's words as they are now (undefined: not known), for a
-   *  line that waited to be spoken. */
-  currentText?: () => string | undefined
-  /** AQU-2924: asked as the new take lands: what has changed on the line since
-   *  the work began. `label` and `selectedBefore` replace the ones given above. */
-  land?: (audioId: string) => LandedVoice
+  /** AQU-2924: the line, followed since the run began. */
+  line?: FollowedLine
+  /** AQU-2924: names the take as it lands, by the takes the line has then.
+   *  Over `label`. */
+  labelFor?: (takes: LineTakes | undefined) => string
 }
 
-export interface LandedVoice {
-  label?: string
-  selectedBefore?: string | null
-  /** See `FollowedTakes.putBack`. */
-  putBack?: string | null
-}
-
-/** AQU-2924: `args` as the line stands when the new take lands on it. */
+/** AQU-2924: `args` as the line stands when the new take lands on it, and what
+ *  its slot goes back to when a take was chosen on it meanwhile. */
 function landOn(args: GenerateAndAttachArgs, audioId: string): { args: GenerateAndAttachArgs; putBack?: string | null } {
-  const landed = args.land?.(audioId)
-  if (!landed) return { args }
+  const { line } = args
+  if (!line) return { args }
+  if (line.gone()) throw new LineGoneError()
+  const slot = args.slot ?? GENERATED_VOICE_SLOT
+  const takes = line.takes()
+  const putBack = line.putBack(slot)
+  line.made(audioId)
   return {
     args: {
       ...args,
-      ...(landed.label !== undefined ? { label: landed.label } : {}),
-      ...(args.history && landed.selectedBefore !== undefined ? { history: { selectedBefore: landed.selectedBefore } } : {}),
+      ...(args.labelFor ? { label: args.labelFor(takes) } : {}),
+      ...(args.history ? { history: { selectedBefore: playingInSlot(takes, slot) } } : {}),
     },
-    putBack: landed.putBack,
+    putBack,
   }
 }
 
@@ -134,8 +132,10 @@ export interface GenerateAndAttachResult {
   audioId: string
   /** frontier-audio://<id>.<ext> stored on the attachment. */
   url: string
-  /** Playable bytes (converted clip for library voices, TTS output otherwise). */
-  blob: Blob
+  /** Playable bytes (converted clip for library voices, TTS output otherwise).
+   *  AQU-2924: on its own promise. The take is on the line by now, so a slow or
+   *  failed download is not the voice failing. */
+  blob: Promise<Blob>
 }
 
 export async function generateAndAttachCellVoice(
@@ -144,6 +144,13 @@ export async function generateAndAttachCellVoice(
   let args = asked
   const text = args.text.trim()
   if (!text) throw new Error("Cell has no text to synthesize")
+  /** AQU-2924: what to say, read as it is sent. */
+  const wordsNow = (): string => {
+    if (args.line?.gone()) throw new LineGoneError()
+    const now = (args.line?.text() ?? text).trim()
+    if (!now) throw new Error("Cell has no text to synthesize")
+    return now
+  }
 
   const rawVoice = resolveVoice(args.projectTtsSettings, args.cellVoiceId)
   // Resolve the effective engine: a voice with no provider falls back to the
@@ -167,7 +174,6 @@ export async function generateAndAttachCellVoice(
     // take is still attributed to `voice`; only what is spoken differs.
     const delivery = args.lineDelivery ?? lineDeliveryFor(args.projectTtsSettings, args.cellId)
     const spoken = withLineDelivery(voice, text, delivery)
-    const readNow = args.currentText
     const { result, ext: serverExt, mimeType: serverMime } = await synthesizeServerTts({
       provider,
       voice: spoken.voice,
@@ -178,13 +184,7 @@ export async function generateAndAttachCellVoice(
       targetLanguage: args.geminiContext?.targetLanguage,
       getSyncToken,
       ...(args.signal ? { signal: args.signal } : {}),
-      ...(readNow ? {
-        currentText: () => {
-          const now = (readNow() ?? text).trim()
-          if (!now) throw new Error("Cell has no text to synthesize")
-          return withLineDelivery(voice, now, delivery).text
-        },
-      } : {}),
+      currentText: () => withLineDelivery(voice, wordsNow(), delivery).text,
     })
     // A Voice library voice has no TTS timbre of its own: the stock voice reads
     // the line in the target language, then the voice forge re-voices that clip
@@ -250,22 +250,20 @@ export async function generateAndAttachCellVoice(
     // or the server-synthesized ElevenLabs take.
     recordGenerated(args, objectName)
     const playExt = voice.libraryVoiceId ? "wav" : serverExt
-    const bytes = await fetchCellAudio({
+    const blob = fetchCellAudio({
       projectId: args.projectId,
       fileId: args.fileId,
       audioId,
       ext: playExt,
       getSyncToken,
-    })
-    return {
-      audioId: objectName,
-      url: audioUrl,
-      blob: new Blob([bytes as BlobPart], { type: voice.libraryVoiceId ? "audio/wav" : serverMime }),
-    }
+    }).then((bytes) => new Blob([bytes as BlobPart], { type: voice.libraryVoiceId ? "audio/wav" : serverMime }))
+    blob.catch(() => {}) // for whoever plays it to handle
+    return { audioId: objectName, url: audioUrl, blob }
   }
 
   // 1. Multilingual TTS.
-  const ttsBlob = await synthesizeForCell(text, {
+  const ttsBlob = await synthesizeForCell(wordsNow(), {
+    currentText: wordsNow,
     projectTtsSettings: args.projectTtsSettings,
     cellVoiceId: args.cellVoiceId,
     geminiContext: args.geminiContext,
@@ -414,7 +412,7 @@ export async function generateAndAttachCellVoice(
   notifyAudioAttachmentsChanged(args.fileId)
   recordGenerated(args, objectName)
 
-  return { audioId: objectName, url, blob: playable }
+  return { audioId: objectName, url, blob: Promise.resolve(playable) }
 }
 
 /** Decision 11: the generated take is an Undo step, when the caller asks. */

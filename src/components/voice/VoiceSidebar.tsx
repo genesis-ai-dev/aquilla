@@ -32,7 +32,7 @@ import { useCustomVoiceStates } from "@/hooks/useCustomVoiceStatus"
 import { useTimelineSelection } from "@/lib/audio/timeline-selection"
 import { canManageVoices } from "@/lib/audio/voice-permission"
 import { upsertVoice } from "@/lib/audio/voices"
-import type { MakeSpeechActions, MakeSpeechLineState } from "@/lib/audio/make-speech"
+import type { MakeSpeechActions, MakeSpeechLineState, MakeSpeechSource } from "@/lib/audio/make-speech"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import { liveTargetLaneLanguages } from "@/lib/lanes/lane-language"
 import type { ProjectTtsApi } from "@/hooks/useProjectTts"
@@ -79,7 +79,7 @@ interface VoiceSidebarProps {
     lines: MakeSpeechLine[]
     /** The lines selected on the timeline, in file order. */
     selectedCellIds: readonly string[]
-    actions: MakeSpeechActions & Partial<MakeSpeechTextActions>
+    actions: MakeSpeechSource<MakeSpeechActions & Partial<MakeSpeechTextActions>>
     /** The lines picked on the timeline (their sparkles). */
     picked: readonly string[]
     onClearPicked: () => void

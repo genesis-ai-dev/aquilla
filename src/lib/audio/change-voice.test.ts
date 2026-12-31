@@ -65,6 +65,7 @@ const {
   voiceReferenceFingerprint,
 } = await import("./change-voice")
 const { getTtsStatus, ttsStatusKey } = await import("./tts")
+const { followLine } = await import("./live-line")
 
 const session = { jwt: "jwt", username: "dev", createdAt: "" } as FrontierSession
 const stock: Voice = { id: "preset-narrator", name: "Stock" } as Voice
@@ -682,6 +683,15 @@ describe("a line that waits, is stopped or fails part way (ElevenLabs)", () => {
     expect(emitCellAudioSelect).toHaveBeenCalledWith(expect.objectContaining({ slot: "recording", audioId: "audio-GEN_1_1-2-mine.webm" }))
     expect(injectOptimisticAudioAttachment.mock.calls[0][4]).toEqual({ claimSelection: false })
     expect(takeListeners.size).toBe(0)
+  })
+
+  it("sends and attaches nothing for a line deleted meanwhile", async () => {
+    const line = followLine(cell(), { read: () => "gone" })
+    const ok = await changeCellVoice({ projectId: "p", cell: cell(), voice: rachel, session, author: "dev", line })
+    expect(ok).toBe(false)
+    expect(convertElevenLabsSpeech).not.toHaveBeenCalled()
+    expect(emitCellAudioAttach).not.toHaveBeenCalled()
+    expect(getTtsStatus(ttsStatusKey("GEN 1:1")).kind).toBe("idle")
   })
 
   it("selects the new take when nobody chose another", async () => {

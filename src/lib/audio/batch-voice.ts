@@ -28,13 +28,10 @@ import { countWords, wordsToCredits, WORDS_PER_CREDIT_DEFAULT } from "@/lib/bill
 import { countWordsForDisplay } from "@/lib/analysis/wordcount"
 import { categorizeAiError, type ErrorCategory } from "./ai-error"
 import { getTtsStatus, ttsStatusKey } from "./tts"
-import { followForVoicing, type LiveLineOf } from "./live-line"
+import { followLines, type OpenLines } from "./live-line"
 import { generateCellVoice } from "./voice-generate-helpers"
-import {
-  isBatchSynthCancelled,
-  resetBatchSynthCancel,
-  runBatchJobs,
-} from "./batch-audio"
+import { runBatchJobs } from "./batch-audio"
+import { startVoiceRun } from "./voice-runs"
 
 /** What to do with a selected line that already carries a generated take. */
 export type BatchVoiceExisting = "skip" | "overwrite"
@@ -221,8 +218,8 @@ export interface RunBatchVoiceArgs {
   voiceId: string
   /** AQU-1462: the lane being worked in. Omitted for the default lane. */
   targetLang?: string
-  /** AQU-2924: a line as it is now; the last ones are reached long after the start. */
-  liveLine?: LiveLineOf
+  /** AQU-2924: reads a line as it is now; the last ones are reached long after the start. */
+  openLines?: OpenLines
 }
 
 /**
@@ -252,13 +249,14 @@ export async function runBatchVoice(args: RunBatchVoiceArgs): Promise<BatchVoice
   if (plan.targets.length === 0) return result
 
   const attempted = new Set<string>()
-  const signal = resetBatchSynthCancel()
-  const following = followForVoicing(plan.targets.map((t) => t.cell), { liveLine: args.liveLine, lane: args.targetLang })
+  const { signal, end } = startVoiceRun()
+  const lines = followLines(plan.targets.map((t) => t.cell), { read: args.openLines?.(), lane: args.targetLang })
 
   await runBatchJobs(
     plan.targets,
     async (t) => {
       attempted.add(t.cell.id)
+      const line = lines.of(t.cell)
       const ok = await generateCellVoice({
         project,
         cell: t.cell,
@@ -269,7 +267,7 @@ export async function runBatchVoice(args: RunBatchVoiceArgs): Promise<BatchVoice
         ...(args.targetLang ? { targetLang: args.targetLang } : {}),
         surface: "selection",
         signal,
-        ...following.of(t.cell),
+        line,
       })
       if (ok) {
         result.generated++
@@ -285,6 +283,8 @@ export async function runBatchVoice(args: RunBatchVoiceArgs): Promise<BatchVoice
           attempted.delete(t.cell.id)
           return
         }
+        // Deleted or merged away meanwhile: nothing to report about it.
+        if (line?.gone()) return
         // Idle after a false return is the consent-denied path: a declined
         // model download, which must never be painted as a fault.
         result.skipped.push({ cellId: t.cell.id, reason: "declined" })
@@ -301,12 +301,12 @@ export async function runBatchVoice(args: RunBatchVoiceArgs): Promise<BatchVoice
     },
     {
       kind: "synth",
-      isCancelled: () => isBatchSynthCancelled() || result.stoppedAtCap,
+      isCancelled: () => signal.aborted || result.stoppedAtCap,
       onItemDone: () => { /* the per-cell badge carries its own state */ },
     },
-  ).finally(() => following.stop())
+  ).finally(() => { lines.stop(); end() })
 
-  result.cancelled = isBatchSynthCancelled()
+  result.cancelled = signal.aborted
   result.notAttempted = plan.targets.filter((t) => !attempted.has(t.cell.id)).map((t) => t.cell.id)
   return result
 }

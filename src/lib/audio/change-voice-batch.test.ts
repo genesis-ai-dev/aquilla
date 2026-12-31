@@ -188,21 +188,31 @@ describe("runChangeVoiceAll", () => {
 // AQU-2924: the run can reach its last line long after it began.
 describe("a line recorded while the run was busy with others", () => {
   it("keeps the new recording playing, even with another file open by then", async () => {
-    vi.mocked(changeCellVoice).mockReset().mockImplementation(async ({ cell, followed }) => {
+    let open = true
+    vi.mocked(changeCellVoice).mockReset().mockImplementation(async ({ cell, line }) => {
       if (cell.id === "c1") {
         injectOptimisticAudioAttachment("f1", "c2", {
           audioId: "audio-c2-9-mine", url: "blob:z", slot: "recording", mimeType: null, voiceId: null,
           referenceAudioId: null, durationMs: null, label: null, trimStartMs: null, trimEndMs: null,
         } as never)
+        open = false
       }
       // The line nobody touched is free to take its new voice.
-      expect(followed?.putBack("recording")).toBe(cell.id === "c2" ? "audio-c2-9-mine" : undefined)
+      expect(line?.putBack("recording")).toBe(cell.id === "c2" ? "audio-c2-9-mine" : undefined)
       return true
     })
     const result = await runChangeVoiceAll({
       projectId: "p1", cells: [recorded("c1"), recorded("c2")], settings, session: null, author: "tester",
-      liveLine: () => ({ text: () => undefined, takes: () => undefined }),
+      openLines: () => (l) => (open ? { cell: recorded(l.id), text: "x" } : null),
     })
     expect(result.converted).toBe(2)
+  })
+
+  it("does not count a line deleted meanwhile as failed", async () => {
+    vi.mocked(changeCellVoice).mockReset().mockResolvedValue(false)
+    const result = await runChangeVoiceAll({
+      projectId: "p1", cells: [recorded("c1")], settings, session: null, author: "tester", openLines: () => () => "gone",
+    })
+    expect(result).toMatchObject({ converted: 0, failed: 0 })
   })
 })

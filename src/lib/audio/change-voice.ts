@@ -39,7 +39,7 @@ import { newPieceAudioId } from "./cut-take"
 import { assertTakeOrderKnown } from "./take-parts"
 import { convertToLibraryVoice, type ConvertToLibraryVoiceResult } from "./voice-clone"
 import { convertElevenLabsSpeech } from "@/lib/sync/elevenlabs"
-import { followTakes, putBackChoice, type FollowedTakes, type LiveLine } from "./live-line"
+import { followLine, LineGoneError, putBackChoice, type FollowedLine } from "./live-line"
 import { isStopped, type PacedStop } from "./elevenlabs/pacing"
 import { elevenLabsConversionKey, elevenLabsSettingsOf, isElevenLabsVoice, ELEVENLABS_STS_MODEL } from "./elevenlabs/settings"
 
@@ -261,13 +261,8 @@ export interface ChangeVoiceArgs extends PacedStop {
   recordStep?: boolean
   /** AQU-2499: the take picked (an added track's, the Station's); else the line's own. */
   audioId?: string
-  /** AQU-2924: the take the line was playing when the work began, when that is
-   *  not the one playing now (Make speech re-voices the take it just spoke). */
-  playedBefore?: string
-  /** AQU-2924: the line as it is now, for one that waited to be re-voiced. */
-  live?: LiveLine
-  /** AQU-2924: its takes, followed since a whole-file run began. */
-  followed?: FollowedTakes
+  /** AQU-2924: the line, followed since the run began. */
+  line?: FollowedLine
 }
 
 /**
@@ -320,19 +315,16 @@ function originalCardId(attachments: CellData["attachments"], audioId: string): 
 
 /** Convert, attach and select. Throws on failure; see `changeCellVoice`. */
 export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeVoiceResult> {
-  const take = changeVoiceSourceTake(args.cell, args.audioId)
-  if (args.followed || !take) return changeVoice(args, args.followed)
-  const followed = followTakes(args.cell, args.cell, take.slot, {
-    live: args.live, was: args.playedBefore, lane: args.targetLang ?? "",
-  })
+  if (args.line) return changeVoice(args, args.line)
+  const line = followLine(args.cell, { lane: args.targetLang })
   try {
-    return await changeVoice(args, followed)
+    return await changeVoice(args, line)
   } finally {
-    followed.stop()
+    line.stop()
   }
 }
 
-async function changeVoice(args: ChangeVoiceArgs, followed: FollowedTakes | undefined): Promise<ChangeVoiceResult> {
+async function changeVoice(args: ChangeVoiceArgs, line: FollowedLine): Promise<ChangeVoiceResult> {
   const { projectId, cell, voice, session, author } = args
   if (!session?.jwt) throw new Error(SIGN_IN_TO_CHANGE_VOICE)
   const take = changeVoiceSourceTake(cell, args.audioId)
@@ -348,6 +340,7 @@ async function changeVoice(args: ChangeVoiceArgs, followed: FollowedTakes | unde
   /** AQU-2924: once any of the line is paid for, Stop lets the rest finish. */
   let paidFor = args.paidFor
   const paidKeys: string[] = []
+  const leaveIfGone = () => { if (line.gone()) throw new LineGoneError() }
   /** Re-voice the whole recording take `audioId` plays, and keep a copy here. */
   const convert = async (audioId: string): Promise<Converted> => {
     // AQU-2499 (review, Nov 9): the worker reads the stored recording by name,
@@ -359,6 +352,7 @@ async function changeVoice(args: ChangeVoiceArgs, followed: FollowedTakes | unde
     const storedAudioId = stored ? `${stored.audioId}.${stored.ext}` : audioId
     let conv: ConvertToLibraryVoiceResult
     let paidKey: string | null = null
+    leaveIfGone()
     if (voice.libraryVoiceId || !elevenLabs) {
       conv = await convertToLibraryVoice({
         projectId,
@@ -383,6 +377,7 @@ async function changeVoice(args: ChangeVoiceArgs, followed: FollowedTakes | unde
         voiceSettings,
         ...(args.signal ? { signal: args.signal } : {}),
         ...(paidFor ? { paidFor } : {}),
+        beforeSend: leaveIfGone,
       }, getSyncToken)
       paidConversions.set(paidKey, conv)
       paidKeys.push(paidKey)
@@ -501,8 +496,10 @@ async function changeVoice(args: ChangeVoiceArgs, followed: FollowedTakes | unde
     return { part, audioId, attach }
   })
   // AQU-2924: read before the attach, which selects the new take in its slot.
-  const selectedBefore = playingInSlot(followed?.takes() ?? cell, take.slot)
-  const putBack = followed?.putBack(take.slot)
+  leaveIfGone()
+  const selectedBefore = playingInSlot(line.takes(), take.slot)
+  const putBack = line.putBack(take.slot)
+  line.made(rootId)
   // The cards are stored together or not at all, a moment apart, in order.
   let stored: string[] | null = null
   if (cards) {
@@ -578,7 +575,7 @@ export async function changeCellVoice(args: ChangeVoiceArgs): Promise<boolean> {
     setTtsStatus(statusKey, { kind: "idle" })
     return true
   } catch (e) {
-    setTtsStatus(statusKey, isStopped(e, args.signal) ? { kind: "idle" } : { kind: "error", message: e instanceof Error ? e.message : String(e) })
+    setTtsStatus(statusKey, isStopped(e, args.signal) || e instanceof LineGoneError ? { kind: "idle" } : { kind: "error", message: e instanceof Error ? e.message : String(e) })
     return false
   }
 }

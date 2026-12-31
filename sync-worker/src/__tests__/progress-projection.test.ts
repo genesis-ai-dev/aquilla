@@ -125,43 +125,6 @@ describe('file_section_progress projection', () => {
     expect(projected.find((row) => row.section_key === 'GEN 2')?.filled_count).toBe(1)
   })
 
-  // A line approved by its recording, or cleared by a migration, can keep votes
-  // on an empty translation. The editor calls that line empty, never validated.
-  it('never counts votes on an empty translation as validated text', async () => {
-    const { db, pg } = await fixture()
-    await pg.query(
-      `UPDATE cells SET value = '  ', endorsement_count = 2, validated = 1
-        WHERE project_id = $1 AND file_id = $2 AND cell_id = 'c2' AND side = 'target'`,
-      [PROJECT, FILE],
-    )
-    const histograms = async () => (await progressRowsForLane<{
-      scope: string; section_key: string; validator_histogram: Record<string, number>
-    }>(pg, PROJECT, 'target')).map((row) => [row.scope, row.section_key, row.validator_histogram]).sort()
-    const expected = [
-      ['book', 'GEN', { 0: 1, 1: 1, 2: 1 }],
-      ['file', '', { 0: 1, 1: 1, 2: 1 }],
-      ['section', 'GEN 1', { 0: 1, 2: 1 }],
-      ['section', 'GEN 2', { 1: 1 }],
-    ]
-    await db.batch(fullProgressRecomputeStmts(db, PROJECT, FILE, 100))
-    expect(await histograms()).toEqual(expected)
-
-    // The recomputes an edit runs give the same answer as the full one.
-    await pg.query('DELETE FROM file_section_progress')
-    await fileProgressRecomputeStmt(db, PROJECT, FILE, 101).run()
-    await sectionsProgressRecomputeStmt(db, PROJECT, FILE, 101).run()
-    expect(await histograms()).toEqual(expected)
-
-    // So does the chapter's own verse list.
-    const token = await makeTestToken(SECRET, { projectId: PROJECT, fileId: FILE })
-    const response = (await handleProgressReadRequest(new Request(
-      `https://worker/api/v1/projects/${PROJECT}/files/${FILE}/progress/sections/${encodeURIComponent('GEN 1')}`,
-      { headers: { Authorization: `Bearer ${token}` } },
-    ), { AQUILLA_PG: db, SYNC_SECRET_KEY: SECRET }))!
-    const { verses } = await response.json() as SectionProgressDetailResponse
-    expect(verses.map((verse) => [verse.cellId, verse.validated])).toEqual([['c1', true], ['c2', false]])
-  })
-
   it('full rebuild removes section rows that no longer exist', async () => {
     const { db, pg, rows } = await fixture()
     await db.batch(fullProgressRecomputeStmts(db, PROJECT, FILE, 100))

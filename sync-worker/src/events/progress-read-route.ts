@@ -1037,7 +1037,7 @@ export async function handleProgressReadRequest(
           cellId: row.cell_id,
           ref: row.canonical_ref ?? '',
           filled: row.target_value.trim().length > 0,
-          validated: row.target_value.trim().length > 0 && Number(row.endorsement_count) >= validationCount,
+          validated: Number(row.endorsement_count) >= validationCount,
           recorded: row.has_take,
           audioValidated: row.take_signed,
           // A heading is labelled as a heading wherever it counts, and is

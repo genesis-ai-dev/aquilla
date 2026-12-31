@@ -181,7 +181,7 @@ export function reprojectValidatedStmts(db: AquillaDb, projectId: string, thresh
              WHERE c.project_id = f.project_id
                AND c.file_id = f.id
                AND c.side = 'target'
-               AND c.validated = 1 AND TRIM(c.value) != ''
+               AND c.validated = 1
           )
         WHERE f.project_id = ?`,
     ).bind(projectId),

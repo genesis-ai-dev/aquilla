@@ -58,31 +58,6 @@ describe("CellStore progress selectors", () => {
     expect(store.getCellSummary("a")?.targetEventId).toBe("ack")
   })
 
-  it("counts no votes on a line with no text, as the server's progress rows do, through every update path", () => {
-    const context = (validators: string[]) => ({
-      projectId: "p", fileId: "f", username: "alice", requiredValidations: 2,
-      auditStats: new Map(validators.length > 0 ? [["a", stats("a", validators)]] : []),
-    })
-    const source = row("a", "source", "Source", "GEN 1:1")
-    const none = { filledCount: 0, validatedCount: 0, validationLevels: [0, 0] }
-    const store = new CellStore()
-    store.setRuntime(context([]))
-    // A cold count of a voted, empty line.
-    store.replaceRows([source, row("a", "target", "", "GEN 1:1", 2)])
-    expect(store.getFileProgressSnapshot()?.file).toMatchObject(none)
-    // Votes changing on the row, then arriving with the audit stats.
-    store.replaceRowsForCell("a", [source, row("a", "target", "", "GEN 1:1", 1)])
-    expect(store.getFileProgressSnapshot()?.file).toMatchObject(none)
-    store.setRuntime(context(["bob"]))
-    expect(store.getFileProgressSnapshot()?.file).toMatchObject(none)
-    expect(store.getFileProgressSnapshot()?.sections[0]).toMatchObject(none)
-    // Text arriving brings the line's one vote with it, and leaving takes it away.
-    store.applyOptimisticTargetEdit("a", { value: "Draft" })
-    expect(store.getFileProgressSnapshot()?.file).toMatchObject({ filledCount: 1, validatedCount: 0, validationLevels: [1, 0] })
-    store.applyOptimisticTargetEdit("a", { value: "" })
-    expect(store.getFileProgressSnapshot()?.file).toMatchObject(none)
-  })
-
   it("reuses indexes for cloned JSON metadata but refreshes changed nested milestones", () => {
     const store = new CellStore()
     const context = { projectId: "p", fileId: "f", username: "alice", requiredValidations: 2, auditStats: new Map() }

@@ -29,8 +29,6 @@ vi.mock('partyserver', () => ({
 import { handleRevisionsRequest } from '../events/revisions-route'
 import { handleBulkImportRequest } from '../events/import-route'
 import { handleCellsReadRequest } from '../events/cells-read-route'
-import { buildVirtualFileProgressStmts } from '../events/virtual-progress'
-import { EMPTY_LINE_VOTES_FILES_SQL, recountEmptyLineVotes, type EmptyLineVotesFile } from '../events/empty-line-votes-recount'
 import { handleEventsWriteRequest } from '../events/route'
 import { handleStaleSourceRequest } from '../events/stale-source-route'
 import { handleSearchReadRequest } from '../events/search-route'
@@ -709,58 +707,6 @@ describe('AQU-2459 Phase B: pure virtual source cells', () => {
       .bind('assign-gen-1')
       .all<{ cell_id: string; canonical_ref: string }>()
     expect(memberCells.results.map((r) => r.cell_id)).toEqual(['cell-gen-1-1', 'cell-gen-1-2'])
-
-    // Two votes, one of them on a line with no text: one validated line.
-    await db.prepare(`UPDATE cells SET endorsement_count = 1, validated = 1 WHERE file_id = ? AND side = 'target'`).bind(FILE_GEN).run()
-    await db.prepare(`UPDATE cells SET value = '' WHERE file_id = ? AND side = 'target' AND cell_id = 'cell-gen-1-2'`).bind(FILE_GEN).run()
-    await db.batch((await buildVirtualFileProgressStmts(db, bucket, { projectId: PROJECT, fileId: FILE_GEN, updatedAt: 1 }))!)
-    const textVotes = await db
-      .prepare(
-        `SELECT p.validator_histogram AS histogram, f.approved_count FROM file_section_progress p
-           JOIN lanes l ON l.id = p.lane_id AND l.role = 'target' JOIN files f ON f.id = p.file_id
-          WHERE p.file_id = ? AND p.scope = 'section' AND p.section_key = 'GEN 1'`,
-      )
-      .bind(FILE_GEN)
-      .first<{ histogram: Record<string, number>; approved_count: number }>()
-    expect(textVotes).toEqual({ histogram: { '0': 1, '1': 1 }, approved_count: 1 })
-
-    // The stored-count correction, on a file whose source is not in Postgres.
-    const progressRows = async () =>
-      (await rows<{ scope: string; section_key: string; lane_id: string; validator_histogram: unknown }>('file_section_progress'))
-        .map((r) => `${r.scope}|${r.section_key}|${r.lane_id}|${JSON.stringify(r.validator_histogram)}`).sort()
-    const right = await progressRows()
-    expect(right.some((r) => r.startsWith('section|GEN 1|'))).toBe(true)
-    expect(right.some((r) => r.startsWith('book|GEN|'))).toBe(true)
-    // As the old projection left them: both votes counted, everywhere.
-    await db.prepare(`UPDATE files SET approved_count = 2 WHERE id = ?`).bind(FILE_GEN).run()
-    await db.prepare(
-      `UPDATE file_section_progress SET validator_histogram = '{"1": 2}'::jsonb WHERE file_id = ? AND validator_histogram ->> '1' = '1'`,
-    ).bind(FILE_GEN).run()
-    const wrong = await progressRows()
-    expect(wrong).not.toEqual(right)
-    const { results: selected } = await db.prepare(EMPTY_LINE_VOTES_FILES_SQL).all<EmptyLineVotesFile>()
-    expect(selected).toEqual([{ project_id: PROJECT, id: FILE_GEN, source_virtual: true }])
-    const recount = (apply: boolean, readable = true) =>
-      recountEmptyLineVotes(db, readable ? bucket : undefined, selected[0], { apply, now: 2 })
-    // Its source cannot be read: left alone, never handed to the SQL recount.
-    expect(await recount(true, false)).toBe('source-unavailable')
-    expect(await progressRows()).toEqual(wrong)
-    expect(await recount(false)).toBe('changed')
-    expect(await progressRows()).toEqual(wrong)
-    expect(await recount(true)).toBe('changed')
-    expect(await progressRows()).toEqual(right)
-    expect(Number((await rows<{ id: string; approved_count: number }>('files')).find((f) => f.id === FILE_GEN)?.approved_count)).toBe(1)
-    expect(await recount(true)).toBe('already-right')
-    // A chapter row its source no longer explains is kept, not pruned.
-    await db.prepare(
-      `INSERT INTO file_section_progress (project_id, file_id, scope, section_key, lane_id, revision, updated_at)
-       SELECT project_id, file_id, 'section', 'GEN 99', lane_id, revision, updated_at FROM file_section_progress
-        WHERE file_id = ? AND scope = 'file' LIMIT 1`,
-    ).bind(FILE_GEN).run()
-    const withExtra = await progressRows()
-    expect(await recount(true)).toBe('would-lose-rows')
-    expect(await progressRows()).toEqual(withExtra)
-    await db.prepare(`DELETE FROM file_section_progress WHERE file_id = ? AND section_key = 'GEN 99'`).bind(FILE_GEN).run()
 
     // 3. Virtual source.cell.delete writes a tombstoned sparse overlay (does NOT resurrect from R2 manifest)
     //    and hides the tombstoned cell from both GET /cells and assignment_member_cells!

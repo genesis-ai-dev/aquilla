@@ -73,8 +73,6 @@ export interface R2ClientOptions {
   accessKeyId: string
   secretAccessKey: string
   region?: string
-  /** Another S3 server's origin instead of R2's, for a local stand-in. */
-  endpoint?: string
 }
 
 export interface ListedObject {
@@ -84,15 +82,12 @@ export interface ListedObject {
 
 /** Thin S3 client over R2. One per migration run. */
 export class R2Client {
-  private origin: string
   private host: string
   private region: string
   private opts: R2ClientOptions
   constructor(opts: R2ClientOptions) {
     this.opts = opts
-    const origin = new URL(opts.endpoint ?? `https://${opts.accountId}.r2.cloudflarestorage.com`)
-    this.origin = origin.origin
-    this.host = origin.host
+    this.host = `${opts.accountId}.r2.cloudflarestorage.com`
     this.region = opts.region ?? "auto"
   }
 
@@ -127,7 +122,7 @@ export class R2Client {
       amzDate,
     })
     return {
-      url: `${this.origin}${canonicalUri}${query ? `?${query}` : ""}`,
+      url: `https://${this.host}${canonicalUri}${query ? `?${query}` : ""}`,
       headers: { ...headers, Authorization: authorization },
     }
   }

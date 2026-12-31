@@ -2792,8 +2792,7 @@ export class CellStore {
     if (delta === 0) return true
     // A vote counts only over text, so words arriving on (or leaving) a line
     // with one move the validated figure too, which these deltas do not carry.
-    const target = this.targetById.get(cellId)
-    if (target?.validated || validationContribution(this.auditOf(cellId), target, 1).endorsements > 0) return false
+    if (this.targetById.get(cellId)?.validated) return false
     const key = this.sectionLabelById.get(cellId)
     const entryIndex = this.navIndex.findIndex(entry => entry.key === key)
     const entry = this.navIndex[entryIndex]
@@ -2847,15 +2846,15 @@ export class CellStore {
     const snapshot = this.fileProgressSnapshot
     const source = this.sourceById.get(cellId)
     if (this.derivedIndexesDirty || !snapshot || !source) return false
-    // A vote on a line with no text validates no text, here or in the nav flags.
-    if (!this.targetTextOf(cellId, next).trim()) return true
     const audit = this.auditOf(cellId)
     const before = validationContribution(audit, previous, snapshot.validationCount)
     const after = validationContribution(audit, next, snapshot.validationCount)
     const validatedDelta = Number(after.validated) - Number(before.validated)
     const levels = snapshot.file.validationLevels.map((_, i) =>
       Number(after.endorsements >= i + 1) - Number(before.endorsements >= i + 1))
-    const navigationDelta = Number(Boolean(next.validated)) - Number(Boolean(previous.validated))
+    // A vote on a line with no text validates no text (see the nav flags).
+    const navigationDelta = this.targetTextOf(cellId, next).trim()
+      ? Number(Boolean(next.validated)) - Number(Boolean(previous.validated)) : 0
     if (validatedDelta === 0 && levels.every(delta => delta === 0) && navigationDelta === 0) return true
     const key = this.sectionLabelById.get(cellId)
     const entryIndex = this.navIndex.findIndex(entry => entry.key === key)
@@ -2917,7 +2916,6 @@ export class CellStore {
       const source = this.sourceById.get(id)
       if (!source) continue
       const target = this.targetById.get(id)
-      if (!this.targetTextOf(id, target).trim()) continue
       const before = validationContribution(this.auditOf(id, previous), target, threshold)
       const after = validationContribution(this.auditOf(id, next), target, threshold)
       if (before.endorsements === after.endorsements && before.validated === after.validated) continue
@@ -2968,9 +2966,7 @@ export class CellStore {
 
     const addProgress = (counts: ProgressCounts, filled: boolean, endorsements: number, validated: boolean): void => {
       counts.totalCount++
-      // A vote on a line with no text validates no text; the server's rows agree.
-      if (!filled) return
-      counts.filledCount++
+      if (filled) counts.filledCount++
       for (let level = 1; level <= progressThreshold; level++) {
         if (endorsements >= level) counts.validationLevels[level - 1]++
       }

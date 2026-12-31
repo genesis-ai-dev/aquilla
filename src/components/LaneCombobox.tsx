@@ -188,6 +188,7 @@ export function LaneCombobox({
               <ComboboxItem
                 key={row.value}
                 value={row}
+                data-value={row.value}
                 data-testid={row.testId !== undefined ? `lane-option-${row.testId}` : undefined}
                 data-active={row.value === value ? "true" : undefined}
                 data-archived={row.archived ? "true" : undefined}

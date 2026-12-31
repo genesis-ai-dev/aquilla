@@ -461,6 +461,18 @@ describe("approved verses, AI text and licences", () => {
       await expect(chapterNotice(token)).rejects.toThrow("scan failed")
       expect(await chapterNotice(token)).toBe(false)
     })
+    // [Pen test] API security (2026-12-31): the catalog needs no account.
+    it("scans the link once for catalog requests sent together, and afresh for the next one", async () => {
+      const token = await publishedToken()
+      const read = () => call(`/${token}/api/available_translations.json`, undefined, undefined, counted)
+      const together = await Promise.all(Array.from({ length: 2 }, read))
+      expect(together.map(response => response.status)).toEqual(Array(2).fill(200))
+      expect(scans).toBe(1)
+      await target("c", "ai_drafted = 1") // moves no revision
+      const { translations } = await (await read()).json() as { translations: Array<{ licenseNotice: string }> }
+      expect(translations[0].licenseNotice).toContain(AI_NOTICE)
+      expect(scans).toBe(2)
+    })
   })
   it("records a listed licence, refuses any other, and reports both choices to the settings page", async () => {
     expect((await create({ license: "my own" })).status).toBe(400)

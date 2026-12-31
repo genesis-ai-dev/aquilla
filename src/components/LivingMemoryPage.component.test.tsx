@@ -7,7 +7,9 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
+import { useState } from "react"
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { expectClickNote } from "@/test-utils/tooltip"
 import { LivingMemoryPage } from "./LivingMemoryPage"
@@ -16,6 +18,7 @@ import type { LivingMemoryEntry } from "@/lib/parsers/types"
 import type { LivingMemoryCell } from "@/hooks/useLivingMemory"
 import { ROLE } from "@/lib/frontier/roles"
 import { INSTRUCTIONS_SAVE_DEBOUNCE_MS } from "@/components/living-memory/instructions-merge"
+import { switcherLaneOptions } from "@/components/lane-options"
 
 // ── Mocks ──────────────────────────────────────────────────────────────────
 
@@ -505,6 +508,111 @@ describe("LivingMemoryPage — examples pane", () => {
     expect(
       screen.getByRole("button", { name: /Recent examples/i }),
     ).toHaveAttribute("aria-expanded", "false")
+  })
+})
+
+// The header's lane switcher is the editor's, over the lanes the editor offers
+// this reader (`switcherLaneOptions`), and it moves the ONE shared lane
+// (AQU-1509) — so Living Memory and the editor never disagree on a language.
+describe("LivingMemoryPage — lane picker", () => {
+  const laneInputs = {
+    lanes: ["", "fr", "de"],
+    laneLabels: { "": "Spanish", fr: "French", de: "German" },
+    defaultLaneLabel: "Target",
+  }
+  const options = (roleLevel: number, scopedLanes: string[] | null = null) =>
+    switcherLaneOptions({ ...laneInputs, roleLevel, scopedLanes })
+
+  it("shows the switcher with two or more lanes, and nothing with one", () => {
+    const { unmount } = renderPage("/project/proj-1/memory", {
+      activeLane: "fr",
+      onActiveLaneChange: vi.fn(),
+      laneOptions: options(ROLE.MAINTAINER),
+    })
+    expect(screen.getByRole("combobox", { name: "Active language lane" })).toHaveTextContent("French")
+    expect(screen.getByText("Also switches the editor.")).toBeInTheDocument()
+    unmount()
+
+    renderPage("/project/proj-1/memory", {
+      activeLane: "",
+      onActiveLaneChange: vi.fn(),
+      laneOptions: switcherLaneOptions({ ...laneInputs, lanes: [""], roleLevel: ROLE.MAINTAINER, scopedLanes: null }),
+    })
+    expect(screen.queryByRole("combobox", { name: "Active language lane" })).not.toBeInTheDocument()
+    expect(screen.queryByText("Also switches the editor.")).not.toBeInTheDocument()
+  })
+
+  it("switches the shared lane, and the Examples corpus is re-read in it", async () => {
+    const user = userEvent.setup()
+    const onActiveLaneChange = vi.fn()
+    const translatedIn: Record<string, string> = { fr: "Au commencement", de: "Im Anfang" }
+    vi.mocked(useLivingMemory).mockImplementation(({ lane }) => ({
+      cells: [makeCell({ translated: translatedIn[lane ?? ""] ?? "" })],
+      isLoading: false,
+      isEmpty: false,
+      isTruncated: false,
+      fileCount: 1,
+    }))
+    function Harness() {
+      const [lane, setLane] = useState("fr")
+      return (
+        <LivingMemoryPage
+          activeLane={lane}
+          onActiveLaneChange={(next) => {
+            onActiveLaneChange(next)
+            setLane(next)
+          }}
+          laneOptions={options(ROLE.MAINTAINER)}
+        />
+      )
+    }
+    render(
+      <MemoryRouter initialEntries={["/project/proj-1/memory/examples"]}>
+        <Routes>
+          <Route path="/project/:id/memory/:section" element={<Harness />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(vi.mocked(useLivingMemory)).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: true, lane: "fr" }))
+
+    await user.click(screen.getByRole("combobox", { name: "Active language lane" }))
+    await user.click(screen.getByRole("option", { name: "German" }))
+
+    expect(onActiveLaneChange).toHaveBeenCalledWith("de")
+    expect(vi.mocked(useLivingMemory)).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: true, lane: "de" }))
+    // The pane shows the new lane's validated text, not the old one's.
+    fireEvent.click(screen.getByRole("button", { name: /Recent examples/i }))
+    expect(screen.getByText("Im Anfang")).toBeVisible()
+    expect(screen.queryByText("Au commencement")).not.toBeInTheDocument()
+    expect(screen.getByRole("combobox", { name: "Active language lane" })).toHaveTextContent("German")
+  })
+
+  it("offers a lane-limited member only their own lanes", async () => {
+    const user = userEvent.setup()
+    renderPage("/project/proj-1/memory", {
+      activeLane: "fr",
+      onActiveLaneChange: vi.fn(),
+      laneOptions: options(ROLE.CONTRIBUTOR, ["fr", "de"]),
+    })
+    await user.click(screen.getByRole("combobox", { name: "Active language lane" }))
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["French", "German"])
+  })
+
+  it("shows no switcher to a member limited to one lane, or to one the editor gives none", () => {
+    const { unmount } = renderPage("/project/proj-1/memory", {
+      activeLane: "fr",
+      onActiveLaneChange: vi.fn(),
+      laneOptions: options(ROLE.CONTRIBUTOR, ["fr"]),
+    })
+    expect(screen.queryByRole("combobox", { name: "Active language lane" })).not.toBeInTheDocument()
+    unmount()
+
+    renderPage("/project/proj-1/memory", {
+      activeLane: "",
+      onActiveLaneChange: vi.fn(),
+      laneOptions: options(ROLE.CONTRIBUTOR),
+    })
+    expect(screen.queryByRole("combobox", { name: "Active language lane" })).not.toBeInTheDocument()
   })
 })
 

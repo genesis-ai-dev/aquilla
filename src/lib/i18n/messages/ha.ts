@@ -8849,6 +8849,7 @@ export const ha: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "Wannan yana buƙatar muƙamin mai ba da gudummawa ko sama.",
   "terminology.livingMemory.projectLeadRequiredTooltip": "Wannan yana buƙatar muƙamin shugaban aiki ko sama.",
   "terminology.livingMemory.loadingCountAria": "Ana loda ƙidaya",
+  "terminology.livingMemory.laneSwitchesEditor": "Yana canza edita ma.",
   "terminology.livingMemory.validatedCount": {"forms":{"one":"an tabbatar {count}","other":"an tabbatar {count}"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "Ku je shafin Kalmomi",
   "terminology.livingMemory.loadErrorPrefix": "An kasa loda cikakkiyar ƙwaƙwalwar aiki: {message}",

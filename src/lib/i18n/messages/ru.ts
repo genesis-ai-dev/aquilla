@@ -8878,6 +8878,7 @@ export const ru: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "Для этого нужна роль соавтора или выше.",
   "terminology.livingMemory.projectLeadRequiredTooltip": "Для этого нужна роль руководителя проекта или выше.",
   "terminology.livingMemory.loadingCountAria": "Загрузка количества",
+  "terminology.livingMemory.laneSwitchesEditor": "Также переключает редактор.",
   "terminology.livingMemory.validatedCount": {"forms":{"one":"{count} подтверждён","few":"{count} подтверждено","many":"{count} подтверждено","other":"{count} подтверждено"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "Перейти на страницу терминологии",
   "terminology.livingMemory.loadErrorPrefix": "Не удалось загрузить память проекта полностью: {message}",

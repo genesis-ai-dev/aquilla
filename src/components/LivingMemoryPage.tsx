@@ -27,6 +27,7 @@ import {
   AlertTriangle,
   BookCheck,
   BookOpen,
+  ChevronDown,
   LibraryBig,
   ShieldCheck,
   Sparkles,
@@ -35,6 +36,11 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { BackLink, NavList, NavRow } from "@/components/ui/nav-list"
 import { LIVING_MEMORY_ICON } from "@/components/LivingMemoryButton"
+import {
+  LaneCombobox,
+  laneSwitcherPillClassName,
+  type LaneComboboxOption,
+} from "@/components/LaneCombobox"
 import { useLivingMemory } from "@/hooks/useLivingMemory"
 import { LivenessDot } from "@/components/LivenessDot"
 import { useProject } from "@/hooks/useProject"
@@ -152,6 +158,12 @@ interface LivingMemoryPageProps {
   /** AQU-1509: the editor's active lane, shared with the Rules section. */
   activeLane?: string
   onActiveLaneChange?: (lane: string) => void
+  /** The lanes the editor's switcher offers this reader, labelled and ordered
+   *  as there (lane-limited members get only their lanes). When given, the
+   *  page's header owns the lane choice: it shows the editor's switcher over
+   *  these lanes once there are two or more, and the Checks pane has no lane
+   *  control of its own (lane-first spec, AQU-2738: one lane control). */
+  laneOptions?: readonly LaneComboboxOption[]
 }
 
 export function LivingMemoryPage({
@@ -160,6 +172,7 @@ export function LivingMemoryPage({
   projectSettings: workspaceProjectSettings,
   activeLane,
   onActiveLaneChange,
+  laneOptions,
 }: LivingMemoryPageProps = {}) {
   const { locale } = useI18n()
   const t = useT()
@@ -314,6 +327,41 @@ export function LivingMemoryPage({
     }
   }
 
+  // The editor's lane switcher, over the same lanes: switching here switches
+  // the editor's lane too (one shared lane, AQU-1509). Nothing to choose below
+  // two lanes, so nothing renders. The note beside it says what a switch moves.
+  const lanePicker =
+    laneOptions && laneOptions.length >= 2 && onActiveLaneChange ? (
+      <div className="flex min-w-0 items-center gap-2">
+        <LaneCombobox
+          options={laneOptions}
+          value={activeLane ?? ""}
+          onValueChange={onActiveLaneChange}
+          searchPlaceholder={t("editor.lane.searchPlaceholder")}
+          searchAriaLabel={t("editor.lane.searchAriaLabel")}
+          emptyText={t("editor.lane.searchEmpty")}
+          align="end"
+          trigger={
+            <button
+              type="button"
+              data-testid="living-memory-lane-switcher"
+              data-active-lane={activeLane ?? ""}
+              aria-label={t("editor.lane.activeAria")}
+              className={laneSwitcherPillClassName}
+            >
+              {/* The editor pill's fallback when the lane is not (yet) listed. */}
+              {laneOptions.find((option) => option.value === (activeLane ?? ""))?.label ||
+                activeLane ||
+                project?.targetLanguage ||
+                t("editor.lane.setTargetLanguage")}
+              <ChevronDown className="h-2.5 w-2.5" />
+            </button>
+          }
+        />
+        <p className="hidden min-w-0 truncate text-xs text-muted-foreground sm:block">{t("terminology.livingMemory.laneSwitchesEditor")}</p>
+      </div>
+    ) : null
+
   const statusAndActions = (
     <>
       {/* AQU-2260: a coloured mark, so its state opens on click, not hover.
@@ -439,6 +487,7 @@ export function LivingMemoryPage({
                 roleLevel={roleLevel}
                 activeLane={activeLane}
                 onActiveLaneChange={onActiveLaneChange}
+                laneChosenAbove={laneOptions !== undefined}
                 style={style}
                 checkData={
                   <>
@@ -452,6 +501,7 @@ export function LivingMemoryPage({
                         settings={settings}
                         canEdit={entriesReady && canEdit}
                         sampleTexts={quoteSampleTexts}
+                        lane={activeLane ?? ""}
                         sessionUsername={session?.username}
                         sessionJwt={session?.jwt}
                         patch={patchSettings}
@@ -506,6 +556,7 @@ export function LivingMemoryPage({
       <header className="flex shrink-0 items-center gap-2 border-b px-4 py-3">
         <LIVING_MEMORY_ICON className="h-5 w-5 text-muted-foreground" aria-hidden />
         <h1 className="text-base font-semibold">{t("terminology.livingMemory.title")}</h1>
+        {lanePicker}
         {statusAndActions}
       </header>
 

@@ -11045,7 +11045,8 @@
     "documentPreview.fonts.installed": "3cc3767e7032c703",
     "documentPreview.fonts.missing": "6be36ca49ee85210",
     "documentPreview.fonts.forbidden": "664c4f8ddf09b517",
-    "documentPreview.fonts.error": "d524fe00819de787"
+    "documentPreview.fonts.error": "d524fe00819de787",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "my": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -21572,7 +21573,8 @@
     "knowledgeBase.indexRunAt": "a25446f477d0e7c4",
     "knowledgeBase.indexSections": "36d88ab1b62cf96a",
     "workspace.analysis.band.mt": "ddda8d06cda740f6",
-    "workspace.analysis.band.new": "18fdd549b2ed367a"
+    "workspace.analysis.band.new": "18fdd549b2ed367a",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "ms": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -32697,7 +32699,8 @@
     "workspace.offline.conflictOpenHistory": "d5e6f0ff5a12d636",
     "editor.milestone.percentTextValidated": "6f6858ea85213299",
     "workspace.statusBar.textUnvalidatedBadge": "12e4839b5eeff865",
-    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4"
+    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "ar": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -43914,7 +43917,8 @@
     "workspace.offline.conflictToastCellsUnnamed": "685e0d862279eea8",
     "workspace.offline.conflictYourVersion": "f06cf159ad184289",
     "workspace.offline.conflictOpenHistory": "d5e6f0ff5a12d636",
-    "editor.milestone.percentTextValidated": "6f6858ea85213299"
+    "editor.milestone.percentTextValidated": "6f6858ea85213299",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "zh-Hans": {
     "common.save": "1509f561f2416598",
@@ -56201,7 +56205,8 @@
     "workspace.offline.conflictOpenHistory": "d5e6f0ff5a12d636",
     "editor.milestone.percentTextValidated": "6f6858ea85213299",
     "workspace.statusBar.textUnvalidatedBadge": "12e4839b5eeff865",
-    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4"
+    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "zh-Hant": {
     "common.save": "1509f561f2416598",
@@ -68488,7 +68493,8 @@
     "workspace.offline.conflictOpenHistory": "d5e6f0ff5a12d636",
     "editor.milestone.percentTextValidated": "6f6858ea85213299",
     "workspace.statusBar.textUnvalidatedBadge": "12e4839b5eeff865",
-    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4"
+    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "id": {
     "common.save": "1509f561f2416598",
@@ -80655,7 +80661,8 @@
     "workspace.offline.conflictOpenHistory": "d5e6f0ff5a12d636",
     "editor.milestone.percentTextValidated": "6f6858ea85213299",
     "workspace.statusBar.textUnvalidatedBadge": "12e4839b5eeff865",
-    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4"
+    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "ru": {
     "common.save": "1509f561f2416598",
@@ -92915,7 +92922,8 @@
     "workspace.offline.conflictToastCellsUnnamed": "685e0d862279eea8",
     "workspace.offline.conflictYourVersion": "f06cf159ad184289",
     "workspace.offline.conflictOpenHistory": "d5e6f0ff5a12d636",
-    "editor.milestone.percentTextValidated": "6f6858ea85213299"
+    "editor.milestone.percentTextValidated": "6f6858ea85213299",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "fr": {
     "common.save": "1509f561f2416598",
@@ -105035,7 +105043,8 @@
     "workspace.offline.conflictOpenHistory": "d5e6f0ff5a12d636",
     "editor.milestone.percentTextValidated": "6f6858ea85213299",
     "workspace.statusBar.textUnvalidatedBadge": "12e4839b5eeff865",
-    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4"
+    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "es": {
     "common.save": "1509f561f2416598",
@@ -117216,7 +117225,8 @@
     "org.orgHome.overdueProjects": "f7d7a283677e9717",
     "importExport.dialog.untranslatedNote": "bf7c33499e1319ee",
     "workspace.fileNotFound": "91470d55ea05defc",
-    "transcribe.emptyRecordingsInMedia": "34219cc66a0343f0"
+    "transcribe.emptyRecordingsInMedia": "34219cc66a0343f0",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "pt": {
     "common.save": "1509f561f2416598",
@@ -129389,7 +129399,8 @@
     "workspace.offline.conflictOpenHistory": "d5e6f0ff5a12d636",
     "editor.milestone.percentTextValidated": "6f6858ea85213299",
     "workspace.statusBar.textUnvalidatedBadge": "12e4839b5eeff865",
-    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4"
+    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "sw": {
     "common.save": "1509f561f2416598",
@@ -141625,7 +141636,8 @@
     "workspace.offline.conflictOpenHistory": "d5e6f0ff5a12d636",
     "editor.milestone.percentTextValidated": "6f6858ea85213299",
     "workspace.statusBar.textUnvalidatedBadge": "12e4839b5eeff865",
-    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4"
+    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "hi": {
     "common.save": "1509f561f2416598",
@@ -153882,7 +153894,8 @@
     "workspace.offline.conflictOpenHistory": "d5e6f0ff5a12d636",
     "editor.milestone.percentTextValidated": "6f6858ea85213299",
     "workspace.statusBar.textUnvalidatedBadge": "12e4839b5eeff865",
-    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4"
+    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "ha": {
     "common.save": "1509f561f2416598",
@@ -166140,7 +166153,8 @@
     "workspace.offline.conflictOpenHistory": "d5e6f0ff5a12d636",
     "editor.milestone.percentTextValidated": "6f6858ea85213299",
     "workspace.statusBar.textUnvalidatedBadge": "12e4839b5eeff865",
-    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4"
+    "workspace.statusBar.textValidatedBadge": "386a73f18d148de4",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "ur": {
     "common.save": "1509f561f2416598",
@@ -178406,7 +178420,8 @@
     "settings.providerKeys.geminiPlaceholder": "060c6267c87e0dd5",
     "settings.providerKeys.setByAdminPlaceholder": "6fa6a9b95d89d058",
     "settings.providerKeys.notSetPlaceholder": "34292f4267fcc405",
-    "settings.personalProvider.saveOverride": "4878b1634dbdcb62"
+    "settings.personalProvider.saveOverride": "4878b1634dbdcb62",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "bn": {
     "common.save": "1509f561f2416598",
@@ -190683,7 +190698,8 @@
     "editor.milestone.percentTextValidated": "6f6858ea85213299",
     "workspace.offline.conflictToastCells": "bcc845f4d4363b70",
     "workspace.offline.conflictToastCellsMore": "708b81f81d987b02",
-    "workspace.offline.conflictToastCellsUnnamed": "685e0d862279eea8"
+    "workspace.offline.conflictToastCellsUnnamed": "685e0d862279eea8",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "am": {
     "common.save": "1509f561f2416598",
@@ -202876,7 +202892,8 @@
     "editor.health.hintUnusualCombinations": "20a68a7f8dc4105c",
     "editor.health.hintSentenceStructure": "52e1ed81e8910785",
     "editor.health.hintPhrasingFlow": "1c71d07872511f7a",
-    "editor.health.hintWordPairing": "92995d817c9b6701"
+    "editor.health.hintWordPairing": "92995d817c9b6701",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   },
   "pa": {
     "common.save": "1509f561f2416598",
@@ -214132,6 +214149,7 @@
     "parallels.similar": "ee8e849036ccbc96",
     "parallels.validated": "eb23fb4ea0f71a64",
     "parallels.notValidated": "7c74a8d0f616145d",
-    "parallels.notTranslated": "7552994887bda15d"
+    "parallels.notTranslated": "7552994887bda15d",
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
   }
 }

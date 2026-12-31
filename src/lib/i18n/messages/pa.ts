@@ -8080,6 +8080,7 @@ export const pa: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "ਇਸ ਲਈ ਯੋਗਦਾਨੀ ਭੂਮਿਕਾ ਜਾਂ ਉੱਪਰ ਚਾਹੀਦੀ ਹੈ।",
   "terminology.livingMemory.projectLeadRequiredTooltip": "ਇਸ ਲਈ ਪ੍ਰੋਜੈਕਟ ਲੀਡ ਭੂਮਿਕਾ ਜਾਂ ਉੱਪਰ ਚਾਹੀਦੀ ਹੈ।",
   "terminology.livingMemory.loadingCountAria": "ਗਿਣਤੀ ਲੋਡ ਹੋ ਰਹੀ ਹੈ",
+  "terminology.livingMemory.laneSwitchesEditor": "ਐਡੀਟਰ ਵਿੱਚ ਵੀ ਬਦਲਦੀ ਹੈ।",
   "terminology.livingMemory.validatedCount": {"forms":{"one":"{count} ਤਸਦੀਕਸ਼ੁਦਾ","other":"{count} ਤਸਦੀਕਸ਼ੁਦਾ"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "ਸ਼ਬਦਾਵਲੀ ਪੰਨੇ ਉੱਤੇ ਜਾਓ",
   "terminology.livingMemory.loadErrorPrefix": "ਪੂਰੀ ਪ੍ਰੋਜੈਕਟ ਯਾਦ ਲੋਡ ਨਹੀਂ ਹੋ ਸਕੀ: {message}",

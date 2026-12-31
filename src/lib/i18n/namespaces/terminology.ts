@@ -144,6 +144,7 @@ export const terminology = defineNamespace({
     "terminology.livingMemory.projectLeadRequiredTooltip":
       "This requires the Project Lead role or above.",
     "terminology.livingMemory.loadingCountAria": "Loading count",
+    "terminology.livingMemory.laneSwitchesEditor": "Also switches the editor.",
     "terminology.livingMemory.validatedCount": plural({
       one: "{count} validated",
       other: "{count} validated",
@@ -733,6 +734,11 @@ export const terminology = defineNamespace({
       },
       "terminology.livingMemory.loadingCountAria": {
         description: "Accessible label on the skeleton shown while the validated-cell count loads.",
+      },
+      "terminology.livingMemory.laneSwitchesEditor": {
+        description:
+          "Small note under the language-lane switcher in the Living Memory header: choosing a " +
+          "language lane there also changes the lane the translation editor shows.",
       },
       "terminology.livingMemory.validatedCount": {
         description:

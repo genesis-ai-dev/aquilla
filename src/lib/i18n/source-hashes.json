@@ -117284,7 +117284,9 @@
     "importExport.dialog.untranslatedNote": "bf7c33499e1319ee",
     "workspace.fileNotFound": "91470d55ea05defc",
     "transcribe.emptyRecordingsInMedia": "34219cc66a0343f0",
-    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a",
+    "onboarding.systemPromptNudge.action": "bf674653662b9919",
+    "importExport.columnMapping.tableStartLabel": "55195a8952fc1964"
   },
   "pt": {
     "common.save": "1509f561f2416598",
@@ -129465,7 +129467,9 @@
     "org.orgHome.overdueProjects": "f7d7a283677e9717",
     "importExport.dialog.untranslatedNote": "bf7c33499e1319ee",
     "workspace.fileNotFound": "91470d55ea05defc",
-    "transcribe.emptyRecordingsInMedia": "34219cc66a0343f0"
+    "transcribe.emptyRecordingsInMedia": "34219cc66a0343f0",
+    "onboarding.systemPromptNudge.action": "bf674653662b9919",
+    "importExport.columnMapping.tableStartLabel": "55195a8952fc1964"
   },
   "sw": {
     "common.save": "1509f561f2416598",

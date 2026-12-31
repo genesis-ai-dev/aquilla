@@ -318,6 +318,36 @@ From `scripts/perf/surfaces-probe.ts` (4× throttle, 2 files / 400 cells unless 
     table's stores after it, one commit late, which is item 2's remaining design (derive
     them in the cell store), not a change to the row.
 
+46. **A cell in flight is drawn as not validated, whatever its validators say, so a commit
+    flips the file's validated count, the health map and the row's ribbon twice.**
+    `applyContentOverlays` in `src/hooks/useActiveCellStore.ts` sets
+    `cell.status = deriveStatus(value, false)` for as long as the cell has an optimistic edit or
+    a pending outbox commit. The self-validation queued with the commit is in the audit overlay
+    from the enqueue on, and the row's pill shows it (`TargetValidationControl` keeps
+    `activeValidators: ["dev"]` throughout), but everything built from `status` does not until
+    the outbox drains. *Traced 2026-12-31* (props that changed, per commit of `plain.commit`):
+    the workspace render after the optimistic write hands `FileRow` and `StatusBar`
+    `validated: 5 → 4` and `EditorTable` a `healthMap` of 4 entries for 5; the drain's render
+    hands them back `4 → 5` and 5 for 4, and the row's ribbon point goes `validated` →
+    `automatic` → `validated` (the ribbon half of item 45's two `RowWithUiState` commits). For about 0.5 s the footer reads
+    "4 validated" beside a row whose pill says validated. *Experiment, not kept:* deriving the
+    in-flight status from the validators the cell view already carries
+    (`activeValidators.length >= requiredValidations`): `commit.componentRenders` `plain`
+    1,209 → 1,040, `glossary` 1,400 → 1,191 (1,038 → 869 and 1,261 → 1,021 at 1×);
+    `editTab.componentRendersPerEdit` 1,657 → 1,341 and 1,903 → 1,539; `commit.rowRenders`
+    8 → 7, both. The drain's commit is 264 → 194 components, the write's 176 → 139, and the
+    second `RowWithUiState` commit is an `EditorTable` wake-up of 32. `plain.commit.reactCommits`
+    read 15 → 17 (two commits of 0 and 1 components; `glossary` 16 → 16), one run each side.
+    Not shipped because it changes what is shown, which is a person's call: with the
+    experiment's rule an edit that will NOT validate itself (self-validation off, an exact-match
+    Insert) keeps the previous edit's validated look for the 130 ms between the optimistic write
+    and the enqueue, where today it drops at once. The version with no such window has the
+    editor say, with the optimistic edit, whether the commit validates itself
+    (`shouldAutoValidateHumanEdit` is already computed synchronously in `handleEditorCommit`,
+    `src/components/EditorTable.tsx`), and the pending overlay count a validation only when the
+    audit entry's `lastEditEventId` is the pending commit's. Decide which, then it is one
+    change in the store plus `onOptimisticEdit`'s payload.
+
 ## Needs a person, not the routine
 
 - **Batch drafting dies with the tab.** It is now honest and resumable, but a closed laptop stops

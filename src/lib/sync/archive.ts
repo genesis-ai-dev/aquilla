@@ -47,6 +47,8 @@ export interface ProjectStateResponse {
   languageEditMinRole?: number | null
   archivedAt: string | null
   archivedBy: { id: number; username: string } | null
+  /** When the project was created, ISO 8601 (absent on older servers). */
+  createdAt?: string | null
   /** Active/inactive lifecycle (migration 0033). Absent = active (compat). */
   isActive?: boolean
   /**

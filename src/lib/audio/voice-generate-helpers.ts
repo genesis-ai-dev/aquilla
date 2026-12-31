@@ -4,6 +4,7 @@
 // and "Generate all" flows so every cell synthesizes identically.
 
 import { generateAndAttachCellVoice } from "./generate-voice"
+import { LineGoneError, type FollowedLine, type LineTakes } from "./live-line"
 import { bornTakePlace } from "./new-take-place"
 import { laneVoiceSettings, withVoiceAvailable } from "./lane-voice-view"
 import { resolveCastVoice } from "./voices"
@@ -12,6 +13,7 @@ import { laneLanguageForTag, sourceLaneLanguage } from "@/lib/lanes/lane-languag
 import { setTtsStatus, ttsStatusKey, synthesizeForCell } from "./tts"
 import { SIGN_IN_TO_GENERATE_VOICE } from "./tts-engine-error"
 import { AiModelConsentDeniedError } from "./ai-consent"
+import { isStopped } from "./elevenlabs/pacing"
 import type { CellData } from "@/hooks/useCells"
 import type { LineDelivery, ProjectRecord } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
@@ -62,6 +64,11 @@ export interface GenerateCellVoiceArgs {
   surface?: TelemetrySurface
   /** Decision 11: see `GenerateAndAttachArgs.history`. */
   history?: { selectedBefore: string | null }
+  /** AQU-2924: a run's Stop, for a line waiting to try again. */
+  signal?: AbortSignal
+  /** AQU-2924: see `GenerateAndAttachArgs`. */
+  line?: FollowedLine
+  labelFor?: (takes: LineTakes | undefined) => string
 }
 
 /**
@@ -156,11 +163,16 @@ export async function generateCellVoice(args: GenerateCellVoiceArgs): Promise<bo
       ...(args.history ? { history: args.history } : {}),
       // AQU-2491 (review, Nov 9): its own place, the line's start.
       place: bornTakePlace(cell),
+      ...(args.signal ? { signal: args.signal } : {}),
+      ...(args.line ? { line: args.line } : {}),
+      ...(args.labelFor ? { labelFor: args.labelFor } : {}),
     })
     setTtsStatus(statusKey, { kind: "idle" })
     return true
   } catch (e) {
-    if (e instanceof AiModelConsentDeniedError) {
+    // Stopped while waiting to try again: like a declined download, a choice.
+    // And a line deleted meanwhile has nothing wrong with it.
+    if (e instanceof AiModelConsentDeniedError || e instanceof LineGoneError || isStopped(e, args.signal)) {
       setTtsStatus(statusKey, { kind: "idle" })
       return false
     }

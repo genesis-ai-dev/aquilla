@@ -301,7 +301,7 @@ export interface ColumnMapping {
 }
 
 /**
- * Apply a ColumnMapping to a sheet's rows (skipping the header row if present)
+ * Apply a ColumnMapping to a sheet's rows (skipping any title and header rows)
  * and produce TranslatableString-compatible objects.
  */
 import type { TranslatableString } from "./types"
@@ -315,7 +315,7 @@ export interface MappedRow {
   /** Canonical ref / cell label (e.g. "GEN 1:1") */
   ref: string
   type?: string
-  /** One-based row in the source sheet (including its header, when present). */
+  /** One-based row in the source sheet (counting any title and header rows). */
   sourceRow?: number
   castName: string | undefined
   start: number | undefined
@@ -346,16 +346,66 @@ export function parseTimestamp(s: string): number | undefined {
   return undefined
 }
 
+/** Column names the mapping screen recognises, lower-cased, per field. */
+export const COLUMN_NAMES = {
+  source: ["source", "src", "original", "source_text", "sourcetext", "en", "english"],
+  target: ["target", "tgt", "translation", "translated", "target_text", "targettext"],
+  label: ["ref", "reference", "id", "label", "cell", "verse", "canonical_ref", "key"],
+  type: ["type", "kind", "cell_type", "unit_type", "record_type"],
+  cast: ["cast", "character", "speaker", "cast_name", "character_name"],
+  start: ["start", "start_time", "timein", "time_in", "startms"],
+  end: ["end", "end_time", "timeout", "time_out", "endms"],
+}
+
+/** How far down a sheet its table may start: a title, a date, a blank line. */
+export const TABLE_START_ROWS = 10
+
 /**
- * Apply mapping to rows (header row is rows[0] if mapping was derived from it;
- * callers pass `hasHeader` to skip it).
+ * Guess the row a sheet's table starts at (0 = the first), for a sheet with a
+ * title above its column names. Rows above the guess are not imported, so it
+ * moves off the first row only on good evidence; the mapping screen lets a
+ * person change it. In order:
+ *  - the first row, when it names one of several columns;
+ *  - the first row holding two names we know, under emptier rows;
+ *  - the first row, when it is a column name by itself;
+ *  - the first row with several cells filled, when most rows after it have too.
+ */
+export function guessTableStart(rows: string[][]): number {
+  const known = new Set(Object.values(COLUMN_NAMES).flat())
+  const filled = (row: string[]) => row.filter((cell) => cell.trim() !== "").length
+  const namesIn = (row: string[]) => row.filter((cell) => known.has(cell.trim().toLowerCase())).length
+  const mostRowsAfter = (index: number, hasColumns: (row: string[]) => boolean) => {
+    const after = rows.slice(index + 1).filter((row) => filled(row) > 0)
+    return after.filter(hasColumns).length * 2 > after.length
+  }
+  const top = rows.slice(0, TABLE_START_ROWS)
+  if (top.length === 0) return 0
+  const firstIsName = namesIn(top[0]) > 0
+  if (firstIsName && filled(top[0]) > 1) return 0
+
+  const named = top.findIndex((row) => namesIn(row) >= 2)
+  if (
+    named > 0 &&
+    top.slice(0, named).every((row) => filled(row) < filled(top[named])) &&
+    // By width, not filled cells: nobody may have translated a line yet.
+    (!firstIsName || mostRowsAfter(named, (row) => row.length > 1))
+  ) return named
+  if (firstIsName) return 0
+
+  const several = top.findIndex((row) => filled(row) > 1)
+  return several > 0 && mostRowsAfter(several, (row) => filled(row) > 1) ? several : 0
+}
+
+/**
+ * Apply mapping to rows. The first `dataStart` rows are not data (a title, the
+ * column names) and are skipped.
  */
 export function applyColumnMapping(
   rows: string[][],
   mapping: ColumnMapping,
-  hasHeader: boolean,
+  dataStart: number,
 ): MappedRow[] {
-  const dataRows = hasHeader ? rows.slice(1) : rows
+  const dataRows = rows.slice(dataStart)
   const results: MappedRow[] = []
 
   for (const [rowIndex, row] of dataRows.entries()) {
@@ -377,7 +427,7 @@ export function applyColumnMapping(
       translated,
       ref,
       type,
-      sourceRow: rowIndex + (hasHeader ? 2 : 1),
+      sourceRow: rowIndex + dataStart + 1,
       castName,
       start,
       end,

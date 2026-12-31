@@ -19,6 +19,8 @@ vi.mock("@/lib/audio/audio-attachments-bus", () => ({
   notifyAudioAttachmentsChanged: vi.fn(),
   injectOptimisticAudioAttachment: (...args: unknown[]) => injectOptimistic(...args),
   injectOptimisticAudioDeselect: (...args: unknown[]) => injectDeselect(...args),
+  subscribeOptimisticAudioAttachment: () => () => {},
+  shadowInLane: () => true,
 }))
 const emitSelect = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => "evt-select"))
 const emitDeselect = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => "evt-deselect"))
@@ -28,6 +30,7 @@ vi.mock("@/lib/sync/events-emit", async (importOriginal) => ({
   emitCellAudioDeselect: (...args: unknown[]) => emitDeselect(...args),
 }))
 
+import { followLine } from "@/lib/audio/live-line"
 import { regenerateVoiceTake } from "./regenerate-voice"
 
 const project = { id: "p1", name: "P", ttsSettings: {} } as unknown as ProjectRecord
@@ -103,5 +106,56 @@ describe("regenerateVoiceTake — the new voice becomes the sounding take", () =
     const entry = entryWith({ "audio-c1-200-take.webm": att("audio-c1-200-take.webm") }, "audio-c1-200-take.webm")
     await expect(regenerate(entry)).resolves.toBe(false)
     expect(emitDeselect).not.toHaveBeenCalled()
+  })
+
+  // AQU-2924: a Make speech run follows its lines from its start.
+  const A = "audio-c1-200-take.webm"
+  const B = "audio-c1-300-take.webm"
+  const lineOf = (entry: CellAudioEntry) => ({ ...cell, ...entry }) as unknown as CellData
+  const before = entryWith({ [A]: att(A) }, A)
+  const mine = entryWith({ [A]: att(A), [B]: att(B, { label: "Take 2" }) }, B)
+
+  it("leaves a recording made earlier in the run playing, before the line's turn came", async () => {
+    let now = before
+    const line = followLine(lineOf(before), { read: () => ({ cell: lineOf(now), text: "bonjour" }) })
+    now = mine
+    // The run's own copy of the line's takes is still the one from its start.
+    await expect(regenerateVoiceTake({
+      project, cell, entry: before, session, username: "sam", surface: "timeline", targetSlot: "recording", line,
+    })).resolves.toBe(true)
+    const [args] = generateCellVoice.mock.calls[0] as unknown as [{ labelFor?: (takes: unknown) => string }]
+    expect(args.labelFor?.(lineOf(mine))).toBe("Take 3")
+    expect(emitDeselect).not.toHaveBeenCalled()
+    expect(emitSelect).not.toHaveBeenCalled()
+  })
+
+  it("leaves a recording made after the voice landed playing", async () => {
+    let now = before
+    const line = followLine(lineOf(before), { read: () => ({ cell: lineOf(now), text: "bonjour" }) })
+    generateCellVoice.mockImplementationOnce(async () => { now = mine; return true })
+    await regenerateVoiceTake({
+      project, cell, entry: before, session, username: "sam", surface: "timeline", targetSlot: "recording", line,
+    })
+    expect(emitDeselect).not.toHaveBeenCalled()
+  })
+
+  it("still gives way to the new voice when nobody touched the line", async () => {
+    const line = followLine(lineOf(before), { read: () => ({ cell: lineOf(before), text: "bonjour" }) })
+    await regenerateVoiceTake({
+      project, cell, entry: before, session, username: "sam", surface: "timeline", targetSlot: "recording", line,
+    })
+    expect(emitDeselect).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes over from a take another run put there since", async () => {
+    const made = entryWith({ [A]: att(A), "vc-0-audio-c1-5.wav": att("vc-0-audio-c1-5.wav") }, "vc-0-audio-c1-5.wav")
+    const theirs = followLine(lineOf(before))
+    const line = followLine(lineOf(before), { read: () => ({ cell: lineOf(made), text: "bonjour" }) })
+    // An older request, landing now.
+    theirs.made("vc-0-audio-c1-5.wav")
+    await regenerateVoiceTake({
+      project, cell, entry: before, session, username: "sam", surface: "timeline", targetSlot: "recording", line,
+    })
+    expect(emitDeselect).toHaveBeenCalledTimes(1)
   })
 })

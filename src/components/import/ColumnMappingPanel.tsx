@@ -32,14 +32,22 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { useT } from "@/lib/i18n/I18nProvider"
-import type { ColumnMapping, SpreadsheetSheet } from "@/lib/parsers/spreadsheet"
+import { formatNumber } from "@/lib/i18n/format"
+import { useI18n, useT } from "@/lib/i18n/I18nProvider"
+import {
+  COLUMN_NAMES,
+  TABLE_START_ROWS,
+  guessTableStart,
+  type ColumnMapping,
+  type SpreadsheetSheet,
+} from "@/lib/parsers/spreadsheet"
 
 export interface ColumnMappingPanelProps {
   /** The sheet whose header + first few rows are shown to help the user map. */
   sheet: SpreadsheetSheet
-  /** Called when the user confirms the mapping. */
-  onConfirm: (mapping: ColumnMapping, hasHeader: boolean) => void
+  /** Called when the user confirms the mapping. The data starts at
+   *  `sheet.rows[dataStart]`, below any title and column names. */
+  onConfirm: (mapping: ColumnMapping, dataStart: number) => void
   /** Called when the user cancels — return to file selection. */
   onCancel: () => void
   /**
@@ -60,6 +68,44 @@ export interface ColumnMappingPanelProps {
 }
 
 const PREVIEW_ROWS = 5
+
+/** One labelled dropdown row. */
+function OptionSelect({
+  label,
+  items,
+  value,
+  onChange,
+  required,
+}: {
+  label: string
+  items: { value: string; label: string }[]
+  value: string
+  onChange: (v: string) => void
+  required?: boolean
+}) {
+  return (
+    <div className="flex items-center gap-3">
+      <span className="w-40 shrink-0 text-xs font-medium text-foreground/80">
+        {label}
+        {required && <span className="ms-0.5 text-destructive">*</span>}
+      </span>
+      <Select items={items} value={value} onValueChange={(v) => onChange(v ?? "")}>
+        <SelectTrigger size="sm" className="text-xs" aria-label={label}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {items.map((it) => (
+              <SelectItem key={it.value} value={it.value}>
+                {it.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
 
 /** One column selector row. */
 function ColSelect({
@@ -85,48 +131,43 @@ function ColSelect({
     })),
   ]
   return (
-    <div className="flex items-center gap-3">
-      <span className="w-40 shrink-0 text-xs font-medium text-foreground/80">
-        {label}
-        {required && <span className="ms-0.5 text-destructive">*</span>}
-      </span>
-      <Select
-        items={items}
-        value={value === null ? "" : String(value)}
-        onValueChange={(v) => onChange(v === "" || v == null ? null : parseInt(v, 10))}
-      >
-        <SelectTrigger size="sm" className="text-xs">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {items.map((it) => (
-              <SelectItem key={it.value} value={it.value}>
-                {it.label}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    </div>
+    <OptionSelect
+      label={label}
+      items={items}
+      value={value === null ? "" : String(value)}
+      onChange={(v) => onChange(v === "" ? null : parseInt(v, 10))}
+      required={required}
+    />
   )
 }
 
 export function ColumnMappingPanel({ sheet, onConfirm, onCancel, mode = "create", error = null }: ColumnMappingPanelProps) {
-  const t = useT()
+  const { t, locale } = useI18n()
   const targetMode = mode === "target"
-  const rows = sheet.rows
+  // A sheet can open with a title, so the table's first row is not always the
+  // sheet's: guessed here, and the person's to change.
+  const [tableStart, setTableStart] = useState(() => guessTableStart(sheet.rows))
+  const startChoices = sheet.rows
+    .slice(0, TABLE_START_ROWS)
+    .flatMap((row, i) => (i === tableStart || row.some((cell) => cell.trim() !== "") ? [i] : []))
+  const rows = sheet.rows.slice(tableStart)
   const firstRow = rows[0] ?? []
   const [hasHeader, setHasHeader] = useState(true)
   const columnFallback = (index: number) =>
     t("importExport.columnMapping.columnFallbackName", { index: index + 1 })
-  const headers: string[] = hasHeader
-    ? firstRow.map((h, i) => h || columnFallback(i))
-    : firstRow.map((_, i) => columnFallback(i))
+  // As many columns as the widest row fills: a short first row must not hide
+  // the columns below it.
+  const columnCount = rows.reduce(
+    (widest, row) => Math.max(widest, row.findLastIndex((cell) => cell.trim() !== "") + 1),
+    firstRow.length,
+  )
+  const headers = Array.from(
+    { length: columnCount },
+    (_, i) => (hasHeader && firstRow[i]) || columnFallback(i),
+  )
 
   // Auto-detect common header names
   function autoDetect(names: string[]): number | null {
-    if (!hasHeader) return null
     const lc = firstRow.map((h) => h.trim().toLowerCase())
     for (const name of names) {
       const idx = lc.indexOf(name)
@@ -135,28 +176,30 @@ export function ColumnMappingPanel({ sheet, onConfirm, onCancel, mode = "create"
     return null
   }
 
-  const [mapping, setMapping] = useState<ColumnMapping>(() => {
-    const detectedSource = autoDetect(["source", "src", "original", "source_text", "sourcetext", "en", "english"])
-    const detectedTarget = autoDetect(["target", "tgt", "translation", "translated", "target_text", "targettext"])
-    return {
-      // In target mode a source column is optional and steers the pairing
-      // (AQU-1375), so only a column headed as source is assumed — column 1
-      // of a ref/target sheet holds refs, and pairing by them would flag every row.
-      sourceCol: detectedSource ?? (!targetMode && firstRow.length >= 1 ? 0 : null),
-      // Only assume a generic two-column source/target sheet when no semantic
-      // source header was found. A ref/source/type sheet must not silently copy
-      // its source text into the target lane.
-      targetCol: detectedTarget ?? (detectedSource === null && firstRow.length >= 2 ? 1 : null),
-      labelCol: autoDetect(["ref", "reference", "id", "label", "cell", "verse", "canonical_ref", "key"]),
-      typeCol: autoDetect(["type", "kind", "cell_type", "unit_type", "record_type"]),
-      castCol: autoDetect(["cast", "character", "speaker", "cast_name", "character_name"]),
-      startCol: autoDetect(["start", "start_time", "timein", "time_in", "startms"]),
-      endCol: autoDetect(["end", "end_time", "timeout", "time_out", "endms"]),
-    }
-  })
+  const detectedSource = autoDetect(COLUMN_NAMES.source)
+  const detectedTarget = autoDetect(COLUMN_NAMES.target)
+  // What the person picked stays picked when they move the table's first row;
+  // only the guesses are made again.
+  const [picked, setPicked] = useState<Partial<ColumnMapping>>({})
+  const mapping: ColumnMapping = {
+    // In target mode a source column is optional and steers the pairing
+    // (AQU-1375), so only a column headed as source is assumed — column 1
+    // of a ref/target sheet holds refs, and pairing by them would flag every row.
+    sourceCol: detectedSource ?? (!targetMode && firstRow.length >= 1 ? 0 : null),
+    // Only assume a generic two-column source/target sheet when no semantic
+    // source header was found. A ref/source/type sheet must not silently copy
+    // its source text into the target lane.
+    targetCol: detectedTarget ?? (detectedSource === null && firstRow.length >= 2 ? 1 : null),
+    labelCol: autoDetect(COLUMN_NAMES.label),
+    typeCol: autoDetect(COLUMN_NAMES.type),
+    castCol: autoDetect(COLUMN_NAMES.cast),
+    startCol: autoDetect(COLUMN_NAMES.start),
+    endCol: autoDetect(COLUMN_NAMES.end),
+    ...picked,
+  }
 
   function set(field: keyof ColumnMapping, v: number | null) {
-    setMapping((m) => ({ ...m, [field]: v }))
+    setPicked((p) => ({ ...p, [field]: v }))
   }
 
   const previewRows = (hasHeader ? rows.slice(1) : rows).slice(0, PREVIEW_ROWS)
@@ -173,6 +216,19 @@ export function ColumnMappingPanel({ sheet, onConfirm, onCancel, mode = "create"
             : t("importExport.columnMapping.createModeHint")}
         </p>
       </div>
+
+      {/* Where the table starts, when there is more than one row it could be */}
+      {startChoices.length > 1 && (
+        <OptionSelect
+          label={t("importExport.columnMapping.tableStartLabel")}
+          items={startChoices.map((i) => ({
+            value: String(i),
+            label: t("importExport.review.rowNumber", { number: formatNumber(i + 1, locale) }),
+          }))}
+          value={String(tableStart)}
+          onChange={(v) => setTableStart(parseInt(v, 10))}
+        />
+      )}
 
       {/* Header toggle */}
       <label className="flex items-center gap-2 text-xs">
@@ -283,7 +339,7 @@ export function ColumnMappingPanel({ sheet, onConfirm, onCancel, mode = "create"
         </Button>
         <Button
           disabled={!canConfirm}
-          onClick={() => onConfirm(mapping, hasHeader)}
+          onClick={() => onConfirm(mapping, tableStart + (hasHeader ? 1 : 0))}
         >
           {t("importExport.columnMapping.mapColumns")}
         </Button>

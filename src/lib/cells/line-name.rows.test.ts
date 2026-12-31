@@ -51,7 +51,7 @@ const doc = (): TestLine[] => importedLines([
 describe("a line's name carries the number its row shows", () => {
   it("a spreadsheet with a header row: the sheet's own row numbers", () => {
     const sheet = [["Source", "Target"], ["Hello", ""], ["", ""], ["World", ""], ["Again", ""]]
-    const mapped = applyColumnMapping(sheet, { sourceCol: 0, targetCol: 1, labelCol: null, startCol: null, endCol: null, castCol: null } as never, true)
+    const mapped = applyColumnMapping(sheet, { sourceCol: 0, targetCol: 1, labelCol: null, startCol: null, endCol: null, castCol: null } as never, 1)
     const lines = importedLines(mappedRowsToStrings(mapped), "csv")
     const { card, table } = both(lines)
     const ids = lines.map((l) => l.id)

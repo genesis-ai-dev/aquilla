@@ -346,6 +346,10 @@ export interface UseProjectSettings {
   updatedAt: string | null
   /** True after the first GET resolves (success OR network failure). */
   hasFetched: boolean
+  /** The project the last server answer was for (null before one). After a move
+   *  to another project, `hasFetched` and the values are still the previous
+   *  project's until this changes. */
+  fetchedProjectId: string | null
   /**
    * AQU-1083: the org default this project inherits when it has no
    * `countStructuralCells` of its own. Null when the project has no org, or
@@ -700,6 +704,7 @@ export function useProjectSettings(
   const [server, setServer] = useState<ProjectSettingsResponse | null>(null)
   const [local, setLocal] = useState<ProjectWideSettings>({})
   const [hasFetched, setHasFetched] = useState(false)
+  const [fetchedProjectId, setFetchedProjectId] = useState<string | null>(null)
   const [conflict, setConflict] = useState(false)
   // Writes that have been asked for and not yet answered, oldest first. They
   // are laid over whatever was last read, so a change shows the moment it is
@@ -876,6 +881,7 @@ export function useProjectSettings(
       writeServerConfirmed(got)
       appliedReadKeyRef.current = readKey
       setHasFetched(true)
+      setFetchedProjectId(projectId)
       const withinMs = got ? claimHydrationReport(projectId) : null
       if (got && withinMs !== null) {
         analyticsAtStart.capture("project settings hydrated", {
@@ -1414,6 +1420,7 @@ export function useProjectSettings(
     updatedBy: server?.updatedBy ?? null,
     updatedAt: server?.updatedAt ?? null,
     hasFetched,
+    fetchedProjectId,
     orgCountStructuralCells,
     orgValidationCount,
     orgValidationCountAudio,

@@ -28,12 +28,10 @@ import { countWords, wordsToCredits, WORDS_PER_CREDIT_DEFAULT } from "@/lib/bill
 import { countWordsForDisplay } from "@/lib/analysis/wordcount"
 import { categorizeAiError, type ErrorCategory } from "./ai-error"
 import { getTtsStatus, ttsStatusKey } from "./tts"
+import { followLines, type OpenLines } from "./live-line"
 import { generateCellVoice } from "./voice-generate-helpers"
-import {
-  isBatchSynthCancelled,
-  resetBatchSynthCancel,
-  runBatchJobs,
-} from "./batch-audio"
+import { runBatchJobs } from "./batch-audio"
+import { lineKey, onLine, startVoiceRun } from "./voice-runs"
 
 /** What to do with a selected line that already carries a generated take. */
 export type BatchVoiceExisting = "skip" | "overwrite"
@@ -82,6 +80,8 @@ export interface BatchVoiceAllowance {
 export interface BatchVoicePlan {
   /** Lines that will be spoken, in the order they were given. */
   targets: BatchVoiceTarget[]
+  /** What the reader chose for lines that already have a generated voice. */
+  existing: BatchVoiceExisting
   /** Lines that will not be, each with its reason. */
   skipped: BatchVoiceSkip[]
   /** Metered words across `targets` — what the allowance check uses. */
@@ -176,6 +176,7 @@ export function planBatchVoice(args: PlanBatchVoiceArgs): BatchVoicePlan {
   const overAllowance = skipped.filter((s) => s.reason === "over-allowance").length
   return {
     targets,
+    existing,
     skipped,
     words,
     displayWords,
@@ -220,6 +221,8 @@ export interface RunBatchVoiceArgs {
   voiceId: string
   /** AQU-1462: the lane being worked in. Omitted for the default lane. */
   targetLang?: string
+  /** AQU-2924: reads a line as it is now; the last ones are reached long after the start. */
+  openLines?: OpenLines
 }
 
 /**
@@ -249,22 +252,34 @@ export async function runBatchVoice(args: RunBatchVoiceArgs): Promise<BatchVoice
   if (plan.targets.length === 0) return result
 
   const attempted = new Set<string>()
-  resetBatchSynthCancel()
+  const { signal, end } = startVoiceRun()
+  const lines = followLines(plan.targets.map((t) => t.cell), { read: args.openLines?.(), lane: args.targetLang })
 
   await runBatchJobs(
     plan.targets,
     async (t) => {
       attempted.add(t.cell.id)
-      const ok = await generateCellVoice({
-        project,
-        cell: t.cell,
-        session,
-        username,
-        voiceId,
-        text: t.text,
-        ...(args.targetLang ? { targetLang: args.targetLang } : {}),
-        surface: "selection",
-      })
+      const line = lines.of(t.cell)
+      const ok = await onLine(lineKey(t.cell, args.targetLang), async () => {
+        // AQU-2924: another run has given it a voice since this one began.
+        if (plan.existing === "skip" && line?.either(hasGeneratedVoice)) return "voiced" as const
+        return generateCellVoice({
+          project,
+          cell: t.cell,
+          session,
+          username,
+          voiceId,
+          text: t.text,
+          ...(args.targetLang ? { targetLang: args.targetLang } : {}),
+          surface: "selection",
+          signal,
+          line,
+        })
+      }, { signal })
+      if (ok === "voiced") {
+        result.skipped.push({ cellId: t.cell.id, reason: "has-audio" })
+        return
+      }
       if (ok) {
         result.generated++
         return
@@ -274,6 +289,13 @@ export async function runBatchVoice(args: RunBatchVoiceArgs): Promise<BatchVoice
       // give the line's failure a name the reader can act on.
       const st = getTtsStatus(ttsStatusKey(t.cell.id))
       if (st.kind !== "error") {
+        // Cancelled while waiting to try again: it never ran.
+        if (signal.aborted) {
+          attempted.delete(t.cell.id)
+          return
+        }
+        // Deleted or merged away meanwhile: nothing to report about it.
+        if (line?.gone()) return
         // Idle after a false return is the consent-denied path: a declined
         // model download, which must never be painted as a fault.
         result.skipped.push({ cellId: t.cell.id, reason: "declined" })
@@ -290,12 +312,12 @@ export async function runBatchVoice(args: RunBatchVoiceArgs): Promise<BatchVoice
     },
     {
       kind: "synth",
-      isCancelled: () => isBatchSynthCancelled() || result.stoppedAtCap,
+      isCancelled: () => signal.aborted || result.stoppedAtCap,
       onItemDone: () => { /* the per-cell badge carries its own state */ },
     },
-  )
+  ).finally(() => { lines.stop(); end() })
 
-  result.cancelled = isBatchSynthCancelled()
+  result.cancelled = signal.aborted
   result.notAttempted = plan.targets.filter((t) => !attempted.has(t.cell.id)).map((t) => t.cell.id)
   return result
 }

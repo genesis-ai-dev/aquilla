@@ -39,6 +39,9 @@ import { newPieceAudioId } from "./cut-take"
 import { assertTakeOrderKnown } from "./take-parts"
 import { convertToLibraryVoice, type ConvertToLibraryVoiceResult } from "./voice-clone"
 import { convertElevenLabsSpeech } from "@/lib/sync/elevenlabs"
+import { lineKey, onLine } from "./voice-runs"
+import { followLine, LineGoneError, putBackChoice, type FollowedLine } from "./live-line"
+import { isStopped, type PacedStop } from "./elevenlabs/pacing"
 import { elevenLabsConversionKey, elevenLabsSettingsOf, isElevenLabsVoice, ELEVENLABS_STS_MODEL } from "./elevenlabs/settings"
 
 const VOICE_CHANGED_PREFIX = "vc-"
@@ -245,7 +248,7 @@ function pieceVoiceLabel(pieceLabel: string | null | undefined, takeLabel: strin
   return name && m ? `${name} · ${m[2]}` : name
 }
 
-export interface ChangeVoiceArgs {
+export interface ChangeVoiceArgs extends PacedStop {
   projectId: string
   cell: CellData
   voice: Voice
@@ -259,7 +262,17 @@ export interface ChangeVoiceArgs {
   recordStep?: boolean
   /** AQU-2499: the take picked (an added track's, the Station's); else the line's own. */
   audioId?: string
+  /** AQU-2924: the line, followed since the run began, by a run that is on it
+   *  (`onLine`). Without it, this waits for the line itself. */
+  line?: FollowedLine
 }
+
+/**
+ * AQU-2924: ElevenLabs conversions that are paid for but not on their line yet
+ * (a later card failed, or the download did), so trying again doesn't pay
+ * twice. This tab only; dropped as they are attached.
+ */
+const paidConversions = new Map<string, ConvertToLibraryVoiceResult>()
 
 export interface ChangeVoiceResult {
   audioId: string
@@ -304,6 +317,16 @@ function originalCardId(attachments: CellData["attachments"], audioId: string): 
 
 /** Convert, attach and select. Throws on failure; see `changeCellVoice`. */
 export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeVoiceResult> {
+  if (args.line) return changeVoice(args, args.line)
+  const line = followLine(args.cell, { lane: args.targetLang })
+  try {
+    return (await onLine(lineKey(args.cell, args.targetLang), () => changeVoice(args, line)))!
+  } finally {
+    line.stop()
+  }
+}
+
+async function changeVoice(args: ChangeVoiceArgs, line: FollowedLine): Promise<ChangeVoiceResult> {
   const { projectId, cell, voice, session, author } = args
   if (!session?.jwt) throw new Error(SIGN_IN_TO_CHANGE_VOICE)
   const take = changeVoiceSourceTake(cell, args.audioId)
@@ -316,6 +339,10 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
   const sourceAudioId = originalTakeId(cell.attachments, take.audioId)
   const label = args.label ?? changeVoiceLabel(cell.attachments?.[sourceAudioId]?.label, voice.name)
   const getSyncToken = audioSyncTokenFetcherForSession(session)
+  /** AQU-2924: once any of the line is paid for, Stop lets the rest finish. */
+  let paidFor = args.paidFor
+  const paidKeys: string[] = []
+  const leaveIfGone = () => { if (line.gone()) throw new LineGoneError() }
   /** Re-voice the whole recording take `audioId` plays, and keep a copy here. */
   const convert = async (audioId: string): Promise<Converted> => {
     // AQU-2499 (review, Nov 9): the worker reads the stored recording by name,
@@ -326,6 +353,8 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
     const stored = parseFrontierAudioUrl(cell.attachments?.[audioId]?.url ?? "")
     const storedAudioId = stored ? `${stored.audioId}.${stored.ext}` : audioId
     let conv: ConvertToLibraryVoiceResult
+    let paidKey: string | null = null
+    leaveIfGone()
     if (voice.libraryVoiceId || !elevenLabs) {
       conv = await convertToLibraryVoice({
         projectId,
@@ -338,15 +367,23 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
     } else {
       // ElevenLabs speech-to-speech: the worker stores the mp3 under the same
       // vc-<fingerprint>-audio-<cellId>-… naming, keyed on the ElevenLabs voice.
-      conv = await convertElevenLabsSpeech({
+      const voiceSettings = elevenLabsSettingsOf(voice)
+      paidKey = JSON.stringify([projectId, cell.fileId, cell.id, args.targetLang ?? "", storedAudioId, elevenLabs.voiceId, voiceSettings])
+      conv = paidConversions.get(paidKey) ?? await convertElevenLabsSpeech({
         projectId,
         fileId: cell.fileId,
         cellId: cell.id,
         voiceId: elevenLabs.voiceId,
         sourceAudioId: storedAudioId,
         modelId: ELEVENLABS_STS_MODEL,
-        voiceSettings: elevenLabsSettingsOf(voice),
+        voiceSettings,
+        ...(args.signal ? { signal: args.signal } : {}),
+        ...(paidFor ? { paidFor } : {}),
+        beforeSend: leaveIfGone,
       }, getSyncToken)
+      paidConversions.set(paidKey, conv)
+      paidKeys.push(paidKey)
+      paidFor = true
     }
     const mimeType = conv.ext === "mp3" ? "audio/mpeg" : "audio/wav"
     try {
@@ -355,12 +392,17 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
       void audioCachePutBlob(conv.audioId, conv.ext, blob)
       return { conv, mimeType, durationMs: await probeDurationMsSafe(blob), objectName: `${conv.audioId}.${conv.ext}` }
     } catch (err) {
+      // Gone from storage: only making it again will do.
+      if (paidKey && (err as { status?: number }).status === 404) paidConversions.delete(paidKey)
       if (cards) drop(conv)
       throw err
     }
   }
-  const drop = (conv: ConvertToLibraryVoiceResult) =>
+  /** Delete what never reached the line, but keep what was paid for. */
+  const drop = (conv: ConvertToLibraryVoiceResult) => {
+    if (paidKeys.length > 0) return
     void deleteCellAudio({ projectId, fileId: cell.fileId, audioId: conv.audioId, ext: conv.ext, getSyncToken })
+  }
 
   // AQU-2274: the new voice is the take's own recording re-voiced, so it
   // keeps what was done to the take, as Remove noise does: its kept part, its
@@ -455,6 +497,11 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
     }
     return { part, audioId, attach }
   })
+  // AQU-2924: read before the attach, which selects the new take in its slot.
+  leaveIfGone()
+  const selectedBefore = playingInSlot(line.takes(), take.slot)
+  const putBack = line.putBack(take.slot)
+  line.made(rootId)
   // The cards are stored together or not at all, a moment apart, in order.
   let stored: string[] | null = null
   if (cards) {
@@ -470,6 +517,7 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
   for (const [i, { part, audioId, attach }] of born.entries()) {
     const { from, place } = part
     const attachEventId = stored?.[i] ?? await emitCellAudioAttach(attach)
+    for (const key of paidKeys) paidConversions.delete(key) // on the line now
     const placeEventId = await placeNewTake({ projectId, fileId: cell.fileId, cellId: cell.id, audioId, place, ...lane, author })
     const level = { gainDb: from.gainDb ?? null, fadeInMs: from.fadeInMs ?? null, fadeOutMs: from.fadeOutMs ?? null }
     if (level.gainDb != null || level.fadeInMs != null || level.fadeOutMs != null) {
@@ -498,15 +546,16 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
       ...(from.evenTargetLufs != null ? { evenTargetLufs: from.evenTargetLufs } : {}),
     }
     // A piece rides its take's selection, as a cut's new piece does.
-    if (i > 0) injectOptimisticAudioAttachment(cell.fileId, cell.id, out, placeEventId ?? attachEventId, { claimSelection: false })
+    if (i > 0 || putBack !== undefined) injectOptimisticAudioAttachment(cell.fileId, cell.id, out, placeEventId ?? attachEventId, { claimSelection: false })
     else injectOptimisticAudioAttachment(cell.fileId, cell.id, out, placeEventId ?? attachEventId)
   }
+  await putBackChoice({ projectId, fileId: cell.fileId, cellId: cell.id, slot: take.slot, ...lane, author }, putBack)
   notifyAudioAttachmentsChanged(cell.fileId)
   if (args.recordStep) {
     recordTakeAdded(
       "changeVoice",
       {
-        cellId: cell.id, audioId: rootId, slot: take.slot, selectedBefore: playingInSlot(cell, take.slot),
+        cellId: cell.id, audioId: rootId, slot: take.slot, selectedBefore,
         ...(born.length > 1 ? { pieces: born.slice(1).map((b) => b.audioId) } : {}),
       },
       { fileId: cell.fileId },
@@ -528,7 +577,7 @@ export async function changeCellVoice(args: ChangeVoiceArgs): Promise<boolean> {
     setTtsStatus(statusKey, { kind: "idle" })
     return true
   } catch (e) {
-    setTtsStatus(statusKey, { kind: "error", message: e instanceof Error ? e.message : String(e) })
+    setTtsStatus(statusKey, isStopped(e, args.signal) || e instanceof LineGoneError ? { kind: "idle" } : { kind: "error", message: e instanceof Error ? e.message : String(e) })
     return false
   }
 }

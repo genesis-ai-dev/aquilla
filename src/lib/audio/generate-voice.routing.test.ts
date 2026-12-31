@@ -141,7 +141,7 @@ describe("generateAndAttachCellVoice routing", () => {
       durationMs: 2000, ttsProvider: "elevenlabs", voiceId: "v-el",
     }))
     expect(fetchAudio).toHaveBeenCalledWith(expect.objectContaining({ audioId: "audio-tts-7", ext: "mp3" }))
-    expect(result.blob.type).toBe("audio/mpeg")
+    expect((await result.blob).type).toBe("audio/mpeg")
   })
 
   // AQU-2577: a line's own delivery, set in the clip inspector, has to reach the

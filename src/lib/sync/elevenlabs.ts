@@ -14,6 +14,7 @@ import { timeoutSignal } from "./fetch-timeout"
 import { TTS_REQUEST_TIMEOUT_MS, errorFromTtsTimeout, isAbortTimeout } from "@/lib/audio/tts-engine-error"
 import { errorFromElevenLabs, elevenLabsKeyMissingError } from "@/lib/audio/elevenlabs/errors"
 import { getElevenLabsKey } from "@/lib/audio/elevenlabs/key"
+import { sendPaced, type PacedStop } from "@/lib/audio/elevenlabs/pacing"
 import { buildVoiceReferenceId, uploadVoiceReference, type ConvertToLibraryVoiceResult } from "@/lib/audio/voice-clone"
 import { CUSTOM_VOICE_CONSENT_VERSION } from "@/lib/audio/custom-voice"
 import type { ElevenLabsVoiceSettings } from "@/lib/parsers/types"
@@ -183,7 +184,8 @@ export async function listElevenLabsModels(scope: ElevenLabsScope, getSyncToken:
 
 // ── Audio ────────────────────────────────────────────────────────────────────
 
-export interface ElevenLabsTtsArgs {
+/** `signal`/`paidFor` (AQU-2924): a run's Stop, for a line waiting to try again. */
+export interface ElevenLabsTtsArgs extends PacedStop {
   projectId: string
   fileId: string
   cellId?: string
@@ -193,6 +195,8 @@ export interface ElevenLabsTtsArgs {
   voiceSettings?: ElevenLabsVoiceSettings
   /** ISO 639-1; ignored by Multilingual v2. */
   languageCode?: string
+  /** AQU-2924: the words as they are now, read as each try is sent. */
+  currentText?: () => string
 }
 
 function ttsBody(args: ElevenLabsTtsArgs, preview: boolean): string {
@@ -214,12 +218,14 @@ export async function synthesizeElevenLabsTts(
   args: ElevenLabsTtsArgs,
   getSyncToken: SyncTokenForFile,
 ): Promise<SynthesizeCellTtsResult> {
-  const headers = await authHeaders({ projectId: args.projectId, fileId: args.fileId }, getSyncToken)
-  const res = await send(
-    `${base()}/tts`,
-    { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: ttsBody(args, false) },
-    TTS_REQUEST_TIMEOUT_MS,
-  )
+  const res = await sendPaced(async () => {
+    const headers = await authHeaders({ projectId: args.projectId, fileId: args.fileId }, getSyncToken)
+    return async () => send(
+      `${base()}/tts`,
+      { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: ttsBody(args.currentText ? { ...args, text: args.currentText() } : args, false) },
+      TTS_REQUEST_TIMEOUT_MS,
+    )
+  }, args)
   return (await res.json()) as SynthesizeCellTtsResult
 }
 
@@ -237,13 +243,15 @@ export async function previewElevenLabsTts(
   return new Blob([await res.arrayBuffer()], { type: "audio/mpeg" })
 }
 
-export interface ElevenLabsStsArgs {
+export interface ElevenLabsStsArgs extends PacedStop {
   projectId: string
   fileId: string
   cellId: string
   voiceId: string
   /** An existing cell-audio object under this file to re-voice. */
   sourceAudioId?: string
+  /** AQU-2924: called as each try is sent; throws to call it off. */
+  beforeSend?: () => void
   /** Or fresh audio. */
   source?: Blob
   modelId?: string
@@ -256,7 +264,6 @@ export async function convertElevenLabsSpeech(
   getSyncToken: SyncTokenForFile,
 ): Promise<ConvertToLibraryVoiceResult> {
   if (!args.source && !args.sourceAudioId) throw new Error("ElevenLabs: provide a source take to convert")
-  const headers = await authHeaders({ projectId: args.projectId, fileId: args.fileId }, getSyncToken)
   const form = new FormData()
   form.append("projectId", args.projectId)
   form.append("fileId", args.fileId)
@@ -266,7 +273,13 @@ export async function convertElevenLabsSpeech(
   if (args.voiceSettings) form.append("voiceSettings", JSON.stringify(args.voiceSettings))
   if (args.sourceAudioId) form.append("sourceAudioId", args.sourceAudioId)
   if (args.source) form.append("source", args.source, "source")
-  const res = await send(`${base()}/sts`, { method: "POST", headers, body: form }, TTS_REQUEST_TIMEOUT_MS)
+  const res = await sendPaced(async () => {
+    const headers = await authHeaders({ projectId: args.projectId, fileId: args.fileId }, getSyncToken)
+    return async () => {
+      args.beforeSend?.()
+      return send(`${base()}/sts`, { method: "POST", headers, body: form }, TTS_REQUEST_TIMEOUT_MS)
+    }
+  }, args)
   return (await res.json()) as ConvertToLibraryVoiceResult
 }
 

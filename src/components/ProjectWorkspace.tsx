@@ -141,6 +141,7 @@ import {
   orgHomePath,
   projectSettingsPath,
   projectLanguageSettingsPath,
+  projectMemoryPath,
   withEditorReturn,
 } from "@/lib/navigation/org-paths"
 import { updateProject, patchProject, getProject, mergeServerProjectWithLocalCache } from "@/lib/store/project-index"
@@ -22194,7 +22195,9 @@ export function ProjectWorkspace() {
     setTnSidebarVisible(v)
     if (projectId) writeTnSidebarVisible(projectId, v)
   })
-  const handleNudgeCustomize = useStableCallback(() => setChecklistOpen(true))
+  const handleWriteInstructions = useStableCallback(() => {
+    if (project) navigate(withEditorReturn(projectMemoryPath(project.id, "instructions"), editorReturnPath))
+  })
   // The tab strip above the editor, and the left dock's tab rail.
   const handleCloseTabForStrip = useStableCallback(handleCloseTab)
   const tabStripSurfaceTabs = useMemo(
@@ -23185,7 +23188,7 @@ export function ProjectWorkspace() {
             {project && projectSettings.fetchedProjectId === project.id && (
               <SystemPromptNudge
                 project={project}
-                onCustomize={handleNudgeCustomize}
+                onWriteInstructions={handleWriteInstructions}
               />
             )}
             {/* FRO-214 (orchestrator glue): frozen-project banner — surfaces the

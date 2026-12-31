@@ -8,7 +8,8 @@ import { useT } from "@/lib/i18n/I18nProvider"
 
 interface SystemPromptNudgeProps {
   project: ProjectRecord
-  onCustomize: () => void
+  /** Opens Living Memory → Instructions, where they are written. */
+  onWriteInstructions: () => void
 }
 
 const NUDGE_DELAY_MS = 24 * 60 * 60 * 1000
@@ -42,8 +43,9 @@ function isDismissedOnThisDevice(projectId: string): boolean {
  *    write something the app won't let them save
  *
  * The "eventually" nudge for founders who skipped writing AI instructions.
- * "Customize" (opens the setup checklist) OR clicking the X both stop future
- * nags on this device. A `defaultPromptNudgeDismissedAt` on an older saved
+ * "Write instructions" opens the page where they are written and leaves the
+ * banner alone: it goes once instructions exist. Only the X stops future nags,
+ * on this device. A `defaultPromptNudgeDismissedAt` on an older saved
  * record still counts.
  */
 export function shouldShowSystemPromptNudge(project: ProjectRecord): boolean {
@@ -58,7 +60,7 @@ export function shouldShowSystemPromptNudge(project: ProjectRecord): boolean {
   return true
 }
 
-export function SystemPromptNudge({ project, onCustomize }: SystemPromptNudgeProps) {
+export function SystemPromptNudge({ project, onWriteInstructions }: SystemPromptNudgeProps) {
   const t = useT()
   // Holds for this visit even where the browser refuses to store it.
   const [dismissedId, setDismissedId] = useState<string | null>(null)
@@ -82,16 +84,8 @@ export function SystemPromptNudge({ project, onCustomize }: SystemPromptNudgePro
           {t("onboarding.systemPromptNudge.detail")}
         </span>
       </p>
-      <Button
-        variant="default"
-        onClick={() => {
-          // Customizing fires the same dismiss path so we don't re-nag if the
-          // user later clears the instructions.
-          dismiss()
-          onCustomize()
-        }}
-      >
-        {t("common.customize")}
+      <Button variant="default" onClick={onWriteInstructions}>
+        {t("onboarding.systemPromptNudge.action")}
       </Button>
       <Button
         type="button"

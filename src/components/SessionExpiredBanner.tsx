@@ -21,13 +21,19 @@ import {
   getExpiredSessionJwt,
   onSessionExpired,
 } from "@/lib/errors/session-expired-signal"
+import { cn } from "@/lib/utils"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { dismissBanner } from "./dismiss-banner"
 import { useTopBannerDrag } from "@/hooks/useMacTitlebarOverlay"
 import { useAccounts } from "@/hooks/useAccounts"
 import { SessionRecoveryButton } from "@/components/auth/SessionRecoveryButton"
 
-export function SessionExpiredBanner() {
+/**
+ * `inDialog`: the copy a page-covering window shows at its own top, where the
+ * app-wide banner is behind the backdrop and cannot be clicked (AQU-2812). It
+ * has no dismiss button: the window's own close button sits in that corner.
+ */
+export function SessionExpiredBanner({ inDialog = false }: { inDialog?: boolean }) {
   const t = useT()
   const titlebarDrag = useTopBannerDrag()
   // The signal module is the store; reading it through useSyncExternalStore
@@ -46,8 +52,11 @@ export function SessionExpiredBanner() {
       key={expiredJwt}
       role="alert"
       aria-live="assertive"
-      {...titlebarDrag}
-      className="flex items-center justify-between gap-2 bg-orange-50 border-b border-orange-200 px-4 py-2 text-sm text-orange-900 dark:bg-orange-900 dark:border-orange-800 dark:text-orange-100"
+      {...(inDialog ? {} : titlebarDrag)}
+      className={cn(
+        "flex shrink-0 items-center justify-between gap-2 bg-orange-50 border-b border-orange-200 px-4 py-2 text-sm text-orange-900 dark:bg-orange-900 dark:border-orange-800 dark:text-orange-100",
+        inDialog && "min-h-11 pe-12",
+      )}
     >
       <span>
         {t("auth.sessionExpired.message")}{" "}
@@ -55,16 +64,18 @@ export function SessionExpiredBanner() {
           className="font-medium underline underline-offset-2 hover:text-orange-700 dark:hover:text-orange-300" />{" "}
         {t("auth.sessionExpired.continueSuffix")}
       </span>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        onClick={event => dismissBanner(event.currentTarget, () => setDismissedJwt(expiredJwt))}
-        aria-label={t("common.dismiss")}
-        className="shrink-0 text-orange-700 hover:text-orange-900 dark:text-orange-200 dark:hover:text-orange-100"
-      >
-        <X />
-      </Button>
+      {!inDialog && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          onClick={event => dismissBanner(event.currentTarget, () => setDismissedJwt(expiredJwt))}
+          aria-label={t("common.dismiss")}
+          className="shrink-0 text-orange-700 hover:text-orange-900 dark:text-orange-200 dark:hover:text-orange-100"
+        >
+          <X />
+        </Button>
+      )}
     </div>
   )
 }

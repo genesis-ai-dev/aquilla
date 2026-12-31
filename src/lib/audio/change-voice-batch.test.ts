@@ -9,7 +9,9 @@ vi.mock("./change-voice", async (importOriginal) => ({
 
 import { changeCellVoice, voiceConversionKey, voiceReferenceFingerprint } from "./change-voice"
 import { planChangeVoiceAll, runChangeVoiceAll } from "./change-voice-batch"
+import { injectOptimisticAudioAttachment } from "./audio-attachments-bus"
 import { getBatchProgress } from "./batch-audio"
+import { lineKey, onLine } from "./voice-runs"
 import { setTtsStatus, ttsStatusKey } from "./tts"
 
 const stock: Voice = { id: "v-stock", name: "Stock", color: "#000", provider: "gemini", voiceName: "Kore", prompt: "{text}" }
@@ -181,5 +183,53 @@ describe("runChangeVoiceAll", () => {
     expect(changeCellVoice).not.toHaveBeenCalled()
     expect(result.converted).toBe(0)
     expect(getBatchProgress()).toBeNull()
+  })
+})
+
+// AQU-2924: the run can reach its last line long after it began.
+describe("a line recorded while the run was busy with others", () => {
+  it("keeps the new recording playing, even with another file open by then", async () => {
+    let open = true
+    vi.mocked(changeCellVoice).mockReset().mockImplementation(async ({ cell, line }) => {
+      if (cell.id === "c1") {
+        injectOptimisticAudioAttachment("f1", "c2", {
+          audioId: "audio-c2-9-mine", url: "blob:z", slot: "recording", mimeType: null, voiceId: null,
+          referenceAudioId: null, durationMs: null, label: null, trimStartMs: null, trimEndMs: null,
+        } as never)
+        open = false
+      }
+      // The line nobody touched is free to take its new voice.
+      expect(line?.putBack("recording")).toBe(cell.id === "c2" ? "audio-c2-9-mine" : undefined)
+      return true
+    })
+    const result = await runChangeVoiceAll({
+      projectId: "p1", cells: [recorded("c1"), recorded("c2")], settings, session: null, author: "tester",
+      openLines: () => (l) => (open ? { cell: recorded(l.id), text: "x" } : null),
+    })
+    expect(result.converted).toBe(2)
+  })
+
+  it("does not count a line deleted meanwhile as failed", async () => {
+    vi.mocked(changeCellVoice).mockReset().mockResolvedValue(false)
+    const result = await runChangeVoiceAll({
+      projectId: "p1", cells: [recorded("c1")], settings, session: null, author: "tester", openLines: () => () => "gone",
+    })
+    expect(result).toMatchObject({ converted: 0, failed: 0 })
+  })
+
+  it("waits for a line another run is on, and does not convert it twice", async () => {
+    vi.mocked(changeCellVoice).mockReset().mockResolvedValue(true)
+    let finish: () => void = () => {}
+    let done = false
+    const theirs = onLine(lineKey(recorded("c1")), () => new Promise<void>((resolve) => { finish = () => { done = true; resolve() } }))
+    const run = runChangeVoiceAll({
+      projectId: "p1", cells: [recorded("c1")], settings, session: null, author: "tester",
+      openLines: () => (l) => ({ cell: done ? convertedFor(l.id, anna) : recorded(l.id), text: "x" }),
+    })
+    await new Promise((r) => setTimeout(r))
+    finish()
+    await theirs
+    expect(await run).toMatchObject({ converted: 0, failed: 0, skipped: { "up-to-date": 1 } })
+    expect(changeCellVoice).not.toHaveBeenCalled()
   })
 })

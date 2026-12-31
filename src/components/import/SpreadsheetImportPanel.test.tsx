@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ReactNode } from "react"
 import { SpreadsheetImportPanel } from "./SpreadsheetImportPanel"
@@ -216,5 +217,59 @@ describe("SpreadsheetImportPanel", () => {
 
     expect(await screen.findByText(/No data rows found after applying the mapping/)).toBeTruthy()
     expect(importFile).not.toHaveBeenCalled()
+  })
+
+  // A title line above the column names used to leave only "Column 1" to pick,
+  // so every other column was lost.
+  describe("a sheet with a title line above its column names", () => {
+    const openMapping = async (text: string, name: string) => {
+      render(
+        <SpreadsheetImportPanel
+          projectId="project-1"
+          username="alice"
+          sourceLanguage="en"
+          targetLanguage="fr"
+          getToken={vi.fn(async () => "token")}
+          onImported={vi.fn()}
+          onCancel={vi.fn()}
+          initialFile={new File([text], name)}
+        />,
+      )
+      await screen.findByRole("button", { name: "Map columns" })
+    }
+    const importedStrings = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Map columns" }))
+      await waitFor(() => expect(importFile).toHaveBeenCalledOnce())
+      return vi.mocked(importFile).mock.calls[0][2]!.results[0].strings
+        .map(({ original, translated }) => [original, translated])
+    }
+
+    it.each([
+      ["title.tsv", "Chapter one\nref\tsource\ttarget\nGEN 1:1\tHello\tBonjour\n"],
+      ["blank.csv", "Chapter one\n\nref,source,target\nGEN 1:1,Hello,Bonjour\n"],
+      ["comma.csv", "Genesis, chapter one\nref,source,target\nGEN 1:1,Hello,Bonjour\n"],
+      ["padded.csv", "Chapter one,,\nref,source,target\nGEN 1:1,Hello,Bonjour\n"],
+    ])("imports every column of %s", async (name, text) => {
+      await openMapping(text, name)
+      expect(screen.getByRole("columnheader", { name: "target" })).toBeInTheDocument()
+      expect(await importedStrings()).toEqual([["Hello", "Bonjour"]])
+    })
+
+    it("lets a person say where the table starts when the guess is wrong", async () => {
+      await openMapping("Genesis, chapter one\nTexte,Traduction\nHello,Bonjour\n", "own-names.csv")
+      expect(screen.queryByRole("columnheader", { name: "Traduction" })).toBeNull()
+
+      const user = userEvent.setup()
+      await user.click(screen.getByRole("combobox", { name: "Table starts at" }))
+      await user.click(await screen.findByRole("option", { name: "Row 2" }))
+
+      expect(await screen.findByRole("columnheader", { name: "Traduction" })).toBeInTheDocument()
+      expect(await importedStrings()).toEqual([["Hello", "Bonjour"]])
+    })
+
+    it("keeps the first row when it names the columns, short as it is", async () => {
+      await openMapping("source,\nHello,Bonjour\n", "one-name.csv")
+      expect((await importedStrings()).map(([original]) => original)).toEqual(["Hello"])
+    })
   })
 })

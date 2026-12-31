@@ -11,7 +11,8 @@ import {
   hasGeneratedVoice,
   type BatchVoiceSkipReason,
 } from "./batch-voice"
-import { getBatchProgress, cancelBatchSynth } from "./batch-audio"
+import { getBatchProgress, cancelBatchSynth, runSynthAll } from "./batch-audio"
+import { lineKey, onLine } from "./voice-runs"
 import { generateCellVoice } from "./voice-generate-helpers"
 import { getTtsStatus } from "./tts"
 import type { CellData } from "@/hooks/useCells"
@@ -340,6 +341,17 @@ describe("runBatchVoice", () => {
     expect(getBatchProgress()).toBeNull()
   })
 
+  it("a line cancelled while it waited to try again was never run, not declined (AQU-2924)", async () => {
+    mockGenerate.mockImplementation(async ({ signal }) => {
+      cancelBatchSynth()
+      expect(signal?.aborted).toBe(true)
+      return false
+    })
+    const plan = planBatchVoice({ cells: [cell("a")], existing: "skip", isInFlight: () => false })
+    const result = await runBatchVoice({ plan, project, session, username: "u", voiceId: "v1" })
+    expect(result).toMatchObject({ cancelled: true, notAttempted: ["a"], skipped: [], failures: [] })
+  })
+
   it("honours the shared Cancel — the banner stops this batch too", async () => {
     mockGenerate.mockImplementation(async () => {
       cancelBatchSynth()
@@ -351,5 +363,115 @@ describe("runBatchVoice", () => {
     expect(result.cancelled).toBe(true)
     expect(mockGenerate.mock.calls.length).toBeLessThan(cells.length)
     expect(result.notAttempted.length).toBeGreaterThan(0)
+  })
+})
+
+// AQU-2924: a run can reach its last line long after it was planned.
+describe("a line changed while the run was busy with others", () => {
+  const planOf = (...ids: string[]) => planBatchVoice({ cells: ids.map((id) => cell(id)), existing: "overwrite", isInFlight: () => false })
+
+  it("hands over the words it has now, and reads no other language's once the run's is closed", async () => {
+    let open = true
+    let words = "one two three"
+    const seen: (string | undefined)[] = []
+    mockGenerate.mockImplementation(async ({ line }) => {
+      words = "new words"
+      seen.push(line?.text())
+      open = false
+      words = "otra lengua"
+      seen.push(line?.text())
+      return true
+    })
+    await runBatchVoice({
+      plan: planOf("a"), project, session, username: "u", voiceId: "v",
+      openLines: () => (l) => (open ? { cell: cell(l.id, { translated: words }), text: words } : null),
+    })
+    expect(seen).toEqual(["new words", "new words"])
+  })
+
+  it("does not count a line deleted meanwhile as failed or declined", async () => {
+    mockGenerate.mockImplementation(async () => false)
+    const result = await runBatchVoice({
+      plan: planOf("a"), project, session, username: "u", voiceId: "v", openLines: () => () => "gone",
+    })
+    expect(result).toMatchObject({ generated: 0, failures: [], skipped: [] })
+  })
+})
+
+describe("two voice runs at once (AQU-2924)", () => {
+  it("Stop ends both, and the older one stays stopped", async () => {
+    const waiting: (() => void)[] = []
+    mockGenerate.mockImplementation(({ signal }) => new Promise((resolve) => {
+      signal?.addEventListener("abort", () => resolve(false))
+      waiting.push(() => resolve(true))
+    }))
+    const run = (id: string) => runBatchVoice({
+      plan: planBatchVoice({ cells: [cell(id), cell(`${id}2`), cell(`${id}3`)], existing: "skip", isInFlight: () => false }),
+      project, session, username: "u", voiceId: "v",
+    })
+    const older = run("a")
+    const newer = run("b")
+    cancelBatchSynth()
+    // Another run begun after Stop must not let the stopped ones go on.
+    const third = run("c")
+    expect(await older).toMatchObject({ cancelled: true, generated: 0, notAttempted: ["a", "a2", "a3"] })
+    expect((await newer).cancelled).toBe(true)
+    expect(getBatchProgress()).not.toBeNull()
+    while (waiting.length > 4) waiting.pop()?.()
+    await vi.waitFor(() => { waiting.splice(0).forEach((done) => done()); expect(getBatchProgress()).toBeNull() })
+    expect((await third).generated).toBe(3)
+  })
+})
+
+describe("a line another run is on when its turn comes (AQU-2924)", () => {
+  const lineNow = (id: string, voiced: boolean) => cell(id, voiced ? { selectedGeneratedVoiceAudioId: `gen-${id}` } : {})
+  async function setup(existing: "skip" | "overwrite") {
+    let voiced = false
+    let finish: () => void = () => {}
+    mockGenerate.mockReset().mockResolvedValue(true)
+    const theirs = onLine(lineKey(cell("a")), () => new Promise<void>((resolve) => { finish = () => { voiced = true; resolve() } }))
+    const openLines = () => (l: { id: string }) => ({ cell: lineNow(l.id, voiced), text: "one two three" })
+    const run = runBatchVoice({
+      plan: planBatchVoice({ cells: [cell("a")], existing, isInFlight: () => false }),
+      project, session, username: "u", voiceId: "v", openLines,
+    })
+    await new Promise((r) => setTimeout(r))
+    expect(mockGenerate).not.toHaveBeenCalled()
+    return { run, theirs, finish: () => finish() }
+  }
+
+  it("is waited for, then left alone when it has the voice it lacked", async () => {
+    const { run, theirs, finish } = await setup("skip")
+    finish()
+    await theirs
+    expect(await run).toMatchObject({ generated: 0, failures: [], skipped: [{ cellId: "a", reason: "has-audio" }] })
+    expect(mockGenerate).not.toHaveBeenCalled()
+  })
+
+  it("is spoken afterwards when the person asked to replace voices", async () => {
+    const { run, finish } = await setup("overwrite")
+    finish()
+    expect((await run).generated).toBe(1)
+  })
+
+  it("does not hold up Stop", async () => {
+    const { run, theirs, finish } = await setup("skip")
+    cancelBatchSynth()
+    expect(await run).toMatchObject({ cancelled: true, notAttempted: ["a"] })
+    finish()
+    await theirs
+  })
+
+  it("is not spoken again by Generate voices for all", async () => {
+    const { run, finish } = await setup("skip")
+    let voiced = false
+    const all = runSynthAll({
+      cells: [cell("a")], project, session, username: "u",
+      openLines: () => (l) => ({ cell: lineNow(l.id, voiced), text: "x" }),
+    })
+    voiced = true
+    finish()
+    await Promise.all([run, all])
+    expect(mockGenerate).not.toHaveBeenCalled()
   })
 })

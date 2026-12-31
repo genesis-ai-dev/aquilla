@@ -981,9 +981,9 @@ export function FileTargetImportPanel({
     void handleFile(initialFile).then(() => setReadingInitialFile(false))
   }, [initialFile, handleFile])
 
-  function handleMappingConfirm(mapping: ColumnMapping, hasHeader: boolean) {
+  function handleMappingConfirm(mapping: ColumnMapping, dataStart: number) {
     if (!selectedSheet || mapping.targetCol === null) return
-    const dataRows = hasHeader ? selectedSheet.rows.slice(1) : selectedSheet.rows
+    const dataRows = selectedSheet.rows.slice(dataStart)
     const { rows, timed } = targetSheetRows(dataRows, mapping)
     // Start and end columns put a subtitle spreadsheet through the timing
     // matcher (AQU-1375), shift tickbox and swaps included, as a subtitle file

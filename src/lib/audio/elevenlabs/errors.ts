@@ -21,10 +21,13 @@ export const ELEVENLABS_ERROR_RE = /^elevenlabs \((no key|invalid key|missing pe
 
 export class ElevenLabsError extends Error {
   readonly failure: ElevenLabsFailure
-  constructor(failure: ElevenLabsFailure, detail: string) {
+  /** How long to wait before trying again, when a `rate limited` answer said. */
+  readonly retryAfterSeconds: number | null
+  constructor(failure: ElevenLabsFailure, detail: string, retryAfterSeconds: number | null = null) {
     super(`ElevenLabs (${failure}): ${detail}`)
     this.name = "ElevenLabsError"
     this.failure = failure
+    this.retryAfterSeconds = retryAfterSeconds
   }
 }
 
@@ -46,10 +49,12 @@ const CODE_TO_FAILURE: Record<string, ElevenLabsFailure> = {
 export function errorFromElevenLabs(status: number, bodyText: string): Error {
   let code = ""
   let message = bodyText.trim()
+  let retryAfterSeconds: number | null = null
   try {
-    const parsed = JSON.parse(bodyText) as { error?: unknown; message?: unknown; permission?: unknown }
+    const parsed = JSON.parse(bodyText) as { error?: unknown; message?: unknown; permission?: unknown; retryAfterSeconds?: unknown }
     if (typeof parsed.error === "string") code = parsed.error
     if (typeof parsed.message === "string") message = parsed.message
+    if (typeof parsed.retryAfterSeconds === "number" && parsed.retryAfterSeconds >= 0) retryAfterSeconds = parsed.retryAfterSeconds
     // A restricted key: the detail is the permission it lacks, which the
     // matcher lifts back out (elevenLabsMissingPermission).
     if (code === "elevenlabs_missing_permission") message = typeof parsed.permission === "string" ? parsed.permission : ""
@@ -57,9 +62,9 @@ export function errorFromElevenLabs(status: number, bodyText: string): Error {
     // A plain-text worker refusal (bad request, auth) — keep the text.
   }
   const failure = CODE_TO_FAILURE[code]
-  if (failure) return new ElevenLabsError(failure, message)
+  if (failure) return new ElevenLabsError(failure, message, retryAfterSeconds)
   // Our own per-user throttle, not ElevenLabs'.
-  if (status === 429) return new ElevenLabsError("rate limited", message || `HTTP ${status}`)
+  if (status === 429) return new ElevenLabsError("rate limited", message || `HTTP ${status}`, retryAfterSeconds)
   return new ElevenLabsError("failed", `${message || `HTTP ${status}`} (${status})`)
 }
 

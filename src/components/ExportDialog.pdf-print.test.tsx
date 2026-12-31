@@ -63,6 +63,19 @@ describe("ExportDialog: PDF from the print window (AQU-2680)", () => {
     expect(radio(/^PDF \(\.pdf\)/)).toBeNull()
   })
 
+  // AQU-2800: choosing PDF only selects it.
+  it("opens no print window until the export window's own button is pressed", async () => {
+    mockPrint.mockResolvedValue(true)
+    render(<ExportDialog {...props("pdf", "notes.pdf", true)} />)
+    fireEvent.click(radio(/^PDF \(\.pdf\)/)!)
+    await waitFor(() => expect(radio(/^PDF \(\.pdf\)/)).toBeChecked())
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(mockPrint).not.toHaveBeenCalled()
+    expect(mockDownload).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await waitFor(() => expect(mockPrint).toHaveBeenCalledTimes(1))
+  })
+
   it("opens the lines in the print window and says to choose Save as PDF, downloading nothing", async () => {
     mockPrint.mockResolvedValue(true)
     render(<ExportDialog {...props("pdf", "notes.pdf", true)} />)

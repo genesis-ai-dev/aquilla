@@ -378,7 +378,7 @@ export const onboarding = defineNamespace({
       "This project has no translation instructions yet.",
     "onboarding.systemPromptNudge.detail":
       "Tell the AI your audience, tone and style — every AI draft on the project follows them.",
-    // "Customize" button reuses `common.customize` (identical text)
+    "onboarding.systemPromptNudge.action": "Write instructions",
 
     // ═══════════════════════════════════════════════════════════════════════
     // Preferences (src/pages/Preferences.tsx)

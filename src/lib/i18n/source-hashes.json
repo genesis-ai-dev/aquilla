@@ -117407,7 +117407,7 @@
     "nav.workspaceActions.splitQuotes.confirmLabel": "ed91cd45d8cb27eb",
     "nav.workspaceActions.confirmAttribution": "9843bbf6025636d8",
     "nav.workspaceActions.deleteFile.title": "8daa392834328f2d",
-    "nav.workspaceActions.deleteFile.description": "9fa3cbdf0c55ac85",
+    "nav.workspaceActions.deleteFile.description": "c36de339b43c27c2",
     "nav.workspaceActions.deleteFile.confirmLabel": "582719c54f2e1833",
     "nav.fileMenu.section.editorTools": "09127d7cdb10dd3d",
     "nav.fileMenu.section.runs": "9414075da29163af",
@@ -129400,7 +129400,14 @@
     "editor.milestone.percentTextValidated": "6f6858ea85213299",
     "workspace.statusBar.textUnvalidatedBadge": "12e4839b5eeff865",
     "workspace.statusBar.textValidatedBadge": "386a73f18d148de4",
-    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a",
+    "editor.outbox.allSavedLabel": "aa706dac3e4f192d",
+    "editor.outbox.allSavedTooltip": "72e79b5980a89c31",
+    "org.access.tree.onlyAbove": "7eb057748822a9d8",
+    "org.orgHome.overdueProjects": "f7d7a283677e9717",
+    "importExport.dialog.untranslatedNote": "bf7c33499e1319ee",
+    "workspace.fileNotFound": "91470d55ea05defc",
+    "transcribe.emptyRecordingsInMedia": "34219cc66a0343f0"
   },
   "sw": {
     "common.save": "1509f561f2416598",

@@ -8820,6 +8820,7 @@ export const pt: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "Isto requer a função de colaborador ou superior.",
   "terminology.livingMemory.projectLeadRequiredTooltip": "Isto requer a função de líder de projeto ou superior.",
   "terminology.livingMemory.loadingCountAria": "Carregando contagem",
+  "terminology.livingMemory.laneSwitchesEditor": "Também troca a faixa do editor.",
   "terminology.livingMemory.validatedCount": {"forms":{"one":"{count} validada","many":"{count} validadas","other":"{count} validadas"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "Ir para a página de terminologia",
   "terminology.livingMemory.loadErrorPrefix": "Não foi possível carregar a memória completa do projeto: {message}",

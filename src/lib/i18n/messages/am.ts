@@ -8836,6 +8836,7 @@ export const am: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "ይህ የአበርካች ሚና ወይም ከዚያ በላይ ይፈልጋል።",
   "terminology.livingMemory.projectLeadRequiredTooltip": "ይህ የፕሮጀክት መሪ ሚና ወይም ከዚያ በላይ ይፈልጋል።",
   "terminology.livingMemory.loadingCountAria": "ብዛት በመጫን ላይ",
+  "terminology.livingMemory.laneSwitchesEditor": "አርታዒውንም ይቀይራል።",
   "terminology.livingMemory.validatedCount": {"forms":{"one":"{count} ተረጋግጧል","other":"{count} ተረጋግጠዋል"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "ወደ ቃላት ገጽ ይሂዱ",
   "terminology.livingMemory.loadErrorPrefix": "ሙሉውን የፕሮጀክት ማህደረ ትውስታ መጫን አልተቻለም፦ {message}",

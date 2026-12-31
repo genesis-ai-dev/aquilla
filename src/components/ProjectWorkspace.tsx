@@ -488,7 +488,7 @@ import { takeMenuRefusals } from "@/components/timeline/take-menu-refusals"
 import { stationChangeVoiceRefusal } from "@/components/station/station-change-voice"
 import { applyPresenceFrame, applyLockClaimed, applyLockReleased } from "@/lib/sync/cell-lock-state"
 import { canAttachSourceAudio, canPerform, canSetTrackVolume, canImportSourceFiles, importDenialFloor, canOpenAssignUi, canSwitchLanes, laneDelegateLanes, scopedLanesFor, canDownloadOriginals, resolveExportFloor, canMutateComment, commentFloorsFrom } from "@/lib/sync/role-policy"
-import { laneComboboxOptions } from "@/components/lane-options"
+import { switcherLaneOptions } from "@/components/lane-options"
 import { laneScopesAsTags } from "@/lib/lanes/scope-ids"
 import { denialMessage, denialMessageForEvent } from "@/lib/permissions/denial"
 import { canManageVoices } from "@/lib/audio/voice-permission"
@@ -3587,24 +3587,30 @@ export function ProjectWorkspace() {
   useEffect(() => {
     if (scopedLanes && scopedLanes.length > 0 && !scopedLanes.includes(activeLane)) setActiveLane(scopedLanes[0])
   }, [scopedLanes, activeLane, setActiveLane])
+  // The lanes the editor's switcher offers (AQU-608: MAINTAINER+ over every
+  // lane, a lane-limited member over their own; empty for anyone else), in
+  // registry order and labelled the way the editor labels them. Shared by the
+  // surfaces that name or switch the editor's lane, so none of them can offer
+  // a lane the editor would not, or call it something else.
+  const laneSwitcherOptions = useMemo(
+    () =>
+      switcherLaneOptions({
+        roleLevel: project?.syncRole?.level,
+        lanes: availableLanes,
+        scopedLanes,
+        laneLabels,
+        laneCodes,
+        defaultLaneLabel: laneLabels[""] || activeTargetLanguage || t("editor.column.target"),
+        archivedLanes: archivedLaneTags,
+      }),
+    [project?.syncRole?.level, availableLanes, scopedLanes, laneLabels, laneCodes, activeTargetLanguage, archivedLaneTags, t],
+  )
   // AQU-1631: the translation import's destination-language picker ("Fill
   // which language", on the Import dialog's A translation screen since
-  // AQU-1365). The same lanes the editor's switcher offers (AQU-608:
-  // MAINTAINER+ over every lane, a lane-limited member over their own),
-  // labelled the same way — so the import names the destination the way the
-  // user just saw it named. Below two lanes there is nothing to choose and the
-  // picker hides itself.
-  const fileImportLaneOptions = useMemo(() => {
-    const switchable = canSwitchLanes(project?.syncRole?.level) ? availableLanes : scopedLanes
-    if (!switchable || switchable.length < 2) return undefined
-    return laneComboboxOptions({
-      lanes: switchable,
-      laneLabels,
-      laneCodes,
-      defaultLaneLabel: laneLabels[""] || activeTargetLanguage || t("editor.column.target"),
-      archivedLanes: archivedLaneTags,
-    })
-  }, [project?.syncRole?.level, availableLanes, scopedLanes, laneLabels, laneCodes, activeTargetLanguage, archivedLaneTags, t])
+  // AQU-1365) — so the import names the destination the way the user just saw
+  // it named. Below two lanes there is nothing to choose and the picker hides
+  // itself.
+  const fileImportLaneOptions = laneSwitcherOptions.length < 2 ? undefined : laneSwitcherOptions
   // AQU-538 deep link: `/project/:id/editor?lane=<lane>` — PM surfaces link into
   // the editor at the lane they were viewing. Read the param ONCE per project
   // (after the lane registry loads so an unknown lane can be told apart from a
@@ -23396,6 +23402,7 @@ export function ProjectWorkspace() {
                 projectSettings={projectSettings}
                 activeLane={activeLane}
                 onActiveLaneChange={setActiveLane}
+                laneOptions={laneSwitcherOptions}
               />
             </Suspense>
           </div>

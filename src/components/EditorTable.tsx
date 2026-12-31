@@ -60,8 +60,8 @@ import { FillsTwiceIndicator } from "@/components/ui/fills-twice-indicator"
 import { Spinner } from "@/components/ui/spinner"
 import type { RepetitionGesture } from "@/lib/workflow/repetition-validation"
 import { Button } from "@/components/ui/button"
-import { Badge, badgeVariants } from "@/components/ui/badge"
-import { LaneCombobox } from "@/components/LaneCombobox"
+import { Badge } from "@/components/ui/badge"
+import { LaneCombobox, laneSwitcherPillClassName } from "@/components/LaneCombobox"
 import { laneOptionLabels, toLaneComboboxOptions } from "@/components/lane-options"
 import { laneLanguageCodeForTag } from "@/lib/lanes/lane-language"
 import { openTargetLaneCount } from "@/lib/lanes/open-target-lanes"
@@ -4046,10 +4046,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
                     data-testid="lane-switcher"
                     data-active-lane={activeLane}
                     aria-label={t("editor.lane.activeAria")}
-                    className={cn(
-                      badgeVariants({ variant: "secondary" }),
-                      "max-w-full min-w-0 gap-1 whitespace-normal break-words text-[10px] font-normal normal-case tracking-normal transition-colors hover:bg-muted-foreground/20 hover:text-foreground",
-                    )}
+                    className={laneSwitcherPillClassName}
                   >
                     {activeLaneLabel}
                     <ChevronDown className="h-2.5 w-2.5" />

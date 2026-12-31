@@ -8456,6 +8456,7 @@ export const my: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "ဤလုပ်ဆောင်ချက်အတွက် ပါဝင်ကူညီသူ အခန်းကဏ္ဍ သို့မဟုတ် ထို့ထက်မြင့်သော အဆင့် လိုအပ်သည်။",
   "terminology.livingMemory.projectLeadRequiredTooltip": "ဤလုပ်ဆောင်ချက်အတွက် ပရောဂျက်ခေါင်းဆောင် အခန်းကဏ္ဍ သို့မဟုတ် ထို့ထက်မြင့်သော အဆင့် လိုအပ်သည်။",
   "terminology.livingMemory.loadingCountAria": "အရေအတွက် ဖွင့်နေသည်",
+  "terminology.livingMemory.laneSwitchesEditor": "တည်းဖြတ်ခန်းတွင်လည်း ပြောင်းမည်။",
   "terminology.livingMemory.validatedCount": {"forms":{"other":"{count} စိစစ်ပြီး"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "ဝေါဟာရ စာမျက်နှာသို့ သွားရန်",
   "terminology.livingMemory.loadErrorPrefix": "ပရောဂျက်မှတ်ဉာဏ် အပြည့်အစုံကို မဖွင့်နိုင်ပါ: {message}",

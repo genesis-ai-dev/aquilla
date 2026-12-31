@@ -8857,6 +8857,7 @@ export const sw: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "Hii inahitaji jukumu la Mchangiaji au juu zaidi.",
   "terminology.livingMemory.projectLeadRequiredTooltip": "Hii inahitaji jukumu la Kiongozi wa mradi au juu zaidi.",
   "terminology.livingMemory.loadingCountAria": "Inapakia idadi",
+  "terminology.livingMemory.laneSwitchesEditor": "Hubadili pia kihariri.",
   "terminology.livingMemory.validatedCount": {"forms":{"one":"{count} imethibitishwa","other":"{count} zimethibitishwa"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "Nenda kwenye ukurasa wa Istilahi",
   "terminology.livingMemory.loadErrorPrefix": "Imeshindwa kupakia kumbukumbu kamili ya mradi: {message}",

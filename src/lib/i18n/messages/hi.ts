@@ -8866,6 +8866,7 @@ export const hi: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "इसके लिए योगदानकर्ता भूमिका या ऊपर चाहिए।",
   "terminology.livingMemory.projectLeadRequiredTooltip": "इसके लिए परियोजना प्रमुख भूमिका या ऊपर चाहिए।",
   "terminology.livingMemory.loadingCountAria": "संख्या लोड हो रही है",
+  "terminology.livingMemory.laneSwitchesEditor": "संपादक में भी बदलती है।",
   "terminology.livingMemory.validatedCount": {"forms":{"one":"{count} सत्यापित","other":"{count} सत्यापित"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "शब्दावली पृष्ठ पर जाएँ",
   "terminology.livingMemory.loadErrorPrefix": "पूरी परियोजना स्मृति लोड नहीं हो सकी: {message}",

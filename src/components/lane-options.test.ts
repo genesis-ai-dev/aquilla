@@ -5,7 +5,8 @@
 // the tag rather than rendering an empty row, `''` takes the caller's default
 // label, and archived lanes stay flagged so LaneCombobox can hide them.
 import { describe, expect, it } from "vitest"
-import { laneComboboxOptions, laneOptionLabels } from "./lane-options"
+import { laneComboboxOptions, laneOptionLabels, switcherLaneOptions } from "./lane-options"
+import { ROLE } from "@/lib/frontier/roles"
 
 describe("laneComboboxOptions", () => {
   it("labels the default lane with the caller's label and keeps input order", () => {
@@ -101,5 +102,27 @@ describe("laneComboboxOptions", () => {
   it("carries the tag as the e2e test id every lane picker is driven by", () => {
     const options = laneComboboxOptions({ lanes: ["", "fr"], defaultLaneLabel: "Spanish" })
     expect(options.map((o) => o.testId)).toEqual(["", "fr"])
+  })
+})
+
+// The editor switcher's lanes for a reader (AQU-608): every lane from
+// MAINTAINER up, a lane-limited member's own lanes, and none for anyone else.
+// Living Memory's header switcher offers exactly this list.
+describe("switcherLaneOptions", () => {
+  const base = {
+    lanes: ["", "fr", "de"],
+    laneLabels: { "": "Spanish", fr: "French", de: "German" },
+    defaultLaneLabel: "Target",
+    archivedLanes: ["de"],
+  }
+  it.each([
+    ["a maintainer gets every lane, in order", ROLE.MAINTAINER, null, ["", "fr", "de"]],
+    ["a lane-limited member gets only their lanes", ROLE.CONTRIBUTOR, ["de", "fr"], ["de", "fr"]],
+    ["a member with no lane limit gets none", ROLE.CONTRIBUTOR, null, []],
+    ["an unknown role gets none", null, null, []],
+  ] as const)("%s", (_name, roleLevel, scopedLanes, expected) => {
+    const options = switcherLaneOptions({ ...base, roleLevel, scopedLanes: scopedLanes as readonly string[] | null })
+    expect(options.map((o) => o.value)).toEqual(expected)
+    expect(options.find((o) => o.value === "de")?.archived ?? true).toBe(true)
   })
 })

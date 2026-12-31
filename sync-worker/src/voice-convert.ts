@@ -431,7 +431,9 @@ export async function handleVoiceConvertRequest(
     return new Response("voice conversion upstream unreachable", { status: 502 })
   }
   if (!modalRes.ok) {
-    const detail = await modalRes.text().catch(() => "")
+    // [Pen test] API security (2026-12-31): capped, so a traceback from the
+    // forge is not handed to the caller whole (diarization.ts does the same).
+    const detail = (await modalRes.text().catch(() => "")).slice(0, 300)
     // The voice forge checks the token and the form before it touches the
     // GPU, so a 4xx other than 408 is proven free; anything
     // else may have run.

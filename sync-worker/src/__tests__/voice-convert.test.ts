@@ -423,6 +423,21 @@ describe("POST /api/v1/voice/convert", () => {
     expect(res.status).toBe(502)
   })
 
+  // [Pen test] API security (2026-12-31)
+  it("passes on the start of the forge's error, never a whole traceback", async () => {
+    const env = makeEnv()
+    stubModal(() => new Response("Traceback: " + "x".repeat(5000), { status: 500 }))
+    const form = new FormData()
+    form.append("projectId", "p1")
+    form.append("fileId", "f1")
+    form.append("libraryVoiceId", "narrator-hearth")
+    form.append("source", new Blob([new Uint8Array([1])], { type: "audio/wav" }), "source")
+    const res = (await call(env, convertReq(form, await makeToken())))!
+    const body = await res.text()
+    expect(body).toMatch(/^voice conversion failed \(500\): Traceback/)
+    expect(body.length).toBeLessThan(400)
+  })
+
   // --- AQU-1854: bounded inputs, bounded rate, bounded upstream wait ----------
   //
   // Conversion holds several clips at once (source up to Modal, converted wav

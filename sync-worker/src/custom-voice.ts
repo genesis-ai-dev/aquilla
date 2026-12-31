@@ -138,7 +138,9 @@ export async function handleCustomVoiceRequest(
       headers: { "X-Auth-Token": env.VOICE_FORGE_TOKEN },
     })
     if (!upstream.ok) {
-      return new Response(await upstream.text().catch(() => ""), { status: upstream.status === 404 ? 404 : 502 })
+      // [Pen test] API security (2026-12-31): the forge's own words, but not a
+      // whole traceback (diarization.ts caps the same way).
+      return new Response((await upstream.text().catch(() => "")).slice(0, 300), { status: upstream.status === 404 ? 404 : 502 })
     }
     return read[3] === "status"
       ? Response.json(await upstream.json())

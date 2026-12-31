@@ -177,7 +177,7 @@ const AI_NOTICE_TTL_MS = 60_000
 const AI_NOTICE_WAIT_MS = 5_000
 const AI_NOTICE_MAX_LINKS = 500
 /** One answer per link, for this isolate only. Holds the promise so that concurrent misses share a scan. */
-const aiNotices = new Map<string, { key: string; expiresAt: number; answer: Promise<boolean> }>()
+const aiNotices = new Map<string, { key: string; expiresAt: number; answer: Promise<boolean>; settled: boolean }>()
 
 /**
  * `hasUnreviewedAi` for one link. It reads the whole link, so chapters reuse
@@ -186,13 +186,19 @@ const aiNotices = new Map<string, { key: string; expiresAt: number; answer: Prom
  * transaction. The TTL bounds what moves no revision, such as a retried commit
  * marking events an earlier attempt left unmarked. The catalog and book list
  * ask again (`live`) and refresh the answer.
+ *
+ * [Pen test] API security (2026-12-31): a `live` request still joins a scan
+ * that is already running. The catalog needs no account, so without this
+ * every request sent together started its own scan of the whole link, and
+ * one reader with the link could hold as many of them open as they liked. A
+ * scan that has not answered yet is as fresh as one started now.
  */
 async function unreviewedAi(
   db: AquillaDb, row: PublishedRow, files: Array<{ id: string; revision: string }>, live: boolean,
 ): Promise<boolean> {
   const key = JSON.stringify([row.project_id, row.lane_id, row.approved_only, files.map(file => [file.id, file.revision])])
   const known = aiNotices.get(row.token)
-  if (!live && known?.key === key && Date.now() < known.expiresAt) {
+  if (known?.key === key && Date.now() < known.expiresAt && (!live || !known.settled)) {
     // The request that started a scan can be cancelled, and then it never
     // settles. Stop waiting for it and scan here instead.
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -204,7 +210,9 @@ async function unreviewedAi(
       clearTimeout(timer)
     }
   }
-  const entry = { key, expiresAt: Date.now() + AI_NOTICE_TTL_MS, answer: hasUnreviewedAi(db, row, files.map(file => file.id)) }
+  const entry = { key, expiresAt: Date.now() + AI_NOTICE_TTL_MS, answer: hasUnreviewedAi(db, row, files.map(file => file.id)), settled: false }
+  // A failed scan is dropped below; marking it here keeps a `live` request from waiting on it.
+  void entry.answer.then(() => { entry.settled = true }, () => { entry.settled = true })
   aiNotices.delete(row.token)
   aiNotices.set(row.token, entry)
   if (aiNotices.size > AI_NOTICE_MAX_LINKS) aiNotices.delete(aiNotices.keys().next().value!)

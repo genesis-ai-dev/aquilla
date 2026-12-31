@@ -8804,6 +8804,7 @@ export const id: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "Ini memerlukan peran Kontributor atau di atasnya.",
   "terminology.livingMemory.projectLeadRequiredTooltip": "Ini memerlukan peran Ketua proyek atau di atasnya.",
   "terminology.livingMemory.loadingCountAria": "Memuat jumlah",
+  "terminology.livingMemory.laneSwitchesEditor": "Juga memindahkan editor.",
   "terminology.livingMemory.validatedCount": {"forms":{"other":"{count} tervalidasi"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "Ke halaman Peristilahan",
   "terminology.livingMemory.loadErrorPrefix": "Tidak dapat memuat memori proyek secara lengkap: {message}",

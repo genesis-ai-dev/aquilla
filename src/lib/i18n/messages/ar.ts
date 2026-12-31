@@ -8886,6 +8886,7 @@ export const ar: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "يتطلب هذا دور المساهم أو أعلى.",
   "terminology.livingMemory.projectLeadRequiredTooltip": "يتطلب هذا دور قائد المشروع أو أعلى.",
   "terminology.livingMemory.loadingCountAria": "جارٍ تحميل العدد",
+  "terminology.livingMemory.laneSwitchesEditor": "يبدّل المحرر أيضًا.",
   "terminology.livingMemory.validatedCount": {"forms":{"zero":"لا خلايا متحقَّق منها","one":"خلية واحدة متحقَّق منها","two":"خليتان متحقَّق منهما","few":"{count} خلايا متحقَّق منها","many":"{count} خليةً متحقَّق منها","other":"{count} خلية متحقَّق منها"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "الانتقال إلى صفحة المصطلحات",
   "terminology.livingMemory.loadErrorPrefix": "تعذّر تحميل ذاكرة المشروع الكاملة: {message}",

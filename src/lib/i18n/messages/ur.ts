@@ -8867,6 +8867,7 @@ export const ur: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "اس کے لیے معاون یا اس سے اوپر کا کردار درکار ہے۔",
   "terminology.livingMemory.projectLeadRequiredTooltip": "اس کے لیے سربراہِ منصوبہ یا اس سے اوپر کا کردار درکار ہے۔",
   "terminology.livingMemory.loadingCountAria": "گنتی لوڈ ہو رہی ہے",
+  "terminology.livingMemory.laneSwitchesEditor": "ایڈیٹر میں بھی بدل جاتی ہے۔",
   "terminology.livingMemory.validatedCount": {"forms":{"one":"{count} تصدیق شدہ","other":"{count} تصدیق شدہ"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "اصطلاحات کے صفحے پر جائیں",
   "terminology.livingMemory.loadErrorPrefix": "منصوبے کی مکمل یادداشت لوڈ نہیں ہو سکی: {message}",

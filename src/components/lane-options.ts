@@ -20,6 +20,7 @@
 import { isLaneArchived } from "./project-lane-archive"
 import { laneLabelSuffixes, withLaneLabelSuffix } from "@/lib/lanes/lane-label-suffix"
 import type { LaneComboboxOption } from "./LaneCombobox"
+import { canSwitchLanes } from "@/lib/sync/role-policy"
 
 export interface LaneOptionInputs {
   /** Lane tags in registry order; `''` is the default lane. */
@@ -91,4 +92,27 @@ export function toLaneComboboxOptions(
 /** Lane tags as combobox options, input order preserved. */
 export function laneComboboxOptions(inputs: LaneOptionInputs): LaneComboboxOption[] {
   return toLaneComboboxOptions(laneOptionLabels(inputs))
+}
+
+export interface SwitcherLaneOptionInputs extends LaneOptionInputs {
+  /** The reader's project role level. */
+  roleLevel: number | null | undefined
+  /** `scopedLanesFor`'s answer: the lanes a lane-limited member may open, or
+   *  null when the AQU-608 rule stands. */
+  scopedLanes: readonly string[] | null
+}
+
+/** The editor lane switcher's options for this reader: MAINTAINER+ over every
+ *  lane (AQU-608), a lane-limited member over their own lanes only, and nobody
+ *  else over any (`[]`). Every surface that switches the editor's lane offers
+ *  this list, so none offers a lane the editor would not. */
+export function switcherLaneOptions({
+  roleLevel,
+  scopedLanes,
+  lanes,
+  ...labels
+}: SwitcherLaneOptionInputs): LaneComboboxOption[] {
+  const switchable = canSwitchLanes(roleLevel) ? lanes : scopedLanes
+  if (!switchable) return []
+  return laneComboboxOptions({ lanes: switchable, ...labels })
 }

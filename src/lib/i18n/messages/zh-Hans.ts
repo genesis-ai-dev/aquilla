@@ -8898,6 +8898,7 @@ export const zh_Hans: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "需要贡献者或更高角色。",
   "terminology.livingMemory.projectLeadRequiredTooltip": "需要项目负责人或更高角色。",
   "terminology.livingMemory.loadingCountAria": "正在加载数量",
+  "terminology.livingMemory.laneSwitchesEditor": "也会切换编辑器。",
   "terminology.livingMemory.validatedCount": {"forms":{"other":"已验证 {count} 个"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "前往术语页面",
   "terminology.livingMemory.loadErrorPrefix": "无法加载完整的项目记忆：{message}",

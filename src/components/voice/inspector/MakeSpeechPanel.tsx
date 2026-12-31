@@ -203,11 +203,11 @@ export function MakeSpeechPanel({
   const run = useCallback(async () => {
     if (running || targetIds.length === 0) return
     const abort = startVoiceRun()
+    abortRef.current = abort
     // The review is this run's too: Stop from the banner ends it.
     abort.signal.addEventListener("abort", () => reviewDone.current?.(null))
     // AQU-2924: this run's own steps, on the file and language open now.
-    const steps = beginMakeSpeech(actions, targetIds)
-    abortRef.current = abort
+    let steps: ReturnType<typeof beginMakeSpeech<MakeSpeechActions & Partial<MakeSpeechTextActions>>> | undefined
     setRunning(true)
     setProgress(new Map())
     panelRef.current?.scrollTo({ top: 0, behavior: "smooth" })
@@ -218,8 +218,10 @@ export function MakeSpeechPanel({
       onLineState?.(cellId, state)
     }
     try {
+      steps = beginMakeSpeech(actions, targetIds)
       // 1. Translate the lines with no text, then let a person check the drafts.
       const drafted = await translateMissing(targetIds, steps, setLine, abort.signal)
+      if (abort.signal.aborted) return // stopped, or the panel was closed
       if (drafted.length > 0 && steps.textOf && steps.saveText) {
         const textOf = steps.textOf
         const texts = await new Promise<Map<string, string> | null>((resolve) => {
@@ -242,7 +244,7 @@ export function MakeSpeechPanel({
       if (delivery) await Promise.resolve(onSaveDelivery?.(targetIds, delivery)).catch(() => {})
       await runMakeSpeech(targetIds.filter((id) => !failed.has(id)), { ...effective, delivery }, steps, setLine, abort.signal)
     } finally {
-      steps.end()
+      steps?.end()
       abort.end()
       setRunning(false)
     }

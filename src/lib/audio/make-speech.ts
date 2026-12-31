@@ -17,6 +17,7 @@
 
 import { ownerScopedLocalStorageKey } from "@/lib/frontier/client-local-storage"
 import type { PacedStop } from "./elevenlabs/pacing"
+import { onLine } from "./voice-runs"
 import type { LineDelivery } from "@/lib/parsers/types"
 
 export interface MakeSpeechRecipe {
@@ -55,6 +56,8 @@ export type MakeSpeechLineState =
 export interface MakeSpeechActions {
   /** Whether the line has target text right now (read again after a translate). */
   hasText(cellId: string): boolean
+  /** The line's text right now. */
+  textOf?(cellId: string): string
   translate(cellId: string): Promise<boolean>
   /** `signal` is the run's Stop, for a step that is waiting to try again. */
   speak(cellId: string, readerVoiceId: string | null, delivery?: LineDelivery, signal?: AbortSignal): Promise<boolean>
@@ -134,11 +137,6 @@ export async function translateMissing(
   return drafted
 }
 
-/** AQU-2924: the lines being spoken right now. A run whose panel was closed
- *  still finishes the line it was on, and the panel can be opened and run again
- *  before that: the line must not be spoken, and paid for, twice. */
-const working = new Map<string, Promise<MakeSpeechLineState>>()
-
 async function makeLine(
   cellId: string,
   steps: readonly MakeSpeechStep[],
@@ -170,7 +168,8 @@ async function makeLine(
  * Steps 2 and 3 over `cellIds`, one line at a time, in order. A line that
  * fails a step stops there and the run moves on: one bad line does not cost
  * the rest. A line with no text (or deleted meanwhile) is skipped, and one
- * another run is still on is left to it: this run shows how it came out.
+ * another run is still on is waited for: asked for the very same speech, this
+ * run shows how it came out, and else it speaks the line afterwards.
  * Returns each line's final state.
  */
 export async function runMakeSpeech(
@@ -193,21 +192,19 @@ export async function runMakeSpeech(
       set(cellId, { kind: "skipped" })
       continue
     }
-    const key = actions.lineKey?.(cellId) ?? cellId
-    let state: MakeSpeechLineState | undefined
-    for (let theirs = working.get(key); theirs && !state; theirs = working.get(key)) {
-      set(cellId, { kind: "running", step: "speak" })
-      const ended = await theirs
-      // Stopped before it was spoken: it is this run's to speak after all.
-      if (ended.kind !== "waiting" || signal?.aborted) state = ended
-    }
-    if (!state) {
-      const work = makeLine(cellId, steps, recipe, actions, (s) => set(cellId, s), signal)
-        .finally(() => { working.delete(key) })
-      working.set(key, work)
-      state = await work
-    }
-    set(cellId, state)
+    // Everything the speech depends on. Another run of the same is not made twice.
+    const request = JSON.stringify(["make-speech", steps, recipe.readerVoiceId, recipeClones(recipe) && recipe.characterVoiceId, recipe.delivery, actions.textOf?.(cellId)])
+    const state = await onLine(
+      actions.lineKey?.(cellId) ?? cellId,
+      () => makeLine(cellId, steps, recipe, actions, (s) => set(cellId, s), signal),
+      {
+        signal,
+        onWait: () => set(cellId, { kind: "running", step: "speak" }),
+        // Stopped before it was spoken: it is this run's to speak after all.
+        same: { request, ok: (theirs) => theirs.kind !== "waiting" },
+      },
+    )
+    set(cellId, state ?? { kind: "waiting" })
   }
   return result
 }

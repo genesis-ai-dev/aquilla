@@ -31,7 +31,7 @@ import { getTtsStatus, ttsStatusKey } from "./tts"
 import { followLines, type OpenLines } from "./live-line"
 import { generateCellVoice } from "./voice-generate-helpers"
 import { runBatchJobs } from "./batch-audio"
-import { startVoiceRun } from "./voice-runs"
+import { lineKey, onLine, startVoiceRun } from "./voice-runs"
 
 /** What to do with a selected line that already carries a generated take. */
 export type BatchVoiceExisting = "skip" | "overwrite"
@@ -80,6 +80,8 @@ export interface BatchVoiceAllowance {
 export interface BatchVoicePlan {
   /** Lines that will be spoken, in the order they were given. */
   targets: BatchVoiceTarget[]
+  /** What the reader chose for lines that already have a generated voice. */
+  existing: BatchVoiceExisting
   /** Lines that will not be, each with its reason. */
   skipped: BatchVoiceSkip[]
   /** Metered words across `targets` — what the allowance check uses. */
@@ -174,6 +176,7 @@ export function planBatchVoice(args: PlanBatchVoiceArgs): BatchVoicePlan {
   const overAllowance = skipped.filter((s) => s.reason === "over-allowance").length
   return {
     targets,
+    existing,
     skipped,
     words,
     displayWords,
@@ -257,18 +260,26 @@ export async function runBatchVoice(args: RunBatchVoiceArgs): Promise<BatchVoice
     async (t) => {
       attempted.add(t.cell.id)
       const line = lines.of(t.cell)
-      const ok = await generateCellVoice({
-        project,
-        cell: t.cell,
-        session,
-        username,
-        voiceId,
-        text: t.text,
-        ...(args.targetLang ? { targetLang: args.targetLang } : {}),
-        surface: "selection",
-        signal,
-        line,
-      })
+      const ok = await onLine(lineKey(t.cell, args.targetLang), async () => {
+        // AQU-2924: another run has given it a voice since this one began.
+        if (plan.existing === "skip" && line?.either(hasGeneratedVoice)) return "voiced" as const
+        return generateCellVoice({
+          project,
+          cell: t.cell,
+          session,
+          username,
+          voiceId,
+          text: t.text,
+          ...(args.targetLang ? { targetLang: args.targetLang } : {}),
+          surface: "selection",
+          signal,
+          line,
+        })
+      }, { signal })
+      if (ok === "voiced") {
+        result.skipped.push({ cellId: t.cell.id, reason: "has-audio" })
+        return
+      }
       if (ok) {
         result.generated++
         return

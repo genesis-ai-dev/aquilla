@@ -176,7 +176,7 @@ import { getTranscribeStatus } from "./transcribe-status"
 import { queuedTranscriptKey, typedTextKey, readQueuedTranscripts, settleDeliveredTranscripts, type QueuedTranscripts } from "./queued-transcripts"
 import { pageIsLeaving, startStoredTranscribeRun, type StoredTranscribeRun, type TranscribeRunHandle, type TranscribeRunKind } from "./transcribe-runs"
 import { followLines, type OpenLines } from "./live-line"
-import { startVoiceRun, stopVoiceRuns } from "./voice-runs"
+import { lineKey, onLine, startVoiceRun, stopVoiceRuns } from "./voice-runs"
 import { generateCellVoice } from "./voice-generate-helpers"
 import { ttsStatusKey, getTtsStatus } from "./tts"
 import type { ProjectRecord } from "@/lib/parsers/types"
@@ -854,8 +854,11 @@ export async function runSynthAll(args: SynthAllArgs): Promise<void> {
 
   await runBatchJobs(
     targets,
-    (t) =>
-      generateCellVoice({
+    (t) => onLine(lineKey(t.cell, args.targetLang), async () => {
+      const line = lines.of(t.cell)
+      // AQU-2924: another run has given it a voice since this one began.
+      if (!t.cell.selectedGeneratedVoiceAudioId && line?.either((c) => Boolean(c.selectedGeneratedVoiceAudioId))) return
+      await generateCellVoice({
         project,
         cell: t.cell,
         ...(args.targetLang ? { targetLang: args.targetLang } : {}),
@@ -865,8 +868,9 @@ export async function runSynthAll(args: SynthAllArgs): Promise<void> {
         voiceCellId: t.voiceCellId,
         surface: "generate-all", // AQU-1572
         signal,
-        line: lines.of(t.cell),
-      }),
+        line,
+      })
+    }, { signal }),
     {
       kind: "synth",
       isCancelled: () => signal.aborted,

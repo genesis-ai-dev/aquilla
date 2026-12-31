@@ -33,10 +33,10 @@ export interface LineTakes {
 }
 
 /** A line as it is on screen: its takes merged in, and the words it speaks (a
- *  heard line's are its subtitles'). */
+ *  heard line's are its subtitles'), undefined while they are still loading. */
 export interface LineNow {
   cell: CellData
-  text: string
+  text: string | undefined
 }
 
 /** Reads a line in ONE file and language, the ones open when the reader was
@@ -57,8 +57,10 @@ export interface OpenPlace {
   settled(): boolean
   /** The line as the takes see it: the open file's, or a heard line's. */
   owner(cellId: string): { fileId: string; cell: CellData } | null
-  /** A heard line's words are its subtitles'. */
-  heardWords(cellId: string): string
+  /** The heard lines, their links to the subtitles and their takes are read. */
+  heardReady(): boolean
+  /** A heard line's words are its subtitles'; null with one of those missing. */
+  heardWords(cellId: string): string | null
   /** The file of the lines on screen; behind `file` while it is switching. */
   shownFile(): string | undefined
 }
@@ -67,14 +69,17 @@ export function readOpenLines(place: OpenPlace): ReadLine {
   const file = place.file()
   const lane = place.lane()
   return ({ id, fileId }) => {
-    if (place.file() !== file || place.lane() !== lane || place.shownLane() !== lane) return null
+    if (place.file() !== file) return null
     const owner = place.owner(id)
-    if (owner) {
-      if (owner.fileId !== fileId) return null
-      if (fileId !== file) return { cell: owner.cell, text: place.heardWords(id) }
-      return owner.cell.fileId === file ? { cell: owner.cell, text: owner.cell.translated ?? "" } : null
+    // A line is deleted in every language at once.
+    if (!owner) return fileId === file && place.settled() && place.shownFile() === file ? "gone" : null
+    if (owner.fileId !== fileId || place.lane() !== lane || place.shownLane() !== lane) return null
+    if (fileId !== file) {
+      if (!place.heardReady()) return null
+      return { cell: owner.cell, text: (place.settled() && place.heardWords(id)) || undefined }
     }
-    return fileId === file && place.settled() && place.shownFile() === file ? "gone" : null
+    if (owner.cell.fileId !== file) return null
+    return { cell: owner.cell, text: owner.cell.translated || (place.settled() ? "" : undefined) }
   }
 }
 
@@ -116,13 +121,18 @@ export interface FollowedLine {
   /** The line now, or as it was with what this device has done to its takes since. */
   cell(): CellData
   takes(): LineTakes | undefined
-  /** `audioId` is still what `slot` holds. */
-  holds(slot: string, audioId: string): boolean
+  /** Whether the line passes `test` as it is on screen, or with what this
+   *  device has just done to its takes: the screen can be a moment behind. */
+  either(test: (line: CellData) => boolean): boolean
+  /** The take in `slot` that a new one may push out: the one there when the
+   *  run began, or one an earlier run made. Null when a person chose it since. */
+  yields(slot: string): string | null
   /**
    * What `slot` has to be set back to once a new take is attached there, which
    * selects it: the take chosen in it now, or null for none. Undefined when the
-   * new take may keep the slot, because nobody has chosen another take on that
-   * track since the run began (or since its own last take).
+   * new take may keep the slot, because no person has recorded or picked another
+   * take on that track since the run began (or since its own last take), and no
+   * run asked for later has landed on it.
    */
   putBack(slot: string): string | null | undefined
   /** The run has just made this take on the line. */
@@ -137,25 +147,55 @@ export interface FollowOptions {
   lane?: string
 }
 
+/** The takes runs have made, in the order the runs were asked for: they are not
+ *  a person's choice, and of two the later request plays. */
+const madeByRuns = new Map<string, { asked: number; lane: string }>()
+let asked = 0
+
+const following = new Set<() => void>()
+
+/** Read every followed line once more. The workspace calls this just before
+ *  another file or language is opened: an edit or a delete made here until now
+ *  can't be read after it. */
+export function noteFollowedLines(): void {
+  for (const note of following) note()
+}
+
 /** Follow one line from now. `line` is how it reads as the run begins. */
 export function followLine(line: CellData, { read, lane = "" }: FollowOptions = {}): FollowedLine {
   const now = () => read?.(line) ?? null
   const first = now()
   const start: CellData = first && first !== "gone" ? first.cell : line
-  let words = first && first !== "gone" ? first.text : undefined
-  const own = new Set<string>()
+  let words: string | undefined
+  let wasGone = false
+  /** The line now, keeping what can't be read later. */
+  const note = (): LineNow | "gone" | null => {
+    const live = now()
+    if (live) wasGone = live === "gone"
+    if (live && live !== "gone" && live.text !== undefined) words = live.text
+    return live
+  }
+  note()
+  following.add(note)
+  const order = ++asked
   let last: string | undefined
+  /** Takes a run made that a person has picked since. */
+  const picked = new Set<string>()
+  const firstPaint = new Map<string, number>()
 
   // Choices made on this device, for when the line is off screen by the end.
   let seen: LineTakes = start
-  const stop = subscribeOptimisticAudioAttachment(line.fileId, (cellId, shadow) => {
+  const unsubscribe = subscribeOptimisticAudioAttachment(line.fileId, (cellId, shadow) => {
     if (cellId !== line.id || !shadowInLane(shadow, lane)) return
     // A change whose language isn't known yet was made in the one on screen.
-    const mine = shadow.kind === "attach" && own.has(shadow.att.audioId)
-    if (shadow.lane === undefined && !mine && read && now() === null) return
+    const made = shadow.kind === "attach" ? madeByRuns.get(shadow.att.audioId) : undefined
+    if (made ? made.lane !== lane : shadow.lane === undefined && read && now() === null) return
     const selectedBySlot = { ...selections(seen) }
     const attachments = { ...seen.attachments }
     if (shadow.kind === "attach") {
+      const id = shadow.att.audioId
+      if (made && shadow.claimsSelection && !shadow.fields && attachments[id] && firstPaint.get(id) !== shadow.key) picked.add(id)
+      else if (made && !firstPaint.has(id)) firstPaint.set(id, shadow.key)
       attachments[shadow.att.audioId] = { ...shadow.att, type: "audio" } as CodexCellAttachment
       if (shadow.claimsSelection) selectedBySlot[shadow.att.slot] = shadow.att.audioId
     } else if (shadow.kind === "deselect") {
@@ -171,35 +211,50 @@ export function followLine(line: CellData, { read, lane = "" }: FollowOptions = 
     }
   })
 
+  const asSeen = () => ({ ...start, ...seen }) as CellData
   const cell = (): CellData => {
     const live = now()
-    return live && live !== "gone" ? live.cell : { ...start, ...seen } as CellData
+    return live && live !== "gone" ? live.cell : asSeen()
+  }
+  /** Made by a run asked for before this one, and not picked by a person. */
+  const earlier = (audioId: string) => {
+    const made = madeByRuns.get(audioId)
+    return made !== undefined && made.asked < order && !picked.has(audioId)
   }
   return {
-    gone: () => now() === "gone",
+    gone: () => note() === "gone" || (now() === null && wasGone),
     onScreen: () => !read || now() !== null,
     text() {
-      const live = now()
-      if (live && live !== "gone") words = live.text
+      note()
       return words
     },
     said(text) { words = text },
     cell,
     takes: cell,
-    // Both views: the screen can be a moment behind this device's own changes.
-    holds: (slot, audioId) => selections(cell())[slot] === audioId && selections(seen)[slot] === audioId,
+    either: (test) => test(cell()) || test(asSeen()),
+    yields(slot) {
+      const [shown, here] = [cell(), asSeen()].map((c) => selections(c)[slot])
+      const before = selections(start)[slot]
+      return shown && here && [shown, here].every((id) => id === before || earlier(id)) ? shown : null
+    },
     putBack(slot) {
       const was = last ?? playing(line, start, slot)?.take
       const sounds = playing(line, cell(), slot)
-      if (!sounds || sounds.take === was) return undefined
+      if (!sounds || sounds.take === was || earlier(sounds.take)) return undefined
       // Their take is in a slot that sounds before this one: it still will.
-      const order = slotsForTrack(trackIdForSlot(slot))
-      if (order.indexOf(sounds.slot) < order.indexOf(slot)) return undefined
+      const slots = slotsForTrack(trackIdForSlot(slot))
+      if (slots.indexOf(sounds.slot) < slots.indexOf(slot)) return undefined
       return selections(cell())[slot] ?? null
     },
-    made(audioId) { own.add(audioId); last = audioId },
+    made(audioId) {
+      madeByRuns.set(audioId, { asked: order, lane })
+      last = audioId
+    },
     lastMade: () => last,
-    stop,
+    stop() {
+      unsubscribe()
+      following.delete(note)
+    },
   }
 }
 

@@ -39,6 +39,7 @@ import { newPieceAudioId } from "./cut-take"
 import { assertTakeOrderKnown } from "./take-parts"
 import { convertToLibraryVoice, type ConvertToLibraryVoiceResult } from "./voice-clone"
 import { convertElevenLabsSpeech } from "@/lib/sync/elevenlabs"
+import { lineKey, onLine } from "./voice-runs"
 import { followLine, LineGoneError, putBackChoice, type FollowedLine } from "./live-line"
 import { isStopped, type PacedStop } from "./elevenlabs/pacing"
 import { elevenLabsConversionKey, elevenLabsSettingsOf, isElevenLabsVoice, ELEVENLABS_STS_MODEL } from "./elevenlabs/settings"
@@ -261,7 +262,8 @@ export interface ChangeVoiceArgs extends PacedStop {
   recordStep?: boolean
   /** AQU-2499: the take picked (an added track's, the Station's); else the line's own. */
   audioId?: string
-  /** AQU-2924: the line, followed since the run began. */
+  /** AQU-2924: the line, followed since the run began, by a run that is on it
+   *  (`onLine`). Without it, this waits for the line itself. */
   line?: FollowedLine
 }
 
@@ -318,7 +320,7 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
   if (args.line) return changeVoice(args, args.line)
   const line = followLine(args.cell, { lane: args.targetLang })
   try {
-    return await changeVoice(args, line)
+    return (await onLine(lineKey(args.cell, args.targetLang), () => changeVoice(args, line)))!
   } finally {
     line.stop()
   }

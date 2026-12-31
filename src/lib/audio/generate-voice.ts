@@ -29,6 +29,7 @@ import { playingInSlot, recordTakeAdded } from "@/lib/history/take-steps"
 import { placeNewTake, placedFields, type TakePlace } from "./new-take-place"
 import { injectOptimisticAudioAttachment, notifyAudioAttachmentsChanged } from "./audio-attachments-bus"
 import { probeDurationMsSafe } from "@/lib/import"
+import { lineKey, onLine } from "./voice-runs"
 import { LineGoneError, putBackChoice, type FollowedLine, type LineTakes } from "./live-line"
 import { synthesizeServerTts } from "./server-tts"
 import { lineDeliveryFor, withLineDelivery } from "./line-delivery"
@@ -79,7 +80,8 @@ export interface GenerateAndAttachArgs {
   place?: TakePlace | null
   /** AQU-2924: a run's Stop, for a line waiting to try again. */
   signal?: AbortSignal
-  /** AQU-2924: the line, followed since the run began. */
+  /** AQU-2924: the line, followed since the run began, by a run that is on it
+   *  (`onLine`). Without it, this waits for the line itself. */
   line?: FollowedLine
   /** AQU-2924: names the take as it lands, by the takes the line has then.
    *  Over `label`. */
@@ -138,9 +140,15 @@ export interface GenerateAndAttachResult {
   blob: Promise<Blob>
 }
 
-export async function generateAndAttachCellVoice(
-  asked: GenerateAndAttachArgs,
-): Promise<GenerateAndAttachResult> {
+export async function generateAndAttachCellVoice(args: GenerateAndAttachArgs): Promise<GenerateAndAttachResult> {
+  if (args.line) return speakAndAttach(args)
+  const key = lineKey({ id: args.cellId, fileId: args.fileId }, args.targetLang)
+  const made = await onLine(key, () => speakAndAttach(args), { signal: args.signal })
+  args.signal?.throwIfAborted()
+  return made!
+}
+
+async function speakAndAttach(asked: GenerateAndAttachArgs): Promise<GenerateAndAttachResult> {
   let args = asked
   const text = args.text.trim()
   if (!text) throw new Error("Cell has no text to synthesize")

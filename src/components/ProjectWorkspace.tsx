@@ -365,7 +365,8 @@ import { carryOnReady, useCarryOnTranscribeRuns } from "@/hooks/useCarryOnTransc
 import { changeCellVoice, changeVoiceBlocker, changeVoiceSourceTake, recordingLinesOf, recordingSharedBy } from "@/lib/audio/change-voice"
 import { planChangeVoiceAll, runChangeVoiceAll } from "@/lib/audio/change-voice-batch"
 import { getTtsStatus, ttsStatusKey, useTtsStatus } from "@/lib/audio/tts"
-import { followLine, followLines, readOpenLines, type FollowedLine, type OpenLines } from "@/lib/audio/live-line"
+import { lineKey, onLine } from "@/lib/audio/voice-runs"
+import { followLine, followLines, noteFollowedLines, readOpenLines, type FollowedLine, type OpenLines } from "@/lib/audio/live-line"
 import type { PacedStop } from "@/lib/audio/elevenlabs/pacing"
 import { beginMakeSpeech, plainTextHtml, runMakeSpeech, type MakeSpeechActions, type MakeSpeechLineState, type MakeSpeechSource } from "@/lib/audio/make-speech"
 import { setTimelineSelection } from "@/lib/audio/timeline-selection"
@@ -1310,6 +1311,8 @@ export function ProjectWorkspace() {
   // Latest active file, readable from async callbacks that outlive a file
   // switch (e.g. runCheck) without capturing a stale closure value.
   const activeFileIdRef = useRef<string | null>(activeFileId)
+  // AQU-2924: speech work keeps its lines as they are before they leave the screen.
+  if (activeFileIdRef.current !== activeFileId) noteFollowedLines()
   activeFileIdRef.current = activeFileId
 
   const setActiveFileId = useCallback((fileId: string | null) => {
@@ -2509,6 +2512,7 @@ export function ProjectWorkspace() {
   // AQU-2118: the lane the sidebar's progress reads are for, as the
   // long-lived socket handler below sees it.
   const activeLaneRef = useRef(activeLane)
+  if (activeLaneRef.current !== activeLane) noteFollowedLines()
   activeLaneRef.current = activeLane
   /**
    * Media redesign slice 2: what the open language delivers. A language that
@@ -2821,7 +2825,8 @@ export function ProjectWorkspace() {
     () => null,
   )
   /** The words a heard line performs, declared far below; the same escape. */
-  const cueWordsRef = useRef<(cueCellId: string) => string>(() => "")
+  const cueWordsRef = useRef<(cueCellId: string) => string | null>(() => null)
+  const heardLinesLoadingRef = useRef(true)
   /** The open file's lines are all in, so one that isn't there is gone. */
   const linesSettledRef = useRef(false)
   linesSettledRef.current = !cellsLoading && !cellsRefreshing && !cellsError && cellLoadProgress == null
@@ -2835,6 +2840,7 @@ export function ProjectWorkspace() {
     shownLane: () => cellStore.getViewLane(),
     settled: () => linesSettledRef.current,
     owner: (id) => resolveTakeCellRef.current(id),
+    heardReady: () => !heardLinesLoadingRef.current,
     heardWords: (id) => cueWordsRef.current(id),
     shownFile: () => cellStore.getAllCellViews()[0]?.fileId,
   }), [cellStore])
@@ -6150,6 +6156,7 @@ export function ProjectWorkspace() {
   const heardLinesLoading =
     audioCueSibling != null &&
     (audioCues === null || audioCuesLoading || !cueLinksLoaded || !cueAudioLoaded)
+  heardLinesLoadingRef.current = heardLinesLoading
   // Dragging a take on a cue: the anchor the drag writes lands in the CUE
   // cell's metadata, and useAudioCueCells reads its file ONCE (frozen
   // transcript, no live sync, nothing to invalidate). Without a local overlay
@@ -16539,7 +16546,15 @@ export function ProjectWorkspace() {
     },
     [audioCueCells, cueLinks, cellSummaries, castByCellId],
   )
-  cueWordsRef.current = (cueCellId) => resolveCueReadAloud(cueCellId)?.text ?? ""
+  // Read from the lines themselves: `cellSummaries` can be a moment behind.
+  cueWordsRef.current = (cueCellId) => {
+    const textIds = cueLinks.textForCue.get(cueCellId) ?? []
+    const byId = new Map(textIds.flatMap((id) => {
+      const line = getActiveCell(id)
+      return line ? [[id, line] as const] : []
+    }))
+    return byId.size === new Set(textIds).size ? joinCueText(textIds, byId).text : null
+  }
 
   // ── AQU-1767 (Sam, 2026-10-14): a timeline take's right-click menu ──────
   // The same writes as the takes lists and the line's audio check, each
@@ -16710,7 +16725,7 @@ export function ProjectWorkspace() {
       const voiceName = (opts?.voiceId ? findVoice(tts.laneSettings, opts.voiceId)?.name : undefined)
         ?? resolveCastVoice(tts.laneSettings, cell, cell.ttsSettings?.voiceId).name
       const line = opts?.line ?? followLine(cell, { read: openLines(), lane: activeLane })
-      const work = whileVoicingAs(cellId, voiceName, () => regenerateVoiceTake({
+      const speak = () => whileVoicingAs(cellId, voiceName, () => regenerateVoiceTake({
         // AQU-2511: the lane's own voices and cast — the same view `voiceName`
         // above is read from, so the take comes back in the voice just named.
         project: audioProject ?? project,
@@ -16727,7 +16742,11 @@ export function ProjectWorkspace() {
         ...(opts?.delivery ? { lineDelivery: opts.delivery } : {}),
         ...(opts?.signal ? { signal: opts.signal } : {}), // AQU-2924
         line,
-      }).catch(() => false)).finally(() => { if (line !== opts?.line) line.stop() })
+      }).catch(() => false))
+      // In a run, the run is on the line already; else wait for whoever is.
+      const work = opts?.line
+        ? speak()
+        : onLine(lineKey(cell, activeLane), speak).then(Boolean).finally(() => line.stop())
       // Make speech reports its own progress. A single line keeps one toast:
       // "Generating…" becomes the result, including when generation fails.
       if (opts?.quiet) return work
@@ -16808,7 +16827,7 @@ export function ProjectWorkspace() {
       if (blocker != null) return false
       if (!opts?.quiet) toast.add({ type: "info", title: t("editor.timeline.changeVoiceStarted", { name: voice.name }) })
       const line = opts?.line ?? followLine(cell, { read: openLines(), lane: activeLane })
-      const ok = await whileVoicingAs(cellId, voice.name, () => changeCellVoice({
+      const change = () => whileVoicingAs(cellId, voice.name, () => changeCellVoice({
         projectId: project.id,
         cell,
         voice,
@@ -16821,7 +16840,13 @@ export function ProjectWorkspace() {
         ...(opts?.signal ? { signal: opts.signal } : {}),
         ...(opts?.paidFor ? { paidFor: true } : {}),
         line,
-      })).finally(() => { if (line !== opts?.line) line.stop() })
+      }))
+      const ok = opts?.line
+        ? await change()
+        : await onLine(lineKey(cell, activeLane), async () =>
+            // Changed to this voice by the run just waited for.
+            line.either((c) => changeVoiceBlocker(c, voice, opts?.audioId) === "up-to-date") || change(),
+          ).finally(() => line.stop())
       if (ok) {
         if (!opts?.quiet) toast.add({ type: "success", title: t("editor.timeline.changeVoiceDone", { name: voice.name }) })
         revalidateCells?.()
@@ -16902,10 +16927,11 @@ export function ProjectWorkspace() {
     }
     // Slice 13 (P13.8): falls back to the lane's always-loaded read of the
     // takes, so a take step undone from the Text view finds its take.
+    const own = getActiveCell(cellId)
     return resolveTakeLine({
       cellId,
       fileId: activeFileId ?? null,
-      cells: getActiveCells(),
+      cells: own ? [own] : [],
       workspaceAudio: workspaceAudioByCellIdRef.current,
       laneAudio: audioValidationByCellIdRef.current,
     })
@@ -17218,7 +17244,7 @@ export function ProjectWorkspace() {
     }
     return {
     end: () => following.stop(),
-    lineKey: (cellId) => `${lines.get(cellId)?.fileId}/${activeLane}/${cellId}`,
+    lineKey: (cellId) => lineKey(lines.get(cellId) ?? { id: cellId, fileId: "" }, activeLane),
     hasText: (cellId) => Boolean(textOf(cellId)),
     textOf,
     saveText: async (cellId, text) => {

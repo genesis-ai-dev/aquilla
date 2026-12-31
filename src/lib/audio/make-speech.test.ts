@@ -14,6 +14,7 @@ import {
   type MakeSpeechActions,
   type MakeSpeechRecipe,
 } from "./make-speech"
+import { onLine } from "./voice-runs"
 
 const recipe = (over: Partial<MakeSpeechRecipe> = {}): MakeSpeechRecipe => ({
   readerVoiceId: "layla", clone: true, characterVoiceId: "chip", ...over,
@@ -184,6 +185,44 @@ describe("a line already being worked on (AQU-2924)", () => {
     expect((await older).get("a")).toEqual({ kind: "waiting" })
     expect(again.get("a")).toEqual({ kind: "done" })
     expect(calls).toBe(2)
+  })
+
+  it("is spoken again when the second run asks for something else", async () => {
+    const spoken: string[] = []
+    let finish: (ok: boolean) => void = () => {}
+    let words = "one"
+    const actions: MakeSpeechActions = {
+      hasText: () => true, textOf: () => words, translate: async () => true, revoice: async () => true,
+      speak: (_id, voice) => {
+        spoken.push(`${voice} ${words}`)
+        return spoken.length === 1 ? new Promise((resolve) => { finish = resolve }) : Promise.resolve(true)
+      },
+    }
+    const older = runMakeSpeech(["a"], recipe({ clone: false }), actions, () => {})
+    await new Promise((r) => setTimeout(r))
+    const other = runMakeSpeech(["a"], recipe({ clone: false, readerVoiceId: "sam" }), actions, () => {})
+    words = "two"
+    const edited = runMakeSpeech(["a"], recipe({ clone: false }), actions, () => {})
+    await new Promise((r) => setTimeout(r))
+    expect(spoken).toEqual(["layla one"])
+    finish(true)
+    await Promise.all([older, other, edited])
+    expect(spoken.slice().sort()).toEqual(["layla one", "layla two", "sam two"])
+  })
+
+  it("waits for another kind of run that is on it", async () => {
+    const spoken: string[] = []
+    let finish: () => void = () => {}
+    const theirs = onLine("a", () => new Promise<void>((resolve) => { finish = resolve }))
+    const mine = runMakeSpeech(["a"], recipe({ clone: false }), {
+      hasText: () => true, translate: async () => true, revoice: async () => true,
+      speak: async (id) => { spoken.push(id); return true },
+    }, () => {})
+    await new Promise((r) => setTimeout(r))
+    expect(spoken).toEqual([])
+    finish()
+    await Promise.all([theirs, mine])
+    expect(spoken).toEqual(["a"])
   })
 
   it("skips a line deleted while it waited, instead of calling it failed", async () => {

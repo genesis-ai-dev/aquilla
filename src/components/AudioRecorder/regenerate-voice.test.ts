@@ -146,4 +146,16 @@ describe("regenerateVoiceTake — the new voice becomes the sounding take", () =
     })
     expect(emitDeselect).toHaveBeenCalledTimes(1)
   })
+
+  it("takes over from a take another run put there since", async () => {
+    const made = entryWith({ [A]: att(A), "vc-0-audio-c1-5.wav": att("vc-0-audio-c1-5.wav") }, "vc-0-audio-c1-5.wav")
+    const theirs = followLine(lineOf(before))
+    const line = followLine(lineOf(before), { read: () => ({ cell: lineOf(made), text: "bonjour" }) })
+    // An older request, landing now.
+    theirs.made("vc-0-audio-c1-5.wav")
+    await regenerateVoiceTake({
+      project, cell, entry: before, session, username: "sam", surface: "timeline", targetSlot: "recording", line,
+    })
+    expect(emitDeselect).toHaveBeenCalledTimes(1)
+  })
 })

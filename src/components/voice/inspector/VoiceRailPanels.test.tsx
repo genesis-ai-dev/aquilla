@@ -25,6 +25,7 @@ vi.mock("@/lib/sync/elevenlabs", async (orig) => ({
 }))
 vi.mock("@/lib/audio/sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
 
+const { stopVoiceRuns } = await import("@/lib/audio/voice-runs")
 const { setElevenLabsKey } = await import("@/lib/audio/elevenlabs/key")
 const { ClipInspector } = await import("./ClipInspector")
 const { AddVoicePanel } = await import("./AddVoicePanel")
@@ -203,6 +204,30 @@ describe("MakeSpeechPanel", () => {
     fireEvent.click(within(await screen.findByTestId("make-speech-review")).getByRole("button", { name: "Stop here" }))
     await waitFor(() => expect(screen.getByTestId("make-speech-run")).toBeEnabled())
     expect(calls).toEqual(["translate b"])
+  })
+
+  it("ends the run, and shows no draft, when stopped or closed while drafting", async () => {
+    for (const how of ["stop", "close"]) {
+      const { calls, actions } = harness()
+      let drafted: (ok: boolean) => void = () => {}
+      actions.translate.mockImplementation(() => new Promise((resolve) => { drafted = resolve }))
+      const end = vi.fn()
+      const view = render(
+        <MakeSpeechPanel
+          projectId="p1" voices={[elevenVoice("layla", "Layla")]} selectedCellIds={["b"]} onBack={vi.fn()}
+          actions={{ begin: () => ({ ...actions, end }) }} lines={lines}
+        />,
+      )
+      fireEvent.click(screen.getByRole("button", { name: "Make speech for 1 line" }))
+      await waitFor(() => expect(actions.translate).toHaveBeenCalled())
+      if (how === "stop") stopVoiceRuns()
+      else view.unmount()
+      drafted(true)
+      await waitFor(() => expect(end).toHaveBeenCalledTimes(1))
+      expect(screen.queryByTestId("make-speech-review")).toBeNull()
+      expect(calls).toEqual([])
+      if (how === "stop") view.unmount()
+    }
   })
 
   // Clone is one toggle, and offers only the voices a take can be cloned into.

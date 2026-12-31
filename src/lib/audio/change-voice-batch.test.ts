@@ -11,6 +11,7 @@ import { changeCellVoice, voiceConversionKey, voiceReferenceFingerprint } from "
 import { planChangeVoiceAll, runChangeVoiceAll } from "./change-voice-batch"
 import { injectOptimisticAudioAttachment } from "./audio-attachments-bus"
 import { getBatchProgress } from "./batch-audio"
+import { lineKey, onLine } from "./voice-runs"
 import { setTtsStatus, ttsStatusKey } from "./tts"
 
 const stock: Voice = { id: "v-stock", name: "Stock", color: "#000", provider: "gemini", voiceName: "Kore", prompt: "{text}" }
@@ -214,5 +215,21 @@ describe("a line recorded while the run was busy with others", () => {
       projectId: "p1", cells: [recorded("c1")], settings, session: null, author: "tester", openLines: () => () => "gone",
     })
     expect(result).toMatchObject({ converted: 0, failed: 0 })
+  })
+
+  it("waits for a line another run is on, and does not convert it twice", async () => {
+    vi.mocked(changeCellVoice).mockReset().mockResolvedValue(true)
+    let finish: () => void = () => {}
+    let done = false
+    const theirs = onLine(lineKey(recorded("c1")), () => new Promise<void>((resolve) => { finish = () => { done = true; resolve() } }))
+    const run = runChangeVoiceAll({
+      projectId: "p1", cells: [recorded("c1")], settings, session: null, author: "tester",
+      openLines: () => (l) => ({ cell: done ? convertedFor(l.id, anna) : recorded(l.id), text: "x" }),
+    })
+    await new Promise((r) => setTimeout(r))
+    finish()
+    await theirs
+    expect(await run).toMatchObject({ converted: 0, failed: 0, skipped: { "up-to-date": 1 } })
+    expect(changeCellVoice).not.toHaveBeenCalled()
   })
 })

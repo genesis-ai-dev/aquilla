@@ -121,9 +121,9 @@ async function regenerate(args: RegenerateVoiceArgs, line: FollowedLine): Promis
   // per-(cell, slot) rule the server already enforces.
   //
   // AQU-2924: and only while the slot still holds the take it held when the run
-  // began. One recorded or picked since is a person's choice and stays.
-  const recSel = isDefaultTrackSlot(targetSlot) ? entry?.selectedAudioId : null
-  if (recSel && isOwnTake(cell, recSel, entry?.attachments[recSel]) && line.holds("recording", recSel)) {
+  // began, or one another run made. One a person recorded or picked since stays.
+  const recSel = entry && isDefaultTrackSlot(targetSlot) ? line.yields("recording") : null
+  if (recSel && isOwnTake(cell, recSel, line.takes()?.attachments?.[recSel])) {
     const where = {
       projectId: project.id, fileId: cell.fileId, cellId: cell.id, slot: "recording", author: username,
       ...(laneTag ? { targetLang: laneTag } : {}),
@@ -136,7 +136,7 @@ async function regenerate(args: RegenerateVoiceArgs, line: FollowedLine): Promis
     await displaceP
     notifyAudioAttachmentsChanged(cell.fileId)
     recordSlotChoice(
-      { cellId: cell.id, slot: "recording", before: playingInSlot(entry, "recording"), after: sourceClip?.audioId ?? null },
+      { cellId: cell.id, slot: "recording", before: recSel, after: sourceClip?.audioId ?? null },
       { fileId: cell.fileId },
     )
   }

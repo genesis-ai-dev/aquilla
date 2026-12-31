@@ -16,7 +16,7 @@ import type { ProjectTtsSettings, Voice } from "@/lib/parsers/types"
 import { runBatchJobs } from "./batch-audio"
 import { changeCellVoice, changeVoiceBlocker, recordingLinesOf, type ChangeVoiceBlocker } from "./change-voice"
 import { followLines, type OpenLines } from "./live-line"
-import { startVoiceRun, stopVoiceRuns } from "./voice-runs"
+import { lineKey, onLine, startVoiceRun, stopVoiceRuns } from "./voice-runs"
 import { getTtsStatus, ttsStatusKey } from "./tts"
 import { resolveCastVoice } from "./voices"
 
@@ -93,19 +93,27 @@ export async function runChangeVoiceAll(args: ChangeVoiceAllArgs): Promise<Chang
     targets,
     async ({ cell, voice }) => {
       const line = lines.of(cell)
-      const ok = await changeCellVoice({
-        projectId: args.projectId,
-        cell,
-        voice,
-        session: args.session,
-        author: args.author,
-        // AQU-2499 (review, Nov 9): each new take goes in the open language,
-        // as a one-line Change voice does; without it a second language's
-        // takes were filed under the default one.
-        ...(args.targetLang ? { targetLang: args.targetLang } : {}),
-        signal,
-        line,
-      })
+      const ok = await onLine(lineKey(cell, args.targetLang), async () => {
+        // AQU-2924: another run has changed it to this voice since this one began.
+        if (line?.either((c) => changeVoiceBlocker(c, voice) === "up-to-date")) return "up-to-date" as const
+        return changeCellVoice({
+          projectId: args.projectId,
+          cell,
+          voice,
+          session: args.session,
+          author: args.author,
+          // AQU-2499 (review, Nov 9): each new take goes in the open language,
+          // as a one-line Change voice does; without it a second language's
+          // takes were filed under the default one.
+          ...(args.targetLang ? { targetLang: args.targetLang } : {}),
+          signal,
+          line,
+        })
+      }, { signal })
+      if (ok === "up-to-date") {
+        result.skipped["up-to-date"]++
+        return
+      }
       if (ok) result.converted++
       // Cancelled while waiting to try again is not a failure, and nor is a
       // line deleted meanwhile.

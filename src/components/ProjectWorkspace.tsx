@@ -654,10 +654,11 @@ import { isScriptureBook, mediaFileKind, startingLayout } from "@/components/tim
 import { useMediaDock } from "@/components/timeline/useMediaDock"
 import { MEDIA_VIEW_BODY_CLASS } from "@/components/timeline/media-dock-layout"
 import { MediaDockBody } from "@/components/timeline/MediaDockBody"
+import { openClickedTake } from "@/components/voice/take-click"
 import { StationMenuItems } from "@/components/station/StationHistory"
 import type { StationHost, StationTake } from "@/components/station/station-host"
 import type { InsertChoice } from "@/components/station/StationEdits"
-import { followNewTake, onStationShowRequest, openHiddenPick, openInStation, pickWhileHidden, setStationAvailable } from "@/lib/station/target"
+import { followNewTake, onStationShowRequest, openHiddenPick, openInStation, setStationAvailable } from "@/lib/station/target"
 import { STATION_PICKS } from "@/lib/station/picks"
 import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import type { SyncTokenResponse } from "@/lib/sync/sync-token"
@@ -17347,18 +17348,13 @@ export function ProjectWorkspace() {
   const stationShowingRef = useRef(false)
   const handleTakeChosen = useCallback((cellId: string, audioId: string) => {
     const owner = resolveTakeCellRef.current(cellId)
-    // AQU-2577: a clicked clip is what the Voices rail is about until the user
-    // goes back to the roster.
-    if (owner) {
-      setInspectedTake({ fileId: owner.fileId, cellId, audioId })
-      setPickedGhostIds([])
-      setDockTab("voices")
-    }
-    if (!STATION_PICKS.wayIn.followTimelineSelection || !owner) return
-    // Hidden: the Station opens on this take when it next shows (Sam, Nov 30).
-    if (stationShowingRef.current) openInStation({ fileId: owner.fileId, cellId, audioId })
-    else pickWhileHidden({ fileId: owner.fileId, cellId, audioId })
-  }, [setDockTab])
+    if (!owner) return
+    openClickedTake(
+      { fileId: owner.fileId, cellId, audioId },
+      { openFileId: activeFileId ?? null, stationShowing: stationShowingRef.current },
+      { inspect: setInspectedTake, clearPicked: () => setPickedGhostIds([]), bringForward: () => setDockTab("voices") },
+    )
+  }, [setDockTab, activeFileId])
   // AQU-2811: clicking off the clip on the timeline closes its inspector; the
   // Voices rail falls back to Make speech (VoiceSidebar).
   const handleTakeDeselected = useCallback(() => setInspectedTake(null), [])

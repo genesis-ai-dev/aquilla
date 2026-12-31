@@ -115,6 +115,14 @@
       "reason": "Same path and same reasoning as GHSA-37g9-w4hg-h9qr.",
       "addedOn": "2026-12-31",
       "reviewBy": "2027-01-31"
+    },
+    {
+      "ghsa": "RUSTSEC-2026-0724",
+      "module": "zbus",
+      "severity": "unrated",
+      "reason": "RUSTSEC-2026-0724 describes a D-Bus disconnection when zbus receives a message with an unknown header field (zbus 5.19.0). D-Bus is a Linux-only IPC mechanism; on macOS and Windows (the primary shipping platforms) this code path is inactive. On Linux, triggering the disconnect requires another process on the same machine to send a crafted or malformed D-Bus message to the app — not achievable from outside the host. The advisory is unrated severity. zbus is a transitive dependency of tauri-plugin-deep-link and tauri-plugin-single-instance; upgrading to the fixed version (>=6.9.0) is a zbus major version bump that requires coordinated updates to those tauri plugins and must be reviewed by a person. The app source code (src-tauri/src/) has no direct zbus import. Upgrade when a human can coordinate the tauri-plugin-deep-link and tauri-plugin-single-instance major-version bump.",
+      "addedOn": "2026-12-31",
+      "reviewBy": "2027-02-28"
     }
   ]
 }

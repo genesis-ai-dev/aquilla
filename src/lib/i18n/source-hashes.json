@@ -214215,6 +214215,19 @@
     "parallels.validated": "eb23fb4ea0f71a64",
     "parallels.notValidated": "7c74a8d0f616145d",
     "parallels.notTranslated": "7552994887bda15d",
-    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a"
+    "terminology.livingMemory.laneSwitchesEditor": "5659f6e6f2f5af6a",
+    "parallels.empty.noCell": "e808d4634b00ecdf",
+    "parallels.empty.shared": "d7aed1ccfc192ef2",
+    "parallels.empty.translated": "24d48ea3f9dc7e6a",
+    "parallels.translatedOnly": "afbe1aa473b69817",
+    "parallels.related": "d6916d43e966e731",
+    "parallels.footer.ranked": "2e6dda9b70d50950",
+    "parallels.section.similar": "4c6d45b51095ce26",
+    "parallels.chip.listed": "ea155622b1fa2c2f",
+    "parallels.section.project": "4ca06a005d299af6",
+    "parallels.reference.title": "adc36375d2044a4a",
+    "parallels.reference.none": "a70f81c04d17bf3f",
+    "parallels.reference.noVerse": "5433c050d7942a7a",
+    "parallels.elsewhere": "100ef6a71bac925f"
   }
 }

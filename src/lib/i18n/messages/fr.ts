@@ -8771,6 +8771,7 @@ export const fr: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "Ceci nécessite le rôle Contributeur ou supérieur.",
   "terminology.livingMemory.projectLeadRequiredTooltip": "Ceci nécessite le rôle Responsable de projet ou supérieur.",
   "terminology.livingMemory.loadingCountAria": "Chargement du nombre",
+  "terminology.livingMemory.laneSwitchesEditor": "Change aussi l'éditeur.",
   "terminology.livingMemory.validatedCount": {"forms":{"one":"{count} validée","many":"{count} validées","other":"{count} validées"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "Aller à la page Terminologie",
   "terminology.livingMemory.loadErrorPrefix": "Impossible de charger la mémoire complète du projet : {message}",

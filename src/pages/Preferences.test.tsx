@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen, within } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { OrgProvider } from "@/context/OrgContext"
@@ -7,6 +8,8 @@ import { ThemeModeProvider } from "@/branding/ThemeMode"
 import { FontSizeProvider, FONT_SIZE_STORAGE_KEY } from "@/branding/FontSize"
 import { I18nProvider } from "@/lib/i18n/I18nProvider"
 import { Preferences, PreferencesDialog } from "./Preferences"
+import { SessionExpiredBanner } from "@/components/SessionExpiredBanner"
+import { clearSessionExpired, notifySessionExpired } from "@/lib/errors/session-expired-signal"
 import { getTranslatorProfile } from "@/lib/translator-profile"
 
 // AQU-1277: OrgProvider loads the project directory via
@@ -21,6 +24,14 @@ const authState = vi.hoisted(() => ({ signedIn: true, loading: false }))
 vi.mock("@/hooks/useFrontierSession", () => ({
   useFrontierSession: () => ({ session: authState.signedIn ? { jwt: "jwt", username: "wendi", createdAt: "x" } : null, loading: authState.loading }),
 }))
+const accounts = vi.hoisted(() => ({ active: null as { jwt: string; username: string } | null }))
+vi.mock("@/hooks/useAccounts", async (importActual) => {
+  const actual = await importActual<typeof import("@/hooks/useAccounts")>()
+  return { ...actual, useAccounts: () => {
+    const real = actual.useAccounts()
+    return accounts.active ? { ...real, active: accounts.active } : real
+  } }
+})
 vi.mock("@/lib/frontier/orgs", () => ({ listMyOrgs: vi.fn(async () => []) }))
 vi.mock("@/components/AccountSwitcher", () => ({ AccountSwitcher: () => null }))
 vi.mock("@/hooks/useAnalyticsConsent", () => ({
@@ -226,6 +237,7 @@ describe("PreferencesDialog", () => {
       key: "editor",
     }
     render(
+      <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter
         initialIndex={1}
         initialEntries={[
@@ -249,7 +261,8 @@ describe("PreferencesDialog", () => {
             </FontSizeProvider>
           </ThemeModeProvider>
         </I18nProvider>
-      </MemoryRouter>,
+      </MemoryRouter>
+      </QueryClientProvider>,
     )
 
     const dialog = screen.getByTestId("preferences-dialog")
@@ -269,6 +282,51 @@ describe("PreferencesDialog", () => {
     await userEvent.click(screen.getByRole("button", { name: /close/i }))
     expect(screen.getByTestId("editor-background")).toBeInTheDocument()
     expect(screen.queryByTestId("preferences-dialog")).not.toBeInTheDocument()
+  })
+})
+
+// AQU-2812: the window covers the app-wide banner, so an expired session left
+// "Log in again" in sight and out of reach.
+describe("PreferencesDialog with an expired session", () => {
+  afterEach(() => {
+    accounts.active = null
+    clearSessionExpired()
+    vi.unstubAllGlobals()
+  })
+
+  it("offers Log in again inside the window, which opens the login over it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "session_expired" }), { status: 401 })))
+    accounts.active = { jwt: "jwt", username: "wendi" }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={["/preferences/login-methods"]}>
+        <I18nProvider>
+          <ThemeModeProvider>
+            <FontSizeProvider>
+              <OrgProvider>
+                <SessionExpiredBanner />
+                <Routes>
+                  <Route path="/preferences/:section" element={<PreferencesDialog />} />
+                </Routes>
+              </OrgProvider>
+            </FontSizeProvider>
+          </ThemeModeProvider>
+        </I18nProvider>
+      </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    act(() => notifySessionExpired("jwt"))
+
+    const preferences = screen.getByTestId("preferences-dialog")
+    expect(within(preferences).getByText(/Your session expired\./)).toBeInTheDocument()
+    // The app-wide banner is under the window: only the window's own is in reach.
+    expect(screen.getAllByRole("button", { name: "Log in again" })).toHaveLength(1)
+    await userEvent.click(within(preferences).getByRole("button", { name: "Log in again" }))
+    expect(await screen.findByRole("dialog", { name: "Log in to Aquilla" })).toBeInTheDocument()
+    expect(preferences).toBeInTheDocument()
+
+    act(() => clearSessionExpired())
+    expect(within(preferences).queryByText(/Your session expired\./)).toBeNull()
   })
 })
 

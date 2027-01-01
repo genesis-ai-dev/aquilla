@@ -50,3 +50,31 @@ export function resolveEditorFileId(args: {
     ?? onlyFile
   )
 }
+
+/**
+ * What to do about the file id the URL already carries.
+ *
+ *   - "open": the project on screen has it.
+ *   - "wait": it is not on screen, but the project's own file list has not
+ *     arrived there yet. A page opened from a link paints first from an older
+ *     copy of the project (the account's project list, an earlier visit, the
+ *     project that was open before), and any of these can be missing the file.
+ *   - "missing": the project's own list is on screen and does not have it.
+ */
+export function routeFileStanding(args: {
+  projectId: string
+  fileId: string
+  /** The files the workspace lists, still-uploading ones included. */
+  shownFileIds: readonly string[]
+  /** Every file of the record on screen, before hidden and deleted ones drop out. */
+  recordFileIds: readonly string[]
+  /** The list this page's own project read brought back; null before it lands. */
+  read: { projectId: string; fileIds: readonly string[] } | null
+}): "open" | "wait" | "missing" {
+  const { fileId, read } = args
+  if (args.shownFileIds.includes(fileId)) return "open"
+  if (read?.projectId !== args.projectId) return "wait"
+  // Read, but the record on screen has not caught up with the read.
+  if (read.fileIds.includes(fileId) && !args.recordFileIds.includes(fileId)) return "wait"
+  return "missing"
+}

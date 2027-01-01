@@ -93,6 +93,9 @@ export interface SynthOptions {
   apiKey?: string
   speed?: number
   geminiContext?: GeminiTtsContext
+  /** AQU-2924: the words as they are now, read as they are sent to the engine:
+   *  the model can take minutes to download first. */
+  currentText?: () => string
   onProgress?: (p: { loaded: number; total: number; file: string; status: string }) => void
 }
 
@@ -116,7 +119,7 @@ export async function synthesizeToWavBlob(
   if (provider === "gemini") {
     opts.onProgress?.({ loaded: 0, total: 0, file: "Gemini TTS", status: "ready" })
     return synthesizeGeminiTtsToWavBlob({
-      text: cleanText,
+      text: opts.currentText?.() ?? cleanText,
       apiKey: opts.apiKey ?? "",
       voice,
       context: opts.geminiContext,
@@ -128,6 +131,7 @@ export async function synthesizeToWavBlob(
   const lang = (voice.voiceName ?? "").trim()
   if (!lang) throw new Error("Set a supported MMS language code (e.g. eng, fra, spa) on this voice before generating.")
   const worker = await getMmsWorker()
+  const now = opts.currentText?.() ?? cleanText
   const requestId = `mms-${++workerSeq}`
   const result = await new Promise<MmsResultMessage>((resolve, reject) => {
     const onMessage = (event: MessageEvent<MmsResultMessage | MmsErrorMessage | MmsProgressMessage>) => {
@@ -143,7 +147,7 @@ export async function synthesizeToWavBlob(
       else { noteModelDownloadSettled("mms", false); reject(new Error(friendlyMmsError(m.message))) }
     }
     worker.addEventListener("message", onMessage)
-    const req: MmsSynthRequest = { type: "synth", requestId, lang, text: cleanText }
+    const req: MmsSynthRequest = { type: "synth", requestId, lang, text: now }
     worker.postMessage(req)
   })
   return pcmToWavBlob(result.pcm, result.sampleRate)
@@ -169,6 +173,8 @@ export async function synthesizeForCell(
     speed?: number
     geminiContext?: GeminiTtsContext
     onProgress?: SynthOptions["onProgress"]
+    /** AQU-2924: see `SynthOptions`. */
+    currentText?: () => string
     /** AQU-433: Org-level baseline key; used when neither project nor user key is set. */
     orgApiKey?: string
   },
@@ -184,6 +190,7 @@ export async function synthesizeForCell(
     speed: args.speed,
     geminiContext: args.geminiContext,
     onProgress: args.onProgress,
+    currentText: args.currentText,
   })
 }
 

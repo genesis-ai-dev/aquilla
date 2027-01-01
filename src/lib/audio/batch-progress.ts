@@ -53,6 +53,29 @@ export function setBatchProgress(p: BatchProgress | null) {
   notify()
 }
 
+/** AQU-2924: the batches going, the one on the banner last. */
+const _open: { progress: BatchProgress }[] = []
+
+/**
+ * A batch's own place on the one banner. When it ends while another goes on,
+ * the banner shows that one: cleared, it would take away its Stop.
+ */
+export function openBatchProgress(first: BatchProgress): { set(p: BatchProgress): void; close(): void } {
+  const mine = { progress: first }
+  _open.push(mine)
+  setBatchProgress(first)
+  return {
+    set(p) {
+      mine.progress = p
+      if (_open.at(-1) === mine) setBatchProgress(p)
+    },
+    close() {
+      _open.splice(_open.indexOf(mine), 1)
+      setBatchProgress(_open.at(-1)?.progress ?? null)
+    },
+  }
+}
+
 /** AQU-2836: a batch job is waiting for the connection to come back. */
 export function addBatchConnectionWait() {
   _connectionWaits += 1

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { resolveEditorFileId } from "./editor-file-restore"
+import { resolveEditorFileId, routeFileStanding } from "./editor-file-restore"
 
 describe("resolveEditorFileId (AQU-1537)", () => {
   it("opens the single file of a one-file project with no history at all", () => {
@@ -55,5 +55,25 @@ describe("resolveEditorFileId (AQU-1537)", () => {
 
   it("keeps the empty state while the project has no files", () => {
     expect(resolveEditorFileId({ savedFileId: "f1", knownFileIds: [] })).toBeNull()
+  })
+})
+
+describe("routeFileStanding — a link to a file, before the project's file list is in", () => {
+  const at = (over: Partial<Parameters<typeof routeFileStanding>[0]>) => routeFileStanding({
+    projectId: "p", fileId: "linked", shownFileIds: ["old"], recordFileIds: ["old"],
+    read: { projectId: "p", fileIds: ["old"] }, ...over,
+  })
+
+  it.each([
+    ["the project on screen has it", { shownFileIds: ["old", "linked"], read: null }, "open"],
+    ["nothing has been read yet", { read: null }, "wait"],
+    ["only the previous project has been read", { read: { projectId: "before", fileIds: ["old"] } }, "wait"],
+    ["the read has it and the screen has not caught up", { read: { projectId: "p", fileIds: ["old", "linked"] } }, "wait"],
+    ["the project does not have it", {}, "missing"],
+    // Deleted here a moment ago, or a hidden companion file.
+    ["the record has it but the workspace does not list it",
+      { recordFileIds: ["old", "linked"], read: { projectId: "p", fileIds: ["old", "linked"] } }, "missing"],
+  ] as const)("%s", (_, over, standing) => {
+    expect(at(over)).toBe(standing)
   })
 })

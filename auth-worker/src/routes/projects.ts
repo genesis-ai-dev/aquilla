@@ -901,7 +901,7 @@ projects.get("/:projectId", authMiddleware, async (c) => {
   if (!role) return c.json({ error: "not found or no access" }, 403)
 
   const row = await c.env.AQUILLA_PG.prepare(
-    `SELECT p.id, p.name, p.org_id, p.archived_at, p.archived_by, p.is_active,
+    `SELECT p.id, p.name, p.org_id, p.created_at, p.archived_at, p.archived_by, p.is_active,
             p.source_project_id, p.source_link_mode, p.source_link_consumes,
             p.source_link_gate, p.source_link_cursor,
             p.pm_user_id, pmu.username AS pm_username,
@@ -916,6 +916,7 @@ projects.get("/:projectId", authMiddleware, async (c) => {
       id: string
       name: string
       org_id: number | null
+      created_at: string | null
       archived_at: string | null
       archived_by: number | null
       archived_by_username: string | null
@@ -1000,6 +1001,7 @@ projects.get("/:projectId", authMiddleware, async (c) => {
     languageEditMinRole,
     commentCreateMinRole: commentFloors.commentCreateMinRole,
     commentResolveMinRole: commentFloors.commentResolveMinRole,
+    createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
     archivedAt: row.archived_at,
     archivedBy: row.archived_by
       ? { id: row.archived_by, username: row.archived_by_username }

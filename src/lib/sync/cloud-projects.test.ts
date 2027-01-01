@@ -327,6 +327,11 @@ describe("minimalProjectRecord", () => {
     expect(typeof record.createdAt).toBe("string")
   })
 
+  it("carries the project's own creation time when the server sends it", () => {
+    const record = minimalProjectRecord({ ...summary, createdAt: "2026-04-20T10:00:00.123Z" })
+    expect(record.createdAt).toBe("2026-04-20T10:00:00.123Z")
+  })
+
   it("stamps syncRole from the summary's role so Dashboard can gate actions", () => {
     const record = minimalProjectRecord(summary)
     expect(record.syncRole?.level).toBe(700)

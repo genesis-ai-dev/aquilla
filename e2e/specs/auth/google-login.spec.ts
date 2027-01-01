@@ -6,19 +6,18 @@ import { ensureAuthState, injectSession } from "../../helpers/auth"
 // claims against real Postgres; this suite verifies browser intent, navigation,
 // and adoption of a real Aquilla JWT. It does not claim live Google verification.
 test.beforeEach(async () => { await resetBackend() })
-// FIXME(bug): since be37c45db (AQU-2631) a direct /preferences/login-methods visit mounts the modal
-// PreferencesDialog. On a 401, LoginMethodsSection hides itself and defers to the global
-// SessionExpiredBanner, but the modal overlay makes that banner inert and aria-hidden, so
-// "Log in again" is unreachable. Re-enable once the dialog offers recovery itself.
-test.fixme("invalidated login-method session offers reauthentication with its settings destination", async ({ page }) => {
+// A direct /preferences/login-methods visit opens the Preferences window over the
+// app-wide banner, so the window carries its own (AQU-2812).
+test("invalidated login-method session offers reauthentication with its settings destination", async ({ page }) => {
   await page.goto("/login")
   await injectSession(page, await ensureAuthState("alice"))
   await page.route("**/api/v2/auth/oauth/google/methods", route => route.fulfill({status:401,json:{error:"Password changed"}}))
   await page.goto("/preferences/login-methods")
-  await expect(page.getByRole("alert")).toContainText("Your session expired.")
+  const recovery = page.getByTestId("preferences-dialog").getByRole("alert")
+  await expect(recovery).toContainText("Your session expired.")
   const destination = page.url()
-  await page.getByRole("alert").getByRole("button", { name: "Log in again", exact: true }).click()
-  await expect(page.getByRole("dialog")).toBeVisible()
+  await recovery.getByRole("button", { name: "Log in again", exact: true }).click()
+  await expect(page.getByRole("dialog", { name: "Log in to Aquilla", exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: "Log in", exact: true })).toBeVisible()
   expect(page.url()).toBe(destination)
 

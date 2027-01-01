@@ -1,5 +1,6 @@
 import { EmptyState } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
+import { SessionExpiredBanner } from "@/components/SessionExpiredBanner"
 import { LoginMethodsSection } from "@/components/settings/LoginMethodsSection"
 import { Button } from "@/components/ui/button"
 import { useLayoutEffect, useRef, useState } from "react"
@@ -700,6 +701,7 @@ export function PreferencesDialog() {
           <DialogTitle>{t("nav.account.preferences")}</DialogTitle>
           <DialogDescription>{t("onboarding.preferences.dialogDescription")}</DialogDescription>
         </DialogHeader>
+        <SessionExpiredBanner inDialog />
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <SaveStatusProvider>
             {section

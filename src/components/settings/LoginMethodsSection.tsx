@@ -115,7 +115,7 @@ function AccountLoginMethods({
       document.removeEventListener("visibilitychange", refreshOnReturn)
     }
   }, [])
-  if (sessionExpired) return null // The shared recovery banner owns this state.
+  if (sessionExpired) return null // The recovery banner owns this state: the app's, or the Preferences window's own.
   return (
     <SettingsGroup>
       {error && (

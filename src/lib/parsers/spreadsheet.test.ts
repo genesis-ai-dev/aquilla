@@ -9,10 +9,42 @@ import {
   parseCsvToSheet,
   parseXlsxToSheets,
   applyColumnMapping,
+  guessTableStart,
   mappedRowsToStrings,
   matchPairedRowsToSourceCells,
   splitCastName,
 } from "./spreadsheet"
+
+// ─── Where the table starts ──────────────────────────────────────────────────
+
+describe("guessTableStart", () => {
+  const start = (csv: string) => guessTableStart(csv.split("\n").map((line) => line.split(",")))
+
+  it.each([
+    ["a title above the names", "Chapter one\nref,source,target\nGEN 1:1,Hello,Bonjour", 1],
+    ["a title and a blank line", "Chapter one\n\nref,source,target\nGEN 1:1,Hello,Bonjour", 2],
+    ["a title padded to the table's width", "Chapter one,,\nref,source,target\nGEN 1:1,Hello,Bonjour", 1],
+    ["a table nobody has translated yet", "Chapter one\nsource,target\nHello,\nBye,", 1],
+    ["a title that is itself a column name", "Translation\nsource,target\nHello,Bonjour\nBye,Salut", 1],
+    ["names we do not know, over full rows", "Chapter one\nTexte,Traduction\nHello,Bonjour\nBye,Salut", 1],
+  ])("finds the table under %s", (_what, csv, row) => {
+    expect(start(csv)).toBe(row)
+  })
+
+  // Starting too low drops lines without a word, so a doubtful sheet starts at
+  // its first row.
+  it.each([
+    ["one column with a stray second cell", "Source\nHello\nWorld,check this\nBye"],
+    ["one column without a name and a stray second cell", "Hello\nWorld,check this\nBye\nAgain"],
+    ["one column with a line of two known words", "Source\nHello\nstart,end\nBye\nAgain"],
+    ["one column padded with empty cells", "Hello,\nWorld,check this\nBye,\nAgain,"],
+    ["a word list whose words are column names", "hello,hola\nstart,end\nbye,salut"],
+    ["a first row holding one known name", "source,notes\nstart,end\nbye,salut"],
+    ["an empty sheet", ""],
+  ])("starts at the first row: %s", (_what, csv) => {
+    expect(start(csv)).toBe(0)
+  })
+})
 
 // ─── AQU-439: splitCastName ──────────────────────────────────────────────────
 
@@ -283,7 +315,7 @@ describe("applyColumnMapping", () => {
 
   it("maps columns correctly with header", () => {
     const mapping = { sourceCol: 1, targetCol: 2, labelCol: 0, typeCol: 4, castCol: 3, startCol: null, endCol: null }
-    const result = applyColumnMapping(rows, mapping, true)
+    const result = applyColumnMapping(rows, mapping, 1)
     expect(result).toHaveLength(2)
     expect(result[0].original).toBe("In the beginning")
     expect(result[0].translated).toBe("Au commencement")
@@ -297,14 +329,14 @@ describe("applyColumnMapping", () => {
   it("skips rows with empty source column", () => {
     const rowsWithEmpty = [["ref", "source"], ["GEN 1:1", ""], ["GEN 1:2", "Text"]]
     const mapping = { sourceCol: 1, targetCol: null, labelCol: 0, castCol: null, startCol: null, endCol: null }
-    const result = applyColumnMapping(rowsWithEmpty, mapping, true)
+    const result = applyColumnMapping(rowsWithEmpty, mapping, 1)
     expect(result).toHaveLength(1)
     expect(result[0].ref).toBe("GEN 1:2")
   })
 
   it("works without header", () => {
     const mapping = { sourceCol: 0, targetCol: 1, labelCol: null, castCol: null, startCol: null, endCol: null }
-    const result = applyColumnMapping(rows, mapping, false) // no header skip
+    const result = applyColumnMapping(rows, mapping, 0) // no header skip
     expect(result[0].original).toBe("ref") // header row treated as data
     expect(result).toHaveLength(3)
   })
@@ -312,7 +344,7 @@ describe("applyColumnMapping", () => {
   it("parses HH:MM:SS timestamps", () => {
     const tsRows = [["00:01:00", "00:01:30", "Hello"]]
     const mapping = { sourceCol: 2, targetCol: null, labelCol: null, castCol: null, startCol: 0, endCol: 1 }
-    const result = applyColumnMapping(tsRows, mapping, false)
+    const result = applyColumnMapping(tsRows, mapping, 0)
     expect(result[0].start).toBe(60)
     expect(result[0].end).toBe(90)
   })
@@ -320,7 +352,7 @@ describe("applyColumnMapping", () => {
   it("parses bare numeric timestamps", () => {
     const tsRows = [["3.5", "7.0", "text"]]
     const mapping = { sourceCol: 2, targetCol: null, labelCol: null, castCol: null, startCol: 0, endCol: 1 }
-    const result = applyColumnMapping(tsRows, mapping, false)
+    const result = applyColumnMapping(tsRows, mapping, 0)
     expect(result[0].start).toBe(3.5)
     expect(result[0].end).toBe(7)
   })

@@ -8830,6 +8830,7 @@ export const ms: Catalog = {
   "terminology.livingMemory.contributorRequiredTooltip": "Ini memerlukan peranan Penyumbang atau lebih tinggi.",
   "terminology.livingMemory.projectLeadRequiredTooltip": "Ini memerlukan peranan Ketua projek atau lebih tinggi.",
   "terminology.livingMemory.loadingCountAria": "Memuatkan kiraan",
+  "terminology.livingMemory.laneSwitchesEditor": "Turut menukar penyunting.",
   "terminology.livingMemory.validatedCount": {"forms":{"other":"{count} disahkan"},"countVar":"count"},
   "terminology.livingMemory.goToTerminologyAria": "Pergi ke halaman Istilah",
   "terminology.livingMemory.loadErrorPrefix": "Tidak dapat memuatkan ingatan projek sepenuhnya: {message}",

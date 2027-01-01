@@ -143,7 +143,7 @@ async function throttle(
   })
   if (decision.allowed) return null
   return Response.json(
-    { error: "rate_limited", message: "Too many ElevenLabs requests, slow down." },
+    { error: "rate_limited", message: "Too many ElevenLabs requests, slow down.", retryAfterSeconds: decision.retryAfterSeconds },
     { status: 429, headers: { "Retry-After": String(decision.retryAfterSeconds) } },
   )
 }

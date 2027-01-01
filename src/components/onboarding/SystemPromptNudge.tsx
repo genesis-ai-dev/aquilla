@@ -1,18 +1,34 @@
+import { useState } from "react"
 import { Sparkles, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { projectTranslationInstructions } from "@/lib/instructions/project-instructions"
 import type { ProjectRecord } from "@/lib/parsers/types"
-import { patchProject } from "@/lib/store/project-index"
 import { SETTINGS_EDIT_ROLE_FLOOR } from "@/hooks/useProjectSettings"
 import { useT } from "@/lib/i18n/I18nProvider"
 
 interface SystemPromptNudgeProps {
   project: ProjectRecord
-  onProjectUpdated: (p: ProjectRecord) => void
-  onCustomize: () => void
+  /** Opens Living Memory → Instructions, where they are written. */
+  onWriteInstructions: () => void
 }
 
 const NUDGE_DELAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Where a dismissal is kept: a key of its own, per project, on this device.
+ * Never in a saved project record: the project on screen carries organization
+ * defaults, and a saved copy of it reads as the project's own settings, which
+ * `useProjectSettings` may then send to the server for everyone.
+ */
+const dismissedKey = (projectId: string) => `aquilla:instructions-nudge-dismissed:${projectId}`
+
+function isDismissedOnThisDevice(projectId: string): boolean {
+  try {
+    return localStorage.getItem(dismissedKey(projectId)) !== null
+  } catch {
+    return false
+  }
+}
 
 /**
  * Soft, one-time banner that appears in the editor when:
@@ -27,11 +43,13 @@ const NUDGE_DELAY_MS = 24 * 60 * 60 * 1000
  *    write something the app won't let them save
  *
  * The "eventually" nudge for founders who skipped writing AI instructions.
- * "Customize" (opens the setup checklist) OR clicking the X both stop future
- * nags via `defaultPromptNudgeDismissedAt`.
+ * "Write instructions" opens the page where they are written and leaves the
+ * banner alone: it goes once instructions exist. Only the X stops future nags,
+ * on this device. A `defaultPromptNudgeDismissedAt` on an older saved
+ * record still counts.
  */
 export function shouldShowSystemPromptNudge(project: ProjectRecord): boolean {
-  if (project.defaultPromptNudgeDismissedAt) return false
+  if (project.defaultPromptNudgeDismissedAt || isDismissedOnThisDevice(project.id)) return false
   if ((project.syncRole?.level ?? 0) < SETTINGS_EDIT_ROLE_FLOOR) return false
   if (projectTranslationInstructions(project)) return false
   const created = Date.parse(project.createdAt)
@@ -42,16 +60,19 @@ export function shouldShowSystemPromptNudge(project: ProjectRecord): boolean {
   return true
 }
 
-export function SystemPromptNudge({ project, onProjectUpdated, onCustomize }: SystemPromptNudgeProps) {
+export function SystemPromptNudge({ project, onWriteInstructions }: SystemPromptNudgeProps) {
   const t = useT()
-  if (!shouldShowSystemPromptNudge(project)) return null
+  // Holds for this visit even where the browser refuses to store it.
+  const [dismissedId, setDismissedId] = useState<string | null>(null)
+  if (dismissedId === project.id || !shouldShowSystemPromptNudge(project)) return null
 
-  async function dismiss() {
-    const updated = await patchProject(project.id, (p) => ({
-      ...p,
-      defaultPromptNudgeDismissedAt: new Date().toISOString(),
-    }))
-    if (updated) onProjectUpdated(updated)
+  function dismiss() {
+    try {
+      localStorage.setItem(dismissedKey(project.id), new Date().toISOString())
+    } catch {
+      // Storage blocked or full: it comes back on the next visit.
+    }
+    setDismissedId(project.id)
   }
 
   return (
@@ -63,22 +84,14 @@ export function SystemPromptNudge({ project, onProjectUpdated, onCustomize }: Sy
           {t("onboarding.systemPromptNudge.detail")}
         </span>
       </p>
-      <Button
-        variant="default"
-        onClick={() => {
-          // Customizing fires the same dismiss path so we don't re-nag if the
-          // user later clears the instructions.
-          void dismiss()
-          onCustomize()
-        }}
-      >
-        {t("common.customize")}
+      <Button variant="default" onClick={onWriteInstructions}>
+        {t("onboarding.systemPromptNudge.action")}
       </Button>
       <Button
         type="button"
         variant="ghost"
         size="icon-xs"
-        onClick={() => void dismiss()}
+        onClick={dismiss}
         aria-label={t("common.dismiss")}
         className="text-muted-foreground"
       >

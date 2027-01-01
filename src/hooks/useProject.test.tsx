@@ -129,6 +129,8 @@ describe("useProject — thin-client fetch (Phase 2c-β)", () => {
     expect(second.result.current.status).toBe("ready")
     expect(second.result.current.project?.name).toBe("First name")
     expect(second.result.current.roleLevel).toBe(700)
+    // Painted, but not read yet by this mount: the seed may be missing a file.
+    expect(second.result.current.fileListRead).toBeNull()
     // The authoritative fetch still runs and its answer wins.
     await waitFor(() => expect(second.result.current.project?.name).toBe("Renamed on server"))
     expect(calls).toBe(2)
@@ -183,6 +185,38 @@ describe("useProject — thin-client fetch (Phase 2c-β)", () => {
     await waitFor(() => expect(result.current.provisional).toBe(false))
     expect(result.current.project?.files.map((f) => f.id)).toEqual(["f-old", "f-new"])
     expect(result.current.roleLevel).toBe(600)
+  })
+
+  // A link to a file the directory does not list yet: the workspace leaves a
+  // file only once this says the project was read, so it must not say so while
+  // the record on screen is still the directory's.
+  it("stays provisional until the read's own files are the ones on screen", async () => {
+    rememberListedProjects([
+      { id: "p-link", name: "Listed", gitlabProjectId: null, role: { level: 500, name: "translator", source: "org" }, files: [] } as never,
+    ])
+    global.fetch = vi.fn<typeof fetch>(async () => new Response(
+      JSON.stringify({
+        id: "p-link", name: "Listed", gitlabProjectId: null,
+        role: { level: 500, name: "translator", source: "org" },
+        files: [{ id: "f-linked", name: "Linked.usfm", type: "usfm", cellCount: 4 }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    )) as unknown as typeof fetch
+    let localRead!: () => void
+    mockedGetProject.mockImplementationOnce(() => new Promise((resolve) => { localRead = () => resolve(undefined) }))
+
+    const { result } = renderHook(() => useProject("p-link", { includeSettings: false }))
+    // The server has answered; this browser's own copy is still being read.
+    await waitFor(() => expect(localRead).toBeTypeOf("function"))
+    await act(async () => {})
+    expect(result.current.project?.files).toEqual([])
+    expect(result.current.provisional).toBe(true)
+    expect(result.current.fileListRead).toBeNull()
+
+    await act(async () => { localRead() })
+    expect(result.current.provisional).toBe(false)
+    expect(result.current.project?.files.map((f) => f.id)).toEqual(["f-linked"])
+    expect(result.current.fileListRead).toEqual({ projectId: "p-link", fileIds: ["f-linked"] })
   })
 
   it("lets go of a directory record the server now refuses", async () => {

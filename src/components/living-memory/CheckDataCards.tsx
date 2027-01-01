@@ -22,6 +22,7 @@ import { authorNameFor } from "@/lib/store/local-author-name"
 import type { PatchOptions, PatchOutcome } from "@/hooks/useProjectSettings"
 import type { ProjectWideSettings } from "@/lib/sync/project-settings"
 import type { ProjectRecord } from "@/lib/parsers/types"
+import { laneLanguageForChecks, laneLanguageLabel } from "@/lib/lqa/lane-builtin-checks"
 
 export interface CheckDataCardsProps {
   project: ProjectRecord
@@ -33,6 +34,13 @@ export interface CheckDataCardsProps {
    * Language profile can offer the quotation marks the project already uses.
    */
   sampleTexts?: readonly string[]
+  /**
+   * The lane the page is viewing (`''` = default lane). `sampleTexts` come from
+   * this lane, so the profile's defaults and prefills are this lane's language
+   * too — the samples and the defaults always agree. Omitted: the project's
+   * target language, as before.
+   */
+  lane?: string
   /** Who is editing: an edited decision is theirs, and so is the Undo step. */
   sessionUsername: string | null | undefined
   sessionJwt: string | null | undefined
@@ -47,7 +55,7 @@ export function CheckDataCards(props: CheckDataCardsProps) {
   )
 }
 
-function CheckDataCardsInner({ project, settings, canEdit, sampleTexts, sessionUsername, sessionJwt, patch }: CheckDataCardsProps) {
+function CheckDataCardsInner({ project, settings, canEdit, sampleTexts, lane, sessionUsername, sessionJwt, patch }: CheckDataCardsProps) {
   const t = useT()
   const jwt = sessionJwt ?? null
   const getJwt = useCallback(() => jwt, [jwt])
@@ -66,7 +74,12 @@ function CheckDataCardsInner({ project, settings, canEdit, sampleTexts, sessionU
     <>
       <LanguageProfileSection
         value={settings.languageProfile}
-        targetLanguage={settings.targetLanguage ?? project.targetLanguage ?? ""}
+        targetLanguage={
+          lane === undefined
+            ? (settings.targetLanguage ?? project.targetLanguage ?? "")
+            : laneLanguageForChecks(project, lane)
+        }
+        targetLanguageLabel={lane === undefined ? undefined : laneLanguageLabel(project, lane)}
         sampleTexts={sampleTexts}
         canEdit={canEdit}
         disabledTooltip={disabledTooltip}

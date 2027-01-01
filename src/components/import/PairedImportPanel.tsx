@@ -108,9 +108,9 @@ export function PairedImportPanel({
     }
   }, [t])
 
-  function handleMappingConfirm(mapping: ColumnMapping, hasHeader: boolean) {
+  function handleMappingConfirm(mapping: ColumnMapping, dataStart: number) {
     if (!selectedSheet) return
-    const mapped = applyColumnMapping(selectedSheet.rows, mapping, hasHeader)
+    const mapped = applyColumnMapping(selectedSheet.rows, mapping, dataStart)
     const result = matchPairedRowsToSourceCells(mapped, sourceCells)
     setMatchResult(result)
     // Pre-select all non-conflicting cells

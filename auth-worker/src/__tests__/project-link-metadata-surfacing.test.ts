@@ -48,6 +48,20 @@ describe("GET /api/v2/projects/:id — link metadata", () => {
     expect(body.sourceLinkCursor).toBe(42)
   })
 
+  // The editor's "no translation instructions yet" banner waits for a project's
+  // first day to pass, and reads its age from here.
+  it("says when the project was created", async () => {
+    await seed()
+    await env.AQUILLA_PG.prepare(
+      "UPDATE projects SET created_at = '2026-04-20T10:00:00Z' WHERE id = 'upstream-p'",
+    ).run()
+    const res = await app.request(
+      "/api/v2/projects/upstream-p", { headers: authHeader(await jwtFor("wendi")) }, env,
+    )
+    const body = (await res.json()) as { createdAt: string }
+    expect(new Date(body.createdAt).toISOString()).toBe("2026-04-20T10:00:00.000Z")
+  })
+
   it("returns null link fields for a self-contained (unlinked) project", async () => {
     await seed()
     const jwt = await jwtFor("wendi")

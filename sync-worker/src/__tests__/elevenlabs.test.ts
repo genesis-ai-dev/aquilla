@@ -286,6 +286,11 @@ describe("mapElevenLabsError", () => {
       [403, "feature_not_available", "clone", 403, "elevenlabs_clone_not_allowed"],
       [400, "can_not_use_instant_voice_cloning", "clone", 403, "elevenlabs_clone_not_allowed"],
       [429, "concurrent_limit_exceeded", "tts", 429, "elevenlabs_rate_limited"],
+      [429, "too_many_concurrent_requests", "tts", 429, "elevenlabs_rate_limited"],
+      [429, "rate_limit_exceeded", "tts", 429, "elevenlabs_rate_limited"],
+      [429, "system_busy", "tts", 429, "elevenlabs_rate_limited"],
+      // A 429 that waiting a moment won't clear.
+      [429, "daily_generation_limit_reached", "tts", 402, "elevenlabs_quota_exceeded"],
       [404, "voice_not_found", "tts", 404, "elevenlabs_failed"],
       [500, "internal_error", "tts", 502, "elevenlabs_failed"],
     ]
@@ -387,6 +392,40 @@ describe("POST /api/v1/elevenlabs/tts", () => {
     const res = (await call(makeEnv(), ttsReq({ projectId: "p1", fileId: "f2", text: "Hi", voiceId: "v1" }, await token())))!
     expect(res.status).toBe(403)
     expect(calls).toHaveLength(0)
+  })
+})
+
+// AQU-2924: the client waits and sends the line again, so it has to be told
+// how long, in the body (Retry-After is not readable across origins).
+describe("a speech request refused for going too fast", () => {
+  const speak = async (env: Env) => (await call(env, new Request("https://w/api/v1/elevenlabs/tts", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${await token()}`, "X-ElevenLabs-Key": KEY },
+    body: JSON.stringify({ projectId: "p1", fileId: "f1", text: "Hi", voiceId: "v1" }),
+  })))!
+
+  it("passes on ElevenLabs' own wait, and names none when it named none", async () => {
+    const body = JSON.stringify({ detail: { type: "rate_limit_error", code: "concurrent_limit_exceeded", message: "busy" } })
+    stubUpstream(() => new Response(body, { status: 429, headers: { "Retry-After": "7" } }))
+    const told = await speak(makeEnv())
+    expect(told.status).toBe(429)
+    expect(told.headers.get("Retry-After")).toBe("7")
+    expect(await told.json()).toMatchObject({ error: "elevenlabs_rate_limited", retryAfterSeconds: 7 })
+
+    stubUpstream(() => new Response(body, { status: 429 }))
+    expect(await (await speak(makeEnv())).json()).not.toHaveProperty("retryAfterSeconds")
+  })
+
+  it("says how long our own limit lasts, without calling ElevenLabs", async () => {
+    const calls = stubUpstream(() => new Response(mp3()))
+    const env = makeEnv()
+    for (let i = 0; i < 200; i++) expect((await speak(env)).status).toBe(200)
+    const refused = await speak(env)
+    expect(refused.status).toBe(429)
+    const { retryAfterSeconds } = (await refused.json()) as { retryAfterSeconds: number }
+    expect(retryAfterSeconds).toBeGreaterThan(0)
+    expect(retryAfterSeconds).toBeLessThanOrEqual(900)
+    expect(calls).toHaveLength(200)
   })
 })
 

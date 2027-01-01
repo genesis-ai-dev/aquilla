@@ -167,6 +167,17 @@ describe("useProject — the settings kept only on this device read back on a cl
     expect(JSON.parse(screen.getByTestId("editor-device").textContent ?? "{}")).toEqual({ sync: SYNC, decay: DECAY })
   })
 
+  // Dismissing the "no translation instructions yet" banner is kept here too:
+  // lost on a reload, it would come back on every visit.
+  it("the dismissed instructions banner stays dismissed on a reload", async () => {
+    const at = "2026-10-30T00:00:00.000Z"
+    await createProject(localRecord("p-nudge", { defaultPromptNudgeDismissedAt: at }))
+    const seen: ProjectRecord[] = []
+    render(<EditorReader projectId="p-nudge" seen={seen} />)
+    await waitFor(() => expect(screen.getByTestId("editor-status")).toHaveTextContent("ready"))
+    expect(seen.map((p) => p.defaultPromptNudgeDismissedAt)).toEqual(seen.map(() => at))
+  })
+
   it("a reader already open follows a device setting as it changes, and as it goes back to its default", async () => {
     await createProject(localRecord("p-live", { audioMediaStrategy: "eager" }))
     const seen: ProjectRecord[] = []

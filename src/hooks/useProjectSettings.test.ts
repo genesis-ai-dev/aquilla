@@ -174,6 +174,25 @@ describe("useProjectSettings — read path", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1)
   })
 
+  // `hasFetched` stays true on a move to another project, while the settings
+  // held are still the first project's.
+  it("says which project its server settings belong to", async () => {
+    let answerSecond: () => void = () => {}
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input).includes("p2")) await new Promise<void>((resolve) => { answerSecond = resolve })
+      return new Response(JSON.stringify({ version: 1, updatedAt: "x", updatedBy: null, settings: {} }), { status: 200 })
+    })
+    const { result, rerender } = renderHook(({ id }) => useProjectSettings(id, 700), { initialProps: { id: "p1" } })
+    expect(result.current.fetchedProjectId).toBeNull()
+    await waitFor(() => expect(result.current.fetchedProjectId).toBe("p1"))
+    rerender({ id: "p2" })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(result.current.hasFetched).toBe(true)
+    expect(result.current.fetchedProjectId).toBe("p1")
+    await act(async () => { answerSecond() })
+    await waitFor(() => expect(result.current.fetchedProjectId).toBe("p2"))
+  })
+
   it("surfaces local IDB values immediately, then merges server values", async () => {
     // Use a deferred fetch so we can observe the local "en" state before the
     // server "fr" overwrites it. The local and server reads start together;

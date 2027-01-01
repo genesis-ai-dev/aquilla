@@ -35,12 +35,19 @@ describe("AdminTenantsSection", () => {
   })
 
   it("shows a short created date with tooltip", () => {
-    render(<AdminTenantsSection orgs={orgs} teams={teams} onSelectOrg={vi.fn()} onOpenOrgPath={vi.fn()} />)
-    const created = new Date("2026-01-01").toLocaleDateString(undefined, {
-      month: "long",
-      day: "numeric",
-    })
-    expect(screen.getByText(created)).toBeInTheDocument()
+    // The short form drops the year only for recent dates, so pin "now" near
+    // the fixtures; against the real clock this fails once they are a year old.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-07-15T12:00:00Z") })
+    try {
+      render(<AdminTenantsSection orgs={orgs} teams={teams} onSelectOrg={vi.fn()} onOpenOrgPath={vi.fn()} />)
+      const created = new Date("2026-01-01").toLocaleDateString(undefined, {
+        month: "long",
+        day: "numeric",
+      })
+      expect(screen.getByText(created)).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   // AQU-1071: the billing band is a lane count, and reading it meant opening

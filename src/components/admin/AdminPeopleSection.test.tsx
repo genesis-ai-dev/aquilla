@@ -3,7 +3,7 @@
  * orphan-admin callout. Verifies Role is applied by email match and the callout
  * lists allowlisted emails with no account. Also covers TanStack search / sort.
  */
-import { describe, it, expect, vi } from "vitest"
+import { describe, it, expect, onTestFinished, vi } from "vitest"
 import { render, screen, fireEvent, within, waitFor } from "@testing-library/react"
 import { toast } from "@/components/ui/toast"
 import { AdminPeopleSection } from "./AdminPeopleSection"
@@ -90,7 +90,13 @@ describe("AdminPeopleSection", () => {
     expect(screen.getByText("No results.")).toBeInTheDocument()
   })
 
+  // The short form drops the year only for dates in the current year, so the
+  // clock is pinned to the fixtures' year — unpinned, this failed on 1 Jan 2027.
   it("shows short calendar dates for last active and joined", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-07-15T12:00:00Z") })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
     render(<AdminPeopleSection users={users} admins={admins} />)
     const joined = new Date("2026-01-01").toLocaleDateString(undefined, {
       month: "long",

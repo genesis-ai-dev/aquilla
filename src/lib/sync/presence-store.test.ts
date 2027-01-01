@@ -86,6 +86,26 @@ describe("ProjectPresenceStore", () => {
     expect(cell.map((p) => p.username)).toEqual(["alice"])
   })
 
+  // AQU-2655: the roster is what the workspace reads, so "nobody else here"
+  // has to be the same array before and after a connect or a frame that names
+  // only this user. A new empty one renders the whole workspace.
+  it("keeps one empty roster while only the current user is present", () => {
+    const store = createProjectPresenceStore("me")
+    const alone = store.getPeers()
+    store.setSelfConnId("conn-1")
+    store.applyPresenceFrame([{ userId: "me", connId: "conn-1", currentFileId: "file-1", ts: 1 }])
+    store.addSelfId("user:42")
+    expect(store.getPeers()).toBe(alone)
+
+    store.applyPresenceFrame([
+      { userId: "me", connId: "conn-1", currentFileId: "file-1", ts: 2 },
+      { userId: "alice", connId: "conn-2", currentFileId: "file-1", ts: 2 },
+    ])
+    expect(store.getPeers().map((p) => p.username)).toEqual(["alice"])
+    store.applyPresenceLeft("conn-2")
+    expect(store.getPeers()).toBe(alone)
+  })
+
   // AQU-559 rule 1, legacy-token path: a token minted without a `username`
   // claim makes the sync DO stamp the connection as `user:<numericId>`, so the
   // user's own frame arrives under that id instead of their username. Once the

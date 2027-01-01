@@ -216,7 +216,7 @@ export class ProjectPresenceStore {
   private lockHolders = new Map<string, string>()
   private rosterListeners = new Set<Listener>()
   private cellListeners = new Map<string, Set<Listener>>()
-  private rosterSnapshot: ProjectPresencePeer[] = []
+  private rosterSnapshot: ProjectPresencePeer[] = EMPTY_PEERS
   private cellSnapshots = new Map<string, CellPresencePeer[]>()
 
   constructor(currentUserId: string | readonly string[]) {
@@ -492,6 +492,10 @@ export class ProjectPresenceStore {
       const existing = byUsername.get(user.userId)
       byUsername.set(user.userId, existing ? mergeRosterPeers(existing, peer) : peer)
     }
+    // AQU-2655: nobody else here is one array, not a new one per frame. The
+    // workspace reads the roster, and a new empty array rendered all of it on
+    // every connect and on every frame that named only this user.
+    if (byUsername.size === 0) return EMPTY_PEERS
     const peers = Array.from(byUsername.values())
     peers.sort((a, b) => a.username.localeCompare(b.username) || a.peerId.localeCompare(b.peerId))
     return peers

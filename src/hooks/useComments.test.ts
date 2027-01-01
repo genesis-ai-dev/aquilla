@@ -341,6 +341,34 @@ describe("useComments — open file first, then the rest of the project", () => 
     expect(result.current.comments.map((c) => c.commentId)).toEqual(["cmt-other", "cmt-file"])
   })
 
+  // AQU-2655: the list is what the workspace and every editor row's comment
+  // count are built from, so a read that adds nothing must not replace it.
+  it("keeps the list it holds when a first-load read adds nothing to it", async () => {
+    const fileRow = makeServerComment({ commentId: "cmt-file", scopeKind: "cell", fileId: "f-open", cellId: "c1" })
+    const seen: CommentRecord[][] = []
+    const load = async (rows: CommentRecord[]) => {
+      mockFetchComments.mockResolvedValue(rows)
+      const { result } = renderHook(() => {
+        const value = useComments({ projectId: "proj-1", getToken: GET_TOKEN, author: "alice", priorityFileId: "f-open" })
+        if (seen[seen.length - 1] !== value.comments) seen.push(value.comments)
+        return value
+      })
+      await waitFor(() => expect(result.current.isLoadingRest).toBe(false))
+      await waitFor(() => expect(mockFetchComments).toHaveBeenCalledTimes(2))
+      return result.current.comments
+    }
+
+    // No comments at all: the empty list from the first render, throughout.
+    expect(await load([])).toBe(seen[0])
+    expect(seen).toHaveLength(1)
+
+    // The open file's thread, then the project-wide read repeating it: one list.
+    seen.length = 0
+    mockFetchComments.mockClear()
+    expect((await load([fileRow])).map((c) => c.commentId)).toEqual(["cmt-file"])
+    expect(seen).toHaveLength(2)
+  })
+
   it("a counts failure does not blank the list", async () => {
     mockFetchComments.mockResolvedValue([makeServerComment()])
     mockFetchCounts.mockRejectedValue(new Error("boom"))

@@ -91,12 +91,21 @@ describe("AdminPeopleSection", () => {
   })
 
   it("shows short calendar dates for last active and joined", () => {
-    render(<AdminPeopleSection users={users} admins={admins} />)
-    const joined = new Date("2026-01-01").toLocaleDateString(undefined, {
-      month: "long",
-      day: "numeric",
-    })
-    expect(screen.getAllByText(joined).length).toBeGreaterThanOrEqual(1)
+    // The short form drops the year only inside the last twelve months, so the
+    // fixture dates need a fixed "now" — on the wall clock this failed from
+    // 2027-01-01 on.
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date("2026-07-15T12:00:00Z"))
+    try {
+      render(<AdminPeopleSection users={users} admins={admins} />)
+      const joined = new Date("2026-01-01").toLocaleDateString(undefined, {
+        month: "long",
+        day: "numeric",
+      })
+      expect(screen.getAllByText(joined).length).toBeGreaterThanOrEqual(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("cycles Orgs sort on header click: desc ↔ asc (never clears)", () => {

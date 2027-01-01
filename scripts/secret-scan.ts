@@ -80,6 +80,30 @@ const RULES: Rule[] = [
     pattern: /\bpostgres(?:ql)?:\/\/[^\s:/@]+:[^\s:/@]{8,}@/,
   },
   {
+    id: "stripe-secret",
+    description: "Stripe live secret, restricted key or webhook signing secret",
+    // Publishable keys (pk_) and test-mode keys (sk_test_) are not secrets
+    // worth blocking a commit over; live ones and webhook secrets are.
+    pattern: /\b(?:sk|rk)_live_[A-Za-z0-9]{24,}\b|\bwhsec_[A-Za-z0-9]{32,}\b/,
+  },
+  {
+    id: "gitlab-token",
+    description: "GitLab personal, project or group access token",
+    pattern: /\bglpat-[A-Za-z0-9_-]{20,}\b/,
+  },
+  {
+    id: "huggingface-token",
+    description: "Hugging Face access token",
+    // The Modal services pull gated models with one (infra/modal/).
+    pattern: /\bhf_[A-Za-z0-9]{34,}\b/,
+  },
+  {
+    id: "discord-webhook",
+    description: "Discord webhook URL (the token in the path lets anyone post)",
+    // monitor-worker alerts through one; it belongs in `wrangler secret put`.
+    pattern: /https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/webhooks\/\d{17,20}\/[A-Za-z0-9_-]{60,}/,
+  },
+  {
     id: "wrangler-inline-secret",
     description: "secret assigned a value in a wrangler [vars] block",
     // [vars] is plain text in the deployed Worker config and shows up in

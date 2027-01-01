@@ -14,5 +14,17 @@
 **/wrangler.toml                   @ryderwishart
 /agent-worker/Dockerfile           @ryderwishart
 /.github/workflows/                @ryderwishart
+# Added by the Jan 1, 2027 infra pen-test: files with the same reach as the
+# ones above that the list missed. Composite actions run inside those
+# workflows with their secrets; this file decides who reviews the rest; the
+# manifest and the deploy/preview scripts choose which Worker, database and
+# bucket a deploy binds; tauri.conf.json carries the desktop updater's public
+# key and CSP, and capabilities/ what the webview may ask the shell to do.
+/.github/actions/                  @ryderwishart
+/.github/CODEOWNERS                @ryderwishart
+/config/cloudflare-deployments.json @ryderwishart
+/scripts/cloudflare-*.mjs          @ryderwishart
+/src-tauri/tauri.conf.json         @ryderwishart
+/src-tauri/capabilities/           @ryderwishart
 /scripts/hetzner-ci/               @ryderwishart
 /docs/DEPLOYMENT-ENVIRONMENTS.md   @ryderwishart

@@ -25,9 +25,13 @@
 // everyone who is not a platform admin. It never lets them through.
 //
 // The check runs inside resolveSession (middleware/auth.ts), so every route
-// that reads a session (authMiddleware and optionalCaller alike) is covered,
-// and the sync worker is covered too: it only accepts sync tokens, which
-// POST /sync-token mints behind authMiddleware and which expire in 15 minutes.
+// that reads a session (authMiddleware and optionalCaller alike) is covered.
+// The sync worker's browser traffic is covered too: it carries sync tokens,
+// which POST /sync-token mints behind authMiddleware and which expire in 15
+// minutes. Agent API credentials (`aqk_`) are the exception: the sync worker
+// validates those itself, against a table the nightly refresh copies from
+// prod, so it checks their owner against this same list
+// (sync-worker/src/external/dev-access.ts).
 // Sign-in and sign-up also check up front (routes/auth.ts) so a refused person
 // gets a plain message instead of a token that fails on first use.
 

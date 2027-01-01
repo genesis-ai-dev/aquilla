@@ -2,7 +2,7 @@
  * AdminTenantsSection — flat org list. Verifies search filters orgs and row
  * click navigates into the org workspace. Nested team expansion lives on Teams.
  */
-import { describe, it, expect, vi } from "vitest"
+import { describe, it, expect, vi, onTestFinished } from "vitest"
 import { render as rtlRender, screen, fireEvent, within } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { AdminTenantsSection } from "./AdminTenantsSection"
@@ -35,6 +35,10 @@ describe("AdminTenantsSection", () => {
   })
 
   it("shows a short created date with tooltip", () => {
+    // The year is left off only for dates in the current year, so the clock is
+    // pinned to the fixtures' year; otherwise this breaks every January 1.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-07-01T12:00:00Z") })
+    onTestFinished(() => { vi.useRealTimers() })
     render(<AdminTenantsSection orgs={orgs} teams={teams} onSelectOrg={vi.fn()} onOpenOrgPath={vi.fn()} />)
     const created = new Date("2026-01-01").toLocaleDateString(undefined, {
       month: "long",

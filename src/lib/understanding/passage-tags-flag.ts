@@ -1,8 +1,9 @@
 // Kill switch for document-understanding tags (AQU-657, slice 1).
 //
 // Mirrors src/lib/completion/seams-flag.ts and src/lib/import/ai-sections-flag.ts
-// — same storage shape, same useSyncExternalStore wiring, same "a browser with
-// storage disabled keeps the in-memory choice" behaviour.
+// — same storage shape, same "a browser with storage disabled keeps the
+// in-memory choice" behaviour, and like both of those no React binding: a
+// caller reads the switch imperatively when it is about to spend a call.
 //
 // It defaults to OFF, for the same reason both of those do: AQU-657 says to ship
 // each slice "behind a flag, with a shadow eval", and the eval's model half
@@ -14,16 +15,12 @@
 // Flipping the default is a one-line change here, made in the PR that posts the
 // eval numbers — not a config toggle somewhere a reviewer cannot see.
 
-import { useSyncExternalStore } from "react"
-
 export const PASSAGE_TAGS_STORAGE_KEY = "passage-understanding-tags"
 
 /** Off until the shadow eval clears. See the file header. */
 const DEFAULT_ENABLED = false
 
-const listeners = new Set<() => void>()
-
-/** Cached so useSyncExternalStore's getSnapshot stays cheap and stable. */
+/** Cached so no read after the first one touches localStorage. */
 let enabled = read()
 
 function read(): boolean {
@@ -48,15 +45,4 @@ export function setPassageTagsEnabled(next: boolean): void {
   }
   if (enabled === next) return
   enabled = next
-  for (const listener of listeners) listener()
-}
-
-/** Live read — flipping the switch re-renders whatever reads the tree. */
-export function usePassageTagsEnabled(): boolean {
-  return useSyncExternalStore(subscribe, arePassageTagsEnabled, () => DEFAULT_ENABLED)
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
 }

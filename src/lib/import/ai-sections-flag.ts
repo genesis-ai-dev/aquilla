@@ -1,8 +1,10 @@
 // Kill switch for AI section milestones (AQU-1387).
 //
 // Mirrors src/lib/health/kill-switch.ts and AQU-1386's meaning-unit switch —
-// same storage shape, same useSyncExternalStore wiring, same "a browser with
-// storage disabled keeps the in-memory choice" behaviour.
+// same storage shape, same "a browser with storage disabled keeps the
+// in-memory choice" behaviour. Unlike the health switch it has no React
+// binding: its one consumer, src/lib/milestone-navigation.ts, reads it
+// imperatively.
 //
 // It defaults to OFF, for the same reason AQU-1386's does: the ticket makes the
 // eval ("Eval script and results are in the PR. Behind a flag, with a kill
@@ -18,16 +20,12 @@
 // optional list beside the existing divisions — so a caller that shows them
 // opts in by calling for them at all.
 
-import { useSyncExternalStore } from "react"
-
 export const AI_SECTION_MILESTONES_STORAGE_KEY = "ai-section-milestones"
 
 /** Off until the eval clears. See the file header. */
 const DEFAULT_ENABLED = false
 
-const listeners = new Set<() => void>()
-
-/** Cached so useSyncExternalStore's getSnapshot stays cheap and stable. */
+/** Cached so no read after the first one touches localStorage. */
 let enabled = read()
 
 function read(): boolean {
@@ -52,15 +50,4 @@ export function setAiSectionMilestonesEnabled(next: boolean): void {
   }
   if (enabled === next) return
   enabled = next
-  for (const listener of listeners) listener()
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-/** Live read — flipping the switch re-renders the navigator. */
-export function useAiSectionMilestonesEnabled(): boolean {
-  return useSyncExternalStore(subscribe, areAiSectionMilestonesEnabled, () => DEFAULT_ENABLED)
 }

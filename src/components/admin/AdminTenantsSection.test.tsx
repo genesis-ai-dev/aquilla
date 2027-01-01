@@ -35,12 +35,21 @@ describe("AdminTenantsSection", () => {
   })
 
   it("shows a short created date with tooltip", () => {
-    render(<AdminTenantsSection orgs={orgs} teams={teams} onSelectOrg={vi.fn()} onOpenOrgPath={vi.fn()} />)
-    const created = new Date("2026-01-01").toLocaleDateString(undefined, {
-      month: "long",
-      day: "numeric",
-    })
-    expect(screen.getByText(created)).toBeInTheDocument()
+    // The fixture dates are fixed, and the short form drops the day once a
+    // date is over a year old — so pin the clock rather than let the fixture
+    // age out (this went red on 2027-01-01).
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date("2026-07-15T12:00:00Z"))
+    try {
+      render(<AdminTenantsSection orgs={orgs} teams={teams} onSelectOrg={vi.fn()} onOpenOrgPath={vi.fn()} />)
+      const created = new Date("2026-01-01").toLocaleDateString(undefined, {
+        month: "long",
+        day: "numeric",
+      })
+      expect(screen.getByText(created)).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   // AQU-1071: the billing band is a lane count, and reading it meant opening

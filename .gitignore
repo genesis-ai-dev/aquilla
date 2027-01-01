@@ -18,6 +18,19 @@ dist-desktop.report.json
 .env.signing
 .env.backup
 *.local
+# Any other dotenv variant (.env.production, zapier/.env, …). Only the
+# .example files are meant to be committed.
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.*.example
+# Key material: signing keys, Apple .p8/.p12, TLS keys. Nothing in the repo is
+# one of these; public keys are inlined in config.
+*.pem
+*.p8
+*.p12
+*.pfx
+*.key
 
 # Wrangler local secrets (holds SECRET_KEY/SYNC_SECRET_KEY etc in dev) — only
 # the .example variants should ever be committed.

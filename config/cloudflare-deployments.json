@@ -180,6 +180,9 @@
             "VOICE_FORGE_TOKEN",
             "VOICE_FORGE_URL"
           ],
+          "requiredBindings": {
+            "DEV_ACCESS_LIST": "kv_namespace"
+          },
           "plainText": {
             "ENVIRONMENT": "development",
             "AUTH_WORKER_URL": "https://api.dev.aquilla.app/identity",

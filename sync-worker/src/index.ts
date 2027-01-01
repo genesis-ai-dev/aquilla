@@ -132,6 +132,7 @@ import { shipLog, shipErrorResponse } from "./posthog-logs"
 import { handleSideEffectBatch } from "./side-effects/queue"
 import { redactLogPath } from "../../shared/log-path-redaction"
 import { deploymentEnvironmentError, unauthenticatedBypassError } from "./environment-guard"
+import { devAccessRefusal } from "./external/dev-access"
 import { asReadonlyR2, type ReadonlyR2Bucket } from "./lib/readonly-r2"
 import { runR2GcSweep, R2_GC_CRON } from "./r2-gc-cron"
 import { handleHealthRequest } from "./health-route"
@@ -184,6 +185,9 @@ declare global {
       ADMIN_SECRET?: string
       /** Deployment profile used to reject cross-environment custom-domain traffic. */
       ENVIRONMENT?: string
+      /** Dev access list (KV, one key per email). Bound on development and
+       *  branch previews only; see external/dev-access.ts. */
+      DEV_ACCESS_LIST?: KVNamespace
       /** AQU-730. Unset locally and in e2e; dev and prod set it in wrangler. */
       LANE_READ_WALL?: string
       /** "true" turns on public Bible links (src/published/route.ts). Local only for now. */
@@ -431,6 +435,10 @@ const worker = {
       r2: env.SNAPSHOTS,
     })
     if (healthResponse) return healthResponse
+    // Dev and previews only: an Agent API credential must belong to someone on
+    // the dev access list. Ahead of every route so none can skip it.
+    const devAccessResponse = await devAccessRefusal(request, env)
+    if (devAccessResponse) return withCors(devAccessResponse, request)
     const projectArchiveResponse = await handleProjectArchiveRequest(request, env, notifyProjectDo)
     if (projectArchiveResponse) return projectArchiveResponse
     // AQU-346: eject a removed member's live WS sessions + denylist their

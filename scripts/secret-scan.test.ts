@@ -14,6 +14,13 @@ describe("secret-scan — catches real credential shapes", () => {
     ["google-api-key", "AIzaBc91XkQ7wPd3Vz0Nr8Tf2Hy6Ls4Mj5Ke9Zt"],
     ["aquilla-pat", "aqk_Zx7Kd2Lm9Pq4Rt6Vb1Nc8Hj3Yw5Fa0Ge7Us2Id4Ox"],
     ["postgres-url-password", "postgres://aquilla:hunter2hunter2@ep-x.neon.tech/db"],
+    // Built from pieces so no host-side push scanner reads these synthetic
+    // shapes as live vendor credentials.
+    ["stripe-secret", "STRIPE_KEY=" + ["sk", "live", "9fQ2xLm4Kd7Rt1Ns6Vb3Zc8H"].join("_")],
+    ["stripe-secret", ["whsec", "9fQ2xLm4Kd7Rt1Ns6Vb3Zc8Hj5Yw0Pa1"].join("_")],
+    ["gitlab-token", "GITLAB_ADMIN_TOKEN=" + ["glpat", "9fQ2xLm4Kd7Rt1Ns6Vb3"].join("-")],
+    ["huggingface-token", ["hf", "QxLmKdRtNsVbZcHjYwPaQeUiOxGeUsIdFa"].join("_")],
+    ["discord-webhook", ["https://discord.com/api", "webhooks", "123456789012345678", "a".repeat(68)].join("/")],
   ])("flags a %s", (rule, line) => {
     const findings = scanContent("config/thing.ts", line)
     expect(findings.map((f) => f.rule)).toContain(rule)

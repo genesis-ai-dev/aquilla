@@ -86,9 +86,11 @@ export function previewConfig(surface, { cwd, urls = {}, branch = "" }) {
     // cannot be walked on its own preview.
     LANE_READ_WALL: "1",
   }
+  // Same durable allowlist as dev; it survives nightly database refreshes. Auth
+  // checks sessions against it; sync checks Agent API credentials, which never
+  // pass through auth (sync-worker/src/external/dev-access.ts).
+  config.previews.kv_namespaces = [{ binding: "DEV_ACCESS_LIST", id: "9763251a3c84471bac48032d44bf3ea8" }]
   if (surface === "auth") {
-    // Same durable allowlist as dev; it survives nightly database refreshes.
-    config.previews.kv_namespaces = [{ binding: "DEV_ACCESS_LIST", id: "9763251a3c84471bac48032d44bf3ea8" }]
     Object.assign(config.previews.vars, {
       ALGORITHM: "HS256",
       ACCESS_TOKEN_EXPIRE_MINUTES: "43200",

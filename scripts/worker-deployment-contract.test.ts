@@ -588,6 +588,18 @@ describe("worker deployment environment contract", () => {
     expect(identity.environments.development.requiredBindings).toEqual({ DEV_ACCESS_LIST: "kv_namespace" })
   })
 
+  it("binds the dev access list on the development sync Worker only", () => {
+    // Agent API credentials are validated on sync, never on identity, so sync
+    // reads the list itself (sync-worker/src/external/dev-access.ts).
+    const config = readRepoFile("sync-worker", "wrangler.toml")
+    expect(environmentSection(config, "development")).toContain('binding = "DEV_ACCESS_LIST"')
+    expect(environmentSection(config, "production")).not.toContain("DEV_ACCESS_LIST")
+    const sync = deploymentManifest.surfaces.sync
+    expect(sync.requiredBindings).not.toHaveProperty("DEV_ACCESS_LIST")
+    expect(sync.environments.production).not.toHaveProperty("requiredBindings")
+    expect(sync.environments.development.requiredBindings).toEqual({ DEV_ACCESS_LIST: "kv_namespace" })
+  })
+
   it("keeps retired staging outside the executable deployment contract", () => {
     for (const file of [
       "wrangler.toml",

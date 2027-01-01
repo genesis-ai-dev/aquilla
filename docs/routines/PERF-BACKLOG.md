@@ -94,6 +94,18 @@ Measured after the pass: one cell commit is 8 workspace renders (target 3); one 
 Measured after the pass: a workspace render is about 110–270 components (was about 1,000); a row
 render is about 98.
 
+   *Profiled 2027-01-01* (CPU profile of the `commit` phase, `plain`, 4×): of about 450 ms
+   React spends on one cell commit, 170 ms is inside the `ProjectWorkspace` function itself
+   (its hooks and memos, children not included), about 30 ms for each of its five renders.
+   The chrome a workspace render redraws (104 components at least: the dock's tab rail and
+   nav rows, header, banners, status bar, side rail, four closed dialogs) is the smaller
+   part. Removing a workspace render saves the body and the tree; narrowing the tree
+   saves only the tree, so the count to watch is `workspaceRenders`, not the components
+   under it. Largest single costs inside the body, each a memo that a cell commit
+   re-runs: the repetition counts (`buildRepetitionCounts`, 12 ms
+   over the five renders), the parallel pairs (`useParallelsFeature`, 11 ms),
+   `listChapterLabels` (7 ms), `overlayFrom` (6 ms).
+
 8. **`ProjectWorkspace` is not compiled by the React Compiler** (eight `exhaustive-deps`
    suppressions and about 27 unsupported constructs). Nothing in it is memoized unless by hand.
    *`EditorTable`, `EditorRow` and `TranslatedEditor` compile since 2026-11-20 (AQU-2655)* —
@@ -186,9 +198,44 @@ Measured after the pass: open 39 requests (33 distinct routes), tab return 11.
     that do not need it — a person's call, not the routine's.
 19. **33 distinct reads to open one file.** Which of them the first screen needs is a product
     question; everything else belongs after first paint.
+    *Traced 2027-01-01* (which state or context changed in each workspace render of
+    `openSerial`, from the fiber's hooks; the setter's call stack, from a patched
+    `dispatchSetState` / `forceStoreRerender` in the unminified build): an open rendered the
+    workspace 42 times, 6,117 of its 8,607 component renders. Eight of those showed nothing
+    new, an empty answer stored over an empty value, and are gone (34 renders, 5,249
+    components). Of the 34 left, about 25 are one response each, setting that read's own
+    state: the project, its settings, the org's settings, members, scopes, lane staffing,
+    milestones, stale-source, source-audio access, audio attachments, concepts, attachments,
+    comment counts, comments twice, audit stats, parallels, the cells pages. Several only flip
+    a loading flag beside data that did not change (`style-rules`: two empty arrays and
+    `isLoading`; `milestones`; `attachments`). Each is 78 to 140 components and one run of the
+    workspace's body. What would remove them is not a compare: it is those reads living
+    outside the workspace's state (a store per read, read by the component that shows it), or
+    responses that land together being applied together.
 20. **`useCellValidators`, `useCellHistory`** still flip `isLoading` on a focus revalidation, but
     nothing mounts either hook (only their own tests import them), so no screen pays for it.
     Delete them, or fix them when a caller comes back. (`useTimelineTextCells`: fixed, AQU-2655.)
+
+47. **The team workload is read on every open and never used.**
+    `const [_projectWorkload, setProjectWorkload]` in `src/components/ProjectWorkspace.tsx`
+    is set from `getProjectAssignments` (`GET /api/v2/projects/:id/assignments/all`) for
+    anyone who may assign work, "so the data is warm when the manager opens the assign
+    modal", and nothing reads it (`getProjectAssignments` has no other caller). One request
+    per open, and a
+    workspace render whenever the answer is not empty (an empty one keeps the held array
+    since 2027-01-01). Deleting the state and the effect removes the request, lowers
+    `open.requests` by one for a lead and the `useState` ceiling by one. Left for a run of its
+    own because it is a request change, not a render change. Check first where the assign
+    modal gets its workload from, in case the state was meant to be passed to it.
+48. **A state update that changes nothing can still commit.** Where a setter is called with
+    an updater that returns the value already held (`keepIfBothEmpty`, `sameComments`), React
+    bails out without rendering only when the fiber has no other work queued; otherwise it
+    runs the component once to find that out and commits nothing. `openSerial` shows nine
+    commits of 0 components (seven before 2027-01-01; the two new ones follow
+    `assignments/all` and `backtranslations`). They do not count as renders, but a bail-out of
+    the workspace still runs its 26,000-line body. Not calling the setter needs the held
+    value outside React (a ref that is correct between renders, or the state in a store).
+    Not measured: how often the body runs in those nine.
 
 ## Other surfaces
 

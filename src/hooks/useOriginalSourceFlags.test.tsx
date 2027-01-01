@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { renderHook, waitFor } from "@testing-library/react"
+import { act, renderHook, waitFor } from "@testing-library/react"
 import type { FileReference } from "@/lib/parsers/types"
 import type { FileSummary } from "@/lib/sync/cells-read-types"
 import { fetchProjectFiles } from "@/lib/sync/cells-read"
@@ -58,6 +58,17 @@ describe("useOriginalSourceFlags (AQU-350)", () => {
     // Cached flags are on screen immediately — no loading gap on the remount.
     expect(second.result.current.has("GEN")).toBe(true)
     expect(second.result.current.has("EXO")).toBe(false)
+  })
+
+  // AQU-2655: the set is what the file list and the workspace render from.
+  it("hands back the same set when the listing adds no original", async () => {
+    listFiles.mockResolvedValue([summary("GEN", false), summary("EXO", false)])
+    const { result } = renderHook(() => useOriginalSourceFlags("p1", files, getToken))
+    const before = result.current
+    await waitFor(() => expect(listFiles).toHaveBeenCalledTimes(1))
+    await act(async () => {})
+    expect(result.current).toBe(before)
+    expect(result.current.size).toBe(0)
   })
 
   it("coalesces concurrent instances of the hook into one request", async () => {

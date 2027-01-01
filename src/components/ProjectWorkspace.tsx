@@ -791,6 +791,7 @@ import { AssignModal as AssignModalImpl } from "./AssignModal"
 import { ProjectAssignedToMe as ProjectAssignedToMeImpl } from "./ProjectAssignedToMe"
 import { ProjectHandedOut } from "./ProjectHandedOut"
 import { getMyAssignments, getProjectAssignments, type MyAssignment, type AssigneeWorkload } from "@/lib/sync/assignments"
+import { keepIfBothEmpty } from "@/lib/keep-if-both-empty"
 import { assignedFileIds } from "@/lib/assignments/assigned-files"
 import { useProjectMembers } from "@/hooks/useProjectMembers"
 import { useMentionCandidates } from "@/hooks/useMentionCandidates"
@@ -9042,7 +9043,9 @@ export function ProjectWorkspace() {
             const kept = prev.get(cellId)
             if (kept) next.set(cellId, kept)
           }
-          return next
+          // AQU-2655: a file with no back-translations keeps the empty map
+          // (a new one renders the workspace and every mounted row's container).
+          return keepIfBothEmpty(prev, next)
         }
         const next = new Map(prev)
         for (const row of data.backtranslations) {
@@ -9118,7 +9121,7 @@ export function ProjectWorkspace() {
             const kept = prev.get(cellId)
             if (kept) next.set(cellId, kept)
           }
-          return next
+          return keepIfBothEmpty(prev, next)
         }
         const next = new Map(prev)
         for (const row of data.glosses) {
@@ -9770,7 +9773,7 @@ export function ProjectWorkspace() {
     if (!jwt || !project?.id) return
     let cancelled = false
     void getMyAssignments(jwt, project.id)
-      .then((data) => { if (!cancelled) setMyAssignments(data) })
+      .then((data) => { if (!cancelled) setMyAssignments((prev) => keepIfBothEmpty(prev, data)) })
       .catch(() => { /* silently ignore — no assignments or no server access */ })
     return () => { cancelled = true }
   }, [jwt, project?.id, assignmentsRefreshKey])
@@ -9779,7 +9782,7 @@ export function ProjectWorkspace() {
     if (!jwt || !project?.id || !canAssignWork) return
     let cancelled = false
     void getProjectAssignments(jwt, project.id)
-      .then((data) => { if (!cancelled) setProjectWorkload(data) })
+      .then((data) => { if (!cancelled) setProjectWorkload((prev) => keepIfBothEmpty(prev, data)) })
       .catch(() => { /* silently ignore */ })
     return () => { cancelled = true }
   }, [jwt, project?.id, canAssignWork, assignmentsRefreshKey])

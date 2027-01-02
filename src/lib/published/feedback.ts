@@ -17,7 +17,7 @@ export function noteEvents(projectId: string, token: string, author: string, not
   const events: BuildEventInput<"comment.create">[] = []
   const roots = new Map<string, SharedNote>()
   for (const note of [...notes].sort((a, b) => Number(!!a.replyTo) - Number(!!b.replyTo))) {
-    const text = DOMPurify.sanitize(note.html, { RETURN_DOM_FRAGMENT: true }).textContent?.trim()
+    const text = DOMPurify.sanitize(note.html, { RETURN_DOM_FRAGMENT: true })?.textContent?.trim()
     if (!text) continue
     const { fileId, cellId } = note
     const parent = note.replyTo && roots.get(note.replyTo)

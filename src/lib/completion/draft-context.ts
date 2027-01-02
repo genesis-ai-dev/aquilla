@@ -5,8 +5,19 @@
 // language. v1 measures the budget in CELL COUNT (not tokens) to avoid a tokenizer
 // dependency; a token budget is a later refinement.
 // See docs/superpowers/specs/2026-06-18-paragraph-drafting-retrieval-context-design.md (D4, D10).
+//
+// AQU-1362: STRUCTURE is not discourse. A book title (`\mt` → type `paratext`)
+// or a section head (`\s` → type `heading`) sits in document order right next
+// to the verse that follows it, so both windows used to hand the model
+// "Acts of the Apostles" as the line before Acts 1:1 — and the draft sometimes
+// came back with the title prepended to the verse. It is not a neighbour in the
+// discourse the verse belongs to; it is the frame around it. Both windows skip
+// structural cells when the cell being drafted is itself content, and keep them
+// when a heading is being drafted (a title's neighbours are the titles and
+// verses around it, and that path must not regress).
 
 import { effectiveSourceText } from "@/lib/cell-text"
+import { isStructuralCell } from "@/lib/cells/structural"
 
 export interface DraftContextSettings {
   /** How many preceding approved-target cells (same file, document order) to
@@ -27,6 +38,10 @@ type MinimalCell = {
   original: string
   translated: string
   status: string
+  /** AQU-1362: the SOURCE row's cell type (`heading` / `paratext` are
+   *  structure). Optional, and absent reads as CONTENT — every media and cue
+   *  import writes no type at all, exactly as `isStructuralCell` documents. */
+  type?: string | null
   // SUB-28: media sections source from their transcript.
   medium?: import("@/lib/sync/cells-read-types").SegmentMedium | null
   transcription?: string
@@ -49,6 +64,11 @@ type MinimalCell = {
  * `skipIds` drops cells whose text is about to be superseded (a batch run's
  * own cells, whose fresh drafts arrive via `mergeInRunDraftContext`), so a
  * stale persisted draft cannot sit next to its replacement.
+ *
+ * AQU-1362: structural cells (book titles, section heads) are skipped — not
+ * broken on — whenever `cellId` is itself content, so a title one row above a
+ * verse does not become that verse's discourse context while a real preceding
+ * verse two rows above it still does.
  */
 export function gatherPrecedingContext(
   cells: MinimalCell[],
@@ -66,12 +86,15 @@ export function gatherPrecedingContext(
   const idx = cells.findIndex((c) => c.id === cellId)
   if (idx === -1) return []
   const fileId = cells[idx].fileId
+  // AQU-1362: a content cell takes no structure as discourse context.
+  const skipStructural = !isStructuralCell(cells[idx].type)
 
   const out: PrecedingWindowEntry[] = []
   for (let i = idx - 1; i >= 0 && out.length < count; i--) {
     const c = cells[i]
     if (c.fileId !== fileId) break // do not cross a file boundary
     if (skipIds?.has(c.id)) continue
+    if (skipStructural && isStructuralCell(c.type)) continue // AQU-1362
     // SUB-28: media sections source from their transcript (empty until ASR).
     const src = effectiveSourceText(c)
     if (!src.trim()) continue // no source → nothing to show
@@ -90,6 +113,9 @@ export function gatherPrecedingContext(
  * discourse window (D4): source only — the following cells are not drafted yet,
  * so there is no target. Cells with no source are skipped. Returns [] for
  * count <= 0 or an unknown cellId.
+ *
+ * AQU-1362: structural cells are skipped here too when `cellId` is content —
+ * the section head that opens the NEXT passage is not the end of this one.
  */
 export function gatherFollowingSource(
   cells: MinimalCell[],
@@ -100,11 +126,14 @@ export function gatherFollowingSource(
   const idx = cells.findIndex((c) => c.id === cellId)
   if (idx === -1) return []
   const fileId = cells[idx].fileId
+  // AQU-1362: a content cell takes no structure as discourse context.
+  const skipStructural = !isStructuralCell(cells[idx].type)
 
   const out: { source: string }[] = []
   for (let i = idx + 1; i < cells.length && out.length < count; i++) {
     const c = cells[i]
     if (c.fileId !== fileId) break // do not cross a file boundary
+    if (skipStructural && isStructuralCell(c.type)) continue // AQU-1362
     const src = effectiveSourceText(c)
     if (!src.trim()) continue
     out.push({ source: src })
@@ -144,4 +173,31 @@ export function mergeInRunDraftContext(
     ...inRunDrafts.map((d) => ({ source: d.source, target: d.target, draft: true })),
   ]
   return combined.slice(-budget)
+}
+
+/**
+ * AQU-1362: the cell ids a content draft's example pool must not draw from —
+ * every structural (heading / paratext) row in the corpus.
+ *
+ * Fed to `selectApprovedExamples`'s `excludedCellIds`, which already exists to
+ * keep a cell from being its own example, so ONE mechanism now keeps structure
+ * out of both halves of the pool: the retrieved hits and the local validated
+ * fallback. A translated book title is a real validated pair, which is exactly
+ * why it used to be offered to the model as something to imitate while drafting
+ * a verse.
+ *
+ * Returns nothing when every drafted cell is itself structural: a title's best
+ * example is another title, and that path is not what this ticket is about.
+ *
+ * Retrieval that crosses into ANOTHER project (branching search over an
+ * upstream corpus) returns ids this corpus does not hold, so those hits are not
+ * filtered here; the discourse window, the local fallback and same-project
+ * retrieval are.
+ */
+export function structuralExampleExclusions(
+  cells: readonly { id: string; type?: string | null }[],
+  drafted: readonly { type?: string | null }[],
+): string[] {
+  if (drafted.length > 0 && drafted.every((c) => isStructuralCell(c.type))) return []
+  return cells.filter((c) => isStructuralCell(c.type)).map((c) => c.id)
 }

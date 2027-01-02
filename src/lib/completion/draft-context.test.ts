@@ -3,7 +3,7 @@
 // filename — and skip untranscribed sections entirely.
 
 import { describe, it, expect } from "vitest"
-import { gatherPrecedingContext, gatherFollowingSource, mergeInRunDraftContext } from "./draft-context"
+import { gatherPrecedingContext, gatherFollowingSource, mergeInRunDraftContext, structuralExampleExclusions } from "./draft-context"
 
 const text = (id: string, original: string, translated = "", status = "unvalidated") =>
   ({ id, fileId: "f1", original, translated, status })
@@ -88,5 +88,53 @@ describe("mergeInRunDraftContext (AQU-1386)", () => {
   it("is the identity on the approved window when the run has drafted nothing", () => {
     // The first call of a run must be byte-identical to today's behaviour.
     expect(mergeInRunDraftContext(approved, [], 5)).toEqual(approved)
+  })
+})
+
+// AQU-1362: a book title or section head is the frame around a passage, not a
+// line of it. Both windows skip structure when the cell being drafted is
+// content, and keep it when a heading is being drafted.
+describe("draft-context — structure is not discourse (AQU-1362)", () => {
+  const structural = (id: string, type: string, original: string, translated: string) =>
+    ({ id, fileId: "f1", type, original, translated, status: "validated" })
+  const verse = (id: string, original: string, translated = "", status = "validated") =>
+    ({ id, fileId: "f1", type: "verse", original, translated, status })
+
+  const book = [
+    structural("mt", "paratext", "Acts of the Apostles", "Деяния апостолов"),
+    structural("s1", "heading", "The Promise", "Обетование"),
+    verse("v1", "the former account", "первую книгу"),
+    verse("v2", "until the day", "", "unvalidated"),
+  ]
+
+  it("the preceding window skips the title and the head, and still reaches the verse above them", () => {
+    expect(gatherPrecedingContext(book, "v2", 5)).toEqual([
+      { source: "the former account", target: "первую книгу" },
+    ])
+  })
+
+  it("the following window skips the head that opens the next passage", () => {
+    const cells = [
+      verse("v1", "until the day", ""),
+      structural("s2", "heading", "Matthias Replaces Judas", "Избрание Матфия"),
+      verse("v2", "in those days Peter stood up", ""),
+    ]
+    expect(gatherFollowingSource(cells, "v1", 5)).toEqual([{ source: "in those days Peter stood up" }])
+  })
+
+  it("drafting the head itself keeps the title above it", () => {
+    const drafting = [book[0], { ...book[1], translated: "", status: "unvalidated" }, book[2], book[3]]
+    expect(gatherPrecedingContext(drafting, "s1", 5)).toEqual([
+      { source: "Acts of the Apostles", target: "Деяния апостолов" },
+    ])
+  })
+
+  it("the example exclusions name every structural row for a content draft, and none for a structural one", () => {
+    expect(structuralExampleExclusions(book, [book[3]])).toEqual(["mt", "s1"])
+    expect(structuralExampleExclusions(book, [book[0], book[1]])).toEqual([])
+    // A mixed chunk is drafting content too, so structure stays out.
+    expect(structuralExampleExclusions(book, [book[0], book[3]])).toEqual(["mt", "s1"])
+    // An untyped corpus (every media and cue import) has nothing to exclude.
+    expect(structuralExampleExclusions([{ id: "m1" }, { id: "m2" }], [{ type: null }])).toEqual([])
   })
 })

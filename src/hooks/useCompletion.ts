@@ -114,7 +114,7 @@ import { useFrontierHealth, checkFrontierHealth } from "@/lib/completion/frontie
 import { memMark } from "@/lib/perf-log"
 import { effectiveSourceText } from "@/lib/cell-text"
 import { noteAbAssignment } from "@/lib/ab/feedback"
-import { mergeInRunDraftContext, gatherPrecedingContext, gatherFollowingSource, DEFAULT_DRAFT_CONTEXT, type DraftContextSettings } from "@/lib/completion/draft-context"
+import { mergeInRunDraftContext, gatherPrecedingContext, gatherFollowingSource, structuralExampleExclusions, DEFAULT_DRAFT_CONTEXT, type DraftContextSettings } from "@/lib/completion/draft-context"
 import type { AiDraftProvenance } from "@/lib/sync/outbox-types"
 import type { ModelCallRecord, RecordModelCall } from "@/lib/ai-interventions/client"
 import { measureTranslationEvidence, type TranslationEvidenceSnapshot } from "@/lib/completion/translate-as-read"
@@ -489,6 +489,13 @@ export function useCompletion(
     }
 
     const corpusCells = getAllCells()
+    // AQU-1362: a book title's translation IS a validated pair, so the
+    // retriever ranks it like any other — but it is structure, not something to
+    // imitate while drafting a verse. Dropping it here rather than only in the
+    // prompt pool keeps the editor's "examples used" panel reporting the same
+    // examples the request was built from (the AQU-153 invariant).
+    const structuralIds = new Set(structuralExampleExclusions(corpusCells, [cell]))
+    if (structuralIds.size > 0) found = found.filter((h) => !h.cellId || !structuralIds.has(h.cellId))
     const precedingContext = gatherPrecedingContext(
       corpusCells,
       cell.id,
@@ -501,7 +508,9 @@ export function useCompletion(
       precedingContext,
       // By id, not by source text: an identical line elsewhere in the project
       // is an exact match and must reach the model.
-      [cell.id],
+      // AQU-1362: plus every structural row, so a translated book title is not
+      // offered as something to imitate while drafting a verse.
+      [cell.id, ...structuralIds],
     )
     return {
       found,
@@ -1149,6 +1158,10 @@ export function useCompletion(
         // AQU-153: same pair requirement as the single path — a passage hit
         // whose target is still empty is not an example, so it must not swell
         // the per-cell example count the editor shows.
+        // AQU-1362: and no structural row — the same rule the single path
+        // applies, so neither the panel nor the prompt offers a book title as
+        // an example for a verse.
+        const structuralIds = new Set(structuralExampleExclusions(corpusCells, chunk))
         const flatExamples: ScoredPair[] = retainTranslationPairs(
           passages.flatMap((p) =>
             p.cells.filter((c) => c.hit).map((c) => ({
@@ -1156,7 +1169,7 @@ export function useCompletion(
               score: 1, matchedTokens: [], coverageWeight: 1,
             }))
           )
-        )
+        ).filter((h) => !h.cellId || !structuralIds.has(h.cellId))
         const llmAuthor = modelName
         for (const c of chunk) {
           putLaneEntry(setExamples, lk(c.id), flatExamples)
@@ -1230,7 +1243,8 @@ export function useCompletion(
           collectValidatedPairs(corpusCells, concatenated, batchTopK * 2),
           batchTopK,
           precedingContext,
-          chunk.map((cell) => cell.id),
+          // AQU-1362: the drafted chunk, plus every structural row.
+          [...chunk.map((cell) => cell.id), ...structuralIds],
         )
         const messages = buildBatchPrompt({
           sourceLanguage, targetLanguage,
@@ -1697,7 +1711,8 @@ export function useCompletion(
         collectValidatedPairs(cells, concatenated, topK * 2),
         topK,
         precedingContext,
-        groupCells.map((cell) => cell.id),
+        // AQU-1362: the drafted group, plus every structural row.
+        [...groupCells.map((cell) => cell.id), ...structuralExampleExclusions(cells, draftCells)],
       )
 
       // AQU-2385: one mask per CALL covers the whole paragraph group — the

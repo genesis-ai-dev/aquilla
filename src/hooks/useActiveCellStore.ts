@@ -35,6 +35,7 @@ import type { AiDraftProvenance } from "@/lib/sync/outbox-types"
 import { subscribeWindowRegainedFocus } from "@/lib/sync/window-focus-revalidate"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
 import { readOfflineFileCells, resolveOfflineStore, subscribeToOfflineFileCells } from "@/lib/offline/offline-reads"
+import { readQueuedTargetCommits, subscribeToQueuedTargetCommits } from "@/lib/offline/queued-edits"
 import { subscribeToDiscardedOfflineCommits } from "@/lib/offline/refused-writes"
 import {
   laneCountsAudio,
@@ -146,6 +147,8 @@ export interface CellSummary {
   endorsementCount?: number
   sourceEventId?: string
   targetEventId?: string
+  /** The unsent edit `translated` shows (`CellData.pendingTargetEventId`). */
+  pendingTargetEventId?: string
   targetSourceEventId?: string | null
   aiDrafted?: boolean
   aiDraft?: AiDraftProvenance
@@ -1283,6 +1286,8 @@ export class CellStore {
       endorsementCount: view.endorsementCount,
       sourceEventId: view.sourceEventId,
       targetEventId: view.targetEventId,
+      // Batch validate votes from summaries, so it must know the unsent edit too.
+      pendingTargetEventId: view.pendingTargetEventId,
       targetSourceEventId: view.targetSourceEventId,
       aiDrafted: view.aiDrafted,
       aiDraft: view.aiDraft,
@@ -2704,7 +2709,10 @@ export class CellStore {
     const activePending = pending?.targetLang === activeLane ? pending : undefined
     if (activePending) {
       cell.translated = activePending.value
-      if (activePending.valueHtml !== undefined) cell.translatedHtml = activePending.valueHtml
+      // Cleared when the edit is plain text, as for the optimistic one below:
+      // the editor hydrates from html first and would open on the old text.
+      cell.translatedHtml = activePending.valueHtml
+      cell.pendingTargetEventId = activePending.eventId
       cell.status = deriveStatus(activePending.value, false)
       cell.aiDrafted = activePending.aiDrafted ?? false
       cell.aiDraft = activePending.aiDrafted ? activePending.aiDraft : undefined
@@ -3832,6 +3840,7 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
       const all = await peekOutboxShared(2000)
       if (cancelled) return
       const next = new Map<string, PendingOverlay>()
+      const outboxEditAt = new Map<string, number>()
       const pendingProgressEventIds: string[] = []
       for (const record of all) {
         if (record.event.projectId !== activeProjectId || record.event.fileId !== activeFileId) continue
@@ -3873,6 +3882,28 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
           aiDraft: payload.ai_suggestion === true ? payload.ai_draft : undefined,
           targetLang: eventLane,
         })
+        outboxEditAt.set(cellId, record.event.clientTs)
+      }
+      // Desktop: edits to an offline-ready project wait in LiveStore's queue
+      // instead of the outbox. Without them a relaunch while offline shows
+      // blank or old text, and the next edit chains on a superseded head. Their
+      // ids stay out of pendingProgressEventIds: progress looks those up in the
+      // outbox, finds nothing, and takes them for already sent.
+      const queued = offlineStore ? readQueuedTargetCommits(offlineStore, activeProjectId, activeFileId) : []
+      for (const { id, cellId, clientTs, payload } of queued) {
+        const eventLane = payload.targetLang ?? ""
+        if (eventLane !== activeLane || typeof payload.value !== "string") continue
+        // The outbox can hold a later edit of the same cell.
+        if ((outboxEditAt.get(cellId) ?? -Infinity) > clientTs) continue
+        const aiDrafted = payload.ai_suggestion === true
+        next.set(cellId, {
+          value: payload.value,
+          valueHtml: payload.valueHtml,
+          eventId: id,
+          aiDrafted,
+          aiDraft: aiDrafted ? payload.ai_draft : undefined,
+          targetLang: eventLane,
+        })
       }
       const auditStats = auditStatsForOutboxRef.current?.(all) ?? null
       store.batch(() => {
@@ -3882,11 +3913,15 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
     }
     void refresh()
     const unsub = subscribeToOutbox(refresh)
+    const unsubQueue = offlineStore
+      ? subscribeToQueuedTargetCommits(offlineStore, activeProjectId, activeFileId, () => { void refresh() })
+      : undefined
     return () => {
       cancelled = true
       unsub()
+      unsubQueue?.()
     }
-  }, [enabled, fileId, lane, projectId, store])
+  }, [enabled, fileId, lane, offlineStore, projectId, store])
 
   // Tauri offline reactivity: doFetch()/revalidateCell() only re-read the
   // local `cells` table when something calls them (mount, focus regain, a

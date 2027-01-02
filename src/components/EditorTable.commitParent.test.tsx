@@ -106,10 +106,10 @@ function makeWorkspaceHost() {
   }
 }
 
-function renderTable(host: ReturnType<typeof makeWorkspaceHost> | null) {
+function renderTable(host: ReturnType<typeof makeWorkspaceHost> | null, rows: CellRow[] = EMPTY_CELL_ROWS) {
   const store = new CellStore()
   store.setRuntime({ projectId: project.id, fileId: "file-1", username: "tester", requiredValidations: 1, auditStats: new Map() })
-  store.replaceRows(EMPTY_CELL_ROWS, { full: true, maxServerSeq: 1 })
+  store.replaceRows(rows, { full: true, maxServerSeq: 1 })
   render(
     createElement(
       QueryClientProvider,
@@ -249,5 +249,35 @@ describe("EditorTable — AQU-1578 a quick re-edit of a just-filled cell chains 
     await typeAndLeave("retry")
     await waitFor(() => expect(emitTargetCellCommit).toHaveBeenCalledTimes(2))
     expect(commitCall(1).parentId).toBe("cell-1-source")
+  })
+})
+
+describe("EditorTable — approving a line that shows an unsent edit", () => {
+  const TRANSLATED_ROWS: CellRow[] = [...EMPTY_CELL_ROWS, {
+    cellId: "cell-1", side: "target", value: "synced", valueHtml: null, type: "text",
+    canonicalRef: "GEN 1:1", anchorCellId: null, eventId: "cell-1-target",
+    sourceEventId: "cell-1-source", lastEditor: "someone", lastEditAt: 2, validated: false, wordCount: 1,
+  }]
+  const approve = async () => {
+    const control = await waitFor(() => {
+      const el = document.querySelector('[data-testid="validation-gutter"] button')
+      if (!el) throw new Error("validation control not rendered")
+      return el
+    })
+    fireEvent.click(control)
+    await waitFor(() => expect(emitCellValidate).toHaveBeenCalledTimes(1))
+    return vi.mocked(emitCellValidate).mock.calls[0][0].editEventId
+  }
+
+  it("names the unsent edit, whose text is on screen", async () => {
+    const store = renderTable(makeWorkspaceHost(), TRANSLATED_ROWS)
+    act(() => store.setPendingOverlay(new Map([["cell-1", { value: "typed offline", eventId: "queued-1" }]])))
+    await screen.findByText("typed offline")
+    expect(await approve()).toBe("queued-1")
+  })
+
+  it("names the synced edit when nothing is waiting to be sent", async () => {
+    renderTable(makeWorkspaceHost(), TRANSLATED_ROWS)
+    expect(await approve()).toBe("cell-1-target")
   })
 })

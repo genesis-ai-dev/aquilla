@@ -52,6 +52,12 @@ vi.mock("@/lib/offline/offline-reads", () => ({
   },
 }))
 
+// Covered against a real store in useActiveCellStore.offlineQueue.test.tsx.
+vi.mock("@/lib/offline/queued-edits", () => ({
+  readQueuedTargetCommits: () => [],
+  subscribeToQueuedTargetCommits: () => () => {},
+}))
+
 let discardSubscribers: Array<(cellId: string, value: string) => void> = []
 
 vi.mock("@/lib/offline/refused-writes", () => ({

@@ -83,6 +83,9 @@ export interface CellData {
    *  as `parentId` on the next `target.cell.commit` emit. Undefined when no
    *  target row has been projected yet (genesis target write). */
   targetEventId?: string
+  /** The unsent commit whose text `translated` shows, when there is one.
+   *  `targetEventId` stays the synced head until the server has it. */
+  pendingTargetEventId?: string
   /** AD-9 staleness pin observed at the last target commit. */
   targetSourceEventId?: string | null
   /** Source row's `event_id` — pinned into `target.cell.commit.payload.sourceEventId`. */

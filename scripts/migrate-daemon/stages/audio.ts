@@ -15,7 +15,7 @@ import type { ProjectRow } from "../db"
 import type { SyncClient } from "../http"
 
 export const LFS_BUCKET = "codex-attachments-v1-1"
-export const AUDIO_BUCKET = "aquilla-snapshots"
+export const AUDIO_BUCKET = process.env.R2_DEST_BUCKET ?? "aquilla-snapshots"
 
 export interface AudioDeps {
   copyObject: (sourceBucket: string, sourceKey: string, targetBucket: string, targetKey: string) => Promise<void>
@@ -39,13 +39,14 @@ export interface AudioResult {
 
 interface CopyUnit {
   projectId: string
-  cellId: string
+  landed: AudioImport[]
   fileId: string
   take: AudioImport
   oid: string
 }
 
 interface CellPlan {
+  landed: AudioImport[]
   cellId: string
   fileId: string
   selected: string | null
@@ -130,11 +131,12 @@ export async function migrateProjectAudio(
           missingOidByFile.set(relPath, (missingOidByFile.get(relPath) ?? 0) + plan.missingOid.length)
         }
         if (plan.copies.length === 0) continue
-        cells.push({ cellId: cell.metadata.id, fileId, selected: plan.selectedAquillaAudioId })
+        const landed: AudioImport[] = []
+        cells.push({ landed, cellId: cell.metadata.id, fileId, selected: plan.selectedAquillaAudioId })
         for (const copy of plan.copies) {
           units.push({
             projectId,
-            cellId: cell.metadata.id,
+            landed,
             fileId,
             take: copy.take,
             oid: copy.oid,
@@ -160,7 +162,6 @@ export async function migrateProjectAudio(
     return result
   }
 
-  const landedByCell = new Map<string, AudioImport[]>()
   let next = 0
   const workers = Array.from({ length: Math.min(Math.max(1, deps.copyConcurrency), units.length) }, async () => {
     for (;;) {
@@ -170,9 +171,7 @@ export async function migrateProjectAudio(
       const outcome = await copyWithRetry(deps, unit)
       if (outcome === "copied") {
         result.copied++
-        const landed = landedByCell.get(unit.cellId) ?? []
-        landed.push(unit.take)
-        landedByCell.set(unit.cellId, landed)
+        unit.landed.push(unit.take)
       } else if (outcome === "missing") {
         result.lfsMiss++
       } else {
@@ -185,7 +184,7 @@ export async function migrateProjectAudio(
 
   const fallbackTs = Date.now()
   const events = cells.flatMap((cell) => {
-    const landed = landedByCell.get(cell.cellId) ?? []
+    const landed = cell.landed
     return landed.length === 0 ? [] : buildCellAudioEvents(cell.cellId, landed, cell.selected, {
       projectId,
       fileId: cell.fileId,

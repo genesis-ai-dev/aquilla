@@ -46,6 +46,22 @@ describe("registerProject", () => {
     expect(db.listJobs().length).toBe(0)
   })
 
+  it("provisions a missing subgroup once before queueing content and audio", async () => {
+    let provisionCalls = 0
+    const deps = makeDeps({ db, placement: {
+      resolve: () => provisionCalls ? { orgId: 21, ownerUserId: 9, teamId: 22 } : undefined,
+      provisionMissingTeam: async ns => {
+        expect(ns).toBe("org/team")
+        provisionCalls++
+      },
+    } })
+    for (let i = 0; i < 3; i++) await registerProject(deps, proj(), "one-head")
+    expect(provisionCalls).toBe(1)
+    expect(db.listProjects()).toHaveLength(1)
+    expect(db.getProject(7)?.team_id).toBe(22)
+    expect(db.listJobs()).toHaveLength(2)
+  })
+
   it("mapped + new sha enqueues a content job", async () => {
     const deps = makeDeps({ db })
     const r = await registerProject(deps, proj(), "sha1")

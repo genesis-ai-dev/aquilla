@@ -1,20 +1,19 @@
-// Pure planning for the frontier-db-v2 → aquilla-db user import.
-//
-// The codex author strings on migrated events ARE Frontier usernames, so once
-// the legacy users exist in aquilla-db, attribution "links up" by username
-// (and email). aquilla-db has no legacy_id column, so we dedup on the two
-// UNIQUE keys it does have: username and email. Idempotent — a re-run finds
-// every previously-inserted user already present and inserts nothing.
+// Plan Frontier account creation using stable migration links. Names and email
+// detect collisions and identify accounts that still need ownership proof.
 
 export interface SourceUser {
   username: string
   email: string
+  id: number
+  gitlab_user_id: number | null
   password_hash: string
   created_at?: string | null
   updated_at?: string | null
 }
 
 export interface ExistingUser {
+  sourceId?: number | string | null
+  gitlabId?: number | string | null
   username: string
   email: string
 }
@@ -22,8 +21,9 @@ export interface ExistingUser {
 export interface UserImportPlan {
   /** New users (neither username nor email present in the target). Safe to INSERT. */
   toInsert: SourceUser[]
-  /** Users already in the target (username AND email match the same row). */
+  /** Users with matching Frontier, GitLab, and Aquilla identity records. */
   alreadyPresent: number
+  needsIdentityProof: number
   /** Username or email collides with a DIFFERENT target row — skipped, surfaced. */
   conflicts: { username: string; email: string; reason: string }[]
 }
@@ -31,6 +31,14 @@ export interface UserImportPlan {
 const lc = (s: string | undefined | null): string => (s ?? "").trim().toLowerCase()
 
 export function planUserImport(src: SourceUser[], existing: ExistingUser[]): UserImportPlan {
+  const bySourceId = new Map(existing.filter(u => u.sourceId != null).map(u => [Number(u.sourceId), u]))
+  const linkedGitlabCounts = new Map<number, number>()
+  for (const row of existing) {
+    if (row.gitlabId == null) continue
+    const id = Number(row.gitlabId)
+    linkedGitlabCounts.set(id, (linkedGitlabCounts.get(id) ?? 0) + 1)
+  }
+  const gitlabCounts = new Map<number, number>()
   const byUsername = new Map<string, ExistingUser>()
   const byEmail = new Map<string, ExistingUser>()
   const sourceUsernameCount = new Map<string, number>()
@@ -40,6 +48,7 @@ export function planUserImport(src: SourceUser[], existing: ExistingUser[]): Use
     if (e.email) byEmail.set(lc(e.email), e)
   }
   for (const u of src) {
+    if (u.gitlab_user_id != null) gitlabCounts.set(u.gitlab_user_id, (gitlabCounts.get(u.gitlab_user_id) ?? 0) + 1)
     if (u.username) {
       const key = lc(u.username)
       sourceUsernameCount.set(key, (sourceUsernameCount.get(key) ?? 0) + 1)
@@ -53,6 +62,7 @@ export function planUserImport(src: SourceUser[], existing: ExistingUser[]): Use
   const toInsert: SourceUser[] = []
   const conflicts: UserImportPlan["conflicts"] = []
   let alreadyPresent = 0
+  let needsIdentityProof = 0
 
   for (const u of src) {
     if (!u.username || !u.email) {
@@ -73,15 +83,33 @@ export function planUserImport(src: SourceUser[], existing: ExistingUser[]): Use
     const mu = byUsername.get(lc(u.username))
     const me = byEmail.get(lc(u.email))
 
+    const linked = bySourceId.get(u.id)
+    const gitlabId = u.gitlab_user_id
+    const existingClaimCount = gitlabId == null ? 0 : linkedGitlabCounts.get(gitlabId) ?? 0
+    if (gitlabId != null && (
+      !Number.isSafeInteger(gitlabId) || gitlabId <= 0 ||
+      (gitlabCounts.get(gitlabId) ?? 0) > 1 || existingClaimCount > 1 ||
+      (existingClaimCount === 1 && !linked)
+    )) {
+      conflicts.push({ username: u.username, email: u.email, reason: "GitLab identity is already claimed by another source account" })
+      continue
+    }
+    if (linked) {
+      if (gitlabId != null && Number(linked.gitlabId) === gitlabId && (!mu || mu === linked) && (!me || me === linked)) {
+        alreadyPresent++
+      } else {
+        conflicts.push({ username: u.username, email: u.email, reason: "stored identity link disagrees with source" })
+      }
+      continue
+    }
     if (mu && me) {
-      // Both keys resolve. Same row → already imported. Different rows → the
-      // legacy identity is split across two aquilla users; skip + surface.
-      if (mu === me) alreadyPresent++
+      // A matching name and email can locate a candidate, but cannot establish ownership.
+      if (mu === me && mu.sourceId == null) needsIdentityProof++
       else
         conflicts.push({
           username: u.username,
           email: u.email,
-          reason: "username and email map to different existing users",
+          reason: "identity keys conflict with existing accounts or migration links",
         })
       continue
     }
@@ -96,5 +124,5 @@ export function planUserImport(src: SourceUser[], existing: ExistingUser[]): Use
     toInsert.push(u)
   }
 
-  return { toInsert, alreadyPresent, conflicts }
+  return { toInsert, alreadyPresent, needsIdentityProof, conflicts }
 }

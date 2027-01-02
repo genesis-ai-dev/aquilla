@@ -117,4 +117,21 @@ describe("SidebarProjectSection", () => {
     expect(navList!.children[2].contains(more)).toBe(true)
     expect(navList!.children[2]).not.toBe(more)
   })
+
+  it("does not redraw a pinned row when only the section's extra rows are new", () => {
+    let iconRenders = 0
+    const CountingIcon = (() => {
+      iconRenders += 1
+      return null
+    }) as unknown as typeof BookOpen
+    const items = [
+      { id: "terminology", labelKey: "nav.sidebarSection.terminology" as const, icon: CountingIcon, pinned: true, onClick: vi.fn() },
+    ]
+    const { rerender } = render(<SidebarProjectSection items={items}><span>one</span></SidebarProjectSection>)
+    expect(iconRenders).toBe(1)
+    // The workspace hands the section a new child element on every render.
+    rerender(<SidebarProjectSection items={items}><span>two</span></SidebarProjectSection>)
+    expect(screen.getByText("two")).toBeInTheDocument()
+    expect(iconRenders).toBe(1)
+  })
 })

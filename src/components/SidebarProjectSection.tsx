@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { memo, useState, type ReactNode } from "react"
 import { MoreHorizontal, type LucideIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
@@ -24,7 +24,12 @@ interface Props {
   children?: ReactNode
 }
 
-function NavRow({
+/**
+ * Memoized: the section is given its extra rows as children, which are new
+ * elements on every render of the workspace, so the section renders each time
+ * and its pinned rows redrew with it for an item that had not changed.
+ */
+const NavRow = memo(function NavRow({
   item, t, onAfterClick,
 }: { item: ProjectNavItem; t: TFunction; onAfterClick?: () => void }) {
   return (
@@ -47,7 +52,7 @@ function NavRow({
       )}
     </button>
   )
-}
+})
 
 export function SidebarProjectSection({ items, children }: Props) {
   const t = useT()

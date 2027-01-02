@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest"
-import { readLastDockTab, writeLastDockTab } from "./dock-tab"
+import { presentDockTabs, readLastDockTab, writeLastDockTab } from "./dock-tab"
 
 const PROJECT_ID = "project-1"
 const STORAGE_KEY = `aquilla:dockTab:${PROJECT_ID}`
@@ -33,5 +33,18 @@ describe("dock-tab", () => {
     writeLastDockTab("b", "agent")
     expect(readLastDockTab("a")).toBe("search")
     expect(readLastDockTab("b")).toBe("agent")
+  })
+})
+
+describe("presentDockTabs", () => {
+  it("lists the present tabs in rail order, as the same array for the same combination", () => {
+    const withVoices = { files: true, voices: true, agent: true, search: true, tools: false }
+    const tabs = presentDockTabs(withVoices)
+    expect(tabs).toEqual(["files", "voices", "agent", "search"])
+    // The rail is drawn from this array: a new one each time redraws it.
+    expect(presentDockTabs({ ...withVoices })).toBe(tabs)
+    const withoutVoices = presentDockTabs({ ...withVoices, voices: false })
+    expect(withoutVoices).toEqual(["files", "agent", "search"])
+    expect(presentDockTabs(withVoices)).toBe(tabs)
   })
 })

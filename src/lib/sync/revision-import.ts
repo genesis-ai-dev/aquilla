@@ -176,6 +176,9 @@ export interface PostFileRevisionArgs {
   getToken: (fileId: string) => Promise<string | null>
   fetchImpl?: typeof fetch
   signal?: AbortSignal
+  /** Retry backoff between attempts on transient errors, in ms (test override).
+   *  Defaults to the same schedule bulk-import and source-upload use. */
+  retryDelaysMs?: readonly number[]
 }
 
 export interface FileRevisionResult {
@@ -189,7 +192,33 @@ export interface FileRevisionResult {
   cellIds?: Record<string, string>
 }
 
+// Same retry schedule as bulk-import and source-upload: POST .../revisions is
+// idempotent (same artifact + stamp + options is a no-op; failed batches clean
+// up their manifest), so a transient 5xx/429/network error under concurrent
+// multi-book import (AQU-2896) should be retried instead of dropping the book.
+const REVISION_RETRY_DELAYS_MS = [200, 800] as const
+
+function isRetryableRevisionStatus(status: number): boolean {
+  return status === 408 || status === 425 || status === 429 || status >= 500
+}
+
+async function waitForRevisionRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) throw new Error("Import cancelled")
+  await new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timeout)
+      reject(new Error("Import cancelled"))
+    }
+    signal?.addEventListener("abort", onAbort, { once: true })
+  })
+}
+
 export async function postFileRevision(args: PostFileRevisionArgs): Promise<FileRevisionResult> {
+  if (args.signal?.aborted) throw new Error("Import cancelled")
   const fetchFn = args.fetchImpl ?? fetch
   const url = `${syncWorkerHttpOrigin()}/api/v1/projects/${encodeURIComponent(args.projectId)}/files/${encodeURIComponent(args.fileId)}/revisions`
   const body = JSON.stringify({
@@ -211,20 +240,45 @@ export async function postFileRevision(args: PostFileRevisionArgs): Promise<File
     ...(args.toolOrigin !== undefined ? { toolOrigin: args.toolOrigin } : {}),
   })
   let token = await args.getToken(args.fileId)
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await fetchFn(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token ?? ""}` },
-      body,
-      signal: args.signal,
-    })
-    if (response.ok) return (await response.json()) as FileRevisionResult
-    if (response.status === 401 && attempt === 0) {
-      token = await args.getToken(args.fileId)
-      if (token) continue
+  const delays = args.retryDelaysMs ?? REVISION_RETRY_DELAYS_MS
+  const attempts = delays.length + 1
+  let lastError: Error | null = null
+
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (args.signal?.aborted) throw new Error("Import cancelled")
+    let response: Response | null = null
+    try {
+      response = await fetchFn(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token ?? ""}` },
+        body,
+        signal: args.signal,
+      })
+    } catch (err) {
+      if (args.signal?.aborted) throw new Error("Import cancelled", { cause: err })
+      const reason = err instanceof Error ? err.message : "network error"
+      lastError = new Error(`Revision upload failed: ${reason}`, { cause: err })
     }
-    const detail = await response.text().catch(() => "")
-    throw new Error(`Revision upload failed (HTTP ${response.status})${detail ? `: ${detail.slice(0, 200)}` : ""}`)
+
+    if (response) {
+      if (response.ok) return (await response.json()) as FileRevisionResult
+      const detail = await response.text().catch(() => "")
+      lastError = new Error(
+        `Revision upload failed (HTTP ${response.status})${detail ? `: ${detail.slice(0, 200)}` : ""}`,
+      )
+      if (response.status === 401 && attempt < attempts - 1) {
+        const refreshed = await args.getToken(args.fileId)
+        if (refreshed) {
+          token = refreshed
+          continue
+        }
+      }
+      if (!isRetryableRevisionStatus(response.status)) throw lastError
+    }
+
+    if (attempt < attempts - 1) {
+      await waitForRevisionRetry(delays[attempt], args.signal)
+    }
   }
-  throw new Error("Revision upload failed")
+  throw lastError ?? new Error("Revision upload failed")
 }

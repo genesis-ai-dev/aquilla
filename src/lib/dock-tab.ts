@@ -38,3 +38,24 @@ export function writeLastDockTab(projectId: string, tab: DockTab): void {
     // quota / private mode — in-memory tab still updates
   }
 }
+
+const PRESENT_TABS = new Map<string, readonly DockTab[]>()
+
+/**
+ * The tabs that are present, in rail order: the same array for the same
+ * combination, every time.
+ *
+ * AQU-2655, decision 0013 ("a row's props are stable"): the dock is handed its
+ * panels as elements, which are new on every render of its parent, so a tab
+ * list filtered from them was a new array each time and redrew the tab rail
+ * and its icons on every render of the workspace.
+ */
+export function presentDockTabs(present: Readonly<Record<DockTab, boolean>>): readonly DockTab[] {
+  const key = DOCK_TABS.map((tab) => (present[tab] ? "1" : "0")).join("")
+  let tabs = PRESENT_TABS.get(key)
+  if (!tabs) {
+    tabs = DOCK_TABS.filter((tab) => present[tab])
+    PRESENT_TABS.set(key, tabs)
+  }
+  return tabs
+}

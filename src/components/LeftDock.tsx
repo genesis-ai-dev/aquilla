@@ -38,7 +38,7 @@ import { AppTooltip } from "@/components/ui/tooltip"
 import { Button } from "@/components/ui/button"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { useDockStrip } from "./dock-strip-context"
-import type { DockTab } from "@/lib/dock-tab"
+import { presentDockTabs, type DockTab } from "@/lib/dock-tab"
 
 export type { DockTab }
 
@@ -95,22 +95,23 @@ export interface LeftDockProps {
 // Constants
 // ---------------------------------------------------------------------------
 
-type TabMeta = { id: DockTab; icon: typeof Files; labelKey: Parameters<ReturnType<typeof useT>>[0] }
+type TabMeta = { icon: typeof Files; labelKey: Parameters<ReturnType<typeof useT>>[0] }
 
-const TAB_META: TabMeta[] = [
-  { id: "files", icon: Files, labelKey: "nav.dock.filesTab" },
-  { id: "voices", icon: AudioLines, labelKey: "common.voices" },
-  { id: "agent", icon: Bot, labelKey: "nav.dock.agentTab" },
-  { id: "search", icon: Search, labelKey: "nav.search" },
-  { id: "tools", icon: Blocks, labelKey: "extensions.title" },
-]
+/** The rail's order is `DOCK_TABS` (src/lib/dock-tab.ts). */
+const TAB_META: Record<DockTab, TabMeta> = {
+  files: { icon: Files, labelKey: "nav.dock.filesTab" },
+  voices: { icon: AudioLines, labelKey: "common.voices" },
+  agent: { icon: Bot, labelKey: "nav.dock.agentTab" },
+  search: { icon: Search, labelKey: "nav.search" },
+  tools: { icon: Blocks, labelKey: "extensions.title" },
+}
 
 // ---------------------------------------------------------------------------
 // Tab rail
 // ---------------------------------------------------------------------------
 
 interface TabRailProps {
-  tabs: TabMeta[]
+  tabs: readonly DockTab[]
   activeTab: DockTab | null
   surfaceTab?: DockTab | null
   agentBadge?: number
@@ -130,7 +131,8 @@ function TabRail({ tabs, activeTab, surfaceTab, agentBadge, onTabClick, orientat
           : "flex h-full w-10 shrink-0 flex-col items-center gap-1 pt-2",
       )}
     >
-      {tabs.map(({ id, icon: Icon, labelKey }) => {
+      {tabs.map((id) => {
+        const { icon: Icon, labelKey } = TAB_META[id]
         const label = t(labelKey)
         // AQU-1079: active means "this tab's surface is what you are looking
         // at" — in the dock OR taking over the center pane.
@@ -244,9 +246,17 @@ export function LeftDock({
     tools: toolsPanel,
   }
   // Only surface tabs whose panel slot is provided (Voices is conditional).
-  const visibleTabs = TAB_META.filter((t) => panels[t.id] != null)
+  // The panels are new elements on every render of the owner; which of them
+  // are there is not, and the rail is drawn from that.
+  const visibleTabs = presentDockTabs({
+    files: filesPanel != null,
+    voices: voicesPanel != null,
+    agent: agentPanel != null,
+    search: searchPanel != null,
+    tools: toolsPanel != null,
+  })
   const rememberedTab = restoreTab ?? lastOpenTab
-  const tabToRestore = panels[rememberedTab] != null ? rememberedTab : visibleTabs[0]?.id
+  const tabToRestore = panels[rememberedTab] != null ? rememberedTab : visibleTabs[0]
 
   // ---- slid out while closed (q262 / q284) ----------------------------------
   // A closed dock is only AppShell's button in the top bar, and this dock is

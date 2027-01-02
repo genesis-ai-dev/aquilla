@@ -131,6 +131,10 @@ render is about 98.
    share is small — it is compiled, so its chrome (version tag, help, history) is cached; what
    re-renders is AppShell, its `ErrorBoundary` and the resizable panels. The cause is item 8:
    the workspace is not compiled, so nothing it builds is cached. Fix item 8, not AppShell.
+   *Done (2027-01-02):* `onDockSnap` was a closure built in the workspace's render, and
+   AppShell's hide-sidebar button is built from it, so the button's tooltip tree (7
+   components) and the logo badge redrew on every workspace render; it is a
+   `useStableCallback` now.
 10. **Per-row overlay roots.** The action rail is about 46 components (three or four buttons, each
     under a full tooltip tree, plus the overflow popover), the source context menu about 18.
     One instance per table, or mount on hover. `AppTooltip` documents that remounting its trigger
@@ -168,6 +172,23 @@ render is about 98.
     `onCheckToggle`, `menuItems` and `viewSettingsMenu` each render; `ResizablePanelGroup` new
     `children` and `onLayoutChanged`. Same cause as item 9: hand-memoizing each of these would
     duplicate, with long hand-kept dependency lists, what compiling the workspace (item 8) does.
+    *Done (2027-01-02), where one stable value was enough:* the smallest workspace render was
+    78 components and is 49. Traced per component (which props changed identity, from the
+    fiber): the dock's tab rail and its icons (9) redrew for a tab list filtered from the
+    panel elements, a new array each time (`presentDockTabs` in `src/lib/dock-tab.ts` hands
+    back one array per combination); the four project nav rows redrew with their section,
+    which renders for its new `children` (`NavRow` is memoized); the setup chip's tooltip
+    tree (8) was inline in the workspace (`src/components/SetupChecklistChip.tsx`, memoized,
+    two stable handlers); the hide button is item 9. *Left, with what each is handed new on
+    every workspace render:* `WorkspaceHeader` (`onImport`; 5 components), `ScriptureSideRail`
+    (`tabs`, `onSelect`; 5), `RemoveReferenceDialog` while closed (`onCancel`, `onConfirm`; 6,
+    and it is an `AlertDialog` root that "closed is unmounted" says should not be there),
+    `WorkspaceStatusBar` (`left`) with `PeerPresence` (`onJumpToPeer`), `SelectionBar`
+    (`onVoiceTogether`), `ProjectAssignedToMe` (`onJumpToAssignment`), `BatchBooksDialog`
+    (`onConfirm`), `EvenOutWindow` (`run`, `clear`), `ReferencesMenuProvider` (`onOpen`).
+    The three banners, `BatchAudioDialog`, `TimingModeChangedDialog` and `SuggestionBanner`
+    are handed nothing new and render because the workspace's JSX is rebuilt: only a `memo`
+    or item 8 stops those.
 
 ## Editor — glossary
 
@@ -212,6 +233,18 @@ Measured after the pass: open 39 requests (33 distinct routes), tab return 11.
     workspace's body. What would remove them is not a compare: it is those reads living
     outside the workspace's state (a store per read, read by the component that shows it), or
     responses that land together being applied together.
+    *Traced 2027-01-02* (every setter call on the workspace's fiber, with its stack, between
+    one commit and the next): the renders whose only change the workspace does not show.
+    `style-rules` (`useStyleRules`: two new empty arrays and `loading`, which the workspace
+    never reads), `termbase/subscriptions` (`useSubscribedConcepts`: `isLoading` alone,
+    never read), `milestones` (`useFileMilestones`: a new empty array, `isLoading`, the
+    settled key). Three more flip a flag the workspace only passes to a drawer that is
+    closed: `concepts` (`conceptsLoading`), `attachments` (`isLoading`, with a new record and
+    two new empty arrays, 254 components), `comments` twice (`isLoadingRest` on, then off).
+    And one commit of 131 components before any of them answers: `useCellsAuditStats` and
+    `useFileAttachments` each set their loading flag when the first rows have painted. That
+    is nine workspace renders of 34. The first three need the hook not to keep a flag for a
+    caller that does not read it; the rest need the flag to live where it is shown.
 20. **`useCellValidators`, `useCellHistory`** still flip `isLoading` on a focus revalidation, but
     nothing mounts either hook (only their own tests import them), so no screen pays for it.
     Delete them, or fix them when a caller comes back. (`useTimelineTextCells`: fixed, AQU-2655.)
@@ -333,16 +366,39 @@ From `scripts/perf/surfaces-probe.ts` (4× throttle, 2 files / 400 cells unless 
     changed, so the first thing to check is whether its context value changes identity when the
     stored session is the same. Trace it before fixing: the two fixtures should not differ here.
 
-44. **The first keystroke after a page load sets up link detection.** The first character
-    typed into any cell runs the one-time scanner setup of linkifyjs, which
-    `@tiptap/starter-kit` brings in with its Link extension (`StarterKit.configure` in
-    `src/components/TranslatedEditor.tsx`; `fastts`, `decodeTlds`, `init`: about 15 ms of self time at
-    4× in a two-keystroke CPU profile, 2026-12-27) inside the keypress handler, which makes
-    that one keystroke a 45–75 ms task, on the 50 ms long-task line. It is why
-    `plain.typing.longTaskTotalMs` reads 0 on some runs and 58–130 on others of the same
-    build, and `inputToPaintP95Ms` 38 or 54. Every later keystroke is about 12 ms of handler
-    time. Set the scanner up when the editor mounts or the page is idle, not on the first
-    key; check first whether the extension is wanted in a cell editor at all.
+44. **The link scanner is rebuilt in every cell, at the first space typed; and the first
+    keystroke after a page load is slow for another reason.** *Corrected 2027-01-02*, from a
+    timer around linkifyjs's `init` in the benchmark build and a CPU profile of single
+    keystrokes (this item used to put the scanner's set-up on the first key of a page load).
+    Two separate things:
+    - **The scanner.** `@tiptap/starter-kit` brings in the Link extension
+      (`StarterKit.configure` in `src/components/TranslatedEditor.tsx`), whose autolink
+      tokenizes the word before each space with linkifyjs. The scanner is built the first
+      time that runs: 16 to 22 ms at 4×, in eight of eight loads, 120 ms into the typing
+      phase (the space after "A"), not on the first key. Link's `onDestroy` calls
+      linkifyjs's `reset()`, and the table destroys a cell's editor when the cell is left,
+      so the scanner is thrown away on every move to another cell and built again at the
+      first space typed in the next one (one `reset` per click or Tab, one build per cell
+      typed in). *Tried, not shipped:* a `StarterKit.extend({ addExtensions() { … } })` that
+      replaces the Link extension's `onDestroy` with a no-op (no editor here registers a
+      custom protocol, so a rebuilt scanner is the same scanner) removes the rebuild in
+      every cell after the first. It moves no budgeted metric: the build sits inside a
+      keystroke that stays under 50 ms, so `typing.longTaskTotalMs` and
+      `inputToPaintP95Ms` read the same with and without it (four loads each side, both
+      fixtures), and `editTab` would gain about 90 ms of 3,000. Worth doing with the next
+      change to the editor's extensions; add a build at idle after the first editor mounts
+      and the first space of a session is covered too.
+    - **The first keystroke.** The one long task `typing` sometimes reports (56 ms in one of
+      eight loads of `dev`; 0 in the others) starts 3 ms into the phase, on the first key,
+      before the scanner is built. Profiled alone, the first keystroke in a cell is about
+      98 ms of sampled CPU against 34 ms for the second and third (59 and 41 in another
+      profile), with no function above 5 ms of self time: ProseMirror's input path, its plugins' `appendTransaction` and
+      React's event dispatch each running for the first time. It is why
+      `typing.longTaskTotalMs` reads 0 on some runs and 54 to 130 on others of one build,
+      `inputToPaintP95Ms` 38 or 54, and why `glossary.typing.longTaskTotalMs` (max 100)
+      read 109 and 106 on 2027-01-02, on `dev` and on the branch. Not traced further:
+      whether a first keystroke in a second cell costs the same (code that is already
+      warm) decides whether this is per page or per cell.
 
 45. **The committed row renders twice more after a commit, and neither render is free to
     remove.** A cell commit redraws the committed row alone twice

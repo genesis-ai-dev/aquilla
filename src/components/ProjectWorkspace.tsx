@@ -545,7 +545,7 @@ import { useComments } from "@/hooks/useComments"
 import { useFileAttachments } from "@/hooks/useFileAttachments"
 import { removeAttachmentFromCell } from "@/lib/attachments/attach-file"
 import type { CellAttachmentRecord } from "@/lib/sync/cell-attachments-read-types"
-import { Archive, CheckSquare, MessagesSquare, Settings as SettingsIcon, Lock, ClipboardList, Trash2, Undo2, Sparkles, BookOpen, Users, UserCheck, ArrowRight, Mic, Plus, Pencil, FolderInput, Download, SplitSquareVertical, BarChart3, Blocks, Loader2, RefreshCw, Info, ArrowDownToLine, Link2, UserRound, ClipboardCheck, Captions } from "lucide-react"
+import { Archive, CheckSquare, MessagesSquare, Settings as SettingsIcon, Lock, Trash2, Undo2, Sparkles, BookOpen, Users, UserCheck, ArrowRight, Mic, Plus, Pencil, FolderInput, Download, SplitSquareVertical, BarChart3, Blocks, Loader2, RefreshCw, Info, ArrowDownToLine, Link2, UserRound, ClipboardCheck, Captions } from "lucide-react"
 import { toast } from "@/components/ui/toast"
 import { SplitIntoLinesDialog, type SplitMode } from "@/components/timeline/SplitIntoLinesDialog"
 import { NotSplitNoticeClip } from "@/components/timeline/NotSplitNotice"
@@ -736,7 +736,7 @@ import { useSetupChecklist } from "@/hooks/useSetupChecklist"
 import { SystemPromptNudge as SystemPromptNudgeImpl } from "./onboarding/SystemPromptNudge"
 import { CompletionBulkProgressBanner } from "./CompletionBulkProgressBanner"
 import { RecordingsUploadBanner } from "./RecordingsUploadBanner"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { SetupChecklistChip } from "@/components/SetupChecklistChip"
 import { useNextUnfinished } from "@/hooks/useNextUnfinished"
 import { AiSetupDialog as AiSetupDialogImpl } from "./AiSetupDialog"
 import {
@@ -22306,6 +22306,14 @@ export function ProjectWorkspace() {
     [agentTabOpen, projectId, t, centerSurface, openOverlay, closeAgentTab],
   )
   const handleDockSurfaceTabToggle = useStableCallback(() => closeAgentTab())
+  // AppShell's hide button and the Files panel's setup chip are fixed chrome:
+  // a handler rebuilt here redraws them on every render of this component.
+  const handleDockSnap = useStableCallback((closed: boolean) => chooseDockTab(closed ? null : lastDockTab ?? "files"))
+  const closeChipTooltip = useStableCallback(() => setShowChipTooltip(false))
+  const openChecklistFromChip = useStableCallback(() => {
+    setShowChipTooltip(false)
+    setChecklistOpen(true)
+  })
   const handleDockActiveTabChange = useStableCallback((tab: Parameters<typeof chooseDockTab>[0]) => {
     // The Agent rail opens the conversations panel everywhere (v2.2):
     // beside the workbench it is the conversation list, so no
@@ -22366,7 +22374,7 @@ export function ProjectWorkspace() {
       <AppShell
         dockOpenRequest={extensionPanelRequestSeq}
         railCollapsed={dockTab === null}
-        onDockSnap={(closed) => chooseDockTab(closed ? null : lastDockTab ?? "files")}
+        onDockSnap={handleDockSnap}
         dockStorageKey={projectId}
         leftDock={
           <LeftDock
@@ -22921,7 +22929,7 @@ export function ProjectWorkspace() {
       <AppShell
         dockOpenRequest={extensionPanelRequestSeq}
         railCollapsed={dockTab === null}
-        onDockSnap={(closed) => chooseDockTab(closed ? null : lastDockTab ?? "files")}
+        onDockSnap={handleDockSnap}
         dockStorageKey={projectId}
         leftDock={
           <LeftDock
@@ -23046,39 +23054,14 @@ export function ProjectWorkspace() {
                     dismissed user is not presented the same prominent "Setup: n/N"
                     affordance as someone who has not dismissed. */}
                 {checklistState.totalCount > 0 && checklistState.completedCount < checklistState.totalCount && (
-                  <div className="mt-auto border-t px-2 pb-2 pt-2">
-                    {/* AQU-2260 (Sam, Oct 29): nothing explains itself on hover.
-                        The hint is shown once, by the code, when the checklist
-                        is first dismissed (handleChecklistOpenChange); a hover
-                        or a focus asking it to open is ignored, and only a
-                        close is let through. */}
-                    <Tooltip open={showChipTooltip} onOpenChange={(next) => { if (!next) setShowChipTooltip(false) }}>
-                      <TooltipTrigger
-                        render={
-                          <button
-                            onClick={() => { setShowChipTooltip(false); setChecklistOpen(true) }}
-                            className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-medium hover:bg-accent hover:text-foreground ${checklistDismissed ? "text-muted-foreground/50" : "text-muted-foreground"}`}
-                          />
-                        }
-                      >
-                        <ClipboardList className="h-3 w-3" />
-                        {checklistDismissed
-                          ? t("nav.sidebarSection.setupChipDismissed")
-                          : t("nav.sidebarSection.setupChipProgress", {
-                              // AQU-511 bidi: the "n/N" run must stay LTR digit-slash-
-                              // digit even under Arabic's RTL bidi algorithm, so it's
-                              // wrapped in Unicode isolates (FSI…PDI) before being
-                              // interpolated — the catalog string never juxtaposes the
-                              // digits against RTL text directly.
-                              ratio: `⁨${checklistState.completedCount}/${checklistState.totalCount}⁩`,
-                              totalCount: checklistState.totalCount,
-                            })}
-                      </TooltipTrigger>
-                      <TooltipContent side="right">
-                        {t("nav.sidebarSection.setupChipTooltip")}
-                      </TooltipContent>
-                    </Tooltip>
-                  </div>
+                  <SetupChecklistChip
+                    tooltipOpen={showChipTooltip}
+                    dismissed={checklistDismissed}
+                    completedCount={checklistState.completedCount}
+                    totalCount={checklistState.totalCount}
+                    onTooltipClose={closeChipTooltip}
+                    onOpenChecklist={openChecklistFromChip}
+                  />
                 )}
               </div>
             }

@@ -214253,6 +214253,21 @@
     "parallels.check.failed": "334ca37d6942fdc4",
     "parallels.check.applied": "e340fe7c374b8191",
     "parallels.check.thisLine": "cdd88a940abe7003",
-    "parallels.check.empty": "42c17b7fee6242ba"
+    "parallels.check.empty": "42c17b7fee6242ba",
+    "documentPreview.mode.label": "c2e64beae97ccae6",
+    "documentPreview.mode.pages": "9046da16aea909ba",
+    "documentPreview.mode.text": "71988c4d8e0803ba",
+    "documentPreview.view.fit": "b911c419e49dd9b6",
+    "documentPreview.view.zoomIn": "0e47f09a748fa132",
+    "documentPreview.view.zoomOut": "bc7b631a689b45ca",
+    "documentPreview.view.spreads": "81975ba682e8fdcd",
+    "documentPreview.pageCount": "32bcf3d618423a9c",
+    "documentPreview.composing": "0e0e08d00aaff822",
+    "documentPreview.pagesFailed": "7867b9312f145e82",
+    "documentPreview.openFonts": "fc08c9f2afb8ba37",
+    "documentPreview.note.overset": "25642318dd7155c9",
+    "documentPreview.note.linkedImage": "5f89dea1ec0bdedf",
+    "documentPreview.note.unsupported": "baa7a5fa93929d19",
+    "documentPreview.note.missingFont": "7bec253f1a56b021"
   }
 }

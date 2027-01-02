@@ -387,6 +387,14 @@ bucket_name = "codex-attachments-v1-1"
 binding = "HYPERDRIVE"
 id = "53581197ff7a4202a5ed0ef08537d4a6"
 
+# Dev access list, the same namespace the dev identity Worker reads
+# (auth-worker/wrangler.toml). Agent API credentials are validated here, not on
+# the identity Worker, so this Worker checks their owner against the list
+# itself (src/external/dev-access.ts). Read-only use; never bound on production.
+[[env.development.kv_namespaces]]
+binding = "DEV_ACCESS_LIST"
+id = "9763251a3c84471bac48032d44bf3ea8"
+
 [[env.development.send_email]]
 name = "EMAIL"
 

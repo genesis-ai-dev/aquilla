@@ -214232,6 +214232,27 @@
     "parallels.reference.title": "adc36375d2044a4a",
     "parallels.reference.none": "a70f81c04d17bf3f",
     "parallels.reference.noVerse": "5433c050d7942a7a",
-    "parallels.elsewhere": "100ef6a71bac925f"
+    "parallels.elsewhere": "100ef6a71bac925f",
+    "parallels.checkFile": "dbb72fafbadcb48e",
+    "parallels.check.title": "c7218855cfe25f90",
+    "parallels.check.differ": "8c0028ab91dc52fc",
+    "parallels.check.filter.different": "3d3b31cb63fe2b60",
+    "parallels.check.filter.untranslated": "69334b057e7607de",
+    "parallels.check.filter.consistent": "0067b2a1fd48fcd6",
+    "parallels.check.state.different": "b4494d1cab8b1b6e",
+    "parallels.check.state.untranslated": "6f882b8360bc51eb",
+    "parallels.check.state.consistent": "00ef799b984aca38",
+    "parallels.check.useHere": "96bd99476f60b70e",
+    "parallels.check.useThere": "44c58958f6f87adc",
+    "parallels.check.copyFrom": "2d5892b112a8d8e8",
+    "parallels.check.emptyGroup": "e1290e0006472022",
+    "parallels.check.none": "b2c59022294746fd",
+    "parallels.check.partial": "81fbace46a340012",
+    "parallels.check.checking": "f2838f7129b5c171",
+    "parallels.check.blocked": "8bef76137d191531",
+    "parallels.check.failed": "334ca37d6942fdc4",
+    "parallels.check.applied": "e340fe7c374b8191",
+    "parallels.check.thisLine": "cdd88a940abe7003",
+    "parallels.check.empty": "42c17b7fee6242ba"
   }
 }

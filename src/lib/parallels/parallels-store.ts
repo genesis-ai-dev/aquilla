@@ -33,11 +33,22 @@ const queue = new Set<string>()
 let inFlight = 0
 let timer: ReturnType<typeof setTimeout> | null = null
 let snapshot: ReadonlyMap<string, readonly ParallelMatch[]> = new Map()
+/** `entries` changed since `snapshot` was taken. */
+let entriesChanged = false
 const cellListeners = new Map<string, Set<() => void>>()
 const allListeners = new Set<() => void>()
 
+/**
+ * Tell the whole-store subscribers. The map they read is new only when an
+ * entry changed (AQU-2655): a read going out or failing changes the loading
+ * flag alone, and a new map for it rendered the workspace to show the same
+ * parallels.
+ */
 function emitAll(): void {
-  snapshot = new Map(entries)
+  if (entriesChanged) {
+    snapshot = new Map(entries)
+    entriesChanged = false
+  }
   for (const listener of allListeners) listener()
 }
 
@@ -51,6 +62,7 @@ export function configureParallels(next: ParallelsSource | null): void {
   source = next
   if (!changed) return
   epoch++
+  if (entries.size > 0) entriesChanged = true
   entries.clear()
   asked.clear()
   queue.clear()
@@ -84,6 +96,7 @@ async function flush(): Promise<void> {
     if (startedAt !== epoch) return
     for (const id of batch) {
       entries.set(id, res.parallels[id] ?? NONE)
+      entriesChanged = true
       for (const listener of cellListeners.get(id) ?? []) listener()
     }
   } catch (err) {

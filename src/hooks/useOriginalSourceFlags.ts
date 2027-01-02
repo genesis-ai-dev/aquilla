@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
 import type { FileReference } from "@/lib/parsers/types"
 import { fetchProjectFiles } from "@/lib/sync/cells-read"
+import { keepIfBothEmpty } from "@/lib/keep-if-both-empty"
+import { useStableValue } from "./useStableValue"
 
 /**
  * AQU-350: the flags come from a full, paginated listing of the project's
@@ -48,7 +50,12 @@ function load(
       return fetchProjectFiles(projectId, token)
     })
     .then((rows) => {
-      entry.ids = new Set(rows.filter((row) => row.hasOriginalSource).map((row) => row.fileId))
+      // AQU-2655: "no file has an original" keeps the empty set a caller
+      // already holds, so the answer does not render it again.
+      entry.ids = keepIfBothEmpty(
+        entry.ids,
+        new Set(rows.filter((row) => row.hasOriginalSource).map((row) => row.fileId)),
+      )
       entry.fetchedAt = Date.now()
     })
     .catch(() => {
@@ -103,9 +110,19 @@ export function useOriginalSourceFlags(
     return () => { cancelled = true }
   }, [cacheKey, projectId, fileKey, getToken])
 
-  return useMemo(() => {
+  const merged = useMemo(() => {
     const ids = new Set(seeded)
     if (fromServer) for (const id of fromServer) ids.add(id)
     return ids
   }, [seeded, fromServer])
+  // AQU-2655: the listing's answer usually adds nothing to what the caller
+  // already shows (no file has an original, or the same ones as before), and
+  // a new set for it rendered the file list and the workspace again.
+  return useStableValue(merged, sameIds)
+}
+
+function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false
+  for (const id of a) if (!b.has(id)) return false
+  return true
 }

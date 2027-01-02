@@ -83,13 +83,17 @@ describe("full-stack Cloudflare previews", () => {
     expect(JSON.stringify(config)).not.toContain("api.aquilla.app")
   })
 
-  it("binds the shared dev access list only to auth previews", () => {
+  it("binds the shared dev access list to auth and sync previews, never web", () => {
     const auth = previewConfig("auth", { cwd: "/repo" })
     const bindings = auth.previews.kv_namespaces ?? []
     expect(bindings).toEqual([{ binding: "DEV_ACCESS_LIST", id: "9763251a3c84471bac48032d44bf3ea8" }])
     const toml = readFileSync(join(import.meta.dirname, "..", "auth-worker", "wrangler.toml"), "utf8")
     expect(toml).toContain(`binding = "DEV_ACCESS_LIST"\nid = "${bindings[0].id}"`)
-    expect(previewConfig("sync", { cwd: "/repo" }).previews).not.toHaveProperty("kv_namespaces")
+    // Sync validates Agent API credentials itself, so it reads the same list.
+    expect(previewConfig("sync", { cwd: "/repo" }).previews.kv_namespaces).toEqual(bindings)
+    const syncToml = readFileSync(join(import.meta.dirname, "..", "sync-worker", "wrangler.toml"), "utf8")
+    expect(syncToml).toContain(`binding = "DEV_ACCESS_LIST"\nid = "${bindings[0].id}"`)
+    expect(previewConfig("web", { cwd: "/repo" }).previews).not.toHaveProperty("kv_namespaces")
     expect(auth.previews.vars?.ADMIN_REQUIRE_ELEVATION).toBe("true")
   })
 

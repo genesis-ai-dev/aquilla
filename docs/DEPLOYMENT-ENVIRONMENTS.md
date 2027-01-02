@@ -705,6 +705,13 @@ The list lives in the KV namespace `aquilla-dev-access-list`, bound as
 `DEV_ACCESS_LIST` on the development profile and on the branch previews. KV sits outside the Neon
 restore, so the nightly refresh never touches it. One key per lower-cased email.
 
+Both API Workers read it. Identity checks every session. Sync checks every Agent
+API credential (`aqk_`), because those never pass through identity and the nightly
+refresh copies `api_credentials` from production: without the check, any production
+API token would open the Agent API and MCP server on dev
+(`sync-worker/src/external/dev-access.ts`). A credential whose owner is neither a
+platform admin nor on the list gets a 403 there.
+
 To change it, open **Admin → Platform → Dev access** on dev.aquilla.app. It
 takes effect on that person's next request; no deploy. From the command line,
 as a backup:

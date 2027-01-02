@@ -15,6 +15,7 @@ a later run completes.
   - [`runs/2026-10.md`](code-health/runs/2026-10.md) — 13 runs: 10-02, 10-05, 10-07, 10-09, 10-12, 10-14, 10-16, 10-19, 10-21, 10-23, 10-26, 10-28, 10-30
   - [`runs/2026-11.md`](code-health/runs/2026-11.md) — 13 runs: 11-02, 11-04, 11-06, 11-09, 11-11, 11-13, 11-16, 11-18, 11-20, 11-23, 11-25, 11-27, 11-30
   - [`runs/2026-12.md`](code-health/runs/2026-12.md) — 10 runs: 12-02, 12-04, 12-07, 12-09, 12-11, 12-14, 12-18, 12-21, 12-25, 12-28
+  - [`runs/2027-01.md`](code-health/runs/2027-01.md) — 1 run: 01-01
 
   A run appends its own record to the current month's file rather than to this one. That keeps
   this page short enough to read at the start of every run, and keeps a repo-wide sweep from
@@ -55,6 +56,135 @@ and `grep` otherwise reports "binary file matches" instead of their contents.
 identifier sweep reports a string constant as unreferenced precisely when its callers inlined
 the literal — the opposite of dead. Two of 2026-12-25's seven candidates were saved this way;
 see that run's "Live by value, dead by name" section.
+
+## The zero-reference export inventory, re-measured on a COMPLETE clone — 83 left
+
+- **Found**: 2027-01-01, the first sweep run after `git fetch --unshallow` (16,539 commits).
+  **This supersedes the 2026-10-02 record's list of 41**, which was measured on the shallow
+  clone and is both incomplete and undated.
+- **The numbers**: 86 exported declarations in `src`, the four worker packages, `db/shared`
+  and `scripts/` occur **exactly once tree-wide** — their own declaration. This run deleted 3
+  (the kill-switch React bindings, see `runs/2027-01.md`), leaving **83**. Every one now has a
+  *trustworthy* introduction date, which is the part the shallow clone could never give.
+- **Why it is a standing candidate and not one run's work**: the three shapes the 2026-10-02
+  entry named still apply per symbol — (a) superseded, (b) a paired API whose other half is
+  live, (c) deliberate forward-compat — and only a per-symbol read tells them apart. 83 is
+  8–15 runs. Work it by **cluster**, never by list position.
+- **The recipe, which is the reusable part** (~15 s end to end, and it replaces every earlier
+  per-name grep):
+
+  ```sh
+  git ls-files -z '*.ts' '*.tsx' | xargs -0 grep -aoHE '[A-Za-z_$][A-Za-z0-9_$]*' > tokens.txt
+  awk -F: '{i=$NF; c[i]++} END{for(k in c) print k"\t"c[k]}' tokens.txt > occ.txt
+  # join occ.txt (count == 1) against the `^export (const|function|class|interface|type|enum)`
+  # declaration list, with test/spec/fixture files excluded from DECLARATIONS but kept in tokens.txt
+  ```
+
+  Two things this gets right that earlier attempts did not. **Count occurrences, not distinct
+  files**: a `count-of-files == 1` filter reports 4,377 names, because an export used only
+  inside its own module satisfies it — that is an unnecessary `export` keyword, not dead code.
+  And keep `grep -a`: nine tracked sources contain NUL bytes and `grep` otherwise prints
+  "binary file matches" instead of their contents.
+- **The clusters worth taking, in the order a future run should take them** (dates are true
+  introductions, verified against the complete clone):
+  - **The oldest SPA singletons, 2026-04 → 2026-07** — `migrateComment`
+    (`src/lib/codex-editor/merge/comments.ts`, 2026-04-15), `selectionSize`
+    (`src/lib/audio/selection.ts`, 2026-05-01), `fetchCommentsForCell`
+    (`src/lib/sync/comments-read.ts`, 2026-05-26), `useAnyGeminiKeyError`
+    (`src/lib/audio/tts.ts`, 2026-05-31 — **its doc comment claims "Used by
+    VoiceLibraryPanel"**, which is false, so deleting it also removes a lying comment),
+    `footnoteRawLeafText` (`src/lib/richtext/usfm-plain-text.ts`, 2026-06-17),
+    `sectionProgressToVerseRollup` (`src/lib/progress/canonical-rollup.ts`, 2026-07-10),
+    `sourceLocationFromLocator` (`src/lib/import/normalized-manifest.ts`, 2026-07-20). Seven
+    symbols across seven files — **at the ≤8-file budget, so it is a run on its own**, and each
+    still owes its own supersession story.
+  - **`detachProjectSource`** (`src/lib/sync/cloud-projects.ts`, 2026-06-10) — deliberately
+    separated from the group above. It is the typed client for a **live** server route
+    (`POST /api/v2/projects/:id/detach-source`), so deleting it removes the only named caller
+    of a capability the backend still serves. Same shape as the 2026-12-18 run's "live `DELETE`
+    route with no caller" finding: state it for a human rather than deleting it quietly.
+  - **The prefs getters and the `*ForTests` resets** — `getShowHiddenCells`,
+    `getQueueTargetSlots`, `listPersonPrefs`, `__resetSharedClipDecoderForTests`. All shape
+    (b): each sits beside a live setter, and deleting the reader leaves a write-only store.
+    Cheap to read, and the answer may well be "keep".
+- **Explicitly NOT on the list**: `useCellStoreViews`
+  (`src/hooks/useActiveCellStore.ts:4150`, 2026-07-06) — the `readAtVersion()` trap zone, still
+  do-not-touch; `emitSourceCellReorder` (`src/lib/sync/events-emit.ts`) — frozen event
+  contract; `ThemeToggle` (`src/branding/ThemeMode.tsx`, 2026-04-27) — branding, frozen.
+- **Proof needed, per cluster**: the complete-clone `git log -S<name> --all` story (a symbol
+  with **one non-code-health commit** was born unreferenced, which is the cleanest case),
+  `git grep -lw` over all tracked files of any extension, a **value** grep for any constant,
+  the owning module's colocated test left untouched, and `pnpm build` with a `dist/`
+  byte-compare. Byte-identity is the expected result; a bundle that *moves* means the symbol
+  was reachable and the premise was wrong.
+
+## The `bible-swap` port landed 14 unreferenced exports in one commit — partner-owned
+
+- **Found**: 2027-01-01 sweep. **Not touched**, and not because of budget.
+- **Friction**: 14 of the 83 zero-reference exports are in
+  `src/partner-integrations/biblica/bible-swap/**`, and **13 of them share one introduction
+  date, 2026-10-06** — the commit that ported the slice in. They are a port's unused surface,
+  not accreted debris: `applyBibleSwapToStudyXml`, `serializeBibleVerseIndexForAnalysis` /
+  `deserializeBibleVerseIndexForAnalysis` (a matched pair, neither half live),
+  `clearParagraphIndexCache`, `isUsableMappingPlan`, `formatValidatorIssues`, the four
+  `{FRENCH,HINDI,MARATHI,PORTUGUESE}_VOLUMES` constants, and five `chapterBlocks.ts` helpers
+  (`chapterOneIfMissing`, `nextVerseNumberAfter`, `paragraphHasProseText`,
+  `readChapterFromParagraph`, `getLastVerseParagraphStyle`, `verseClosedInParagraph`).
+  `isStreamSwapError` (2026-12-18) is the one recent addition and is plainly in-flight.
+- **Why deferred**: `partner-integrations/` is **partner-owned** by AQU-1286, and the deletion
+  question here is not "is this reachable" but "does the partner's own tree still call it" —
+  this repo is not the whole story for code that ports in from Martin's. A port's unused
+  exports are also the likeliest thing the *next* port re-adds. That is a partner's call, not a
+  code-health run's. (The 2026-12-28 run touched this folder for non-null assertions, which is
+  a different matter: it removed no surface.)
+- **Proof needed**: confirmation from whoever owns the upstream bible-swap tree that the
+  symbols are unused there too, then the usual per-symbol story plus
+  `npx tsx scripts/make-public-copy.ts` still clean.
+
+## `validate-imported-books.smoke.spec.ts` asks for a label #2592 renamed — RED since 2026-12-30
+
+- **Found**: 2027-01-01 final gate. Pre-existing, reproducible (not a flake), and the fix is
+  inside `e2e/` — frozen for this routine.
+- **File**: `e2e/specs/editor/validate-imported-books.smoke.spec.ts`, lines **33, 34, 38**.
+- **Friction**: PR **#2592** (AQU-2862/AQU-2863, merged 2026-12-30, `68e03dd6e`) renamed
+  `editor.batchBooks.menuValidate` / `validateTitle` / `confirmValidate` from
+  `Validate books…` / `Validate books` to **`Validate text in books…`** / **`Validate text in
+  books`**, and did not update this spec. `git grep "Validate books" -- src` now returns
+  nothing; only the spec and `e2e/journeys/PR-BOT.md:404` still use the old wording.
+- **Blast radius**: `pnpm test:e2e:smoke` is red on clean `dev` (120/121), so the pre-push hook
+  and CI fail for every PR opened since 2026-12-30. The 2026-12-28 run had recorded
+  **121/121, exit 0, standing red set EMPTY** — this is a two-day-old regression in the gate,
+  not an old flake.
+- **Proved pre-existing three ways**: failed in the 3-shard suite with the diff (18.9 s), alone
+  with the diff (18.5 s), and alone with the diff **stashed on clean `dev`** (18.2 s) — same
+  locator, same error, same timing. The byte-identity shortcut does **not** apply to smoke here:
+  `scripts/e2e-up.ts:109` builds its own `--mode test` bundle per shard rather than serving the
+  production `dist/` a code-health run byte-compares.
+- **Fix**: three string literals in the spec, plus the `PR-BOT.md` prose line. Not a diagnosis.
+  Worth pairing with a check of whether anything else in `e2e/` still says "Validate books".
+
+## Two admin date tests are year-boundary time bombs — RED on `dev` since 2027-01-01
+
+- **Found**: 2027-01-01 baseline. Pre-existing, so out of scope by construction, and the fix
+  is **inside a test file** — doubly frozen for this routine.
+- **Files**: `src/components/admin/AdminPeopleSection.test.tsx:93` ("shows short calendar dates
+  for last active and joined") and `src/components/admin/AdminTenantsSection.test.tsx:37`
+  ("shows a short created date with tooltip").
+- **Friction**: both hardcode a `"2026-01-01"` fixture, then build the expected label with
+  `{ month: "long", day: "numeric" }`. `fmtShortCalendarDate` (`src/lib/format-date.ts`) only
+  uses those options while the date is **inside the last 365 days**; past that it renders
+  `{ month: "short", year: "numeric" }`. The fixture crossed that line on 2027-01-01, so the
+  component correctly renders `Jan 2026` and the assertion hunting `January 1` fails. Passed on
+  2026-12-31; fails every day since.
+- **Why this matters beyond the two specs**: `pnpm test` is red on clean `dev`, so every PR
+  opened from today inherits two failures and every code-health run has to re-argue them. And
+  re-dating the fixture to `"2027-01-01"` just re-arms the bomb for 2028 — the fix is a fixture
+  relative to `Date.now()`, or `vi.setSystemTime` to freeze the clock.
+- **Not filed in Linear**: attempted, but the `leisure` MCP server failed to connect this
+  session (`CONNECTION_CLOSED`), so `/issue debug` had no transport. **Needs a human to file
+  it** (status `Triage`). A repo-wide sweep for the same pattern —
+  a hardcoded year-bearing fixture compared against a year-aware formatter — is worth doing
+  with it.
 
 ## Redundant `]!` index assertions — 217 lines left, and the queue keeps refilling
 
@@ -574,8 +704,11 @@ re-running. The retry then booted and ran normally.
   DECODE_BUDGET_BYTES`, zero readers. `DECODE_BUDGET_BYTES` itself is live and tested
   (`decode-budget.test.ts`) and is already imported by this file for other uses, so deleting the
   alias orphans nothing.
-- **Why deferred**: added 2026-12-03 with AQU-2835 and last carried by `sam/playback-pr`
-  (merged 2026-12-21). Three weeks old and still inside an open line of Sam's work.
+- **Why deferred**: added **2026-11-19** with AQU-2664 (`ffd3de5de`), touched again 2026-12-03
+  by AQU-2835, and last carried by `sam/playback-pr` (merged 2026-12-21). Still inside an open
+  line of Sam's work. *(Date corrected 2027-01-01 on the complete clone: the 2026-12-25 entry
+  credited the later AQU-2835 touch as the introduction, two weeks late. The conclusion —
+  defer — is unchanged.)*
 - **Also worth a look when someone takes it**: its doc comment says "lower on phones and iPads",
   but it aliases the **desktop** constant, not the device-aware `decodeBudgetBytes()`. Either
   the comment or the alias is wrong, which is a hint it was never used.

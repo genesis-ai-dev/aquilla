@@ -251,9 +251,17 @@ export function useComments(opts: UseCommentsOptions): UseCommentsApi {
         setIsLoading(false)
         return
       }
-      const publishWhole = (rows: CommentRecord[]) => {
+      // The list a consumer holds is replaced only when its content differs.
+      // AQU-2655: that goes for a first load too. A project with no comments
+      // answers every read with nothing, and the last page is published twice
+      // (as it arrives, then as the whole); a new array for either rendered
+      // the workspace and every mounted row's container to show the same list.
+      const publishRows = (rows: CommentRecord[]) => {
         const next = mergeWithOptimistic(sortByCreation(rows))
         setComments((prev) => (sameComments(prev, next) ? prev : next))
+      }
+      const publishWhole = (rows: CommentRecord[]) => {
+        publishRows(rows)
         loadedKeyRef.current = loadKey
       }
 
@@ -292,7 +300,7 @@ export function useComments(opts: UseCommentsOptions): UseCommentsApi {
       const priorityRows = priority ? await fetchCommentsForProject(pid, token, { fileId: priority }) : []
       if (!isCurrent()) return
       if (priority) {
-        setComments(mergeWithOptimistic(sortByCreation(priorityRows)))
+        publishRows(priorityRows)
         setIsLoading(false)
       }
 
@@ -300,7 +308,7 @@ export function useComments(opts: UseCommentsOptions): UseCommentsApi {
       setIsLoadingRest(true)
       const publish = (soFar: CommentRecord[]) => {
         if (!isCurrent()) return
-        setComments(mergeWithOptimistic(sortByCreation(unionById(priorityRows, soFar))))
+        publishRows(unionById(priorityRows, soFar))
       }
       const rest = await fetchCommentsForProject(pid, token, {}, publish)
       if (!isCurrent()) return

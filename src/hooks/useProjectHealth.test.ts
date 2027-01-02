@@ -10,17 +10,20 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { renderHook, waitFor } from "@testing-library/react"
+import type { DecaySettings } from "@/lib/parsers/types"
 
 // --- module mocks (hoisted before imports) ---
 
 // We capture the minted-token getToken function that useHealthRollup receives.
 let capturedGetToken: (() => Promise<string | null>) | undefined
 let capturedLane: string | undefined
+let capturedDecaySettings: DecaySettings | undefined
 
 vi.mock("./useHealthRollup", () => ({
-  useHealthRollup: vi.fn((args: { getToken?: () => Promise<string | null>; lane?: string; projectHealth?: number; loading?: boolean; [key: string]: unknown }) => {
+  useHealthRollup: vi.fn((args: { getToken?: () => Promise<string | null>; lane?: string; decaySettings?: DecaySettings; projectHealth?: number; loading?: boolean; [key: string]: unknown }) => {
     capturedGetToken = args.getToken
     capturedLane = args.lane
+    capturedDecaySettings = args.decaySettings
     return { projectHealth: 42, fileHealth: new Map(), loading: false, error: null }
   }),
 }))
@@ -48,6 +51,7 @@ describe("useProjectHealth (AQU-190)", () => {
     currentSession = { jwt: "raw-auth-jwt", username: "alice" }
     capturedGetToken = undefined
     capturedLane = undefined
+    capturedDecaySettings = undefined
     makeSyncTokenFetcherMock.mockClear()
     mockFetcher.mockClear()
   })
@@ -89,6 +93,23 @@ describe("useProjectHealth (AQU-190)", () => {
     const { result } = renderHook(() => useProjectHealth("proj-abc", "es"))
     await waitFor(() => expect(result.current.projectHealth).toBe(42))
     expect(capturedLane).toBe("es")
+  })
+
+  // AQU-2096. WHY: Project Settings -> Health -> "Max hops" saved a value that
+  // reached no request. useHealthRollup could always send it; this hook is its
+  // only caller and never handed the project's decay settings in, so the card's
+  // ring was always computed with the server defaults.
+  it("forwards the project's decay settings to the rollup", async () => {
+    const decaySettings: DecaySettings = { maxHops: 1, perHopDecay: 0.5 }
+    const { result } = renderHook(() => useProjectHealth("proj-abc", "es", decaySettings))
+    await waitFor(() => expect(result.current.projectHealth).toBe(42))
+    expect(capturedDecaySettings).toEqual({ maxHops: 1, perHopDecay: 0.5 })
+  })
+
+  it("sends no decay settings for a project that never saved any", async () => {
+    const { result } = renderHook(() => useProjectHealth("proj-abc"))
+    await waitFor(() => expect(result.current.projectHealth).toBe(42))
+    expect(capturedDecaySettings).toBeUndefined()
   })
 
   it("returns null projectHealth when projectId is null (no fetch, no mint)", () => {

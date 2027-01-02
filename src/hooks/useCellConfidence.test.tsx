@@ -197,4 +197,27 @@ describe("useCellConfidence request shaping", () => {
     }
     expect(result.current.healthMap).toBe(settled)
   })
+
+  // AQU-2096. WHY: Project Settings -> Health -> "Max hops" saved a value that
+  // no request ever carried, so the server used its built-in default of 4 and
+  // the field was inert. The scope key held `perHopDecay` but not `maxHops`,
+  // so saving a new radius did not re-score either.
+  it("sends the project's maxHops and re-scores when it changes", async () => {
+    let maxHops: number | undefined = undefined
+    const cells = [cell("c1", "a"), cell("c2", "b")]
+    const { rerender } = renderHook(() => useCellConfidence({ ...base, cells, maxHops }))
+    await act(async () => { await Promise.resolve() })
+    expect(fetchCellConfidence).toHaveBeenCalledTimes(1)
+    // A project that never set the field sends no parameter: the server default
+    // of 4 applies and its scores are unchanged.
+    expect(fetchCellConfidence.mock.calls[0][0].maxHops).toBeUndefined()
+
+    maxHops = 1
+    rerender()
+    await act(async () => { await Promise.resolve() })
+    // A new radius is a new scope, so it scores immediately rather than waiting
+    // out the content-churn debounce.
+    expect(fetchCellConfidence).toHaveBeenCalledTimes(2)
+    expect(fetchCellConfidence.mock.calls[1][0].maxHops).toBe(1)
+  })
 })

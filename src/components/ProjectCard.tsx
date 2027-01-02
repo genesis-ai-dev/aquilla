@@ -95,7 +95,11 @@ export function ProjectCard({
   // projects that have never been server-side (would 403/404 every time).
   const fetchKey = !isTrashed && hasServerSideExistence(project) ? project.id : null
   const { members } = useProjectMembers(fetchKey)
-  const { projectHealth } = useProjectHealth(fetchKey, openingHealthLane(project.lanes))
+  const { projectHealth } = useProjectHealth(
+    fetchKey,
+    openingHealthLane(project.lanes),
+    project.decaySettings,
+  )
   const { session } = useFrontierSession()
 
   // First member with role >= MAINTAINER level is the canonical maintainer for

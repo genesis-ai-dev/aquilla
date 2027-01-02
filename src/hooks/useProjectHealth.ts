@@ -29,6 +29,7 @@ import { useEffect, useMemo } from "react"
 import { useFrontierSession } from "./useFrontierSession"
 import { useHealthRollup } from "./useHealthRollup"
 import { makeSyncTokenFetcher } from "@/lib/sync/sync-token"
+import type { DecaySettings } from "@/lib/parsers/types"
 
 // Sentinel fileId used when minting a project-scope-only token.
 // Established convention in this codebase (useComments.ts, outbox-flush.ts,
@@ -59,7 +60,19 @@ export interface UseProjectHealthResult {
   loading: boolean
 }
 
-export function useProjectHealth(projectId: string | null, lane?: string): UseProjectHealthResult {
+export function useProjectHealth(
+  projectId: string | null,
+  lane?: string,
+  /**
+   * AQU-2096: the project's AD-14 decay tunables ("Max hops" and the per-hop
+   * decay from Project Settings -> Health). `useHealthRollup` has always been
+   * able to send them; this hook was its only caller and never handed them in,
+   * so the ring was computed with the server defaults whatever the project had
+   * saved. Absent (a project that never touched the fields) still sends no
+   * parameter, so the server default of 4 applies and today's scores stand.
+   */
+  decaySettings?: DecaySettings,
+): UseProjectHealthResult {
   const { session } = useFrontierSession()
   const owner = session?.username ?? null
 
@@ -120,9 +133,11 @@ export function useProjectHealth(projectId: string | null, lane?: string): UsePr
   const { projectHealth, loading } = useHealthRollup({
     projectId: projectId ?? undefined,
     getToken,
-    // No cells on the dashboard — the refetch key is the project and its lane.
+    // No cells on the dashboard — the refetch key is the project, its lane and
+    // its decay tunables.
     cells: [],
     lane,
+    decaySettings,
     enabled: projectId !== null && Boolean(owner && session?.jwt),
   })
 

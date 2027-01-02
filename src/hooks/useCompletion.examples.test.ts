@@ -20,6 +20,8 @@ interface MinimalCell {
   original: string
   translated: string
   status: string
+  /** AQU-1362: `heading` / `paratext` mark STRUCTURE; absent is content. */
+  type?: string
 }
 
 vi.mock("@/lib/posthog", () => ({ default: { scope() { return { ...this, enabled: () => true } }, capture: vi.fn(), captureException: vi.fn() } }))
@@ -287,5 +289,117 @@ describe("project instructions reach every copilot request (AQU-2342)", () => {
     expect(sys).toContain("Project instructions (follow these):\nUse the formal register.")
     expect(sys.indexOf("Project instructions")).toBeGreaterThan(sys.indexOf("You are a translation assistant"))
     expect(sys).not.toContain("LEGACY DEVICE PROMPT")
+  })
+})
+
+// AQU-1362: a verse's draft came back with the book title in it ("Acts of the
+// Apostles"), intermittently. The title is a `paratext` cell sitting in
+// document order immediately above Acts 1:1 and its translated target is a real
+// validated pair, so it reached the model twice over: as the line before the
+// verse in the discourse window, and as something to imitate in the example
+// pool. Structure is the frame around the passage, not a neighbour in it.
+describe("structure never reaches a verse's draft (AQU-1362)", () => {
+  const TITLE = "Acts of the Apostles"
+  const TITLE_TARGET = "Деяния апостолов"
+  const HEADING = "The Promise of the Holy Spirit"
+  const HEADING_TARGET = "Обетование Святого Духа"
+
+  // One book, in document order: \mt title, \s section head, a translated
+  // verse, then the verse being drafted.
+  const title: MinimalCell = {
+    id: "title-1", fileId: "file-a", type: "paratext",
+    original: TITLE, translated: TITLE_TARGET, status: "validated",
+  }
+  const heading: MinimalCell = {
+    id: "head-1", fileId: "file-a", type: "heading",
+    original: HEADING, translated: HEADING_TARGET, status: "validated",
+  }
+  const verse1: MinimalCell = {
+    id: "v-1", fileId: "file-a", type: "verse",
+    original: "The former account I made, O Theophilus", translated: "Первую книгу написал я, Феофил", status: "validated",
+  }
+  const verse2: MinimalCell = {
+    id: "cell-1", fileId: "file-a", type: "verse",
+    original: "until the day in which He was taken up", translated: "", status: "draft",
+  }
+  const BOOK = [title, heading, verse1, verse2]
+
+  const sentUserMessage = (): string => {
+    const [, init] = (vi.mocked(fetch).mock.calls as [string, RequestInit][])[0]
+    const body = JSON.parse(String(init.body)) as { messages: { role: string; content: string }[] }
+    return body.messages.find((m) => m.role === "user")?.content ?? ""
+  }
+
+  beforeEach(() => {
+    vi.unstubAllGlobals()
+    searchMock.mockReset()
+    searchMock.mockResolvedValue([])
+    searchPassagesMock.mockReset()
+    searchPassagesMock.mockResolvedValue([])
+  })
+
+  it("single: the title and the section head are in neither the discourse window nor the example pool", async () => {
+    mockFetchReturning("до того дня, в который Он вознёсся")
+    // The retriever offers the title back as a 100% validated pair, which is
+    // exactly what it is — and exactly what must not be imitated here.
+    searchMock.mockResolvedValue([
+      hit("title-1", TITLE, TITLE_TARGET),
+      hit("v-1", verse1.original, verse1.translated),
+    ])
+    const commitMock = vi.fn().mockResolvedValue(undefined)
+    const { result } = renderCompletion(commitMock, BOOK)
+
+    await act(async () => {
+      await result.current.completeSingle(verse2 as never)
+    })
+
+    const user = sentUserMessage()
+    expect(user).not.toContain(TITLE)
+    expect(user).not.toContain(TITLE_TARGET)
+    expect(user).not.toContain(HEADING)
+    expect(user).not.toContain(HEADING_TARGET)
+    // The real preceding verse still carries the discourse.
+    expect(user).toContain(verse1.translated)
+    const exampleIds = (result.current.examples.get("cell-1") ?? []).map((e) => e.cellId)
+    expect(exampleIds).not.toContain("title-1")
+    expect(exampleIds).not.toContain("head-1")
+  })
+
+  it("batch: the same rule holds for the passage path", async () => {
+    mockFetchReturning("<v1>до того дня, в который Он вознёсся</v1>")
+    searchPassagesMock.mockResolvedValue([
+      {
+        fileId: "file-a",
+        cells: [
+          { cellId: "title-1", source: TITLE, target: TITLE_TARGET, hit: true },
+          { cellId: "v-1", source: verse1.original, target: verse1.translated, hit: true },
+        ],
+      },
+    ])
+    const commitMock = vi.fn().mockResolvedValue(undefined)
+    const { result } = renderCompletion(commitMock, BOOK)
+
+    await act(async () => {
+      await result.current.completeBatch([verse2] as never)
+    })
+
+    const user = sentUserMessage()
+    expect(user).not.toContain(TITLE)
+    expect(user).not.toContain(TITLE_TARGET)
+  })
+
+  it("drafting a heading itself still sees the structure around it", async () => {
+    mockFetchReturning("Обетование Святого Духа")
+    const draftedHeading: MinimalCell = { ...heading, translated: "", status: "draft" }
+    const commitMock = vi.fn().mockResolvedValue(undefined)
+    const { result } = renderCompletion(commitMock, [title, draftedHeading, verse1, verse2])
+
+    await act(async () => {
+      await result.current.completeSingle(draftedHeading as never)
+    })
+
+    // The book title is this heading's neighbour, and its translation is the
+    // best guide there is for how this team renders structure.
+    expect(sentUserMessage()).toContain(TITLE_TARGET)
   })
 })

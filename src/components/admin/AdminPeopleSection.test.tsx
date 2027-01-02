@@ -14,8 +14,13 @@ vi.mock("@/components/ui/toast", () => ({
 }))
 
 
+// A date the short label still renders as "month day": the year only appears
+// once a date is more than twelve months old, so a fixed calendar date here
+// starts failing on its first anniversary (2026-01-01 did, on 2027-01-01).
+const RECENT_DAY = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+
 const users: AdminUser[] = [
-  { id: 1, username: "ryder", email: "Ryder@example.com", displayName: "Ryder", createdAt: "2026-01-01", orgCount: 2, lastActiveAt: "2026-06-30" },
+  { id: 1, username: "ryder", email: "Ryder@example.com", displayName: "Ryder", createdAt: RECENT_DAY, orgCount: 2, lastActiveAt: "2026-06-30" },
   { id: 2, username: "casey", email: "casey@example.com", displayName: null, createdAt: "2026-03-01", orgCount: 1, lastActiveAt: null },
   { id: 3, username: "alpha", email: "alpha@example.com", displayName: "Alpha", createdAt: "2026-02-01", orgCount: 10, lastActiveAt: "2026-07-01" },
 ]
@@ -92,7 +97,7 @@ describe("AdminPeopleSection", () => {
 
   it("shows short calendar dates for last active and joined", () => {
     render(<AdminPeopleSection users={users} admins={admins} />)
-    const joined = new Date("2026-01-01").toLocaleDateString(undefined, {
+    const joined = new Date(RECENT_DAY).toLocaleDateString(undefined, {
       month: "long",
       day: "numeric",
     })

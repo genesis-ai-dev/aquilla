@@ -11,8 +11,13 @@ import type { AdminOrg, AdminTeam } from "@/lib/frontier/admin"
 // Rows link to the org page (rowLink), so every render needs a router.
 const render = (ui: React.ReactElement) => rtlRender(<MemoryRouter>{ui}</MemoryRouter>)
 
+// A date the short label still renders as "month day": the year only appears
+// once a date is more than twelve months old, so a fixed calendar date here
+// starts failing on its first anniversary (2026-01-01 did, on 2027-01-01).
+const RECENT_DAY = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+
 const orgs: AdminOrg[] = [
-  { id: 1, name: "Alpha", createdAt: "2026-01-01", ownerUsername: "al", memberCount: 3, projectCount: 2, activeLanguageCount: 12 },
+  { id: 1, name: "Alpha", createdAt: RECENT_DAY, ownerUsername: "al", memberCount: 3, projectCount: 2, activeLanguageCount: 12 },
   { id: 2, name: "Beta", createdAt: "2026-02-01", ownerUsername: "be", memberCount: 1, projectCount: 0, activeLanguageCount: 0 },
 ]
 const teams: AdminTeam[] = [
@@ -36,7 +41,7 @@ describe("AdminTenantsSection", () => {
 
   it("shows a short created date with tooltip", () => {
     render(<AdminTenantsSection orgs={orgs} teams={teams} onSelectOrg={vi.fn()} onOpenOrgPath={vi.fn()} />)
-    const created = new Date("2026-01-01").toLocaleDateString(undefined, {
+    const created = new Date(RECENT_DAY).toLocaleDateString(undefined, {
       month: "long",
       day: "numeric",
     })

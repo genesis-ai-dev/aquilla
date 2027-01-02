@@ -3,7 +3,7 @@
  * orphan-admin callout. Verifies Role is applied by email match and the callout
  * lists allowlisted emails with no account. Also covers TanStack search / sort.
  */
-import { describe, it, expect, vi } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render, screen, fireEvent, within, waitFor } from "@testing-library/react"
 import { toast } from "@/components/ui/toast"
 import { AdminPeopleSection } from "./AdminPeopleSection"
@@ -38,6 +38,17 @@ const bodyFirstCells = () =>
     })
 
 describe("AdminPeopleSection", () => {
+  // The fixtures are dated 2026 and the short calendar label drops the day once
+  // a date is over a year old, so pin "now" inside that window. Date only —
+  // the real timers stay, for waitFor and user events.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date("2026-07-15T12:00:00Z"))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it("shows Platform admin in the Role column for allowlisted users", () => {
     render(<AdminPeopleSection users={users} admins={admins} />)
     expect(screen.getByRole("columnheader", { name: /^Role$/i })).toBeInTheDocument()

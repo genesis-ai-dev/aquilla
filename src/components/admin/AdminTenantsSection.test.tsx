@@ -2,7 +2,7 @@
  * AdminTenantsSection — flat org list. Verifies search filters orgs and row
  * click navigates into the org workspace. Nested team expansion lives on Teams.
  */
-import { describe, it, expect, vi } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render as rtlRender, screen, fireEvent, within } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { AdminTenantsSection } from "./AdminTenantsSection"
@@ -20,6 +20,17 @@ const teams: AdminTeam[] = [
 ]
 
 describe("AdminTenantsSection", () => {
+  // The fixtures are dated 2026 and the short calendar label drops the day once
+  // a date is over a year old, so pin "now" inside that window. Date only —
+  // the real timers stay, for waitFor and user events.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date("2026-07-15T12:00:00Z"))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it("shows a per-org team count without nested team rows", () => {
     render(<AdminTenantsSection orgs={orgs} teams={teams} onSelectOrg={vi.fn()} onOpenOrgPath={vi.fn()} />)
     expect(screen.getByText("Alpha")).toBeInTheDocument()

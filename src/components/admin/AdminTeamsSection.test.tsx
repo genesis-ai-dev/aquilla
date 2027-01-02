@@ -2,7 +2,7 @@
  * AdminTeamsSection — flat cross-tenant teams table. Verifies columns, search,
  * empty state, and row-click opens the team.
  */
-import { describe, it, expect, vi } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render, screen, fireEvent, within } from "@testing-library/react"
 import { AdminTeamsSection } from "./AdminTeamsSection"
 import type { AdminTeam } from "@/lib/frontier/admin"
@@ -31,6 +31,17 @@ const teams: AdminTeam[] = [
     projectCount: 3,
   },
 ]
+
+// The fixtures are dated 2026 and the assertions expect the short, year-less
+// form DateTooltip gives a date in the current year. Pin the clock (Date only,
+// so waitFor and timers still run) so the suite does not break each New Year.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime(new Date("2026-07-15T12:00:00Z"))
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe("AdminTeamsSection", () => {
   it("renders team, org, project lead, owner, members, projects, and created", () => {
